@@ -44,25 +44,34 @@ abstract class FlowWatchServiceListener {
 /// watches of others) is tried again like a failure.
 /// Other failures open it again after a back-off that doubles up to
 /// [retryMax], so a broker that ends every stream at once is never asked in
-/// a loop.
+/// a loop. A redeploy is no failure: the stream that showed values and then
+/// said `redeployed` opens again at once, so the new version's values come
+/// without a gap (flow-editor.md §6, "Latency of live values").
 class FlowWatchService extends DisposableServiceInterface {
   FlowWatchService({
     required this._listener,
-    this.flushEvery = const Duration(milliseconds: 50),
+    this.flushEvery = const Duration(milliseconds: 16),
     this.retryFirst = const Duration(seconds: 1),
     this.retryMax = const Duration(seconds: 30),
-    this.maxHz = 4,
+    this.maxHz = 10,
   });
 
   final FlowWatchServiceListener _listener;
 
   /// How often changed values are handed to the listener: values repaint
-  /// in batches, never once per sample.
+  /// in batches, never once per sample. One frame at 60 Hz: the rows of
+  /// one burst (a snapshot and what follows it) are one state, and a value
+  /// waits no longer than the frame that draws it.
   final Duration flushEvery;
+
+  /// The wait before a stream that ended (its ttl) opens again, doubled
+  /// up to [retryMax] after each one that ended empty.
   final Duration retryFirst;
   final Duration retryMax;
 
-  /// Rows per node per second the broker sends at most.
+  /// Rows per second the broker sends at most (the engine takes up to
+  /// 20). 10: a recalculated block shows within 100 ms, and a batch costs
+  /// only the blocks it reaches (`flowViewOf`).
   final int maxHz;
 
   WyrmApi? _api;
@@ -151,7 +160,23 @@ class FlowWatchService extends DisposableServiceInterface {
         .listen(
           (r) {
             rows++;
-            _onRow(r);
+            if (!_onRow(r)) {
+              return;
+            }
+            // Redeployed, the last row: the new version's stream is asked
+            // for now, not after the end of this one and a wait. A stream
+            // that says nothing else waits like any other, so a broker
+            // that answers every watch that way is never asked in a loop.
+            unawaited(_sub?.cancel());
+            _sub = null;
+            if (rows > 1) {
+              _failures = 0;
+              _retry?.cancel();
+              _retry = null;
+              _open();
+            } else {
+              _again(rows);
+            }
           },
           onError: (Object e) {
             if (e is WyrmException && _final(e.status.known)) {
@@ -204,13 +229,14 @@ class FlowWatchService extends DisposableServiceInterface {
     });
   }
 
-  void _onRow(Value r) {
+  /// Takes one row; true when it says the flow was deployed again.
+  bool _onRow(Value r) {
     final row = flowRowOf(
       r,
       now: DateTime.now().toUtc(),
     ).orWarn('watch $_flow');
     if (row == null) {
-      return;
+      return false;
     }
     if (row.redeployed) {
       // The last row of a stream: the values belong to another version.
@@ -219,7 +245,7 @@ class FlowWatchService extends DisposableServiceInterface {
       _reset = true;
       _schedule();
       _listener.onRedeployed(row.version);
-      return;
+      return true;
     }
     if (row.snapshot) {
       _pending.clear();
@@ -234,6 +260,7 @@ class FlowWatchService extends DisposableServiceInterface {
     }
     _pending.addAll(row.ports);
     _schedule();
+    return false;
   }
 
   void _schedule() => _flush ??= Timer(flushEvery, flush);

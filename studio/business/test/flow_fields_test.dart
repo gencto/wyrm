@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/connect_ports_action.dart';
@@ -868,7 +870,8 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(
         api.calls.where((c) => c.action == 'watch').single.args,
-        Value.from({'max_hz': 4}),
+        Value.from({'max_hz': 10}),
+        reason: 'the rate asked: 10 rows a second',
       );
       s.dispatchSync(WatchFlowAction(null));
     });
@@ -1010,7 +1013,7 @@ void main() {
       expect(
         api.calls.where((c) => c.action == 'watch').last.args,
         Value.from({
-          'max_hz': 4,
+          'max_hz': 10,
           'nodes': ['r/3', 'r'],
         }),
       );
@@ -1083,6 +1086,83 @@ void main() {
       await settle();
       expect(heard.refused, [Status.invalidParameter, null]);
       expect(svc.refused, isFalse);
+    });
+
+    test('a redeploy opens the stream again at once: no wait, and not '
+        'again when the old stream ends', () {
+      fakeAsync((time) {
+        // The waits of the app, on a clock the test owns.
+        final svc = FlowWatchService(listener: heard)..attach(api);
+        expect(svc.retryFirst, const Duration(seconds: 1));
+        svc.follow('wy/central/dataflows/tank');
+        time.flushMicrotasks();
+        final first = api.opened[id]!.single
+          ..add(
+            Value.from({'t': 1, 'snapshot': true, 'nodes': <String, Object>{}}),
+          )
+          ..add(Value.from({'t': 2, 'redeployed': 3}));
+        time.flushMicrotasks();
+        expect(heard.redeployed, [3]);
+        expect(api.opened[id], hasLength(2), reason: 'at once: no time went');
+        expect(first.hasListener, isFalse, reason: 'the old stream is let go');
+        unawaited(first.close());
+        time.elapse(const Duration(seconds: 5));
+        expect(api.opened[id], hasLength(2), reason: 'opened once');
+        // The new version's snapshot replaces the values dropped.
+        api.opened[id]!.last.add(
+          Value.from({
+            't': 3,
+            'snapshot': true,
+            'nodes': {
+              'scale1': {
+                'out': {
+                  'out': [7, 0],
+                },
+              },
+            },
+          }),
+        );
+        time.elapse(svc.flushEvery);
+        expect(heard.batches.last.$1['out:scale1.out']!.value.raw, 7);
+        unawaited(svc.dispose());
+        time.flushMicrotasks();
+      });
+    });
+
+    test('a stream that says only `redeployed` waits like any other', () {
+      fakeAsync((time) {
+        final svc = FlowWatchService(listener: heard)
+          ..attach(api)
+          ..follow('wy/central/dataflows/tank');
+        time.flushMicrotasks();
+        api.opened[id]!.single.add(Value.from({'t': 1, 'redeployed': 3}));
+        time.flushMicrotasks();
+        expect(api.opened[id], hasLength(1), reason: 'not in a loop');
+        time.elapse(const Duration(milliseconds: 999));
+        expect(api.opened[id], hasLength(1));
+        time.elapse(const Duration(milliseconds: 1));
+        expect(api.opened[id], hasLength(2), reason: 'after `retryFirst`');
+        unawaited(svc.dispose());
+        time.flushMicrotasks();
+      });
+    });
+
+    test('an end at the ttl still waits `retryFirst` (1 s)', () {
+      fakeAsync((time) {
+        final svc = FlowWatchService(listener: heard)
+          ..attach(api)
+          ..follow('wy/central/dataflows/tank');
+        time.flushMicrotasks();
+        final first = api.opened[id]!.single
+          ..add(Value.from({'t': 1, 'nodes': <String, Object>{}}));
+        unawaited(first.close());
+        time.elapse(const Duration(milliseconds: 999));
+        expect(api.opened[id], hasLength(1));
+        time.elapse(const Duration(milliseconds: 1));
+        expect(api.opened[id], hasLength(2));
+        unawaited(svc.dispose());
+        time.flushMicrotasks();
+      });
     });
 
     test('a stream that fails at once backs off', () {

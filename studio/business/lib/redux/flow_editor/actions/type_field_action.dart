@@ -16,12 +16,19 @@ import 'set_operand_value_action.dart';
 /// into `args`, a custom block's input into its `defaults`. A field that is
 /// not typed (bound, an output) changes nothing. A block's form is picked,
 /// not typed (`SetBlockFormAction` with its id).
+///
+/// A text or a number comes key by key, so the draft's preview waits for
+/// the typing to pause (`FlowPreviewService.typing`); a toggle, a choice
+/// and a [whole] text (the viewer's Save) are one step and run soon.
 class TypeFieldAction extends Action {
-  TypeFieldAction(this.block, this.field, this.text);
+  TypeFieldAction(this.block, this.field, this.text, {this.whole = false});
 
   final String block;
   final FieldId field;
   final String text;
+
+  /// The text is complete (saved, not typed key by key).
+  final bool whole;
 
   @override
   AppState? reduce() {
@@ -35,6 +42,9 @@ class TypeFieldAction extends Action {
     final edit = f == null ? null : fieldEditOf(b, f, d.edges).edit;
     if (f == null || edit == null) {
       return null;
+    }
+    if (!whole && edit != FieldEdit.toggle && edit != FieldEdit.choice) {
+      deps.flowPreview.typing();
     }
     final value = typedText(text, edit);
     final empty = text.trim().isEmpty;

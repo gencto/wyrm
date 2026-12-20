@@ -105,11 +105,31 @@ Beside it, in the same style, 34 high: the zoom (`100%`, mono 12; a click goes b
 
 ### Live values of a draft
 Values show for the draft being edited, not only the deployed version. While the draft runs otherwise than the deployed version (its layout aside), Studio runs it as a preview: `dataflows/~act/preview {def, max_hz}` (no layout, no version; id `draft` for a new flow), the same rows as `watch` plus `sinks: [{node, op, key, value}]` — what `set`/`invoke`/`publish` would do; nothing is written. `FlowPreviewService`:
-1. opens it 300 ms after the last edit; the same definition again (a block moved) does not reopen; an edit ends the preview before at once;
+1. opens it 100 ms after the last edit that is one step (a wire added or removed, a toggle, a choice, a block added or removed, a paste, an undo, the viewer's Save), and 300 ms after the last key while a text or a number is typed (see *Latency of live values*); the same definition again (a block moved) does not reopen; an edit ends the preview before at once;
 2. opens it again when it ends (ttl 10 min), after a back-off on a failure or `busy`; a stream that ends well before its ttl was ended by the broker's cap (2 previews per subject, a third ends the oldest): no error, its values stay, it opens again after 30 s (not at once, so two windows of one user do not keep ending each other's). The previews an edit closed stay on the broker until the cap ends them; the one in use is always the newest;
 3. `invalid_parameter`: the compiler message goes to the flow summary, the last values stay, greyed; the next edit tries again;
 4. `not_found` / `not_supported` (a broker without preview) and `permission_denied`: it stops asking until the next login; the editor quietly shows the watch's and the definition's values.
 A draft equal to the deployed version ends the preview: the watch shows it. Where no sample is known, a field follows its wire in the draft back to the source field's value (a variable's or parameter's typed value, a point's tree value).
+
+### Latency of live values (owner finding 2026-12-20)
+The owner saw a block's new value show slowly. The waits Studio adds are these, each with its reason. Change a number here and in the service together.
+
+| What | Value | Was | Where | Why |
+| --- | --- | --- | --- | --- |
+| Rate asked, `max_hz` of `watch` and `preview` | 10 | 4 | `FlowWatchService.maxHz`, `FlowPreviewService.maxHz` | A row comes at most every 100 ms (was 250 ms). The engine takes up to 20; 10 leaves room for a second window and for a slow link. |
+| Hand-over of rows to the state, `flushEvery` | 16 ms | 50 ms | both services | One frame at 60 Hz. The rows of one burst (a snapshot and what follows) are still one `SetFlowPortsAction` / `SetFlowPreviewAction`, so one state and one rebuild (studio-rules §9). At 10 rows a second a longer wait merges nothing more; it only delays the value. A timer, not a frame callback: `business` holds no binding, and an idle window schedules no frame. |
+| Preview after a one-step edit, `debounce` | 100 ms | 300 ms | `FlowPreviewService.debounce` | The edit is whole at once. 100 ms still makes one preview of a burst (a paste, an undo held down). |
+| Preview while typing, `typingDebounce` | 300 ms | 300 ms | `FlowPreviewService.typingDebounce` | Each key is a new definition, and the broker keeps only 2 previews per subject. |
+| Watch after `redeployed` | at once | 1 s | `FlowWatchService` | A redeploy is no failure. The stream is asked for again on the `redeployed` row itself. |
+| Watch after its ttl ended | 1 s | 1 s | `FlowWatchService.retryFirst` | Once per 30 min. |
+| Watch or preview after a failure or `busy` | 1 s doubled to 30 s | the same | `retryFirst`, `retryMax` | A broker that ends every stream at once is never asked in a loop. |
+
+Rules:
+1. **Typing is told by the edit, not guessed from the definition.** `TypeFieldAction` calls `FlowPreviewService.typing()` when the field's editor is a number, a text, JSON or `any`; not for a toggle, a choice, or a text that is `whole` (the viewer's Save). The mark ends by itself 300 ms after the last key, so an edit of another kind made later is fast again. Every other edit action says nothing and gets 100 ms.
+2. **A redeploy opens the watch again at once only after a stream that showed values.** A stream whose only row is `redeployed` waits `retryFirst`, so a broker that answers every watch that way is not asked in a loop.
+3. **A batch costs the blocks it reaches.** `flowViewOf` records the live values each block's view read (`LiveReads`: the watch's, the preview's, the tree's) and makes a block again only when one of them, its selection, its step mark or its sink's ghost value changed; the draft, the frames, the preview's error and the nodes table make all of them again. An unchanged block is the same object, so the canvas does not build it. Measured on the 62-block test flow repeated (debug build, one port changed per batch): 620 blocks 64 ms → 1.3 ms per batch; 992 blocks 166 ms → 1.5 ms. Without this, 10 rows a second would cost more than the frame budget on a large flow.
+
+Expected wait from a change in the engine to the value on screen, the network and the engine's own limiter aside: a deployed flow 0–100 ms for the row plus ≤ 16 ms (was 0–250 ms plus 50 ms); a draft after a one-step edit 100 ms plus the preview's start plus ≤ 16 ms (was 300 ms plus 50 ms); after a redeploy no gap of 1 s.
 
 With several blocks selected the inspector shows the flow and the path reads `<n> blocks`.
 

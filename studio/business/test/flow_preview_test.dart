@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/load_flow_action.dart';
@@ -14,6 +16,7 @@ import 'package:business/wyrm/decode/node_type.dart';
 import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:business/wyrm/mappers/values.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/flow_block.dart';
@@ -295,8 +298,90 @@ void main() {
       expect(previews(), hasLength(1));
       expect(
         toDart(previews().single.args),
-        {'def': toDart(def(3)), 'max_hz': 4},
+        {'def': toDart(def(3)), 'max_hz': 10},
       );
+    });
+
+    test('an edit that is one step runs after 100 ms; a typed one after '
+        '300 ms from the last key', () {
+      fakeAsync((time) {
+        // The waits of the app, on a clock the test owns.
+        final svc = FlowPreviewService(listener: heard)..attach(api);
+        expect(svc.debounce, const Duration(milliseconds: 100));
+        expect(svc.typingDebounce, const Duration(milliseconds: 300));
+        int asked() => previews().length;
+        void wait(int ms) => time.elapse(Duration(milliseconds: ms));
+
+        // A wire, a toggle, a choice, a block: 100 ms.
+        svc.show(at, def(1));
+        wait(99);
+        expect(asked(), 0);
+        wait(1);
+        expect(asked(), 1, reason: '100 ms after a discrete edit');
+
+        // Two of them 60 ms apart are one preview, 100 ms after the last.
+        svc.show(at, def(2));
+        wait(60);
+        svc.show(at, def(3));
+        wait(99);
+        expect(asked(), 1);
+        wait(1);
+        expect(asked(), 2);
+        expect(
+          toDart(previews().last.args),
+          containsPair('def', toDart(def(3))),
+        );
+
+        // Typing: each key is a draft; it runs 300 ms after the last.
+        svc
+          ..typing()
+          ..show(at, def(4));
+        wait(200);
+        svc
+          ..typing()
+          ..show(at, def(5));
+        wait(299);
+        expect(asked(), 2, reason: 'not while it is typed');
+        wait(1);
+        expect(asked(), 3, reason: '300 ms after the last key');
+        expect(
+          toDart(previews().last.args),
+          containsPair('def', toDart(def(5))),
+        );
+
+        // An edit within 300 ms of a key waits as typing does...
+        svc
+          ..typing()
+          ..show(at, def(60));
+        wait(50);
+        svc.show(at, def(6));
+        wait(299);
+        expect(asked(), 3);
+        wait(1);
+        expect(asked(), 4);
+        // ...and one after the typing paused is fast again.
+        svc.show(at, def(7));
+        wait(100);
+        expect(asked(), 5, reason: 'the typing mark ends by itself');
+
+        // Typed, but the draft is the same: the next edit is not slowed
+        // once the mark ended.
+        svc.typing();
+        wait(300);
+        svc.show(at, def(8));
+        wait(100);
+        expect(asked(), 6);
+        unawaited(svc.dispose());
+        time.flushMicrotasks();
+      });
+    });
+
+    test('the rate asked is 10 rows a second; values are handed over within '
+        'a frame', () {
+      final svc = FlowPreviewService(listener: heard);
+      addTearDown(svc.dispose);
+      expect(svc.maxHz, 10);
+      expect(svc.flushEvery, const Duration(milliseconds: 16));
     });
 
     test('the same draft again (a block moved) does not reopen', () async {

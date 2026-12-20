@@ -69,6 +69,7 @@ extension FlowViewIntents on FlowView {
       block,
       field,
       text,
+      whole: true,
     ),
     // The Form row's viewer only shows the form: it is picked, not typed.
     FieldAt(row: FormRow()) || null => null,

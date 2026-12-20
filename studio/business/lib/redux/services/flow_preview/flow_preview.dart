@@ -37,9 +37,11 @@ abstract class FlowPreviewServiceListener {
 /// definition that is compiled and run without writing anything, for at
 /// most 10 minutes (`ttl`).
 ///
-/// [show] hands it the draft after each edit; it waits [debounce] for the
-/// edits to settle, ends the preview of the definition before and opens
-/// one of the new. The same definition again (a block moved) changes
+/// [show] hands it the draft after each edit; it waits for the edits to
+/// settle ([debounce] after an edit that is one step: a wire, a toggle, a
+/// choice, a block; [typingDebounce] while a text or a number is typed,
+/// [typing]), ends the preview of the definition before and opens one of
+/// the new. The same definition again (a block moved) changes
 /// nothing. A stream that ends (its ttl) opens again with the definition in
 /// use; a failure opens it again after a back-off that doubles up to
 /// [retryMax] (`busy`: the broker's 16 previews per site are in use).
@@ -58,23 +60,35 @@ abstract class FlowPreviewServiceListener {
 class FlowPreviewService extends DisposableServiceInterface {
   FlowPreviewService({
     required this._listener,
-    this.debounce = const Duration(milliseconds: 300),
-    this.flushEvery = const Duration(milliseconds: 50),
+    this.debounce = const Duration(milliseconds: 100),
+    this.typingDebounce = const Duration(milliseconds: 300),
+    this.flushEvery = const Duration(milliseconds: 16),
     this.retryFirst = const Duration(seconds: 1),
     this.retryMax = const Duration(seconds: 30),
-    this.maxHz = 4,
+    this.maxHz = 10,
     this.ttl = const Duration(minutes: 10),
   });
 
   final FlowPreviewServiceListener _listener;
 
-  /// How long edits must pause before the draft runs.
+  /// How long edits must pause before the draft runs: an edit that is
+  /// whole at once (a wire, a toggle, a choice, a block added or removed)
+  /// runs soon, and a burst of them (a paste, an undo held) is one preview.
   final Duration debounce;
+
+  /// The same while a text or a number is typed ([typing]): each key is a
+  /// definition, and the broker keeps only 2 previews per subject, so the
+  /// draft runs once the typing pauses.
+  final Duration typingDebounce;
+
+  /// How often changed values are handed to the listener (one frame at
+  /// 60 Hz; `FlowWatchService.flushEvery`).
   final Duration flushEvery;
   final Duration retryFirst;
   final Duration retryMax;
 
-  /// Rows per node per second the broker sends at most.
+  /// Rows per second the broker sends at most (the engine takes up to
+  /// 20; `FlowWatchService.maxHz`).
   final int maxHz;
 
   /// How long the broker runs one preview (spec 06: 10 min).
@@ -88,6 +102,9 @@ class FlowPreviewService extends DisposableServiceInterface {
   StreamSubscription<Value>? _sub;
   Timer? _wait;
   Timer? _flush;
+
+  /// Runs while a field is typed into: [typingDebounce] after the last key.
+  Timer? _typing;
   var _failures = 0;
   var _off = false;
   var _invalid = false;
@@ -111,6 +128,14 @@ class FlowPreviewService extends DisposableServiceInterface {
     }
     _failures = 0;
     _later(Duration.zero);
+  }
+
+  /// A text or a number is typed into a field of the draft: the
+  /// definitions [show] gets until [typingDebounce] after the last call
+  /// wait that long, not [debounce].
+  void typing() {
+    _typing?.cancel();
+    _typing = Timer(typingDebounce, () => _typing = null);
   }
 
   /// Previews [def] at [dataflows] (`wy/<site>/dataflows`); null for either
@@ -139,7 +164,7 @@ class FlowPreviewService extends DisposableServiceInterface {
       }
       return;
     }
-    _later(debounce);
+    _later(_typing == null ? debounce : typingDebounce);
   }
 
   void _later(Duration d) {
@@ -293,5 +318,7 @@ class FlowPreviewService extends DisposableServiceInterface {
     detach();
     _flush?.cancel();
     _flush = null;
+    _typing?.cancel();
+    _typing = null;
   }
 }

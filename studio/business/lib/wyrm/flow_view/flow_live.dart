@@ -43,6 +43,44 @@ List<String> liveKeysOf(
     ?publishedKey(root, flow, b),
 }.toList();
 
+/// Where a block's view read a live value from.
+enum LiveSource {
+  /// The watch's values of the deployed version.
+  watch,
+
+  /// The preview's values of the draft.
+  preview,
+
+  /// The site's live values ([FlowLive.values]).
+  tree,
+}
+
+/// One live value a block's view read, and what it held then (null: none).
+final class LiveRead {
+  const LiveRead(this.from, this.key, this.value);
+
+  final LiveSource from;
+  final String key;
+  final LiveValue? value;
+}
+
+/// The live values read through a [FlowLive] since the last [take]: what
+/// one block's view depends on. While each of them holds what it held, the
+/// view comes out the same and is not made again (`flowViewOf`).
+final class LiveReads {
+  var _now = <LiveRead>[];
+
+  void add(LiveSource from, String key, LiveValue? value) =>
+      _now.add(LiveRead(from, key, value));
+
+  /// The reads since the last call.
+  List<LiveRead> take() {
+    final r = _now;
+    _now = [];
+    return r;
+  }
+}
+
 /// The live values of the editor's blocks (spec §3, §12): the preview's,
 /// the deployed version's watch, the tree's values of the points, and what
 /// a field holds when no sample of its own came yet.
@@ -59,6 +97,7 @@ final class FlowLive {
     required this.values,
     required this.previewing,
     required this.differs,
+    this.reads,
   });
 
   /// `wy/<site>`.
@@ -90,6 +129,16 @@ final class FlowLive {
   /// The flow differs from the deployed version.
   final bool differs;
 
+  /// Told every live value [of] reads, when given.
+  final LiveReads? reads;
+
+  /// What [r] reads holds now.
+  LiveValue? now(LiveRead r) => switch (r.from) {
+    LiveSource.watch => ports[r.key],
+    LiveSource.preview => previewPorts[r.key],
+    LiveSource.tree => values[r.key],
+  };
+
   /// The values the blocks show now: the preview's or the watch's.
   IMap<String, LiveValue> get shown => previewing ? previewPorts : ports;
 
@@ -120,19 +169,35 @@ final class FlowLive {
     final ports = eid == null
         ? null
         : (previewing ? previewPorts : (same ? this.ports : null));
+    final from = previewing ? LiveSource.preview : LiveSource.watch;
+    LiveValue? portAt(String k) {
+      if (ports == null) {
+        return null;
+      }
+      final v = ports[k];
+      reads?.add(from, k, v);
+      return v;
+    }
+
+    LiveValue? valueAt(String k) {
+      final v = values[k];
+      reads?.add(LiveSource.tree, k, v);
+      return v;
+    }
+
     final point = isPoint(b.type) ? pointOf(b) : null;
     final pub = previewing || !same || inside
         ? null
         : publishedKey(root, flow, b);
     final tree = pub != null
-        ? values[pub]
-        : (point == null ? null : values[fullKey(root, point)]);
+        ? valueAt(pub)
+        : (point == null ? null : valueAt(fullKey(root, point)));
     final inPrefix = portKey(PortSide.input, b.id, '');
     final outPrefix = portKey(PortSide.output, b.id, '');
     final instance = d != null && isInstance(b.type);
     LiveValue? look(String k) {
       final at = eid == null ? null : engineKeyOf(d, b, eid, k);
-      final v = at == null ? null : ports?[at];
+      final v = at == null ? null : portAt(at);
       if (v != null) {
         return v;
       }
@@ -186,7 +251,7 @@ final class FlowLive {
           final to = deployed?.blocks[e.to];
           final key = to == null ? null : publishedKey(root, flow, to);
           if (e.from == b.id && e.fromPort == port && key != null) {
-            if (values[key] case final v?) {
+            if (valueAt(key) case final v?) {
               return v;
             }
           }
@@ -208,7 +273,7 @@ final class FlowLive {
             ? null
             : look(portKey(PortSide.input, b.id, inPort));
       }
-      if (ports?[portKey(PortSide.param, b.id, f.name)] case final v?) {
+      if (portAt(portKey(PortSide.param, b.id, f.name)) case final v?) {
         return v;
       }
       return switch (b.paramOr(f.name, f.spec?.defaultValue)) {

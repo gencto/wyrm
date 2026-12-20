@@ -427,7 +427,12 @@ bool previewingOf(AppState s, FlowBase base) {
 }
 
 /// The live values of [base]'s blocks in [s].
-FlowLive flowLiveOf(AppState s, FlowBase base, {required bool previewing}) {
+FlowLive flowLiveOf(
+  AppState s,
+  FlowBase base, {
+  required bool previewing,
+  LiveReads? reads,
+}) {
   final values = s.live.values;
   return FlowLive(
     root: base.root,
@@ -441,6 +446,7 @@ FlowLive flowLiveOf(AppState s, FlowBase base, {required bool previewing}) {
     values: {for (final k in base.liveKeys) k: values[k]},
     previewing: previewing,
     differs: base.differs,
+    reads: reads,
   );
 }
 
@@ -452,9 +458,38 @@ List<LiveValue?> _liveOf(AppState s, FlowBase base) => [
 
 final _blocks = Memo<IList<BlockView>>();
 
-/// The blocks last made, by id: a block whose view comes out equal is
-/// kept as the same object, so what draws it can tell it did not change.
-var _blocksShown = const <String, BlockView>{};
+/// A block as last made: its view, and what the view was made from besides
+/// the draft: the live values it read ([LiveReads]), its selection, its
+/// step's mark and what its sink would write.
+final class _Shown {
+  const _Shown({
+    required this.rest,
+    required this.view,
+    required this.reads,
+    required this.selected,
+    required this.step,
+    required this.sink,
+  });
+
+  /// The token of what every block is made from ([_blocksRest]).
+  final Object rest;
+  final BlockView view;
+  final List<LiveRead> reads;
+  final bool selected;
+  final StepMark? step;
+  final LiveValue? sink;
+}
+
+/// The blocks last made, by id. A block is made again only when something
+/// it was made from changed (flow-editor.md §6, "Latency of live
+/// values"): a batch of live values costs the blocks it reaches, not every
+/// block of the flow.
+var _blocksShown = const <String, _Shown>{};
+
+/// A token for what every block is made from besides its own values.
+final _blocksRest = Memo<Object>();
+
+bool _sameValue(LiveValue? a, LiveValue? b) => identical(a, b) || a == b;
 final _wires = Memo<IList<WireView>>();
 final _inspector = Memo<InspectorView?>();
 final _summary = Memo<FlowSummaryView?>();
@@ -506,29 +541,67 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
       ...live,
     ],
     () {
-      final l = flowLiveOf(s, base, previewing: previewing);
-      final made = [
-        for (final x in d?.blocks.values ?? const <FlowBlock>[])
-          blockViewOf(
-            x,
-            base.types[x.type],
-            base.rows[x.id]!,
-            d!,
-            l.of(x),
-            selected: fe.selection.contains(x.id),
-            previewing: previewing,
-            root: root,
-            frames: fe.frames,
-            previewSinks: fe.previewSinks,
-            previewFailed: fe.previewError != null,
-            nodes: s.nodes.table,
-            customBlocks: base.caps.blocks,
-            step: marks[engineIdOf(fe.frames, x.id) ?? x.id],
-          ),
-      ];
-      final kept = keepSame(made, _blocksShown);
-      _blocksShown = {for (final b in kept) b.id: b};
-      return kept.lock;
+      final reads = LiveReads();
+      final l = flowLiveOf(s, base, previewing: previewing, reads: reads);
+      // What every block reads besides its own live values: while it is
+      // the same, a block is made again only when a value it read, its
+      // selection, its step or what its sink would write changed.
+      final rest = _blocksRest.of(
+        [
+          base,
+          previewing,
+          fe.frames,
+          fe.previewError,
+          s.nodes.table,
+        ],
+        Object.new,
+      );
+      final kept = <String, _Shown>{};
+      for (final x in d?.blocks.values ?? const <FlowBlock>[]) {
+        final eid = engineIdOf(fe.frames, x.id) ?? x.id;
+        final selected = fe.selection.contains(x.id);
+        final step = marks[eid];
+        final sink = fe.previewSinks[eid];
+        final old = _blocksShown[x.id];
+        if (old != null &&
+            identical(old.rest, rest) &&
+            old.selected == selected &&
+            old.step == step &&
+            _sameValue(old.sink, sink) &&
+            old.reads.every((r) => _sameValue(l.now(r), r.value))) {
+          kept[x.id] = old;
+          continue;
+        }
+        reads.take();
+        final made = blockViewOf(
+          x,
+          base.types[x.type],
+          base.rows[x.id]!,
+          d!,
+          l.of(x),
+          selected: selected,
+          previewing: previewing,
+          root: root,
+          frames: fe.frames,
+          previewSinks: fe.previewSinks,
+          previewFailed: fe.previewError != null,
+          nodes: s.nodes.table,
+          customBlocks: base.caps.blocks,
+          step: step,
+        );
+        kept[x.id] = _Shown(
+          rest: rest,
+          // A block that comes out equal stays the same object, so what
+          // draws it can tell it did not change.
+          view: old != null && old.view == made ? old.view : made,
+          reads: reads.take(),
+          selected: selected,
+          step: step,
+          sink: sink,
+        );
+      }
+      _blocksShown = kept;
+      return [for (final k in kept.values) k.view].lock;
     },
   );
   final wires = _wires.of(
@@ -791,17 +864,6 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
     ),
   );
 }
-
-/// [made] with every block that equals the one [before] held under its id
-/// replaced by that one: one block's change makes one new object.
-List<BlockView> keepSame(List<BlockView> made, Map<String, BlockView> before) =>
-    [
-      for (final b in made)
-        switch (before[b.id]) {
-          final old? when old == b => old,
-          _ => b,
-        },
-    ];
 
 final _editorSteps = Memo<FlowSteps>();
 final _editorRun = Memo<FlowRun?>();

@@ -14,6 +14,7 @@ import 'package:business/redux/flow_editor/actions/follow_flow_editor_action.dar
 import 'package:business/redux/flow_editor/actions/open_flow_editor_action.dart';
 import 'package:business/redux/flow_editor/actions/paste_blocks_at_action.dart';
 import 'package:business/redux/flow_editor/actions/pick_palette_entry_action.dart';
+import 'package:business/redux/flow_editor/actions/preview_flow_action.dart';
 import 'package:business/redux/flow_editor/actions/rebind_field_action.dart';
 import 'package:business/redux/flow_editor/actions/resize_block_action.dart';
 import 'package:business/redux/flow_editor/actions/save_scope_prompt_action.dart';
@@ -31,6 +32,7 @@ import 'package:business/wyrm/decode/plain_value.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/mappers/block_cfg.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/block_type.dart';
@@ -252,6 +254,65 @@ void main() {
         flowViewOf(s.state, Waiting(s.isWaiting), 'tank').inspector,
         isNotNull,
       );
+    });
+
+    test('the preview waits 300 ms after a typed number or text, 100 ms '
+        'after a choice and after a text saved whole', () {
+      api.streamed.add('$_root/dataflows ▸ preview');
+      s.dispatchSync(PickPaletteEntryAction(EnginePick(bt('expression'))));
+      final expr = now().blocks.values.last.id;
+      FieldId named(String name) => SelectFlowEditor(
+        s.state,
+      ).base.fields[expr]!.firstWhere((f) => f.name == name).id;
+      fakeAsync((time) {
+        int asked() => api.calls.where((c) => c.action == 'preview').length;
+        void wait(int ms) => time.elapse(Duration(milliseconds: ms));
+        void preview() => s.dispatchSync(PreviewFlowAction());
+
+        // The new block itself: one step.
+        preview();
+        wait(100);
+        expect(asked(), 1);
+
+        // A number typed.
+        s.dispatchSync(
+          TypeFieldAction('count', rowOf('count', 'in.step'), '5'),
+        );
+        preview();
+        wait(299);
+        expect(asked(), 1);
+        wait(1);
+        expect(asked(), 2);
+        wait(300);
+
+        // A text typed.
+        s.dispatchSync(TypeFieldAction(expr, named('expr'), 'a + 1'));
+        preview();
+        wait(299);
+        expect(asked(), 2);
+        wait(1);
+        expect(asked(), 3);
+        wait(300);
+
+        // A choice picked.
+        s.dispatchSync(TypeFieldAction(expr, named('trigger'), 'all'));
+        preview();
+        wait(99);
+        expect(asked(), 3);
+        wait(1);
+        expect(asked(), 4);
+
+        // The viewer's Save: the text is whole.
+        s.dispatchSync(
+          TypeFieldAction(expr, named('expr'), 'a + 2', whole: true),
+        );
+        preview();
+        wait(100);
+        expect(asked(), 5);
+
+        s.dispatchSync(PreviewFlowAction(stop: true));
+        time.flushMicrotasks();
+      });
     });
 
     test('a typed number goes into the parameter', () {

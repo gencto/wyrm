@@ -186,6 +186,75 @@ void main() {
       expect(changed.length, lessThan(after.length ~/ 4));
     });
 
+    test('a batch of the watch makes again only the blocks it reaches: an '
+        'unchanged block is the same object (10 rows a second on a large '
+        'flow)', () {
+      final s = stateOf();
+      final before = {for (final b in viewOf(s).blocks) b.id: b};
+      LiveValue v(Object? x) =>
+          LiveValue(time: DateTime.utc(2026), value: plainValueOf(x));
+      final batch = s.copyWith.flowEditor(
+        ports: {'out:c_ack.out': v(49)}.lock,
+      );
+      final after = viewOf(batch).blocks;
+      final changed = {
+        for (final b in after)
+          if (!identical(before[b.id], b)) b.id,
+      };
+      expect(changed, contains('c_ack'));
+      expect(changed.length, lessThan(after.length ~/ 4));
+      for (final b in after) {
+        if (changed.contains(b.id)) {
+          expect(b, isNot(before[b.id]), reason: '${b.id} shows another');
+        } else {
+          expect(identical(b, before[b.id]), isTrue);
+        }
+      }
+      expect(
+        after
+            .firstWhere((b) => b.id == 'c_ack')
+            .rows
+            .firstWhere((r) => r.outPort == 'out')
+            .value,
+        '49',
+      );
+
+      // The same value again (the engine sends a row, nothing moved): an
+      // equal value is no change, every block is the same object.
+      final again = batch.copyWith.flowEditor(
+        ports: {'out:c_ack.out': v(49)}.lock,
+      );
+      final same = viewOf(again).blocks;
+      for (final b in same) {
+        expect(identical(b, after.firstWhere((a) => a.id == b.id)), isTrue);
+      }
+
+      // A value of a port no block shows changes no block.
+      final other = again.copyWith.flowEditor(
+        ports: again.flowEditor.ports.add('out:nobody.out', v(1)),
+      );
+      for (final b in viewOf(other).blocks) {
+        expect(identical(b, after.firstWhere((a) => a.id == b.id)), isTrue);
+      }
+
+      // The value goes: the block shows what it showed before.
+      final gone = other.copyWith.flowEditor(
+        ports: const IMapConst<String, LiveValue>({}),
+      );
+      final back = viewOf(gone).blocks.firstWhere((b) => b.id == 'c_ack');
+      expect(back, before['c_ack']);
+    });
+
+    test('a selection makes again the blocks selected and let go, no '
+        'other', () {
+      final s = stateOf();
+      final before = {for (final b in viewOf(s).blocks) b.id: b};
+      final picked = s.copyWith.flowEditor(selection: {'c_ack'}.lock);
+      for (final b in viewOf(picked).blocks) {
+        expect(identical(b, before[b.id]), b.id != 'c_ack', reason: b.id);
+      }
+    });
+
     test('what the editor follows', () {
       final f = viewOf(stateOf()).follow;
       expect(f.watch, contains(ack));
