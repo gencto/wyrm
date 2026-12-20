@@ -177,6 +177,43 @@ void main() {
   final types = catalog(today);
 
   group("fields from today's catalog", () {
+    test('map (spec 06 0.2.44): row, index, label and a column.<c> output '
+        'per name of columns', () {
+      final map = catalog([
+        {
+          'type': 'map',
+          'category': 'Progress',
+          'description': 'Inside an own block that a repeat runs.',
+          'inputs': <String>[],
+          'outputs': ['row', 'index', 'label'],
+          'dyn_outputs': {
+            'param': 'columns',
+            'prefix': 'column.',
+            'default': <String>[],
+          },
+          'params': [
+            {'name': 'columns', 'type': 'array', 'required': false},
+          ],
+        },
+      ])['map']!;
+      final none = fieldsOf(map, block('m', 'map'));
+      expect(
+        [for (final f in none) ?f.outPort],
+        ['row', 'index', 'label'],
+      );
+      final two = fieldsOf(
+        map,
+        block('m', 'map', {
+          'columns': ['kw', 'zone'],
+        }),
+      );
+      expect(
+        [for (final f in two) ?f.outPort],
+        containsAllInOrder(['column.kw', 'column.zone']),
+      );
+      expect([for (final f in two) ?f.inPort], isEmpty, reason: 'no inputs');
+    });
+
     test('scale, linear: in · k · b · out; the range fields are not shown', () {
       final b = block('scale1', 'scale');
       final rows = rowsOf(types['scale'], b);
