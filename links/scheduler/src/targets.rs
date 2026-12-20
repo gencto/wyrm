@@ -433,13 +433,8 @@ pub fn defs_from_value(v: &Value, by: Option<(&str, &Rights)>) -> Result<Vec<Tar
 
 /// The next target number of a definition: as saved, and past every `t<n>` id. A number that
 /// does not fit, or an id `t<n>` with no number after it, is refused: ids are never reused.
-pub fn next_target(saved: Option<&Value>, defs: &[TargetDef]) -> Result<u32, AppError> {
-    let saved = match saved {
-        None | Some(Value::Null) => 1,
-        Some(Value::UInt(n)) => u32::try_from(*n)
-            .map_err(|_| invalid("next_target", format!("at most {}", u32::MAX)))?,
-        Some(_) => return Err(invalid("next_target", "a whole number")),
-    };
+pub fn next_target(saved: Option<u32>, defs: &[TargetDef]) -> Result<u32, AppError> {
+    let saved = saved.unwrap_or(1);
     let mut past = 1;
     for (i, d) in defs.iter().enumerate() {
         let Some(n) = d.id.strip_prefix('t').and_then(|n| n.parse::<u32>().ok()) else {

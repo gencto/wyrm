@@ -17,6 +17,7 @@
 //! The params (a map, validated in `start`): `default_tz` (IANA name, default `UTC`), the zone
 //! of a schedule added without `tz` and of a DSA import (a WASM app cannot read the host zone).
 
+mod decode;
 pub mod limits;
 mod store;
 mod targets;
@@ -29,8 +30,7 @@ use wyrm_core::{Quality, Sample, Status, Value};
 use wyrm_link_api::{App, AppError, Host, Level, ReqId, SubId, TimerId, Who};
 use wyrm_schedule::{
     dsa, next_transition, occurrences, schedule_from_value, state_at, valid_id, validate,
-    value_from_json, value_to_json, Compiled, Event, Invalid, Micros, Rule, Schedule, Source,
-    State, MAX_EVENTS,
+    value_to_json, Compiled, Event, Invalid, Micros, Rule, Schedule, Source, State, MAX_EVENTS,
 };
 
 use limits::{
@@ -787,48 +787,44 @@ impl Scheduler {
         let json = req_str(m, "json")?;
         let id = opt_str(m, "id")?.filter(|i| !i.is_empty());
         let overwrite = opt_bool(m, "overwrite")?.unwrap_or(false);
-        let parsed: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|e| invalid("json", format!("not valid JSON: {e}")))?;
-        let new = if parsed.get("format").is_some() {
-            let v = value_from_json(&parsed);
-            let (mut s, t) = schedule_from_value(&v).map_err(|e| refused(e, None))?;
-            if let Some(id) = id {
-                s.id = id;
-                validate(&s).map_err(|e| refused(e, None))?;
-            }
-            let by = who.subject.clone().unwrap_or_default();
-            let targets = match &t {
-                Value::Array(a) if !a.is_empty() => {
-                    let rights = targets::author_rights(who)?;
-                    targets::defs_from_value(&t, Some((&by, &rights)))?
+        let new = match decode::import_file(&json)? {
+            decode::ImportFile::Own(v) => {
+                let (mut s, t) = schedule_from_value(&v).map_err(|e| refused(e, None))?;
+                if let Some(id) = id {
+                    s.id = id;
+                    validate(&s).map_err(|e| refused(e, None))?;
                 }
-                _ => targets::defs_from_value(&t, None)?,
-            };
-            let saved = match &v {
-                Value::Map(m) => m.get("next_target"),
-                _ => None,
-            };
-            store::Loaded {
-                next_target: targets::next_target(saved, &targets)?,
-                schedule: s,
-                targets,
-            }
-        } else {
-            let id = match (id, parsed.get("name")) {
-                (Some(id), _) => id,
-                (None, Some(serde_json::Value::String(n))) if valid_id(n) => n.clone(),
-                _ => {
-                    return Err(invalid(
-                        "id",
-                        "required: the DSA export's name is not an id",
-                    ))
+                let by = who.subject.clone().unwrap_or_default();
+                let targets = match &t {
+                    Value::Array(a) if !a.is_empty() => {
+                        let rights = targets::author_rights(who)?;
+                        targets::defs_from_value(&t, Some((&by, &rights)))?
+                    }
+                    _ => targets::defs_from_value(&t, None)?,
+                };
+                store::Loaded {
+                    next_target: targets::next_target(decode::next_target(&v)?, &targets)?,
+                    schedule: s,
+                    targets,
                 }
-            };
-            store::Loaded {
-                schedule: dsa::import(&json, &id, &self.default_tz)
-                    .map_err(|e| refused(e, None))?,
-                targets: Vec::new(),
-                next_target: 1,
+            }
+            decode::ImportFile::Dsa { name } => {
+                let id = match (id, name) {
+                    (Some(id), _) => id,
+                    (None, Some(n)) if valid_id(&n) => n,
+                    _ => {
+                        return Err(invalid(
+                            "id",
+                            "required: the DSA export's name is not an id",
+                        ))
+                    }
+                };
+                store::Loaded {
+                    schedule: dsa::import(&json, &id, &self.default_tz)
+                        .map_err(|e| refused(e, None))?,
+                    targets: Vec::new(),
+                    next_target: 1,
+                }
             }
         };
         let id = new.schedule.id.clone();

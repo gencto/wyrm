@@ -18,6 +18,7 @@ use wyrm_core::{Status, Value};
 use wyrm_link_api::{AppError, Host};
 use wyrm_schedule::{schedule_from_value, schedule_to_value, Micros, Schedule, Source, State};
 
+use crate::decode;
 use crate::targets::{self, TargetDef};
 
 pub const INDEX: &str = "index";
@@ -34,22 +35,6 @@ pub fn outcome_key(schedule: &str, target: &str) -> String {
 
 pub fn held_key(schedule: &str) -> String {
     format!("h/{schedule}")
-}
-
-/// An instant: CBOR gives back a positive integer as unsigned.
-fn instant(v: Option<Value>) -> Option<Micros> {
-    match v? {
-        Value::Int(n) => Some(n),
-        Value::UInt(n) => Micros::try_from(n).ok(),
-        _ => None,
-    }
-}
-
-fn text(v: Option<Value>) -> Option<String> {
-    match v? {
-        Value::Str(s) => Some(s),
-        _ => None,
-    }
 }
 
 fn internal(e: impl ToString) -> AppError {
@@ -100,10 +85,7 @@ pub fn load_schedule(host: &dyn Host, id: &str) -> Result<Loaded, String> {
         return Err(format!("stored under {id} but its id is {}", s.id));
     }
     let defs = targets::defs_from_value(&t, None).map_err(|e| e.msg)?;
-    let saved = match &v {
-        Value::Map(m) => m.get("next_target"),
-        _ => None,
-    };
+    let saved = decode::next_target(&v).map_err(|e| e.msg)?;
     Ok(Loaded {
         next_target: targets::next_target(saved, &defs).map_err(|e| e.msg)?,
         schedule: s,
@@ -143,15 +125,8 @@ pub fn encode_outcome(o: &Outcome) -> Result<Vec<u8>, AppError> {
 /// The record of target `t` of schedule `s`; an absent or unreadable one is none.
 pub fn load_outcome(host: &dyn Host, s: &str, t: &str) -> Option<Outcome> {
     let bytes = host.store_get(&outcome_key(s, t))?;
-    let Ok(Value::Map(mut m)) = wyrm_core::codec::from_slice::<Value>(&bytes) else {
-        return None;
-    };
-    Some(Outcome {
-        value: m.remove("value")?,
-        source: text(m.remove("source"))?,
-        outcome: text(m.remove("outcome"))?,
-        valid_until: instant(m.remove("valid_until")),
-    })
+    let v = wyrm_core::codec::from_slice::<Value>(&bytes).ok()?;
+    decode::outcome(v).ok()
 }
 
 /// The held moment of a state (none for a window state or the default).
@@ -170,16 +145,8 @@ pub fn encode_held(s: &State) -> Option<Result<Vec<u8>, AppError>> {
 /// The moment schedule `s` held when it was saved; an absent or unreadable one is none.
 pub fn load_held(host: &dyn Host, s: &str) -> Option<State> {
     let bytes = host.store_get(&held_key(s))?;
-    let Ok(Value::Map(mut m)) = wyrm_core::codec::from_slice::<Value>(&bytes) else {
-        return None;
-    };
-    Some(State {
-        source: Source::Moment {
-            id: text(m.remove("event"))?,
-            at: instant(m.remove("at"))?,
-        },
-        value: m.remove("value")?,
-    })
+    let v = wyrm_core::codec::from_slice::<Value>(&bytes).ok()?;
+    decode::held(v).ok()
 }
 
 /// The ids in the index; an unreadable index is empty (logged by the caller).
@@ -187,17 +154,8 @@ pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
     let Some(bytes) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    match wyrm_core::codec::from_slice::<Value>(&bytes) {
-        Ok(Value::Array(items)) => Ok(items
-            .into_iter()
-            .filter_map(|v| match v {
-                Value::Str(s) => Some(s),
-                _ => None,
-            })
-            .collect()),
-        Ok(_) => Err("the index is not an array".into()),
-        Err(e) => Err(e.to_string()),
-    }
+    let v = wyrm_core::codec::from_slice::<Value>(&bytes).map_err(|e| e.to_string())?;
+    decode::index(v).map_err(|e| e.to_string())
 }
 
 pub fn encode_index(ids: &[String]) -> Result<Vec<u8>, AppError> {
