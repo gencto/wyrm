@@ -295,6 +295,95 @@ pub fn check(def: &FlowDef) -> Result<(), StepError> {
     Ok(())
 }
 
+/// The suffix of the second node a `step` or `run` block is in the cycle check: what its
+/// progress tells it (`~` is in no node id).
+const TOLD_HALF: &str = "~told";
+
+/// A node of the cycle check as the error shows it: a block's told half under its own id.
+pub fn shown(node: &str) -> &str {
+    node.strip_suffix(TOLD_HALF).unwrap_or(node)
+}
+
+/// The links of the compiler's cycle check (step 5) with what step references add (ADR 0076).
+///
+/// A `step` or `run` block is two nodes there: `<node>` takes its inputs and sends its other
+/// outputs (a `run`'s echo of `start`), `<node>~told` sends what the progress tells it (a
+/// step's `state`/`changed`, a run's `state`/`done`/`failed`). A report changes a step and
+/// its run: a reporter (`step_report`, an action block with `step`, a `step` block by its own
+/// inputs) links to its step's and its pipeline's run's told node; a `run` (its `start`) links
+/// to its own and to every step of its pipeline. A reference that names no step makes no link
+/// (step 7b refuses it). Wired edges come first, as `(from, to)` node names.
+pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
+    let told = |node: &str, port: &str| {
+        let ty = def
+            .nodes
+            .get(node)
+            .map(|n| n.ty.as_str())
+            .unwrap_or_default();
+        let yes = match Block::from_name(ty) {
+            Some(Block::Step) => StepOutput::from_name(port).is_some(),
+            Some(Block::Run) => RunOutput::from_name(port).is_some(),
+            _ => false,
+        };
+        if yes {
+            format!("{node}{TOLD_HALF}")
+        } else {
+            node.to_owned()
+        }
+    };
+    let mut links: Vec<(String, String)> = def
+        .edges
+        .iter()
+        .map(|e| (told(&e.from.node, &e.from.port), e.to.node.clone()))
+        .collect();
+    let mut steps: BTreeMap<String, (&str, &str)> = BTreeMap::new();
+    let mut runs: BTreeMap<&str, &str> = BTreeMap::new();
+    for (node, n) in &def.nodes {
+        match Block::from_name(&n.ty) {
+            Some(Block::Step) => {
+                if let Some(id) = decode::step_id(&n.cfg) {
+                    steps.insert(full_name(node, id), (node, decode::pipeline(&n.cfg)));
+                }
+            }
+            Some(Block::Run) => {
+                runs.insert(decode::pipeline(&n.cfg), node);
+            }
+            _ => {}
+        }
+    }
+    let mut report = |from: &str, step: &str, pipeline: &str| {
+        links.push((from.to_owned(), format!("{step}{TOLD_HALF}")));
+        if let Some(run) = runs.get(pipeline) {
+            links.push((from.to_owned(), format!("{run}{TOLD_HALF}")));
+        }
+    };
+    for (node, pipeline) in steps.values() {
+        report(node, node, pipeline);
+    }
+    for (node, n) in &def.nodes {
+        if Reporter::from_name(&n.ty).is_none() {
+            continue;
+        }
+        let Some(full) = decode::step_ref(&n.cfg)
+            .and_then(|step| resolve_in(|f| steps.contains_key(f), node, step))
+        else {
+            continue;
+        };
+        if let Some((target, pipeline)) = steps.get(&full) {
+            report(node, target, pipeline);
+        }
+    }
+    for (pipeline, run) in &runs {
+        links.push(((*run).to_owned(), format!("{run}{TOLD_HALF}")));
+        for (node, p) in steps.values() {
+            if p == pipeline {
+                links.push(((*run).to_owned(), format!("{node}{TOLD_HALF}")));
+            }
+        }
+    }
+    links
+}
+
 /// Ports and config check of `step`, `step_report` and `run` (compiler step 3). The names are
 /// checked at step 7b ([`check`]).
 pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {

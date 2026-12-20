@@ -466,3 +466,104 @@ async fn publication_is_paced_and_the_last_state_goes_out() {
     assert!(burst, "the burst went out as its last state");
     task.abort();
 }
+
+#[test]
+fn step_references_count_as_edges_in_the_cycle_check() {
+    let with_edges = |nodes: &[(&str, Value)], edges: &[(&str, &str)]| {
+        let mut f = flow(nodes);
+        if let Value::Map(m) = &mut f {
+            let e = edges
+                .iter()
+                .map(|(a, b)| Value::Array(vec![Value::from(*a), Value::from(*b)]))
+                .collect();
+            m.insert("edges".into(), Value::Array(e));
+        }
+        def::compile(&f).map(|_| ()).map_err(|e| e.to_string())
+    };
+    let report = map(&[
+        ("type", Value::from("step_report")),
+        ("step", Value::from("x")),
+    ]);
+    // a step's change wired back into a reporter of the same step
+    let e = with_edges(
+        &[("a", step("x")), ("r", report.clone())],
+        &[("a.changed", "r.done")],
+    )
+    .unwrap_err();
+    assert!(e.starts_with("edges: cycle "), "{e}");
+    // the same loop through a delay
+    let delay = map(&[("type", Value::from("delay")), ("ms", Value::Float(100.0))]);
+    with_edges(
+        &[("a", step("x")), ("r", report), ("d", delay)],
+        &[("a.changed", "d.in"), ("d.out", "r.done")],
+    )
+    .unwrap();
+    // through an action block's `step` field
+    let call = map(&[
+        ("type", Value::from("invoke")),
+        ("path", Value::from("downstream/m/p")),
+        ("action", Value::from("count")),
+        ("step", Value::from("x")),
+    ]);
+    let e = with_edges(
+        &[("a", step("x")), ("call", call.clone())],
+        &[("a.changed", "call.trigger")],
+    )
+    .unwrap_err();
+    assert!(e.starts_with("edges: cycle "), "{e}");
+    // a run's end wired back into its start
+    let run = map(&[("type", Value::from("run"))]);
+    let e = with_edges(
+        &[("go", run.clone()), ("a", step("x"))],
+        &[("go.done", "go.start")],
+    )
+    .unwrap_err();
+    assert!(e.starts_with("edges: cycle "), "{e}");
+    // a step's change into the run's start: the run tells the step on a start
+    let e = with_edges(
+        &[("go", run.clone()), ("a", step("x"))],
+        &[("a.changed", "go.start")],
+    )
+    .unwrap_err();
+    assert!(e.starts_with("edges: cycle "), "{e}");
+    // an action block that the run starts and that reports: no loop
+    with_edges(
+        &[("go", run), ("a", step("x")), ("call", call)],
+        &[("go.start", "call.trigger")],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_reference_inside_a_custom_block_is_an_edge_after_naming() {
+    // block `b`: a step `x` and a reporter of it; the instance wires the step's change back
+    let inner = map(&[
+        (
+            "nodes",
+            map(&[
+                ("s", step("x")),
+                (
+                    "r",
+                    map(&[
+                        ("type", Value::from("step_report")),
+                        ("step", Value::from("x")),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "edges",
+            Value::Array(vec![Value::Array(vec![
+                Value::from("s.changed"),
+                Value::from("r.done"),
+            ])]),
+        ),
+    ]);
+    let mut f = flow(&[("j1", map(&[("type", Value::from("block:b"))]))]);
+    if let Value::Map(m) = &mut f {
+        m.insert("blocks".into(), map(&[("b", inner)]));
+    }
+    let e = def::compile(&f).unwrap_err().to_string();
+    assert!(e.starts_with("edges: cycle "), "{e}");
+    assert!(e.contains("j1/r") && e.contains("j1/s"), "{e}");
+}

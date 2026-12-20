@@ -363,7 +363,7 @@ pub fn start(
     let (flush, flush_rx) = watch::channel(0u64);
     let wired: std::collections::HashSet<&str> =
         def.edges.iter().map(|e| e.to.node.as_str()).collect();
-    let mut built: Vec<(String, u32, bool, Option<String>, Box<dyn Node>)> = Vec::new();
+    let mut built: Vec<(String, u32, Counted, Box<dyn Node>)> = Vec::new();
     for (id, n) in &def.nodes {
         let mut node = nodes::build_with(&n.ty, &def.id, id, &n.cfg, artifacts, mode)?;
         // no edge into it: a pure block calculates once at the start (spec 06 0.2.30)
@@ -379,10 +379,15 @@ pub fn start(
         let command = matches!(n.ty.as_str(), "invoke" | "set");
         // the action block's `step` field: its events report into that step (ADR 0076)
         let step = command.then(|| progress.command_step(id, &n.cfg)).flatten();
-        built.push((id.clone(), n.hash, command, step, node));
+        let counted = Counted {
+            stats: stats.clone(),
+            command,
+            step: step.map(|s| (progress.clone(), s)),
+        };
+        built.push((id.clone(), n.hash, counted, node));
     }
     let mut tasks = Vec::new();
-    for (id, hash, command, step, node) in built {
+    for (id, hash, counted, node) in built {
         let inbox = inboxes[&id].clone();
         let inj_box = inbox.clone();
         let inject: nodes::Inject = Arc::new(move |port: &str, m: Msg| inj_box.push_now(port, m));
@@ -400,11 +405,7 @@ pub fn start(
             flush_rx.clone(),
             panics.clone(),
             probe.clone(),
-            Counted {
-                stats: stats.clone(),
-                command,
-                step: step.map(|s| (progress.clone(), s)),
-            },
+            counted,
         )));
     }
     Ok(Running {

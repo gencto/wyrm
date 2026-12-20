@@ -1381,20 +1381,23 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
             }
         }
     }
-    // 5. acyclic, except through `delay`
+    // 5. acyclic, except through `delay`; a step reference links too (ADR 0076)
+    let links = crate::progress::cycle_links(def);
     let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for e in &def.edges {
-        if def.nodes.get(&e.to.node).is_some_and(|n| n.ty == "delay") {
+    for (from, to) in &links {
+        if def.nodes.get(to).is_some_and(|n| n.ty == "delay") {
             continue;
         }
-        adj.entry(e.from.node.as_str())
-            .or_default()
-            .push(e.to.node.as_str());
+        adj.entry(from.as_str()).or_default().push(to.as_str());
     }
     let mut done = BTreeSet::new();
-    for start in def.nodes.keys() {
+    for start in adj.keys() {
         let mut path = Vec::new();
         if let Some(cycle) = find_cycle(start, &adj, &mut path, &mut done) {
+            let cycle = cycle
+                .iter()
+                .map(|n| crate::progress::shown(n).to_owned())
+                .collect();
             return Err(DefError::Cycle { cycle });
         }
     }

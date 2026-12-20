@@ -828,6 +828,12 @@ field) finds the nearest step: first on its own level, then outwards. A
 block's input wired to `<inner>.step` passes the id of a step of the flow that
 uses the block.
 
+A report is a link too, though no wire shows it: from the reporter to the
+outputs of its step (`state`, `changed`) and of its pipeline's `run` (`state`,
+`done`, `failed`); and from `run.start` to the outputs of every step of the
+pipeline. A loop through such a link needs a `delay`, as a wired loop does: a
+step's `changed` wired back into a reporter of the same step is refused.
+
 The compiler refuses a flow when a step id is not a name, when two steps have
 one full name, when a reference names no step, or when a pipeline has two `run`
 blocks.
