@@ -1776,9 +1776,10 @@ impl Control {
         let skipped = w
             .manifest
             .section(SectionName::Data)
-            .and_then(|s| s.info.get("skipped"))
-            .and_then(serde_json::Value::as_u64)
-            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
+            .and_then(|s| {
+                serde_json::from_value::<DataInfo>(serde_json::Value::Object(s.info.clone())).ok()
+            })
+            .map_or(0, |i| u32::try_from(i.skipped).unwrap_or(u32::MAX));
         Ok(LinkBackup {
             link: id.to_owned(),
             version: package.map(|p| p.version).unwrap_or_default(),
@@ -2642,6 +2643,15 @@ pub(super) async fn invoke(
         }
         _ => super::restore::invoke(ctl, rest, action, args, sub).await,
     }
+}
+
+/// The `info` of a link backup's `data` section as [`Control::stage_link_data`]'s caller writes
+/// it; `files` is shown, never read back.
+#[derive(serde::Deserialize)]
+struct DataInfo {
+    /// Entries that are not files, not copied.
+    #[serde(default)]
+    skipped: u64,
 }
 
 #[cfg(test)]
