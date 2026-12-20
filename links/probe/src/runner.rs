@@ -8,6 +8,11 @@ use std::time::{Duration, Instant};
 use wyrm_core::Value;
 use wyrm_gateway_client::{Conn, Event};
 
+/// Whole milliseconds of `d`; past `u64::MAX` (585 million years) it saturates.
+fn ms_of(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 type Log = Arc<Mutex<Vec<(Instant, Event)>>>;
 
 /// An open `list` or `subscribe` stream and what it delivered.
@@ -181,7 +186,7 @@ async fn expect(
             let l = log.lock().unwrap_or_else(|p| p.into_inner());
             for (t, ev) in l.iter().filter(|(t, _)| *t >= since) {
                 if let Some(d) = hit(ev) {
-                    return Ok(((*t - since).as_millis() as u64, d));
+                    return Ok((ms_of(*t - since), d));
                 }
             }
             if l.iter().any(|(t, ev)| *t >= since && *ev == Event::Closed) {
@@ -458,12 +463,12 @@ pub async fn run(conn: &Conn, sc: &Scenario, mut vars: BTreeMap<String, String>)
         match r {
             Ok((ms, d)) => {
                 row.ok = Some(true);
-                row.ms = Some(ms.unwrap_or(t0.elapsed().as_millis() as u64));
+                row.ms = Some(ms.unwrap_or(ms_of(t0.elapsed())));
                 row.detail = d;
             }
             Err(e) => {
                 row.ok = Some(false);
-                row.ms = Some(t0.elapsed().as_millis() as u64);
+                row.ms = Some(ms_of(t0.elapsed()));
                 row.detail = e;
                 failed = true;
             }
@@ -475,12 +480,14 @@ pub async fn run(conn: &Conn, sc: &Scenario, mut vars: BTreeMap<String, String>)
         .chain(subs.into_iter().map(|f| (String::new(), f)))
     {
         f.task.abort();
-        let _ = conn.unsubscribe(f.id).await;
+        if let Err(e) = conn.unsubscribe(f.id).await {
+            tracing::debug!("probe: unsubscribe {}: {e}", f.id);
+        }
     }
     Report {
         name: sc.name.clone(),
         rows,
-        ms: started.elapsed().as_millis() as u64,
+        ms: ms_of(started.elapsed()),
     }
 }
 
