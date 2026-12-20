@@ -46,7 +46,7 @@ use limits::{
 };
 use model::{
     escalation, inhibit, invalid, parse_instant, parse_source, parse_timerange, record_value,
-    stored_u64, valid_id, value_from_json, value_to_json, AlarmType, ClassDef, Map, Note, Record,
+    refused, valid_id, value_from_json, value_to_json, AlarmType, ClassDef, Map, Note, Record,
     WatchDef,
 };
 use sinks::{Sink, SinkDef};
@@ -147,25 +147,27 @@ struct Params {
     max_records: u64,
 }
 
+/// The link's params: a map of the two names below, or `null` for their defaults. Unlike a
+/// stored map, a name this build does not know is refused: params are written for this
+/// build.
 fn params(config: &Value) -> Result<Params, AppError> {
-    let m = match config {
-        Value::Map(m) => m.clone(),
-        Value::Null => Map::new(),
-        _ => return Err(invalid("params", "a map")),
+    let mut m = match config {
+        Value::Null => wyrm_core::decode::Record::default(),
+        v => wyrm_core::decode::Record::at("params", v.clone()).map_err(refused)?,
     };
-    for k in m.keys() {
-        if !matches!(k.as_str(), "retention_days" | "max_records") {
-            return Err(invalid(&format!("params.{k}"), "unknown"));
-        }
+    let retention_days = m.opt("retention_days").map_err(refused)?;
+    let max_records = m.opt("max_records").map_err(refused)?;
+    if let Some(k) = m.rest().into_keys().next() {
+        return Err(invalid(&format!("params.{k}"), "unknown"));
     }
-    let retention_days = stored_u64(&m, "retention_days")?.unwrap_or(DEFAULT_RETENTION_DAYS);
+    let retention_days = retention_days.unwrap_or(DEFAULT_RETENTION_DAYS);
     if !(1..=MAX_RETENTION_DAYS).contains(&retention_days) {
         return Err(invalid(
             "params.retention_days",
             format!("1 to {MAX_RETENTION_DAYS}"),
         ));
     }
-    let max_records = stored_u64(&m, "max_records")?.unwrap_or(DEFAULT_MAX_RECORDS);
+    let max_records = max_records.unwrap_or(DEFAULT_MAX_RECORDS);
     if !(PAGE..=MAX_MAX_RECORDS).contains(&max_records) {
         return Err(invalid(
             "params.max_records",
@@ -1315,7 +1317,7 @@ impl Alarm {
         let overwrite = a.overwrite;
         let parsed: serde_json::Value = serde_json::from_str(&a.json)
             .map_err(|e| invalid("json", format!("not valid JSON: {e}")))?;
-        let mut def = ClassDef::from_value(&value_from_json(&parsed))?;
+        let mut def = ClassDef::from_value(value_from_json(&parsed))?;
         def.validate()?;
         if def.watches.len() > MAX_WATCHES_PER_CLASS {
             return Err(exhausted(format!(
@@ -1752,10 +1754,7 @@ impl Alarm {
     fn get_notes(&self, cx: &dyn Host, a: RecordArg, who: &Who) -> Result<Value, AppError> {
         let r = self.record(cx, Self::record_id(&a.id)?)?;
         reader_may(who, &r.source)?;
-        let Value::Map(mut v) = r.to_value(true) else {
-            return Ok(Value::Array(Vec::new()));
-        };
-        Ok(v.remove("notes").unwrap_or(Value::Array(Vec::new())))
+        Ok(r.notes_value(true))
     }
 
     /// The first record's creation time of page `n` (a page holds its records by id).
