@@ -1552,7 +1552,7 @@ fn prefixed_json(text: &str) -> Option<(&str, Json)> {
         return None;
     }
     let json = serde_json::from_str(rest).ok()?;
-    Some((&text[..text.len() - rest.len()], json))
+    Some((text.split_at(text.len() - rest.len()).0, json))
 }
 
 /// A number in a text that is not JSON (NDJSON, JSONP, a form) equal to a
@@ -1579,7 +1579,7 @@ fn cut(s: &str, n: usize) -> (&str, bool) {
     while !s.is_char_boundary(at) {
         at -= 1;
     }
-    (&s[..at], at < s.len())
+    (s.split_at(at).0, at < s.len())
 }
 
 async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {

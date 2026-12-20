@@ -379,7 +379,11 @@ async fn answer(st: &Shared, seen: &Seen, mode: Mode) -> Resp {
             }
         }
         ("GET", "/offsite") => redirect("http://other.invalid/api/data"),
-        ("GET", p) if p.starts_with("/redirect/") => match p["/redirect/".len()..].parse::<u32>() {
+        ("GET", p) if p.starts_with("/redirect/") => match p
+            .strip_prefix("/redirect/")
+            .unwrap_or_default()
+            .parse::<u32>()
+        {
             Ok(0) => redirect("/api/data"),
             Ok(n) => redirect(&format!("/redirect/{}", n - 1)),
             Err(_) => reply(404, json!({"error": "not found"})),

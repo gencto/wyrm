@@ -1088,11 +1088,14 @@ async fn list_series(t: &mut Transport, args: &Value) -> Result<Value, LinkError
     }
     Ok(Value::Map(BTreeMap::from([
         ("total".into(), Value::UInt(total)),
-        ("truncated".into(), Value::Bool(total as usize > rows.len())),
+        (
+            "truncated".into(),
+            Value::Bool(usize::try_from(total).map_or(true, |t| t > rows.len())),
+        ),
         ("bad_lines".into(), Value::UInt(s.bad_lines as u64)),
         (
             "age_ms".into(),
-            Value::UInt(snap.at.elapsed().as_millis().min(u64::MAX as u128) as u64),
+            Value::UInt(u64::try_from(snap.at.elapsed().as_millis()).unwrap_or(u64::MAX)),
         ),
         ("series".into(), Value::Array(rows)),
     ])))

@@ -80,7 +80,10 @@ impl Selector {
     pub fn parse(text: &str) -> Result<Self, String> {
         let t = text.trim();
         let (name, rest) = match t.find('{') {
-            Some(i) => (t[..i].trim(), &t[i..]),
+            Some(i) => {
+                let (name, rest) = t.split_at(i);
+                (name.trim(), rest)
+            }
             None => (t, ""),
         };
         if !name.is_empty() && !is_metric_name(name) {
@@ -133,8 +136,8 @@ fn matchers(mut r: &str) -> Result<Vec<Matcher>, String> {
         let op_at = r
             .find(['=', '!'])
             .ok_or_else(|| format!("expected a matcher at {:?}", short(r)))?;
-        let label = r[..op_at].trim();
-        let after = &r[op_at..];
+        let (label, after) = r.split_at(op_at);
+        let label = label.trim();
         let (op, after) = if let Some(a) = after.strip_prefix("=~") {
             (Op::Re, a)
         } else if let Some(a) = after.strip_prefix("!~") {
