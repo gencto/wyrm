@@ -50,30 +50,6 @@ impl Def {
         }
         Value::Map(m)
     }
-
-    fn from_value(v: &Value) -> Result<Self, String> {
-        let Value::Map(m) = v else {
-            return Err("not a map".into());
-        };
-        let text = |k: &str| match m.get(k) {
-            Some(Value::Str(s)) => Ok(s.clone()),
-            _ => Err(format!("{k}: text expected")),
-        };
-        Ok(Self {
-            id: text("id")?,
-            display: text("display").unwrap_or_default(),
-            text: text("text")?,
-            enabled: !matches!(m.get("enabled"), Some(Value::Bool(false))),
-            publish_ms: match m.get("publish_ms") {
-                Some(Value::UInt(n)) => *n,
-                Some(Value::Int(n)) if *n > 0 => *n as u64,
-                _ => crate::DEFAULT_PUBLISH_MS,
-            },
-            publish: matches!(m.get("publish"), Some(Value::Bool(true))),
-            created_by: text("created_by").unwrap_or_default(),
-            rights: m.get("rights").and_then(Rights::from_value),
-        })
-    }
 }
 
 fn store_err(e: impl std::fmt::Display) -> AppError {
@@ -84,16 +60,9 @@ pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
     let Some(b) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    match codec::from_slice::<Value>(&b).map_err(|e| e.to_string())? {
-        Value::Array(a) => Ok(a
-            .into_iter()
-            .filter_map(|v| match v {
-                Value::Str(s) => Some(s),
-                _ => None,
-            })
-            .collect()),
-        _ => Err("index: not an array".into()),
-    }
+    let v = codec::from_slice::<Value>(&b).map_err(|e| e.to_string())?;
+    wyrm_core::decode::list("index", v, |path, v| wyrm_core::decode::item(&path, v))
+        .map_err(|e| e.to_string())
 }
 
 pub fn put_index(host: &mut dyn Host, ids: &[String]) -> Result<(), AppError> {
@@ -103,7 +72,8 @@ pub fn put_index(host: &mut dyn Host, ids: &[String]) -> Result<(), AppError> {
 
 pub fn load_def(host: &dyn Host, id: &str) -> Result<Def, String> {
     let b = host.store_get(&key(id)).ok_or("not in the store")?;
-    Def::from_value(&codec::from_slice::<Value>(&b).map_err(|e| e.to_string())?)
+    let v = codec::from_slice::<Value>(&b).map_err(|e| e.to_string())?;
+    crate::decode::def(v).map_err(|e| e.to_string())
 }
 
 pub fn put_def(host: &mut dyn Host, def: &Def) -> Result<(), AppError> {
@@ -131,24 +101,7 @@ pub fn to_json(def: &Def) -> String {
 }
 
 pub fn from_json(s: &str) -> Result<Def, String> {
-    let v: serde_json::Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
-    if v.get("format").and_then(|f| f.as_str()) != Some(FORMAT) {
-        return Err(format!("format: {FORMAT} expected"));
-    }
-    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
-    Ok(Def {
-        id: text("id").ok_or("id: text expected")?,
-        display: text("display").unwrap_or_default(),
-        text: text("text").ok_or("text: text expected")?,
-        enabled: v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true),
-        publish_ms: v
-            .get("publish_ms")
-            .and_then(|x| x.as_u64())
-            .unwrap_or(crate::DEFAULT_PUBLISH_MS),
-        publish: v.get("publish").and_then(|x| x.as_bool()).unwrap_or(false),
-        created_by: String::new(),
-        rights: None,
-    })
+    crate::decode::export(s).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -171,7 +124,7 @@ mod tests {
                 grants: vec![("wy/s/downstream/**".into(), Perm::Read)],
             }),
         };
-        assert_eq!(Def::from_value(&d.to_value()).unwrap(), d);
+        assert_eq!(crate::decode::def(d.to_value()).unwrap(), d);
         // the export carries neither the author nor their rights: an import takes the importer's
         let j = from_json(&to_json(&d)).unwrap();
         assert_eq!(
@@ -179,9 +132,17 @@ mod tests {
             Def {
                 created_by: String::new(),
                 rights: None,
-                ..d
+                ..d.clone()
             }
         );
         assert!(from_json("{}").is_err());
+        // a field of the wrong type is refused with its name, never read as a default
+        let bad = to_json(&d).replace("\"enabled\":false", "\"enabled\":\"no\"");
+        assert!(from_json(&bad).unwrap_err().starts_with("enabled:"));
+        let mut stored = d.to_value();
+        if let Value::Map(m) = &mut stored {
+            m.insert("publish".into(), Value::from("yes"));
+        }
+        assert_eq!(crate::decode::def(stored).unwrap_err().path, "publish");
     }
 }

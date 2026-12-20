@@ -402,7 +402,7 @@ impl SimHost {
 
     /// The rows `get_table` gives `who`.
     pub fn table_as(&mut self, q: &str, who: &Who) -> Vec<Value> {
-        match self.invoke(q, "get_table", Value::Null, who) {
+        match self.invoke(q, "get_table", Value::Map(Default::default()), who) {
             Ok(Value::Map(m)) => match m.get("rows") {
                 Some(Value::Array(a)) => a.clone(),
                 _ => Vec::new(),

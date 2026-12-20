@@ -7253,6 +7253,7 @@ name = "wyrm-link-dql"
 version = "0.3.0"
 dependencies = [
  "jiff",
+ "serde",
  "serde_json",
  "wyrm-core",
  "wyrm-dql",
