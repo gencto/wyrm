@@ -90,14 +90,23 @@ fn u16_at(b: &[u8], i: usize) -> Result<u16, ProtoError> {
         .ok_or_else(|| perr("frame too short"))
 }
 
+/// A length for a 16-bit length field; a longer one is refused.
+fn len16(what: &str, n: usize) -> Result<u16, ProtoError> {
+    u16::try_from(n).map_err(|e| {
+        perr(format!(
+            "{what} of {n} bytes does not fit its length field: {e}"
+        ))
+    })
+}
+
 /// Wrap `payload` (COTP + S7) in a TPKT header.
-pub fn tpkt(payload: &[u8]) -> Vec<u8> {
-    let len = (payload.len() + 4) as u16;
+pub fn tpkt(payload: &[u8]) -> Result<Vec<u8>, ProtoError> {
+    let len = len16("TPKT frame", payload.len() + 4)?;
     let mut out = Vec::with_capacity(payload.len() + 4);
     out.extend_from_slice(&[TPKT_VERSION, 0]);
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(payload);
-    out
+    Ok(out)
 }
 
 /// The length of the first whole TPKT frame in `buf`: `Ok(None)` while it
@@ -129,7 +138,7 @@ pub const LOCAL_TSAP: u16 = 0x0100;
 pub const TPDU_SIZE_CODE: u8 = 0x0A;
 
 /// COTP Connection Request with TPDU size and both TSAPs, in a TPKT.
-pub fn cotp_cr(local_tsap: u16, remote_tsap: u16) -> Vec<u8> {
+pub fn cotp_cr(local_tsap: u16, remote_tsap: u16) -> Result<Vec<u8>, ProtoError> {
     let [lh, ll] = local_tsap.to_be_bytes();
     let [rh, rl] = remote_tsap.to_be_bytes();
     tpkt(&[
@@ -194,7 +203,7 @@ pub fn cotp(frame: &[u8]) -> Result<Cotp<'_>, ProtoError> {
 }
 
 /// One S7 PDU in a COTP DT TPDU, in a TPKT.
-pub fn dt(s7: &[u8]) -> Vec<u8> {
+pub fn dt(s7: &[u8]) -> Result<Vec<u8>, ProtoError> {
     let mut p = Vec::with_capacity(s7.len() + 3);
     p.extend_from_slice(&[2, COTP_DT, COTP_EOT]);
     p.extend_from_slice(s7);
@@ -202,23 +211,23 @@ pub fn dt(s7: &[u8]) -> Vec<u8> {
 }
 
 /// S7 job header (10 bytes) + params + data.
-fn job(pdu_ref: u16, params: &[u8], data: &[u8]) -> Vec<u8> {
+fn job(pdu_ref: u16, params: &[u8], data: &[u8]) -> Result<Vec<u8>, ProtoError> {
     s7_pdu(ROSCTR_JOB, pdu_ref, params, data)
 }
 
-fn s7_pdu(rosctr: u8, pdu_ref: u16, params: &[u8], data: &[u8]) -> Vec<u8> {
+fn s7_pdu(rosctr: u8, pdu_ref: u16, params: &[u8], data: &[u8]) -> Result<Vec<u8>, ProtoError> {
     let mut out = Vec::with_capacity(10 + params.len() + data.len());
     out.extend_from_slice(&[S7_ID, rosctr, 0, 0]);
     out.extend_from_slice(&pdu_ref.to_be_bytes());
-    out.extend_from_slice(&(params.len() as u16).to_be_bytes());
-    out.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    out.extend_from_slice(&len16("S7 parameters", params.len())?.to_be_bytes());
+    out.extend_from_slice(&len16("S7 data", data.len())?.to_be_bytes());
     out.extend_from_slice(params);
     out.extend_from_slice(data);
-    out
+    Ok(out)
 }
 
 /// Setup Communication: one parallel job each way, PDU size `pdu`.
-pub fn setup(pdu_ref: u16, pdu: u16) -> Vec<u8> {
+pub fn setup(pdu_ref: u16, pdu: u16) -> Result<Vec<u8>, ProtoError> {
     let [ph, pl] = pdu.to_be_bytes();
     job(pdu_ref, &[FN_SETUP, 0, 0, 1, 0, 1, ph, pl], &[])
 }
@@ -307,7 +316,7 @@ impl Item {
 /// Read Var of `items`: at most [`MAX_ITEMS`] (the caller checks; a count
 /// that does not fit the count byte takes the first 255, so the count
 /// and the items always agree).
-pub fn read_var(pdu_ref: u16, items: &[Item]) -> Vec<u8> {
+pub fn read_var(pdu_ref: u16, items: &[Item]) -> Result<Vec<u8>, ProtoError> {
     debug_assert!(items.len() <= MAX_ITEMS, "{} items", items.len());
     let n = u8::try_from(items.len()).unwrap_or(u8::MAX);
     let items = &items[..usize::from(n)];
@@ -330,14 +339,15 @@ pub fn reply_item_len(len: usize) -> usize {
 }
 
 /// Write Var of one item with `data` (a bit: one byte, 0 or 1).
-pub fn write_var(pdu_ref: u16, item: &Item, data: &[u8]) -> Vec<u8> {
+pub fn write_var(pdu_ref: u16, item: &Item, data: &[u8]) -> Result<Vec<u8>, ProtoError> {
     let mut p = Vec::with_capacity(14);
     p.extend_from_slice(&[FN_WRITE, 1]);
     p.extend_from_slice(&item.spec());
     let (dts, len) = match item.ts {
-        TS_BIT => (DTS_BIT, data.len() as u16),
-        TS_TIMER | TS_COUNTER => (DTS_OCTET, data.len() as u16),
-        _ => (DTS_BYTE, (data.len() * 8) as u16),
+        TS_BIT => (DTS_BIT, len16("write data", data.len())?),
+        TS_TIMER | TS_COUNTER => (DTS_OCTET, len16("write data", data.len())?),
+        // the length in bits
+        _ => (DTS_BYTE, len16("write data", data.len() * 8)?),
     };
     let mut d = Vec::with_capacity(4 + data.len());
     d.extend_from_slice(&[0x00, dts]);
@@ -347,7 +357,7 @@ pub fn write_var(pdu_ref: u16, item: &Item, data: &[u8]) -> Vec<u8> {
 }
 
 /// Userdata request: read SZL `id`/`index` (CPU functions, first part).
-pub fn read_szl(pdu_ref: u16, id: u16, index: u16) -> Vec<u8> {
+pub fn read_szl(pdu_ref: u16, id: u16, index: u16) -> Result<Vec<u8>, ProtoError> {
     let [ih, il] = id.to_be_bytes();
     let [xh, xl] = index.to_be_bytes();
     s7_pdu(
@@ -617,7 +627,7 @@ mod tests {
         assert_eq!(remote_tsap(1, 0, 2), 0x0102);
         assert_eq!(remote_tsap(3, 1, 3), 0x0323);
         assert_eq!(
-            cotp_cr(LOCAL_TSAP, 0x0102),
+            cotp_cr(LOCAL_TSAP, 0x0102).unwrap(),
             [
                 0x03, 0x00, 0x00, 0x16, 0x11, 0xE0, 0x00, 0x00, 0x00, 0x01, 0x00, 0xC0, 0x01, 0x0A,
                 0xC1, 0x02, 0x01, 0x00, 0xC2, 0x02, 0x01, 0x02
@@ -636,7 +646,7 @@ mod tests {
     #[test]
     fn setup_communication_bytes() {
         assert_eq!(
-            dt(&setup(0x0400, 480)),
+            dt(&setup(0x0400, 480).unwrap()).unwrap(),
             [
                 0x03, 0x00, 0x00, 0x19, 0x02, 0xF0, 0x80, 0x32, 0x01, 0x00, 0x00, 0x04, 0x00, 0x00,
                 0x08, 0x00, 0x00, 0xF0, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0xE0
@@ -668,7 +678,7 @@ mod tests {
             Item::bytes(Area::Marker, 0, 10, 1),
         ];
         assert_eq!(
-            read_var(0x0005, &items),
+            read_var(0x0005, &items).unwrap(),
             [
                 0x32, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x1A, 0x00, 0x00, // header
                 0x04, 0x02, // read, 2 items
@@ -678,7 +688,7 @@ mod tests {
                 0x50, // MB10
             ]
         );
-        assert_eq!(read_var(5, &items).len(), read_req_len(2));
+        assert_eq!(read_var(5, &items).unwrap().len(), read_req_len(2));
         // reply: first item 1 byte (odd: fill byte), second an error
         let rep = [
             0x32, 0x03, 0x00, 0x00, 0x00, 0x05, 0x00, 0x02, 0x00, 0x0A, 0x00, 0x00, // header
@@ -707,7 +717,7 @@ mod tests {
     fn write_var_bit_bytes() {
         // DB1.DBX4.3 := true
         assert_eq!(
-            write_var(0x0007, &Item::bit(Area::Db, 1, 4, 3), &[1]),
+            write_var(0x0007, &Item::bit(Area::Db, 1, 4, 3), &[1]).unwrap(),
             [
                 0x32, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x0E, 0x00, 0x05, // header
                 0x05, 0x01, // write, 1 item
@@ -716,7 +726,7 @@ mod tests {
             ]
         );
         // MW20 := 0x1234: BYTE item of 2, data length in bits
-        let w = write_var(1, &Item::bytes(Area::Marker, 0, 20, 2), &[0x12, 0x34]);
+        let w = write_var(1, &Item::bytes(Area::Marker, 0, 20, 2), &[0x12, 0x34]).unwrap();
         assert_eq!(&w[24..], &[0x00, 0x04, 0x00, 0x10, 0x12, 0x34]);
         assert_eq!(w.len(), WRITE_FIXED + 2);
         let rep = [
@@ -729,7 +739,7 @@ mod tests {
     #[test]
     fn szl_bytes_and_errors() {
         assert_eq!(
-            read_szl(0x0100, 0x0011, 0),
+            read_szl(0x0100, 0x0011, 0).unwrap(),
             [
                 0x32, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0x01, 0x12, 0x04,
                 0x11, 0x44, 0x01, 0x00, 0xFF, 0x09, 0x00, 0x04, 0x00, 0x11, 0x00, 0x00
@@ -761,7 +771,7 @@ mod tests {
 
     #[test]
     fn fragments_and_disconnects() {
-        let frag = tpkt(&[2, COTP_DT, 0x00, 0x32]);
+        let frag = tpkt(&[2, COTP_DT, 0x00, 0x32]).unwrap();
         assert_eq!(
             cotp(&frag),
             Ok(Cotp::Dt {
@@ -769,7 +779,7 @@ mod tests {
                 data: &[0x32]
             })
         );
-        let dr = tpkt(&[6, COTP_DR, 0, 0, 0, 1, 0x80]);
+        let dr = tpkt(&[6, COTP_DR, 0, 0, 0, 1, 0x80]).unwrap();
         assert!(matches!(cotp(&dr), Ok(Cotp::Dr { .. })));
         assert!(s7_reply(&[0x33, 1]).is_err());
         assert!(s7_reply(&[0x32, 3, 0, 0, 0, 1, 0, 9, 0, 0, 0, 0]).is_err());

@@ -65,6 +65,12 @@ fn protocol(e: proto::ProtoError) -> DriverError {
     DriverError::Transport(format!("protocol error: {e}"))
 }
 
+/// A request this link cannot put in a frame (data too long for its
+/// length field): nothing was sent, the connection is fine.
+fn request(e: proto::ProtoError) -> DriverError {
+    DriverError::Point(format!("request not sent: {e}"))
+}
+
 impl Client {
     /// Connect, send the COTP connection request with the TSAPs, and agree
     /// on the PDU size. Every step is bounded by `timeout`; every error is
@@ -73,9 +79,14 @@ impl Client {
         let target = format!("{}:{}", t.host, t.port);
         let stream = tokio::time::timeout(t.timeout, TcpStream::connect(&target))
             .await
-            .map_err(|_| DriverError::Transport(format!("connect {target}: timeout")))?
+            .map_err(|tokio::time::error::Elapsed { .. }| {
+                DriverError::Transport(format!("connect {target}: timeout"))
+            })?
             .map_err(|e| io(&format!("connect {target}"), e))?;
-        let _ = stream.set_nodelay(true);
+        if let Err(e) = stream.set_nodelay(true) {
+            // only latency: requests still go out, a little later
+            tracing::debug!("connect {target}: TCP_NODELAY not set: {e}");
+        }
         let mut c = Client {
             stream,
             rx: Vec::with_capacity(4096),
@@ -93,10 +104,13 @@ impl Client {
             late: 0,
             outcomes: Vec::new(),
         };
-        c.send(&proto::cotp_cr(t.local_tsap, t.remote_tsap)).await?;
+        c.send(&proto::cotp_cr(t.local_tsap, t.remote_tsap).map_err(protocol)?)
+            .await?;
         let frame = tokio::time::timeout(t.timeout, c.read_frame())
             .await
-            .map_err(|_| DriverError::Transport("COTP connect: no confirm in time".into()))??;
+            .map_err(|tokio::time::error::Elapsed { .. }| {
+                DriverError::Transport("COTP connect: no confirm in time".into())
+            })??;
         match proto::cotp(&frame).map_err(protocol)? {
             Cotp::Cc => {}
             Cotp::Dr { reason } => {
@@ -178,7 +192,9 @@ impl Client {
         self.dirty = true;
         tokio::time::timeout(self.timeout, self.stream.write_all(frame))
             .await
-            .map_err(|_| DriverError::Transport("send: timeout".into()))?
+            .map_err(|tokio::time::error::Elapsed { .. }| {
+                DriverError::Transport("send: timeout".into())
+            })?
             .map_err(|e| io("send", e))?;
         self.dirty = false;
         Ok(())
@@ -242,10 +258,10 @@ impl Client {
     /// ([`Client::answered`]).
     pub async fn exchange(
         &mut self,
-        build: impl FnOnce(u16) -> Vec<u8>,
+        build: impl FnOnce(u16) -> Result<Vec<u8>, proto::ProtoError>,
     ) -> Result<(Vec<u8>, Duration), DriverError> {
         let r = self.pdu_ref();
-        let frame = proto::dt(&build(r));
+        let frame = build(r).and_then(|pdu| proto::dt(&pdu)).map_err(request)?;
         if let Err(e) = self.send(&frame).await {
             self.outcomes.push(Outcome::Error);
             return Err(e);

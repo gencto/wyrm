@@ -106,7 +106,8 @@ pub struct Chunk {
     pub span: usize,
     /// Units from the span's start.
     pub offset: u32,
-    pub units: u32,
+    /// At most `u16::MAX`: the count field of a request item.
+    pub units: u16,
 }
 
 /// The most data bytes one reply item may carry at `pdu` (even, so no fill
@@ -119,6 +120,7 @@ pub fn max_item_bytes(pdu: u16) -> usize {
 /// requests in order: a request takes items while the request and its
 /// reply fit `pdu` and it has fewer than `max_items`.
 pub fn pack(spans: &[Span], pdu: u16, max_items: usize) -> Vec<Vec<Chunk>> {
+    let item_bytes = max_item_bytes(pdu);
     let pdu = usize::from(pdu);
     let max_items = max_items.max(1);
     let mut reqs = Vec::new();
@@ -126,11 +128,12 @@ pub fn pack(spans: &[Span], pdu: u16, max_items: usize) -> Vec<Vec<Chunk>> {
     let mut rep = READ_REP_FIXED;
     for (si, s) in spans.iter().enumerate() {
         let ub = s.area.unit_bytes() as usize;
-        let per = (max_item_bytes(pdu as u16) / ub).clamp(1, usize::from(u16::MAX)) as u32;
+        // units per item: what the PDU holds, clamped to the count field
+        let per = u16::try_from(item_bytes / ub).unwrap_or(u16::MAX).max(1);
         let mut offset = 0;
         while offset < s.units {
-            let units = per.min(s.units - offset);
-            let bytes = units as usize * ub;
+            let units = u16::try_from(s.units - offset).map_or(per, |left| left.min(per));
+            let bytes = usize::from(units) * ub;
             let full = cur.len() >= max_items
                 || read_req_len(cur.len() + 1) > pdu
                 || rep + reply_item_len(bytes) > pdu;
@@ -144,7 +147,7 @@ pub fn pack(spans: &[Span], pdu: u16, max_items: usize) -> Vec<Vec<Chunk>> {
                 units,
             });
             rep += reply_item_len(bytes);
-            offset += units;
+            offset += u32::from(units);
         }
     }
     if !cur.is_empty() {
@@ -235,7 +238,9 @@ mod tests {
                 let rep: usize = 14
                     + r.iter()
                         .map(|c| {
-                            reply_item_len((c.units * spans[c.span].area.unit_bytes()) as usize)
+                            reply_item_len(
+                                (u32::from(c.units) * spans[c.span].area.unit_bytes()) as usize,
+                            )
                         })
                         .sum::<usize>();
                 assert!(rep <= pdu as usize, "reply {rep} fits {pdu}");
@@ -245,7 +250,7 @@ mod tests {
                 let mut at = 0;
                 for c in reqs.iter().flatten().filter(|c| c.span == si) {
                     assert_eq!(c.offset, at);
-                    at += c.units;
+                    at += u32::from(c.units);
                 }
                 assert_eq!(at, s.units);
             }
@@ -261,7 +266,7 @@ mod tests {
         // a STRING[254] (256 bytes) on a 240-byte PDU: 222 + 34
         let reqs = check(&[one(256)], 240, 20);
         assert_eq!(reqs.len(), 2);
-        assert_eq!(reqs[0][0].units as usize, max_item_bytes(240));
+        assert_eq!(usize::from(reqs[0][0].units), max_item_bytes(240));
         assert_eq!(max_item_bytes(240), 222);
         // 30 small items: the item cap and the request size both bind
         let many: Vec<Span> = (0..30).map(|_| one(2)).collect();

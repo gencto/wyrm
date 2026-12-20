@@ -182,7 +182,9 @@ pub async fn spawn_with(addr: &str, device: Device) -> std::io::Result<(SocketAd
     let cs = conns.clone();
     let task = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let _ = stream.set_nodelay(true);
+            if let Err(e) = stream.set_nodelay(true) {
+                tracing::debug!("S7 simulator: TCP_NODELAY not set: {e}");
+            }
             plc(&device).connections += 1;
             let h = tokio::spawn(serve(stream, device.clone()));
             let mut cs = cs.lock().unwrap_or_else(|p| p.into_inner());
@@ -215,14 +217,20 @@ async fn read_tpkt(s: &mut TcpStream) -> Option<Vec<u8>> {
     Some(rest)
 }
 
-fn tpkt(payload: &[u8]) -> Vec<u8> {
-    let mut out = vec![3, 0];
-    out.extend_from_slice(&((payload.len() + 4) as u16).to_be_bytes());
-    out.extend_from_slice(payload);
-    out
+/// A 16-bit length field; `None` for a length it cannot hold (the
+/// simulator then sends no reply).
+fn len16(n: usize) -> Option<[u8; 2]> {
+    u16::try_from(n).ok().map(u16::to_be_bytes)
 }
 
-fn dt(s7: &[u8]) -> Vec<u8> {
+fn tpkt(payload: &[u8]) -> Option<Vec<u8>> {
+    let mut out = vec![3, 0];
+    out.extend_from_slice(&len16(payload.len() + 4)?);
+    out.extend_from_slice(payload);
+    Some(out)
+}
+
+fn dt(s7: &[u8]) -> Option<Vec<u8>> {
     let mut p = vec![2, 0xF0, 0x80];
     p.extend_from_slice(s7);
     tpkt(&p)
@@ -249,7 +257,10 @@ async fn serve(mut s: TcpStream, dev: Device) {
     let mut cc = cr.clone();
     cc[1] = 0xD0;
     cc[2..4].copy_from_slice(&[0x00, 0x01]);
-    if s.write_all(&tpkt(&cc)).await.is_err() {
+    let Some(cc) = tpkt(&cc) else {
+        return;
+    };
+    if s.write_all(&cc).await.is_err() {
         return;
     }
     let mut pdu = 240u16;
@@ -304,7 +315,10 @@ async fn serve(mut s: TcpStream, dev: Device) {
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        if s.write_all(&dt(&reply)).await.is_err() {
+        let Some(frame) = dt(&reply) else {
+            return;
+        };
+        if s.write_all(&frame).await.is_err() {
             return;
         }
     }
@@ -343,14 +357,14 @@ fn log_job(req: &[u8]) -> Job {
 }
 
 /// An ack-data PDU.
-fn ack_data(pdu_ref: [u8; 2], err: u16, params: &[u8], data: &[u8]) -> Vec<u8> {
+fn ack_data(pdu_ref: [u8; 2], err: u16, params: &[u8], data: &[u8]) -> Option<Vec<u8>> {
     let mut out = vec![0x32, 3, 0, 0, pdu_ref[0], pdu_ref[1]];
-    out.extend_from_slice(&(params.len() as u16).to_be_bytes());
-    out.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    out.extend_from_slice(&len16(params.len())?);
+    out.extend_from_slice(&len16(data.len())?);
     out.extend_from_slice(&err.to_be_bytes());
     out.extend_from_slice(params);
     out.extend_from_slice(data);
-    out
+    Some(out)
 }
 
 fn answer(p: &mut Plc, req: &[u8], pdu: &mut u16) -> Option<Vec<u8>> {
@@ -359,7 +373,7 @@ fn answer(p: &mut Plc, req: &[u8], pdu: &mut u16) -> Option<Vec<u8>> {
     }
     let pref = [*req.get(4)?, *req.get(5)?];
     if req[1] == 7 {
-        return Some(szl(p, req, pref));
+        return szl(p, req, pref);
     }
     let params = req.get(10..10 + usize::from(be16(req, 6)?))?;
     let data = req.get(10 + params.len()..)?;
@@ -369,33 +383,33 @@ fn answer(p: &mut Plc, req: &[u8], pdu: &mut u16) -> Option<Vec<u8>> {
             *pdu = asked.min(p.pdu_size);
             p.agreed_pdu = *pdu;
             let [h, l] = pdu.to_be_bytes();
-            Some(ack_data(pref, 0, &[0xF0, 0, 0, 1, 0, 1, h, l], &[]))
+            ack_data(pref, 0, &[0xF0, 0, 0, 1, 0, 1, h, l], &[])
         }
         f @ (0x04 | 0x05) => {
             let n = usize::from(*params.get(1)?);
             if req.len() > usize::from(*pdu) || n > p.max_items || n == 0 {
                 p.oversize += 1;
-                return Some(ack_data(pref, 0x8500, &[], &[]));
+                return ack_data(pref, 0x8500, &[], &[]);
             }
             if p.deny_put_get {
-                return Some(ack_data(pref, 0x8104, &[], &[]));
+                return ack_data(pref, 0x8104, &[], &[]);
             }
             let items: Vec<&[u8]> = (0..n)
                 .map(|k| params.get(2 + 12 * k..14 + 12 * k))
                 .collect::<Option<_>>()?;
             let reply = if *f == 0x04 {
-                read_var(p, &items)
+                read_var(p, &items)?
             } else {
                 write_var(p, &items, data)?
             };
-            let r = ack_data(pref, 0, &[*f, params[1]], &reply);
+            let r = ack_data(pref, 0, &[*f, params[1]], &reply)?;
             if r.len() > usize::from(*pdu) {
                 p.oversize += 1;
-                return Some(ack_data(pref, 0x8500, &[], &[]));
+                return ack_data(pref, 0x8500, &[], &[]);
             }
             Some(r)
         }
-        _ => Some(ack_data(pref, 0x8104, &[], &[])),
+        _ => ack_data(pref, 0x8104, &[], &[]),
     }
 }
 
@@ -422,7 +436,7 @@ fn item_of(it: &[u8]) -> (u8, u16, u32, usize, u8) {
     )
 }
 
-fn read_var(p: &mut Plc, items: &[&[u8]]) -> Vec<u8> {
+fn read_var(p: &mut Plc, items: &[&[u8]]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for (k, it) in items.iter().enumerate() {
         let (code, db, addr, count, ts) = item_of(it);
@@ -464,7 +478,7 @@ fn read_var(p: &mut Plc, items: &[&[u8]]) -> Vec<u8> {
                     bytes.len() * 8
                 };
                 out.extend_from_slice(&[0xFF, dts]);
-                out.extend_from_slice(&(len as u16).to_be_bytes());
+                out.extend_from_slice(&len16(len)?);
                 out.extend_from_slice(&bytes);
                 if bytes.len() % 2 == 1 && k + 1 < items.len() {
                     out.push(0);
@@ -473,7 +487,7 @@ fn read_var(p: &mut Plc, items: &[&[u8]]) -> Vec<u8> {
             Err(rc) => out.extend_from_slice(&[rc, 0, 0, 0]),
         }
     }
-    out
+    Some(out)
 }
 
 fn write_var(p: &mut Plc, items: &[&[u8]], data: &[u8]) -> Option<Vec<u8>> {
@@ -523,7 +537,7 @@ fn write_var(p: &mut Plc, items: &[&[u8]], data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// SZL 0x0011 index 0: module identification of an S7-315.
-fn szl(p: &Plc, req: &[u8], pref: [u8; 2]) -> Vec<u8> {
+fn szl(p: &Plc, req: &[u8], pref: [u8; 2]) -> Option<Vec<u8>> {
     let id = be16(req, 22).unwrap_or(0);
     let index = be16(req, 24).unwrap_or(0);
     let mut out = vec![0x32, 7, 0, 0, pref[0], pref[1], 0, 12];
@@ -541,21 +555,21 @@ fn szl(p: &Plc, req: &[u8], pref: [u8; 2]) -> Vec<u8> {
         let recs = [rec(1, "6ES7 315-2EH14-0AB0"), rec(6, "6ES7 315-2EH14-0AB0")];
         data.extend_from_slice(&[0xFF, 0x09]);
         let len = 8 + recs.iter().map(Vec::len).sum::<usize>();
-        data.extend_from_slice(&(len as u16).to_be_bytes());
+        data.extend_from_slice(&len16(len)?);
         data.extend_from_slice(&id.to_be_bytes());
         data.extend_from_slice(&index.to_be_bytes());
         data.extend_from_slice(&28u16.to_be_bytes());
-        data.extend_from_slice(&(recs.len() as u16).to_be_bytes());
+        data.extend_from_slice(&len16(recs.len())?);
         for r in recs {
             data.extend_from_slice(&r);
         }
     } else {
         data.extend_from_slice(&[0x0A, 0, 0, 0]);
     }
-    out.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    out.extend_from_slice(&len16(data.len())?);
     let err: u16 = if ok { 0 } else { 0xD401 };
     out.extend_from_slice(&[0x00, 0x01, 0x12, 0x08, 0x12, 0x84, 0x01, 0x01, 0x00, 0x00]);
     out.extend_from_slice(&err.to_be_bytes());
     out.extend_from_slice(&data);
-    out
+    Some(out)
 }
