@@ -481,7 +481,7 @@ pub const TYPES: &[NodeType] = &[
             item("from", ParamTy::String, "A column, or = expr, + expr, & expr.").required().hint(Hint::Column { of: "in" }),
         ]),
     ]),
-    table1("table_sort", "The rows sorted by one column; a cell with no value sorts last either way. error names a column the table lacks.", &["in", "in.column", "in.method", "in.order"], &["out", "error"], &[
+    table1("table_sort", "The rows sorted by one column; a cell with no value sorts last either way. error names a column the table lacks.", &["in", "in.column", "in.method", "in.order"], crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("column", ParamTy::String, "The column to sort by (none: the table as it is)."), ""), "in"),
         pick(p("method", ParamTy::String, "number, string (by code), natural (a2 before a10, no case)."), &["number", "string", "natural"], "number"),
         pick(p("order", ParamTy::String, "ascending or descending."), &["ascending", "descending"], "ascending"),
@@ -490,19 +490,19 @@ pub const TYPES: &[NodeType] = &[
         ty: "table_filter",
         category: "Tables",
         description: "The rows that pass the conditions on out, the others on rest; count and total say how many. A condition compares a column with a value: a constant, or the port value.<n> of the condition (n from 0, a group's conditions in place). expr, when given, picks the rows instead. error says why there is no result (no column kw).",
-        inputs: &["in", "in.match", "in.mode"],
-        outputs: &["out", "rest", "count", "total", "error"],
+        inputs: crate::blocks::tables::FilterIn::NAMES,
+        outputs: crate::blocks::tables::FilterOut::NAMES,
         dyn_inputs: Some(CONDITION_PORTS),
         dyn_outputs: None,
-        params: &[CONDITIONS_IN, MATCH, pick(p("mode", ParamTy::String, "keep: the rows that pass stay on out; remove: they go to rest (default keep)."), crate::blocks::tables::MODES, "keep"), ROW_EXPR],
+        params: &[CONDITIONS_IN, MATCH, pick(p("mode", ParamTy::String, "keep: the rows that pass stay on out; remove: they go to rest (default keep)."), crate::blocks::tables::Mode::NAMES, "keep"), ROW_EXPR],
     },
-    table1("table_group_by", "One row per value of column, with aggregates of each group. error names a column the table lacks.", &["in", "in.column", "in.include_blank", "in.nested"], &["out", "error"], &[
+    table1("table_group_by", "One row per value of column, with aggregates of each group. error names a column the table lacks.", &["in", "in.column", "in.include_blank", "in.nested"], crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("column", ParamTy::String, "The column to group by."), ""), "in"),
         db(p("include_blank", ParamTy::Bool, "Rows with no value form a group with an empty key (default false: left out)."), false),
         db(p("nested", ParamTy::Bool, "A column rows with the group's rows as a table (default false)."), false),
         AGGREGATES,
     ]),
-    table1("table_join", "left joined with right on left_column = right_column, one to one (the first match counts). The key column keeps the left name; another right column whose name left has is left out unless rename gives it a new name. error names a column a table lacks.", &["left", "right", "in.left_column", "in.right_column", "in.join"], &["out", "error"], &[
+    table1("table_join", "left joined with right on left_column = right_column, one to one (the first match counts). The key column keeps the left name; another right column whose name left has is left out unless rename gives it a new name. error names a column a table lacks.", crate::blocks::tables::JoinIn::NAMES, crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("left_column", ParamTy::String, "The key column of left."), ""), "left"),
         col(p("right_column", ParamTy::String, "The key column of right (default: left_column)."), "right"),
         pick(p("join", ParamTy::String, "left (every left row), right (every right row), inner (rows both have), full (every row of both), exclude (left rows right lacks)."), crate::blocks::tables::JOINS, "left"),
@@ -527,14 +527,14 @@ pub const TYPES: &[NodeType] = &[
     ]),
     table1("table_rollup", "Rows in time buckets of interval, each value column reduced; the bucket's start in time_column.", &["in", "in.time_column", "in.interval", "in.round_time", "in.method", "in.week_start", "in.time_zone"], &["out"], &[
         col(ds(p("time_column", ParamTy::String, "The column of times: microseconds or date text (default t)."), "t"), "in"),
-        suggest(ds(p("interval", ParamTy::String, "<n> and s, m, h, d, w, M (months) or y: 15m, 1h, 1d (default 1h)."), "1h"), &["1m", "5m", "15m", "1h", "1d", "1w", "1M", "1y"]),
+        suggest(ds(p("interval", ParamTy::String, "<n> and s, m, h, d, w, M (months) or y: 15m, 1h, 1d (default 1h)."), "1h"), crate::blocks::tables::Usual::NAMES),
         db(p("round_time", ParamTy::Bool, "Buckets on round times (default true; false: from the first row)."), true),
         pick(p("method", ParamTy::String, "Without aggregates: how each other column is reduced."), crate::blocks::tables::METHODS, "average"),
         AGGREGATES,
         pick(p("week_start", ParamTy::String, "The first day of a w bucket (default monday)."), &["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "monday"),
         TIME_ZONE,
     ]),
-    table1("table_aggregate", "One value of a column by method. error names a column the table lacks.", &["in", "in.column", "in.method"], &["out", "error"], &[
+    table1("table_aggregate", "One value of a column by method. error names a column the table lacks.", &["in", "in.column", "in.method"], crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("column", ParamTy::String, "The column."), ""), "in"),
         pick(p("method", ParamTy::String, "first, last, count, sum, average, min, max, median, mode, std_deviation, variance, concat, concat_unique."), crate::blocks::tables::METHODS, "first"),
     ]),
@@ -560,8 +560,8 @@ pub const TYPES: &[NodeType] = &[
         ty: "table_add_row",
         category: "Tables",
         description: "On trigger: adds one row to a table variable of this flow (a new key adds its column). The row is the config row, or the last map on in.row. ok and error are events; a variable whose in is wired is refused.",
-        inputs: &["trigger", "in.row", "in.enabled"],
-        outputs: &["ok", "error"],
+        inputs: crate::edits::AddIn::NAMES,
+        outputs: crate::trigger::Answered::NAMES,
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[TABLE_REF, keyed(p("row", ParamTy::Map, "The row: {<column>: <cell>} (a make_object gives one on in.row)."), Hint::Column { of: "table" }), ENABLED],
@@ -570,8 +570,8 @@ pub const TYPES: &[NodeType] = &[
         ty: "table_edit_rows",
         category: "Tables",
         description: "On trigger: sets cells in the rows of a table variable that pass the conditions (no condition: every row). A cell is the constant in cells, or the last sample on its port cell.<column>; a new column is added. ok {rows} and error are events; a variable whose in is wired is refused.",
-        inputs: &["trigger", "in.match", "in.enabled"],
-        outputs: &["ok", "error"],
+        inputs: crate::edits::RowsIn::NAMES,
+        outputs: crate::trigger::Answered::NAMES,
         dyn_inputs: Some(DynPorts {
             param: "cells",
             prefix: crate::edits::CELL_PORT,
@@ -586,8 +586,8 @@ pub const TYPES: &[NodeType] = &[
         ty: "table_remove_rows",
         category: "Tables",
         description: "On trigger: removes the rows of a table variable that pass the conditions (no condition: every row). ok {rows} and error are events; a variable whose in is wired is refused.",
-        inputs: &["trigger", "in.match", "in.enabled"],
-        outputs: &["ok", "error"],
+        inputs: crate::edits::RowsIn::NAMES,
+        outputs: crate::trigger::Answered::NAMES,
         dyn_inputs: Some(CONDITION_PORTS),
         dyn_outputs: None,
         params: &[TABLE_REF, CONDITIONS_TABLE, MATCH, ROW_EXPR, ENABLED],
@@ -687,25 +687,6 @@ const ROW_EXPR: Param = ed(
     Editor::Textarea,
 );
 
-/// The operators of a condition, by the kind of value they suit.
-const OP_GROUPS: &[(&str, &[&str])] = &[
-    ("number", &["eq", "ne", "lt", "le", "gt", "ge", "between"]),
-    (
-        "text",
-        &[
-            "equals",
-            "contains",
-            "starts_with",
-            "ends_with",
-            "matches",
-            "in",
-        ],
-    ),
-    ("bool", &["is_true", "is_false"]),
-    ("any", &["is_empty", "has_value"]),
-    ("time", &["before", "after"]),
-];
-
 const CONDITIONS_TEXT: &str = "[{column, op, value}] and one level of groups {match, conditions}. op: eq, ne, lt, le, gt, ge, between (value [low, high]); equals, contains, starts_with, ends_with, matches (a pattern), in (a list, or a,b,c); is_true, is_false; is_empty, has_value; before, after (a time). value is a constant, or the port value.<n>.";
 
 /// The fields of a condition whose column is one of the table on `of`.
@@ -715,8 +696,7 @@ const fn condition_items(of: &'static str) -> [Item; 5] {
             .hint(Hint::Column { of }),
         item("op", ParamTy::String, "The operator.")
             .choices(crate::blocks::cond::CondOp::NAMES)
-            .groups(OP_GROUPS)
-            .alone(&["is_true", "is_false", "is_empty", "has_value"]),
+            .operator(),
         item(
             "value",
             ParamTy::Dynamic,

@@ -633,6 +633,14 @@ another, use `table_append` (there is no `union` join).
   `value.2` are the two zones).
 - At most 32 conditions. They run natively, so the 100 ms script budget does
   not apply.
+- Every value is read once per table, not once per row, and is bounded. The
+  list of `in` has at most 256 items; as a text (`a,b,c`) it has at most
+  4 KiB; an item is a text of at most 4 KiB. A larger constant is refused at
+  deploy. A larger value from a port gives `error`
+  (`value.0: in takes at most 256 items, got 300`) and no result. The other
+  operators take one value: a pattern of at most 256 bytes for `matches`, two
+  numbers for `between`, one text of at most 4 KiB for the text operators (a
+  longer one matches no row).
 - `expr` (rhai over `row` and `index`) is the advanced form. When it is
   present, it picks the rows and the conditions are not used.
 
@@ -694,7 +702,7 @@ Refusals (`error.code`):
 | the variable's `in` is wired (a live table): disconnect it to edit | `not_supported` |
 | 256 operations wait | `busy` |
 | the table would pass 10 000 rows, 128 columns or 512 KiB | `resource_exhausted` |
-| a condition names a column the table lacks, a row script fails, `row` is empty | `invalid_parameter` |
+| a condition names a column the table lacks, a value of `in` is past its bound, a row script fails, `row` is empty | `invalid_parameter` |
 
 Rules of the compiler:
 

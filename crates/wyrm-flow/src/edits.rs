@@ -46,6 +46,24 @@ wyrm_core::name_enum! {
     }
 }
 
+wyrm_core::name_enum! {
+    /// The fixed inputs of `table_add_row`.
+    pub enum AddIn as "editor input" without codec {
+        Trigger => "trigger",
+        Row => "in.row",
+        Enabled => "in.enabled",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `table_edit_rows` and `table_remove_rows`.
+    pub enum RowsIn as "editor input" without codec {
+        Trigger => "trigger",
+        Match => "in.match",
+        Enabled => "in.enabled",
+    }
+}
+
 /// Whether a node of type `ty` is a table editor.
 pub fn is_editor(ty: &str) -> bool {
     Kind::from_name(ty).is_some()
@@ -72,13 +90,7 @@ pub enum EditError {
     },
 }
 
-/// `table` of an editor's config.
-fn table_ref(cfg: &Map) -> Option<&str> {
-    match cfg.get("table") {
-        Some(Value::Str(t)) if !t.is_empty() => Some(t),
-        _ => None,
-    }
-}
+use crate::decode::editor_table as table_ref;
 
 /// The node an editor `node` names with `table`: the nearest one of that id, from the
 /// editor's own level outwards (as a step reference resolves).
@@ -159,7 +171,10 @@ pub(crate) fn cycle_links(def: &FlowDef, links: &mut Vec<(String, String)>) {
         if editor(&e.to.node) && !fires(&e.to.port) {
             link.1 = passive(&e.to.node);
         }
-        if editor(&e.from.node) && !matches!(e.from.port.as_str(), "ok" | "error" | "trigger") {
+        // `ok` and `error` leave the trigger half; an echo of a data input the passive one
+        let port = e.from.port.as_str();
+        let echo = port != "trigger" && crate::trigger::Answered::from_name(port).is_none();
+        if editor(&e.from.node) && echo {
             link.0 = passive(&e.from.node);
         }
     }
@@ -438,26 +453,67 @@ fn change(
 
 // ---------- the editors ----------
 
-/// The fields of each editor's config.
-fn fields(kind: Kind) -> &'static [&'static str] {
-    match kind {
-        Kind::AddRow => &["table", "row", "enabled"],
-        Kind::EditRows => &["table", "cells", "conditions", "match", "expr", "enabled"],
-        Kind::RemoveRows => &["table", "conditions", "match", "expr", "enabled"],
+wyrm_core::name_enum! {
+    /// The config fields of `table_add_row`.
+    pub enum AddField as "field" without codec {
+        Table => "table",
+        Row => "row",
+        Enabled => "enabled",
     }
 }
 
-/// A map field of an editor's config; absent: empty.
-fn map_of(cfg: &Map, field: &'static str) -> Result<BTreeMap<String, Value>, ConfigError> {
-    match cfg.get(field) {
-        None | Some(Value::Null) => Ok(BTreeMap::new()),
-        Some(v) => item::<Map>(field, v.clone()).map_err(|_| ConfigError::NotMap(field.to_owned())),
+wyrm_core::name_enum! {
+    /// The config fields of `table_edit_rows`.
+    pub enum EditField as "field" without codec {
+        Table => "table",
+        Cells => "cells",
+        Conditions => "conditions",
+        Match => "match",
+        Expr => "expr",
+        Enabled => "enabled",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The config fields of `table_remove_rows`.
+    pub enum RemoveField as "field" without codec {
+        Table => "table",
+        Conditions => "conditions",
+        Match => "match",
+        Expr => "expr",
+        Enabled => "enabled",
+    }
+}
+
+/// The fields of each editor's config, and no other.
+fn fields(kind: Kind, cfg: &Map) -> Result<(), ConfigError> {
+    match kind {
+        Kind::AddRow => only(cfg, AddField::NAMES),
+        Kind::EditRows => only(cfg, EditField::NAMES),
+        Kind::RemoveRows => only(cfg, RemoveField::NAMES),
+    }
+}
+
+/// A map field of an editor's config; `None`: absent (`null` is an empty map).
+fn map_of(
+    r: &mut Record,
+    field: &'static str,
+) -> Result<Option<BTreeMap<String, Value>>, ConfigError> {
+    let Some(v) = r.present(field) else {
+        return Ok(None);
+    };
+    if v == Value::Null {
+        return Ok(Some(BTreeMap::new()));
+    }
+    match item::<Map>(field, v) {
+        Ok(m) => Ok(Some(m)),
+        Err(_) => Err(ConfigError::NotMap(field.to_owned())),
     }
 }
 
 /// `match` of a config.
-fn how_of(cfg: &Map) -> Result<Match, ConfigError> {
-    cond::match_of(cfg.get("match")).map_err(|e| ConfigError::Table(e.into()))
+fn how_of(r: &mut Record) -> Result<Match, ConfigError> {
+    cond::match_of(r.present("match").as_ref()).map_err(|e| ConfigError::Table(e.into()))
 }
 
 /// The checked parts of an editor's config.
@@ -474,7 +530,8 @@ struct Parts {
 fn parts(ty: &str, cfg: &Map) -> Option<Result<Parts, ConfigError>> {
     let kind = Kind::from_name(ty)?;
     Some((|| {
-        only(cfg, fields(kind))?;
+        fields(kind, cfg)?;
+        let mut r = Record::of(cfg.clone());
         let table = s(cfg, "table")?
             .filter(|t| !t.is_empty())
             .ok_or_else(|| ConfigError::required("table"))?;
@@ -482,16 +539,14 @@ fn parts(ty: &str, cfg: &Map) -> Option<Result<Parts, ConfigError>> {
         let (mut row, mut cells, mut how, mut conds) =
             (BTreeMap::new(), BTreeMap::new(), Match::All, 0);
         match kind {
-            Kind::AddRow => row = map_of(cfg, "row")?,
+            Kind::AddRow => row = map_of(&mut r, "row")?.unwrap_or_default(),
             Kind::EditRows | Kind::RemoveRows => {
                 if kind == Kind::EditRows {
-                    if !cfg.contains_key("cells") {
-                        return Err(ConfigError::required("cells"));
-                    }
-                    cells = map_of(cfg, "cells")?;
+                    cells =
+                        map_of(&mut r, "cells")?.ok_or_else(|| ConfigError::required("cells"))?;
                 }
-                how = how_of(cfg)?;
-                conds = Conds::of(Record::of(cfg.clone()).present("conditions"))
+                how = how_of(&mut r)?;
+                conds = Conds::of(r.present("conditions"))
                     .map_err(|e| ConfigError::Table(e.into()))?
                     .len();
             }
@@ -680,15 +735,10 @@ impl Node for Editor {
                 }
             }
             DONE => {
-                let Value::Map(v) = m.v.into_value() else {
+                let Some((v, refused)) = crate::decode::edit_answer(m.v.into_value()) else {
                     return;
                 };
-                let port = if v.contains_key("code") {
-                    "error"
-                } else {
-                    "ok"
-                };
-                self.event(port, v, m.epoch, out);
+                self.event(if refused { "error" } else { "ok" }, v, m.epoch, out);
             }
             "in.enabled" => {
                 self.enabled = truthy(&m.v);

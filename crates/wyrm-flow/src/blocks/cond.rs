@@ -14,6 +14,10 @@ use wyrm_core::Value;
 
 /// Conditions of one block at most, groups' conditions counted.
 pub const MAX_CONDITIONS: usize = 32;
+/// Items of the operand of `in` at most (a list, or a text of items with commas between).
+pub const MAX_IN_ITEMS: usize = 256;
+/// The longest text operand of `in`, bytes; an item is a text of [`super::MAX_TEXT`] at most.
+pub const MAX_IN_TEXT: usize = super::MAX_TEXT;
 /// The prefix of a condition's port: `value.<n>`.
 pub const VALUE_PORT: &str = "value.";
 
@@ -49,6 +53,45 @@ wyrm_core::name_enum! {
         // time
         Before => "before",
         After => "after",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The kind of value an operator suits: how an editor groups the operators.
+    pub enum Suits as "value kind" without codec {
+        Number => "number",
+        Text => "text",
+        Bool => "bool",
+        Any => "any",
+        Time => "time",
+    }
+}
+
+impl CondOp {
+    /// The kind of column the operator is offered for.
+    pub fn suits(self) -> Suits {
+        match self {
+            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge | Self::Between => {
+                Suits::Number
+            }
+            Self::Equals
+            | Self::Contains
+            | Self::StartsWith
+            | Self::EndsWith
+            | Self::Matches
+            | Self::In => Suits::Text,
+            Self::IsTrue | Self::IsFalse => Suits::Bool,
+            Self::IsEmpty | Self::HasValue => Suits::Any,
+            Self::Before | Self::After => Suits::Time,
+        }
+    }
+
+    /// Whether the operator reads the condition's `value`.
+    pub fn takes_value(self) -> bool {
+        !matches!(
+            self,
+            Self::IsTrue | Self::IsFalse | Self::IsEmpty | Self::HasValue
+        )
     }
 }
 
@@ -90,7 +133,7 @@ pub struct Conds {
 #[derive(Debug, thiserror::Error)]
 pub enum CondError {
     #[error("conditions: a list of {{column, op, value}} or groups {{match, conditions}}")]
-    List,
+    List(#[source] wyrm_core::decode::DecodeError),
     #[error("conditions: at most {MAX_CONDITIONS}")]
     Many,
     #[error("conditions[{0}]: column required")]
@@ -105,6 +148,79 @@ pub enum CondError {
     TopMatch,
     #[error("conditions[{at}].value: a pattern of at most {MAX_PATTERN} bytes that compiles")]
     Pattern { at: usize },
+    #[error("conditions[{at}].value: {0}", .why)]
+    In { at: usize, why: InError },
+    /// The value of condition `n` at run time (its port's sample).
+    #[error("value.{n}: {why}")]
+    Operand { n: usize, why: InError },
+}
+
+/// Why the operand of `in` was refused.
+#[derive(Debug, thiserror::Error, PartialEq, Eq, Clone, Copy)]
+pub enum InError {
+    #[error("in takes at most {MAX_IN_ITEMS} items, got {0}")]
+    Items(usize),
+    #[error("in takes a text of at most {MAX_IN_TEXT} bytes, got {0}")]
+    Text(usize),
+    #[error("an item of in is a text of at most {MAX_IN_TEXT} bytes")]
+    Item,
+}
+
+/// The operand of `in`, read once: its items as texts, and those that are numbers.
+#[derive(Debug, Default)]
+struct Lookup {
+    texts: std::collections::HashSet<String>,
+    /// Sorted, for a search.
+    numbers: Vec<f64>,
+}
+
+impl Lookup {
+    /// A list, a text of items with commas between, one value, or `null` (no item).
+    fn of(v: &Value) -> Result<Self, InError> {
+        let mut out = Self::default();
+        let mut add = |item: &Value| -> Result<(), InError> {
+            if let Some(n) = num(item) {
+                // `+ 0.0`: -0.0 and 0.0 are one number
+                out.numbers.push(n.f() + 0.0);
+            }
+            out.texts.insert(bounded_text(item).ok_or(InError::Item)?);
+            Ok(())
+        };
+        match v {
+            Value::Null => {}
+            Value::Array(a) => {
+                if a.len() > MAX_IN_ITEMS {
+                    return Err(InError::Items(a.len()));
+                }
+                a.iter().try_for_each(&mut add)?;
+            }
+            Value::Str(s) => {
+                if s.len() > MAX_IN_TEXT {
+                    return Err(InError::Text(s.len()));
+                }
+                let items = s.split(',').count();
+                if items > MAX_IN_ITEMS {
+                    return Err(InError::Items(items));
+                }
+                s.split(',')
+                    .try_for_each(|x| add(&Value::Str(x.trim().to_owned())))?;
+            }
+            one => add(one)?,
+        }
+        out.numbers.sort_by(f64::total_cmp);
+        Ok(out)
+    }
+
+    /// Whether the cell is one of the items: the same text, or the same number.
+    fn has(&self, cell: &Value) -> bool {
+        if *cell == Value::Null {
+            return false;
+        }
+        num(cell).is_some_and(|n| {
+            let n = n.f() + 0.0;
+            self.numbers.binary_search_by(|x| x.total_cmp(&n)).is_ok()
+        }) || bounded_text(cell).is_some_and(|t| self.texts.contains(&t))
+    }
 }
 
 impl Conds {
@@ -113,20 +229,20 @@ impl Conds {
         let Some(v) = v.filter(|v| *v != Value::Null) else {
             return Ok(Self::default());
         };
-        let items = list("conditions", v, |_, m| Ok(m)).map_err(|_| CondError::List)?;
+        let items = list("conditions", v, |_, m| Ok(m)).map_err(CondError::List)?;
         let mut out = Self::default();
         for (at, m) in items.into_iter().enumerate() {
-            let mut r = Record::new(m).map_err(|_| CondError::List)?;
+            let mut r = Record::new(m).map_err(CondError::List)?;
             if let Some(inner) = r.present("conditions") {
                 let how = match r.opt::<String>("match") {
                     Ok(None) => Match::All,
                     Ok(Some(name)) => Match::from_name(&name).ok_or(CondError::Match { at })?,
                     Err(_) => return Err(CondError::Match { at }),
                 };
-                let inner = list("conditions", inner, |_, m| Ok(m)).map_err(|_| CondError::List)?;
+                let inner = list("conditions", inner, |_, m| Ok(m)).map_err(CondError::List)?;
                 let mut group = Vec::new();
                 for m in inner {
-                    let mut r = Record::new(m).map_err(|_| CondError::List)?;
+                    let mut r = Record::new(m).map_err(CondError::List)?;
                     if r.present("conditions").is_some() {
                         return Err(CondError::Nested(at));
                     }
@@ -158,11 +274,16 @@ impl Conds {
         let value = r.present("value").unwrap_or(Value::Null);
         if op == CondOp::Matches {
             // a constant pattern is checked where the flow compiles
-            if let Value::Str(p) = &value {
-                if cached(&mut None, p).is_none() {
+            match &value {
+                Value::Str(p) if cached(&mut None, p).is_none() => {
                     return Err(CondError::Pattern { at });
                 }
+                _ => {}
             }
+        }
+        if op == CondOp::In {
+            // a constant list is checked where the flow compiles
+            Lookup::of(&value).map_err(|why| CondError::In { at, why })?;
         }
         if self.values.len() >= MAX_CONDITIONS {
             return Err(CondError::Many);
@@ -199,10 +320,13 @@ impl Conds {
 
 /// `match` of a config (and of a sample on its port); absent: `all`.
 pub fn match_of(v: Option<&Value>) -> Result<Match, CondError> {
+    let Some(v) = v else {
+        return Ok(Match::All);
+    };
     match v {
-        None | Some(Value::Null) => Ok(Match::All),
-        Some(Value::Str(s)) => Match::from_name(s).ok_or(CondError::TopMatch),
-        Some(_) => Err(CondError::TopMatch),
+        Value::Null => Ok(Match::All),
+        Value::Str(s) => Match::from_name(s).ok_or(CondError::TopMatch),
+        _ => Err(CondError::TopMatch),
     }
 }
 
@@ -218,19 +342,29 @@ pub struct Test<'a> {
 enum Operand {
     Plain(Value),
     Range(Option<(f64, f64)>),
-    Set(Vec<Value>),
+    Set(Lookup),
+    /// The operand of a text operator; `None`: `null`, or a text past the bound.
+    Text(Option<String>),
     Pattern(Option<regex::Regex>),
     Time(Option<i64>),
 }
 
 impl<'a> Test<'a> {
     /// `value_of(n)`: the value of condition `n` now (its port's sample, else its constant).
-    pub fn new(conds: &'a Conds, how: Match, value_of: impl Fn(usize) -> Value) -> Self {
+    /// Every operand is read here, once for all rows, and is bounded: `in` by
+    /// [`MAX_IN_ITEMS`] and [`MAX_IN_TEXT`] (an error past them), `matches` by the pattern's
+    /// bounds, the others take one value (a text operand past [`super::MAX_TEXT`] matches
+    /// no row).
+    pub fn new(
+        conds: &'a Conds,
+        how: Match,
+        value_of: impl Fn(usize) -> Value,
+    ) -> Result<Self, CondError> {
         let values = conds
             .each()
             .map(|c| {
                 let v = value_of(c.n);
-                match c.op {
+                Ok(match c.op {
                     CondOp::Between => Operand::Range(match &v {
                         Value::Array(a) => match a.as_slice() {
                             [lo, hi] => num(lo).zip(num(hi)).map(|(l, h)| (l.f(), h.f())),
@@ -238,25 +372,25 @@ impl<'a> Test<'a> {
                         },
                         _ => None,
                     }),
-                    CondOp::In => Operand::Set(match v {
-                        Value::Array(a) => a,
-                        Value::Str(s) => s
-                            .split(',')
-                            .map(|x| Value::Str(x.trim().to_owned()))
-                            .collect(),
-                        Value::Null => Vec::new(),
-                        x => vec![x],
-                    }),
+                    CondOp::In => Operand::Set(
+                        Lookup::of(&v).map_err(|why| CondError::Operand { n: c.n, why })?,
+                    ),
                     CondOp::Matches => Operand::Pattern(match &v {
                         Value::Null => None,
                         p => cached(&mut None, &text(p)).cloned(),
                     }),
                     CondOp::Before | CondOp::After => Operand::Time(time_of(&v)),
+                    CondOp::Equals | CondOp::Contains | CondOp::StartsWith | CondOp::EndsWith => {
+                        Operand::Text(match &v {
+                            Value::Null => None,
+                            v => bounded_text(v),
+                        })
+                    }
                     _ => Operand::Plain(v),
-                }
+                })
             })
-            .collect();
-        Self { conds, how, values }
+            .collect::<Result<_, CondError>>()?;
+        Ok(Self { conds, how, values })
     }
 
     /// Whether `row` passes: every item (`all`) or one of them (`any`); no conditions pass
@@ -298,11 +432,7 @@ fn empty(cell: &Value) -> bool {
 fn holds(op: CondOp, cell: &Value, value: &Operand) -> bool {
     let nums = |v: &Value| num(cell).zip(num(v)).map(|(a, b)| (a.f(), b.f()));
     // text operators: `null` matches nothing
-    let texts = |v: &Value| {
-        (*cell != Value::Null && *v != Value::Null)
-            .then(|| bounded_text(cell).zip(bounded_text(v)))
-            .flatten()
-    };
+    let cell_text = || (*cell != Value::Null).then(|| bounded_text(cell)).flatten();
     match (op, value) {
         (CondOp::IsEmpty, _) => empty(cell),
         (CondOp::HasValue, _) => !empty(cell),
@@ -317,19 +447,20 @@ fn holds(op: CondOp, cell: &Value, value: &Operand) -> bool {
         (CondOp::Between, Operand::Range(Some((lo, hi)))) => {
             num(cell).is_some_and(|x| (*lo..=*hi).contains(&x.f()))
         }
-        (CondOp::Equals, Operand::Plain(v)) => texts(v).is_some_and(|(a, b)| a == b),
-        (CondOp::Contains, Operand::Plain(v)) => texts(v).is_some_and(|(a, b)| a.contains(&b)),
-        (CondOp::StartsWith, Operand::Plain(v)) => texts(v).is_some_and(|(a, b)| a.starts_with(&b)),
-        (CondOp::EndsWith, Operand::Plain(v)) => texts(v).is_some_and(|(a, b)| a.ends_with(&b)),
+        (CondOp::Equals, Operand::Text(Some(b))) => cell_text().is_some_and(|a| a == *b),
+        (CondOp::Contains, Operand::Text(Some(b))) => {
+            cell_text().is_some_and(|a| a.contains(b.as_str()))
+        }
+        (CondOp::StartsWith, Operand::Text(Some(b))) => {
+            cell_text().is_some_and(|a| a.starts_with(b.as_str()))
+        }
+        (CondOp::EndsWith, Operand::Text(Some(b))) => {
+            cell_text().is_some_and(|a| a.ends_with(b.as_str()))
+        }
         (CondOp::Matches, Operand::Pattern(Some(re))) => {
             *cell != Value::Null && bounded_text(cell).is_some_and(|t| re.is_match(&t))
         }
-        (CondOp::In, Operand::Set(items)) => {
-            *cell != Value::Null
-                && items
-                    .iter()
-                    .any(|i| same(cell, i) || texts(i).is_some_and(|(a, b)| a == b))
-        }
+        (CondOp::In, Operand::Set(items)) => items.has(cell),
         (CondOp::Before, Operand::Time(Some(t))) => time_of(cell).is_some_and(|c| c < *t),
         (CondOp::After, Operand::Time(Some(t))) => time_of(cell).is_some_and(|c| c > *t),
         // a value the operator cannot read matches no row
@@ -365,7 +496,9 @@ mod tests {
 
     fn passes(list: Vec<Value>, how: Match, r: &BTreeMap<String, Value>) -> bool {
         let c = Conds::of(Some(Value::Array(list))).unwrap();
-        Test::new(&c, how, |n| c.values[n].clone()).passes(r)
+        Test::new(&c, how, |n| c.values[n].clone())
+            .unwrap()
+            .passes(r)
     }
 
     #[test]
@@ -413,6 +546,93 @@ mod tests {
         assert!(!yes("note", "contains", "".into()), "null matches no text");
     }
 
+    /// The operand of `in` is bounded and read once: past a bound it is an error that says
+    /// the limit, in a config and from a port.
+    #[test]
+    fn the_operand_of_in_is_bounded() {
+        let r = row(&[("kw", Value::Float(12.5)), ("name", "Pump A".into())]);
+        let many = |n: usize| Value::Array((0..n).map(|i| Value::UInt(i as u64)).collect());
+        // at the bound it works, by number and by text
+        let mut items = many(MAX_IN_ITEMS - 1);
+        if let Value::Array(a) = &mut items {
+            a.push("12.5".into());
+        }
+        assert!(passes(vec![cond("kw", "in", items)], Match::All, &r));
+        assert!(passes(
+            vec![cond("name", "in", "x, Pump A ,y".into())],
+            Match::All,
+            &r
+        ));
+        assert!(!passes(
+            vec![cond("name", "in", Value::Null)],
+            Match::All,
+            &r
+        ));
+        assert!(passes(
+            vec![cond("kw", "in", Value::Float(12.5))],
+            Match::All,
+            &r
+        ));
+        let zero = row(&[("kw", Value::Float(-0.0))]);
+        assert!(passes(vec![cond("kw", "in", many(3))], Match::All, &zero));
+        // a constant past a bound: refused where the flow compiles
+        let said = |v: Value| {
+            Conds::of(Some(Value::Array(vec![cond("kw", "in", v)])))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            said(many(MAX_IN_ITEMS + 1)),
+            "conditions[0].value: in takes at most 256 items, got 257"
+        );
+        assert_eq!(
+            said(Value::Str("a,".repeat(MAX_IN_ITEMS))),
+            "conditions[0].value: in takes at most 256 items, got 257"
+        );
+        assert_eq!(
+            said(Value::Str("a".repeat(MAX_IN_TEXT + 1))),
+            "conditions[0].value: in takes a text of at most 4096 bytes, got 4097"
+        );
+        assert_eq!(
+            said(Value::Array(vec![Value::Str("a".repeat(MAX_IN_TEXT + 1))])),
+            "conditions[0].value: an item of in is a text of at most 4096 bytes"
+        );
+        // a value from a port past a bound: an error for the table, no silent "no match"
+        let c = Conds::of(Some(Value::Array(vec![
+            cond("name", "equals", "x".into()),
+            cond("kw", "in", Value::Null),
+        ])))
+        .unwrap();
+        let e = Test::new(&c, Match::All, |_| many(10_000)).err().unwrap();
+        assert_eq!(
+            e.to_string(),
+            "value.1: in takes at most 256 items, got 10000"
+        );
+        // the other operators take one bounded value: a text past the bound matches no row
+        let long = Value::Str("P".repeat(crate::blocks::MAX_TEXT + 1));
+        assert!(!passes(
+            vec![cond("name", "contains", long.clone())],
+            Match::All,
+            &r
+        ));
+        // a constant pattern past its bound is refused where the flow compiles; one from a
+        // port matches no row
+        let pattern = |v: Value| Conds::of(Some(Value::Array(vec![cond("name", "matches", v)])));
+        assert!(matches!(
+            pattern(long.clone()),
+            Err(CondError::Pattern { at: 0 })
+        ));
+        let c = pattern(Value::Null).unwrap();
+        assert!(!Test::new(&c, Match::All, |_| long.clone())
+            .unwrap()
+            .passes(&r));
+        assert!(!passes(
+            vec![cond("kw", "between", many(3))],
+            Match::All,
+            &r
+        ));
+    }
+
     #[test]
     fn match_groups_numbers_and_refusals() {
         let r = row(&[("a", Value::Int(1)), ("b", Value::Int(2))]);
@@ -456,7 +676,8 @@ mod tests {
             } else {
                 Value::Null
             }
-        });
+        })
+        .unwrap();
         assert!(t.passes(&r));
         for (bad, want) in [
             (Value::from("x"), "conditions: a list"),

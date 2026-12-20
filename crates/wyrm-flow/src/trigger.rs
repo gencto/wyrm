@@ -21,9 +21,43 @@ use crate::nodes::{Msg, Payload};
 use std::collections::BTreeMap;
 use wyrm_core::Value;
 
-/// An event value (ADR 0032 §4): `{event, id}`.
-pub(crate) fn is_event(v: &Value) -> bool {
-    matches!(v, Value::Map(m) if matches!(m.get("event"), Some(Value::Str(_))) && m.contains_key("id"))
+pub(crate) use crate::decode::is_event;
+
+wyrm_core::name_enum! {
+    /// The events of a block that asks and gets an answer (the action block, a reader, a
+    /// table editor): `sent` only from the action block.
+    pub enum Reply as "reply event" without codec {
+        Sent => "sent",
+        Ok => "ok",
+        Error => "error",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The trigger ports that move a block along its values: all four on `table_page`, the
+    /// first two on `date_range`.
+    pub enum Move as "move port" without codec {
+        Next => "next",
+        Previous => "previous",
+        First => "first",
+        Last => "last",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The events of a `run` block.
+    pub enum RunEnd as "run event" without codec {
+        Done => "done",
+        Failed => "failed",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The events of a reader and of a table editor.
+    pub enum Answered as "answer event" without codec {
+        Ok => "ok",
+        Error => "error",
+    }
 }
 
 /// Whether the sample `m` on a trigger port fires, `prev` being the sample before it there.
@@ -67,6 +101,22 @@ wyrm_core::name_enum! {
     }
 }
 
+fn moves() -> &'static [&'static str] {
+    Move::NAMES
+}
+
+fn replies() -> &'static [&'static str] {
+    Reply::NAMES
+}
+
+fn answers() -> &'static [&'static str] {
+    Answered::NAMES
+}
+
+fn run_ends() -> &'static [&'static str] {
+    RunEnd::NAMES
+}
+
 /// The inputs of type `ty` that fire it (role `trigger`).
 pub fn inputs(ty: &str) -> &'static [&'static str] {
     match ty {
@@ -74,8 +124,8 @@ pub fn inputs(ty: &str) -> &'static [&'static str] {
         "invoke" | "set" | "load_value" | "list_children" | "load_history" | "get_node"
         | "sample_and_hold" => &["trigger"],
         "counter" | "toggle" | "stopwatch" | "event_gate" | "table_recorder" => &["reset"],
-        "table_page" => &["next", "previous", "first", "last"],
-        "date_range" => &["next", "previous"],
+        "table_page" => moves(),
+        "date_range" => moves().get(..2).unwrap_or_default(),
         "run" => &["start"],
         _ => &[],
     }
@@ -84,15 +134,15 @@ pub fn inputs(ty: &str) -> &'static [&'static str] {
 /// The outputs of type `ty` that send events `{event, id, …}` (role `event`).
 pub fn events(ty: &str) -> &'static [&'static str] {
     match ty {
-        "invoke" | "set" => &["sent", "ok", "error"],
-        "load_value" | "list_children" | "load_history" | "get_node" => &["ok", "error"],
-        t if crate::edits::is_editor(t) => &["ok", "error"],
+        "invoke" | "set" => replies(),
+        "load_value" | "list_children" | "load_history" | "get_node" => answers(),
+        t if crate::edits::is_editor(t) => answers(),
         "changed" | "hub" => &["on_change"],
         "rising_edge" | "falling_edge" => &["on_edge"],
         "stopwatch" => &["on_loop"],
         "event_gate" => &["on_finish"],
         "catch_error" => &["on_error"],
-        "run" => &["done", "failed"],
+        "run" => run_ends(),
         "step" => &["changed"],
         _ => &[],
     }
@@ -100,7 +150,11 @@ pub fn events(ty: &str) -> &'static [&'static str] {
 
 /// How type `ty` works.
 pub fn kind(ty: &str) -> Kind {
-    if crate::edits::is_editor(ty) || matches!(ty, "sample_and_hold" | "run") {
+    let waits = match ty {
+        "sample_and_hold" | "run" => true,
+        t => crate::edits::is_editor(t),
+    };
+    if waits {
         Kind::Trigger
     } else if inputs(ty).is_empty() && events(ty).is_empty() {
         Kind::Binding

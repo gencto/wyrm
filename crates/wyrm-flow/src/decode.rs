@@ -103,6 +103,32 @@ pub fn seq_in(v: &Value) -> Option<u64> {
     }
 }
 
+/// Whether `v` is an event value (ADR 0032 §4): a map `{event, id, …}` with a text `event`.
+pub(crate) fn is_event(v: &Value) -> bool {
+    matches!(v, Value::Map(m) if matches!(m.get("event"), Some(Value::Str(_))) && m.contains_key("id"))
+}
+
+/// `table` of a table editor's config (ADR 0077): the id of its variable; `None` when the
+/// config names none.
+pub(crate) fn editor_table(cfg: &std::collections::BTreeMap<String, Value>) -> Option<&str> {
+    match cfg.get("table") {
+        Some(Value::Str(t)) if !t.is_empty() => Some(t),
+        _ => None,
+    }
+}
+
+/// A table variable's answer to its editor: the map, and whether it is a refusal
+/// (`{code, message}`) and not `{rows}`.
+pub(crate) fn edit_answer(v: Value) -> Option<(std::collections::BTreeMap<String, Value>, bool)> {
+    match v {
+        Value::Map(m) => {
+            let refused = m.contains_key("code");
+            Some((m, refused))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

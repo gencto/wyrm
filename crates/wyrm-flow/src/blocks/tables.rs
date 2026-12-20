@@ -91,8 +91,74 @@ pub const METHODS: &[&str] = &[
 ];
 
 pub const JOINS: &[&str] = &["left", "right", "inner", "full", "exclude"];
-/// `mode` of `table_filter`: the rows that pass stay on `out`, or leave it.
-pub const MODES: &[&str] = &["keep", "remove"];
+wyrm_core::name_enum! {
+    /// `mode` of `table_filter`: the rows that pass stay on `out`, or leave it.
+    pub enum Mode as "mode" without codec {
+        Keep => "keep",
+        Remove => "remove",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The table inputs of `table_join`.
+    pub enum Side as "side" without codec {
+        Left => "left",
+        Right => "right",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The outputs of a block that may name a column the table lacks.
+    pub enum Checked as "output" without codec {
+        Out => "out",
+        Error => "error",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `table_filter`.
+    pub enum FilterIn as "filter input" without codec {
+        In => "in",
+        Match => "in.match",
+        Mode => "in.mode",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The outputs of `table_filter`.
+    pub enum FilterOut as "filter output" without codec {
+        Out => "out",
+        Rest => "rest",
+        Count => "count",
+        Total => "total",
+        Error => "error",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `table_join`.
+    pub enum JoinIn as "join input" without codec {
+        Left => "left",
+        Right => "right",
+        LeftColumn => "in.left_column",
+        RightColumn => "in.right_column",
+        Join => "in.join",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// Intervals an editor offers for `table_rollup.interval` (any `<n><unit>` is taken).
+    pub enum Usual as "interval" without codec {
+        Minute => "1m",
+        FiveMinutes => "5m",
+        Quarter => "15m",
+        Hour => "1h",
+        Day => "1d",
+        Week => "1w",
+        Month => "1M",
+        Year => "1y",
+    }
+}
 
 fn shape_of(
     inputs: &'static [&'static str],
@@ -108,8 +174,10 @@ fn shape_of(
 }
 
 const OUT: &[(&str, PortType)] = &[("out", Any)];
-/// A block that may name a column the table lacks: `error` says which.
-const OUT_ERROR: &[(&str, PortType)] = &[("out", Any), ("error", Any)];
+/// A block that may name a column the table lacks: `error` says which ([`Checked`]).
+fn out_error() -> &'static [(&'static str, PortType)] {
+    &[("out", Any), ("error", Any)]
+}
 
 pub(super) fn shape(op: Op) -> Shape {
     let b = |n, d| param(n, Value::Bool(d), true);
@@ -145,7 +213,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("method", s("number"), true),
                 param("order", s("ascending"), true),
             ],
-            OUT_ERROR,
+            out_error(),
         ),
         Op::Filter => shape_of(
             &["in"],
@@ -171,17 +239,17 @@ pub(super) fn shape(op: Op) -> Shape {
                 b("nested", false),
                 param("aggregates", Value::Null, false),
             ],
-            OUT_ERROR,
+            out_error(),
         ),
         Op::Join => shape_of(
-            &["left", "right"],
+            Side::NAMES,
             vec![
                 param("left_column", s(""), true),
                 param("right_column", Value::Null, true),
                 param("join", s("left"), true),
                 param("rename", Value::Null, false),
             ],
-            OUT_ERROR,
+            out_error(),
         ),
         // the tables are the variable inputs, in their order
         Op::Append => Shape {
@@ -221,7 +289,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("column", s(""), true),
                 param("method", s("first"), true),
             ],
-            OUT_ERROR,
+            out_error(),
         ),
         Op::SelectRows => shape_of(&["in"], vec![param("indexes", s("0"), true)], OUT),
         Op::SelectColumns => shape_of(&["in"], vec![param("columns", s(""), true)], OUT),
@@ -376,7 +444,7 @@ impl Pick {
         if let Some(c) = self.conds.missing(&t.columns) {
             return Err(RowError::NoColumn(c.to_owned()));
         }
-        let test = cond::Test::new(&self.conds, how, value_of);
+        let test = cond::Test::new(&self.conds, how, value_of)?;
         Ok(t.rows.iter().map(|r| test.passes(r)).collect())
     }
 }
@@ -397,6 +465,9 @@ pub(crate) enum RowError {
     /// The table has no column of this name.
     #[error("no column {0}")]
     NoColumn(String),
+    /// A condition's value from its port is past a bound.
+    #[error(transparent)]
+    Operand(#[from] CondError),
     #[error(
         "the scripts took longer than {} ms for the table",
         SCRIPT_BUDGET.as_millis()
@@ -517,7 +588,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
         }
         Op::Filter => {
             one_of(&mut r, "match", Match::NAMES)?;
-            one_of(&mut r, "mode", MODES)?;
+            one_of(&mut r, "mode", Mode::NAMES)?;
             let engine = script::engine();
             let pick = Pick::of(cfg, &engine)?;
             Ok(Some(Scripts {
@@ -2418,6 +2489,15 @@ mod tests {
             &[("value.0", Value::Int(20))],
         );
         assert_eq!(out_table(&r).rows.len(), 0);
+        // a list for `in` from a port, past its bound: an error, not "no match"
+        let zones = vec![cond("zone", "in", "A,B".into())];
+        let big = Value::Array((0..300).map(Value::Int).collect());
+        let r = run(Op::Filter, v(&t1()), &[conds(zones)], &[("value.0", big)]);
+        assert_eq!(r[0].1, Value::Null);
+        assert_eq!(
+            r[4].1,
+            Value::from("value.0: in takes at most 256 items, got 300")
+        );
         // a group: zone = B or (kw between 1 and 5)
         let group = Value::Map(map(&[
             ("match", "all".into()),

@@ -108,7 +108,8 @@ rows), `count`, `total`, `error`. Operators: numbers `eq`, `ne`, `lt`, `le`, `gt
 `is_true`, `is_false`; any `is_empty`, `has_value`; time `before`, `after`. A value is the
 constant or the last sample on the port `value.<n>` (conditions numbered from 0 through the
 list, a group's conditions in place). At most 32 conditions. They run natively, with no
-script. `expr` (rhai) stays as the advanced form and wins when present. A condition on a
+script; each value is read once per table and is bounded (`in`: 256 items, a text of
+4 KiB; past that a constant is refused at deploy and a value from a port gives `error`). `expr` (rhai) stays as the advanced form and wins when present. A condition on a
 column the table lacks gives `error: "no column <c>"` and no result.
 
 ### 4. Join and append

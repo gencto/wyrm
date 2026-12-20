@@ -104,10 +104,9 @@ pub struct Item {
     pub required: bool,
     pub hint: Option<Hint>,
     pub choices: &'static [&'static str],
-    /// The choices by the kind of value they suit (`op`: number, text, bool, any, time).
-    pub groups: &'static [(&'static str, &'static [&'static str])],
-    /// The choices that take no other field of the item (`op`: `is_empty` reads no `value`).
-    pub alone: &'static [&'static str],
+    /// The item is a condition's operator: the catalog adds `groups` (the choices by the
+    /// kind of value they suit) and `no_value` (those that read no `value`).
+    pub operator: bool,
     pub description: &'static str,
 }
 
@@ -118,8 +117,7 @@ pub(crate) const fn item(key: &'static str, ty: ParamTy, description: &'static s
         required: false,
         hint: None,
         choices: &[],
-        groups: &[],
-        alone: &[],
+        operator: false,
         description,
     }
 }
@@ -140,16 +138,8 @@ impl Item {
         self
     }
 
-    pub(crate) const fn groups(
-        mut self,
-        g: &'static [(&'static str, &'static [&'static str])],
-    ) -> Self {
-        self.groups = g;
-        self
-    }
-
-    pub(crate) const fn alone(mut self, a: &'static [&'static str]) -> Self {
-        self.alone = a;
+    pub(crate) const fn operator(mut self) -> Self {
+        self.operator = true;
         self
     }
 
@@ -166,16 +156,24 @@ impl Item {
         if !self.choices.is_empty() {
             m.insert("choices".into(), texts(self.choices));
         }
-        if !self.alone.is_empty() {
-            m.insert("no_value".into(), texts(self.alone));
-        }
-        if !self.groups.is_empty() {
+        if self.operator {
+            use crate::blocks::cond::{CondOp, Suits};
+            let names = |keep: &dyn Fn(CondOp) -> bool| {
+                Value::Array(
+                    CondOp::ALL
+                        .iter()
+                        .filter(|op| keep(**op))
+                        .map(|op| Value::from(op.name()))
+                        .collect(),
+                )
+            };
+            m.insert("no_value".into(), names(&|op| !op.takes_value()));
             m.insert(
                 "groups".into(),
                 Value::Map(
-                    self.groups
+                    Suits::ALL
                         .iter()
-                        .map(|(g, c)| ((*g).to_owned(), texts(c)))
+                        .map(|s| (s.name().to_owned(), names(&|op| op.suits() == *s)))
                         .collect(),
                 ),
             );
