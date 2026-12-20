@@ -16,6 +16,8 @@ description: Write, check, test and deploy a WYRM data flow — a `dataflows/<id
 1. Start from the template: `cargo run -p wyr -- new flow <id> --dir flows` (writes `flows/<id>.json5`, JSON5 with comments). `<id>` is a key segment.
 2. Edit nodes and edges:
    - node ids `[A-Za-z0-9_]+`; edges `["<node>.<port>", "<node>.<port>"]`; expression inputs are `<expr>.in.<input>`; there is no `alarm` block (spec 06 0.2.45): alarms are the alarm link's watches, or its `raise` action from an `invoke`;
+   - tables (spec 06 0.2.46, ADR 0077, `docs/flow-blocks.md` "Tables"): `table_filter` takes `conditions: [{column, op, value}]` (`match`, `mode`, a wire on `value.<n>` replaces a value; `expr` only as the advanced form); `table_join` has inputs `left`/`right` and `left_column`/`right_column`; `table_append` puts tables one after another; to keep and change a table use a `table` variable (its `in` not wired) and the trigger blocks `table_add_row`/`table_edit_rows`/`table_remove_rows` with `table: "<variable id>"` — they have no `in`/`out`, they act when `trigger` fires and report on `ok`/`error`;
+   - trigger ports (`trigger`, `reset`, `next`/`previous`/`first`/`last`, `run.start`) fire on an event or on a value that differs from the one before, never at start: wire an event (`on_edge`, `on_change`, `ok`) into them, not a level that repeats;
    - keys without `wy/` are site-relative (`downstream/<link>/<path>`); a `subscribe` key may be a pattern; `subscribe`/`liveliness` keys must be under the own site's `downstream`, `dataflows` or `storage` (spec 06 step 9);
    - expressions and filters are rhai: inputs are maps `{v, q, t, age_ms}`, `state` keeps values;
    - cycles only through a `delay` node; `window.max_samples` in total ≤ 100000;

@@ -47,6 +47,10 @@ A table is a value:
   engine the output is the next table. A flow that
   keeps a table across samples wires it through `table_recorder` or keeps it in
   broker storage.
+  **Amended 2026-12-20 by ADR 0077:** the three mutators are trigger blocks
+  that edit a `table` variable of the flow; the pure versions are removed.
+  `table_join` has inputs `left`/`right` and no `union` (`table_append`), and
+  `table_filter` takes conditions.
 - Per-row scripts (`table_filter`, `table_map_columns`, `table_edit_rows`,
   `table_remove_rows`) are rhai over the variables `row` (the row as a map) and
   `index`. A column name is not a variable: names come from the data and the

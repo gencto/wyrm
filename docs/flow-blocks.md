@@ -46,7 +46,7 @@ shows 5, a CSV typed into `table_from_csv` shows its table. The rule
 5. Every other block waits for its first sample, wired or not.
 
 A pure block is a function of its inputs and parameters only: no state, no
-events, no clock of its own. These 83 types are pure:
+events, no clock of its own. These 81 types are pure:
 
 | Section | Types |
 |---|---|
@@ -58,13 +58,14 @@ events, no clock of its own. These 83 types are pure:
 | Codecs | `base64_encode`, `base64_decode`, `url_encode`, `url_decode`, `to_camel_case`, `from_camel_case`, `hash`, `json_parse`, `json_stringify` |
 | Data | `make_object`, `make_array`, `get` |
 | Date and time | `date_time`, `date_format`, `date_parse`, `date_math`, `date_range` |
-| Tables | `table_from_csv`, `table_to_csv`, `table_from_json`, `table_to_json`, `table_map_columns`, `table_sort`, `table_filter`, `table_remove_rows`, `table_edit_rows`, `table_group_by`, `table_join`, `table_rollup`, `table_aggregate`, `table_select_rows`, `table_select_columns`, `table_columns`, `table_row_cells`, `table_add_row`, `table_transpose`, `table_from_map` |
+| Tables | `table_from_csv`, `table_to_csv`, `table_from_json`, `table_to_json`, `table_map_columns`, `table_sort`, `table_filter`, `table_group_by`, `table_join`, `table_append`, `table_rollup`, `table_aggregate`, `table_select_rows`, `table_select_columns`, `table_columns`, `table_row_cells`, `table_transpose`, `table_from_map` |
 
 These never calculate at start by rule 2, because they keep state, fire
 events, keep time or route: `counter`, `toggle`, `changed`, `rising_edge`,
 `falling_edge`, `event_gate`, `sample_and_hold`, `debounce`, `throttle`,
 `stopwatch`, `hub`, `trace`, `catch_error`, `router`, `table_recorder`,
-`table_page`, and `now` (rule 4). Node types that are not logic blocks
+`table_page`, the table editors (`table_add_row`, `table_edit_rows`,
+`table_remove_rows`), and `now` (rule 4). Node types that are not logic blocks
 (sources, readers, `expression`, `filter`, `scale`, `deadband`, `latch`,
 `delay`, `window`, `publish`, `set`, `invoke`, `wasm`) take no
 operand constants and keep their own rules.
@@ -222,9 +223,9 @@ Every parameter below has the port `in.<parameter>`.
 | `changed` | `in` | `on_change` | An event when `in` differs from the sample before. The first sample only starts it. |
 | `rising_edge` | `in` | `on_edge` | An event when `in` becomes true. Nothing before counts as false. |
 | `falling_edge` | `in` | `on_edge` | An event when `in` becomes false after it was true. |
-| `counter` | `in`, `reset` | `out` | `step` (default 1), `initial` (default 0): each sample on `in` adds `step`; a true `reset` goes back to `initial`. |
+| `counter` | `in`, `reset` | `out` | `step` (default 1), `initial` (default 0): each sample on `in` adds `step`; `reset` (a trigger port) goes back to `initial`. |
 | `toggle` | `in`, `reset` | `out` | `initial` (default false): each sample on `in` flips the bool. |
-| `sample_and_hold` | `in`, `trigger` | `out` | The value `in` has when a sample comes on `trigger`. |
+| `sample_and_hold` | `in`, `trigger` | `out` | The value `in` has when `trigger` fires (a trigger port). |
 | `select` | `in.<inputs>` | `out` | `index` (default 0): the input at that position, from 0; `null` when there is none. |
 | `debounce` | `in` | `out` | `ms` (default 500): the last value, once `ms` passed without another. |
 | `throttle` | `in` | `out` | `ms` (default 500): the first value at once, then the latest at the end of each period. |
@@ -237,6 +238,7 @@ Every parameter below has the port `in.<parameter>`.
   only gives the block where it starts from. So these blocks are safe in front
   of a `trigger`.
 - `counter` and `toggle` keep their state across a hot swap.
+- `reset` and `trigger` of these blocks are trigger ports: see "Trigger ports".
 - A number that is not finite (NaN, infinity) is no number for a block. On a
   parameter's port it is ignored, and the last good value stays.
 - `debounce` and `throttle` send their value at most a quarter of `ms` late
@@ -544,13 +546,12 @@ A table is a value (ADR 0044 §2):
   name gets `_2`, `_3`, … in one pass (`a`, `a_2`); an empty header name, a
   column past the header's last name and every column of a CSV read without a
   header are named by their column number from 1 (`v3`).
-- A table block takes a table on `in` and gives a new one: the mutators
-  (`table_add_row`, `table_edit_rows`, `table_remove_rows`) are transforms, not
-  writes into a stored table. Keep a table across samples in a
-  `table_recorder`, or write it to broker storage with `set`.
+- A table block takes a table on `in` and gives a new one. To keep a table and
+  change it step by step, use a `table` variable and the table editors (see
+  "A table the flow edits"). A `table_recorder` keeps rows of samples.
 
-Per-row scripts (`table_filter`, `table_remove_rows`, `table_edit_rows`,
-`table_map_columns`) are rhai, with two variables: `row` (the row as a map:
+Per-row scripts (`expr` of `table_filter`, `table_edit_rows` and
+`table_remove_rows`; `table_map_columns`) are rhai, with two variables: `row` (the row as a map:
 `row.kw`, `row["kw rate"]`) and `index` (from 0). A column name is not a
 variable: names come from the data, and the compiler checks a script when the
 flow is deployed. `state` is a map that lives for one table. A missing cell is
@@ -562,29 +563,35 @@ clock: NetBSD, illumos, Windows, wasm32).
 
 | Type | Inputs | Outputs | Parameters and what it gives |
 |---|---|---|---|
-| `table` | `in` | `out` | `value`: a table, sent at start as a variable. |
-| `table_recorder` | `reset`, `in.<inputs>` | `out` | `enabled`, `buffer_size` (default 1024, at most 10 000), `time_window_s`, `ignore_null`, `inputs`. A row `{t, <input>…}` for each sample on an input (`t`: the sample's time, µs); a sample on `reset` clears it (a table on `reset` replaces the rows). |
+| `table` | `in` | `out` | `value`: a table, sent at start as a variable. With `in` not wired, the table editors change it and it keeps the edited table (see below). |
+| `table_recorder` | `reset`, `in.<inputs>` | `out` | `enabled`, `buffer_size` (default 1024, at most 10 000), `time_window_s`, `ignore_null`, `inputs`. A row `{t, <input>…}` for each sample on an input (`t`: the sample's time, µs); `reset` (a trigger port) clears it (a table on `reset` replaces the rows). |
 | `table_from_csv` | `in` | `out`, `parse_error` | `with_header` (default true), `delimiter` (default `,`). Cells are texts. |
 | `table_to_csv` | `in` | `out` | `with_header`, `delimiter`. |
 | `table_from_json` | `in` | `out`, `parse_error` | `selector` (`data.items`, `a[0].b`). A list of objects (nested keys as `a/b`), one object, or `{columns, rows}`. |
 | `table_to_json` | `in` | `out` | `pretty`. The rows as JSON objects. |
 | `table_map_columns` | `in` | `out`, `error` | `retain_columns`, `mapping`: `[{name, from}]`; `from` is a column, `= expr` (a value), `+ expr` (a number), `& expr` (a bool). |
-| `table_sort` | `in` | `out` | `column`, `method` (`number`, `string`, `natural`), `order`. No value sorts last either way; equal keys keep their order. |
-| `table_filter` | `in` | `out`, `error` | `expr`: the rows for which it is true. |
-| `table_remove_rows` | `in` | `out`, `error` | `expr`: the rows for which it is false. |
-| `table_edit_rows` | `in` | `out`, `error` | `expr`, `cells` (`{<column>: <value>}`): each matching row gets the cells. |
-| `table_group_by` | `in` | `out` | `column`, `include_blank`, `nested` (a column `rows` with each group's table), `aggregates`. |
-| `table_join` | `in`, `right` | `out` | `column`, `right_column` (default: `column`), `join` (`left`, `inner`, `right`, `full`, `exclude`, `union`). |
-| `table_page` | `in`, `next`, `previous`, `first`, `last` | `out`, `current_page`, `total_pages` | `page_size` (default 10; below 0: all), `page` (from 0). |
+| `table_sort` | `in` | `out`, `error` | `column`, `method` (`number`, `string`, `natural`), `order`. No value sorts last either way; equal keys keep their order. |
+| `table_filter` | `in`, `value.<n>` | `out`, `rest`, `count`, `total`, `error` | `conditions`, `match`, `mode`, `expr`: see "Filter with conditions". |
+| `table_group_by` | `in` | `out`, `error` | `column`, `include_blank`, `nested` (a column `rows` with each group's table), `aggregates`. |
+| `table_join` | `left`, `right` | `out`, `error` | `left_column`, `right_column` (default: `left_column`), `join` (`left`, `right`, `inner`, `full`, `exclude`), `rename` (`[{from, to}]`). |
+| `table_append` | `in.<inputs>` | `out` | `inputs` (default `0`, `1`; at most 64): the rows of each table one after another, in input order; the columns in the order they first appear; a cell a table lacks is `null`. |
+| `table_page` | `in`, `next`, `previous`, `first`, `last` | `out`, `current_page`, `total_pages` | `page_size` (default 10; below 0: all), `page` (from 0). The four are trigger ports. |
 | `table_rollup` | `in` | `out` | `time_column` (default `t`), `interval` (default `1h`), `round_time` (default true), `method`, `aggregates`, `week_start`, `time_zone`. |
-| `table_aggregate` | `in` | `out` | `column`, `method`. One value. |
+| `table_aggregate` | `in` | `out`, `error` | `column`, `method`. One value. |
 | `table_select_rows` | `in` | `out` | `indexes`: `0,2,5`, a list or a number. |
 | `table_select_columns` | `in` | `out` | `columns`: `name,zone` or a list. |
 | `table_columns` | `in` | `out` | A table `{name, type}`; `type` is `number`, `string`, `bool`, `map`, `list`, `bytes`, `mixed` or `null`. |
 | `table_row_cells` | `in` | `out`, `count` | `row`: that row as a map; `count`: the rows. Wire `get` for one cell. |
-| `table_add_row` | `in` | `out` | `row`: a map appended (a `make_object` gives one; a new key adds its column). |
 | `table_transpose` | `in` | `out` | `header_column`, `include_headers`, `header_prefix` (default `c`), `ignore_columns`. |
 | `table_from_map` | `in` | `out` | A map as a one-row table; a table passes. |
+| `table_add_row` | `trigger`, `in.row`, `in.enabled` | `ok`, `error` | `table`, `row`: on a trigger, appends the row to a table variable. |
+| `table_edit_rows` | `trigger`, `cell.<column>`, `value.<n>`, `in.match`, `in.enabled` | `ok`, `error` | `table`, `cells`, `conditions`, `match`, `expr`: on a trigger, sets the cells in the rows that pass. |
+| `table_remove_rows` | `trigger`, `value.<n>`, `in.match`, `in.enabled` | `ok`, `error` | `table`, `conditions`, `match`, `expr`: on a trigger, removes the rows that pass. |
+
+`table_sort`, `table_group_by`, `table_aggregate`, `table_join` and
+`table_filter` send a text on `error` when a parameter names a column the
+table lacks (`no column kw`); the result is then `null`. Otherwise `error` is
+`null`.
 
 `aggregates` (of `table_group_by` and `table_rollup`) is a list
 `[{column, method, as}]`; `as` names the result (default: the column). The
@@ -594,11 +601,110 @@ joined with commas, at most 4 KiB).
 
 `table_join` is one to one: the first row of the other table
 with the key counts; keys compare as text (`1` matches `"1"`). `left` keeps
-every row of `in` and adds the new columns of `right`; `inner` only the rows
-with a match; `right` every row of `right` (its cells win); `full` the rows of
-`in` with a key, once each, then the rows of `right` none of them has;
-`exclude` the rows of `in` that `right` lacks; `union` all rows of both. A
-table with no key column passes `in` (for `right`: `right`).
+every row of `left` and adds the columns of `right`; `inner` only the rows
+with a match; `right` every row of `right`; `full` the rows of `left` with a
+key, once each, then the rows of `right` none of them has; `exclude` the rows
+of `left` that `right` lacks. The key column keeps its left name. Another
+column of `right` whose name `left` has is left out, unless `rename` gives it a
+new name: `rename: [{"from": "kw", "to": "kw_plan"}]`. To put tables one after
+another, use `table_append` (there is no `union` join).
+
+#### Filter with conditions (spec 06 0.2.46, ADR 0077 §3)
+
+`table_filter` picks rows by conditions a person fills in; no script is needed.
+
+```json
+{"type": "table_filter", "match": "all", "conditions": [
+  {"column": "kw", "op": "gt", "value": 5},
+  {"match": "any", "conditions": [
+    {"column": "zone", "op": "equals", "value": "A"},
+    {"column": "zone", "op": "equals", "value": "B"}]}]}
+```
+
+- An item of `conditions` is a condition `{column, op, value}` or a group
+  `{match, conditions}`. A group holds conditions only (one level).
+- `match` is `all` (default) or `any`; it joins the items of its list.
+- `mode`: `keep` (default) puts the rows that pass on `out` and the others on
+  `rest`; `remove` swaps them. `count` is the number of rows on `out`, `total`
+  the number of rows that came.
+- A condition's `value` is a constant. The port `value.<n>` replaces it with
+  its last sample. `n` counts the conditions from 0 through the whole list; a
+  group's conditions count in place (above: `value.0` is `kw`, `value.1` and
+  `value.2` are the two zones).
+- At most 32 conditions. They run natively, so the 100 ms script budget does
+  not apply.
+- `expr` (rhai over `row` and `index`) is the advanced form. When it is
+  present, it picks the rows and the conditions are not used.
+
+| Column type | Operators |
+|---|---|
+| number | `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `between` (`value`: `[low, high]`, both included) |
+| text | `equals`, `contains`, `starts_with`, `ends_with`, `matches` (a pattern, bounded as in `replace`), `in` (a list, or a text `a,b,c`) |
+| bool | `is_true`, `is_false` (a `null` cell is neither) |
+| any | `is_empty` (`null` or an empty text), `has_value` |
+| time | `before`, `after` (µs or a date text) |
+
+An operator is false for a cell it cannot read (`gt` on a text that is no
+number). Numbers compare as numbers also when a cell holds them as text.
+
+#### A table the flow edits (spec 06 0.2.46, ADR 0077 §1)
+
+A `table` variable whose `in` is not wired owns its table. The three table
+editors change it. They are trigger blocks: each one acts when its `trigger`
+fires, as the action block does.
+
+```json
+{"nodes": {
+  "plan":   {"type": "table", "value": {"columns": ["name", "kw"], "rows": []}},
+  "add":    {"type": "table_add_row", "table": "plan", "row": {"name": "fan", "kw": 7}},
+  "set_kw": {"type": "table_edit_rows", "table": "plan", "cells": {"kw": 0},
+             "conditions": [{"column": "name", "op": "equals", "value": "fan"}]},
+  "drop":   {"type": "table_remove_rows", "table": "plan",
+             "conditions": [{"column": "kw", "op": "lt", "value": 1}]}}}
+```
+
+- `table` names the variable by its node id. There is no wire between an
+  editor and its variable.
+- `table_add_row`: `row` is a map `{<column>: <cell>}`; a map on `in.row`
+  replaces it. A new key adds its column.
+- `table_edit_rows`: `cells` is `{<column>: <value>}`. Each key has the port
+  `cell.<column>`; its last sample replaces the constant. Every row that passes
+  gets the cells.
+- `table_edit_rows` and `table_remove_rows` pick rows as `table_filter` does
+  (`conditions`, `match`, ports `value.<n>`, or `expr`). With no condition and
+  no `expr` they take every row.
+- The data inputs are passive: a sample on them only gives a value. Only
+  `trigger` (and `dataflows/<id>/~act/trigger {node}`) runs the block.
+  `in.enabled: false` stops it.
+- `ok` is an event `{event, id, rows}` (`rows`: how many rows the operation
+  touched). `error` is an event `{event, id, code, message}`.
+- The variable applies the operations in the order they arrive and sends the
+  new table on its `out`. At most 256 operations wait in one variable.
+- The variable keeps the edited table over a restart of the broker, a `stop`
+  and `start` and a deploy that does not change its `value`. A deploy with
+  another `value` starts from that value.
+
+CAUTION: the engine saves the table every `state_flush_s` (30 s at most) and at
+a stop. After a crash the edits of the last period are lost.
+
+Refusals (`error.code`):
+
+| Cause | Code |
+|---|---|
+| the variable's `in` is wired (a live table): disconnect it to edit | `not_supported` |
+| 256 operations wait | `busy` |
+| the table would pass 10 000 rows, 128 columns or 512 KiB | `resource_exhausted` |
+| a condition names a column the table lacks, a row script fails, `row` is empty | `invalid_parameter` |
+
+Rules of the compiler:
+
+- `table` must name a `table` node of the flow. Inside a custom block the
+  nearest variable of that id counts, the block's own first.
+- A wire from the variable's `out` to a passive input of its editor is allowed
+  (a cell calculated from the table). A path from the variable's `out` into the
+  editor's `trigger` is a loop: put a `delay` in it.
+- A variable inside a repeated block is edited only from inside that block; an
+  instance's variable is not saved over a restart.
 
 `table_rollup`:
 
@@ -795,6 +901,39 @@ The `trigger` action is the block's button in the editor. It needs level
 (the flow's `maxperm` when that is higher).
 It works on a deployed flow that runs. In a preview a command block shows what
 it would send (`sinks`), fires `sent`, and never `ok` or `error`.
+
+## Trigger ports (spec 06 0.2.46, ADR 0077 §2)
+
+A trigger port runs a block's work. Every other input is a binding: it gives
+the block a value.
+
+| Blocks | Trigger ports |
+|---|---|
+| `invoke`, `set`, `load_value`, `list_children`, `load_history`, `get_node`, `sample_and_hold`, `table_add_row`, `table_edit_rows`, `table_remove_rows` | `trigger` |
+| `counter`, `toggle`, `stopwatch`, `event_gate`, `table_recorder` | `reset` |
+| `table_page` | `next`, `previous`, `first`, `last` |
+| `date_range` | `next`, `previous` |
+| `run` | `start` |
+
+One rule holds for all of them. A sample on a trigger port fires when:
+
+1. it was not born at the start of the flow and is not made of constants;
+2. it is not `null`;
+3. it is an event `{event, id}`, or its value differs from the sample before
+   it on that port.
+
+So a `true` that comes again does not fire again. Wire an event (`on_change`,
+`on_edge`, `ok`, …) or a value that changes.
+
+- `latch.reset` is a level, not a trigger: it holds the latch down while true.
+- `now.in` gives the time on every sample.
+- The state inputs of `step` and `step_report` follow the progress rules.
+- `dataflows/<id>/~act/trigger {node, port}` puts an event on one trigger port
+  (level `write`; the caller also needs the level of every command downstream).
+  A `run` block starts this way: `{"node": "<id>", "port": "start"}`.
+- The catalog says how a type works: `kind` is `trigger` (only a trigger port
+  runs it), `binding` (it calculates from its inputs) or `mixed`. `roles` names
+  the trigger inputs (`"trigger"`) and the event outputs (`"event"`).
 
 ## Progress steps (spec 06 0.2.42, ADR 0076)
 
@@ -1275,7 +1414,7 @@ Rules:
 | `table_recorder` | Reset ⇄ · Input 1 ⇄ · … · Enabled ⇄ · Buffer size ⇄ · Time window (s) ⇄ · Ignore null ⇄ · Output → | `reset`; `in.<n>`; `in.<p>`; `out` | Inputs (list) | — |
 | `table_from_csv`, `table_to_csv`, `table_from_json`, `table_to_json` | Input ⇄ · `<parameter>` ⇄ … · Output → (· Parse error →) | `in`; `in.<p>`; outputs | — | `table_from_csv` Input: a text of several lines (its first line and `↲ +N` on a row); the viewer's "As table" tab reads it by the block's `delimiter` and `with_header` and writes edits back as CSV |
 | `table_map_columns` | Input ⇄ · Retain columns ⇄ · Output → · Error → | `in`; `in.retain_columns`; outputs | Mapping (list of name/from) | Mapping: rows of name and from |
-| `table_sort`, `table_aggregate`, `table_select_rows`, `table_select_columns`, `table_row_cells`, `table_add_row`, `table_transpose`, `table_columns`, `table_from_map` | Input ⇄ · `<parameter>` ⇄ … · Output → | `in`; `in.<p>`; outputs | — | Method / Order dropdowns |
+| `table_sort`, `table_aggregate`, `table_select_rows`, `table_select_columns`, `table_row_cells`, `table_transpose`, `table_columns`, `table_from_map` | Input ⇄ · `<parameter>` ⇄ … · Output → | `in`; `in.<p>`; outputs | — | Method / Order dropdowns |
 | `table_filter`, `table_remove_rows`, `table_edit_rows` | Input ⇄ · (Cells ⇄) · Output → · Error → | `in`; (`in.cells`); outputs | Expression | Expression: multi-line |
 | `table_group_by`, `table_rollup` | Input ⇄ · `<parameter>` ⇄ … · Output → | `in`; `in.<p>`; `out` | Aggregates (list of column/method/as) | Aggregates: rows of column, method, as |
 | `table_join` | Input ⇄ · Right ⇄ · Column ⇄ · Right column ⇄ · Join ⇄ · Output → | `in`, `right`; `in.<p>`; `out` | — | Join dropdown |
@@ -1291,7 +1430,7 @@ Limits of single types that the table does not show:
 - `load_history` gives `t` in microseconds and fixed column names; a
   `table_map_columns` renames them.
 - `table_from_json` keeps a nested list as one cell.
-- `table_join` renames no columns; a `table_map_columns` does.
+- The rows of `table_filter`, `table_join` and the table editors above describe the editor before spec 06 0.2.46; the editor follows ADR 0077 in its own change (ports and hints come from the catalog).
 
 The editor takes the ports from the catalog (a parameter's `port`), so a
 port the engine adds shows without an editor change. Parameters the engine

@@ -16,7 +16,7 @@ Flutter app, is the desktop window onto one broker or a chain of them.
 *Wyrm*: a wingless serpent-dragon. Its long body of segments is like a tree of
 nodes, and it is kin to the dragon on Zenoh's logo.
 
-> **Status: before 1.0 (version 0.4.0).** The protocol (`spec/` 0.2.45) and the
+> **Status: before 1.0 (version 0.4.0).** The protocol (`spec/` 0.2.46) and the
 > broker are tested on every commit (unit, fixture and end-to-end tests). Every
 > protocol link is tested against its own simulator. No link has been checked
 > against a real device yet ([ADR 0029](docs/adr/0029-delegated-decisions.md),
@@ -38,7 +38,7 @@ nodes, and it is kin to the dragon on Zenoh's logo.
 - Three ways to run a link: embedded, as a process, or as a sandboxed WebAssembly component. Links install while the broker runs: from the official list, a zip, a URL, Git or a `.wasm` file ([links](docs/links.md)).
 
 **Logic and data**
-- Dataflows: a graph of 129 block types. They cover math, logic, text, date and time, tables, readers, progress steps, rhai scripts, WASM nodes and the action block that writes and invokes ([blocks](docs/flow-blocks.md)). Every block has a value test.
+- Dataflows: a graph of 130 block types. They cover math, logic, text, date and time, tables, readers, progress steps, rhai scripts, WASM nodes and the action block that writes and invokes ([blocks](docs/flow-blocks.md)). Every block has a value test.
 - 14 ready-made flows in [`examples/flows`](examples/flows/README.md): a threshold alarm, running hours, daily energy, a schedule setpoint and more. A test compiles and runs each one.
 - Every deployed flow shows its counters in `dataflows/<id>/~val.stats`: samples, drops, restarts and command results ([ADR 0045](docs/adr/0045-flow-metrics.md)).
 - An embedded historian with watch groups, rollups and one file per day ([history](docs/history.md)).
