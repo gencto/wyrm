@@ -1,17 +1,18 @@
-# Flow progress: the bar on Flows, the strip in the flow editor, `step` blocks
+# Flow progress: the bar on Flows, the pipeline popup, `step` blocks
 
-Prototype of **ADR 0076** (accepted): the look only, from fixed data. No engine, no broker, nothing in `business` or `app`. There is no board yet: the reference is the goldens `ui/test/goldens/flow_progress_*.png` (test `flow_progress_test.dart`, frames `ui/test/frames/flow_progress.dart`). The colours follow the progress steps of `LinkUpdate` and the state colours of `Icons`. The repeat step follows `FlowRepeat`.
+Prototype of **ADR 0076** (accepted; revised after the owner's review of 2026-12-20): the look only, from fixed data. No engine, no broker, nothing in `business` or `app`. There is no board yet: the reference is the goldens `ui/test/goldens/flow_progress_*.png` (test `flow_progress_test.dart`, frames `ui/test/frames/flow_progress.dart`). The colours follow the progress steps of `LinkUpdate` and the state colours of `Icons`. The repeat step follows `FlowRepeat`.
 
 Widgets (all in `ui/lib/flows/`, all take view models):
 
 | Widget | View model | What it is |
 |---|---|---|
 | `FlowStepMark` | `FlowStepStateVm` | the state's icon in a 14 px box |
-| `FlowStepPill` | `FlowStepVm` | one step in the strip |
+| `FlowStepPill` | `FlowStepVm` | one step in the popup |
 | `FlowStepBar` | `FlowRunVm` | the segmented bar of Flows, and the run line under it |
-| `FlowProgressStrip` | `FlowProgressVm` | the strip above the canvas |
+| `FlowPipelineButton` | its `onPressed` (null = off) | the icon button beside Validate |
+| `FlowPipelineView` | `FlowPipelineVm` | the pipeline popup |
 
-Models (`flow_progress.dart`): `FlowStepStateVm`, `FlowRunStateVm`, `FlowStepInstanceVm`, `FlowStepVm`, `FlowRunVm`. `FlowBlockVm.step`, `CellVm.run` and `FlowRowVm.run` are optional. A screen without them is drawn as before.
+Models (`flow_progress.dart`): `FlowStepStateVm`, `FlowRunStateVm`, `FlowStepInstanceVm`, `FlowStepVm` (with `stageName`) and `FlowRunVm`. `FlowBlockVm.step`, `CellVm.run`, `FlowRowVm.run` and `FlowEditorPage.pipeline` are optional. A screen without them is drawn as before. New icon: `AppIcon.uiPipeline` (`ui/assets/svg/icons/ui_pipeline.svg`, drawn in the canvas set's style: three boxes joined like CI jobs).
 
 ## 1. States
 
@@ -23,67 +24,78 @@ Models (`flow_progress.dart`): `FlowStepStateVm`, `FlowRunStateVm`, `FlowStepIns
 | failed | cross | bad | `toneTint(bad)` | `toneLine(bad)` |
 | cancelled | ring with a diagonal (`Mark.slashed`, new) | `text4` | `ground3` | `line2` |
 
-The run state (`FlowRunStateVm`) is one of `idle` (never run), `running`, `done`, `failed` or `cancelled`. It is drawn with the step state of the same name (`idle` = pending).
+- The run state (`FlowRunStateVm`) is `idle` (never run), `running`, `done` or `failed`. It is drawn with the step state of the same name (`idle` = pending).
+- **No run is cancelled** (ADR 0076). There is no Cancel button, and nothing says that a flow can stop a run.
+- `cancelled` is only a step state. The flow's own logic sets it, for example a branch that decides not to do its work.
+- A run ends when no step runs and every step is done, or one step failed. Steps that the run never reached stay pending (`flow_progress_run_5`).
 
 ## 2. Flows list (`FlowsPage`)
 
-- A column **Progress** (flex 4) comes after **State**, but only when at least one flow has steps. With no steps anywhere, the table is the one of `flow-editor.md`.
-- Cell of a flow with steps: the bar, then one line under it: the mark, the run state in its colour, and ` · Run 12 · 3m 21s` in `text4`. For a flow never run, the line reads `Not run yet · 4 steps`.
-- Cell of a flow with no steps: `No steps` in `text3`. There is no bar.
+- A column **Progress** (flex 4) comes after **State**, but only while at least one flow has steps. With no steps anywhere, the table is the one of `flow-editor.md`.
+- The column follows the deployed versions without a reload. When a flow gains steps, the column appears. When the last flow with steps loses them, the column goes away (`flow_progress_list_steps_1` → `_2` → `_3`).
+- Cell of a flow with steps: the bar, then one line under it: the mark, the run state in its colour, and ` · Run 12 · 3m 21s` in `text4`. A flow that never ran reads `Not run yet · 4 steps`.
+- Cell of a flow without steps: **empty**. There is no placeholder.
 - **Bar:** 6 px high, one segment per step in stage order, then lane order, with gaps of 2 px. Every segment has the same width.
   - Done, failed, running and cancelled segments are filled with the state's ink.
   - A pending segment is a 1 px `line3` outline with no fill.
   - A repeat segment is split by count: done in good, failed in bad, the rest in the step's ink (40 % while the step runs).
 - **Hover on a segment** (after `Motion.flowPinTipWait`): a tooltip with the title, then `<state> · <time>`, then `7 of 12 · 1 failed` for a repeat, then the message.
-- The inspector shows a fact **Progress**: `Running · Run 12 · 3m 21s`.
+- The inspector shows a fact **Progress**: `Running · Run 12 · 3m 21s`, only for a flow with steps.
 
-## 3. Flow editor strip (`FlowEditorPage.progress`)
+## 3. Flow editor
 
-The strip is in the centre column, above the canvas, as wide as the canvas. The palette and the inspector keep their full height. Its background is `ground1`, with a `line1` rule at the bottom.
+The editor shows no strip: the pipeline is for checking a run, not for building the flow.
 
-### Header (40 px)
-Left to right:
-1. The chevron (tooltip `Hide steps` / `Show steps`).
-2. `Pipeline` in `text4`, then the pipeline name in mono 600. A long name is cut with an ellipsis.
-3. `Run 12`.
-4. The run mark and the run state in its colour.
-5. The elapsed time in mono.
-6. Free space, then **Cancel run** (secondary, small) at the right edge.
+### Pipeline button
+- An icon button (`uiPipeline`, secondary, 36 px) stands before **Validate** in the top bar.
+- Its tooltip and its semantic label are `Pipeline`.
+- It is **off** while the flow has no step. Off, its tooltip says `This flow has no steps`.
+- It opens the popup.
+- In the app the button is always there. The prototype draws it only when the page gets `pipeline`, so the older goldens stay the same.
 
-Cancel is enabled only while the run is `running`. At other times it is disabled, with the tooltip `Only a run in progress can be cancelled`.
-
-**Collapsed:** the header only. The bar (no run line, at most 220 px) comes after the time.
-
-### Graph
-- **Columns:** one per stage, 232 px wide, with 36 px between stages. Each lane in a stage is one pill, stacked with 8 px gaps.
-- **Connectors:** CI-style lines, 1.5 px, `line3`. A bus line runs halfway between two stages. Each pill joins it at the middle of its head.
-- **Pill:** 36 px high on one line, 52 px on two lines. Radius `Radii.control`. Fill and border come from §1. The title is `text1`, or `text3` while pending or cancelled.
+### Popup (`FlowPipelineView`)
+- **Place:** over the editor's body (the top bar stays). A `Shades.barrier` covers the body behind it.
+- **Size:** centred, with `AppSpacing.lg` all round. It is as wide as its steps, at least 640 px and at most 1360 px, and at most 720 px high.
+- **Close:** the header ×, Escape, or a click on the barrier.
+- **Header** (52 px): `Pipeline` in `text4` with the pipeline name in mono 600 (a long name is cut with an ellipsis), then `Run 12`, the run mark with the run state in its colour, the total time in mono, and the × at the right.
+- **Steps:**
+  - One column per stage, 232 px wide, with 36 px between stages. The steps of one column are its lanes, stacked with 8 px gaps.
+  - **Stage names:** when a step has a `stage` name, the steps with the same name share a column, and the column has a small title (xs, 600, `text3`) 8 px above its first step (`flow_progress_popup_stages`).
+  - Without names, the columns come from the graph (depth from the `run` block) and have no title (`flow_progress_popup`).
+  - **Connectors:** CI-style lines, 1.5 px, `line3`. A bus line runs halfway between two stages, and each pill joins it at the middle of its head.
+  - The steps scroll sideways and down. Both scrollbars are always visible.
+- **Footer** (`text4`): `Click a step to select its block on the canvas · earlier runs are in the broker log`.
+- **Pill:**
+  - 36 px high on one line, 52 px on two lines. Radius `Radii.control`. Fill and border come from §1. The title is `text1`, or `text3` while pending or cancelled.
   - Head line: the mark, the title (500, cut with an ellipsis) and the duration in mono `xs`.
   - Second line, only for a repeat or a failed step:
     - a repeat shows `7 of 12 · 1 failed` (the failed part in `badText`) and a chevron;
     - a failed step shows its message in `badText`, on one line, cut with an ellipsis.
   - Hover shows the full text, as in §2.
-- **Repeat (matrix):** a click on the pill opens it in place. Under a rule it lists one row (26 px) per instance, keyed by its row id (`edge-01` …). Each row has the mark, the key (in `badText` if failed) and the duration. The columns after it move down, and the wires follow.
-- **Selected pill:** an ember border (1.5 px) with an ember glow, like a selected block. Its `step` block on the canvas is selected at the same time, and the inspector shows the block.
-- **Scroll:** the graph scrolls sideways when the stages do not fit. Both scrollbars are always visible. The strip grows with its content up to 400 px, and then scrolls down.
+- **Repeat (matrix):** a click on the pill opens it in place. Under a rule it lists one row (26 px) per instance, keyed by its row id (`edge-01` …). Each row has the mark, the key (in `badText` if failed) and the duration. The other columns move down, and the wires follow (`flow_progress_popup_matrix`).
+- **Click on a pill** of a plain step: the popup **closes**, and the step's block is selected on the canvas with the inspector on it (`flow_progress_selected`). The popup closes so that the block can be seen; the popup would cover it.
+- **Pill of the selected block:** when a step block is selected and the popup opens, its pill has an ember border (1.5 px) and an ember glow (`flow_progress_popup_selected`).
 
 ### Durations
 `Formats.stepTime`: `0s`, `48s`, `2m 05s`, `1h 03m`. It is short so that it fits in a pill.
 
 ## 4. Canvas blocks
 
+The colours of a step stay on the canvas: a `step` block and a `step_report` block take the colours of their step's state (§1).
+
 - **`step`** (category *Progress*, ADR 0076):
-  - Params: `id` and `title`, plus two optional ones: `total` (for a step that repeats) and `stage` (overrides the column the graph gives).
+  - Params: `id`, `title`, and two optional ones: `stage` (a stage name) and `total` (for a step that repeats).
+  - `id` is a readable name. It is made from the title when the block is added (`Back up config` → `back_up_config`). It is editable and unique in the flow.
   - Inputs: `running`, `done`, `failed`, `cancelled` and `message`.
   - Outputs: `state` and `changed`.
   - On the block: `id`, `title`, the five inputs and `state`. `total`, `stage` and `changed` are unpinned, so they show only in the inspector (`flow-editor.md` §12).
   - The header and the border take the step's colours, and the mark comes before the block name.
   - The usual wiring of an action block: `sent → running`, `ok → done`, `error → failed` (and `message`).
 - **`step_report`**:
-  - Param: `step` (the id of the step it reports into). The field shows `<id> · <title>` of that step.
+  - Param: `step`, the readable id of the step it reports into (`fetch_firmware`). That id is how the canvas shows the link, so there is no wire to the step.
   - Inputs: the same five as `step`.
-  - Its header takes that step's colours. No wire joins it to its step.
-- **`run`**: inputs `start`, `cancel`; params `pipeline`; outputs `state`, `done`, `failed`.
+  - Its header takes that step's colours.
+- **`run`**: input `start` (no `cancel`); param `pipeline`; outputs `state`, `done`, `failed`.
 
 ## 5. Words (en / uk)
 
@@ -91,50 +103,54 @@ Cancel is enabled only while the run is `running`. At other times it is disabled
 |---|---|---|
 | `colProgress` | Progress | Хід |
 | `flowPipeline` | Pipeline | Конвеєр |
+| `flowPipelineOpen` | Pipeline (button tooltip and label) | Конвеєр |
+| `flowPipelineNone` | This flow has no steps | У цьому потоці немає кроків |
+| `flowPipelineHint` | Click a step to select its block on the canvas · earlier runs are in the broker log | Клацніть крок, щоб вибрати його блок на полотні · попередні запуски є в журналі брокера |
 | `flowStepPending` … `Cancelled` | Pending, Running, Done, Failed, Cancelled | Очікує, Виконується, Готово, Помилка, Скасовано |
 | `flowRunIdle` | Not run yet | Ще не запускався |
 | `flowRunNumber` | Run {n} | Запуск {n} |
 | `flowStepCount` | {done} of {total} | {done} з {total} |
 | `flowStepFailedCount` | {n} failed | {n} з помилкою |
 | `flowStepsCount` | {n} step(s) (plural) | {n} крок/кроки/кроків |
-| `flowNoSteps` | No steps | Немає кроків |
-| `flowCancelRun` | Cancel run | Скасувати запуск |
-| `flowCancelRunOff` | Only a run in progress can be cancelled | Скасувати можна лише запуск, що триває |
-| `flowStripHide` / `Show` | Hide steps / Show steps | Сховати кроки / Показати кроки |
-| `flowStepShowInstances` / `Hide…` | Show instances / Hide instances | Показати екземпляри / Сховати екземпляри |
 
 ## 6. Frames (goldens)
 
 | Golden | What it shows |
 |---|---|
-| `flow_progress_list`, `_list_1024` | the six flows: running (with parallel steps), failed, done, cancelled, never run, no steps |
+| `flow_progress_list`, `_list_1024` | flows that are running (with parallel steps), failed, done (one step skipped by its logic), never run, and without steps (an empty cell) |
 | `flow_progress_list_hover` | the tooltip of the failed segment |
-| `flow_progress_editor`, `_editor_1024` | a run in progress (run 12) |
-| `flow_progress_selected` | the pill *Back up config* selected, with its `step` block selected |
-| `flow_progress_matrix` | *Configure brokers · 7 of 12 · 1 failed*, opened to its instances |
-| `flow_progress_collapsed` | the strip on one line |
-| `flow_progress_hover` | the tooltip of the failed pill |
-| `flow_progress_many`, `_many_1024` | 14 steps in 6 stages, long titles, a long pipeline name |
-| `flow_progress_run_1` … `_5` | one run: all pending → first stage running → lanes running, one done → one failed while one still runs → failed, the later stages cancelled |
+| `flow_progress_list_steps_1` … `_3` | no flow has steps (no column) → `tank-check` gains steps (the column appears) → it loses them (the column goes away) |
+| `flow_progress_editor` | the pipeline button on, with its tooltip |
+| `flow_progress_editor_off` | a flow without steps: the button off, with its tooltip |
+| `flow_progress_selected` | after a click on *Back up config*: the popup closed, `backup_step` selected |
+| `flow_progress_popup`, `_popup_1024` | a run in progress (run 12), columns from the graph |
+| `flow_progress_popup_stages` | the same run with stage names: titled columns |
+| `flow_progress_popup_matrix` | *Configure brokers · 7 of 12 · 1 failed*, opened to its instances |
+| `flow_progress_popup_selected` | the pill of the selected block marked |
+| `flow_progress_popup_hover` | the tooltip of the failed pill |
+| `flow_progress_popup_many`, `_many_1024` | 14 steps in 6 stages, long titles, a long pipeline name, scrolling |
+| `flow_progress_run_1` … `_5` | one run in the popup: all pending → first stage running → lanes running, one done → one failed while one still runs → failed, the later steps pending |
 
 A spinner is shot 600 ms into its turn, so every frame is the same each time.
 
 ## 7. Open points
 
-1. **Fail-fast.** ADR 0076 does not say whether a failed step cancels the steps that still run beside it. The prototype lets them finish (*Back up config* ends done in `run_5`) and cancels only the later stages. **(proposed)**
+1. **A cancelled step and the end of a run.** ADR 0076 ends a run when every step is done or one failed. It does not say whether a step that the flow's logic cancelled counts as ended. The prototype counts it as ended: `line-reset` is done with *Drain tank 2* cancelled. **(proposed)**
 2. **Cancelled icon.** The icon set has no ⊘ glyph. `Mark.slashed` is drawn in code (`StateMark`). A canvas glyph would replace it.
-3. **Strip placement.** It is in the centre column (ADR: "above the canvas"), not across the palette and the inspector. **(proposed)**
-4. **Repeat in the bar.** The ADR does not say how a repeat step is drawn in the bar. The prototype splits its segment by count (§2). **(proposed)**
-5. **`step_report` to its step.** No wire kind exists for "points to by id". The link shows only as the id in the field and the shared colour. A dashed wire or a hover that lights the step is still open.
-6. **Stage labels.** Stages have no names in the ADR, so the strip shows none. If a stage gets a title, it goes above its column.
-7. **`FlowRepeat` board** shows instances without step states. The states and durations of the rows are added here. **(proposed)**
-8. **Run history.** The ADR keeps the last run only. The strip has no picker for earlier runs.
+3. **Repeat in the bar.** The ADR does not say how a repeat step is drawn in the bar. The prototype splits its segment by count (§2). **(proposed)**
+4. **`FlowRepeat` board** shows instances without step states. The states and durations of the rows are added here. **(proposed)**
+5. **Pipeline icon.** `ui_pipeline.svg` is new and drawn here, not taken from the canvas set. **(proposed)**
+6. **The popup and the top bar.** The barrier covers the editor's body only. Validate and Deploy stay usable while the popup is open. **(proposed)**
+7. **Several pipelines.** A flow with more than one `run` pipeline has one popup per pipeline. The prototype shows `main` only; a switcher in the header is still open.
 
 ## 8. Checklist
-- [x] Bar per flow, with tooltips; Progress column only when needed
-- [x] Strip: header, Cancel only while running, collapse, columns + lanes + connectors
-- [x] Pill states, failed message in the pill, repeat with instances
-- [x] Selected pill ↔ selected `step` block
-- [x] `step`, `step_report`, action wiring on the canvas
-- [x] 1440 and 1024 wide; long titles cut; 14 steps scroll sideways
+- [x] Bar per flow, with tooltips; Progress column only while a flow has steps; empty cell without steps
+- [x] The column appears and goes away as flows gain and lose steps
+- [x] Pipeline button beside Validate: tooltip, semantic label, off without steps
+- [x] Popup: header, columns + lanes + connectors, stage titles, repeat with instances, hover, scroll
+- [x] Click on a pill closes the popup and selects the block
+- [x] No Cancel anywhere; steps never reached stay pending
+- [x] Readable step ids; `step_report` shows the step by its id
+- [x] `step`, `step_report`, action wiring on the canvas, coloured by state
+- [x] 1440 and 1024 wide; long titles cut
 - [ ] Wiring in `business`/`app` (after the engine side of ADR 0076)

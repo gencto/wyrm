@@ -94,6 +94,7 @@ enum AppIcon {
   uiMore('ui_more'),
   uiPair('ui_pair'),
   uiPin('ui_pin'),
+  uiPipeline('ui_pipeline'),
   uiProfile('ui_profile'),
   uiRestore('ui_restore'),
   uiSearch('ui_search'),

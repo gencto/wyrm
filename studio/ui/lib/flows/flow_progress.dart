@@ -62,12 +62,13 @@ enum FlowStepStateVm {
 }
 
 /// Where a run of a pipeline stands: never started, or as a step does.
+/// A run is never cancelled (ADR 0076: a flow cannot stop work it sent);
+/// it ends when no step runs and every step is done, or one failed.
 enum FlowRunStateVm {
   idle,
   running,
   done,
-  failed,
-  cancelled;
+  failed;
 
   /// The step state it is drawn as (its word, colour and mark).
   FlowStepStateVm get look => switch (this) {
@@ -75,12 +76,11 @@ enum FlowRunStateVm {
     running => FlowStepStateVm.running,
     done => FlowStepStateVm.done,
     failed => FlowStepStateVm.failed,
-    cancelled => FlowStepStateVm.cancelled,
   };
 
   String get label => switch (this) {
     idle => S.current.flowRunIdle,
-    running || done || failed || cancelled => look.label,
+    running || done || failed => look.label,
   };
 }
 
@@ -108,8 +108,9 @@ final class FlowStepInstanceVm extends Equatable {
 }
 
 /// One step of a flow (a `step` block, or a step of a repeated block),
-/// where Studio draws it: its [stage] (a column, its depth from the `run`
-/// block) and its [lane] in that column (parallel steps).
+/// where Studio draws it: its [stage] (a column: the place of its stage
+/// name, else its depth from the `run` block) and its [lane] in that
+/// column (parallel steps).
 final class FlowStepVm extends Equatable {
   const FlowStepVm({
     required this.id,
@@ -117,6 +118,7 @@ final class FlowStepVm extends Equatable {
     required this.state,
     this.stage = 0,
     this.lane = 0,
+    this.stageName,
     this.duration,
     this.message,
     this.instances = const [],
@@ -124,7 +126,8 @@ final class FlowStepVm extends Equatable {
     this.total,
   });
 
-  /// The step's id within the flow (`k3f9`, `tanks/edge-01/cfg`).
+  /// The step's id within the flow: a readable name made from its title
+  /// (`back_up_config`, `brokers/edge-01/configure`).
   final String id;
 
   /// Its `title` param, as typed.
@@ -132,6 +135,10 @@ final class FlowStepVm extends Equatable {
   final FlowStepStateVm state;
   final int stage;
   final int lane;
+
+  /// Its `stage` param: the title of its column; null: the column comes
+  /// from the graph and has no title.
+  final String? stageName;
 
   /// How long it took, or runs so far; null: it has not started.
   final Duration? duration;
@@ -185,6 +192,7 @@ final class FlowStepVm extends Equatable {
     state,
     stage,
     lane,
+    stageName,
     duration,
     message,
     instances,
@@ -216,9 +224,6 @@ final class FlowRunVm extends Equatable {
   final Duration? elapsed;
   final List<FlowStepVm> steps;
 
-  /// Only a run in progress can be cancelled.
-  bool get cancellable => state == FlowRunStateVm.running;
-
   /// The steps by stage: one list per column, each sorted by lane.
   List<List<FlowStepVm>> get stages {
     final byStage = <int, List<FlowStepVm>>{};
@@ -230,6 +235,12 @@ final class FlowRunVm extends Equatable {
       for (final k in keys) byStage[k]!..sort((a, b) => a.lane - b.lane),
     ];
   }
+
+  /// The title of each column: the stage name of its steps; null where
+  /// they have none.
+  List<String?> get stageTitles => [
+    for (final col in stages) col.map((s) => s.stageName).nonNulls.firstOrNull,
+  ];
 
   /// The steps in the order the bar draws them: stage, then lane.
   List<FlowStepVm> get ordered => [for (final s in stages) ...s];

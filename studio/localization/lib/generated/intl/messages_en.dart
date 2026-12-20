@@ -3012,15 +3012,17 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "fixReplacesNoPerson": m213,
     "flowBack": MessageLookupByLibrary.simpleMessage("Back"),
-    "flowCancelRun": MessageLookupByLibrary.simpleMessage("Cancel run"),
-    "flowCancelRunOff": MessageLookupByLibrary.simpleMessage(
-      "Only a run in progress can be cancelled",
-    ),
     "flowDeployed": m214,
     "flowError": m215,
     "flowName": MessageLookupByLibrary.simpleMessage("Flow id"),
-    "flowNoSteps": MessageLookupByLibrary.simpleMessage("No steps"),
     "flowPipeline": MessageLookupByLibrary.simpleMessage("Pipeline"),
+    "flowPipelineHint": MessageLookupByLibrary.simpleMessage(
+      "Click a step to select its block on the canvas · earlier runs are in the broker log",
+    ),
+    "flowPipelineNone": MessageLookupByLibrary.simpleMessage(
+      "This flow has no steps",
+    ),
+    "flowPipelineOpen": MessageLookupByLibrary.simpleMessage("Pipeline"),
     "flowProblemUnknown": MessageLookupByLibrary.simpleMessage("error"),
     "flowPropertiesNote": MessageLookupByLibrary.simpleMessage(
       "Every field has a value, an input and an output. Type a value, or drag from any output onto it to bind.",
@@ -3036,18 +3038,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "flowStepDone": MessageLookupByLibrary.simpleMessage("Done"),
     "flowStepFailed": MessageLookupByLibrary.simpleMessage("Failed"),
     "flowStepFailedCount": m218,
-    "flowStepHideInstances": MessageLookupByLibrary.simpleMessage(
-      "Hide instances",
-    ),
     "flowStepPending": MessageLookupByLibrary.simpleMessage("Pending"),
     "flowStepRunning": MessageLookupByLibrary.simpleMessage("Running"),
-    "flowStepShowInstances": MessageLookupByLibrary.simpleMessage(
-      "Show instances",
-    ),
     "flowStepsCount": m219,
     "flowStopped": m220,
-    "flowStripHide": MessageLookupByLibrary.simpleMessage("Hide steps"),
-    "flowStripShow": MessageLookupByLibrary.simpleMessage("Show steps"),
     "flowVersion": m221,
     "flowsFooter": MessageLookupByLibrary.simpleMessage(
       "A deploy needs config on dataflows; the gateway adds your proofs for each target. Viewers can open a flow and only look.",

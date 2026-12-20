@@ -134,7 +134,7 @@ class FlowsPage extends StatelessWidget {
 
   /// Whether a flow on the list has steps: only then is there a Progress
   /// column.
-  bool get _progress => vm.flows.any((f) => f.run != null);
+  bool get _progress => vm.flows.any((f) => f.run?.steps.isNotEmpty ?? false);
 
   List<RowVm<String>> get _rows => [
     for (final f in vm.flows)
@@ -152,14 +152,11 @@ class FlowsPage extends StatelessWidget {
             tone: f.state.tone,
             subtitle: f.problem,
           ),
+          // A flow without steps leaves its cell empty (ADR 0076).
           if (_progress)
             switch (f.run) {
-              final r? => CellVm(run: r),
-              null => CellVm(
-                title: S.current.flowNoSteps,
-                tone: Tone.neutral,
-                mark: Mark.none,
-              ),
+              final r? when r.steps.isNotEmpty => CellVm(run: r),
+              _ => const CellVm(),
             },
           CellVm(title: _arrow(f), monospace: true),
           CellVm(title: f.deployedBy ?? '—'),
@@ -184,7 +181,7 @@ class FlowsPage extends StatelessWidget {
           label: S.current.factRunning,
           value: f.version == null ? '—' : 'v${f.version}',
         ),
-        if (f.run case final r?)
+        if (f.run case final r? when r.steps.isNotEmpty)
           FactVm(
             label: S.current.colProgress,
             value: '${r.state.label} · ${r.details}',

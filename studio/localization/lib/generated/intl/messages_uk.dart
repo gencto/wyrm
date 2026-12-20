@@ -3049,15 +3049,17 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "fixReplacesNoPerson": m213,
     "flowBack": MessageLookupByLibrary.simpleMessage("Назад"),
-    "flowCancelRun": MessageLookupByLibrary.simpleMessage("Скасувати запуск"),
-    "flowCancelRunOff": MessageLookupByLibrary.simpleMessage(
-      "Скасувати можна лише запуск, що триває",
-    ),
     "flowDeployed": m214,
     "flowError": m215,
     "flowName": MessageLookupByLibrary.simpleMessage("Ідентифікатор потоку"),
-    "flowNoSteps": MessageLookupByLibrary.simpleMessage("Немає кроків"),
     "flowPipeline": MessageLookupByLibrary.simpleMessage("Конвеєр"),
+    "flowPipelineHint": MessageLookupByLibrary.simpleMessage(
+      "Клацніть крок, щоб вибрати його блок на полотні · попередні запуски є в журналі брокера",
+    ),
+    "flowPipelineNone": MessageLookupByLibrary.simpleMessage(
+      "У цьому потоці немає кроків",
+    ),
+    "flowPipelineOpen": MessageLookupByLibrary.simpleMessage("Конвеєр"),
     "flowProblemUnknown": MessageLookupByLibrary.simpleMessage("помилка"),
     "flowPropertiesNote": MessageLookupByLibrary.simpleMessage(
       "Кожне поле має значення, вхід і вихід. Введіть значення або перетягніть на нього будь-який вихід, щоб зв’язати.",
@@ -3075,18 +3077,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "flowStepDone": MessageLookupByLibrary.simpleMessage("Готово"),
     "flowStepFailed": MessageLookupByLibrary.simpleMessage("Помилка"),
     "flowStepFailedCount": m218,
-    "flowStepHideInstances": MessageLookupByLibrary.simpleMessage(
-      "Сховати екземпляри",
-    ),
     "flowStepPending": MessageLookupByLibrary.simpleMessage("Очікує"),
     "flowStepRunning": MessageLookupByLibrary.simpleMessage("Виконується"),
-    "flowStepShowInstances": MessageLookupByLibrary.simpleMessage(
-      "Показати екземпляри",
-    ),
     "flowStepsCount": m219,
     "flowStopped": m220,
-    "flowStripHide": MessageLookupByLibrary.simpleMessage("Сховати кроки"),
-    "flowStripShow": MessageLookupByLibrary.simpleMessage("Показати кроки"),
     "flowVersion": m221,
     "flowsFooter": MessageLookupByLibrary.simpleMessage(
       "Розгортання потребує config на dataflows; gateway додає ваші докази для кожної цілі. Глядачі можуть лише дивитися.",

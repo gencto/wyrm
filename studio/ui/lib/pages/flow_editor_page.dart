@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,7 +15,8 @@ import '../flows/flow_block_view.dart';
 import '../flows/flow_canvas.dart';
 import '../flows/flow_intents.dart';
 import '../flows/flow_menu.dart';
-import '../flows/flow_progress_strip.dart';
+import '../flows/flow_pipeline_button.dart';
+import '../flows/flow_pipeline_view.dart';
 import '../flows/flow_status.dart';
 import '../flows/flow_viewer.dart';
 import '../flows/scope_prompt.dart';
@@ -31,6 +33,7 @@ import '../overlays/value_viewer.dart';
 import '../shell/window_bar.dart';
 import '../shell/wyrm_logo.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/shades.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
@@ -117,25 +120,30 @@ class FlowEditorPage extends StatelessWidget {
     this.onRun,
     this.onForm,
     this.onOpenInside,
-    this.progress,
+    this.pipeline,
+    this.pipelineOpen = false,
+    this.onPipeline,
+    this.onPipelineClose,
     this.onStep,
-    this.onStripToggle,
-    this.onCancelRun,
     super.key,
   });
 
-  /// The progress strip above the canvas (ADR 0076): the flow's last run
-  /// and its steps; null: the flow has no steps, and no strip shows.
-  final FlowProgressVm? progress;
+  /// The pipeline of the flow (ADR 0076, spec flow-progress.md §3): its
+  /// last run and its steps. Given, the top bar has the pipeline button
+  /// beside Validate, off while the run has no step; null: no button.
+  final FlowPipelineVm? pipeline;
 
-  /// A pill of the strip picked, by its step's id.
+  /// The pipeline popup shows over the editor.
+  final bool pipelineOpen;
+
+  /// The pipeline button pressed: the popup opens.
+  final VoidCallback? onPipeline;
+
+  /// The popup's ×, Escape or a click beside it: the popup closes.
+  final VoidCallback? onPipelineClose;
+
+  /// A pill of the popup picked, by its step's id.
   final ValueChanged<String>? onStep;
-
-  /// The strip folded to its header, or opened.
-  final VoidCallback? onStripToggle;
-
-  /// Cancel of the strip: the run is cancelled.
-  final VoidCallback? onCancelRun;
 
   /// The custom blocks the canvas is inside of, outermost first (spec
   /// §20): the path reads `Flows › <flow> › <block> …`, each part a link
@@ -474,6 +482,10 @@ class FlowEditorPage extends StatelessWidget {
                             ),
                           ],
                         ),
+                        if (pipeline case final p?)
+                          FlowPipelineButton(
+                            onPressed: p.run.steps.isEmpty ? null : onPipeline,
+                          ),
                         Button.secondary(
                           label: S.current.validate,
                           onPressed: onValidate,
@@ -507,6 +519,7 @@ class FlowEditorPage extends StatelessWidget {
               child: Stack(
                 children: [
                   Positioned.fill(child: _panels(context, deployOn)),
+                  if (pipeline case final p? when pipelineOpen) ..._pipeline(p),
                   if (viewer case final v?)
                     Positioned.fill(
                       child: ValueViewer(
@@ -537,6 +550,44 @@ class FlowEditorPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// The pipeline popup over the editor: a barrier that closes it, and
+  /// the popup in the middle, as wide as its steps up to its widest.
+  List<Widget> _pipeline(FlowPipelineVm p) {
+    final close = onPipelineClose ?? () {};
+    return [
+      Positioned.fill(
+        child: GestureDetector(
+          onTap: close,
+          child: const ColoredBox(color: Shades.barrier),
+        ),
+      ),
+      Positioned.fill(
+        child: CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+          child: Focus(
+            autofocus: true,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AppSizes.flowPipelineWidth,
+                    maxHeight: AppSizes.flowPipelineHeight,
+                  ),
+                  child: FlowPipelineView(
+                    vm: p,
+                    onClose: close,
+                    onStep: onStep,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 
   /// A command of the canvas: the page's own two, the rest to the
@@ -605,39 +656,37 @@ class FlowEditorPage extends StatelessWidget {
         },
       ),
     ),
-    center: _withProgress(
-      FaultBoundary(
-        panel: .canvas,
-        child: FlowCanvas(
-          blocks: blocks,
-          wires: wires,
-          onSelect: onSelect,
-          onBind: onBind,
-          onRebind: onRebind,
-          onUnbind: onUnbind,
-          onResize: onResize,
-          refusal: refusal,
-          onOpen: onOpen,
-          onRowAction: onRowAction,
-          onClear: onClear,
-          onMove: onMove,
-          legend: true,
-          // A flow, or a block opened inside it, fits the view when it opens.
-          view: [_flowLabel, ...crumbs].join('/'),
-          onSelectMany: onSelectMany,
-          onCommand: (c) => unawaited(
-            _command(context, c.command, deployOn: deployOn, at: c.at),
-          ),
-          menu: menu,
-          onViewField: onViewField,
-          prompt: prompt,
-          onPromptSave: onPromptSave,
-          onPromptCancel: onPromptCancel,
-          validatePrompt: switch (checkScope) {
-            final q? => (scope) => q.ask(scope)?.label,
-            null => null,
-          },
+    center: FaultBoundary(
+      panel: .canvas,
+      child: FlowCanvas(
+        blocks: blocks,
+        wires: wires,
+        onSelect: onSelect,
+        onBind: onBind,
+        onRebind: onRebind,
+        onUnbind: onUnbind,
+        onResize: onResize,
+        refusal: refusal,
+        onOpen: onOpen,
+        onRowAction: onRowAction,
+        onClear: onClear,
+        onMove: onMove,
+        legend: true,
+        // A flow, or a block opened inside it, fits the view when it opens.
+        view: [_flowLabel, ...crumbs].join('/'),
+        onSelectMany: onSelectMany,
+        onCommand: (c) => unawaited(
+          _command(context, c.command, deployOn: deployOn, at: c.at),
         ),
+        menu: menu,
+        onViewField: onViewField,
+        prompt: prompt,
+        onPromptSave: onPromptSave,
+        onPromptCancel: onPromptCancel,
+        validatePrompt: switch (checkScope) {
+          final q? => (scope) => q.ask(scope)?.label,
+          null => null,
+        },
       ),
     ),
     right: SidePanel(
@@ -678,23 +727,6 @@ class FlowEditorPage extends StatelessWidget {
       ),
     ),
   );
-
-  /// [canvas] under the progress strip, when the flow has steps.
-  Widget _withProgress(Widget canvas) => switch (progress) {
-    final p? => Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        FlowProgressStrip(
-          vm: p,
-          onStep: onStep,
-          onToggle: onStripToggle,
-          onCancel: onCancelRun,
-        ),
-        Expanded(child: canvas),
-      ],
-    ),
-    null => canvas,
-  };
 
   /// The logo: to Explorer (spec §1).
   final VoidCallback onLogo;

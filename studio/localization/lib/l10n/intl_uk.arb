@@ -2879,11 +2879,7 @@
     "flowStepCount": "{done} з {total}",
     "flowStepFailedCount": "{n, plural, one{{n} з помилкою} few{{n} з помилкою} other{{n} з помилкою}}",
     "flowStepsCount": "{n, plural, one{{n} крок} few{{n} кроки} other{{n} кроків}}",
-    "flowNoSteps": "Немає кроків",
-    "flowCancelRun": "Скасувати запуск",
-    "flowCancelRunOff": "Скасувати можна лише запуск, що триває",
-    "flowStripHide": "Сховати кроки",
-    "flowStripShow": "Показати кроки",
-    "flowStepShowInstances": "Показати екземпляри",
-    "flowStepHideInstances": "Сховати екземпляри"
+    "flowPipelineOpen": "Конвеєр",
+    "flowPipelineNone": "У цьому потоці немає кроків",
+    "flowPipelineHint": "Клацніть крок, щоб вибрати його блок на полотні · попередні запуски є в журналі брокера"
 }

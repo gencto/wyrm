@@ -23530,66 +23530,31 @@ class S {
     );
   }
 
-  /// `No steps`
-  String get flowNoSteps {
-    return Intl.message('No steps', name: 'flowNoSteps', desc: '', args: []);
-  }
-
-  /// `Cancel run`
-  String get flowCancelRun {
+  /// `Pipeline`
+  String get flowPipelineOpen {
     return Intl.message(
-      'Cancel run',
-      name: 'flowCancelRun',
+      'Pipeline',
+      name: 'flowPipelineOpen',
       desc: '',
       args: [],
     );
   }
 
-  /// `Only a run in progress can be cancelled`
-  String get flowCancelRunOff {
+  /// `This flow has no steps`
+  String get flowPipelineNone {
     return Intl.message(
-      'Only a run in progress can be cancelled',
-      name: 'flowCancelRunOff',
+      'This flow has no steps',
+      name: 'flowPipelineNone',
       desc: '',
       args: [],
     );
   }
 
-  /// `Hide steps`
-  String get flowStripHide {
+  /// `Click a step to select its block on the canvas · earlier runs are in the broker log`
+  String get flowPipelineHint {
     return Intl.message(
-      'Hide steps',
-      name: 'flowStripHide',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `Show steps`
-  String get flowStripShow {
-    return Intl.message(
-      'Show steps',
-      name: 'flowStripShow',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `Show instances`
-  String get flowStepShowInstances {
-    return Intl.message(
-      'Show instances',
-      name: 'flowStepShowInstances',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `Hide instances`
-  String get flowStepHideInstances {
-    return Intl.message(
-      'Hide instances',
-      name: 'flowStepHideInstances',
+      'Click a step to select its block on the canvas · earlier runs are in the broker log',
+      name: 'flowPipelineHint',
       desc: '',
       args: [],
     );

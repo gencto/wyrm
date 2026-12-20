@@ -361,22 +361,26 @@ abstract final class AppSizes {
   /// The line between a repeat step's pill and its instances.
   static const double flowStepRule = 1;
 
-  /// The strip's header row, and the tallest its steps grow before they
+  /// The pipeline popup of the flow editor: its header row, the narrowest
+  /// it is drawn, and the widest and tallest it grows before its steps
   /// scroll.
-  static const double flowStripHeader = 40;
-  static const double flowStripMaxHeight = 400;
+  static const double flowPipelineHeader = 52;
+  static const double flowPipelineMin = 640;
+  static const double flowPipelineWidth = 1360;
+  static const double flowPipelineHeight = 720;
 
-  /// The bar of a run collapsed into the header, at its widest.
-  static const double flowStripBar = 220;
+  /// How far the pipeline popup's shadow spreads.
+  static const double flowPipelineShadow = 64;
+
+  /// The title row of a named stage, over its column.
+  static const double flowStageTitle = 18;
 
   /// A segment of the bar of a run: its height, and its least width.
   static const double flowStepBar = 6;
   static const double flowStepSegment = 6;
 
-  /// The mark of a step, as an icon (a tick, a cross), and the chevron of
-  /// the strip and of a repeat step.
+  /// The mark of a step, as an icon (a tick, a cross).
   static const flowStepIcon = IconSize._(12);
-  static const flowStripChevron = IconSize._(16);
 
   /// The × that removes a list editor's row.
   static const flowRowsRemoveIcon = IconSize._(14);

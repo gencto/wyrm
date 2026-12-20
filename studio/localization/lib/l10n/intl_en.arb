@@ -2933,11 +2933,7 @@
     "flowStepCount": "{done} of {total}",
     "flowStepFailedCount": "{n} failed",
     "flowStepsCount": "{n, plural, =1{1 step} other{{n} steps}}",
-    "flowNoSteps": "No steps",
-    "flowCancelRun": "Cancel run",
-    "flowCancelRunOff": "Only a run in progress can be cancelled",
-    "flowStripHide": "Hide steps",
-    "flowStripShow": "Show steps",
-    "flowStepShowInstances": "Show instances",
-    "flowStepHideInstances": "Hide instances"
+    "flowPipelineOpen": "Pipeline",
+    "flowPipelineNone": "This flow has no steps",
+    "flowPipelineHint": "Click a step to select its block on the canvas · earlier runs are in the broker log"
 }

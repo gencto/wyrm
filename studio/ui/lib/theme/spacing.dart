@@ -45,10 +45,13 @@ abstract final class AppSpacing {
   /// Between a command's name and its keys in the shortcut card.
   static const double flowShortcutRow = 12;
 
-  /// Between two stages of the progress strip (the wires run there), and
+  /// Between two stages of the pipeline (the wires run there), and
   /// between two parallel steps of one stage.
   static const double flowStage = 36;
   static const double flowLane = 8;
+
+  /// Between a named stage's title and its first step.
+  static const double flowStageTitle = 8;
 
   /// Between two segments of the bar of a run.
   static const double flowSegment = 2;
@@ -414,15 +417,20 @@ abstract final class Insets {
   /// Inside a suggest field of the inspector, before its menu button.
   static const flowSuggestField = EdgeInsets.only(left: 10);
 
-  /// Inside a kind or tag chip in a flow block's header.
-  /// Inside the progress strip: around its steps, and its header row.
-  static const flowStrip = EdgeInsets.fromLTRB(16, 4, 16, 14);
-  static const flowStripHead = EdgeInsets.symmetric(horizontal: 10);
+  /// Inside the pipeline popup: around its steps, its header row and the
+  /// line under the steps.
+  static const flowPipeline = EdgeInsets.fromLTRB(20, 12, 20, 16);
+  static const flowPipelineHead = EdgeInsets.only(left: 20, right: 8);
+  static const flowPipelineFoot = EdgeInsets.symmetric(
+    horizontal: 20,
+    vertical: 10,
+  );
 
   /// Inside a step's pill, and an instance row of an open repeat step.
   static const flowStepPill = EdgeInsets.symmetric(horizontal: 10);
   static const flowStepInstances = EdgeInsets.fromLTRB(10, 2, 10, 6);
 
+  /// Inside a kind or tag chip in a flow block's header.
   static const flowBlockChip = EdgeInsets.symmetric(
     horizontal: AppSpacing.xs,
     vertical: 1,
