@@ -9,6 +9,8 @@
 //! Unscaled integers publish exactly as `UInt`/`Int` (64-bit values never
 //! pass through `f64`); scaled values publish as `Float`.
 
+use std::num::TryFromIntError;
+use wyrm_core::value::{whole, IntError};
 use wyrm_core::{TypeCode, Value};
 
 /// Most registers one read may return (FC3/FC4).
@@ -33,6 +35,45 @@ pub enum CodecError {
     NeedsMaskWrite,
     #[error("value type does not match the data type")]
     TypeMismatch,
+}
+
+/// A whole number outside the data type's range; the standard library's
+/// error says no more than that.
+impl From<TryFromIntError> for CodecError {
+    fn from(_: TryFromIntError) -> Self {
+        CodecError::OutOfRange
+    }
+}
+
+impl From<IntError> for CodecError {
+    fn from(e: IntError) -> Self {
+        match e {
+            IntError::NotANumber => CodecError::TypeMismatch,
+            IntError::NotFinite
+            | IntError::Fractional
+            | IntError::Negative
+            | IntError::OutOfRange => CodecError::OutOfRange,
+        }
+    }
+}
+
+/// The low 16 bits of `x`.
+fn low16(x: u64) -> u16 {
+    let [.., a, b] = x.to_be_bytes();
+    u16::from_be_bytes([a, b])
+}
+
+/// The low 32 bits of `x`.
+fn low32(x: u64) -> u32 {
+    let [.., a, b, c, d] = x.to_be_bytes();
+    u32::from_be_bytes([a, b, c, d])
+}
+
+/// The low 16 bits of `x` in two's complement (a negative `x` as its `i16`
+/// bits).
+fn low16_signed(x: i128) -> u16 {
+    let [.., a, b] = x.to_be_bytes();
+    u16::from_be_bytes([a, b])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -220,7 +261,7 @@ fn gather(words: &[u16], n: usize, layout: Layout) -> Result<u64, CodecError> {
 
 /// Inverse of [`gather`].
 fn scatter(raw: u64, n: usize, layout: Layout) -> Vec<u16> {
-    let mut out: Vec<u16> = (0..n).rev().map(|i| (raw >> (16 * i)) as u16).collect();
+    let mut out: Vec<u16> = (0..n).rev().map(|i| low16(raw >> (16 * i))).collect();
     match layout {
         Layout::Normal => {}
         Layout::WordSwap => out.reverse(),
@@ -236,9 +277,9 @@ fn scatter(raw: u64, n: usize, layout: Layout) -> Vec<u16> {
 /// `[hi, lo]` (after layout) → `hi × 10 000 + lo`; `lo` must be 0…9999.
 /// Signed types read both words as `i16`, as DSA does.
 fn m10k_decode(raw: u64, signed: bool) -> Result<i128, CodecError> {
-    let (hi, lo) = ((raw >> 16) as u16, raw as u16);
+    let (hi, lo) = (low16(raw >> 16), low16(raw));
     let (hi, lo) = if signed {
-        (i128::from(hi as i16), i128::from(lo as i16))
+        (i128::from(hi.cast_signed()), i128::from(lo.cast_signed()))
     } else {
         (i128::from(hi), i128::from(lo))
     };
@@ -256,7 +297,7 @@ fn m10k_encode(x: i128, signed: bool) -> Result<u64, CodecError> {
     } else {
         in_range(x, 0, 655_359_999)?
     };
-    let (hi, lo) = ((x / 10_000) as i16 as u16, (x % 10_000) as i16 as u16);
+    let (hi, lo) = (low16_signed(x / 10_000), low16_signed(x % 10_000));
     Ok((u64::from(hi) << 16) | u64::from(lo))
 }
 
@@ -290,16 +331,16 @@ fn text(words: &[u16], n: usize) -> Result<Vec<u8>, CodecError> {
     Ok(bytes)
 }
 
-fn int_value(x: i128, scale: f64, offset: f64) -> Value {
-    if unscaled(scale, offset) {
-        if x >= 0 {
-            Value::UInt(x as u64)
-        } else {
-            Value::Int(x as i64)
+/// A decoded integer (at most 64 bits wide, signed or not) as its value.
+fn int_value(x: i128, scale: f64, offset: f64) -> Result<Value, CodecError> {
+    Ok(if unscaled(scale, offset) {
+        match u64::try_from(x) {
+            Ok(u) => Value::UInt(u),
+            Err(TryFromIntError { .. }) => Value::Int(i64::try_from(x)?),
         }
     } else {
         Value::Float(x as f64 * scale + offset)
-    }
+    })
 }
 
 /// Registers (or a coil word for BINARY) → published value.
@@ -322,29 +363,33 @@ pub fn decode(
             Value::Bool((w >> bit) & 1 == 1)
         }
         U16 | U16BSwap | U32 | U32WSwap | U32BSwap | U32WBSwap | U64 | U64WSwap => {
-            int_value(i128::from(gather(words, n, layout)?), scale, offset)
+            int_value(i128::from(gather(words, n, layout)?), scale, offset)?
         }
         I16 | I16BSwap => int_value(
-            i128::from(gather(words, n, layout)? as u16 as i16),
+            i128::from(low16(gather(words, n, layout)?).cast_signed()),
             scale,
             offset,
-        ),
+        )?,
         I32 | I32WSwap | I32BSwap | I32WBSwap => int_value(
-            i128::from(gather(words, n, layout)? as u32 as i32),
+            i128::from(low32(gather(words, n, layout)?).cast_signed()),
             scale,
             offset,
-        ),
+        )?,
         U32M10k | U32M10kWSwap => int_value(
             m10k_decode(gather(words, n, layout)?, false)?,
             scale,
             offset,
-        ),
+        )?,
         I32M10k | I32M10kWSwap => {
-            int_value(m10k_decode(gather(words, n, layout)?, true)?, scale, offset)
+            int_value(m10k_decode(gather(words, n, layout)?, true)?, scale, offset)?
         }
-        I64 | I64WSwap => int_value(i128::from(gather(words, n, layout)? as i64), scale, offset),
+        I64 | I64WSwap => int_value(
+            i128::from(gather(words, n, layout)?.cast_signed()),
+            scale,
+            offset,
+        )?,
         F32 | F32WSwap | F32WBSwap => {
-            let f = f64::from(f32::from_bits(gather(words, n, layout)? as u32));
+            let f = f64::from(f32::from_bits(low32(gather(words, n, layout)?)));
             Value::Float(f * scale + offset)
         }
         F64 | F64WSwap => {
@@ -355,12 +400,12 @@ pub fn decode(
             i128::from(bcd_decode(gather(words, 1, layout)?, 4)?),
             scale,
             offset,
-        ),
+        )?,
         Bcd32 | Bcd32WSwap => int_value(
             i128::from(bcd_decode(gather(words, 2, layout)?, 8)?),
             scale,
             offset,
-        ),
+        )?,
         Bits16 => {
             let w = *words.first().ok_or(CodecError::ShortInput)?;
             Value::Array((0..16).map(|i| Value::Bool((w >> i) & 1 == 1)).collect())
@@ -391,11 +436,18 @@ fn raw_int(value: &Value, scale: f64, offset: f64) -> Result<i128, CodecError> {
         }
     }
     let f = value.as_f64().ok_or(CodecError::TypeMismatch)?;
-    let raw = (f - offset) / scale;
-    if !raw.is_finite() || raw.abs() > 1e38 {
-        return Err(CodecError::OutOfRange);
-    }
-    Ok(raw.round() as i128)
+    // a float holds every whole number up to 2^53 only: above it, a raw
+    // value would not be the one asked for
+    Ok(i128::from(whole(((f - offset) / scale).round())?))
+}
+
+/// [`raw_int`] in the range of `T`.
+fn raw_as<T: TryFrom<i128, Error = TryFromIntError>>(
+    value: &Value,
+    scale: f64,
+    offset: f64,
+) -> Result<T, CodecError> {
+    Ok(T::try_from(raw_int(value, scale, offset)?)?)
 }
 
 fn raw_float(value: &Value, scale: f64, offset: f64) -> Result<f64, CodecError> {
@@ -449,21 +501,14 @@ pub fn encode(
     let layout = dtype.layout();
     Ok(match dtype {
         Binary => return Err(CodecError::NeedsMaskWrite),
-        U16 | U16BSwap => {
-            let x = in_range(raw_int(value, scale, offset)?, 0, u16::MAX.into())?;
-            scatter(x as u64, n, layout)
-        }
-        I16 | I16BSwap => {
-            let x = in_range(
-                raw_int(value, scale, offset)?,
-                i16::MIN.into(),
-                i16::MAX.into(),
-            )?;
-            scatter(u64::from(x as i16 as u16), n, layout)
-        }
+        U16 | U16BSwap => scatter(u64::from(raw_as::<u16>(value, scale, offset)?), n, layout),
+        I16 | I16BSwap => scatter(
+            u64::from(raw_as::<i16>(value, scale, offset)?.cast_unsigned()),
+            n,
+            layout,
+        ),
         U32 | U32WSwap | U32BSwap | U32WBSwap => {
-            let x = in_range(raw_int(value, scale, offset)?, 0, u32::MAX.into())?;
-            scatter(x as u64, n, layout)
+            scatter(u64::from(raw_as::<u32>(value, scale, offset)?), n, layout)
         }
         U32M10k | U32M10kWSwap => scatter(
             m10k_encode(raw_int(value, scale, offset)?, false)?,
@@ -475,26 +520,17 @@ pub fn encode(
             n,
             layout,
         ),
-        I32 | I32WSwap | I32BSwap | I32WBSwap => {
-            let x = in_range(
-                raw_int(value, scale, offset)?,
-                i32::MIN.into(),
-                i32::MAX.into(),
-            )?;
-            scatter(u64::from(x as i32 as u32), n, layout)
-        }
-        U64 | U64WSwap => {
-            let x = in_range(raw_int(value, scale, offset)?, 0, u64::MAX.into())?;
-            scatter(x as u64, n, layout)
-        }
-        I64 | I64WSwap => {
-            let x = in_range(
-                raw_int(value, scale, offset)?,
-                i64::MIN.into(),
-                i64::MAX.into(),
-            )?;
-            scatter(x as i64 as u64, n, layout)
-        }
+        I32 | I32WSwap | I32BSwap | I32WBSwap => scatter(
+            u64::from(raw_as::<i32>(value, scale, offset)?.cast_unsigned()),
+            n,
+            layout,
+        ),
+        U64 | U64WSwap => scatter(raw_as::<u64>(value, scale, offset)?, n, layout),
+        I64 | I64WSwap => scatter(
+            raw_as::<i64>(value, scale, offset)?.cast_unsigned(),
+            n,
+            layout,
+        ),
         F32 | F32WSwap | F32WBSwap => {
             let f = raw_float(value, scale, offset)? as f32;
             if !f.is_finite() {
@@ -505,11 +541,11 @@ pub fn encode(
         F64 | F64WSwap => scatter(raw_float(value, scale, offset)?.to_bits(), n, layout),
         Bcd16 => {
             let x = in_range(raw_int(value, scale, offset)?, 0, 9999)?;
-            scatter(bcd_encode(x as u64, 4), 1, layout)
+            scatter(bcd_encode(u64::try_from(x)?, 4), 1, layout)
         }
         Bcd32 | Bcd32WSwap => {
             let x = in_range(raw_int(value, scale, offset)?, 0, 99_999_999)?;
-            scatter(bcd_encode(x as u64, 8), 2, layout)
+            scatter(bcd_encode(u64::try_from(x)?, 8), 2, layout)
         }
         Bits16 => {
             let Value::Array(bits) = value else {
@@ -572,16 +608,20 @@ pub fn plan(reqs: &[(u16, u16)], max_count: u16, contiguous_only: bool) -> Vec<S
             let start = u32::from(cur.start);
             let new_end = end.max(a + n);
             let joins = !contiguous_only || a <= end;
-            if joins && new_end - start <= u32::from(max_count) {
-                cur.count = (new_end - start) as u16;
-                cur.members.push(i);
-                end = new_end;
-                continue;
+            match u16::try_from(new_end - start) {
+                Ok(count) if joins && count <= max_count => {
+                    cur.count = count;
+                    cur.members.push(i);
+                    end = new_end;
+                    continue;
+                }
+                // longer than one read may be: a span of its own
+                Ok(_) | Err(TryFromIntError { .. }) => {}
             }
         }
         out.push(Span {
-            start: a as u16,
-            count: n.min(u32::from(u16::MAX)) as u16,
+            start: reqs[i].0,
+            count: reqs[i].1.max(1),
             members: vec![i],
         });
         end = a + n;
@@ -697,6 +737,29 @@ mod tests {
             [0x0000, 0x3F80]
         );
         assert_eq!(decode(I16, &[0xFFFE], 0, 1.0, 0.0).unwrap(), Value::Int(-2));
+        // negative values as their two's-complement words
+        let neg = |d: DType| encode(d, &Value::Int(-2), 0, 1.0, 0.0).unwrap();
+        assert_eq!(neg(I16), [0xFFFE]);
+        assert_eq!(neg(I16BSwap), [0xFEFF]);
+        assert_eq!(neg(I32), [0xFFFF, 0xFFFE]);
+        assert_eq!(neg(I32WSwap), [0xFFFE, 0xFFFF]);
+        assert_eq!(neg(I64), [0xFFFF, 0xFFFF, 0xFFFF, 0xFFFE]);
+        assert_eq!(
+            encode(I32, &Value::Int(i32::MIN.into()), 0, 1.0, 0.0).unwrap(),
+            [0x8000, 0x0000]
+        );
+        assert_eq!(
+            decode(I32, &[0x8000, 0x0000], 0, 1.0, 0.0).unwrap(),
+            Value::Int(i32::MIN.into())
+        );
+        assert_eq!(
+            decode(I64, &[0xFFFF, 0xFFFF, 0xFFFF, 0xFFFE], 0, 1.0, 0.0).unwrap(),
+            Value::Int(-2)
+        );
+        assert_eq!(
+            decode(U64, &[0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF], 0, 1.0, 0.0).unwrap(),
+            Value::UInt(u64::MAX)
+        );
         assert_eq!(
             encode(Bcd16, &Value::UInt(1234), 0, 1.0, 0.0).unwrap(),
             [0x1234]

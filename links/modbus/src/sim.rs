@@ -272,22 +272,28 @@ impl Sim {
                     Some(_) => region_mut(t, a, words.len()),
                     None => t.holding.get_mut(a as usize..end),
                 };
-                match dst {
-                    Some(dst) => {
+                match (dst, u16::try_from(words.len())) {
+                    (Some(dst), Ok(n)) => {
                         dst.copy_from_slice(&words);
-                        Ok(Response::WriteMultipleRegisters(a, words.len() as u16))
+                        Ok(Response::WriteMultipleRegisters(a, n))
                     }
-                    None => Err(ExceptionCode::IllegalDataAddress),
+                    (None, _) => Err(ExceptionCode::IllegalDataAddress),
+                    (Some(_), Err(std::num::TryFromIntError { .. })) => {
+                        Err(ExceptionCode::IllegalDataValue)
+                    }
                 }
             }
             Request::WriteMultipleCoils(a, bits) => {
                 let end = a as usize + bits.len();
-                match t.coils.get_mut(a as usize..end) {
-                    Some(dst) => {
+                match (t.coils.get_mut(a as usize..end), u16::try_from(bits.len())) {
+                    (Some(dst), Ok(n)) => {
                         dst.copy_from_slice(&bits);
-                        Ok(Response::WriteMultipleCoils(a, bits.len() as u16))
+                        Ok(Response::WriteMultipleCoils(a, n))
                     }
-                    None => Err(ExceptionCode::IllegalDataAddress),
+                    (None, _) => Err(ExceptionCode::IllegalDataAddress),
+                    (Some(_), Err(std::num::TryFromIntError { .. })) => {
+                        Err(ExceptionCode::IllegalDataValue)
+                    }
                 }
             }
             Request::MaskWriteRegister(a, and, or) => {
@@ -392,7 +398,9 @@ pub async fn spawn_rtu_over_tcp(
     let device = Device::default();
     let d = device.clone();
     let task = tokio::spawn(async move {
-        let _ = serve_rtu_over_tcp(listener, d).await;
+        if let Err(e) = serve_rtu_over_tcp(listener, d).await {
+            tracing::debug!("Modbus simulator (RTU over TCP): {e}");
+        }
     });
     Ok((local, device, task))
 }
@@ -406,7 +414,9 @@ pub async fn spawn(
     let device = Device::default();
     let d = device.clone();
     let task = tokio::spawn(async move {
-        let _ = serve(listener, d).await;
+        if let Err(e) = serve(listener, d).await {
+            tracing::debug!("Modbus simulator: {e}");
+        }
     });
     Ok((local, device, task))
 }

@@ -113,7 +113,7 @@ pub enum Ping {
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ParamEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ParamEnum)]
 pub enum Table {
     Coil,
     Discrete,
@@ -795,7 +795,9 @@ async fn connect(
             let target = format!("{}:{}", c.host, c.port);
             let addr: SocketAddr = tokio::time::timeout(timeout, tokio::net::lookup_host(&target))
                 .await
-                .map_err(|_| DriverError::Transport(format!("resolve {target}: timeout")))?
+                .map_err(|tokio::time::error::Elapsed { .. }| {
+                    DriverError::Transport(format!("resolve {target}: timeout"))
+                })?
                 .map_err(|e| DriverError::Transport(format!("resolve {target}: {e}")))?
                 .next()
                 .ok_or_else(|| DriverError::Transport(format!("resolve {target}: no address")))?;
@@ -803,14 +805,16 @@ async fn connect(
                 IpTransport::Tcp => {
                     tokio::time::timeout(timeout, tcp::connect_slave(addr, Slave(1)))
                         .await
-                        .map_err(|_| DriverError::Transport(format!("connect {target}: timeout")))?
+                        .map_err(|tokio::time::error::Elapsed { .. }| {
+                            DriverError::Transport(format!("connect {target}: timeout"))
+                        })?
                         .map_err(|e| DriverError::Transport(format!("connect {target}: {e}")))?
                 }
                 IpTransport::RtuOverTcp => {
                     let stream =
                         tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
                             .await
-                            .map_err(|_| {
+                            .map_err(|tokio::time::error::Elapsed { .. }| {
                                 DriverError::Transport(format!("connect {target}: timeout"))
                             })?
                             .map_err(|e| {
@@ -865,7 +869,12 @@ impl Master {
     /// serial port) is waited out and cleared (P10).
     async fn reopen(&mut self) -> Result<(), DriverError> {
         // Close first: a serial port opens exclusively.
-        let _ = tokio::time::timeout(self.timeout, self.ctx.disconnect()).await;
+        match tokio::time::timeout(self.timeout, self.ctx.disconnect()).await {
+            Ok(Ok(())) => {}
+            // the transport is dropped and opened again either way
+            Ok(Err(e)) => debug!("close before reopen: {e}"),
+            Err(tokio::time::error::Elapsed { .. }) => debug!("close before reopen: timeout"),
+        }
         let guard = match &self.conn {
             Conn::Serial(c) => {
                 let rest = self
@@ -1352,7 +1361,8 @@ async fn scan_units(
         )));
     }
     let timeout = Duration::from_millis(per_unit);
-    let unit_id = |u| u8::try_from(u).map_err(|_| LinkError::invalid_parameter("unit id"));
+    let unit_id =
+        |u| u8::try_from(u).map_err(|e| LinkError::invalid_parameter(format!("unit id: {e}")));
     let started = tokio::time::Instant::now();
     let mut found: Vec<u8> = Vec::new();
     for unit in unit_id(from)?..=unit_id(to)? {
@@ -1458,10 +1468,10 @@ impl Driver for ModbusDriver {
     }
 
     fn plan(dev: &Device, points: &[(PointId, Point)]) -> Plan {
-        let mut by_table: BTreeMap<u8, Vec<(PointId, Point)>> = BTreeMap::new();
+        let mut by_table: BTreeMap<Table, Vec<(PointId, Point)>> = BTreeMap::new();
         for (id, p) in points {
             by_table
-                .entry(p.table as u8)
+                .entry(p.table)
                 .or_default()
                 .push((id.clone(), p.clone()));
         }
