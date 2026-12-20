@@ -847,6 +847,53 @@ a second. A deploy, `start` and `reload` start it over at `idle`; `stop` and a
 restart after a panic keep it. Every change of a step is also a log line
 (`info`, target `wyrm_flow::progress`).
 
+### Repeat (spec 06 0.2.43, ADR 0076 §1)
+
+`repeat` runs one copy of a custom block of the flow for each row of a table.
+
+| Block | Inputs | Outputs | Parameters |
+|---|---|---|---|
+| `repeat` | `in`, `shared.<input>` | `out`, `count` | `block` (required), `key` (default `id`), `columns`, `values` |
+
+**Use it to follow the main stages of a pipeline, not to make endless columns
+of data.** Each copy adds its own steps to the pipeline. With a large or
+fast-changing table the pipeline becomes large and hard to read. There is no
+row limit to set: how many rows a repeat gets is the flow author's choice.
+
+- `in` takes a table (`{columns, rows}`) or an array of maps.
+- `key` names the column whose cell keys a row: a text or a whole number,
+  not empty, at most 128 bytes.
+- `columns` binds block inputs to columns: `{<block input>: <column>}`.
+- A block input without a column is shared by all copies. Give it on the
+  input `shared.<input>`, or as a constant in `values`.
+- A new key starts a copy. A changed row feeds only the changed cells into its
+  copy, so the copy keeps its state. The same table again runs no command. A
+  gone key stops its copy.
+- `out` is a table: one row per copy, in the order of the input, with the key
+  column and each output of the block (`null` until the copy sent one).
+  `count` is the number of copies that run.
+- Command targets do not change per row: every copy commands the keys written
+  in the block, with values from its row. The deploy proofs cover those keys
+  once.
+- A copy's nodes are `<repeat>/<key>/<inner>` and its steps
+  `<repeat>/<key>/<id>`. In a name the key keeps ASCII letters, digits, `_`,
+  `-` and `.`; every other byte is `%XX` (`a/b` → `a%2Fb`). The progress map
+  has a field `repeated`: per repeated step, `state`, `instances`, `done`,
+  `failed`, `running`, and `keys` (key → step name). The steps of a stopped
+  copy leave the map.
+- A run counts the steps of every copy. A new run sets every step `pending`,
+  also the steps of copies whose rows did not change. Those copies run no
+  command, so the run waits for them. When one table is one run, put a column
+  in it that changes for every row (a batch number) and bind it to an input of
+  the block.
+- The copies count against the flow's limits of 1000 nodes, 4000 edges and
+  100 000 window samples, less what the other nodes take. A row past the limit, a row
+  without a valid key and a key met twice in one table get no copy. They are
+  counted in `~val.stats.rows_refused`.
+- The compiler refuses `run`, `publish`, `wasm` and `repeat` inside the block,
+  and a reference from outside to a step inside it. `~act/trigger` refuses a
+  node inside the block.
+
 ## Custom blocks
 
 A custom block is a sub-flow that a flow uses as one block (spec 06 0.2.24,
