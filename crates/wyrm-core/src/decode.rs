@@ -278,7 +278,11 @@ pub fn row<const N: usize>(
     shape: &'static str,
 ) -> Result<[Value; N], DecodeError> {
     let items = list(path, v, |_, e| Ok(e))?;
-    <[Value; N]>::try_from(items).map_err(|_| DecodeError::new(path, Fault::Type(shape)))
+    if items.len() != N {
+        return Err(DecodeError::new(path, Fault::Type(shape)));
+    }
+    let mut items = items.into_iter();
+    Ok(std::array::from_fn(|_| items.next().unwrap_or(Value::Null)))
 }
 
 /// The value at index `i` of a [`row`] at `path`, through `f`.
@@ -305,18 +309,25 @@ pub fn map_of<T: ArgValue>(path: &str, v: Value) -> Result<BTreeMap<String, T>, 
 /// Bytes of exactly `N` (a key, a digest, a MAC).
 pub fn byte_array<const N: usize>(v: &mut Value) -> Result<[u8; N], Fault> {
     match v {
-        Value::Bytes(b) => {
-            <[u8; N]>::try_from(b.as_slice()).map_err(|_| Fault::Type("bytes of its length"))
+        Value::Bytes(b) if b.len() == N => {
+            let mut a = [0; N];
+            a.copy_from_slice(b);
+            Ok(a)
         }
+        Value::Bytes(_) => Err(Fault::Type("bytes of its length")),
         _ => Err(Fault::Type("bytes")),
     }
 }
 
 /// A wire code of a `wire_enum!` type (a quality): a whole number that is one
 /// of its codes.
-pub fn code<T: TryFrom<u8>>(v: &mut Value) -> Result<T, Fault> {
+pub fn code<T: TryFrom<u8, Error = u8>>(v: &mut Value) -> Result<T, Fault> {
     let c = u8::from_value(v)?;
-    T::try_from(c).map_err(|_| Fault::Type("a known code"))
+    // a `wire_enum!`'s error is the code itself: nothing of the cause is lost
+    match T::try_from(c) {
+        Ok(t) => Ok(t),
+        Err(_code) => Err(Fault::Type("a known code")),
+    }
 }
 
 #[cfg(test)]

@@ -73,7 +73,13 @@ fn errors_read_as_before() {
     said(&E::CertFor(s("?")), "bad answer: certificate for ?");
     said(&E::CertKey, "bad answer: certificate for another key");
     said(&E::NoPort, "bad answer: no port");
-    said(&E::BadAnswer, "bad answer");
+    said(
+        &E::BadAnswer(wyrm_core::decode::DecodeError::new(
+            "status",
+            wyrm_core::decode::Fault::Missing,
+        )),
+        "bad answer: status: required",
+    );
 
     let seg = wyrm_core::keyspace::validate_segment("").unwrap_err();
     let seg_text = seg.to_string();

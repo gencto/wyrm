@@ -424,15 +424,20 @@ pub fn parse_changes(v: Value) -> Result<wyrm_storage::Changes, DecodeError> {
             let [node, rec] = decode::row(&path, e, "[path, record]")?;
             let node = decode::slot(&path, 0, node, String::from_value)?;
             let rec = decode::slot(&path, 1, rec, Vec::<u8>::from_value)?;
-            let rec = wyrm_storage::Rec::from_bytes(&rec).map_err(|e| {
-                let at = format!("{path}[1]");
-                DecodeError::new(
+            let at = format!("{path}[1]");
+            let rec = wyrm_storage::Rec::from_bytes(&rec).map_err(|e| match e {
+                wyrm_storage::RecError::Field(e) => DecodeError::new(
                     match e.path.is_empty() {
-                        true => at,
+                        true => at.clone(),
                         false => format!("{at}.{}", e.path),
                     },
                     e.fault,
-                )
+                ),
+                // the page names where; the log says why
+                wyrm_storage::RecError::Cbor(cause) => {
+                    tracing::warn!("storage changes: {at}: not CBOR: {cause}");
+                    DecodeError::new(at.clone(), decode::Fault::Type("a storage record"))
+                }
             })?;
             Ok((node, rec))
         })?,

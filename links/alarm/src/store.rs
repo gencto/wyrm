@@ -101,8 +101,7 @@ pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     };
     let v = decode(&bytes).ok_or_else(|| "the index does not decode".to_owned())?;
-    let items = fields::list("index", v, |_, x| Ok(x))
-        .map_err(|_| "the index is not an array".to_owned())?;
+    let items = fields::list("index", v, |_, x| Ok(x)).map_err(|e| format!("the index: {e}"))?;
     Ok(entries(items, |path, x| fields::item(&path, x)))
 }
 

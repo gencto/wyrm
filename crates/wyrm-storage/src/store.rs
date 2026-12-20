@@ -7,7 +7,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
-use wyrm_core::decode::{self, DecodeError, Fault, Record};
+use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::{codec, TypeCode, Value};
 
 const NODES: TableDefinition<&str, &[u8]> = TableDefinition::new("nodes");
@@ -43,7 +43,7 @@ impl Rec {
 
     /// What [`Rec::to_bytes`] made; anything else is refused with the field
     /// that is not (a name another version wrote is left).
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, RecError> {
         Self::decode(bytes)
     }
 
@@ -64,10 +64,8 @@ impl Rec {
         codec::value_to_vec(&Value::Map(m))
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let v = codec::from_slice::<Value>(bytes)
-            .map_err(|_| DecodeError::new("", Fault::Type("a CBOR map")))?;
-        let mut r = Record::new(v)?;
+    fn decode(bytes: &[u8]) -> Result<Self, RecError> {
+        let mut r = Record::new(codec::from_slice::<Value>(bytes)?)?;
         Ok(Self {
             ty: r.opt_with("ty", decode::code::<TypeCode>)?,
             editor: r.opt("editor")?,
@@ -75,6 +73,15 @@ impl Rec {
             t: r.opt("t")?,
         })
     }
+}
+
+/// Why bytes are no [`Rec`].
+#[derive(Debug, thiserror::Error)]
+pub enum RecError {
+    #[error("not CBOR: {0}")]
+    Cbor(#[from] codec::CodecError),
+    #[error(transparent)]
+    Field(#[from] DecodeError),
 }
 
 struct Inner {

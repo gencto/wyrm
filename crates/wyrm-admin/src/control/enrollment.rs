@@ -340,24 +340,25 @@ async fn ask_certificate(ctl: &Control, def: &PeerDef) -> Result<Answer, EnrollE
     let answer = answer
         .map_err(EnrollError::Call)?
         .ok_or(EnrollError::NoAnswer)?;
-    let mut r = Record::new(answer).map_err(|_| EnrollError::NoAnswer)?;
+    let mut r = Record::new(answer).map_err(EnrollError::BadAnswer)?;
     let status = r
         .req_with("status", by_name::<EnrollStatus>)
-        .map_err(|_| EnrollError::BadAnswer)?;
+        .map_err(EnrollError::BadAnswer)?;
     match status {
         EnrollStatus::Pending => Ok(Answer::Pending),
         EnrollStatus::Refused => Ok(Answer::Refused(
             r.or("reason", String::new())
-                .map_err(|_| EnrollError::BadAnswer)?,
+                .map_err(EnrollError::BadAnswer)?,
         )),
         EnrollStatus::Issued => {
             let cert: String = r
-                .req("certificate")
-                .map_err(|_| EnrollError::NoCertificate)?;
+                .opt("certificate")
+                .map_err(EnrollError::BadAnswer)?
+                .ok_or(EnrollError::NoCertificate)?;
             check_issued_cert(&cert, &ctl.cfg.site, &def.key_sha256)?;
             let port = r
-                .req::<u16>("port")
-                .ok()
+                .opt::<u16>("port")
+                .map_err(EnrollError::BadAnswer)?
                 .filter(|p| *p != 0)
                 .ok_or(EnrollError::NoPort)?;
             Ok(Answer::Issued { cert, port })
