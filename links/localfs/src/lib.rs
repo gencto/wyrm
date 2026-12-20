@@ -209,15 +209,41 @@ const WINDOWS_RESERVED: [&str; 26] = [
     "LPT7", "LPT8", "LPT9",
 ];
 
+/// Why a name is not portable.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NameError {
+    /// Not a name on this host either ([`check_name`]'s reason).
+    Invalid(String),
+    /// A character Windows refuses in a name.
+    Char(char),
+    /// A `.` or a space at the end.
+    TrailingDotOrSpace,
+    /// A device name (`CON`, `COM1`, …), with or without an extension.
+    Reserved(String),
+}
+
+impl std::fmt::Display for NameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NameError::Invalid(why) => f.write_str(why),
+            NameError::Char(c) => write!(f, "character {c:?} is not allowed on Windows"),
+            NameError::TrailingDotOrSpace => f.write_str("no '.' or space at the end (Windows)"),
+            NameError::Reserved(stem) => write!(f, "{stem} is a reserved name on Windows"),
+        }
+    }
+}
+
+impl std::error::Error for NameError {}
+
 /// A name a new file or folder may take on every system this link runs
 /// on (so a tree copied to another host stays valid).
-pub fn portable_name(name: &str) -> Result<(), String> {
-    check_name(name)?;
+pub fn portable_name(name: &str) -> Result<(), NameError> {
+    check_name(name).map_err(NameError::Invalid)?;
     if let Some(c) = name.chars().find(|c| "<>:\"|?*".contains(*c)) {
-        return Err(format!("character {c:?} is not allowed on Windows"));
+        return Err(NameError::Char(c));
     }
     if name.ends_with(['.', ' ']) {
-        return Err("no '.' or space at the end (Windows)".into());
+        return Err(NameError::TrailingDotOrSpace);
     }
     let stem = name.split('.').next().unwrap_or("").trim_end();
     // COM¹ … LPT³: Windows reads superscript digits as digits here
@@ -234,7 +260,7 @@ pub fn portable_name(name: &str) -> Result<(), String> {
         .iter()
         .any(|r| r.eq_ignore_ascii_case(&stem_n))
     {
-        return Err(format!("{stem} is a reserved name on Windows"));
+        return Err(NameError::Reserved(stem.to_owned()));
     }
     Ok(())
 }

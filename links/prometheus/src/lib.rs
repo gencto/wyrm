@@ -802,7 +802,7 @@ fn evaluate(
     let r = match p.function {
         Function::Value => {
             if series.is_empty() {
-                eval::aggregate(p.aggregate, &[])
+                eval::aggregate(p.aggregate, &[]).map_err(|e| e.to_string())
             } else {
                 let v = inputs(&series, p.mode, snap, state, true)?;
                 if v.is_empty() {
@@ -810,7 +810,7 @@ fn evaluate(
                     return None;
                 }
                 let values: Vec<f64> = v.into_iter().map(|(_, x)| x).collect();
-                eval::aggregate(p.aggregate, &values)
+                eval::aggregate(p.aggregate, &values).map_err(|e| e.to_string())
             }
         }
         Function::HistogramQuantile => {
@@ -841,7 +841,7 @@ fn evaluate(
                 if bad_le {
                     Err("a bucket without a valid le label".to_owned())
                 } else {
-                    eval::histogram_quantile(p.q, &buckets)
+                    eval::histogram_quantile(p.q, &buckets).map_err(|e| e.to_string())
                 }
             }
         }

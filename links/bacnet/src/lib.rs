@@ -127,15 +127,37 @@ impl Conn {
     }
 }
 
+/// A text that is no `a.b.c.d[:port]`, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddrError {
+    pub text: String,
+    pub why: std::net::AddrParseError,
+}
+
+impl std::fmt::Display for AddrError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:?} is not an IPv4 address (a.b.c.d[:port]): {}",
+            self.text, self.why
+        )
+    }
+}
+
+impl std::error::Error for AddrError {}
+
 /// `a.b.c.d` or `a.b.c.d:port` (default port 47808).
-pub fn parse_addr(s: &str) -> Result<SocketAddrV4, String> {
+pub fn parse_addr(s: &str) -> Result<SocketAddrV4, AddrError> {
     let s = s.trim();
     if let Ok(a) = s.parse::<SocketAddrV4>() {
         return Ok(a);
     }
     s.parse::<Ipv4Addr>()
         .map(|ip| SocketAddrV4::new(ip, codec::DEFAULT_PORT))
-        .map_err(|e| format!("{s:?} is not an IPv4 address (a.b.c.d[:port]): {e}"))
+        .map_err(|why| AddrError {
+            text: s.to_owned(),
+            why,
+        })
 }
 
 fn parse_mac(s: &str) -> Result<Vec<u8>, String> {

@@ -858,7 +858,8 @@ fn value_of(
     };
     if m.point.conv != Conv::RatePerS {
         return Some(
-            convert::convert(m.point.conv, &v, m.point.linear()).map_err(DriverError::Point),
+            convert::convert(m.point.conv, &v, m.point.linear())
+                .map_err(|e| DriverError::Point(e.to_string())),
         );
     }
     if let Some(e) = convert::exception(&v) {
@@ -867,7 +868,7 @@ fn value_of(
     }
     let (raw, bits) = match convert::counter(&v) {
         Ok(x) => x,
-        Err(e) => return Some(Err(DriverError::Point(e))),
+        Err(e) => return Some(Err(DriverError::Point(e.to_string()))),
     };
     let new = Sample { raw, bits, at: now };
     let old = rates.samples.insert(m.id.clone(), new)?;
@@ -1253,7 +1254,8 @@ impl Driver for SnmpDriver {
         if !p.writable {
             return Err(DriverError::Point("point is not writable".into()));
         }
-        let value = convert::encode_set(p.set_type, v, p.linear()).map_err(DriverError::Point)?;
+        let value = convert::encode_set(p.set_type, v, p.linear())
+            .map_err(|e| DriverError::Point(e.to_string()))?;
         let pdu = t.s.set(dev.scope(), vec![(p.full_oid(), value)]).await?;
         match pdu.error_status {
             0 => Ok(()),
