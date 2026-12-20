@@ -68,6 +68,9 @@ pub enum AdmitError {
     /// Holds the scope as the config writes it.
     #[error("the key is outside the scope {0}")]
     OutsideScope(String),
+    /// A value its typed decoder refused where no variant above says it.
+    #[error(transparent)]
+    Field(wyrm_core::decode::DecodeError),
 }
 
 /// The keys a dynamic field may name.
@@ -107,16 +110,20 @@ impl Scope {
     /// concrete node key (every segment `[A-Za-z0-9_.-]+`, so no wildcard, no `~` suffix,
     /// no empty segment), inside this site's sections and inside the scope.
     pub fn admit(&self, v: &Value) -> Result<String, AdmitError> {
-        let Value::Str(k) = v else {
-            return Err(AdmitError::NotText);
-        };
+        let k = wyrm_core::decode::item::<String>("key", v.clone()).map_err(|e| {
+            if crate::decode::wrong_type(&e) {
+                AdmitError::NotText
+            } else {
+                AdmitError::Field(e)
+            }
+        })?;
         if k.is_empty() {
             return Err(AdmitError::Empty);
         }
         if k.len() > MAX_KEY {
             return Err(AdmitError::Long);
         }
-        let full = full_key(&self.site, k);
+        let full = full_key(&self.site, &k);
         wyrm_core::keyspace::validate_path(&full).map_err(AdmitError::NotConcrete)?;
         if !in_sections(&self.site, &full) {
             return Err(AdmitError::OutsideSections);
@@ -158,11 +165,11 @@ pub fn reads(def: &FlowDef) -> Vec<Read> {
     for (id, n) in &def.nodes {
         for (field, scope) in crate::nodes::read_fields(&n.ty) {
             for (param, is_scope) in [(*field, false), (*scope, true)] {
-                if let Some(Value::Str(k)) = n.cfg.get(param) {
+                if let Some(key) = crate::nodes::text_field(&n.cfg, param) {
                     out.push(Read {
                         node: id.clone(),
                         param,
-                        key: k.clone(),
+                        key,
                         scope: is_scope,
                         children: n.ty == "list_children",
                     });

@@ -22,6 +22,7 @@ use crate::sources::{DynKey, Switch};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::time::Instant;
+use wyrm_core::decode::{item, Record};
 use wyrm_core::{Quality, Sample, Status, Value};
 use wyrm_link_sdk::now_us;
 
@@ -112,13 +113,16 @@ fn history_query(
     p: &BTreeMap<String, Value>,
     now: i64,
 ) -> Result<wyrm_client::HistoryQuery, QueryError> {
-    let text = |k: &str| match p.get(k) {
-        Some(Value::Str(s)) => s.trim().to_owned(),
-        _ => String::new(),
+    let mut p = Record::of(p.clone());
+    let mut text = |k: &str| {
+        let s: Option<String> = p.opt(k).ok().flatten();
+        s.map(|s| s.trim().to_owned()).unwrap_or_default()
     };
-    let tz = crate::blocks::date::zone(p.get("time_zone").unwrap_or(&Value::Null))
-        .ok_or(QueryError::Zone)?;
     let range = text("time_range");
+    let rollup = text("rollup");
+    let window = text("window");
+    let tz = crate::blocks::date::zone(&p.present("time_zone").unwrap_or(Value::Null))
+        .ok_or(QueryError::Zone)?;
     let r =
         crate::blocks::date::range(if range.is_empty() { "today" } else { &range }, now, &tz, 0)
             .ok_or_else(|| QueryError::Range(range.clone()))?;
@@ -127,14 +131,13 @@ fn history_query(
             .map(wyrm_client::TimeUs)
             .map_err(|source| QueryError::Before1970 { us, source })
     };
-    let rollup = text("rollup");
-    let window = text("window");
     if !window_ok(&window) {
         return Err(QueryError::Window(window));
     }
     let limit = p
-        .get("limit")
-        .and_then(|x| x.to_int::<usize>().ok())
+        .opt::<usize>("limit")
+        .ok()
+        .flatten()
         .filter(|x| limit_ok(*x))
         .unwrap_or(MAX_HISTORY_ROWS);
     Ok(wyrm_client::HistoryQuery {
@@ -162,11 +165,14 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     only(cfg, &known)?;
     read_field(cfg, key, key_scope)?;
     if what(ty) == What::History {
-        for k in ["time_range", "rollup", "window", "time_zone"] {
-            crate::nodes::s(cfg, k)?;
+        let mut r = Record::of(cfg.clone());
+        // texts; `null` is refused as any other type
+        let mut text = |k: &str| r.present(k).map(|v| item::<String>(k, v)).transpose();
+        for k in ["time_range", "window", "time_zone"] {
+            text(k)?;
         }
-        if let Some(Value::Str(r)) = cfg.get("rollup") {
-            if !ROLLUPS.contains(&r.as_str()) {
+        if let Some(rollup) = text("rollup")? {
+            if !ROLLUPS.contains(&rollup.as_str()) {
                 return Err(ConfigError::OneOf {
                     field: "rollup".to_owned(),
                     names: ROLLUPS,
@@ -174,9 +180,8 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
             }
         }
         // a whole number of rows: `2.5` was accepted here and read as 2
-        if cfg
-            .get("limit")
-            .is_some_and(|v| !v.to_int::<usize>().is_ok_and(limit_ok))
+        if r.present("limit")
+            .is_some_and(|v| !item::<usize>("limit", v).is_ok_and(limit_ok))
         {
             return Err(ConfigError::Limit);
         }
@@ -249,10 +254,7 @@ pub(crate) fn build(ty: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     Ok(Box::new(Reader {
         what: what(ty),
         field: key,
-        start: match cfg.get(key) {
-            Some(Value::Str(k)) => Some(k.clone()),
-            _ => None,
-        },
+        start: crate::nodes::text_field(cfg, key),
         key: DynKey::new(cfg, key_scope),
         interval_ms: f(cfg, "interval_ms")?.unwrap_or(0.0),
         auto_run: b(cfg, "auto_run", true)?,
@@ -528,10 +530,8 @@ impl Reader {
         let Some(full) = self.key.current().map(str::to_owned) else {
             return;
         };
-        let written = match self.params.get(self.field) {
-            Some(Value::Str(w)) => w.clone(),
-            _ => full.clone(),
-        };
+        let written =
+            crate::nodes::text_field(&self.params, self.field).unwrap_or_else(|| full.clone());
         let query = if self.what == What::History {
             match history_query(&self.params, now_us() as i64) {
                 Ok(q) => Some(q),
@@ -638,37 +638,35 @@ impl Node for Reader {
             if seq.parse::<u64>().ok() != Some(self.seq) {
                 return; // an answer of a read that was given up
             }
-            let Value::Map(r) = &*m.v else { return };
-            if m.q == Quality::Bad {
+            let t = m.t;
+            let Some(a) = crate::decode::Answer::of(m.v.into_value(), m.q == Quality::Bad) else {
+                return;
+            };
+            if let Some(f) = a.failure {
                 // a failure never reads as a success: no valid error code is `internal_error`
-                let f = crate::decode::Failure::of(r);
                 self.failed(f.status(), &f.message, out);
             } else {
-                let q = crate::codes::quality_of(r.get("q"));
-                let v = r.get("v").cloned().unwrap_or(Value::Null);
-                match (self.what, v) {
+                let q = a.q;
+                let field = |r: &mut Record, k: &str| r.present(k).unwrap_or(Value::Null);
+                match (self.what, a.v) {
                     (What::History, Value::Map(h)) => {
-                        let table = h.get("table").cloned().unwrap_or(Value::Null);
-                        out.emit("out", Msg::new(table, q, m.t));
+                        let mut h = Record::of(h);
+                        out.emit("out", Msg::new(field(&mut h, "table"), q, t));
                         // a full answer may hold more: the event says so, the table is not cut
                         let more = [
-                            ("rows", h.get("rows").cloned().unwrap_or(Value::Null)),
-                            (
-                                "truncated",
-                                h.get("truncated").cloned().unwrap_or(Value::Null),
-                            ),
+                            ("rows", field(&mut h, "rows")),
+                            ("truncated", field(&mut h, "truncated")),
                         ];
                         self.event("ok", &more, out);
                     }
                     (What::Node, Value::Map(n)) => {
-                        let summary = n.get("summary").cloned().unwrap_or(Value::Null);
-                        let actions = n.get("actions").cloned().unwrap_or(Value::Null);
-                        out.emit("out", Msg::new(summary, q, m.t));
-                        out.emit("actions", Msg::new(actions, q, m.t));
+                        let mut n = Record::of(n);
+                        out.emit("out", Msg::new(field(&mut n, "summary"), q, t));
+                        out.emit("actions", Msg::new(field(&mut n, "actions"), q, t));
                         self.event("ok", &[], out);
                     }
                     (_, v) => {
-                        out.emit("out", Msg::new(v, q, m.t));
+                        out.emit("out", Msg::new(v, q, t));
                         self.event("ok", &[], out);
                     }
                 }

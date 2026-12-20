@@ -539,20 +539,20 @@ fn a_read_only_input_takes_nothing_from_outside() {
 fn watch_names_the_nodes_of_an_instance() {
     use crate::watch::only;
     let (d, _) = def::compile(&flow(reader(false), &[("r", repeat(&[]))], &[])).unwrap();
-    let nodes = |ids: &[&str]| map(&[("nodes", arr(ids))]);
-    let o = only(&nodes(&["r/3"]), &d).unwrap().unwrap();
+    let nodes = |ids: &[&str]| ids.iter().map(|i| (*i).to_owned()).collect::<Vec<String>>();
+    let o = only(Some(&nodes(&["r/3"])[..]), &d).unwrap().unwrap();
     assert!(o.has("r/3/call") && o.has("r/3/row"));
     assert!(!o.has("r/30/call") && !o.has("r/2/call") && !o.has("r"));
-    let o = only(&nodes(&["r/3/call"]), &d).unwrap().unwrap();
+    let o = only(Some(&nodes(&["r/3/call"])[..]), &d).unwrap().unwrap();
     assert!(o.has("r/3/call") && !o.has("r/3/row"));
     // a node of the model: that node in every instance
-    let o = only(&nodes(&["r/call"]), &d).unwrap().unwrap();
+    let o = only(Some(&nodes(&["r/call"])[..]), &d).unwrap().unwrap();
     assert!(o.has("r/0/call") && o.has("r/17/call") && !o.has("r/0/row"));
     // the repeat itself is its own node
-    let o = only(&nodes(&["r"]), &d).unwrap().unwrap();
+    let o = only(Some(&nodes(&["r"])[..]), &d).unwrap().unwrap();
     assert!(o.has("r") && !o.has("r/0/call"));
     for bad in ["r/03", "r/3/nope", "r/x/call", "q/0/call"] {
-        assert!(only(&nodes(&[bad]), &d).is_err(), "{bad}");
+        assert!(only(Some(&nodes(&[bad])[..]), &d).is_err(), "{bad}");
     }
 }
 

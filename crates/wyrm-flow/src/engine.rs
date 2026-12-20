@@ -39,6 +39,7 @@
 //! artifact and run its `init`, so a missing or broken component keeps the
 //! running version. Hot load = `put_artifact` + `deploy`, no restart.
 
+use crate::actions;
 use crate::artifacts::Artifacts;
 use crate::def::{self, FlowDef};
 use crate::nodes::{Io, Ports};
@@ -56,11 +57,11 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 use wyrm_client::{SigningTokens, WyrmClient};
-use wyrm_core::meta::{ActionResult, ParamMeta, Profile, TextOrCode};
+use wyrm_core::meta::{ActionResult, Profile, TextOrCode};
 use wyrm_core::ptok::Grant;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
 use wyrm_link_sdk::auth::Verifier;
-use wyrm_link_sdk::{now_us, Caller, Link, LinkCtx, LinkError, ReplySink, VerifyingKey};
+use wyrm_link_sdk::{now_us, Args as _, Caller, Link, LinkCtx, LinkError, ReplySink, VerifyingKey};
 use wyrm_state::Store;
 
 /// State older than this is not restored (wiki: `state_ttl` 1 h).
@@ -341,21 +342,20 @@ fn type_code(name: &str) -> TypeCode {
 }
 
 /// `publish.meta` → node meta (`is`, `type`, `unit`, `attr`).
-fn publish_meta(cfg: &def::Map) -> NodeMeta {
+fn publish_meta(meta: crate::nodes::PublishMeta) -> NodeMeta {
+    // the leaf's own `type` and `is` stay unless the meta names its own
     let mut m = NodeMeta::leaf(TypeCode::Dynamic);
-    if let Some(Value::Map(meta)) = cfg.get("meta") {
-        if let Some(Value::Str(t)) = meta.get("type") {
-            m.ty = Some(type_code(t));
-        }
-        if let Some(Value::Str(is)) = meta.get("is") {
-            m.is = Some(Profile::Name(is.clone()));
-        }
-        if let Some(Value::Str(u)) = meta.get("unit") {
-            m.unit = Some(TextOrCode::Text(u.clone()));
-        }
-        if let Some(Value::Map(attr)) = meta.get("attr") {
-            m.attr = Some(attr.clone());
-        }
+    if let Some(t) = meta.ty {
+        m.ty = Some(type_code(&t));
+    }
+    if let Some(is) = meta.is {
+        m.is = Some(Profile::Name(is));
+    }
+    if let Some(u) = meta.unit {
+        m.unit = Some(TextOrCode::Text(u));
+    }
+    if let Some(attr) = meta.attr {
+        m.attr = Some(attr);
     }
     m
 }
@@ -496,10 +496,7 @@ impl State {
             .declare_action(
                 id,
                 "rollback",
-                ActionMeta::new()
-                    .param("version", ParamMeta::of(TypeCode::Number).required(true))
-                    .param("proofs", ParamMeta::of(TypeCode::Map))
-                    .level(Perm::Config),
+                actions::Rollback::action().level(Perm::Config),
             )
             .await?;
         // live values of the deployed version (ADR 0038 §3, §4)
@@ -507,10 +504,8 @@ impl State {
             .declare_action(
                 id,
                 "watch",
-                ActionMeta::new()
+                actions::Live::action()
                     .display("Watch")
-                    .param("nodes", ParamMeta::of(TypeCode::Array))
-                    .param("max_hz", ParamMeta::of(TypeCode::Number))
                     .result(ActionResult::Stream)
                     .stream(true)
                     .timeout_ms(live::TIMEOUT_MS)
@@ -521,9 +516,8 @@ impl State {
             .declare_action(
                 id,
                 "ports",
-                ActionMeta::new()
+                actions::Ports::action()
                     .display("Ports")
-                    .param("nodes", ParamMeta::of(TypeCode::Array))
                     .result(ActionResult::Type(TypeCode::Map))
                     .level(Perm::Read),
             )
@@ -533,9 +527,8 @@ impl State {
             .declare_action(
                 id,
                 "trigger",
-                ActionMeta::new()
+                actions::Trigger::action()
                     .display("Trigger")
-                    .param("node", ParamMeta::of(TypeCode::String).required(true))
                     .level(Perm::Write),
             )
             .await?;
@@ -544,16 +537,8 @@ impl State {
             self.ctx.declare_node(&nodes, NodeMeta::folder()).await?;
         }
         // Publish nodes: keep the ones still defined, remove the others.
-        let wanted: BTreeMap<String, &def::Map> = f
-            .def
-            .nodes
-            .values()
-            .filter(|n| n.ty == "publish")
-            .filter_map(|n| match n.cfg.get("node") {
-                Some(Value::Str(name)) => Some((name.clone(), &n.cfg)),
-                _ => None,
-            })
-            .collect();
+        let wanted: BTreeMap<String, crate::nodes::PublishMeta> =
+            f.def.publishes().map(|(_, p)| (p.node, p.meta)).collect();
         let existing = self
             .ctx
             .meta(&nodes)
@@ -564,9 +549,9 @@ impl State {
                 self.ctx.remove_node(&format!("{nodes}/{name}")).await?;
             }
         }
-        for (name, cfg) in wanted {
+        for (name, meta) in wanted {
             self.ctx
-                .declare_node(&format!("{nodes}/{name}"), publish_meta(cfg))
+                .declare_node(&format!("{nodes}/{name}"), publish_meta(meta))
                 .await?;
         }
         self.declare_progress(id).await?;
@@ -790,13 +775,7 @@ impl State {
             Ok(x) => x,
             Err(e) => {
                 // Show the error on the flow if it exists; old version keeps running.
-                if let Some(id) = match &raw {
-                    Value::Map(m) => match m.get("id") {
-                        Some(Value::Str(s)) => Some(s.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                } {
+                if let Some(id) = def::Head::of(&raw).id {
                     if let Some(f) = self.flows.get_mut(&id) {
                         // still running: keep `run`; the error describes the draft and stays
                         // in every `~val` (the counters' too) until the next state change
@@ -1128,17 +1107,6 @@ fn targets(def: &FlowDef, site: &str) -> Vec<String> {
         .collect()
 }
 
-fn version_of(v: &Value) -> Option<u64> {
-    match v {
-        Value::Map(m) => match m.get("version") {
-            Some(Value::UInt(u)) => Some(*u),
-            Some(Value::Int(i)) => u64::try_from(*i).ok(),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// A deploying caller may not give a flow more than it holds: `maxperm` is
 /// capped by the caller's effective permission. (Requester tokens are scoped
 /// to the request key, so they cannot prove rights on the flow's targets;
@@ -1312,10 +1280,10 @@ fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError>
         };
         for (field, scope) in crate::nodes::read_fields(&n.ty) {
             for param in [*field, *scope] {
-                let Some(Value::Str(k)) = n.cfg.get(param) else {
+                let Some(k) = crate::nodes::text_field(&n.cfg, param) else {
                     continue;
                 };
-                let full = crate::scope::full_key(site, k);
+                let full = crate::scope::full_key(site, &k);
                 if !reads_key(auth, &full) {
                     return Err(denied(format!("{full}: the caller may not read it")));
                 }
@@ -1402,16 +1370,6 @@ fn trigger_rights(def: &FlowDef, id: &str, who: &Caller, site: &str) -> Result<(
 /// A library block's definition is at most this large (CBOR).
 const MAX_BLOCK_BYTES: usize = 256 * 1024;
 
-fn name_arg(args: &Value) -> Result<String, LinkError> {
-    match args {
-        Value::Map(m) => match m.get("name") {
-            Some(Value::Str(n)) => Ok(n.clone()),
-            _ => Err(LinkError::invalid_parameter("name: required string")),
-        },
-        _ => Err(LinkError::invalid_parameter("name: required string")),
-    }
-}
-
 /// A block of the library: its version and its definition.
 fn library_block(host: &FlowHost, name: &str) -> Option<(u64, Value)> {
     let store = host.store();
@@ -1477,7 +1435,7 @@ fn deployer(who: &Caller) -> Option<String> {
 /// by one key.
 fn proves_targets(
     raw: &Value,
-    args: &Value,
+    proofs: Option<&actions::Proofs>,
     who: &Caller,
     site: &str,
     trust: &ProofTrust<'_>,
@@ -1488,14 +1446,6 @@ fn proves_targets(
     // the rules of the targets below first: their refusal says why, not "no proof"
     check_below(&def, site, trust.below)
         .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
-    let proofs = match args {
-        Value::Map(m) => match m.get("proofs") {
-            Some(Value::Map(p)) => Some(p),
-            None => None,
-            Some(_) => return Err(LinkError::invalid_parameter("proofs: map key → token")),
-        },
-        _ => None,
-    };
     let sections = [
         format!("wy/{site}/downstream/"),
         format!("wy/{site}/storage/"),
@@ -1514,7 +1464,7 @@ fn proves_targets(
             )));
         }
         let denied = |why: &str| LinkError::new(Status::PermissionDenied, format!("{t}: {why}"));
-        let Some(Value::Bytes(tok)) = proofs.and_then(|p| p.get(&t)) else {
+        let Some(tok) = proofs.and_then(|p| p.get(&t)) else {
             return Err(denied("no proof of the deployer's rights"));
         };
         let ke = zenoh::key_expr::keyexpr::new(&t).map_err(|_| denied("bad key"))?;
@@ -1604,7 +1554,7 @@ impl Engine {
         &self,
         host: &FlowHost,
         raw: &Value,
-        args: &Value,
+        proofs: Option<&actions::Proofs>,
         who: &Caller,
     ) -> Result<Deployer, LinkError> {
         let below = host.below_sites();
@@ -1613,7 +1563,7 @@ impl Engine {
             own_keys: &self.own_keys,
             below: &below,
         };
-        let key = proves_targets(raw, args, who, &self.site, &trust)?;
+        let key = proves_targets(raw, proofs, who, &self.site, &trust)?;
         Ok(Deployer {
             by: deployer(who),
             key,
@@ -1621,33 +1571,17 @@ impl Engine {
     }
 }
 
-fn def_param() -> ParamMeta {
-    ParamMeta::of(TypeCode::Map).required(true)
-}
-
-/// One call of an action of the engine: its arguments, its caller and the engine's site.
+/// The caller of an action of the engine and the engine's site.
 struct Call<'a> {
-    args: &'a Value,
     who: &'a Caller,
     site: &'a str,
 }
 
-/// The argument `def` of an action.
-fn def_arg(args: &Value) -> Result<Value, LinkError> {
-    match args {
-        Value::Map(m) => m
-            .get("def")
-            .cloned()
-            .ok_or_else(|| LinkError::invalid_parameter("def: required")),
-        _ => Err(LinkError::invalid_parameter("def: required")),
-    }
-}
-
 /// `put_block`: a block checked to work alone in a flow, with the library blocks it uses,
 /// and stored in the library. Its name and its new version.
-fn put_block(host: &FlowHost, args: &Value) -> Result<(String, u64), LinkError> {
-    let name = name_arg(args)?;
-    let block = def_arg(args)?;
+fn put_block(host: &FlowHost, args: actions::PutBlock) -> Result<(String, u64), LinkError> {
+    let actions::PutBlock { name, def } = args;
+    let block = Value::Map(def);
     let cbor = wyrm_core::codec::to_vec(&block)
         .map_err(|e| LinkError::invalid_parameter(format!("def: {e}")))?;
     if cbor.len() > MAX_BLOCK_BYTES {
@@ -1730,10 +1664,10 @@ fn block_rows(host: &FlowHost) -> Vec<Value> {
 }
 
 /// `validate`: whether `def` compiles, and why not.
-fn validate(host: &FlowHost, args: &Value) -> Result<BTreeMap<String, Value>, LinkError> {
+fn validate(host: &FlowHost, args: actions::Validate) -> BTreeMap<String, Value> {
     let mut m = BTreeMap::new();
     match compile(
-        &def_arg(args)?,
+        &Value::Map(args.def),
         &host.artifacts,
         &host.site,
         &host.below_sites(),
@@ -1746,7 +1680,7 @@ fn validate(host: &FlowHost, args: &Value) -> Result<BTreeMap<String, Value>, Li
             m.insert("error".into(), Value::Str(e.to_string()));
         }
     }
-    Ok(m)
+    m
 }
 
 /// `history`: the previous definitions of flow `id` (oldest first) and the current one.
@@ -1770,19 +1704,24 @@ fn definitions(host: &FlowHost, id: &str) -> Vec<Value> {
 /// The actions of the engine that run under its lock.
 impl State {
     /// `preview`: a draft compiled as for deploy and run with the caller's rights to read.
-    fn preview(&mut self, call: &Call<'_>, out: ReplySink) -> Result<(), LinkError> {
+    fn preview(
+        &mut self,
+        args: actions::Preview,
+        call: &Call<'_>,
+        out: ReplySink,
+    ) -> Result<(), LinkError> {
         // a draft: compiled as for deploy, run with the caller's rights to read, never
         // stored; no `maxperm` or proofs, as nothing is written
         let (def, ports) = compile(
-            &def_arg(call.args)?,
+            &Value::Map(args.def),
             &self.host.artifacts,
             &self.host.site,
             &self.host.below_sites(),
         )
         .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
         reads_flow(&def, call.who, call.site)?;
-        let only = live::only(call.args, &def)?;
-        let period = live::period(call.args)?;
+        let only = live::only(args.live.nodes.as_deref(), &def)?;
+        let period = live::period(args.live.max_hz)?;
         let subject = deployer(call.who).unwrap_or_default();
         let ticket = self.previews.open(&subject, &subject)?;
         let p = crate::preview::start(
@@ -1824,14 +1763,7 @@ impl State {
     }
 
     /// `rollback`: the stored definition of `version` of flow `id`, as its next version.
-    fn rollback_def(&self, id: &str, args: &Value) -> Result<Value, LinkError> {
-        let want: u64 = match args {
-            Value::Map(m) => m.get("version"),
-            _ => None,
-        }
-        .ok_or_else(|| LinkError::invalid_parameter("version: required"))?
-        .to_int()
-        .map_err(|e| LinkError::invalid_parameter(format!("version: {e}")))?;
+    fn rollback_def(&self, id: &str, want: u64) -> Result<Value, LinkError> {
         let current = self
             .flows
             .get(id)
@@ -1846,14 +1778,11 @@ impl State {
                 .into_iter()
                 .flatten()
                 .filter_map(|b| wyrm_core::codec::from_slice::<Value>(b).ok())
-                .find(|v| version_of(v) == Some(want))
+                .find(|v| def::Head::of(v).version == Some(want))
         }
         .ok_or_else(|| LinkError::not_found(format!("{id} version {want}")))?;
-        let Value::Map(mut m) = old else {
-            return Err(LinkError::internal("stored definition is not a map"));
-        };
-        m.insert("version".into(), Value::UInt(current + 1));
-        Ok(Value::Map(m))
+        def::with_version(old, current + 1)
+            .ok_or_else(|| LinkError::internal("stored definition is not a map"))
     }
 
     /// `watch`, `ports`: the live values of flow `id`, a stream of rows or one row.
@@ -1861,6 +1790,7 @@ impl State {
         &mut self,
         id: &str,
         action: &str,
+        args: Value,
         call: &Call<'_>,
         out: ReplySink,
     ) -> Result<(), LinkError> {
@@ -1870,7 +1800,14 @@ impl State {
             .ok_or_else(|| LinkError::not_found(id.to_owned()))?;
         // the values of a flow come from its sources and its command targets
         reads_flow(&f.def, call.who, call.site)?;
-        let only = live::only(call.args, &f.def)?;
+        let (nodes, max_hz) = match action {
+            "ports" => (actions::Ports::decode(args)?.nodes, None),
+            _ => {
+                let a = actions::Live::decode(args)?;
+                (a.nodes, a.max_hz)
+            }
+        };
+        let only = live::only(nodes.as_deref(), &f.def)?;
         let probe = f.probe.clone();
         self.streams.retain(|t| !t.is_finished());
         if action == "ports" {
@@ -1880,7 +1817,7 @@ impl State {
             }));
             return Ok(());
         }
-        let period = live::period(call.args)?;
+        let period = live::period(max_hz)?;
         let ticket = self
             .watches
             .open(id, &deployer(call.who).unwrap_or_default())?;
@@ -1899,20 +1836,14 @@ impl State {
     }
 
     /// `trigger`: one run of a command block of flow `id`, which must be running.
-    fn trigger(&self, id: &str, call: &Call<'_>) -> Result<(), LinkError> {
+    fn trigger(&self, id: &str, args: Value, call: &Call<'_>) -> Result<(), LinkError> {
         // ADR 0040 §2: one run of a command block of a deployed, running flow, with
         // the rights the block's target asks of the caller itself
         let f = self
             .flows
             .get(id)
             .ok_or_else(|| LinkError::not_found(id.to_owned()))?;
-        let node = match call.args {
-            Value::Map(m) => match m.get("node") {
-                Some(Value::Str(n)) => n.clone(),
-                _ => return Err(LinkError::invalid_parameter("node: required string")),
-            },
-            _ => return Err(LinkError::invalid_parameter("node: required string")),
-        };
+        let node = actions::Trigger::decode(args)?.node;
         if let Some(r) = f.def.repeat_of(&node) {
             return Err(LinkError::invalid_parameter(format!(
                 "node: {node} is inside the block that {r} repeats (each row runs its own copy)"
@@ -1949,28 +1880,12 @@ impl Link for Engine {
     type Config = EngineStart;
 
     async fn start(cfg: EngineStart, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
-        ctx.declare_action(
-            "",
-            "deploy",
-            ActionMeta::new()
-                .param("def", def_param())
-                // target key → the deployer's token for it
-                .param("proofs", ParamMeta::of(TypeCode::Map))
-                .level(Perm::Config),
-        )
-        .await?;
+        ctx.declare_action("", "deploy", actions::Deploy::action().level(Perm::Config))
+            .await?;
         ctx.declare_action(
             "",
             "put_artifact",
-            ActionMeta::new()
-                // a component is larger than a gateway's WebSocket frame:
-                // `editor: file` lets it go by `POST /api/invoke` (ADR 0011)
-                .param(
-                    "bytes",
-                    ParamMeta::of(TypeCode::Binary)
-                        .required(true)
-                        .editor(wyrm_core::meta::Editor::File),
-                )
+            actions::PutArtifact::action()
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Config),
         )
@@ -1978,8 +1893,7 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "validate",
-            ActionMeta::new()
-                .param("def", def_param())
+            actions::Validate::action()
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Read),
         )
@@ -1988,11 +1902,8 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "preview",
-            ActionMeta::new()
+            actions::Preview::action()
                 .display("Preview")
-                .param("def", def_param())
-                .param("nodes", ParamMeta::of(TypeCode::Array))
-                .param("max_hz", ParamMeta::of(TypeCode::Number))
                 .result(ActionResult::Stream)
                 .stream(true)
                 .timeout_ms(live::TIMEOUT_MS)
@@ -2004,10 +1915,8 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "put_block",
-            ActionMeta::new()
+            actions::PutBlock::action()
                 .display("Put block")
-                .param("name", ParamMeta::of(TypeCode::String).required(true))
-                .param("def", def_param())
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Config),
         )
@@ -2015,18 +1924,16 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "remove_block",
-            ActionMeta::new()
+            actions::BlockName::action()
                 .display("Remove block")
-                .param("name", ParamMeta::of(TypeCode::String).required(true))
                 .level(Perm::Config),
         )
         .await?;
         ctx.declare_action(
             "",
             "get_block",
-            ActionMeta::new()
+            actions::BlockName::action()
                 .display("Get block")
-                .param("name", ParamMeta::of(TypeCode::String).required(true))
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Read),
         )
@@ -2093,7 +2000,6 @@ impl Link for Engine {
         out: ReplySink,
     ) -> wyrm_link_sdk::Result<()> {
         let call = Call {
-            args: &args,
             who,
             site: &self.site,
         };
@@ -2101,23 +2007,18 @@ impl Link for Engine {
         let mut st = self.shared.lock().await;
         match (path, action) {
             ("", "deploy") => {
-                let raw = def_arg(&args)?;
+                let a = actions::Deploy::decode(args)?;
+                let raw = Value::Map(a.def);
                 caller_covers(&raw, who)?;
                 reads_sources(&raw, who, &self.site)?;
-                let by = self.deployer_of(&st.host, &raw, &args, who)?;
+                let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
                 st.deploy(raw, Some(by), &shared).await?
             }
             ("", "put_artifact") => {
-                let Value::Map(m) = &args else {
-                    return Err(LinkError::invalid_parameter("bytes: required"));
-                };
-                let Some(Value::Bytes(b)) = m.get("bytes") else {
-                    return Err(LinkError::invalid_parameter("bytes: required binary"));
-                };
+                let b = actions::PutArtifact::decode(args)?.bytes;
                 let host = st.host.clone();
                 drop(st);
                 // Compiling a component takes milliseconds to seconds.
-                let b = b.clone();
                 let sha = tokio::task::spawn_blocking(move || host.artifacts.put(&b))
                     .await
                     .map_err(|e| LinkError::internal(e.to_string()))?
@@ -2127,13 +2028,13 @@ impl Link for Engine {
                 r.insert("artifact".into(), Value::Str(sha));
                 return out.reply(Value::Map(r)).await;
             }
-            ("", "preview") => return st.preview(&call, out),
+            ("", "preview") => return st.preview(actions::Preview::decode(args)?, &call, out),
             ("", "node_types") => {
                 drop(st);
                 return out.reply(crate::catalog::value()).await;
             }
             ("", "put_block") => {
-                let (name, version) = put_block(&st.host, &args)?;
+                let (name, version) = put_block(&st.host, actions::PutBlock::decode(args)?)?;
                 drop(st);
                 info!(block = %name, version, "custom block stored");
                 return out
@@ -2144,14 +2045,14 @@ impl Link for Engine {
                     .await;
             }
             ("", "remove_block") => {
-                let name = name_arg(&args)?;
+                let name = actions::BlockName::decode(args)?.name;
                 if !st.host.store().state().blocks.contains_key(&name) {
                     return Err(LinkError::not_found(format!("block {name}")));
                 }
                 st.host.apply(Op::RemoveBlock(name))?;
             }
             ("", "get_block") => {
-                let name = name_arg(&args)?;
+                let name = actions::BlockName::decode(args)?.name;
                 let (version, block) = library_block(&st.host, &name)
                     .ok_or_else(|| LinkError::not_found(format!("block {name}")))?;
                 // with every library block it uses, so the editor copies all of them
@@ -2172,7 +2073,7 @@ impl Link for Engine {
                 return out.reply(Value::Array(rows)).await;
             }
             ("", "validate") => {
-                let m = validate(&st.host, &args)?;
+                let m = validate(&st.host, actions::Validate::decode(args)?);
                 drop(st);
                 return out.reply(Value::Map(m)).await;
             }
@@ -2195,14 +2096,19 @@ impl Link for Engine {
             (id, "rollback") => {
                 // Deploy an earlier definition as a new version, with the
                 // same checks as `deploy` (ADR 0008).
-                let raw = st.rollback_def(id, &args)?;
+                // what does not exist is `not_found`, whatever the arguments are
+                if !st.flows.contains_key(id) {
+                    return Err(LinkError::not_found(id.to_owned()));
+                }
+                let a = actions::Rollback::decode(args)?;
+                let raw = st.rollback_def(id, a.version)?;
                 caller_covers(&raw, who)?;
                 reads_sources(&raw, who, &self.site)?;
-                let by = self.deployer_of(&st.host, &raw, &args, who)?;
+                let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
                 st.deploy(raw, Some(by), &shared).await?
             }
-            (id, "watch" | "ports") => return st.live(id, action, &call, out),
-            (id, "trigger") => st.trigger(id, &call)?,
+            (id, "watch" | "ports") => return st.live(id, action, args, &call, out),
+            (id, "trigger") => st.trigger(id, args, &call)?,
             (id, "remove") => {
                 if let Some(f) = st.flows.get(id) {
                     f.probe.end(live::End::Gone);
@@ -2361,19 +2267,13 @@ mod tests {
         }
     }
 
-    fn proof_args(def: &Value, proofs: &[(&str, Vec<u8>)]) -> Value {
-        Value::Map(BTreeMap::from([
-            ("def".to_owned(), def.clone()),
-            (
-                "proofs".to_owned(),
-                Value::Map(
-                    proofs
-                        .iter()
-                        .map(|(k, t)| ((*k).to_owned(), Value::Bytes(t.clone())))
-                        .collect(),
-                ),
-            ),
-        ]))
+    fn proof_args(proofs: &[(&str, Vec<u8>)]) -> actions::Proofs {
+        actions::Proofs(
+            proofs
+                .iter()
+                .map(|(k, t)| ((*k).to_owned(), t.clone()))
+                .collect(),
+        )
     }
 
     fn deployer_caller(sub: &str, from_above: bool) -> Caller {
@@ -2428,19 +2328,19 @@ mod tests {
         };
         // the gateway's proof for a user of this site: `user:u@s` on site d
         let user = deployer_caller("user:u", false);
-        let args = proof_args(&def, &[(t, tok(&gateway, "d", "user:u@s", Perm::Config))]);
-        let key = proves_targets(&def, &args, &user, "s", &trust).unwrap();
+        let args = proof_args(&[(t, tok(&gateway, "d", "user:u@s", Perm::Config))]);
+        let key = proves_targets(&def, Some(&args), &user, "s", &trust).unwrap();
         assert_eq!(key, Some(gateway.verifying_key()));
         // an admin key's proof with the same subject
         let svc = deployer_caller("svc:wyr", false);
-        let args = proof_args(&def, &[(t, tok(&admin, "d", "svc:wyr", Perm::Config))]);
+        let args = proof_args(&[(t, tok(&admin, "d", "svc:wyr", Perm::Config))]);
         assert_eq!(
-            proves_targets(&def, &args, &svc, "s", &trust).unwrap(),
+            proves_targets(&def, Some(&args), &svc, "s", &trust).unwrap(),
             Some(admin.verifying_key())
         );
         let refused = |who: &Caller, proof: Vec<u8>| {
-            let args = proof_args(&def, &[(t, proof)]);
-            proves_targets(&def, &args, who, "s", &trust).unwrap_err()
+            let args = proof_args(&[(t, proof)]);
+            proves_targets(&def, Some(&args), who, "s", &trust).unwrap_err()
         };
         // capped at write (a session the step-up did not confirm): not config
         let e = refused(&user, tok(&gateway, "d", "user:u@s", Perm::Write));
@@ -2465,12 +2365,11 @@ mod tests {
             .message
             .contains("only a deployer of this site"));
         // no proof at all
-        let e = proves_targets(&def, &proof_args(&def, &[]), &user, "s", &trust).unwrap_err();
+        let e = proves_targets(&def, Some(&proof_args(&[])), &user, "s", &trust).unwrap_err();
         assert!(e.message.contains("no proof"), "{e}");
         // a site not below: refused for that before any proof is read
         let elsewhere = below_def(&[("wy/x/sys/links", "install")], "config");
-        let e = proves_targets(&elsewhere, &proof_args(&elsewhere, &[]), &user, "s", &trust)
-            .unwrap_err();
+        let e = proves_targets(&elsewhere, Some(&proof_args(&[])), &user, "s", &trust).unwrap_err();
         assert_eq!(e.status, Status::InvalidParameter);
         assert!(e.message.contains("not a site below"), "{e}");
     }

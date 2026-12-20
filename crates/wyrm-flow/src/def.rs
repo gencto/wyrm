@@ -12,6 +12,8 @@ use crate::nodes::{self, ConfigError, PortType, Ports};
 use crate::scope::ScopeError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+use wyrm_core::args::Fault;
+use wyrm_core::decode::{item, list, DecodeError, Record};
 use wyrm_core::keyspace::KeyError;
 use wyrm_core::value::IntError;
 use wyrm_core::{Perm, Value};
@@ -332,6 +334,43 @@ pub enum DefError {
     /// A step's id or pipeline, a reference to a step, or a second `run` of a pipeline.
     #[error(transparent)]
     Steps(#[from] crate::progress::StepError),
+
+    /// A field refused by its typed decoder ([`Record`]) where no variant above says it.
+    #[error(transparent)]
+    Field(DecodeError),
+}
+
+/// A field refused by a typed decoder, as the variant that has said it so far: the texts of
+/// the hand reads stay (`nodes: expected a map`, `version: expected a non-negative integer
+/// (…)`).
+impl DefError {
+    /// `wrong` for a value of another type ([`crate::decode::wrong_type`]); any other fault
+    /// of the decoder as it is.
+    fn typed(e: DecodeError, wrong: Self) -> Self {
+        if crate::decode::wrong_type(&e) {
+            wrong
+        } else {
+            Self::Field(e)
+        }
+    }
+}
+
+impl From<DecodeError> for DefError {
+    fn from(e: DecodeError) -> Self {
+        let at = e.path.clone();
+        match e.fault {
+            Fault::Type("a map") => Self::NotMap { at },
+            Fault::Type("a list") => Self::NotArray { at },
+            Fault::Type("text") => Self::NotText { at },
+            Fault::Missing => Self::RequiredText { at },
+            Fault::Int(error) => Self::NotUint { at, error },
+            Fault::Type("a number") => Self::NotUint {
+                at,
+                error: IntError::NotANumber,
+            },
+            _ => Self::Field(e),
+        }
+    }
 }
 
 /// Why a command target on another site is refused (spec 06 step 7, ADR 0075).
@@ -356,14 +395,6 @@ pub type Result<T> = core::result::Result<T, DefError>;
 impl DefError {
     fn not_map(at: impl Into<String>) -> Self {
         Self::NotMap { at: at.into() }
-    }
-
-    fn not_array(at: impl Into<String>) -> Self {
-        Self::NotArray { at: at.into() }
-    }
-
-    fn not_text(at: impl Into<String>) -> Self {
-        Self::NotText { at: at.into() }
     }
 
     fn not_bool(at: impl Into<String>) -> Self {
@@ -494,6 +525,15 @@ pub struct RepeatDef {
 }
 
 impl FlowDef {
+    /// Each `publish` node with its decoded config ([`nodes::PublishCfg`]); a node whose config
+    /// does not decode is left out (the compiler refused it at step 3).
+    pub fn publishes(&self) -> impl Iterator<Item = (&String, nodes::PublishCfg)> {
+        self.nodes
+            .iter()
+            .filter(|(_, n)| n.ty == "publish")
+            .filter_map(|(id, n)| Some((id, nodes::PublishCfg::of(&n.cfg).ok()?)))
+    }
+
     /// The repeat whose model holds `node` (a node id or a step's full name), if any.
     pub fn repeat_of(&self, node: &str) -> Option<&str> {
         self.repeats
@@ -619,49 +659,56 @@ fn endpoint(s: &str, path: &str) -> Result<Endpoint> {
     }
 }
 
-/// `nodes`: `{<id>: {type, …config}}`.
-fn parse_nodes(v: Option<&Value>, at: &str) -> Result<BTreeMap<String, RawNode>> {
+/// `nodes`: `{<id>: {type, …config}}`. A node's config is what its map holds but `type` and
+/// `placement`, as it is (its hash keeps a node's state on a hot swap).
+fn parse_nodes(v: Option<Value>, at: &str) -> Result<BTreeMap<String, RawNode>> {
     let mut nodes = BTreeMap::new();
     let Some(v) = v else { return Ok(nodes) };
-    for (nid, nv) in as_map(v, at)? {
+    for (nid, nv) in Record::at(at, v)?.rest() {
         let path = format!("{at}.{nid}");
         if nid.contains('/') {
             return Err(DefError::node_id(path));
         }
-        let mut cfg = as_map(nv, &path)?.clone();
-        let ty = match cfg.remove("type") {
-            Some(Value::Str(t)) => t,
-            _ => return Err(DefError::required_text(format!("{path}.type"))),
-        };
-        match cfg.remove("placement") {
-            None => {}
-            Some(Value::Str(p)) if p == "local" => {}
-            Some(_) => return Err(DefError::Placement { at: path }),
+        let mut r = Record::at(path.clone(), nv)?;
+        let ty = r
+            .present("type")
+            .and_then(|t| item::<String>("", t).ok())
+            .ok_or_else(|| DefError::required_text(format!("{path}.type")))?;
+        if let Some(p) = r.present("placement") {
+            if item::<String>("", p).ok().as_deref() != Some("local") {
+                return Err(DefError::Placement { at: path });
+            }
         }
-        nodes.insert(nid.clone(), (ty, cfg));
+        nodes.insert(nid, (ty, r.rest()));
     }
     Ok(nodes)
 }
 
-/// `edges`: `[[from, to], …]`.
-fn parse_edges(v: Option<&Value>, at: &str) -> Result<Vec<Edge>> {
-    let mut edges = Vec::new();
-    let Some(ev) = v else { return Ok(edges) };
-    let Value::Array(items) = ev else {
-        return Err(DefError::not_array(at));
-    };
-    for (i, e) in items.iter().enumerate() {
-        let path = format!("{at}[{i}]");
-        match e {
-            Value::Array(pair) if pair.len() == 2 => match (&pair[0], &pair[1]) {
-                (Value::Str(a), Value::Str(b)) => edges.push(Edge {
-                    from: endpoint(a, &path)?,
-                    to: endpoint(b, &path)?,
-                }),
-                _ => return Err(DefError::EdgeNotText { at: path }),
-            },
-            _ => return Err(DefError::EdgeNotPair { at: path }),
-        }
+/// `edges`: `[[from, to], …]`; more than [`MAX_EDGES`] are refused before one is read.
+fn parse_edges(v: Option<Value>, at: &str) -> Result<Vec<Edge>> {
+    let Some(ev) = v else { return Ok(Vec::new()) };
+    let count = list_len(&ev);
+    if count > MAX_EDGES {
+        return Err(DefError::too_many_edges(at, count));
+    }
+    let items = list(at, ev, |path, e| Ok((path, e)))?;
+    let mut edges = Vec::with_capacity(items.len());
+    for (path, e) in items {
+        // `[from, to]`: two ends, each a text
+        let ends: Option<[Value; 2]> = match e {
+            Value::Array(pair) => pair.try_into().ok(),
+            _ => None,
+        };
+        let Some(ends) = ends else {
+            return Err(DefError::EdgeNotPair { at: path });
+        };
+        let [Some(a), Some(b)] = ends.map(item_text) else {
+            return Err(DefError::EdgeNotText { at: path });
+        };
+        edges.push(Edge {
+            from: endpoint(&a, &path)?,
+            to: endpoint(&b, &path)?,
+        });
     }
     Ok(edges)
 }
@@ -675,16 +722,16 @@ pub const MAX_LAYOUT_KEY: usize = 256;
 /// own key `<node>~<name>~<rest>` (`~` cannot be in a node id; the Studio editor keeps a
 /// block's pin choices as `<node>~pin~<field>`). The engine reads none of it: a key need not
 /// name a node the flow has. It is bounded, as it is stored with every version.
-fn check_layout(v: Option<&Value>, at: &str) -> Result<()> {
+fn check_layout(v: Option<Value>, at: &str) -> Result<()> {
     let Some(l) = v else { return Ok(()) };
-    let l = as_map(l, at)?;
+    let l = Record::at(at, l)?.rest();
     if l.len() > MAX_LAYOUT {
         return Err(DefError::LayoutEntries {
             at: at.into(),
             entries: l.len(),
         });
     }
-    for (n, xy) in l {
+    for (n, xy) in &l {
         if n.len() > MAX_LAYOUT_KEY {
             return Err(DefError::LayoutKey {
                 at: at.into(),
@@ -704,23 +751,25 @@ fn check_layout(v: Option<&Value>, at: &str) -> Result<()> {
     Ok(())
 }
 
-fn text(v: Option<&Value>, at: &str) -> Result<Option<String>> {
-    match v {
-        None => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(DefError::not_text(at)),
-    }
+/// An optional text field as it is there (`null` is no text).
+fn text(v: Option<Value>, at: &str) -> Result<Option<String>> {
+    Ok(v.map(|v| item::<String>(at, v)).transpose()?)
 }
 
 /// One custom block of `blocks` (ADR 0040 §3): its shape, and that its inputs, outputs and
 /// edges name inner nodes it has. The inner nodes' types and ports are checked where the
 /// block is used.
 pub fn parse_block(name: &str, v: &Value) -> Result<BlockDef> {
+    block_of(name, v.clone())
+}
+
+/// [`parse_block`] of a block taken out of its definition.
+fn block_of(name: &str, v: Value) -> Result<BlockDef> {
     let at = format!("blocks.{name}");
     if !node_id_ok(name) {
         return Err(DefError::BlockName { at });
     }
-    let m = as_map(v, &at)?;
+    let m = as_map(&v, &at)?;
     const KNOWN: &[&str] = &[
         "description",
         "inputs",
@@ -732,7 +781,8 @@ pub fn parse_block(name: &str, v: &Value) -> Result<BlockDef> {
     if let Some(k) = m.keys().find(|k| !KNOWN.contains(&k.as_str())) {
         return Err(DefError::unknown_field(format!("{at}.{k}")));
     }
-    let nodes = parse_nodes(m.get("nodes"), &format!("{at}.nodes"))?;
+    let mut r = Record::at(at.clone(), v)?;
+    let nodes = parse_nodes(r.present("nodes"), &format!("{at}.nodes"))?;
     for id in nodes.keys() {
         if !node_id_ok(id) {
             return Err(DefError::node_id(format!("{at}.nodes.{id}")));
@@ -751,25 +801,24 @@ pub fn parse_block(name: &str, v: &Value) -> Result<BlockDef> {
             count: uses,
         });
     }
-    let edges = parse_edges(m.get("edges"), &format!("{at}.edges"))?;
+    let edges = parse_edges(r.present("edges"), &format!("{at}.edges"))?;
     if edges.len() > MAX_EDGES {
         return Err(DefError::too_many_edges(format!("{at}.edges"), edges.len()));
     }
-    check_layout(m.get("layout"), &format!("{at}.layout"))?;
+    check_layout(r.present("layout"), &format!("{at}.layout"))?;
     let block = BlockShape {
         name,
         at: &at,
-        m,
         nodes: &nodes,
     };
     for (i, e) in edges.iter().enumerate() {
         block.inner(&e.from, &format!("{at}.edges[{i}]"))?;
         block.inner(&e.to, &format!("{at}.edges[{i}]"))?;
     }
-    let inputs = block.block_inputs()?;
-    let outputs = block.block_outputs(&inputs)?;
+    let inputs = block.block_inputs(r.present("inputs"))?;
+    let outputs = block.block_outputs(r.present("outputs"), &inputs)?;
     Ok(BlockDef {
-        description: text(m.get("description"), &format!("{at}.description"))?,
+        description: text(r.present("description"), &format!("{at}.description"))?,
         inputs,
         outputs,
         nodes,
@@ -777,11 +826,10 @@ pub fn parse_block(name: &str, v: &Value) -> Result<BlockDef> {
     })
 }
 
-/// A custom block being read: its name, its path in `~def`, its fields and its inner nodes.
+/// A custom block being read: its name, its path in `~def` and its inner nodes.
 struct BlockShape<'a> {
     name: &'a str,
     at: &'a str,
-    m: &'a Map,
     nodes: &'a BTreeMap<String, RawNode>,
 }
 
@@ -799,70 +847,91 @@ impl<'a> BlockShape<'a> {
         }
     }
 
-    /// `inputs` or `outputs`: lists, so an editor draws them in their order. Each item with
-    /// its name, its map and its path.
-    fn ports(&self, key: &str) -> Result<Vec<(String, &'a Map, String)>> {
+    /// `inputs` or `outputs` (`key`, the list `v`): lists, so an editor draws them in their
+    /// order. Each item with its name, the rest of its fields and its path; a field it does
+    /// not take (`known`) is refused.
+    fn ports(
+        &self,
+        key: &str,
+        v: Option<Value>,
+        known: &[&str],
+    ) -> Result<Vec<(String, Record, String)>> {
         let at = self.at;
-        let list = match self.m.get(key) {
-            None => return Ok(Vec::new()),
-            Some(Value::Array(a)) => a,
-            Some(_) => return Err(DefError::not_array(format!("{at}.{key}"))),
-        };
-        if list.len() > MAX_BLOCK_PORTS {
+        let Some(v) = v else { return Ok(Vec::new()) };
+        let items = list(&format!("{at}.{key}"), v, |path, item| Ok((path, item)))?;
+        if items.len() > MAX_BLOCK_PORTS {
             return Err(DefError::BlockPorts {
                 at: format!("{at}.{key}"),
             });
         }
-        let mut out: Vec<(String, &Map, String)> = Vec::new();
-        for (i, item) in list.iter().enumerate() {
-            let path = format!("{at}.{key}[{i}]");
-            let pm = as_map(item, &path)?;
-            let pname = match pm.get("name") {
-                Some(Value::Str(n)) if node_id_ok(n) => n.clone(),
-                _ => return Err(DefError::PortName { at: path }),
-            };
+        let mut out: Vec<(String, Record, String)> = Vec::new();
+        for (path, item) in items {
+            if let Some(k) = as_map(&item, &path)?
+                .keys()
+                .find(|k| !known.contains(&k.as_str()))
+            {
+                return Err(DefError::unknown_field(format!("{path}.{k}")));
+            }
+            let mut pm = Record::at(path.clone(), item)?;
+            let pname = pm
+                .present("name")
+                .and_then(|n| item_text(n).filter(|n| node_id_ok(n)))
+                .ok_or_else(|| DefError::PortName { at: path.clone() })?;
             if out.iter().any(|(n, _, _)| *n == pname) {
                 return Err(DefError::PortTwice {
                     at: path,
                     name: pname,
                 });
             }
-            text(pm.get("description"), &format!("{path}.description"))?;
+            text(pm.present("description"), &format!("{path}.description"))?;
             out.push((pname, pm, path));
         }
         Ok(out)
     }
 
     /// `inputs`: each one's name, the inner inputs it feeds and its default.
-    fn block_inputs(&self) -> Result<Vec<BlockInput>> {
+    fn block_inputs(&self, v: Option<Value>) -> Result<Vec<BlockInput>> {
         let mut inputs = Vec::new();
-        for (pname, pm, path) in self.ports("inputs")? {
-            if let Some(k) = pm.keys().find(|k| {
-                !["name", "to", "default", "description", "read_only"].contains(&k.as_str())
-            }) {
-                return Err(DefError::unknown_field(format!("{path}.{k}")));
-            }
+        for (pname, mut pm, path) in self.ports(
+            "inputs",
+            v,
+            &["name", "to", "default", "description", "read_only"],
+        )? {
             let to_at = format!("{path}.to");
-            let to: Vec<Endpoint> = match pm.get("to") {
-                Some(Value::Str(one)) => vec![endpoint(one, &to_at)?],
-                Some(Value::Array(a)) if !a.is_empty() && a.len() <= MAX_BLOCK_FANOUT => a
-                    .iter()
-                    .map(|v| match v {
-                        Value::Str(x) => endpoint(x, &to_at),
-                        _ => Err(DefError::InnerInput { at: to_at.clone() }),
-                    })
-                    .collect::<Result<_>>()?,
-                _ => return Err(DefError::InnerInputs { at: to_at }),
+            let many = |n: usize| n > 0 && n <= MAX_BLOCK_FANOUT;
+            // one inner input as text, or a list of them
+            let to: Vec<String> = match pm.present("to") {
+                None => return Err(DefError::InnerInputs { at: to_at }),
+                Some(v) => match item::<String>("", v.clone()) {
+                    Ok(one) => vec![one],
+                    Err(_) => match item::<Vec<String>>("", v) {
+                        Ok(all) if many(all.len()) => all,
+                        Err(DecodeError {
+                            fault: Fault::Item { .. },
+                            ..
+                        }) => return Err(DefError::InnerInput { at: to_at }),
+                        _ => return Err(DefError::InnerInputs { at: to_at }),
+                    },
+                },
             };
+            let to = to
+                .iter()
+                .map(|x| endpoint(x, &to_at))
+                .collect::<Result<Vec<_>>>()?;
             for t in &to {
                 self.inner(t, &to_at)?;
             }
-            let read_only = crate::decode::read_only_of(pm)
-                .ok_or_else(|| DefError::not_bool(format!("{path}.read_only")))?;
+            // read-only (ADR 0076 §1): absent or `null` is false
+            let read_only_at = format!("{path}.read_only");
+            let read_only = match pm.any("read_only") {
+                None => false,
+                Some(b) => item::<bool>(&read_only_at, b)
+                    .map_err(|e| DefError::typed(e, DefError::not_bool(read_only_at.clone())))?,
+            };
             inputs.push(BlockInput {
                 name: pname,
                 to,
-                default: pm.get("default").filter(|v| **v != Value::Null).cloned(),
+                default: pm.any("default"),
                 read_only,
             });
         }
@@ -870,30 +939,39 @@ impl<'a> BlockShape<'a> {
     }
 
     /// `outputs`: each one's name and the inner output it comes from; no name of an input.
-    fn block_outputs(&self, inputs: &[BlockInput]) -> Result<Vec<BlockOutput>> {
+    fn block_outputs(&self, v: Option<Value>, inputs: &[BlockInput]) -> Result<Vec<BlockOutput>> {
         let mut outputs = Vec::new();
-        for (pname, pm, path) in self.ports("outputs")? {
-            if let Some(k) = pm
-                .keys()
-                .find(|k| !["name", "from", "description"].contains(&k.as_str()))
-            {
-                return Err(DefError::unknown_field(format!("{path}.{k}")));
-            }
+        for (pname, mut pm, path) in self.ports("outputs", v, &["name", "from", "description"])? {
             if inputs.iter().any(|i| i.name == pname) {
                 return Err(DefError::OutputIsInput {
                     at: path,
                     name: pname,
                 });
             }
-            let from = match pm.get("from") {
-                Some(Value::Str(x)) => endpoint(x, &format!("{path}.from"))?,
-                _ => return Err(DefError::OutputFrom { at: path }),
-            };
-            self.inner(&from, &format!("{path}.from"))?;
+            let from_at = format!("{path}.from");
+            let from = pm
+                .present("from")
+                .and_then(item_text)
+                .ok_or(DefError::OutputFrom { at: path })?;
+            let from = endpoint(&from, &from_at)?;
+            self.inner(&from, &from_at)?;
             outputs.push(BlockOutput { name: pname, from });
         }
         Ok(outputs)
     }
+}
+
+/// How many items the list `v` holds; 0 for any other value.
+fn list_len(v: &Value) -> usize {
+    match v {
+        Value::Array(a) => a.len(),
+        _ => 0,
+    }
+}
+
+/// `v` as a text; `None` for any other value.
+fn item_text(v: Value) -> Option<String> {
+    item::<String>("", v).ok()
 }
 
 impl BlockDef {
@@ -1122,10 +1200,11 @@ impl<'a> Expander<'a> {
                     field: k.clone(),
                 });
             }
-            let values = match cfg.get("values") {
+            let values = match Record::of(cfg).present("values") {
                 None => Map::new(),
-                Some(Value::Map(m)) => m.clone(),
-                Some(_) => return Err(DefError::InstanceValues { node: path }),
+                Some(v) => item::<Map>("", v).map_err(|e| {
+                    DefError::typed(e, DefError::InstanceValues { node: path.clone() })
+                })?,
             };
             if let Some(k) = values
                 .keys()
@@ -1450,6 +1529,35 @@ fn constant_into(
     }
 }
 
+/// What a definition says of itself before it is parsed: the flow it is for and its version.
+/// A field of the wrong type is `None` here; [`parse`] refuses it.
+#[derive(Debug, Default)]
+pub struct Head {
+    pub id: Option<String>,
+    pub version: Option<u64>,
+}
+
+impl Head {
+    /// The head of `v`: of a draft that does not compile (its error is shown on the flow it
+    /// names), of a stored version.
+    pub fn of(v: &Value) -> Self {
+        let Ok(mut r) = Record::new(v.clone()) else {
+            return Self::default();
+        };
+        Self {
+            id: r.opt("id").ok().flatten(),
+            version: r.opt("version").ok().flatten(),
+        }
+    }
+}
+
+/// The definition `v` as version `version`; `None` when it is no map.
+pub fn with_version(v: Value, version: u64) -> Option<Value> {
+    let mut m = Record::new(v).ok()?.rest();
+    m.insert("version".into(), Value::UInt(version));
+    Some(Value::Map(m))
+}
+
 /// Step 1: schema. Returns the typed definition, with its custom blocks expanded.
 pub fn parse(v: &Value) -> Result<FlowDef> {
     let m = as_map(v, "~def")?;
@@ -1468,43 +1576,44 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
     if let Some(k) = m.keys().find(|k| !KNOWN.contains(&k.as_str())) {
         return Err(DefError::unknown_field(k));
     }
-    let id = match m.get("id") {
-        Some(Value::Str(s)) => s.clone(),
-        _ => return Err(DefError::required_text("id")),
-    };
+    // each field as it is there: a `null` is a value of the wrong type, as before
+    let mut r = Record::of(m.clone());
+    let id = r
+        .present("id")
+        .and_then(item_text)
+        .ok_or_else(|| DefError::required_text("id"))?;
     wyrm_core::keyspace::validate_segment(&id).map_err(|error| DefError::Id { error })?;
-    let version = uint(m.get("version").unwrap_or(&Value::UInt(0)), "version")?;
-    let enabled = match m.get("enabled") {
+    let version = match r.present("version") {
+        None => 0,
+        Some(v) => item::<u64>("version", v)?,
+    };
+    let enabled = match r.present("enabled") {
         None => true,
-        Some(Value::Bool(b)) => *b,
-        Some(_) => return Err(DefError::Enabled),
+        Some(v) => item::<bool>("enabled", v).map_err(|e| DefError::typed(e, DefError::Enabled))?,
     };
-    let description = match m.get("description") {
-        None => None,
-        Some(Value::Str(s)) => Some(s.clone()),
-        Some(_) => return Err(DefError::not_text("description")),
-    };
+    let description = text(r.present("description"), "description")?;
     // Where an editor draws each node (spec 06 0.2.5): `{<node>: [x, y]}`.
     // Not part of a node, so moving one keeps its state on a hot swap.
-    check_layout(m.get("layout"), "layout")?;
+    check_layout(r.present("layout"), "layout")?;
     let mut blocks = BTreeMap::new();
-    if let Some(bv) = m.get("blocks") {
-        let bm = as_map(bv, "blocks")?;
+    if let Some(bv) = r.present("blocks") {
+        let bm = Record::at("blocks", bv)?.rest();
         if bm.len() > MAX_BLOCKS {
             return Err(DefError::Blocks);
         }
         for (name, def) in bm {
-            blocks.insert(name.clone(), parse_block(name, def)?);
+            let block = block_of(&name, def)?;
+            blocks.insert(name, block);
         }
     }
     check_no_recursion(&blocks)?;
     check_read_only(&blocks)?;
-    let top = parse_nodes(m.get("nodes"), "nodes")?;
+    let top = parse_nodes(r.present("nodes"), "nodes")?;
     // step 8's limits, taken here already: nothing is expanded beyond them
     if top.len() > MAX_NODES {
         return Err(DefError::too_many_nodes("nodes", top.len()));
     }
-    let top_edges = parse_edges(m.get("edges"), "edges")?;
+    let top_edges = parse_edges(r.present("edges"), "edges")?;
     if top_edges.len() > MAX_EDGES {
         return Err(DefError::too_many_edges("edges", top_edges.len()));
     }
@@ -1526,8 +1635,8 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
             (nid, NodeDef { ty, cfg, hash })
         })
         .collect();
-    let policy = parse_policy(m)?;
-    let maxperm = parse_permissions(m)?;
+    let policy = parse_policy(r.present("policy"))?;
+    let maxperm = parse_permissions(r.present("permissions"))?;
     Ok(FlowDef {
         id,
         version,
@@ -1588,58 +1697,60 @@ fn models(
 }
 
 /// `policy` (spec 06): how a flow queues samples, flushes its state and restarts.
-fn parse_policy(m: &Map) -> Result<Policy> {
+fn parse_policy(v: Option<Value>) -> Result<Policy> {
     let mut policy = Policy::default();
-    if let Some(pv) = m.get("policy") {
-        let pm = as_map(pv, "policy")?;
-        for (k, v) in pm {
-            let path = format!("policy.{k}");
-            match k.as_str() {
-                "overflow" => {
-                    policy.overflow = match v {
-                        Value::Str(s) => Overflow::from_name(s),
-                        _ => None,
-                    }
-                    .ok_or_else(|| DefError::Overflow { at: path.clone() })?;
-                }
-                "queue" => {
-                    let q = uint(v, &path)?;
-                    if !(1..=65_536).contains(&q) {
-                        return Err(DefError::Queue { at: path });
-                    }
-                    policy.queue = q as usize;
-                }
-                "state_flush_s" => policy.state_flush = Duration::from_secs(uint(v, &path)?.max(1)),
-                "restart" => {
-                    let rm = as_map(v, &path)?;
-                    if let Some(b) = rm.get("backoff_max_s") {
-                        policy.backoff_max =
-                            Duration::from_secs(uint(b, &format!("{path}.backoff_max_s"))?.max(1));
-                    }
-                }
-                _ => return Err(DefError::unknown_field(path)),
-            }
+    let Some(pv) = v else { return Ok(policy) };
+    let mut r = Record::at("policy", pv)?;
+    if let Some(v) = r.present("overflow") {
+        policy.overflow = item_text(v)
+            .and_then(|s| Overflow::from_name(&s))
+            .ok_or_else(|| DefError::Overflow {
+                at: "policy.overflow".into(),
+            })?;
+    }
+    if let Some(v) = r.present("queue") {
+        let q = item::<usize>("policy.queue", v)?;
+        if !(1..=65_536).contains(&q) {
+            return Err(DefError::Queue {
+                at: "policy.queue".into(),
+            });
+        }
+        policy.queue = q;
+    }
+    if let Some(v) = r.present("state_flush_s") {
+        policy.state_flush = Duration::from_secs(item::<u64>("policy.state_flush_s", v)?.max(1));
+    }
+    if let Some(v) = r.present("restart") {
+        let mut restart = Record::at("policy.restart", v)?;
+        if let Some(b) = restart.present("backoff_max_s") {
+            policy.backoff_max =
+                Duration::from_secs(item::<u64>("policy.restart.backoff_max_s", b)?.max(1));
         }
     }
+    no_rest(r, "policy")?;
     Ok(policy)
+}
+
+/// A name of the map at `at` that no field took is refused.
+fn no_rest(r: Record, at: &str) -> Result<()> {
+    match r.rest().into_keys().next() {
+        Some(k) => Err(DefError::unknown_field(format!("{at}.{k}"))),
+        None => Ok(()),
+    }
 }
 
 /// `permissions` (spec 06): the most a flow may do. `config` only for actions on sites below
 /// the broker that runs it, which the engine checks with the sites it reaches (ADR 0075).
-fn parse_permissions(m: &Map) -> Result<Perm> {
-    let mut maxperm = Perm::Read;
-    if let Some(pv) = m.get("permissions") {
-        let pm = as_map(pv, "permissions")?;
-        for (k, v) in pm {
-            match k.as_str() {
-                "maxperm" => {
-                    maxperm = perm(v, "permissions.maxperm")?;
-                }
-                "token" => {}
-                _ => return Err(DefError::unknown_field(format!("permissions.{k}"))),
-            }
-        }
-    }
+fn parse_permissions(v: Option<Value>) -> Result<Perm> {
+    let Some(pv) = v else { return Ok(Perm::Read) };
+    let mut r = Record::at("permissions", pv)?;
+    let maxperm = match r.present("maxperm") {
+        None => Perm::Read,
+        Some(v) => perm(&v, "permissions.maxperm")?,
+    };
+    // a `token` of an older definition is left, never read
+    r.present("token");
+    no_rest(r, "permissions")?;
     Ok(maxperm)
 }
 
@@ -1775,17 +1886,14 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
         return Err(DefError::MaxPermConfig);
     }
     // 7a. a `publish` inside a custom block has one name in every instance (ADR 0040 §3)
-    let mut published: BTreeMap<&str, &str> = BTreeMap::new();
-    for (id, n) in def.nodes.iter().filter(|(_, n)| n.ty == "publish") {
-        let Some(Value::Str(name)) = n.cfg.get("node") else {
-            continue;
-        };
-        if let Some(other) = published.insert(name, id) {
+    let mut published: BTreeMap<String, &str> = BTreeMap::new();
+    for (id, p) in def.publishes() {
+        if let Some(other) = published.insert(p.node.clone(), id) {
             if id.contains('/') || other.contains('/') {
                 return Err(DefError::PublishedTwice {
                     node: id.clone(),
-                    name: name.clone(),
-                    other: (*other).to_owned(),
+                    name: p.node,
+                    other: other.to_owned(),
                 });
             }
         }
@@ -1876,14 +1984,14 @@ mod tests {
             .iter()
             .map(|(n, b)| (n.clone(), parse_block(n, b).unwrap()))
             .collect();
-        let top = parse_nodes(Some(&map_of(top)), "nodes").unwrap();
+        let top = parse_nodes(Some(map_of(top)), "nodes").unwrap();
         let edges = Value::Array(
             edges
                 .into_iter()
                 .map(|(a, b)| Value::Array(vec![Value::Str(a), Value::Str(b)]))
                 .collect(),
         );
-        let edges = parse_edges(Some(&edges), "edges").unwrap();
+        let edges = parse_edges(Some(edges.clone()), "edges").unwrap();
         let mut x = Expander::new(&blocks);
         let r = x.run(top, &edges).map(|(e, _)| e.len());
         (r, x.steps.get())

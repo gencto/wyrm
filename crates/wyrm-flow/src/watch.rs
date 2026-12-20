@@ -487,9 +487,9 @@ impl Probe {
                 nodes.insert(id.clone(), whole(statics, Some(&rec)));
             }
         }
-        let mut r = row(Some(true), nodes, None);
+        let mut r = row_map(Some(true), nodes, None);
         add_sinks(&mut r, &self.lock(), 0, only);
-        (r, seen)
+        (Value::Map(r), seen)
     }
 
     /// Row 2: what changed after `since`, or `None` when nothing did (in `only`); and the
@@ -522,8 +522,8 @@ impl Probe {
         let d = self.lock();
         let gone = gone_list(&d, since, only);
         let some = !nodes.is_empty() || gone.is_some();
-        let mut r = row(Some(false), nodes, gone);
-        let out = (add_sinks(&mut r, &d, since, only) || some).then_some(r);
+        let mut r = row_map(Some(false), nodes, gone);
+        let out = (add_sinks(&mut r, &d, since, only) || some).then_some(Value::Map(r));
         (out, seen)
     }
 }
@@ -597,7 +597,7 @@ fn gone_list(d: &Data, since: u64, only: Option<&Only>) -> Option<Value> {
 
 /// Adds `sinks: [{node, op, key, value}]` to `row`: each sink of a node in `only` (all: `None`)
 /// that acted after `since`, the latest per node. `false` when there is none (no key added).
-fn add_sinks(row: &mut Value, d: &Data, since: u64, only: Option<&Only>) -> bool {
+fn add_sinks(row: &mut BTreeMap<String, Value>, d: &Data, since: u64, only: Option<&Only>) -> bool {
     let list: Vec<Value> = d
         .sinks
         .iter()
@@ -614,9 +614,7 @@ fn add_sinks(row: &mut Value, d: &Data, since: u64, only: Option<&Only>) -> bool
     if list.is_empty() {
         return false;
     }
-    if let Value::Map(m) = row {
-        m.insert("sinks".into(), Value::Array(list));
-    }
+    row.insert("sinks".into(), Value::Array(list));
     true
 }
 
@@ -635,6 +633,15 @@ fn sample(v: &Value, q: Quality) -> Value {
 }
 
 fn row(snapshot: Option<bool>, nodes: BTreeMap<String, Value>, gone: Option<Value>) -> Value {
+    Value::Map(row_map(snapshot, nodes, gone))
+}
+
+/// [`row`] before it is a value: the sinks are added to it.
+fn row_map(
+    snapshot: Option<bool>,
+    nodes: BTreeMap<String, Value>,
+    gone: Option<Value>,
+) -> BTreeMap<String, Value> {
     let mut m = BTreeMap::from([
         ("t".to_owned(), Value::UInt(now_us())),
         ("nodes".to_owned(), Value::Map(nodes)),
@@ -645,7 +652,7 @@ fn row(snapshot: Option<bool>, nodes: BTreeMap<String, Value>, gone: Option<Valu
     if let Some(g) = gone {
         m.insert("gone".into(), g);
     }
-    Value::Map(m)
+    m
 }
 
 fn last_row(why: End) -> Option<Value> {
@@ -658,18 +665,9 @@ fn last_row(why: End) -> Option<Value> {
     }
 }
 
-/// `max_hz` from the action's arguments: more than 0, at most [`MAX_HZ`]; [`DEFAULT_HZ`] when
-/// absent.
-pub fn period(args: &Value) -> Result<Duration, LinkError> {
-    let hz = match args {
-        Value::Map(m) => match m.get("max_hz") {
-            None | Some(Value::Null) => DEFAULT_HZ,
-            Some(v) => v
-                .as_f64()
-                .ok_or_else(|| LinkError::invalid_parameter("max_hz: a number"))?,
-        },
-        _ => DEFAULT_HZ,
-    };
+/// The argument `max_hz`: more than 0, at most [`MAX_HZ`]; [`DEFAULT_HZ`] when absent.
+pub fn period(max_hz: Option<f64>) -> Result<Duration, LinkError> {
+    let hz = max_hz.unwrap_or(DEFAULT_HZ);
     if !(hz > 0.0 && hz <= MAX_HZ) {
         return Err(LinkError::invalid_parameter(format!(
             "max_hz: more than 0, at most {MAX_HZ}"
@@ -724,14 +722,9 @@ impl Only {
 ///   block inside the model: its inner nodes).
 ///
 /// A row is a decimal with no leading zero.
-pub fn only(args: &Value, def: &FlowDef) -> Result<Option<Only>, LinkError> {
-    let list = match args {
-        Value::Map(m) => match m.get("nodes") {
-            None | Some(Value::Null) => return Ok(None),
-            Some(Value::Array(a)) => a,
-            Some(_) => return Err(LinkError::invalid_parameter("nodes: a list of node ids")),
-        },
-        _ => return Ok(None),
+pub fn only(nodes: Option<&[String]>, def: &FlowDef) -> Result<Option<Only>, LinkError> {
+    let Some(list) = nodes else {
+        return Ok(None);
     };
     let mut out = Only {
         repeats: def.repeats.keys().cloned().collect(),
@@ -745,10 +738,7 @@ pub fn only(args: &Value, def: &FlowDef) -> Result<Option<Only>, LinkError> {
             .cloned()
             .collect()
     };
-    for v in list {
-        let Value::Str(id) = v else {
-            return Err(LinkError::invalid_parameter("nodes: a list of node ids"));
-        };
+    for id in list {
         let plain: Vec<String> = if def.instances.contains_key(id) {
             inner_of(id)
         } else if def.nodes.contains_key(id) {
@@ -1352,35 +1342,14 @@ mod tests {
     #[test]
     fn arguments() {
         let d = def();
-        let args = |kv: &[(&str, Value)]| {
-            Value::Map(
-                kv.iter()
-                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
-                    .collect(),
-            )
-        };
-        assert_eq!(period(&args(&[])).unwrap(), Duration::from_millis(250));
-        assert_eq!(
-            period(&args(&[("max_hz", Value::UInt(20))])).unwrap(),
-            Duration::from_millis(50)
-        );
-        assert!(period(&args(&[("max_hz", Value::UInt(21))])).is_err());
-        assert!(period(&args(&[("max_hz", Value::UInt(0))])).is_err());
-        assert_eq!(only(&args(&[]), &d).unwrap(), None);
-        assert_eq!(
-            only(&args(&[("nodes", Value::Array(vec![]))]), &d).unwrap(),
-            None
-        );
-        let one = only(
-            &args(&[("nodes", Value::Array(vec![Value::from("r")]))]),
-            &d,
-        )
-        .unwrap();
+        assert_eq!(period(None).unwrap(), Duration::from_millis(250));
+        assert_eq!(period(Some(20.0)).unwrap(), Duration::from_millis(50));
+        assert!(period(Some(21.0)).is_err());
+        assert!(period(Some(0.0)).is_err());
+        assert_eq!(only(None, &d).unwrap(), None);
+        assert_eq!(only(Some(&[]), &d).unwrap(), None);
+        let one = only(Some(&["r".to_owned()]), &d).unwrap();
         assert_eq!(one, Some(Only::just(&["r"])));
-        assert!(only(
-            &args(&[("nodes", Value::Array(vec![Value::from("zz")]))]),
-            &d
-        )
-        .is_err());
+        assert!(only(Some(&["zz".to_owned()]), &d).is_err());
     }
 }

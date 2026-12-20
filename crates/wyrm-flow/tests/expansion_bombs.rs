@@ -105,7 +105,7 @@ fn largest() -> Value {
 }
 
 /// What a refusal may allocate, in compiles of [`largest`] (measured: 0.01 to 0.31 for the
-/// bombs; 0.68 for 4001 plain edges, which are parsed before they are counted). The bombs
+/// bombs; 0.31 for 4001 plain edges, which are counted before they are parsed). The bombs
 /// below would make 64⁴ nodes or 16⁴ edges per wire (17 000 and 16 times the limits); a
 /// compiler that expanded them before it counted would allocate thousands of times the unit.
 const UNITS: f64 = 1.0;

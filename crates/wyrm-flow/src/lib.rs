@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod actions;
 pub mod artifacts;
 pub mod blocks;
 pub mod catalog;

@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::debug;
+use wyrm_core::decode::{item, Record};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{Quality, Status, Value};
 use wyrm_link_sdk::now_us;
@@ -59,20 +60,25 @@ fn interval_ok(x: f64) -> bool {
 
 /// The argument names of an `invoke`: the keys of `args`.
 fn arg_names(cfg: &Map) -> Result<Vec<String>, ConfigError> {
-    match cfg.get("args") {
-        None => Ok(Vec::new()),
-        Some(Value::Map(m)) => {
-            if m.len() > MAX_ARGS {
-                return Err(ConfigError::ManyArgs);
-            }
-            for k in m.keys() {
-                if k.is_empty() || k.len() > 128 || k.starts_with("__") {
-                    return Err(ConfigError::ArgName(k.clone()));
-                }
-            }
-            Ok(m.keys().cloned().collect())
+    let m = args_of(cfg)?;
+    if m.len() > MAX_ARGS {
+        return Err(ConfigError::ManyArgs);
+    }
+    for k in m.keys() {
+        if k.is_empty() || k.len() > 128 || k.starts_with("__") {
+            return Err(ConfigError::ArgName(k.clone()));
         }
-        Some(_) => Err(ConfigError::ArgsNotMap),
+    }
+    Ok(m.into_keys().collect())
+}
+
+/// `args` of an `invoke`: a map of argument → value, empty when absent.
+fn args_of(cfg: &Map) -> Result<Map, ConfigError> {
+    match Record::of(cfg.clone()).present("args") {
+        None => Ok(Map::new()),
+        Some(v) => {
+            item::<Map>("args", v).map_err(|e| ConfigError::typed(e, ConfigError::ArgsNotMap))
+        }
     }
 }
 
@@ -253,10 +259,7 @@ pub(crate) fn build(
     let what = if ty == "invoke" {
         What::Invoke {
             action: req_s(cfg, "action")?.to_owned(),
-            args: match cfg.get("args") {
-                Some(Value::Map(m)) => m.clone(),
-                _ => Map::new(),
-            },
+            args: args_of(cfg)?,
             on: pick_of(cfg, "on", InvokeOn::Any)?,
             last_in: None,
             input: Payload::default(),
@@ -542,24 +545,26 @@ impl Node for Command {
                 out.emit("last_run", Msg::new(Value::UInt(m.t), Quality::Good, m.t));
             }
             "__result" => {
-                let Value::Map(r) = &*m.v else { return };
-                let seq = crate::decode::seq_of(r);
+                let (t, start) = (m.t, m.start);
+                let Some(a) = crate::decode::Answer::of(m.v.into_value(), m.q == Quality::Bad)
+                else {
+                    return;
+                };
+                let seq = a.seq;
                 self.answer_epoch = self.epoch_of(seq);
-                if m.q == Quality::Bad {
+                if let Some(f) = a.failure {
                     // a failure never reads as a success: no valid error code is
                     // `internal_error`; a user-defined code travels as it is
-                    let f = crate::decode::Failure::of(r);
                     self.failed(f.code, &f.message, out);
                 } else {
                     if matches!(self.what, What::Invoke { .. }) {
-                        let v = r.get("v").cloned().unwrap_or(Value::Null);
-                        out.emit("result", Msg::new(v.clone(), Quality::Good, m.t));
-                        out.emit("out", Msg::new(v, Quality::Good, m.t));
+                        out.emit("result", Msg::new(a.v.clone(), Quality::Good, t));
+                        out.emit("out", Msg::new(a.v, Quality::Good, t));
                     }
-                    self.event("ok", &[], m.start, out);
+                    self.event("ok", &[], start, out);
                 }
                 // the writer is idle once the last run it was given has answered
-                if crate::decode::seq_of(r) == Some(self.seq) {
+                if seq == Some(self.seq) {
                     self.set_running(false, out);
                 }
                 if let Some(seq) = seq {
