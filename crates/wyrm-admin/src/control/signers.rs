@@ -265,6 +265,23 @@ pub(super) async fn publish_signing_keys(
         .await
 }
 
+/// `sys/signing_keys` again when it differs from `shown`: the own flow key comes and goes
+/// with the flows that have config targets, which rebuild nothing (ADR 0075). Called on
+/// the metrics tick; the sites below read the live queryable, not this node.
+pub(super) async fn refresh_signing_keys(ctx: &LinkCtx, ctl: &Control, shown: &mut Option<Value>) {
+    let v = keys_value(ctl);
+    if shown.as_ref() == Some(&v) {
+        return;
+    }
+    if ctx
+        .update("signing_keys", v.clone(), Quality::Good, now_us())
+        .await
+        .is_ok()
+    {
+        *shown = Some(v);
+    }
+}
+
 /// Ask every upstream site for its signing keys; a change is stored and
 /// rebuilds the broker (every trust list follows), the same keys again
 /// change nothing.

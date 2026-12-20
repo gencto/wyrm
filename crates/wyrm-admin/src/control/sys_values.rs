@@ -426,12 +426,14 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
     let mut prev: Option<(std::time::Instant, Vec<f64>)> = None;
     let mut cpu_prev: Option<(std::time::Instant, f64)> = None;
     let mut data_size_at: Option<std::time::Instant> = None;
+    let mut keys_shown = None;
     let mut tick = tokio::time::interval(ctl.cfg.metrics_interval);
     loop {
         tick.tick().await;
         if ctx.is_closed() {
             return;
         }
+        signers::refresh_signing_keys(&ctx, &ctl, &mut keys_shown).await;
         let set = |key: &'static str, v: f64| {
             let ctx = ctx.clone();
             async move {
