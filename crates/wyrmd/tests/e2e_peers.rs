@@ -946,11 +946,14 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
 async fn runtime_peers_over_quic() {
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let admin = hex::encode(key.verifying_key().to_bytes());
+    // an admin key of central alone: the edge trusts it only as central's (step 9)
+    let central_only = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
+    let central_admin = hex::encode(central_only.verifying_key().to_bytes());
     let (c_dir, e_dir) = (temp_dir("rt-central"), temp_dir("rt-edge"));
     let (c_tcp, c_quic, c_enroll, e_tcp) = (free_port(), free_port(), free_port(), free_port());
     let central = Config::from_json5(&format!(
         r#"{{ site: "central", data_dir: "{}", listen: ["tcp/127.0.0.1:{c_tcp}"],
-              admin_keys: ["{admin}"],
+              admin_keys: ["{admin}", "{central_admin}"],
               peers: {{ listen: "quic/127.0.0.1:{c_quic}", enroll: "quic/127.0.0.1:{c_enroll}" }} }}"#,
         c_dir.display()
     ))
@@ -1373,7 +1376,54 @@ async fn runtime_peers_over_quic() {
     })
     .await;
 
-    let e = client(e_tcp, "edge").await;
+    // 9. allow_flow_config (ADR 0075) is set on the broker itself: a key of central that the
+    //    edge trusts at config through allow_config (a LimitedKey, not one of the edge's own
+    //    admin keys) runs a sys action there but cannot set it
+    let above = |key: ed25519_dalek::SigningKey| async move {
+        WyrmClient::new(loopback_session(c_tcp).await)
+            .with_tokens(Arc::new(SigningTokens::new(key, "edge")))
+            .with_timeout(Duration::from_secs(3))
+    };
+    eventually("central's other admin key reaches the edge", 30, || async {
+        above(central_only.clone())
+            .await
+            .invoke_one("wy/edge/sys", "get_permissions", args(&[]))
+            .await
+            .ok()
+    })
+    .await;
+    let err = above(central_only.clone())
+        .await
+        .set("wy/edge/sys/upstream/central/allow_flow_config", true)
+        .await
+        .expect_err("allow_flow_config from above");
+    assert!(err.is(wyrm_core::Status::PermissionDenied), "{err}");
+    assert!(!e_ctl.registry().peers["central"].allow_flow_config);
+    // the edge's own administrator sets it: stored, audited, the edge rebuilds
+    let e_watch = BrokerWatch::at(loopback_session(e_tcp).await, "edge").await;
+    client(e_tcp, "edge")
+        .await
+        .set("wy/edge/sys/upstream/central/allow_flow_config", true)
+        .await
+        .expect("allow_flow_config on the edge");
+    assert!(e_ctl.registry().peers["central"].allow_flow_config);
+    assert!(e_ctl
+        .audit_tail(20)
+        .iter()
+        .any(|r| r.op.name() == "peer_allow_flow_config"));
+    e_watch
+        .rebuilt("edge's rebuild after allow_flow_config")
+        .await;
+    let e = eventually("the edge answers after its rebuild", 20, || async {
+        let e = client(e_tcp, "edge").await;
+        e.meta("wy/edge/sys").await.ok().map(|_| e)
+    })
+    .await;
+    assert_eq!(
+        last_val(&e, "wy/edge/sys/upstream/central/allow_flow_config").await,
+        Some(Value::Bool(true))
+    );
+
     e.invoke_one("wy/edge/sys/upstream/central", "remove", args(&[]))
         .await
         .expect("remove");
@@ -2248,6 +2298,57 @@ async fn flows_configure_brokers_below() {
     // root's flow on edge is not touched by that
     let before = flow_commands(&c, "fe", "refused").await;
     assert_eq!(before, 0);
+
+    // central shows its own flow key while a flow has config targets
+    eventually("central shows its flow key", 20, || async {
+        signer_sites(&c, "central", "flow_config")
+            .await
+            .contains(&"central".to_owned())
+            .then_some(())
+    })
+    .await;
+    // the key leaves `flow_config` with the last such flow: the others removed, `fe`
+    // redeployed without config targets
+    for id in ["fp", "fs", "ff", "le", "ls", "fr"] {
+        root.invoke(
+            &format!("wy/central/dataflows/{id}"),
+            "remove",
+            Value::Map(BTreeMap::new()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("remove {id}: {e}"));
+    }
+    let plain = Value::Map(BTreeMap::from([
+        ("id".to_owned(), Value::from("fe")),
+        ("version".to_owned(), Value::UInt(2)),
+        (
+            "nodes".to_owned(),
+            Value::Map(BTreeMap::from([(
+                "t".to_owned(),
+                Value::Map(BTreeMap::from([("type".to_owned(), Value::from("now"))])),
+            )])),
+        ),
+        (
+            "permissions".to_owned(),
+            Value::Map(BTreeMap::from([(
+                "maxperm".to_owned(),
+                Value::from("read"),
+            )])),
+        ),
+    ]));
+    deploy(&root, plain)
+        .await
+        .expect("fe without config targets");
+    // central first, then every hop below as it reads its upstream's keys again
+    for site in ["central", "edge", "plant"] {
+        eventually(&format!("{site} drops central's flow key"), 60, || async {
+            (!signer_sites(&c, site, "flow_config")
+                .await
+                .contains(&"central".to_owned()))
+            .then_some(())
+        })
+        .await;
+    }
 
     drop(ops);
     drop(root);
