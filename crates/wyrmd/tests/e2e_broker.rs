@@ -169,10 +169,10 @@ async fn list_resolve_set_invoke_over_router() {
     let Some(ListEvent::Refreshed(snap)) = links.next().await else {
         panic!()
     };
-    // and the embedded links: alarm, DQL, scheduler, uplink (ADR 0034, 0025, 0022, 0035)
+    // and the embedded links: alarm, DQL, scheduler (ADR 0034, 0025, 0022)
     assert_eq!(
         snap.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-        ["alarm", "dql", "mock", "scheduler", "uplink"]
+        ["alarm", "dql", "mock", "scheduler"]
     );
     assert_eq!(c.children(&format!("{root}/g1")).await.unwrap().len(), 4);
     // multi-term match: the raw selector survives the router hop
@@ -1354,6 +1354,8 @@ async fn every_action_has_a_name_people_read() {
         "http",
         "snmp",
         "s7",
+        "enip",
+        "lorawan",
         "bacnet",
         "knx",
         "opcua",
@@ -1382,7 +1384,7 @@ async fn every_action_has_a_name_people_read() {
         .iter()
         .map(|l| l.split(':').next().unwrap().to_owned())
         .collect();
-    want.extend(["alarm", "dql", "scheduler", "uplink"].map(String::from));
+    want.extend(["alarm", "dql", "scheduler"].map(String::from));
     for l in &want {
         roots.push(format!("{site}/downstream/{l}"));
     }

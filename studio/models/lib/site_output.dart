@@ -5,24 +5,15 @@ import 'output_row.dart';
 part 'site_output.freezed.dart';
 
 /// One way data leaves the site, as Sites draws it: an output link
-/// ([row]), or one [target] of a link that sends to several (the
-/// built-in `uplink`: one per upstream it publishes to).
+/// ([row]). A link is one output, whatever it sends to (a platform link
+/// with several upstreams too, ADR 0074).
 @freezed
 abstract class SiteOutput with _$SiteOutput {
-  const factory SiteOutput({
-    required OutputRow row,
-
-    /// The target under the link (`downstream/uplink/<target>`); null for
-    /// the link itself.
-    String? target,
-  }) = _SiteOutput;
+  const factory SiteOutput({required OutputRow row}) = _SiteOutput;
 
   const SiteOutput._();
 
-  /// Its node under `downstream`: `<link>` or `<link>/<target>`. Its
-  /// `status`, `error`, `last_sent` and `backlog` are leaves of it.
-  String get path => switch (target) {
-    final t? => '${row.link}/$t',
-    null => row.link,
-  };
+  /// Its node under `downstream`: `<link>`. Its `status`, `error`,
+  /// `last_sent` and `backlog` are leaves of it.
+  String get path => row.link;
 }

@@ -165,6 +165,8 @@ messenger and history sync apps check the same.
 - **`snmp`** (built in, from Driver): SNMP v2c/v3 poller; guide [snmp.md](snmp.md).
 - **`mikrotik`** (built in, from Driver): MikroTik routers over the RouterOS API (API-SSL); guide [mikrotik.md](mikrotik.md).
 - **`s7`** (built in): Siemens S7-300/400/1200/1500 PLCs over S7comm (ISO-on-TCP); guide: [`docs/s7.md`](s7.md).
+- **`enip`** (built in): Allen-Bradley Logix and other CIP devices over EtherNet/IP: tags by name, tag lists with UDTs; guide: [`docs/enip.md`](enip.md).
+- **`lorawan`** (built in): LoRaWAN sensors through the MQTT integration of ChirpStack v4 or The Things Stack v3: uplinks as points, downlinks as writes; guide: [`docs/lorawan.md`](lorawan.md).
 - **Link SDK** (`crates/wyrm-link-sdk`): the raw link layer, the driver
   framework (Connection → Device → Point with `Add`/`Edit`/`Remove` actions)
   and `process::run` for a link that runs as its own binary.
@@ -187,13 +189,16 @@ messenger and history sync apps check the same.
   history sync links. Every broker runs one at `wy/<site>/downstream/alarm`;
   also the packages `alarm` (WASM) and `alarm-process`. Guide:
   [`docs/alarm.md`](alarm.md).
-- **Uplink** (`links/uplink`, ADR 0035): platform upstreams, the site's live
-  values to an MQTT broker (a Unified Namespace), a Sparkplug B host,
-  ThingsBoard, Azure IoT Hub or AWS IoT Core, added with one action each as
-  an upstream broker is. Every broker runs one at
-  `wy/<site>/downstream/uplink` (`uplink.net` lists the platforms); it is
-  also a portable link in the packages `uplink` (WASM) and
-  `uplink-process`. Guide: [`docs/uplink.md`](uplink.md).
+- **Platform links** (`links/uplink-<platform>`, ADR 0035, 0074): the site's
+  live values to an MQTT broker (a Unified Namespace, `uplink-mqtt`), a
+  Sparkplug B host (`uplink-sparkplug`), ThingsBoard (`uplink-thingsboard`),
+  Azure IoT Hub (`uplink-azure`), AWS IoT Core (`uplink-aws`) or Home
+  Assistant (`uplink-homeassistant`): one link per platform on the shared
+  core `crates/wyrm-uplink`, upstreams added with one action as an upstream
+  broker is. Each is a driver of the default `wyrmd`, a WASM package
+  `uplink-<platform>` and a process package `uplink-<platform>-process`;
+  none runs until it is added (`sys/upstream ▸ add_output`) and granted
+  what it may read. Guide: [`docs/uplink.md`](uplink.md).
 - **Telegram** (`links/telegram`) and **Slack** (`links/slack`), ADR 0039: one
   link per chat platform on the shared core `crates/wyrm-messenger`. Recipients and message
   templates are nodes (text, photo, document, location, buttons, Block Kit on Slack, live
@@ -202,6 +207,12 @@ messenger and history sync apps check the same.
   their inviter's rights and the link's grants. Not embedded: packages `telegram`,
   `telegram-process`, `slack`, `slack-process`. Guides: [`docs/messenger.md`](messenger.md),
   [`docs/telegram.md`](telegram.md), [`docs/slack.md`](slack.md).
+- **Email** (`links/email`), **Webhook** (`links/webhook`) and **Microsoft Teams**
+  (`links/teams`), ADR 0069: the same core, send only. Email over SMTP (TLS or STARTTLS, AUTH,
+  subject from the template's `title`); JSON `wyrm-message/1` to a webhook whose whole URL is the
+  sealed token; Adaptive Cards to a Teams channel through a workflow. Packages `email`,
+  `webhook`, `teams` and their `-process` forms. Guides: [`docs/email.md`](email.md),
+  [`docs/webhook.md`](webhook.md), [`docs/teams.md`](teams.md).
 - **Modbus** (`links/modbus`, built-in driver `modbus`, package `modbus`):
   a master of Modbus TCP, RTU over TCP and serial RTU devices, and a slave
   that serves the tree's values to masters (ADR 0024); `import_dsa` takes
@@ -212,9 +223,12 @@ messenger and history sync apps check the same.
   driver framework. Guide: [`docs/http.md`](http.md).
 - **BACnet** (`links/bacnet`): BACnet/IP devices (driver `bacnet`, package `bacnet`). Guide: [`docs/bacnet.md`](bacnet.md).
 - **KNX** (`links/knx`, driver and package `knx`): group addresses of a KNX installation over KNXnet/IP tunnelling or routing, with datapoint types and an ETS import. Guide: [`docs/knx.md`](knx.md).
-- **DNP3** (`links/dnp3`, driver `dnp3`): outstations as an IEEE 1815 master over TCP or serial, or outstations that dial in to a listener and appear as devices by themselves; the register book (an integrity poll) becomes points with `create_from_book` (ADR 0059). Guide: [`docs/dnp3.md`](dnp3.md).
+- **DNP3** (`links/dnp3`, driver `dnp3`): outstations as an IEEE 1815 master over TCP or serial, or outstations that dial in to a listener and appear as devices by themselves, over TLS if asked (IEC 62351-3); every event is a sample at the outstation's time; counter freezes; the register book (an integrity poll) becomes points with `create_from_book` (ADR 0059); a `tcp_server` connection is an outstation that serves the tree to DNP3 masters and takes their commands. Guide: [`docs/dnp3.md`](dnp3.md).
+- **IEC 60870-5-104** (`links/iec104`, driver `iec104`): stations as a controlling station over TCP: general and counter interrogation, spontaneous data, commands and set points with select before execute; the register book (a general interrogation) becomes points with `create_from_book`; a `tcp_server` connection serves the tree to a dispatch SCADA as a controlled station; both kinds speak IEC 62351-3 TLS with certificates, and a client keeps a redundancy group of edition 2 with `backup_hosts`; `serial_101` is the controlling station of an IEC 60870-5-101 line (unbalanced or balanced FT1.2, a serial port or a terminal server) (ADR 0064). Guide: [`docs/iec104.md`](iec104.md).
 - **DLMS/COSEM** (`links/dlms`, driver `dlms`): energy meters over the IEC 62056-47 wrapper, HDLC or an optical probe, or meters that dial in; the meter's object list is its register book, its OBIS codes the point ids (ADR 0059). Guide: [`docs/dlms.md`](dlms.md).
 - **M-Bus** (`links/mbus`, driver `mbus`): wired M-Bus meters on a serial line or a TCP gateway, primary and secondary addresses, bus scans that add the meters found; a `REQ_UD2` read is the register book (ADR 0059). Guide: [`docs/mbus.md`](mbus.md).
+- **CAN** (`links/can`, driver `can`): CAN and CAN FD buses on a SocketCAN interface (Linux) or a cannelloni UDP bridge; devices are messages (CAN identifier or J1939 PGN), points DBC signals; `import_dbc`, J1939 transport protocol, address claim, requests and DM1/DM2; CANopen nodes (NMT, heartbeat and node guarding, SDO, PDOs from an EDS/DCF or the node's own mapping, emergencies; ADR 0072); sending only with `transmit` (ADR 0063). Guide: [`docs/can.md`](can.md).
+- **Wireless M-Bus** (`links/wmbus`, driver `wmbus`): wireless M-Bus meters (EN 13757-4, OMS) through an iM871A or AMB8465 stick (serial or a serial-to-TCP bridge) or hex telegrams over TCP (`rtl_wmbus`); modes T1/C1/S1, AES security modes 5 and 7 and ELL AES-CTR with a key per meter; meters heard are listed and added (`take_heard`, `auto_add`); register books from the last telegrams (ADR 0071). Guide: [`docs/wmbus.md`](wmbus.md).
 - **OPC UA client** (`links/opcua`, driver `opcua`, package `opcua`): nodes of OPC UA servers as points, with security and certificates. Guide: [`docs/opcua.md`](opcua.md).
 - **Prometheus** (`links/prometheus`, driver and package `prometheus`): scrapes Prometheus / OpenMetrics endpoints and turns series selectors into points. Guide: [`docs/prometheus.md`](prometheus.md).
 - **File stores** (`links/s3`, `links/gdrive`, `links/webdav`, `links/localfs`; drivers and packages `s3`, `gdrive`, `webdav`, `localfs`): a bucket, a Google Drive folder, a WebDAV collection or a directory of the host (disk, USB/SD, NFS/SMB mount) as a tree of folders and files, with Create Folder, Upload File, Download and Delete. Guide: [`docs/filestores.md`](filestores.md).
@@ -540,7 +554,7 @@ The broker starts it with a cleared environment (only `RUST_LOG`,
 | Variable | Value |
 |---|---|
 | `WYRM_SITE`, `WYRM_LINK_ID` | Site and link id. |
-| `WYRM_ENDPOINT` | The broker's `tls/` listener on loopback. A link started by hand (an external link, a package on another host) may list several endpoints, comma-separated, in the order to try: `tls/10.0.0.1:7448,tls/10.0.0.2:7448` (a site with a standby broker, ADR 0036). One session per endpoint: the link connects to the first that answers, and serves it only when the site's broker is there (the liveliness token `wy/<site>/sys/broker`); a router without it, or whose broker has been gone for `WYRM_BROKER_WAIT_S`, is left for the next endpoint. |
+| `WYRM_ENDPOINT` | The broker's `tls/` listener on loopback. A link started by hand (an external link, a package on another host) may list several endpoints, comma-separated, in the order to try: `tls/10.0.0.1:7448,tls/10.0.0.2:7448` (a site with a standby broker, ADR 0036). One session per endpoint: the link connects to the first that answers, and serves it only when the site's broker is there (the liveliness token `wy/<site>/sys/broker`); a router without it, or whose broker has been gone for `WYRM_BROKER_WAIT_S`, is left for the next endpoint. A broker whose term (`hello`, ADR 0036) is lower than one the link served is passed over too, at most once per endpoint in a row. |
 | `WYRM_BROKER_WAIT_S` | With several endpoints: seconds a router without the site's broker is kept before the next endpoint (15 by default). |
 | `WYRM_CA`, `WYRM_CERT`, `WYRM_KEY` | mTLS files: broker CA, the link's certificate (CN = link id) and key. |
 | `WYRM_TOKEN_FILE` | The link token for `hello`. |

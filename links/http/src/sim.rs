@@ -172,13 +172,18 @@ async fn spawn_with(
                 let builder = hyper::server::conn::http1::Builder::new();
                 match tls {
                     None => {
-                        let _ = builder.serve_connection(TokioIo::new(stream), svc).await;
-                    }
-                    Some(acc) => {
-                        if let Ok(s) = acc.accept(stream).await {
-                            let _ = builder.serve_connection(TokioIo::new(s), svc).await;
+                        if let Err(e) = builder.serve_connection(TokioIo::new(stream), svc).await {
+                            tracing::debug!("http sim: connection ended: {e}");
                         }
                     }
+                    Some(acc) => match acc.accept(stream).await {
+                        Ok(s) => {
+                            if let Err(e) = builder.serve_connection(TokioIo::new(s), svc).await {
+                                tracing::debug!("http sim: connection ended: {e}");
+                            }
+                        }
+                        Err(e) => tracing::debug!("http sim: TLS refused: {e}"),
+                    },
                 }
             });
         }
@@ -374,7 +379,11 @@ async fn answer(st: &Shared, seen: &Seen, mode: Mode) -> Resp {
             }
         }
         ("GET", "/offsite") => redirect("http://other.invalid/api/data"),
-        ("GET", p) if p.starts_with("/redirect/") => match p["/redirect/".len()..].parse::<u32>() {
+        ("GET", p) if p.starts_with("/redirect/") => match p
+            .strip_prefix("/redirect/")
+            .unwrap_or_default()
+            .parse::<u32>()
+        {
             Ok(0) => redirect("/api/data"),
             Ok(n) => redirect(&format!("/redirect/{}", n - 1)),
             Err(_) => reply(404, json!({"error": "not found"})),

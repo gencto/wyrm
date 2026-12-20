@@ -1,4 +1,4 @@
-//! DNP3 master (IEEE 1815) on the driver framework (ADR 0004, ADR 0059
+//! DNP3 master and outstation (IEEE 1815) on the driver framework (ADR 0004, ADR 0059
 //! part 3).
 //!
 //! Tree: `<conn>/<outstation>/[<folder>/…]<point>`. A connection is one
@@ -15,6 +15,15 @@
 //!   integrity poll first, every `integrity_s`; else the event read, every
 //!   `event_s` or at once when IIN says events wait) and answers the
 //!   planned points from the image.
+//! * **Event times**: the events of a polled point since its last poll
+//!   are kept (at most [`channel::MAX_PENDING`]) and each becomes a sample
+//!   of its own, stamped with the outstation's time of the event
+//!   ([`Driver::poll_readings`]; `event_time`, a time before 2000, ahead
+//!   of the host's clock or not after the point's last sample is replaced by
+//!   the time it was read).
+//! * **Freeze**: `freeze_s` freezes the counters periodically (IMMED_FREEZE
+//!   or FREEZE_CLEAR), the actions `freeze`, `freeze_and_clear` and
+//!   `freeze_at_time` on demand; the frozen counters are read at once.
 //! * A point whose flags lack ONLINE or carry COMM_LOST is a point error
 //!   with its flags (`bad/device_error`, value kept).
 //! * IIN DEVICE_RESTART: the restart bit is cleared (g80 v1 index 7) and the
@@ -33,8 +42,20 @@
 //!   integrity poll and the device attributes as a table;
 //!   `create_from_book` makes a folder of points of the rows picked.
 //!
-//! Not supported: Secure Authentication (SAv5), DNP3 over TLS, the
-//! outstation side, file transfer, data sets, frozen counter commands.
+//! * **TLS** (IEC 62351-3, [`tls`]): a `tcp_client` connects over TLS 1.2
+//!   or 1.3 trusting `ca_pem`; a `tcp_listener` is the TLS server and, with
+//!   `client_ca_pem`, takes only outstations those CAs signed.
+//!
+//! * **Outstation side**: a `tcp_server` connection serves the tree to DNP3
+//!   masters ([`outstation`]; ADR 0024 server kind).
+//!
+//! * **Secure Authentication v5** ([`sav5`], IEEE 1815-2012 clause 7):
+//!   per device on the master side (session keys under the update key,
+//!   challenges answered, aggressive mode), per `tcp_server` on the
+//!   outstation side (critical requests challenged). Symmetric update keys
+//!   only.
+//!
+//! Not supported: file transfer, data sets.
 
 #![forbid(unsafe_code)]
 
@@ -45,8 +66,14 @@ mod decode;
 pub mod link;
 pub mod listener;
 pub mod objects;
+pub mod outstation;
+pub mod sav5;
+mod session;
 #[cfg(feature = "sim")]
 pub mod sim;
+/// IEC 62351-3 TLS, shared with the other 62351-3 link
+/// (`wyrm_link_sdk::tls62351`).
+pub use wyrm_link_sdk::tls62351 as tls;
 pub mod transport;
 
 use app::{CommandStatus, Function, Iin, IinBit};
@@ -63,11 +90,11 @@ use tokio::time::Instant;
 use tracing::debug;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::ParamSpec;
+use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Arrival, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum,
-    Params, PointId, Target,
+    Arrival, Changed, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome,
+    ParamEnum, Params, PointId, Reading, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -95,10 +122,10 @@ pub enum IdentifyBy {
     PeerIp,
 }
 
-/// One channel over TCP to an outstation or a terminal server (several
-/// outstations by address).
+/// The fields of a channel over TCP to an outstation or a terminal server
+/// (several outstations by address).
 #[derive(Debug, Clone, PartialEq, Params)]
-pub struct TcpClient {
+pub struct ClientParams {
     #[param(display = "Host", placeholder = "192.168.1.20", dest)]
     pub host: String,
     #[param(default = 20000, min = 1, display = "Port", dest)]
@@ -108,6 +135,91 @@ pub struct TcpClient {
     /// Bound on each response fragment.
     #[param(default = 3000, min = 100, max = 60000, display = "Timeout (ms)")]
     pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "DNP3 over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)",
+        dest
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the outstation's certificate must be signed by one of these",
+        dest
+    )]
+    pub ca_pem: String,
+    #[param(
+        default = "",
+        display = "Server name",
+        desc = "with TLS: the name checked in the outstation's certificate; empty: the host",
+        dest
+    )]
+    pub server_name: String,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the master's certificate, which IEC 62351-3 asks for; with key_pem"
+    )]
+    pub cert_pem: String,
+}
+
+/// One channel over TCP: the fields, checked together, and the secret key
+/// of the master's certificate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpClient {
+    pub p: ClientParams,
+    pub key: tls::Key,
+}
+
+/// A client's TLS and the name it checks.
+type ClientTls = (
+    Arc<rustls::ClientConfig>,
+    rustls_pki_types::ServerName<'static>,
+);
+
+impl TcpClient {
+    /// The TLS of the connection, with the name checked; `None` without
+    /// TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<ClientTls>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty() || !self.key.is_empty() {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem and key_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        let config = tls::client_config(&self.p.ca_pem, &self.p.cert_pem, &self.key)?;
+        let name = match self.p.server_name.trim() {
+            "" => self.p.host.trim(),
+            name => name,
+        };
+        Ok(Some((config, tls::server_name(name)?)))
+    }
+}
+
+impl Params for TcpClient {
+    fn schema() -> Vec<ParamSpec> {
+        tls::with_key(ClientParams::schema())
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let c = TcpClient {
+            p: ClientParams::from_map(m)?,
+            key: tls::Key::of(m)?,
+        };
+        c.tls()?;
+        Ok(c)
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
+    }
 }
 
 /// An RS-232/485 line, several outstations on it by address.
@@ -169,36 +281,331 @@ pub struct ListenerParams {
     pub auto_add: bool,
     #[param(default = 100, min = 1, max = 10000, display = "Devices at most")]
     pub max_devices: u32,
-    #[param(default = 3000, min = 100, max = 60000, display = "Timeout (ms)")]
+    #[param(
+        default = 3000,
+        min = 100,
+        max = 60000,
+        display = "Timeout (ms)",
+        desc = "bound on each response fragment, and on a session's TLS handshake"
+    )]
     pub timeout_ms: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "outstations dial in over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)"
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the master's certificate (and its chain); with key_pem"
+    )]
+    pub cert_pem: String,
+    #[param(
+        default = "",
+        display = "Client CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: only outstations whose certificate one of these signed; empty: any"
+    )]
+    pub client_ca_pem: String,
 }
 
-/// The master listens, outstations dial in: the fields and the networks
-/// `allowed_peers` parses to.
+/// The master listens, outstations dial in: the fields, the networks
+/// `allowed_peers` parses to and the secret key of the master's
+/// certificate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TcpListenerConn {
     pub p: ListenerParams,
     pub allowed: Vec<listener::Net>,
+    pub key: tls::Key,
+}
+
+impl TcpListenerConn {
+    /// The TLS outstations dial in with; `None` without TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<Arc<rustls::ServerConfig>>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty()
+                || !self.p.client_ca_pem.trim().is_empty()
+                || !self.key.is_empty()
+            {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem, key_pem and client_ca_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        tls::server_config(&self.p.cert_pem, &self.key, &self.p.client_ca_pem).map(Some)
+    }
 }
 
 impl Params for TcpListenerConn {
     fn schema() -> Vec<ParamSpec> {
-        ListenerParams::schema()
+        tls::with_key(ListenerParams::schema())
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let p = ListenerParams::from_map(m)?;
         let allowed = listener::parse_allowed(&p.allowed_peers)
             .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
-        Ok(TcpListenerConn { p, allowed })
+        let c = TcpListenerConn {
+            p,
+            allowed,
+            key: tls::Key::of(m)?,
+        };
+        c.tls()?;
+        Ok(c)
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.p.to_map()
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m
     }
 }
 
-/// A connection: one of three kinds, each with its own `add_*` action.
+/// The fields of the outstation side.
+#[derive(Debug, Clone, PartialEq, Params)]
+pub struct ServerParams {
+    #[param(
+        default = "127.0.0.1",
+        display = "Listen host",
+        desc = "DNP3 without Secure Authentication has no authentication: another address \
+                lets any host that reaches the port read and command what is served"
+    )]
+    pub listen_host: String,
+    #[param(default = 20000, min = 1, display = "Listen port")]
+    pub listen_port: u16,
+    #[param(
+        default = 1,
+        min = 0,
+        max = 65519,
+        display = "Master address",
+        desc = "frames from another source address are dropped"
+    )]
+    pub master_address: u16,
+    #[param(
+        default = "",
+        display = "Allowed peers",
+        placeholder = "10.0.0.0/8, 192.168.1.7",
+        desc = "IP addresses or networks; others are closed at once. Empty: any"
+    )]
+    pub allowed_peers: String,
+    #[param(default = 1, min = 1, max = 16, display = "Masters at most")]
+    pub max_clients: u32,
+    #[param(
+        default = true,
+        display = "Unsolicited",
+        desc = "send unsolicited responses (a null one at the start, then events of the \
+                classes a master enables)"
+    )]
+    pub unsolicited: bool,
+    #[param(
+        default = 1000,
+        min = 10,
+        max = 100000,
+        display = "Event buffer",
+        desc = "events kept per master and outstation; the oldest go when it is full"
+    )]
+    pub event_buffer: u32,
+    #[param(
+        default = 10,
+        min = 1,
+        max = 60,
+        display = "Select timeout (s)",
+        desc = "an OPERATE must follow its SELECT within this time"
+    )]
+    pub select_s: u32,
+    #[param(
+        default = 5000,
+        min = 100,
+        max = 60000,
+        display = "Timeout (ms)",
+        desc = "a confirm waited for (an unsolicited response is sent again after it), and a \
+                master's TLS handshake"
+    )]
+    pub timeout_ms: u32,
+    #[param(
+        default = 60,
+        min = 0,
+        max = 3600,
+        display = "Keep-alive (s)",
+        desc = "a master quiet this long is asked for its link status and disconnected when it \
+                does not answer within the timeout; 0: never asked"
+    )]
+    pub keep_alive_s: u32,
+    #[param(
+        default = false,
+        display = "TLS",
+        desc = "masters connect over TLS 1.2 or 1.3 (IEC 62351-3; the port is often 19999)"
+    )]
+    pub tls: bool,
+    #[param(
+        default = "",
+        display = "Certificate (PEM)",
+        editor = "textarea",
+        desc = "with TLS: the outstation's certificate (and its chain); with key_pem"
+    )]
+    pub cert_pem: String,
+    #[param(
+        default = "",
+        display = "Client CA certificates (PEM)",
+        editor = "textarea",
+        desc = "with TLS: only masters whose certificate one of these signed; empty: any"
+    )]
+    pub client_ca_pem: String,
+    #[param(
+        default = false,
+        display = "Secure Authentication (SAv5)",
+        desc = "IEEE 1815 SAv5 with update_key: critical requests (operate, write, freeze, \
+                restart, unsolicited, time) run only after the master answers a challenge"
+    )]
+    pub sav5: bool,
+    #[param(default = 1, min = 1, max = 65535, display = "SAv5 user number")]
+    pub sav5_user: u16,
+    #[param(enum, default = "hmac_sha256_16", display = "SAv5 MAC")]
+    pub sav5_mac: Sav5Mac,
+    #[param(
+        default = 900.0,
+        min = 10.0,
+        max = 7200.0,
+        display = "SAv5 key change (s)",
+        desc = "the master's key change interval; session keys expire after twice this"
+    )]
+    pub sav5_key_change_s: f64,
+    #[param(
+        default = 1000,
+        min = 1,
+        max = 100000,
+        display = "SAv5 key change count",
+        desc = "the master's key change count; session keys expire after twice this"
+    )]
+    pub sav5_key_change_count: u32,
+    #[param(
+        default = false,
+        display = "SAv5 aggressive mode",
+        desc = "take critical requests that carry their MAC (g120v3 + g120v9)"
+    )]
+    pub sav5_aggressive: bool,
+}
+
+/// The MAC algorithm an outstation asks for (SAv5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Sav5Mac {
+    #[param(name = "hmac_sha256_16")]
+    Sha256Trunc16,
+    #[param(name = "hmac_sha256_8")]
+    Sha256Trunc8,
+    #[param(name = "hmac_sha1_10")]
+    Sha1Trunc10,
+    #[param(name = "hmac_sha1_8")]
+    Sha1Trunc8,
+}
+
+impl Sav5Mac {
+    fn algo(self) -> sav5::MacAlgo {
+        match self {
+            Sav5Mac::Sha256Trunc16 => sav5::MacAlgo::Sha256Trunc16,
+            Sav5Mac::Sha256Trunc8 => sav5::MacAlgo::Sha256Trunc8,
+            Sav5Mac::Sha1Trunc10 => sav5::MacAlgo::Sha1Trunc10,
+            Sav5Mac::Sha1Trunc8 => sav5::MacAlgo::Sha1Trunc8,
+        }
+    }
+}
+
+/// The outstation side: the fields, the networks `allowed_peers` parses
+/// to and the secret key of the outstation's certificate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpServerConn {
+    pub p: ServerParams,
+    pub allowed: Vec<listener::Net>,
+    pub key: tls::Key,
+    pub update_key: sav5::UpdateKey,
+}
+
+impl TcpServerConn {
+    /// The TLS masters connect with; `None` without TLS.
+    fn tls(&self) -> wyrm_link_sdk::Result<Option<Arc<rustls::ServerConfig>>> {
+        if !self.p.tls {
+            if !self.p.cert_pem.trim().is_empty()
+                || !self.p.client_ca_pem.trim().is_empty()
+                || !self.key.is_empty()
+            {
+                return Err(LinkError::invalid_parameter(
+                    "cert_pem, key_pem and client_ca_pem need tls",
+                ));
+            }
+            return Ok(None);
+        }
+        tls::server_config(&self.p.cert_pem, &self.key, &self.p.client_ca_pem).map(Some)
+    }
+
+    fn cfg(&self) -> wyrm_link_sdk::Result<outstation::Cfg> {
+        let tls = self.tls()?;
+        Ok(outstation::Cfg {
+            listen_host: self.p.listen_host.clone(),
+            listen_port: self.p.listen_port,
+            allowed: self.allowed.clone(),
+            max_clients: usize::try_from(self.p.max_clients).unwrap_or(1),
+            master: self.p.master_address,
+            timeout: Duration::from_millis(self.p.timeout_ms.into()),
+            keep_alive: (self.p.keep_alive_s > 0)
+                .then(|| Duration::from_secs(self.p.keep_alive_s.into())),
+            select: Duration::from_secs(self.p.select_s.into()),
+            unsolicited: self.p.unsolicited,
+            max_events: usize::try_from(self.p.event_buffer).unwrap_or(1000),
+            client_auth: tls.is_some() && !self.p.client_ca_pem.trim().is_empty(),
+            tls,
+            sav5: self.p.sav5.then(|| {
+                Arc::new(sav5::OutstationCfg {
+                    user: self.p.sav5_user,
+                    key: self.update_key.clone(),
+                    mac: self.p.sav5_mac.algo(),
+                    change_after: Duration::from_secs_f64(self.p.sav5_key_change_s),
+                    change_count: self.p.sav5_key_change_count,
+                    aggressive: self.p.sav5_aggressive,
+                    reply_wait: Duration::from_millis(self.p.timeout_ms.into()),
+                })
+            }),
+        })
+    }
+}
+
+impl Params for TcpServerConn {
+    fn schema() -> Vec<ParamSpec> {
+        with_update_key(tls::with_key(ServerParams::schema()), "sav5_user")
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+        let p = ServerParams::from_map(m)?;
+        let allowed = listener::parse_allowed(&p.allowed_peers)
+            .map_err(|e| LinkError::invalid_parameter(format!("allowed_peers: {e}")))?;
+        let update_key = sav5::UpdateKey::parse(&field::string(m, UPDATE_KEY)?)
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        if p.sav5 && update_key.is_empty() {
+            return Err(LinkError::invalid_parameter(
+                "sav5 needs update_key (32 or 64 hex digits)",
+            ));
+        }
+        let c = TcpServerConn {
+            p,
+            allowed,
+            key: tls::Key::of(m)?,
+            update_key,
+        };
+        c.tls()?;
+        Ok(c)
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut m = self.p.to_map();
+        m.insert(tls::KEY.into(), self.key.value());
+        m.insert(UPDATE_KEY.into(), Value::Str(self.update_key.text()));
+        m
+    }
+}
+
+/// A connection: one of four kinds, each with its own `add_*` action.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub enum Conn {
     #[param(name = "tcp_client", display = "TCP client")]
@@ -207,23 +614,27 @@ pub enum Conn {
     Serial(SerialConn),
     #[param(name = "tcp_listener", display = "TCP listener")]
     Listener(TcpListenerConn),
+    #[param(name = "tcp_server", display = "TCP server (outstation)")]
+    Server(TcpServerConn),
 }
 
 impl Conn {
     fn timeout(&self) -> Duration {
         let ms = match self {
-            Conn::TcpClient(c) => c.timeout_ms,
+            Conn::TcpClient(c) => c.p.timeout_ms,
             Conn::Serial(c) => c.timeout_ms,
             Conn::Listener(c) => c.p.timeout_ms,
+            Conn::Server(c) => c.p.timeout_ms,
         };
         Duration::from_millis(ms.into())
     }
 
     fn master(&self) -> u16 {
         match self {
-            Conn::TcpClient(c) => c.master_address,
+            Conn::TcpClient(c) => c.p.master_address,
             Conn::Serial(c) => c.master_address,
             Conn::Listener(c) => c.p.master_address,
+            Conn::Server(c) => c.p.master_address,
         }
     }
 }
@@ -275,6 +686,26 @@ pub struct DevParams {
     #[param(default = true, display = "Select before operate")]
     pub select_before_operate: bool,
     #[param(
+        default = true,
+        display = "Event time",
+        desc = "a value from an event carries the outstation's time of the event; off: the time it was read"
+    )]
+    pub event_time: bool,
+    #[param(
+        default = 0.0,
+        min = 0.0,
+        max = 86400.0,
+        display = "Freeze (s)",
+        desc = "freeze the counters this often (then read the frozen counters); 0: never"
+    )]
+    pub freeze_s: f64,
+    #[param(
+        default = false,
+        display = "Freeze and clear",
+        desc = "the periodic freeze clears the counters (FREEZE_CLEAR)"
+    )]
+    pub freeze_clear: bool,
+    #[param(
         default = 30.0,
         min = 0.0,
         max = 3600.0,
@@ -282,18 +713,80 @@ pub struct DevParams {
         desc = "a link status request this often; 0: none"
     )]
     pub ping_s: f64,
+    #[param(
+        default = false,
+        display = "Secure Authentication (SAv5)",
+        desc = "IEEE 1815 SAv5 with update_key: session keys, critical requests answered to \
+                the outstation's challenge"
+    )]
+    pub sav5: bool,
+    #[param(default = 1, min = 1, max = 65535, display = "SAv5 user number")]
+    pub sav5_user: u16,
+    #[param(
+        default = false,
+        display = "SAv5: allow HMAC-SHA-1",
+        desc = "take an outstation's HMAC-SHA-1 (old devices); off: HMAC-SHA-256 only"
+    )]
+    pub sav5_allow_sha1: bool,
+    #[param(
+        default = 900.0,
+        min = 10.0,
+        max = 7200.0,
+        display = "SAv5 key change (s)",
+        desc = "new session keys this often"
+    )]
+    pub sav5_key_change_s: f64,
+    #[param(
+        default = 1000,
+        min = 1,
+        max = 100000,
+        display = "SAv5 key change count",
+        desc = "new session keys after this many authentications"
+    )]
+    pub sav5_key_change_count: u32,
+    #[param(
+        default = false,
+        display = "SAv5 aggressive mode",
+        desc = "critical requests carry their MAC (no challenge round trip) once a challenge \
+                was answered"
+    )]
+    pub sav5_aggressive: bool,
 }
 
-/// An outstation: the fields and the peer IP they parse to.
+/// The name of the secret update key param (SAv5).
+pub const UPDATE_KEY: &str = "update_key";
+
+/// The secret update key of SAv5, after `after` in `schema`.
+fn with_update_key(mut schema: Vec<ParamSpec>, after: &str) -> Vec<ParamSpec> {
+    let at = schema
+        .iter()
+        .position(|s| s.name == after)
+        .map_or(schema.len(), |i| i + 1);
+    schema.insert(
+        at,
+        ParamSpec::new(UPDATE_KEY, TypeCode::String)
+            .default("")
+            .secret()
+            .display("SAv5 update key")
+            .desc("the user's update key as hex: 32 digits (AES-128) or 64 (AES-256)"),
+    );
+    schema
+}
+
+/// An outstation: the fields, the peer IP they parse to, the update key
+/// and the SAv5 settings they make.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dev {
     pub p: DevParams,
     pub ip: Option<IpAddr>,
+    pub update_key: sav5::UpdateKey,
+    /// SAv5, when it is on.
+    pub sa: Option<Arc<sav5::MasterCfg>>,
 }
 
 impl Params for Dev {
     fn schema() -> Vec<ParamSpec> {
-        DevParams::schema()
+        with_update_key(DevParams::schema(), "sav5_user")
     }
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
@@ -306,11 +799,35 @@ impl Params for Dev {
                     .map_err(|e| LinkError::invalid_parameter(format!("peer_ip: {text:?}: {e}")))?,
             ),
         };
-        Ok(Dev { p, ip })
+        let update_key = sav5::UpdateKey::parse(&field::string(m, UPDATE_KEY)?)
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        if p.sav5 && update_key.is_empty() {
+            return Err(LinkError::invalid_parameter(
+                "sav5 needs update_key (32 or 64 hex digits)",
+            ));
+        }
+        let sa = p.sav5.then(|| {
+            Arc::new(sav5::MasterCfg {
+                user: p.sav5_user,
+                key: update_key.clone(),
+                allow_sha1: p.sav5_allow_sha1,
+                change_after: Duration::from_secs_f64(p.sav5_key_change_s),
+                change_count: p.sav5_key_change_count,
+                aggressive: p.sav5_aggressive,
+            })
+        });
+        Ok(Dev {
+            p,
+            ip,
+            update_key,
+            sa,
+        })
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        self.p.to_map()
+        let mut m = self.p.to_map();
+        m.insert(UPDATE_KEY.into(), Value::Str(self.update_key.text()));
+        m
     }
 }
 
@@ -363,8 +880,28 @@ pub struct Point {
     pub on_ms: u32,
     #[param(default = 0, min = 0, display = "Off time (ms)")]
     pub off_ms: u32,
-    #[param(enum, default = "int32", display = "Analog output variation")]
+    #[param(
+        enum,
+        default = "int32",
+        display = "Analog variation",
+        desc = "an analog output's command; on a tcp_server, the variation an analog input or \
+                output is served in"
+    )]
     pub ao_variation: AoVariation,
+    #[param(
+        default = false,
+        display = "Writable by master",
+        desc = "on a tcp_server: a master's commands (CROB, analog output) set this output"
+    )]
+    pub writable_by_master: bool,
+    #[param(
+        default = 1,
+        min = 0,
+        max = 3,
+        display = "Event class",
+        desc = "on a tcp_server: a change is an event of this class; 0: no events"
+    )]
+    pub event_class: u8,
 }
 
 impl Point {
@@ -396,8 +933,26 @@ enum Mode {
     Listener(IdentifyBy),
 }
 
-/// The open connection as the driver holds it.
-pub struct Transport {
+/// The open connection as the driver holds it: a master's channel or
+/// listener, or the outstation side.
+pub enum Transport {
+    Master(Master),
+    Outstation(Box<outstation::Server>),
+}
+
+impl Transport {
+    fn master(&self) -> Result<&Master, DriverError> {
+        match self {
+            Transport::Master(m) => Ok(m),
+            Transport::Outstation(_) => Err(DriverError::Device(
+                "a tcp_server serves its outstations: it does not poll them".into(),
+            )),
+        }
+    }
+}
+
+/// A master's channel (or a listener of channels).
+pub struct Master {
     shared: Arc<Shared>,
     mode: Mode,
     arrivals: Option<mpsc::Receiver<Arrival<Dev>>>,
@@ -414,13 +969,15 @@ struct Station {
     key: Identity,
     mode: Mode,
     shared: Arc<Shared>,
+    /// SAv5, when it is on for this outstation.
+    sa: Option<Arc<sav5::MasterCfg>>,
 }
 
 fn not_connected(addr: u16) -> DriverError {
     DriverError::Device(format!("outstation {addr} is not connected"))
 }
 
-impl Transport {
+impl Master {
     fn station(&self, dev: &Dev) -> Result<Station, DriverError> {
         let addr = dev.p.outstation_address;
         let (chan, key) = match &self.mode {
@@ -455,6 +1012,7 @@ impl Transport {
             key,
             mode: self.mode.clone(),
             shared: self.shared.clone(),
+            sa: dev.sa.clone(),
         })
     }
 }
@@ -466,7 +1024,9 @@ impl Station {
                 DriverError::Device(format!("outstation {} is not connected: {why}", self.addr))
             }
             ChanError::Closed(why) => DriverError::Transport(why.to_string()),
-            e @ (ChanError::Timeout(_) | ChanError::Full) => DriverError::Device(e.to_string()),
+            e @ (ChanError::Timeout(_) | ChanError::Full | ChanError::Auth(..)) => {
+                DriverError::Device(e.to_string())
+            }
         }
     }
 
@@ -495,7 +1055,7 @@ impl Station {
         keep: Keep,
     ) -> Result<Answer, DriverError> {
         self.chan
-            .request(self.addr, f, objects, keep)
+            .request_with(self.addr, f, objects, keep, self.sa.clone())
             .await
             .map_err(|e| self.error(e))
     }
@@ -569,6 +1129,28 @@ impl Station {
         }
     }
 
+    /// Freeze the counters (every one, or `range`), clearing them with
+    /// `clear`, then read the frozen counters into the image.
+    async fn freeze(&self, clear: bool, range: Option<(u16, u16)>) -> Result<Answer, DriverError> {
+        let f = if clear {
+            Function::FreezeClear
+        } else {
+            Function::ImmedFreeze
+        };
+        let a = self.command(f, objects::counters(range)).await?;
+        self.read_frozen(range).await?;
+        Ok(a)
+    }
+
+    /// Read the frozen counters (every one, or `range`) into the image.
+    async fn read_frozen(&self, range: Option<(u16, u16)>) -> Result<(), DriverError> {
+        let read = match range {
+            None => objects::all(21, 0),
+            Some((start, stop)) => objects::range_header(21, 0, start, stop),
+        };
+        self.read(Function::Read, read).await.map(|_| ())
+    }
+
     /// Act on the IIN the outstation last sent: clear a restart, set the
     /// time when asked.
     async fn on_iin(&self, dev: &Dev) -> Result<(), DriverError> {
@@ -623,6 +1205,22 @@ impl Station {
             });
         }
         self.on_iin(dev).await?;
+        if dev.p.freeze_s > 0.0 {
+            let period = secs(dev.p.freeze_s);
+            let due = self.with_out(|o| match o.freeze_at {
+                // the session's schedule starts now: the first freeze is
+                // one period away
+                None => {
+                    o.freeze_at = Some(now);
+                    false
+                }
+                Some(at) => now >= at + period,
+            });
+            if due {
+                self.freeze(dev.p.freeze_clear, None).await?;
+                self.with_out(|o| o.freeze_at = Some(now));
+            }
+        }
         let enable = self.with_out(|o| !o.unsolicited_set && o.integrity_at.is_some());
         if enable && dev.p.unsolicited {
             self.read(Function::EnableUnsolicited, objects::EVENT_CLASSES)
@@ -630,6 +1228,16 @@ impl Station {
             self.with_out(|o| o.unsolicited_set = true);
         }
         Ok(())
+    }
+}
+
+/// The state a CROB sets: on for LATCH_ON, PULSE_ON and CLOSE, off for
+/// the rest.
+fn crob_on(c: &Crob) -> bool {
+    match c.tcc {
+        Ok(TripClose::Close) => true,
+        Ok(TripClose::Trip) => false,
+        _ => matches!(c.op, Ok(OpType::LatchOn | OpType::PulseOn)),
     }
 }
 
@@ -659,13 +1267,71 @@ fn from_image(
             )))
         });
     };
+    Some(sample_value(p, s))
+}
+
+/// The value a point shows for one sample: a point error when its flags
+/// lack ONLINE or carry COMM_LOST.
+fn sample_value(p: &Point, s: &channel::Sample) -> Result<Value, DriverError> {
     let f = s.value.flags;
     if !f.online() || f.comm_lost() {
         let text = f.text(p.ty);
         let text = if text.is_empty() { "none" } else { &text };
-        return Some(Err(DriverError::Point(format!("flags {text}"))));
+        return Err(DriverError::Point(format!("flags {text}")));
     }
-    Some(Ok(scaled(p, s.value.raw)))
+    Ok(scaled(p, s.value.raw))
+}
+
+/// Times of events before this are an outstation that never had its
+/// clock set (2000-01-01, ms since 1970).
+const EARLIEST_MS: u64 = 946_684_800_000;
+
+/// The time of a sample as the value's time (µs since 1970): the
+/// outstation's time of an event, when `event_time` is on and the time is
+/// plausible; `None`: the time it was read.
+fn sample_time(dev: &Dev, s: &channel::Sample, now_ms: u64) -> Option<u64> {
+    let ms = s.value.time.filter(|_| dev.p.event_time)?;
+    if !(EARLIEST_MS..=now_ms).contains(&ms) {
+        debug!(
+            time_ms = ms,
+            "event time out of bounds: the time read is used"
+        );
+        return None;
+    }
+    ms.checked_mul(1000)
+}
+
+/// The readings of the planned points: the events of each since its last
+/// poll, then the image's value (which repeats the last event when no
+/// static value came after it, and is then not published again).
+fn readings(out: &mut channel::Out, dev: &Dev, plan: &Plan) -> Vec<Reading> {
+    out.wanted
+        .extend(plan.points.iter().map(|(_, p)| (p.ty, u32::from(p.index))));
+    let integrity = out.integrity_at.is_some();
+    let now_ms = wyrm_core::clock::now_ms();
+    let mut readings = Vec::new();
+    for (id, p) in &plan.points {
+        let key = (p.ty, u32::from(p.index));
+        for s in out.pending.remove(&key).into_iter().flatten() {
+            readings.push(Reading {
+                point: id.clone(),
+                value: sample_value(p, &s),
+                at_us: sample_time(dev, &s, now_ms),
+            });
+        }
+        let at_us = out
+            .image
+            .get(&key)
+            .and_then(|s| sample_time(dev, s, now_ms));
+        if let Some(value) = from_image(out, p, integrity) {
+            readings.push(Reading {
+                point: id.clone(),
+                value,
+                at_us,
+            });
+        }
+    }
+    readings
 }
 
 /// The CROB a value set on a binary output makes.
@@ -832,6 +1498,61 @@ struct TimeSyncArgs {
     method: Option<TimeMethod>,
 }
 
+/// `freeze` and `freeze_and_clear`.
+#[derive(Args)]
+struct FreezeArgs {
+    #[param(display = "First counter", max = 65535, desc = "empty: every counter")]
+    start: Option<u32>,
+    #[param(
+        display = "Last counter",
+        max = 65535,
+        desc = "empty: the first counter only (every counter when that is empty too)"
+    )]
+    stop: Option<u32>,
+}
+
+impl FreezeArgs {
+    /// The counters picked: every one, or a range.
+    fn range(&self) -> Result<Option<(u16, u16)>, LinkError> {
+        let Some(start) = self.start else {
+            return match self.stop {
+                None => Ok(None),
+                Some(_) => Err(LinkError::invalid_parameter("stop without start")),
+            };
+        };
+        let stop = self.stop.unwrap_or(start);
+        let index = |n: u32| {
+            u16::try_from(n).map_err(|_e| LinkError::invalid_parameter(format!("index {n}")))
+        };
+        let (start, stop) = (index(start)?, index(stop)?);
+        if stop < start {
+            return Err(LinkError::invalid_parameter(format!(
+                "counters {start}..{stop} run backwards"
+            )));
+        }
+        Ok(Some((start, stop)))
+    }
+}
+
+/// `freeze_at_time`.
+#[derive(Args)]
+struct FreezeAtTimeArgs {
+    #[param(
+        display = "At (ms since 1970)",
+        desc = "the first freeze; empty or 0: now"
+    )]
+    at_ms: Option<u64>,
+    #[param(
+        display = "Interval (s)",
+        default = 0,
+        max = 4_294_967,
+        desc = "the outstation freezes again this often; 0: once"
+    )]
+    interval_s: u64,
+    #[param(flatten)]
+    counters: FreezeArgs,
+}
+
 /// The rows of the book: read now, or the one kept.
 async fn book_rows(st: &Station, refresh: bool) -> Result<Arc<[book::Row]>, DriverError> {
     if !refresh {
@@ -977,6 +1698,36 @@ async fn unsolicited(st: Station, args: Value, on: bool) -> Result<Value, LinkEr
     Ok(row([("iin", iin_value(a.iin))]))
 }
 
+async fn freeze(st: Station, args: Value, clear: bool) -> Result<Value, LinkError> {
+    let a = FreezeArgs::decode(args)?;
+    let range = a.range()?;
+    let answer = st.freeze(clear, range).await.map_err(action_error)?;
+    Ok(row([("iin", iin_value(answer.iin))]))
+}
+
+async fn freeze_at_time(st: Station, args: Value) -> Result<Value, LinkError> {
+    let a = FreezeAtTimeArgs::decode(args)?;
+    let range = a.counters.range()?;
+    let at_ms = a
+        .at_ms
+        .filter(|ms| *ms != 0)
+        .unwrap_or_else(wyrm_core::clock::now_ms);
+    let interval_ms = u32::try_from(a.interval_s.saturating_mul(1000))
+        .map_err(|_e| LinkError::invalid_parameter("interval_s: too long"))?;
+    let answer = st
+        .command(
+            Function::FreezeAtTime,
+            objects::freeze_at_time(at_ms, interval_ms, range),
+        )
+        .await
+        .map_err(action_error)?;
+    Ok(row([
+        ("iin", iin_value(answer.iin)),
+        ("at_ms", Value::UInt(at_ms)),
+        ("interval_ms", Value::UInt(u64::from(interval_ms))),
+    ]))
+}
+
 async fn restart(st: Station, args: Value, cold: bool) -> Result<Value, LinkError> {
     <()>::decode(args)?;
     let f = if cold {
@@ -993,6 +1744,18 @@ async fn restart(st: Station, args: Value, cold: bool) -> Result<Value, LinkErro
 }
 
 fn sessions(t: &Transport) -> Value {
+    let t = match t {
+        Transport::Master(m) => m,
+        Transport::Outstation(s) => {
+            let rows = s.sessions().into_iter().map(|(id, peer)| {
+                row([
+                    ("session", Value::UInt(id)),
+                    ("peer", Value::Str(peer.to_string())),
+                ])
+            });
+            return Value::Array(rows.collect());
+        }
+    };
     let st = t.shared.lock();
     let rows = st.sessions.iter().map(|(identity, s)| {
         let identity = match identity {
@@ -1063,13 +1826,13 @@ fn channel_transport(conn: &Conn, io: Box<dyn channel::Io>) -> Transport {
         id: listener::next_session(),
     };
     let (chan, task) = channel::start(io, cfg, shared.clone(), channel::Role::Client);
-    Transport {
+    Transport::Master(Master {
         shared,
         mode: Mode::Channel(chan),
         arrivals: None,
         note: None,
         _task: Task(tokio::spawn(task)),
-    }
+    })
 }
 
 async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, DriverError> {
@@ -1078,11 +1841,18 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
         .await
         .map_err(|_elapsed| DriverError::Transport("listen: timed out".into()))?
         .map_err(transport_error("listen"))?;
+    let tls = c.tls().map_err(|e| DriverError::Transport(e.to_string()))?;
     let local = bound.local_addr().map_err(transport_error("listen"))?;
-    let note = (!local.ip().is_loopback()).then(|| {
+    let authenticated = tls.is_some() && !c.p.client_ca_pem.trim().is_empty();
+    let note = (!local.ip().is_loopback() && !authenticated).then(|| {
         format!(
-            "listening on {local}, not loopback: DNP3 without Secure Authentication has no \
-             authentication, any host that reaches this port can answer as an outstation{}",
+            "listening on {local}, not loopback: {}, any host that reaches this port can \
+             answer as an outstation{}",
+            if tls.is_some() {
+                "TLS without client_ca_pem takes any peer"
+            } else {
+                "DNP3 without Secure Authentication or TLS has no authentication"
+            },
             if c.allowed.is_empty() {
                 " (allowed_peers is empty)"
             } else {
@@ -1102,16 +1872,17 @@ async fn open_listener(conn: &Conn, c: &TcpListenerConn) -> Result<Transport, Dr
         allowed: c.allowed.clone(),
         arrivals: c.p.auto_add.then_some(tx),
         max_sessions: max.saturating_add(16),
+        tls: tls.map(tokio_rustls::TlsAcceptor::from),
     };
     let task = tokio::spawn(listener::accept(bound, cfg, shared.clone()));
-    Ok(Transport {
+    Ok(Transport::Master(Master {
         shared,
         mode: Mode::Listener(c.p.identify_by),
         // without auto_add nothing is reported: wait for ever, never "closed"
         arrivals: c.p.auto_add.then_some(rx),
         note,
         _task: Task(task),
-    })
+    }))
 }
 
 pub struct Dnp3Driver;
@@ -1128,14 +1899,22 @@ impl Driver for Dnp3Driver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] = &[channel::UNSOLICITED, channel::DROPPED];
+    const DIAG_EXTRA: &'static [&'static str] = &[
+        channel::UNSOLICITED,
+        channel::DROPPED,
+        sav5::CHALLENGES,
+        sav5::KEY_CHANGES,
+        sav5::AGGRESSIVE,
+        sav5::FAILURES,
+    ];
     /// A poll answers from the image the channel keeps all along.
     const STALE_WHILE_WAITING: bool = false;
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
         match conn {
             Conn::TcpClient(c) => {
-                let connect = TcpStream::connect((c.host.trim(), c.port));
+                let tls = c.tls().map_err(|e| DriverError::Transport(e.to_string()))?;
+                let connect = TcpStream::connect((c.p.host.trim(), c.p.port));
                 let stream = tokio::time::timeout(conn.timeout(), connect)
                     .await
                     .map_err(|_elapsed| DriverError::Transport("connect: timed out".into()))?
@@ -1143,7 +1922,22 @@ impl Driver for Dnp3Driver {
                 if let Err(e) = stream.set_nodelay(true) {
                     debug!("nodelay: {e}");
                 }
-                Ok(channel_transport(conn, Box::new(stream)))
+                let io: Box<dyn channel::Io> = match tls {
+                    None => Box::new(stream),
+                    Some((config, name)) => {
+                        let handshake =
+                            tokio_rustls::TlsConnector::from(config).connect(name, stream);
+                        Box::new(
+                            tokio::time::timeout(conn.timeout(), handshake)
+                                .await
+                                .map_err(|_elapsed| {
+                                    DriverError::Transport("TLS: timed out".into())
+                                })?
+                                .map_err(|e| DriverError::Transport(format!("TLS: {e}")))?,
+                        )
+                    }
+                };
+                Ok(channel_transport(conn, io))
             }
             Conn::Serial(c) => {
                 let port = tokio_serial::SerialStream::open(&serial_builder(c))
@@ -1151,11 +1945,17 @@ impl Driver for Dnp3Driver {
                 Ok(channel_transport(conn, Box::new(port)))
             }
             Conn::Listener(c) => open_listener(conn, c).await,
+            Conn::Server(c) => {
+                let cfg = c.cfg().map_err(|e| DriverError::Transport(e.to_string()))?;
+                Ok(Transport::Outstation(Box::new(
+                    outstation::open(cfg).await?,
+                )))
+            }
         }
     }
 
     async fn ping(t: &mut Transport, dev: &Dev) -> Result<(), DriverError> {
-        let st = t.station(dev)?;
+        let st = t.master()?.station(dev)?;
         st.chan.link_status(st.addr).await.map_err(|e| st.error(e))
     }
 
@@ -1165,40 +1965,49 @@ impl Driver for Dnp3Driver {
         }
     }
 
+    /// The last reading of each point.
     async fn poll(
         t: &mut Transport,
         dev: &Dev,
         plan: &Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
+        let mut last = BTreeMap::new();
+        for r in Self::poll_readings(t, dev, plan).await {
+            last.insert(r.point, r.value);
+        }
+        last.into_iter().collect()
+    }
+
+    async fn poll_readings(t: &mut Transport, dev: &Dev, plan: &Plan) -> Vec<Reading> {
         let all = |e: DriverError| {
             plan.points
                 .iter()
-                .map(|(id, _)| (id.clone(), Err(e.clone())))
+                .map(|(id, _)| Reading::untimed(id.clone(), Err(e.clone())))
                 .collect()
         };
-        let st = match t.station(dev) {
+        let st = match t.master().and_then(|m| m.station(dev)) {
             Ok(st) => st,
             Err(e) => return all(e),
         };
         if let Err(e) = st.refresh(dev).await {
             return all(e);
         }
-        let mut state = t.shared.lock();
-        let out = state.out(st.key, st.chan.session);
-        let integrity = out.integrity_at.is_some();
-        plan.points
-            .iter()
-            .filter_map(|(id, p)| from_image(out, p, integrity).map(|r| (id.clone(), r)))
-            .collect()
+        let mut state = st.shared.lock();
+        readings(state.out(st.key, st.chan.session), dev, plan)
     }
 
     async fn write(
         t: &mut Transport,
         dev: &Dev,
-        _id: &str,
+        id: &str,
         p: &Point,
         v: &Value,
     ) -> Result<(), DriverError> {
+        let t = match t {
+            Transport::Master(m) => m,
+            // the value set is the value served
+            Transport::Outstation(s) => return s.set(dev.p.outstation_address, id, p, v),
+        };
         if !p.writes() {
             return Err(DriverError::Point("point is read-only".into()));
         }
@@ -1255,10 +2064,11 @@ impl Driver for Dnp3Driver {
         conn.timeout() + Duration::from_secs(1)
     }
 
-    /// A poll may send up to five requests: disable unsolicited, clear a
-    /// restart, the read, the time, enable unsolicited.
+    /// A poll may send up to seven requests: disable unsolicited, clear a
+    /// restart, the read, the time, the freeze and the read of the frozen
+    /// counters, enable unsolicited.
     fn poll_timeout(conn: &Conn, _plan: &Plan) -> Duration {
-        conn.timeout() * 6 + Duration::from_secs(1)
+        conn.timeout() * 8 + Duration::from_secs(1)
     }
 
     /// Select, operate, the read-back.
@@ -1333,6 +2143,30 @@ impl Driver for Dnp3Driver {
                     device_action("Disable unsolicited", Perm::Write, ACTION_MS, TypeCode::Map),
                 ),
                 (
+                    "freeze",
+                    FreezeArgs::action()
+                        .level(Perm::Write)
+                        .display("Freeze counters")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "freeze_and_clear",
+                    FreezeArgs::action()
+                        .level(Perm::Config)
+                        .display("Freeze and clear counters")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
+                    "freeze_at_time",
+                    FreezeAtTimeArgs::action()
+                        .level(Perm::Write)
+                        .display("Freeze counters at time")
+                        .timeout_ms(ACTION_MS)
+                        .result(ActionResult::Type(TypeCode::Map)),
+                ),
+                (
                     "cold_restart",
                     device_action("Cold restart", Perm::Config, ACTION_MS, TypeCode::Map),
                 ),
@@ -1383,7 +2217,7 @@ impl Driver for Dnp3Driver {
         let Target::Device { dev, .. } = target else {
             return None;
         };
-        let st = match t.station(dev) {
+        let st = match t.master().and_then(|m| m.station(dev)) {
             Ok(st) => st,
             Err(e) => {
                 let e = match e {
@@ -1402,6 +2236,9 @@ impl Driver for Dnp3Driver {
             "time_sync" => Box::pin(time_sync(st, dev.clone(), args)),
             "enable_unsolicited" => Box::pin(unsolicited(st, args, true)),
             "disable_unsolicited" => Box::pin(unsolicited(st, args, false)),
+            "freeze" => Box::pin(freeze(st, args, false)),
+            "freeze_and_clear" => Box::pin(freeze(st, args, true)),
+            "freeze_at_time" => Box::pin(freeze_at_time(st, args)),
             "cold_restart" => Box::pin(restart(st, args, true)),
             "warm_restart" => Box::pin(restart(st, args, false)),
             _ => return None,
@@ -1410,7 +2247,10 @@ impl Driver for Dnp3Driver {
     }
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
-        t.shared.lock().take_outcomes()
+        match t {
+            Transport::Master(m) => m.shared.lock().take_outcomes(),
+            Transport::Outstation(s) => s.take_outcomes(),
+        }
     }
 
     fn listens(conn: &Conn) -> bool {
@@ -1418,6 +2258,9 @@ impl Driver for Dnp3Driver {
     }
 
     async fn arrivals(t: &mut Transport) -> Result<Arrival<Dev>, DriverError> {
+        let Transport::Master(t) = t else {
+            return std::future::pending().await;
+        };
         match t.arrivals.as_mut() {
             Some(rx) => rx
                 .recv()
@@ -1435,6 +2278,58 @@ impl Driver for Dnp3Driver {
     }
 
     fn status_note(t: &Transport) -> Option<String> {
-        t.note.clone()
+        match t {
+            Transport::Master(m) => m.note.clone(),
+            Transport::Outstation(s) => s.note(),
+        }
+    }
+
+    /// `tcp_server` ([`outstation`]).
+    fn is_server(conn: &Conn) -> bool {
+        matches!(conn, Conn::Server(_))
+    }
+
+    fn serve(t: &mut Transport, devs: &[Served<'_, Self>]) -> Vec<(String, String)> {
+        match t {
+            Transport::Outstation(s) => s.serve(devs),
+            Transport::Master(_) => Vec::new(),
+        }
+    }
+
+    async fn remote(t: &mut Transport) -> Result<(), DriverError> {
+        match t {
+            Transport::Outstation(s) => s.remote().await,
+            Transport::Master(_) => std::future::pending().await,
+        }
+    }
+
+    fn apply_remote(t: &mut Transport, since: Instant) -> Remote {
+        match t {
+            Transport::Outstation(s) => s.apply_remote(since),
+            Transport::Master(_) => Remote {
+                dev: None,
+                done: None,
+            },
+        }
+    }
+
+    fn take_changed(t: &mut Transport) -> Vec<Changed> {
+        match t {
+            Transport::Outstation(s) => s.take_changed(),
+            Transport::Master(_) => Vec::new(),
+        }
+    }
+
+    fn server_actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
+        match level {
+            Level::Connection => vec![(
+                "sessions",
+                <()>::action()
+                    .level(Perm::Read)
+                    .display("Sessions")
+                    .result(ActionResult::Type(TypeCode::Array)),
+            )],
+            Level::Device => Vec::new(),
+        }
     }
 }

@@ -5,12 +5,13 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ui/charts/trend.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/part_data.dart';
 import 'package:ui/views/view_canvas.dart';
 import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
+
+import 'frames/fixed_trend_format.dart';
 
 List<String> _doc() => [
   jsonEncode({
@@ -53,12 +54,12 @@ Widget _app(double width) => MaterialApp(
           messages: _doc(),
           data: const {},
           density: ViewDensity.desktop,
-          format: TrendFormat(
+          format: FixedTrendFormat(
             locale: 'test',
-            clock: (t) => '12:00',
-            clockSeconds: (t) => '12:00:00',
-            day: (t) => 'Thu 12 Nov',
-            weekday: (t) => 'Thu',
+            clockOf: (t) => '12:00',
+            clockSecondsOf: (t) => '12:00:00',
+            dayOf: (t) => 'Thu 12 Nov',
+            weekdayOf: (t) => 'Thu',
           ),
           onAction: (_) {},
           confirm: (_, _) async => true,

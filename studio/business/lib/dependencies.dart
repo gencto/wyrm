@@ -19,6 +19,8 @@ import 'redux/services/access_watch/access_watch.dart';
 import 'redux/services/access_watch/access_watch_dispatcher.dart';
 import 'redux/services/agent_tasks/agent_tasks.dart';
 import 'redux/services/agent_tasks/agent_tasks_dispatcher.dart';
+import 'redux/services/answer_cache/answer_cache.dart';
+import 'redux/services/answer_cache/answer_cache_dispatcher.dart';
 import 'redux/services/connectivity/connectivity.dart';
 import 'redux/services/connectivity/connectivity_dispatcher.dart';
 import 'redux/services/flow_preview/flow_preview.dart';
@@ -300,6 +302,9 @@ class AppDependencies {
     viewBridge.detach();
     rights.detach();
     await viewerShare.detach();
+    // what was kept in memory goes with the session; the record on disk
+    // stays for the next log in of the same user on the same gateway
+    answerCache.close();
     await old?.close();
   }
 
@@ -402,6 +407,14 @@ class AppDependencies {
   );
 
   /// The task states of the agent link in use.
+  /// The answers kept per user and gateway (docs/design/specs/offline.md
+  /// §3), in memory and in [settings].
+  late final answerCache = AnswerCacheService(
+    listener: AnswerCacheDispatcher(store: _store),
+    records: AnswerRecords(settings),
+    clock: clock,
+  );
+
   late final agentTasks = AgentTasksService(
     listener: AgentTasksDispatcher(store: _store),
   );
@@ -497,6 +510,7 @@ class AppDependencies {
     await treeWatch.start();
     await liveLists.start();
     await agentTasks.start();
+    await answerCache.start();
     await flowWatch.start();
     await flowPreview.start();
     await traffic.start();

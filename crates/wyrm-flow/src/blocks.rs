@@ -20,11 +20,12 @@ use crate::commands::{MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
 use crate::nodes::PortType::{Any, Bool, Number};
 use crate::nodes::{
-    names, put, ConfigError, Io, Msg, Node, Out, Payload, PortName, PortType, Ports,
+    given_names, put, ConfigError, Io, Msg, Node, Out, Payload, PortName, PortType, Ports,
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tracing::trace;
+use wyrm_core::decode::{item, Record};
 use wyrm_core::{Quality, Value};
 use wyrm_link_sdk::now_us;
 
@@ -767,11 +768,7 @@ pub fn params_of(ty: &str) -> Option<Vec<(&'static str, Value, bool)>> {
 /// The variable inputs of a block: `inputs` (default `0`, `1`), each `[A-Za-z0-9_]+`, at most
 /// [`MAX_ITEMS`], none named like one of its parameters.
 fn items(cfg: &Map, sh: &Shape) -> Result<Vec<String>, ConfigError> {
-    let list = if cfg.contains_key("inputs") {
-        names(cfg)?
-    } else {
-        vec!["0".into(), "1".into()]
-    };
+    let list = given_names(cfg)?.unwrap_or_else(|| vec!["0".into(), "1".into()]);
     if list.len() > MAX_ITEMS {
         return Err(ConfigError::ManyInputs);
     }
@@ -894,12 +891,11 @@ fn now_interval_ok(v: &Value) -> bool {
 /// The operand constants of config `values`: `{<port>: <value>}`, each port an operand input
 /// of the block (`in`, `in.<name>` of `inputs`); keyed by the input's name (`in`, `<name>`).
 fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, ConfigError> {
-    let Some(v) = cfg.get("values") else {
+    let Some(v) = Record::of(cfg.clone()).present("values") else {
         return Ok(BTreeMap::new());
     };
-    let Value::Map(m) = v else {
-        return Err(ConfigError::ValuesNotMap);
-    };
+    let m =
+        item::<Map>("values", v).map_err(|e| ConfigError::typed(e, ConfigError::ValuesNotMap))?;
     let items = if sh.items {
         items(cfg, sh)?
     } else {
@@ -913,13 +909,13 @@ fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, 
                 Some(n) if items.iter().any(|i| i == n) => n,
                 _ => {
                     return Err(ConfigError::NotOperand {
-                        port: port.clone(),
+                        port,
                         block: kind_name(k),
                     })
                 }
             },
         };
-        out.insert(name.to_owned(), v.clone());
+        out.insert(name.to_owned(), v);
     }
     Ok(out)
 }
@@ -946,8 +942,8 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
         return Err(ConfigError::UnknownField(x.clone()));
     }
     if k == Kind::Date(date::Op::Now) {
-        if let Some(v) = cfg.get("interval_ms") {
-            if !now_interval_ok(v) {
+        if let Some(v) = Record::of(cfg.clone()).present("interval_ms") {
+            if !now_interval_ok(&v) {
                 return Err(ConfigError::NowInterval);
             }
         }
@@ -1061,14 +1057,16 @@ impl Ops {
     /// of the kind is an error that lists them: the flow does not compile.
     fn of_config(k: Kind, cfg: &Map) -> Result<Self, ConfigError> {
         let mut ops = Self::default();
-        match cfg.get("op") {
-            None => Ok(ops),
-            Some(Value::Str(name)) => {
-                ops.set(k, name)?;
+        let Some(v) = Record::of(cfg.clone()).present("op") else {
+            return Ok(ops);
+        };
+        match item::<String>("op", v) {
+            Ok(name) => {
+                ops.set(k, &name)?;
                 Ok(ops)
             }
-            Some(_) if Self::has(k) => Err(ConfigError::OpNotText),
-            Some(_) => Ok(ops),
+            Err(_) if Self::has(k) => Err(ConfigError::OpNotText),
+            Err(_) => Ok(ops),
         }
     }
 
@@ -2088,10 +2086,15 @@ impl Block {
             return;
         }
         let (message, code) = match &*v {
-            Value::Map(m) => (
-                m.get("message").map_or_else(|| text(&v), text),
-                m.get("code").and_then(num).map_or(Value::Null, N::value),
-            ),
+            // an error value `{message, code}`
+            Value::Map(m) => {
+                let mut r = Record::of(m.clone());
+                let code = r.present("code");
+                (
+                    r.present("message").map_or_else(|| text(&v), |m| text(&m)),
+                    code.as_ref().and_then(num).map_or(Value::Null, N::value),
+                )
+            }
             v => (text(v), Value::Null),
         };
         let message = Some(message)

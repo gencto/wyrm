@@ -1,5 +1,7 @@
 import 'package:models/plain_value.dart';
 
+import '../kept.dart';
+
 /// A table of the flow engine (ADR 0044 §2) read for showing: its columns
 /// in order and its rows as cells by column, [PlainValueNothing] where a
 /// row lacks one.
@@ -29,11 +31,11 @@ TableValue? tableValueOf(PlainValue? v, {bool rowsOfMaps = false}) {
     return null;
   }
   final cache = rowsOfMaps ? _ofMaps : _tables;
-  return (cache[v!] ??= (_read(v, rowsOfMaps: rowsOfMaps),)).$1;
+  return (cache[v!] ??= Kept(_read(v, rowsOfMaps: rowsOfMaps))).value;
 }
 
-final _tables = Expando<(TableValue?,)>('tables');
-final _ofMaps = Expando<(TableValue?,)>('tables of maps');
+final _tables = Expando<Kept<TableValue?>>('tables');
+final _ofMaps = Expando<Kept<TableValue?>>('tables of maps');
 
 /// The fields of a map by key, in its order.
 Map<String, PlainValue> _fields(PlainValueMap m) => {

@@ -14,27 +14,17 @@
 //! `create_table` (true). The password goes in with ▸ Set password.
 
 use std::collections::HashMap;
+use wyrm_core::args::{ArgValue, Fault};
+use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
 use wyrm_history_sync::scram;
 use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
-use wyrm_link_api::{ConnId, Host};
+use wyrm_link_api::{ConnId, Host, Level};
 
 /// The app: `Portable<PgSync>` embedded or as a process, `export!(PgSync)` in WASM.
 pub type PgSync = SyncApp<Pg>;
 
-const KEYS: [&str; 10] = [
-    "host",
-    "port",
-    "database",
-    "user",
-    "table",
-    "sslmode",
-    "ca_pem",
-    "timeout_ms",
-    "create_table",
-    "insecure_plaintext",
-];
 const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 /// The largest backend message it reads.
 const MAX_MESSAGE: usize = 1 << 20;
@@ -53,13 +43,22 @@ struct Cfg {
     create_table: bool,
 }
 
-fn text(cfg: &Map, key: &str) -> Result<Option<String>, String> {
-    match cfg.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.trim().to_owned())),
-        Some(_) => Err(format!("params.{key}: text")),
-    }
+/// A text param, trimmed; absent, `null` and blank are `None`.
+fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
+    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
+    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// A number param; absent is `None`, `null` (no number) is refused.
+fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
+    r.present(key)
+        .map(|mut v| T::from_value(&mut v))
+        .transpose()
+}
+
+/// A true/false param; absent and `null` are `default`.
+fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
+    r.or(key, default).map_err(|e| format!("params.{e}"))
 }
 
 /// `name` or `schema.name`, plain identifiers only, quoted.
@@ -84,24 +83,19 @@ fn table_ident(s: &str) -> Result<String, String> {
 }
 
 fn parse(cfg: &Map) -> Result<Cfg, String> {
-    if let Some(k) = cfg.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(format!("params.{k}: unknown"));
-    }
-    let host = text(cfg, "host")?.ok_or("params.host: the server")?;
-    let port = match cfg.get("port") {
-        None => 5432,
-        Some(v) => v
-            .to_int::<u16>()
-            .ok()
-            .filter(|p| *p >= 1)
-            .ok_or("params.port: 1 to 65535")?,
-    };
-    let tls = match text(cfg, "sslmode")?.as_deref() {
+    let mut r = Record::of(cfg.clone());
+    let host = text(&mut r, "host")?.ok_or("params.host: the server")?;
+    let port = number::<u16>(&mut r, "port")
+        .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
+        .map_or(Ok(5432), |v| {
+            Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
+        })?;
+    let tls = match text(&mut r, "sslmode")?.as_deref() {
         None | Some("require") => true,
         Some("disable") => false,
         Some(m) => return Err(format!("params.sslmode: {m:?}: require or disable")),
     };
-    let insecure = matches!(cfg.get("insecure_plaintext"), Some(Value::Bool(true)));
+    let insecure = flag(&mut r, "insecure_plaintext", false)?;
     if !tls && !loopback(&host) && !insecure {
         return Err(
             "params.sslmode: disable sends the password and the data in the clear; \
@@ -109,26 +103,30 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
                 .into(),
         );
     }
-    let timeout_ms = match cfg.get("timeout_ms") {
-        None => DEFAULT_TIMEOUT_MS,
-        Some(v) => v
-            .to_int::<u32>()
-            .ok()
-            .filter(|t| (100..=60_000).contains(t))
-            .ok_or("params.timeout_ms: 100 to 60000")?,
-    };
-    let create_table = !matches!(cfg.get("create_table"), Some(Value::Bool(false)));
-    Ok(Cfg {
+    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
+        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
+        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
+            Some(v)
+                .filter(|t| (100..=60_000).contains(t))
+                .ok_or("params.timeout_ms: 100 to 60000")
+        })?;
+    let create_table = flag(&mut r, "create_table", true)?;
+    let out = Cfg {
         host,
         port,
-        database: text(cfg, "database")?.ok_or("params.database: the database")?,
-        user: text(cfg, "user")?.ok_or("params.user: the role")?,
-        table: table_ident(&text(cfg, "table")?.unwrap_or_else(|| "wyrm_history".into()))?,
+        database: text(&mut r, "database")?.ok_or("params.database: the database")?,
+        user: text(&mut r, "user")?.ok_or("params.user: the role")?,
+        table: table_ident(&text(&mut r, "table")?.unwrap_or_else(|| "wyrm_history".into()))?,
         tls,
-        ca_pem: text(cfg, "ca_pem")?,
+        ca_pem: text(&mut r, "ca_pem")?,
         timeout_ms,
         create_table,
-    })
+    };
+    // every param is taken above: what is left is no param of the link
+    match r.rest().into_keys().next() {
+        Some(k) => Err(format!("params.{k}: unknown")),
+        None => Ok(out),
+    }
 }
 
 /// A string literal (`standard_conforming_strings` is on, checked at startup): quotes doubled;
@@ -228,13 +226,24 @@ fn parse_error(body: &[u8]) -> PgError {
     PgError { code, message }
 }
 
-/// One frontend message: type, length, body.
-fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
-    let mut out = vec![kind];
-    out.extend_from_slice(&((body.len() + 4) as u32).to_be_bytes());
-    out.extend_from_slice(body);
-    out
+/// A message length (itself included) for its 32-bit field; a longer
+/// message is refused (the batch is written again row by row).
+fn len32(n: usize) -> Result<[u8; 4], TargetError> {
+    u32::try_from(n + 4).map(u32::to_be_bytes).map_err(|e| {
+        TargetError::Refused(format!("postgres: a message of {n} bytes is too long: {e}"))
+    })
 }
+
+/// One frontend message: type, length, body.
+fn frame(kind: u8, body: &[u8]) -> Result<Vec<u8>, TargetError> {
+    let mut out = vec![kind];
+    out.extend_from_slice(&len32(body.len())?);
+    out.extend_from_slice(body);
+    Ok(out)
+}
+
+/// Terminate: type `X`, length 4, no body.
+const TERMINATE: [u8; 5] = [b'X', 0, 0, 0, 4];
 
 fn cstr(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
@@ -291,7 +300,7 @@ impl Pg {
     fn query(&mut self, net: &mut dyn Host, sql: &str) -> Result<(), TargetError> {
         let mut body = Vec::with_capacity(sql.len() + 1);
         cstr(&mut body, sql);
-        self.send(net, &frame(b'Q', &body))?;
+        self.send(net, &frame(b'Q', &body)?)?;
         let mut err = None;
         loop {
             let (kind, body) = self.read(net)?;
@@ -325,7 +334,7 @@ impl Pg {
             cstr(&mut body, v);
         }
         body.push(0);
-        let mut start = ((body.len() + 4) as u32).to_be_bytes().to_vec();
+        let mut start = len32(body.len())?.to_vec();
         start.extend_from_slice(&body);
         self.send(net, &start)?;
         let need =
@@ -353,7 +362,7 @@ impl Pg {
                             }
                             let mut b = Vec::new();
                             cstr(&mut b, password.ok_or_else(need)?);
-                            self.send(net, &frame(b'p', &b))?;
+                            self.send(net, &frame(b'p', &b)?)?;
                         }
                         10 => {
                             let mechs: Vec<&[u8]> =
@@ -369,9 +378,12 @@ impl Pg {
                             let (first, bare) = scram::client_first("", &nonce);
                             let mut b = Vec::new();
                             cstr(&mut b, "SCRAM-SHA-256");
-                            b.extend_from_slice(&(first.len() as u32).to_be_bytes());
+                            // the length of the data that follows, without itself
+                            let first_len = u32::try_from(first.len())
+                                .map_err(|e| TargetError::Fatal(format!("postgres: SCRAM: {e}")))?;
+                            b.extend_from_slice(&first_len.to_be_bytes());
                             b.extend_from_slice(first.as_bytes());
-                            self.send(net, &frame(b'p', &b))?;
+                            self.send(net, &frame(b'p', &b)?)?;
                             scram = Some((nonce, bare, None));
                         }
                         11 => {
@@ -384,7 +396,7 @@ impl Pg {
                                 scram::client_final(pw, nonce, bare, &server_first)
                                     .map_err(TargetError::Fatal)?;
                             *sig = Some(expected);
-                            self.send(net, &frame(b'p', fin.as_bytes()))?;
+                            self.send(net, &frame(b'p', fin.as_bytes())?)?;
                         }
                         12 => {
                             let expected = scram
@@ -495,7 +507,10 @@ impl Target for Pg {
     }
 
     fn close(mut self, net: &mut dyn Host) {
-        let _ = self.send(net, &frame(b'X', &[]));
+        if let Err(e) = self.send(net, &TERMINATE) {
+            // the connection is closed below either way
+            net.log(Level::Debug, &format!("postgres: Terminate not sent: {e}"));
+        }
         net.tcp_close(self.conn);
     }
 }

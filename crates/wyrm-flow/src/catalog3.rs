@@ -6,6 +6,9 @@ use crate::catalog::{
     INTERVAL_MS, ITEMS, KEY, KEY_SCOPE,
 };
 use crate::modes::ParamTy;
+use crate::progress::{RunOutput, StepInput, StepOutput, DEFAULT_PIPELINE};
+use crate::repeat::map::MapOutput;
+use crate::repeat::RepeatOutput;
 use wyrm_core::meta::Editor;
 
 /// A block with the input `in`, its parameters and `out`.
@@ -532,6 +535,81 @@ pub const TYPES: &[NodeType] = &[
         ds(p("ignore_columns", ParamTy::String, "Columns to leave out: a,b."), ""),
     ]),
     table1("table_from_map", "A map as a one-row table; a table or a list of maps passes as a table.", &["in"], &["out"], &[]),
+    // progress steps (ADR 0076): a pipeline of steps Studio draws, filled by the flow's work
+    NodeType {
+        ty: "step",
+        category: "Progress",
+        description: "One step of the flow's progress: running, done, failed and cancelled set its state (wire them to an action block's sent, ok and error), message its text; state and changed follow the step, whoever reports into it.",
+        inputs: StepInput::NAMES,
+        outputs: StepOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            dp(req(p("id", ParamTy::String, "The step's name, unique in the flow: letters, digits and _ (made from the title, e.g. back_up_config).")), "Id"),
+            p("title", ParamTy::String, "The step's name as Studio shows it."),
+            p("stage", ParamTy::String, "A stage: steps of one stage share a column (default: from the graph)."),
+            p("total", ParamTy::Number, "A step that repeats: done after this many done events, running until then (default: the first done)."),
+            ds(p("pipeline", ParamTy::String, "The pipeline it belongs to: letters, digits and _ (default main)."), DEFAULT_PIPELINE),
+        ],
+    },
+    NodeType {
+        ty: "step_report",
+        category: "Progress",
+        description: "Reports into a step found by its id, from any place in the flow: running, done, failed, cancelled and message as on the step itself.",
+        inputs: StepInput::NAMES,
+        outputs: &[],
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            dp(req(p("step", ParamTy::String, "The step's id (inside a custom block: the nearest step of that id, its own first).")), "Step"),
+        ],
+    },
+    NodeType {
+        ty: "run",
+        category: "Progress",
+        description: "A run of a pipeline: start sets every step pending and opens a new run; state follows the run (idle, running, done, failed), done and failed are events when it ends. Wire the work from the echo of start so it belongs to the run.",
+        inputs: &["start"],
+        outputs: RunOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            ds(p("pipeline", ParamTy::String, "The pipeline it runs: letters, digits and _ (default main); one run block per pipeline."), DEFAULT_PIPELINE),
+        ],
+    },
+    // repeat (ADR 0076 §1, owner 2026-12-20): a loop, one copy of an own block per row
+    NodeType {
+        ty: crate::repeat::TYPE,
+        category: "Progress",
+        description: "A loop: runs one copy of an own block for each row of the table on in. A copy is the row's number (0-based): every table runs every row again, changed or not, equal rows too (drop repeats first with distinct or group_by); a table with fewer rows stops the copies past its end. The block gets its row from columns (a column bound to an input) or from a map block inside it. out is a table of the copies' outputs (index, the key column, each output), count how many run; each step inside the block is one step per row (<repeat>/<row>/<id>). With a large or fast-changing table this makes a large pipeline that is hard to read: use it to follow the main stages of a pipeline, not for endless columns of data.",
+        inputs: &["in"],
+        outputs: RepeatOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            dp(req(p("block", ParamTy::String, "The own block (of this flow's blocks) each row runs.")), "Symbol"),
+            dp(p("key", ParamTy::String, "A column whose cell labels each copy (Studio shows it); it is no identity: copies are rows."), "Label column"),
+            dp(p("columns", ParamTy::Map, "Row binding: {<block input>: <column>}. Every other input of the block, but a read-only one, is shared by all rows: the input shared.<name> on this block, or a constant in values."), "Row binding"),
+            p("values", ParamTy::Map, "Constants of the block's inputs: {<input>: <value>}, as an instance of an own block takes them."),
+        ],
+    },
+    // map (ADR 0076 §1): inside an own block, the row of its copy in a repeat
+    NodeType {
+        ty: crate::repeat::map::TYPE,
+        category: "Progress",
+        description: "Inside an own block that a repeat runs: the row of this copy. row is the row as a map, index its number (0-based), label the cell of the repeat's key column, column.<name> the cell of each name in columns. Every table on the repeat sends them again. Outside a repeat every output is null (once, at the start).",
+        inputs: &[],
+        outputs: MapOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: Some(DynPorts {
+            param: "columns",
+            prefix: crate::repeat::map::COLUMN,
+            default: &[],
+            keys: false,
+        }),
+        params: &[
+            p("columns", ParamTy::Array, "Columns with an output of their own, column.<name>: names [A-Za-z0-9_]+."),
+        ],
+    },
 ];
 
 /// A table block.

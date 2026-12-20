@@ -33,7 +33,6 @@ wyrm_core::name_enum! {
         Scheduler => "scheduler",
         Alarm => "alarm",
         Dql => "dql",
-        Uplink => "uplink",
     }
 }
 

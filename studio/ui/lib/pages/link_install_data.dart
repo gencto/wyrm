@@ -301,6 +301,9 @@ final class LinkInstallVm extends Equatable {
     this.offersAccept = false,
     this.accepted = false,
     this.output = false,
+    this.readsByGrant = false,
+    this.commandsByGrant = false,
+    this.offersGrant = false,
     this.groups = const IListConst([]),
     this.group,
     this.categories = const [],
@@ -362,6 +365,14 @@ final class LinkInstallVm extends Equatable {
   /// Add output (from Sites, ADR 0056): the list is the outputs alone, the
   /// install goes through `sys/upstream`.
   final bool output;
+
+  /// Result: the link installed reads only what an operator grants it (a
+  /// platform link, ADR 0074), and ([commandsByGrant]) sets points only
+  /// under a `write` grant; [offersGrant] when the grant can be given
+  /// from here (the link is on the site on screen).
+  final bool readsByGrant;
+  final bool commandsByGrant;
+  final bool offersGrant;
 
   /// Choose: the direction chips (null [group]: all), shown when there are
   /// any.
@@ -432,6 +443,9 @@ final class LinkInstallVm extends Equatable {
     offersAccept,
     accepted,
     output,
+    readsByGrant,
+    commandsByGrant,
+    offersGrant,
     groups,
     group,
     categories,

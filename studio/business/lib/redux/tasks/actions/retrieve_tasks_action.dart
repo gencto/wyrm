@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/agent_task.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -17,7 +18,11 @@ class RetrieveTasksAction extends Action with WaitingAction {
     List<Child> ids;
     try {
       ids = await deps.wyrm.children('$agent/tasks');
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      // a broker lost keeps the tasks shown (offline.md §4)
+      if (lostReach(e)) {
+        return null;
+      }
       ids = const [];
     }
     // another site was viewed meanwhile: these are its agent's tasks

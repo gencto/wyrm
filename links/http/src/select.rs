@@ -139,7 +139,8 @@ impl Parser<'_> {
                 }
             }
         }
-        String::from_utf8(out).map_err(|_| self.err("string is not UTF-8"))
+        String::from_utf8(out)
+            .map_err(|e| self.err(&format!("string is not UTF-8 ({})", e.utf8_error())))
     }
 
     fn int(&mut self) -> Result<i64, String> {

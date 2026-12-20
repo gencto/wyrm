@@ -189,7 +189,7 @@ const CATALOG = {
     { id: 'scheduler', form: 'service', title: 'Scheduler', category: 'Apps' },
     { id: 'alarm', form: 'service', title: 'Alarms', category: 'Apps' },
     { id: 'dql', form: 'service', title: 'DQL', category: 'Apps' },
-    { id: 'uplink', form: 'service', title: 'Uplink', category: 'Apps' },
+    { id: 'uplink-mqtt', form: 'builtin', driver: 'uplink-mqtt', title: 'MQTT (UNS)', category: 'Platforms' },
   ],
 };
 const CHOICES = {

@@ -4,6 +4,7 @@ import 'package:models/node_info.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../common/services/interface.dart';
+import '../../../wyrm/failures.dart';
 import '../../../wyrm/mappers/node_info_mapper.dart';
 
 /// What [TreeWatchService] tells its listener.
@@ -26,11 +27,20 @@ abstract class TreeWatchServiceListener {
 /// opened by [open] and closed by [close]: everything the tree draws comes
 /// from these lists, never from a one-shot read.
 class TreeWatchService extends DisposableServiceInterface {
-  TreeWatchService({required this._listener});
+  TreeWatchService({
+    required this._listener,
+    this.retryEvery = const Duration(seconds: 5),
+  });
 
   final TreeWatchServiceListener _listener;
+
+  /// How long a list that lost its broker waits before it is opened again
+  /// (docs/design/specs/offline.md §4): the branch keeps what it listed
+  /// meanwhile.
+  final Duration retryEvery;
   WyrmApi? _api;
   final _lists = <String, StreamSubscription<ListUpdate>>{};
+  final _retries = <String, Timer>{};
 
   /// The keys listed now.
   Set<String> get open_ => _lists.keys.toSet();
@@ -48,6 +58,7 @@ class TreeWatchService extends DisposableServiceInterface {
     if (api == null || _lists.containsKey(key)) {
       return;
     }
+    _retries.remove(key)?.cancel();
     _lists[key] = api
         .list(key)
         .listen(
@@ -55,6 +66,13 @@ class TreeWatchService extends DisposableServiceInterface {
           onError: (Object e) {
             _lists.remove(key);
             _listener.onListError(key, e);
+            if (lostReach(e)) {
+              _retries[key]?.cancel();
+              _retries[key] = Timer(retryEvery, () {
+                _retries.remove(key);
+                open(key);
+              });
+            }
           },
           onDone: () => _lists.remove(key),
         );
@@ -78,6 +96,11 @@ class TreeWatchService extends DisposableServiceInterface {
 
   /// Stops listing [key] and every key below it.
   void close(String key) {
+    for (final k in _retries.keys.toList()) {
+      if (k == key || k.startsWith('$key/')) {
+        _retries.remove(k)!.cancel();
+      }
+    }
     for (final k in _lists.keys.toList()) {
       if (k == key || k.startsWith('$key/')) {
         unawaited(_lists.remove(k)!.cancel());
@@ -86,6 +109,10 @@ class TreeWatchService extends DisposableServiceInterface {
   }
 
   void _closeAll() {
+    for (final t in _retries.values) {
+      t.cancel();
+    }
+    _retries.clear();
     for (final s in _lists.values) {
       unawaited(s.cancel());
     }

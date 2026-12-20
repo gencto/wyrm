@@ -1332,14 +1332,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.0"
-  pro_validator:
-    dependency: transitive
-    description:
-      name: pro_validator
-      sha256: "17c5b5aedff5ee68e008dc23296cb1e77a3c2f7c2fa73ce471e649fba4c4a114"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.0"
   process:
     dependency: transitive
     description:

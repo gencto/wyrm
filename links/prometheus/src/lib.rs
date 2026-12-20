@@ -802,7 +802,7 @@ fn evaluate(
     let r = match p.function {
         Function::Value => {
             if series.is_empty() {
-                eval::aggregate(p.aggregate, &[])
+                eval::aggregate(p.aggregate, &[]).map_err(|e| e.to_string())
             } else {
                 let v = inputs(&series, p.mode, snap, state, true)?;
                 if v.is_empty() {
@@ -810,7 +810,7 @@ fn evaluate(
                     return None;
                 }
                 let values: Vec<f64> = v.into_iter().map(|(_, x)| x).collect();
-                eval::aggregate(p.aggregate, &values)
+                eval::aggregate(p.aggregate, &values).map_err(|e| e.to_string())
             }
         }
         Function::HistogramQuantile => {
@@ -841,7 +841,7 @@ fn evaluate(
                 if bad_le {
                     Err("a bucket without a valid le label".to_owned())
                 } else {
-                    eval::histogram_quantile(p.q, &buckets)
+                    eval::histogram_quantile(p.q, &buckets).map_err(|e| e.to_string())
                 }
             }
         }
@@ -1088,11 +1088,14 @@ async fn list_series(t: &mut Transport, args: &Value) -> Result<Value, LinkError
     }
     Ok(Value::Map(BTreeMap::from([
         ("total".into(), Value::UInt(total)),
-        ("truncated".into(), Value::Bool(total as usize > rows.len())),
+        (
+            "truncated".into(),
+            Value::Bool(usize::try_from(total).map_or(true, |t| t > rows.len())),
+        ),
         ("bad_lines".into(), Value::UInt(s.bad_lines as u64)),
         (
             "age_ms".into(),
-            Value::UInt(snap.at.elapsed().as_millis().min(u64::MAX as u128) as u64),
+            Value::UInt(u64::try_from(snap.at.elapsed().as_millis()).unwrap_or(u64::MAX)),
         ),
         ("series".into(), Value::Array(rows)),
     ])))

@@ -18,8 +18,9 @@ enum LinkLiveLeaf implements WireName {
       values.where((l) => l.wire == wire).firstOrNull;
 }
 
-/// A leaf every output shows, per target (ADR 0056 §4), that Sites reads
-/// live under `downstream/<link>` or `downstream/uplink/<target>`.
+/// A leaf every output shows (ADR 0056 §4), that Sites reads live under
+/// `downstream/<link>`; an upstream of a platform link shows the same
+/// leaves one level down (`downstream/<link>/<upstream>`, ADR 0074).
 enum OutputLeaf implements WireName {
   status('status'),
   error('error'),

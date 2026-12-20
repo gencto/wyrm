@@ -5,9 +5,10 @@
 use wyrm_core::Value;
 use wyrm_link_api::{AppError, Host};
 
-use crate::model::{invalid, stored_str, stored_u64, Map};
+use crate::model::{invalid, Map};
 use crate::store::{self, SINKS};
 use crate::Micros;
+use wyrm_core::decode::{self as fields, Record as Fields};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinkDef {
@@ -79,32 +80,29 @@ fn sink_to_value(s: &SinkDef) -> Value {
     ]))
 }
 
-fn sink_from_value(v: &Value) -> Option<SinkDef> {
-    let Value::Map(m) = v else { return None };
-    let classes = match m.get("classes") {
-        Some(Value::Array(a)) => a
-            .iter()
-            .filter_map(|c| match c {
-                Value::Str(s) => Some(s.clone()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    Some(SinkDef {
-        name: stored_str(m, "name").ok()??,
-        link: stored_str(m, "link").ok()??,
-        classes,
-        cursor: stored_u64(m, "cursor").ok()??,
+/// A stored sink; one that does not read is dropped by [`load`].
+fn sink_from_value(v: Value) -> Result<SinkDef, fields::DecodeError> {
+    let mut m = Fields::new(v)?;
+    Ok(SinkDef {
+        name: m.req("name")?,
+        link: m.req("link")?,
+        classes: m.items("classes")?,
+        cursor: m.req("cursor")?,
     })
 }
 
 /// The stored sinks, in name order.
 pub fn load(host: &dyn Host) -> Vec<SinkDef> {
-    match host.store_get(SINKS).and_then(|b| store::decode(&b)) {
-        Some(Value::Array(a)) => a.iter().filter_map(sink_from_value).collect(),
-        _ => Vec::new(),
-    }
+    let Some(Ok(all)) = host
+        .store_get(SINKS)
+        .and_then(|b| store::decode(&b))
+        .map(|v| fields::list("sinks", v, |_, s| Ok(s)))
+    else {
+        return Vec::new();
+    };
+    all.into_iter()
+        .filter_map(|s| sink_from_value(s).ok())
+        .collect()
 }
 
 pub fn save<'a>(

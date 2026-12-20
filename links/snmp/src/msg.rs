@@ -26,6 +26,8 @@ pub const FLAG_REPORTABLE: u8 = 0x04;
 
 /// Our `msgMaxSize` (and the receive buffer).
 pub const MAX_MESSAGE: usize = 65_507;
+/// [`MAX_MESSAGE`] for msgMaxSize, an INTEGER.
+const MAX_MESSAGE_FIELD: u16 = 65_507;
 
 /// Error status names (RFC 3416), by value.
 pub const ERROR_NAMES: [&str; 19] = [
@@ -211,7 +213,7 @@ fn header_len(n: usize) -> usize {
 pub fn encode_v3(msg_id: i32, flags: u8, usm: &UsmOut<'_>, data: &[u8]) -> V3Out {
     let mut global = Vec::with_capacity(16);
     ber::put_int(&mut global, ber::INTEGER, msg_id.into());
-    ber::put_int(&mut global, ber::INTEGER, MAX_MESSAGE as i64);
+    ber::put_int(&mut global, ber::INTEGER, i64::from(MAX_MESSAGE_FIELD));
     ber::tlv(&mut global, ber::OCTET_STRING, &[flags]);
     ber::put_int(&mut global, ber::INTEGER, SECURITY_MODEL_USM);
 
@@ -280,7 +282,7 @@ pub enum Message<'a> {
 }
 
 fn int_u32(v: i64, what: &'static str) -> Result<u32> {
-    u32::try_from(v).map_err(|_| BerError(what))
+    u32::try_from(v).map_err(|std::num::TryFromIntError { .. }| BerError(what))
 }
 
 pub fn decode(buf: &[u8]) -> Result<Message<'_>> {
@@ -352,6 +354,11 @@ pub fn decode(buf: &[u8]) -> Result<Message<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_message_field_is_max_message() {
+        assert_eq!(usize::from(MAX_MESSAGE_FIELD), MAX_MESSAGE);
+    }
 
     fn pdu() -> Pdu {
         Pdu {

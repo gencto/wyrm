@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,9 +17,32 @@ import '../theme/typography.dart';
 import 'window_bar.dart';
 import 'wyrm_logo.dart';
 
+/// What the switcher knows of a site's broker (docs/design/specs/offline.md
+/// §2): its mark's shape and tone.
+enum SiteMark {
+  /// It answers.
+  up(Mark.dot, Tone.good),
+
+  /// It does not answer: the word *offline* beside it.
+  away(Mark.ring, Tone.bad),
+
+  /// Nothing says now: the gateway is lost, or its state was never read.
+  unknown(Mark.dashed, Tone.neutral);
+
+  const SiteMark(this.mark, this.tone);
+
+  final Mark mark;
+  final Tone tone;
+}
+
 /// A site of the switcher.
 final class SiteItemVm extends Equatable {
-  const SiteItemVm({required this.site, this.detail, this.current = false});
+  const SiteItemVm({
+    required this.site,
+    this.detail,
+    this.current = false,
+    this.state = SiteMark.up,
+  });
 
   final String site;
 
@@ -25,8 +50,14 @@ final class SiteItemVm extends Equatable {
   final String? detail;
   final bool current;
 
+  /// Whether its broker answers.
+  final SiteMark state;
+
+  /// Its broker does not answer.
+  bool get away => state == SiteMark.away;
+
   @override
-  List<Object?> get props => [site, detail, current];
+  List<Object?> get props => [site, detail, current, state];
 }
 
 /// What the top bar shows.
@@ -38,6 +69,7 @@ final class TopBarVm extends Equatable {
     required this.changes,
     required this.user,
     required this.role,
+    this.siteAway = false,
     this.siteDetail,
     this.reviewReason,
     this.locale = 'en',
@@ -56,6 +88,10 @@ final class TopBarVm extends Equatable {
   final String? siteDetail;
   final List<SiteItemVm> sites;
   final bool connected;
+
+  /// The broker of the site on screen does not answer, while the gateway
+  /// does: what the screens show of it is the last that was read.
+  final bool siteAway;
 
   /// Staged changes waiting for Review and apply.
   final int changes;
@@ -77,6 +113,7 @@ final class TopBarVm extends Equatable {
     siteDetail,
     sites,
     connected,
+    siteAway,
     changes,
     reviewReason,
     user,
@@ -131,6 +168,13 @@ class TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final switcher = _SiteSwitcher(
+      vm: vm,
+      onSite: onSite,
+      compact: compact,
+      offline: labels.offline,
+    );
+    final gap = compact ? 10.0 : 20.0;
     return Container(
       height: 56,
       decoration: BoxDecoration(
@@ -141,23 +185,58 @@ class TopBar extends StatelessWidget {
         vm: window,
         padding: 16,
         child: Row(
-          spacing: compact ? 10 : 20,
+          spacing: gap,
           children: [
             WyrmLogo(showStudio: !compact),
             // Site names and the route are user text: the switcher gives
-            // way before the buttons do.
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: _SiteSwitcher(vm: vm, onSite: onSite, compact: compact),
-            ),
-            if (!compact)
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: _SearchBox(onTap: onSearch, hint: labels.search),
+            // way before the buttons do. It has the room between the logo
+            // and the buttons, less the search box's, and no more.
+            if (compact)
+              Expanded(
+                child: Align(
+                  alignment: .centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppSizes.siteSwitcher,
+                    ),
+                    child: switcher,
+                  ),
+                ),
+              )
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, middle) => Row(
+                    spacing: gap,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.max(
+                            0,
+                            math.min(
+                              AppSizes.siteSwitcher,
+                              middle.maxWidth -
+                                  AppSizes.topBarSearchMin * 2 -
+                                  gap * 2,
+                            ),
+                          ),
+                        ),
+                        child: switcher,
+                      ),
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 520),
+                          child: _SearchBox(
+                            onTap: onSearch,
+                            hint: labels.search,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                    ],
+                  ),
                 ),
               ),
-            const Spacer(),
             if (compact)
               IconButton(
                 onPressed: onSearch,
@@ -191,102 +270,258 @@ final class TopBarLabels {
     this.search = 'Go to a node, action or link',
     this.review = 'Review and apply',
     this.reviewShort = 'Review',
+    this.offline = 'offline',
   });
 
   final String search;
   final String review;
   final String reviewShort;
+
+  /// The state of a site whose broker does not answer.
+  final String offline;
 }
 
+/// The site on screen, and under it the list of the sites to go to.
+///
+/// A site's name and its route are user text, so the box has a bounded
+/// width: the name keeps its room first, the route takes what is left or
+/// is left out, and the state word is never cut. What is cut or left out
+/// is in the tooltip.
 class _SiteSwitcher extends StatelessWidget {
   const _SiteSwitcher({
     required this.vm,
     required this.onSite,
     required this.compact,
+    required this.offline,
   });
 
   final TopBarVm vm;
   final ValueChanged<String> onSite;
   final bool compact;
 
+  /// The word for a site whose broker does not answer.
+  final String offline;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return PopupMenuButton<String>(
-      tooltip: '',
-      onSelected: onSite,
-      color: c.ground2,
-      position: .under,
-      shape: RoundedRectangleBorder(
-        borderRadius: Radii.control,
-        side: BorderSide(color: c.line2),
-      ),
-      itemBuilder: (_) => [
-        for (final s in vm.sites)
-          PopupMenuItem(
-            value: s.site,
+    final nameStyle = mono(size: FontSizes.lg, color: c.text1);
+    final routeStyle = AppText.sm.copyWith(color: c.text4);
+    final stateStyle = AppText.sm.copyWith(color: c.bad);
+    // The gateway first: without it nothing about the site is known, and
+    // the banner under the bar says so.
+    final state = vm.connected && vm.siteAway ? offline : null;
+    final route = vm.siteDetail;
+    final border = BorderSide(color: c.line2);
+    return LayoutBuilder(
+      builder: (context, box) {
+        double width(String text, TextStyle style) =>
+            _textWidth(context, text, style);
+        const gap = AppSpacing.siteParts;
+        // What the name, the route and the state share: the box less its
+        // padding, its mark and its chevron.
+        final inner =
+            box.maxWidth -
+            Insets.field.horizontal -
+            border.width * 2 -
+            MarkSize.regular.side -
+            IconSizes.md -
+            gap * 2;
+        if (inner < -gap) {
+          // A bar this narrow has no room for the box itself.
+          return const SizedBox.shrink();
+        }
+        // The state word gives way only when the name would have no room
+        // beside it: the ring still says it, and the tooltip the word.
+        final stateRoom = state == null ? 0 : width(state, stateStyle) + gap;
+        final showState =
+            state != null && inner - stateRoom >= AppSizes.siteNameMin;
+        final room = showState ? inner - stateRoom : inner;
+        // No room for a name: the mark and the chevron alone.
+        final bare = room < AppSizes.siteNameMin;
+        final name = width(vm.site, nameStyle);
+        final routeRoom = room - name - gap;
+        final showRoute =
+            !compact && route != null && routeRoom >= AppSizes.siteRoute;
+        final whole =
+            !bare &&
+            name <= room &&
+            (state == null || showState) &&
+            (route == null ||
+                (showRoute && width(route, routeStyle) <= routeRoom));
+        return PopupMenuButton<String>(
+          tooltip: whole ? '' : [vm.site, ?route, ?state].join(' · '),
+          onSelected: onSite,
+          color: c.ground2,
+          shadowColor: c.ground0,
+          position: .under,
+          offset: const Offset(0, AppSpacing.xs),
+          menuPadding: Insets.menu,
+          constraints: const BoxConstraints.tightFor(width: AppSizes.menu),
+          shape: RoundedRectangleBorder(
+            borderRadius: Radii.card,
+            side: BorderSide(color: c.line3),
+          ),
+          itemBuilder: (_) => [
+            for (final s in vm.sites)
+              PopupMenuItem(
+                value: s.site,
+                height: AppSizes.siteRow,
+                padding: Insets.menuItem,
+                child: _SiteRow(vm: s, offline: offline),
+              ),
+          ],
+          child: Container(
+            height: 40,
+            padding: Insets.field,
+            decoration: BoxDecoration(
+              color: c.ground2,
+              border: .fromBorderSide(border),
+              borderRadius: Radii.control,
+            ),
             child: Row(
-              spacing: 10,
+              mainAxisSize: .min,
+              spacing: gap,
               children: [
-                Text(
-                  s.site,
-                  style: mono(
-                    weight: s.current ? .w600 : .w400,
-                    color: s.current ? c.text1 : c.text2,
-                  ),
+                StateMark(
+                  mark: vm.connected && !vm.siteAway ? Mark.dot : Mark.ring,
+                  color: !vm.connected
+                      ? c.warn
+                      : vm.siteAway
+                      ? c.bad
+                      : c.good,
                 ),
-                if (s.detail case final d?)
-                  Text(
-                    d,
-                    style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+                if (!bare)
+                  Flexible(
+                    child: Text(
+                      vm.site,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: .ellipsis,
+                      style: nameStyle,
+                    ),
                   ),
+                if (showRoute)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: routeRoom),
+                    child: Text(
+                      route,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: .ellipsis,
+                      style: routeStyle,
+                    ),
+                  ),
+                if (showState)
+                  Text(state, maxLines: 1, softWrap: false, style: stateStyle),
+                AppIconView(
+                  AppIcon.uiChevronDown,
+                  size: IconSizes.md,
+                  color: c.text3,
+                ),
               ],
             ),
           ),
-      ],
-      child: Container(
-        height: 40,
-        padding: Insets.field,
-        decoration: BoxDecoration(
-          color: c.ground2,
-          border: .all(color: c.line2),
-          borderRadius: Radii.control,
-        ),
-        child: Row(
-          mainAxisSize: .min,
-          spacing: 10,
+        );
+      },
+    );
+  }
+}
+
+/// A site of the list: its mark, its name and, when its broker does not
+/// answer, the word for it; under the name, how the site is reached. The
+/// name and the route are cut with `…`, the word never; a row that cuts
+/// one has the whole of it in its tooltip.
+class _SiteRow extends StatelessWidget {
+  const _SiteRow({required this.vm, required this.offline});
+
+  final SiteItemVm vm;
+  final String offline;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final nameStyle = mono(
+      weight: vm.current ? .w600 : .w400,
+      color: vm.current ? c.text1 : c.text2,
+    );
+    final routeStyle = AppText.sm.copyWith(color: c.text4);
+    final stateStyle = AppText.sm.copyWith(color: c.bad);
+    final route = vm.detail;
+    // The menu has one width, so what a row cuts is known without a
+    // layout pass (a menu measures its rows, which a LayoutBuilder
+    // cannot answer).
+    final line =
+        AppSizes.menu - Insets.menuItem.horizontal - Insets.siteRoute.left;
+    final nameRoom =
+        line -
+        (vm.away
+            ? _textWidth(context, offline, stateStyle) + AppSpacing.siteParts
+            : 0);
+    final whole =
+        _textWidth(context, vm.site, nameStyle) <= nameRoom &&
+        (route == null || _textWidth(context, route, routeStyle) <= line);
+    final row = Column(
+      mainAxisSize: .min,
+      crossAxisAlignment: .start,
+      spacing: AppSpacing.siteLines,
+      children: [
+        Row(
+          spacing: AppSpacing.siteParts,
           children: [
             StateMark(
-              mark: vm.connected ? Mark.dot : Mark.ring,
-              color: vm.connected ? c.good : c.warn,
+              mark: vm.state.mark,
+              color: toneColor(c, vm.state.tone),
             ),
-            Flexible(
+            Expanded(
               child: Text(
                 vm.site,
                 maxLines: 1,
+                softWrap: false,
                 overflow: .ellipsis,
-                style: mono(size: FontSizes.lg, color: c.text1),
+                style: nameStyle,
               ),
             ),
-            if (!compact && vm.siteDetail != null)
-              Flexible(
-                child: Text(
-                  vm.siteDetail!,
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                  style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
-                ),
-              ),
-            AppIconView(
-              AppIcon.uiChevronDown,
-              size: IconSizes.md,
-              color: c.text3,
-            ),
+            if (vm.away)
+              Text(offline, maxLines: 1, softWrap: false, style: stateStyle),
           ],
         ),
-      ),
+        if (route != null)
+          Padding(
+            padding: Insets.siteRoute,
+            child: Text(
+              route,
+              maxLines: 1,
+              softWrap: false,
+              overflow: .ellipsis,
+              style: routeStyle,
+            ),
+          ),
+      ],
     );
+    return whole
+        ? row
+        : Tooltip(
+            message: [vm.site, ?route, if (vm.away) offline].join(' · '),
+            child: row,
+          );
   }
+}
+
+/// The width of [text] on one line in [style], as the bar draws it.
+double _textWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
 }
 
 class _SearchBox extends StatelessWidget {
@@ -309,12 +544,18 @@ class _SearchBox extends StatelessWidget {
           border: .all(color: c.line1),
           borderRadius: Radii.control,
         ),
-        // A narrow box drops the key cap, then the hint, never overflows.
+        // A narrow box drops the key cap, then the hint, then the glyph,
+        // never overflows.
         child: LayoutBuilder(
           builder: (context, box) => Row(
             spacing: 10,
             children: [
-              AppIconView(AppIcon.uiSearch, size: IconSizes.md, color: c.text3),
+              if (box.maxWidth >= IconSizes.md)
+                AppIconView(
+                  AppIcon.uiSearch,
+                  size: IconSizes.md,
+                  color: c.text3,
+                ),
               if (box.maxWidth >= 60)
                 Expanded(
                   child: Text(

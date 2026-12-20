@@ -23,7 +23,7 @@ fn framework_action(name: &str) -> bool {
 pub fn reserved_names<D: Driver>() -> Vec<&'static str> {
     let mut v = vec![STATUS, ERROR];
     if D::DIAGNOSTICS {
-        v.extend(diag::names::<D>());
+        v.extend(diag::names(D::DIAG_EXTRA));
     }
     v.extend(FRAMEWORK_ACTIONS);
     v
@@ -32,15 +32,11 @@ pub fn reserved_names<D: Driver>() -> Vec<&'static str> {
 /// [`Driver::actions`] (of a server connection and its devices:
 /// [`Driver::server_actions`]) without names of the framework; level
 /// `config` when the driver left it out.
-pub(super) fn driver_actions<D: Driver>(
-    server: bool,
-    level: Level,
-    kind: &str,
-) -> Vec<(&'static str, ActionMeta)> {
+pub(super) fn driver_actions(drv: Drv, server: bool, level: Level, kind: &str) -> Actions {
     let declared = if server {
-        D::server_actions(level, kind)
+        drv.server_actions(level, kind)
     } else {
-        D::actions(level, kind)
+        drv.actions(level, kind)
     };
     declared
         .into_iter()
@@ -60,8 +56,8 @@ pub(super) fn driver_actions<D: Driver>(
 
 /// [`Driver::root_imports`] without names of the framework; level `config`
 /// and the bound of `import` when the driver left them out.
-pub(super) fn root_imports<D: Driver>() -> Vec<(&'static str, ActionMeta)> {
-    D::root_imports()
+pub(super) fn root_imports(drv: Drv) -> Actions {
+    drv.root_imports()
         .into_iter()
         .filter(|(name, _)| {
             let ok = !framework_action(name);
@@ -81,11 +77,11 @@ pub(super) fn root_imports<D: Driver>() -> Vec<(&'static str, ActionMeta)> {
 /// [`Driver::device_imports`] (with [`Driver::FOLDERS`] only) without
 /// names of the framework; level `config` and the bound of `import` when
 /// the driver left them out.
-pub(super) fn device_imports<D: Driver>() -> Vec<(&'static str, ActionMeta)> {
-    if !D::FOLDERS {
+pub(super) fn device_imports(drv: Drv) -> Actions {
+    if !drv.folders() {
         return Vec::new();
     }
-    D::device_imports()
+    drv.device_imports()
         .into_iter()
         .filter(|(name, _)| {
             let ok = !framework_action(name);
@@ -104,8 +100,8 @@ pub(super) fn device_imports<D: Driver>() -> Vec<(&'static str, ActionMeta)> {
 
 /// [`Driver::point_actions`] without names of the framework; level
 /// `config` when the driver left it out.
-pub(super) fn point_actions<D: Driver>(point: &D::Point) -> Vec<(&'static str, ActionMeta)> {
-    D::point_actions(point)
+pub(super) fn point_actions(drv: Drv, point: &dyn Cfg) -> Actions {
+    drv.point_actions(point)
         .into_iter()
         .filter(|(name, _)| {
             let ok = !framework_action(name);
@@ -135,8 +131,8 @@ pub(super) fn slot_of(meta: &ActionMeta) -> u8 {
 pub(super) const ADD_FOLDER: &str = "add_folder";
 
 /// Names a new device, folder or point may not take: the diagnostics leaves.
-pub(super) fn diag_reserved<D: Driver>(name: &str) -> Result<()> {
-    if D::DIAGNOSTICS && diag::names::<D>().contains(&name) {
+pub(super) fn diag_reserved(drv: Drv, name: &str) -> Result<()> {
+    if drv.diagnostics() && diag::names(drv.diag_extra()).contains(&name) {
         return Err(LinkError::invalid_parameter(format!(
             "{name:?} is reserved (diagnostics)"
         )));
@@ -145,8 +141,8 @@ pub(super) fn diag_reserved<D: Driver>(name: &str) -> Result<()> {
 }
 
 /// A new folder's name: no diagnostics leaf, no action name of the framework.
-pub(super) fn folder_name<D: Driver>(name: &str) -> Result<()> {
-    diag_reserved::<D>(name)?;
+pub(super) fn folder_name(drv: Drv, name: &str) -> Result<()> {
+    diag_reserved(drv, name)?;
     if framework_action(name) {
         return Err(LinkError::invalid_parameter(format!(
             "{name:?} is reserved (action name)"
@@ -172,8 +168,8 @@ pub(super) fn title(id: &str) -> String {
 
 /// The add actions of a level: `(action, kind, name for people)`. One kind:
 /// `add_<noun>`; several: `add_<kind id>`.
-pub(super) fn adds<P: Params>(noun: &str) -> Vec<(String, Kind)> {
-    let kinds = P::kinds();
+pub(super) fn adds(lvl: &dyn Lvl, noun: &str) -> Vec<(String, Kind)> {
+    let kinds = lvl.kinds();
     if kinds.len() == 1 {
         return kinds
             .into_iter()
@@ -203,7 +199,7 @@ pub(super) fn plain(display: &str) -> ActionMeta {
     ActionMeta::new().level(Perm::Config).display(display)
 }
 
-pub(super) fn form<D: Driver>(schema: &[ParamSpec], prefill: Option<&Map>) -> ActionMeta {
+pub(super) fn form(drv: Drv, schema: &[ParamSpec], prefill: Option<&Map>) -> ActionMeta {
     let mut a = ActionMeta::new().level(Perm::Config);
     for s in schema {
         let mut p = s.param_meta(prefill.and_then(|m| m.get(s.name)));
@@ -211,7 +207,7 @@ pub(super) fn form<D: Driver>(schema: &[ParamSpec], prefill: Option<&Map>) -> Ac
             // `edit`: an empty secret keeps the stored one.
             p.required = Some(false);
         }
-        let found = D::choices(s.name);
+        let found = drv.choices(s.name);
         if let Some(first) = found.first() {
             p.placeholder = Some(first.clone());
             let list = format!("Found: {}", found.join(", "));
@@ -269,8 +265,8 @@ pub(super) fn keep_secrets(schema: &[ParamSpec], old: &Value, new: &Value) -> Va
     Value::Map(cand)
 }
 
-pub(super) fn add_form<D: Driver>(schema: &[ParamSpec], display: String) -> ActionMeta {
-    form::<D>(schema, None)
+pub(super) fn add_form(drv: Drv, schema: &[ParamSpec], display: String) -> ActionMeta {
+    form(drv, schema, None)
         .param(
             "name",
             wyrm_core::meta::ParamMeta::of(TypeCode::String)

@@ -1,8 +1,11 @@
 # OPC UA link
 
-The `opcua` link is an **OPC UA client**. It reads and writes the Value
-attribute of nodes on OPC UA servers (PLCs, SCADA servers, machines) and
-shows them as points in the WYRM tree. It runs on the driver framework
+The `opcua` link is an **OPC UA client** and an **OPC UA server** (ADR
+0066). As a client (connection kind `connection`) it reads, by Read
+requests or by subscriptions, and writes the Value attribute of nodes on
+OPC UA servers (PLCs, SCADA servers, machines) and shows them as points in
+the WYRM tree. As a server (connection kind `server`, section 10) it serves
+values of the tree to OPC UA clients (SCADA, HMI, historians). It runs on the driver framework
 (ADR 0004): the framework gives the tree, the `add_*` / `edit` / `remove` /
 `restart` / `stop` / `start` actions, the states, polling, read-back writes
 and the quality ladder. The link does the OPC UA part.
@@ -61,6 +64,10 @@ changes one drops the stored secrets unless it gives them again.
 | `namespace_uri` | `""` | | Points without `ns=`/`nsu=` are in this namespace. The link finds its index by URI on every connect, so a server restart that reorders its namespaces does not break the points. Empty: namespace 0. |
 | `max_nodes_per_read` | 500 | 1…10000 | Nodes per Read request. The link lowers it to the server's `MaxNodesPerRead` (read at connect, i=11705). |
 | `ping_s` | 5.0 | 0.1…3600 | Ping period: a Read of `Server_ServerStatus_State` (i=2259). |
+| `subscribe` | `false` | | Values by an OPC UA subscription instead of reads (section 3a). |
+| `publish_ms` | 1000 | 50…60000 | With `subscribe`: the subscription's publishing interval. |
+| `node_check_s` | 30.0 | 0…3600 | With `subscribe`: how often the items' nodes are read again (NodeClass) to find nodes deleted on the server; 0: never (section 3a). |
+| `mirror`, `mirror_writable`, `mirror_max_nodes`, `mirror_max_monitored` | | | A server's mirror devices only (section 10); a client ignores them. |
 
 ### Point (`add_point`)
 
@@ -72,6 +79,9 @@ changes one drops the stored secrets unless it gives them again.
 | `scale` | 1.0 | not 0 | Value = raw × `scale` + `offset` (numbers and arrays of numbers). |
 | `offset` | 0.0 | | |
 | `unit` | `""` | | `~meta.unit`. |
+| `deadband` | 0.0 | ≥ 0 | With `subscribe`: a change smaller than this (absolute, on the raw value) is not sent. 0: every change. |
+| `data_type` | `auto` | | Server only (section 10): the variable's DataType. |
+| `array` | `false` | | Server only: a one-dimensional array of `data_type`. |
 
 A point without a namespace part uses the device's `namespace_uri`; give
 `ns=0;i=…` for a standard node on such a device. `nsu=<uri>;…` is always
@@ -100,6 +110,38 @@ server; `~meta.type` is `dynamic`, or `number` when `scale`/`offset` is set.
 
 With `scale`/`offset` a number becomes a float. Without them integers stay
 integers.
+
+## 3a. Subscriptions
+
+With `subscribe: true` on a device, its points are monitored items of an
+OPC UA subscription instead of Read requests:
+
+- One subscription per publishing interval (`publish_ms`) per session; the
+  server sends the changes at that interval, a keep-alive about every 10 s,
+  and keeps the subscription ten keep-alives without a Publish request.
+- Each point is a monitored item sampled at its `poll_s` (the sampling
+  interval), queue size 1, with an absolute `deadband` filter when it is
+  above 0.
+- The framework still polls by its plans; a poll creates the items it
+  lacks (CreateMonitoredItems in requests of `max_nodes_per_read`) and
+  answers each point with the item's last notification, with the quality
+  rules of a read (only Good gives a value). A point whose item has sent
+  nothing yet is read once, so a new item has its value at once.
+- An item the server refuses (an unknown node) fails its point with the
+  status; it is asked for again after 30 s.
+- Items that no poll asked for in three sampling periods (at least 60 s:
+  a point removed or edited) are deleted, and a subscription without items.
+- A subscription the server ends (its lifetime ran out) fails the
+  connection with `subscription lost`; the framework reopens the session
+  and the next polls make the subscriptions again.
+- A node deleted on the server: a notification with `BadNodeIdUnknown` or
+  `BadNodeIdInvalid` says so, and since many servers send nothing (the
+  item just falls silent, its last value would stay good), every
+  `node_check_s` (default 30 s; 0: never) one Read of the NodeClass of the
+  device's items (in requests of `max_nodes_per_read`) asks. A node gone
+  either way: its item is deleted and its point fails with "the node is
+  gone from the server (…)", logged once at warn; it is asked for again
+  after 30 s, so a node that comes back is monitored again.
 
 ## 4. Writes
 
@@ -316,12 +358,35 @@ in front of the server that goes silent, slow or drops connections, or
 (security None only) hides the server's `MaxNodesPerRead` from the client
 while the server still enforces it.
 
+**Interop with open62541.** An opt-in test runs the link against another
+OPC UA stack (open62541, C), skipped unless its variables are set:
+
+```
+tool/opcua-interop/build.sh          # open62541 (pinned commit, OpenSSL) into target/opcua-interop
+target/opcua-interop/tutorial_server_variable &      # listens on 4840
+OPCUA_INTEROP_SERVER=opc.tcp://127.0.0.1:4840/ \
+OPCUA_INTEROP_CLIENT=$PWD/target/opcua-interop/ua_client \
+  cargo test -p wyrm-link-opcua --test interop
+```
+
+`OPCUA_INTEROP_SERVER`: the link's client reads `ns=1;s=the.answer`
+(Int32) of open62541's tutorial server by reads and by subscription,
+writes it, sees the write in both, and refuses 0.5 for the Int32 before
+sending it. `OPCUA_INTEROP_CLIENT`: `tool/opcua-interop/ua_client.c`
+connects to the link's server over Basic256Sha256 SignAndEncrypt with a
+certificate made for the run, logs in as the writer, reads, writes and
+reads back a Double point and browses Objects. Run on 2026-12-16 against
+open62541 master `cfc741d`: both pass. Over security None, open62541 ≥ 1.5
+refuses to activate a session on the link's server ("nonce that is too
+short"): async-opcua answers ActivateSession with an empty server nonce on
+the None policy, while open62541 asks for 32 bytes on every policy. Use a
+signed endpoint for such clients (the server's default); open62541 1.4 and
+the link's own client do not check it.
+
 ## 9. Known limits
 
-- **No subscriptions.** OPC UA Subscriptions with MonitoredItems (values
-  pushed by the server) are not used: the driver framework has no way for
-  a client connection to deliver values between polls. The link polls with
-  batched Read requests. (Framework hook needed.)
+- Subscriptions are of data changes only (no events); a node deleted on
+  a server that says nothing is noticed within `node_check_s` (section 3a).
 - **Uncertain is shown as bad** (section 6). (Framework hook needed: a
   quality with a fresh value.)
 - **No certificate leaf.** The thumbprint is in the `error` leaf, the log
@@ -369,3 +434,183 @@ while the server still enforces it.
   It counts the requests with the server's `MaxNodesPerRead` as the last
   open of that endpoint read it (the framework's `poll_timeout` gets no
   transport, so the link keeps that limit per endpoint in the process).
+
+## 10. Server
+
+A connection of kind `server` (`add_server` at the link root) is an OPC UA
+server. It follows the server kinds of the driver framework (ADR 0024, as
+the Modbus slave): its devices are folders, its points are variables, and
+**their values come from the tree**: a `~set` of a point (by an operator, a
+data flow, the scheduler) is the value served, and what an OPC UA client
+writes comes back to the tree as the point's value. To serve values that
+other links read, copy them with a data flow (`subscribe` → `set`), or
+serve their subtree as it is with a mirror device (below).
+
+```
+Objects/<root_name>/<device>/<point>     in namespace namespace_uri
+```
+
+### Server parameters (`add_server`)
+
+| Param | Default | Bounds | Meaning |
+|---|---|---|---|
+| `listen_host` | `127.0.0.1` | | Address to listen on; `0.0.0.0` or `::` for every address (clients are told the host name). |
+| `listen_port` | 4840 | 1…65535 | |
+| `security_mode` | `sign_and_encrypt` | `none`, `sign`, `sign_and_encrypt` | The minimum. `sign_and_encrypt`: Basic256Sha256, Aes128_Sha256_RsaOaep, Aes256_Sha256_RsaPss with SignAndEncrypt; `sign` adds Sign; `none`: one plain endpoint, **only on a loopback `listen_host`**. |
+| `allow_anonymous` | `false` | | Anonymous sessions read and subscribe, never write. |
+| `username` | `""` | | The writer: the only user that writes (points with `writable`). |
+| `password` | `""` | **secret** | With `username`. A wrong login answers after one second. |
+| `user_certs_pem` | `""` | PEM blocks | X.509 user identities: a client that signs its token with the key of one of these certificates logs in with the writer's rights (the token policy is the endpoint's security policy, Basic256Sha256 on a `none` endpoint). Another certificate is refused after one second. |
+| `client_certs_pem` | `""` | PEM blocks | Application certificates of the clients that may use the secured endpoints. |
+| `trust_all_clients` | `false` | | Commissioning: any client certificate is taken (and kept as trusted). Shown as `attr.warning`. |
+| `application_uri` | `urn:wyrm:opcua:server` | a URI | The server's application URI (in its certificate). |
+| `namespace_uri` | `urn:wyrm:opcua:server:data` | a URI | The namespace of the served variables. |
+| `root_name` | `WYRM` | | The folder under Objects. |
+| `max_sessions` | 20 | 1…1000 | |
+
+A username, `user_certs_pem` or `allow_anonymous` is required (else no client could open a
+session). `listen_host`, `listen_port`, `security_mode`, `client_certs_pem`
+and `trust_all_clients` are destinations: an `edit` that changes one drops
+the stored password unless it gives it again.
+
+### Served points
+
+A device of points needs no params (`namespace_uri`, `max_nodes_per_read`,
+`ping_s`, `subscribe` are a client's; `mirror…` makes a mirror device,
+below). A point:
+
+| Param | Used as |
+|---|---|
+| `node_id` | The variable's node id in the server's namespace: `s=Line1.Temp`, `i=1001`, `g=…`, `b=…`, or `nsu=<namespace_uri>;…`. `ns=<n>` and other namespaces are refused: the device fails with why. A node id served twice fails the later device. |
+| `data_type` | `auto`: DataType BaseDataType and the variant follows the value (bool → Boolean, a negative integer → Int64, another → UInt64, float → Double, text → String, bytes → ByteString, an array of one of these; integers and floats mixed → Double; a map is refused). Or one of `Boolean`, `SByte`, `Byte`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64`, `Float`, `Double`, `String`, `DateTime`, `ByteString`: the tree's value is converted with the rules of section 4 (lossy conversions refused). |
+| `array` | With a `data_type`: a one-dimensional array (ValueRank 1). |
+| `scale`, `offset` | The server serves `(v − offset) / scale`; a client's raw value comes back as `raw × scale + offset`. |
+| `writable` | The writer may write it (AccessLevel CurrentWrite). Every served point takes `~set` from the tree at level write. |
+| `unit` | `~meta.unit` and the variable's description. |
+| `poll_s`, `deadband` | Not used. |
+
+A point the tree never set reads `BadWaitingForInitialData`. The tree
+publishes what a client reads, seen through the scaling: a set of 1.2 into
+an `Int16` with scale 0.1 serves 12 and publishes 1.2000000000000002.
+
+A client's Write: only the Value attribute, no IndexRange, only the
+writer, only a `writable` point. It goes to the connection's owner task in
+one order with the tree's sets; the framework publishes the new value, then
+the client gets `Good`. A value that does not fit answers
+`BadTypeMismatch`, a write that waited 5 s `BadTimeout`. Each write is
+logged at info by device and point (never the value) and counted in the
+diagnostics. Reads and subscriptions are answered by the server from its
+address space.
+
+### Mirror devices
+
+A device of a server with `mirror` serves a subtree of this broker's tree
+as it is, without a point per value: the points of other links (Modbus,
+BACnet, meters), data flows. The link reads that subtree as a requester
+(ADR 0013), through `list` and `subscribe` like any client of the tree, so
+it needs a grant: `sys/links/<id>/~act/grant {path, level}` with level
+`read` on the prefix (or above it), `write` to take writes.
+
+| Device param | Default | Bounds | Meaning |
+|---|---|---|---|
+| `mirror` | `""` | a tree key | `wy/{site}/downstream/<link>[/<path>]` (or `wy/{site}/dataflows/…`); a trailing `/**` is the same. `{site}` is this broker's site. Plain segments, never `sys`, never the link's own subtree. |
+| `mirror_writable` | `false` | | The writer's Writes go out as `~set`. |
+| `mirror_max_nodes` | 1000 | 1…10 000 | Folders and variables served; more are left out (counted). |
+| `mirror_max_monitored` | 500 | 1…10 000 | Variables followed at once. |
+
+```
+Objects/<root_name>/<device>/<child>/<grandchild>…     node ids: s=<tree key>
+```
+
+- **Structure.** The device's folder is the prefix. Every node below it is
+  listed one level at a time (`~meta?view=list` and the list's live
+  events): a node with a value type is a variable, one without is a folder,
+  and a node with children is listed in turn (16 levels at most). A node
+  added in the tree appears, a removed one goes (a variable reads
+  `BadNodeIdUnknown` first, so a client that monitors it is told). A
+  variable's node id is its tree key in the server's namespace
+  (`nsu=urn:wyrm:opcua:server:data;s=wy/plant/downstream/modbus/plc1/temp`),
+  so served points may not use string ids that start with `wy/`. DataType
+  from `~meta.type`: `number` → Double, `bool` → Boolean, `string` →
+  String, `binary` → ByteString, others BaseDataType (the variant follows
+  the value as `auto`; a map reads `BadTypeMismatch`). `~meta.unit` is the
+  description.
+- **Values, lazily.** A variable is subscribed in the tree only while a
+  client monitors it, or for 30 s after a Read; a new monitored item or a
+  Read waits up to 2 s for the first value. Unmonitored variables cost one
+  node and nothing else. One more variable than `mirror_max_monitored`
+  answers `BadTooManyMonitoredItems` (monitored item) or
+  `BadResourceUnavailable` (Read).
+- **Quality.** `good` → Good; `uncertain/stale` →
+  UncertainLastUsableValue, other uncertain → Uncertain; `bad/comm_fail` →
+  BadCommunicationError, `bad/disconnected` → BadNotConnected,
+  `bad/device_error` → BadDeviceFailure, `bad/config_error` →
+  BadConfigurationError, other bad → Bad. The source timestamp is the
+  sample's. A link that went away reads BadNoCommunication.
+- **Writes.** Only with `mirror_writable`, only to a node whose
+  `~meta.writable` is `write`, only from the writer (`username`), only
+  within a `write` grant: the variable is writable (AccessLevel
+  CurrentWrite) only then, and the `~set` is signed with the link's
+  requester key (subject `link:<id>`), so the target link checks the grant
+  again and its audit names the opcua link. Otherwise `BadNotWritable` or
+  `BadUserAccessDenied`. The answer waits for the target link's reply (at
+  most 5 s: `BadTimeout`); a refusal maps to `BadUserAccessDenied`
+  (permission), `BadTypeMismatch` (a value it refused), `BadNodeIdUnknown`,
+  `BadResourceUnavailable` (busy), else `BadCommunicationError`. Logged at
+  info by key, never the value.
+- A mirror device has no points (one with points is refused), and two
+  mirrors of one server may not overlap. Without a read grant the device
+  fails with why.
+- Device action `mirror_status` (read): `{prefix, nodes, left_out,
+  monitored, refused, writable, error?}`.
+
+```json5
+devices: {
+  plant: { mirror: "wy/{site}/downstream/modbus", mirror_writable: true },
+}
+// and: sys/links/opcua/~act/grant {path: "wy/{site}/downstream/modbus", level: "write"}
+```
+
+### Certificates
+
+The server's certificate is made on its first open in the link's
+`data_dir`: `opcua-pki/server-<hash>/own/cert.der` (self-signed, RSA 2048,
+10 years, SAN the application URI, the host's names and the listen
+address) with its key in `private/private.pem` (0600); the log shows its
+thumbprint. Trust it on each client.
+
+A client certificate the server does not know is refused and kept in
+`rejected/`:
+
+| Node | Action | Level | Args | Result |
+|---|---|---|---|---|
+| server connection | `rejected_clients` | config | — | `[{file, thumbprint}]` |
+| server connection | `trust_client` | config | `thumbprint` (SHA-1 hex) | `{trusted: true}`; the client connects on its next try, no restart |
+
+An example (`wyrmd.json5` link params): a server on every address with the
+writer and a device of two points, one a flow keeps up to date.
+
+```json5
+{
+  connections: {
+    scada: {
+      kind: "server",
+      listen_host: "0.0.0.0",
+      username: "scada",
+      password: "…",
+      devices: {
+        boiler: {
+          points: {
+            temp: { node_id: "s=Boiler.Temp", data_type: "Double", unit: "°C" },
+            setpoint: { node_id: "s=Boiler.Setpoint", data_type: "Double", writable: true },
+          },
+        },
+      },
+    },
+  },
+}
+```
+
+Not served: methods, events and alarms, history, per-user rights
+beyond reader and writer (X.509 users are writers), reverse connect, discovery
+registration.

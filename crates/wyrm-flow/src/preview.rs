@@ -23,7 +23,7 @@ use crate::def::FlowDef;
 use crate::nodes::{Io, Mode, Ports, Sandbox};
 use crate::runtime::{self, Running};
 use crate::watch::{self as live, Probe, Ticket, Watches};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -75,23 +75,27 @@ pub fn start(
     // reads only: no tokens, so not even a stray command could prove a right
     let client = WyrmClient::new(ctx.client().clone());
     let (ptx, prx) = mpsc::unbounded_channel();
+    let (io_ctx, io_site, io_flow) = (ctx.clone(), site.to_owned(), format!("~preview/{}", def.id));
     let run = runtime::start(
         def,
         ports,
         &BTreeMap::new(),
-        |_node, inject| Io {
+        Arc::new(move |_node, inject| Io {
             client: client.clone(),
-            ctx: ctx.clone(),
-            site: site.to_owned(),
-            flow: format!("~preview/{}", def.id),
+            ctx: io_ctx.clone(),
+            site: io_site.clone(),
+            flow: io_flow.clone(),
+            guard: None,
             inject,
-        },
+        }),
         ptx,
         Some(artifacts),
         probe.clone(),
         &mode,
         // a draft has no `~val`: its counters are never published
         Arc::new(runtime::FlowStats::default()),
+        // nor its progress (ADR 0076): its steps report for its own blocks only
+        crate::progress::Progress::quiet(def),
     )
     .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
     Ok(Preview {
@@ -99,7 +103,7 @@ pub fn start(
         probe,
         hold,
         panics: prx,
-        nodes: def.nodes.len(),
+        nodes: def.running().count(),
     })
 }
 
@@ -107,7 +111,7 @@ impl Preview {
     /// Stream its rows through `out` until it ends; `ticket` holds its place in the registry.
     pub fn spawn(
         self,
-        only: Option<BTreeSet<String>>,
+        only: Option<live::Only>,
         period: Duration,
         ticket: Ticket,
         out: ReplySink,

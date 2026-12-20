@@ -11,8 +11,8 @@ sequenceDiagram
     participant UI as SitesPage
     participant VM as SitesPageConnector
     participant A1 as ShowSitesAction
-    participant A2 as UnwatchKeysAction
-    participant A3 as SetSelectedPeerAction
+    participant A2 as HideSitesAction
+    participant A3 as PickSiteNodeAction
     participant A4 as SitesGoAction
     participant ST as AppState
 
@@ -20,20 +20,24 @@ sequenceDiagram
     UI->>VM: onShow()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchSync(WatchKeysAction)
+    A1->>ST: dispatchSync(RewatchSitesAction)
     A1->>ST: dispatchAndWait(RetrieveLinksAction)
     A1->>ST: dispatchAndWait(RetrieveQuarantineAction)
     A1->>ST: dispatchAndWait(RetrievePeersAction)
+    A1->>ST: dispatchAndWait(RetrieveOutputTreeAction)
 
     User->>UI: onHide
     UI->>VM: onHide()
     VM->>A2: dispatchSync
-    A2->>ST: copyWith(live.watched)
+    A2->>ST: copyWith(peers.watching)
+    A2->>ST: dispatchSync(UnwatchKeysAction)
 
     User->>UI: onNode
     UI->>VM: onNode()
-    VM->>A3: dispatchSync
-    A3->>ST: copyWith(peers.selectedPeer)
+    VM->>A3: dispatch
+    Note over A3: async
+    A3->>ST: dispatchSync(_Picked)
+    A3->>ST: dispatchAndWait(RetrieveOutputTreeAction)
 
     User->>UI: onGo
     UI->>VM: onGo()
@@ -45,8 +49,8 @@ sequenceDiagram
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
 | `onShow` | `ShowSitesAction` | — |
-| `onHide` | `UnwatchKeysAction` | `live.watched` |
-| `onNode` | `SetSelectedPeerAction` | `peers.selectedPeer` |
+| `onHide` | `HideSitesAction` | `peers.watching` |
+| `onNode` | `PickSiteNodeAction` | — |
 | `onGo` | `SitesGoAction` | — |
 
 `?` marks a dispatch that only runs under a condition.

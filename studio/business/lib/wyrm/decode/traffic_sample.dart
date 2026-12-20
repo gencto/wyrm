@@ -5,13 +5,13 @@ import 'package:models/traffic_sample.dart';
 import 'decoded.dart';
 
 /// One [TrafficSample] from the live values of the six rate keys of `sys`
-/// (`messages_in_per_second`, `messages_out…`, `frames_in…`,
+/// by key (`messages_in_per_second`, `messages_out…`, `frames_in…`,
 /// `frames_out…`, `data_in…`, `data_out…`, in that order), at the newest
 /// of their times. Null (valid) while one has not arrived; a value that is
 /// not a number is [Invalid] with its key.
-Decoded<TrafficSample?> trafficSampleOf(List<(String, LiveValue?)> rates) {
+Decoded<TrafficSample?> trafficSampleOf(Map<String, LiveValue?> rates) {
   final n = <double>[];
-  for (final (key, v) in rates) {
+  for (final MapEntry(:key, value: v) in rates.entries) {
     switch (v?.value) {
       case null:
         return const Valid(null);
@@ -24,8 +24,8 @@ Decoded<TrafficSample?> trafficSampleOf(List<(String, LiveValue?)> rates) {
   if (n.length != 6) {
     return const Invalid('sys', '', 'not six rates');
   }
-  final time = rates
-      .map((r) => r.$2!.time)
+  final time = rates.values
+      .map((r) => r!.time)
       .reduce((a, b) => a.isAfter(b) ? a : b);
   return Valid(
     TrafficSample(

@@ -1,4 +1,3 @@
-import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/live_set.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection;
 
@@ -34,7 +33,7 @@ class FollowSitesAction extends Action {
         !site.reaches(SiteSection.downstream, Perm.list)) {
       after = const LiveSet();
     } else {
-      after = LiveSet(lists: ['wy/$home/downstream'].lock);
+      after = sitesLiveSet(home, site.choices);
     }
     if (after == before) {
       return null;

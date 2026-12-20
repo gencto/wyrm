@@ -1,0 +1,30 @@
+[package]
+name = "wyrm-uplink"
+description = "The core of the uplink links (ADR 0035, 0074): upstreams with a selection, a rate per point, a bounded queue, an MQTT 3.1.1 client and the common status; each platform is a link crate with its own Platform (links/uplink-mqtt, links/uplink-sparkplug, …)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# `testkit`: a host on a `BufferHost`, a fake MQTT broker and a fake HTTP server on loopback,
+# for the links' tests.
+testkit = []
+
+[dependencies]
+thiserror = { workspace = true }
+# Only crates that build for wasm32-unknown-unknown: every uplink link runs as a WASM component too.
+wyrm-core.workspace = true
+wyrm-link-api.workspace = true
+# The bounded HTTP/1.1 client over the host's TCP/TLS, and UTC text of a time.
+wyrm-history-sync.workspace = true
+# JSON payloads for the platforms (the WYRM wire stays CBOR, principle 5).
+serde_json.workspace = true
+# Bytes of a value in JSON.
+base64.workspace = true
+
+[lints]
+workspace = true

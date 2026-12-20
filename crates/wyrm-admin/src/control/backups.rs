@@ -4,7 +4,7 @@
 //!   the one job that may run; `sys/backups/<id>` shows `status`,
 //!   `progress`, `step`, `size`, `sha256`, `created`, `expires`, `error`.
 //!   `estimate` gives the bytes of each section before anything is made.
-//! * `sys/backups/<id>`: `download_part {offset, len}` (as ADR 0028: up to
+//! * `sys/backups/<id>`: `download_part {offset, length?}` (as ADR 0028: up to
 //!   16 MiB a part, `{data, offset, size, eof}`), `remove`.
 //! * Files stay in `data_dir/backups` (0700) for `backups.keep_days` within
 //!   `backups.max_mb` (oldest removed first; a pinned one never).
@@ -1776,9 +1776,10 @@ impl Control {
         let skipped = w
             .manifest
             .section(SectionName::Data)
-            .and_then(|s| s.info.get("skipped"))
-            .and_then(serde_json::Value::as_u64)
-            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
+            .and_then(|s| {
+                serde_json::from_value::<DataInfo>(serde_json::Value::Object(s.info.clone())).ok()
+            })
+            .map_or(0, |i| u32::try_from(i.skipped).unwrap_or(u32::MAX));
         Ok(LinkBackup {
             link: id.to_owned(),
             version: package.map(|p| p.version).unwrap_or_default(),
@@ -2229,7 +2230,7 @@ pub(super) struct DownloadPart {
     #[param(display = "Offset (bytes)")]
     pub offset: u64,
     #[param(display = "Length (bytes)", desc = "default 4 MiB, at most 16 MiB")]
-    pub len: Option<u64>,
+    pub length: Option<u64>,
 }
 
 /// A passphrase argument as the bytes a backup is sealed or opened with.
@@ -2591,7 +2592,7 @@ pub(super) async fn invoke(
                 .ok_or_else(|| PartError::NotFound((*id).to_owned()))?;
             may_download(&job, remote)?;
             let a = DownloadPart::decode(args)?;
-            let (offset, len) = (a.offset, a.len.unwrap_or(DEFAULT_PART));
+            let (offset, len) = (a.offset, a.length.unwrap_or(DEFAULT_PART));
             let (ctl2, id2) = (ctl.clone(), (*id).to_owned());
             let (data, size) =
                 tokio::task::spawn_blocking(move || ctl2.backup_part(&id2, offset, len))
@@ -2642,6 +2643,15 @@ pub(super) async fn invoke(
         }
         _ => super::restore::invoke(ctl, rest, action, args, sub).await,
     }
+}
+
+/// The `info` of a link backup's `data` section as [`Control::stage_link_data`]'s caller writes
+/// it; `files` is shown, never read back.
+#[derive(serde::Deserialize)]
+struct DataInfo {
+    /// Entries that are not files, not copied.
+    #[serde(default)]
+    skipped: u64,
 }
 
 #[cfg(test)]
@@ -3032,15 +3042,15 @@ mod tests {
                     .map(|(k, v)| ((*k).to_owned(), v.clone()))
                     .collect(),
             ))
-            .map(|a| (a.offset, a.len))
+            .map(|a| (a.offset, a.length))
         };
         assert_eq!(part(&[("offset", Value::UInt(8))]), Ok((8, None)));
         assert_eq!(part(&[]).unwrap_err().field, "offset");
         assert_eq!(
-            part(&[("offset", Value::UInt(0)), ("length", Value::UInt(1))])
+            part(&[("offset", Value::UInt(0)), ("len", Value::UInt(1))])
                 .unwrap_err()
                 .field,
-            "length"
+            "len"
         );
     }
 

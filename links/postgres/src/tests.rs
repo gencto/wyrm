@@ -34,10 +34,17 @@ fn params_are_checked() {
         c.insert(k.into(), v);
         Pg::check(&c).unwrap_err()
     };
+    // a null number is refused, not read as the default
+    assert!(with("port", Value::Null).contains("port"));
+    assert!(with("timeout_ms", Value::Null).contains("timeout_ms"));
     assert!(with("oops", Value::UInt(1)).contains("oops"));
     assert!(with("host", Value::from("db.example.com")).contains("in the clear"));
     assert!(with("sslmode", Value::from("prefer")).contains("sslmode"));
     assert!(with("port", Value::UInt(0)).contains("port"));
+    // a flag that is no true/false is refused, not read as its default
+    assert!(with("create_table", Value::from("no")).contains("create_table"));
+    assert!(with("insecure_plaintext", Value::from("yes")).contains("insecure_plaintext"));
+    assert!(with("database", Value::UInt(1)).contains("database"));
     for bad in ["a-b", "x.y.z", "1t", "t;drop", "\"t\""] {
         assert!(with("table", Value::from(bad)).contains("table"), "{bad}");
     }
@@ -91,7 +98,7 @@ fn upsert_escapes_and_dedups() {
 
 /// One backend message.
 fn msg(kind: u8, body: &[u8]) -> Vec<u8> {
-    frame(kind, body)
+    frame(kind, body).unwrap()
 }
 
 fn read_exact(s: &mut TcpStream, n: usize) -> Option<Vec<u8>> {

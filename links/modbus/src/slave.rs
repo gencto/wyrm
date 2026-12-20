@@ -468,7 +468,9 @@ async fn serve_tcp(
         Ok(()) => "listener closed".to_owned(),
         Err(e) => format!("listener: {e}"),
     };
-    let _ = down.send(Msg::Down(why)).await;
+    if let Err(e) = down.send(Msg::Down(why)).await {
+        debug!("slave listener down, nobody to tell: {e}");
+    }
 }
 
 async fn serve_rtu(stream: tokio_serial::SerialStream, front: Front, down: mpsc::Sender<Msg>) {
@@ -479,7 +481,9 @@ async fn serve_rtu(stream: tokio_serial::SerialStream, front: Front, down: mpsc:
         Ok(()) => "serial port closed".to_owned(),
         Err(e) => format!("serial port: {e}"),
     };
-    let _ = down.send(Msg::Down(why)).await;
+    if let Err(e) = down.send(Msg::Down(why)).await {
+        debug!("slave serial port down, nobody to tell: {e}");
+    }
 }
 
 /// `true` → 1.
@@ -632,8 +636,10 @@ impl Slave {
                 .map(Word::whole)
                 .collect()
         };
-        self.put(unit, p.table, p.addr, &words, false).map_err(|_| {
-            DriverError::Point("an overlapping point cannot hold the words of that value".into())
+        self.put(unit, p.table, p.addr, &words, false).map_err(|e| {
+            DriverError::Point(format!(
+                "an overlapping point cannot hold the words of that value ({e})"
+            ))
         })
     }
 
@@ -707,7 +713,9 @@ impl Slave {
         Remote {
             dev,
             done: Some(Box::new(move || {
-                let _ = reply.send(answer);
+                if reply.send(answer).is_err() {
+                    debug!("slave: the master's request ended before its answer");
+                }
             })),
         }
     }
@@ -873,7 +881,8 @@ impl Slave {
     /// A master write of `w` from `a`, checked first (see [`Slave::put`]):
     /// nothing changes on a refusal.
     fn write(&mut self, unit: u8, table: Table, a: u16, w: &[u16]) -> Result<(), ExceptionCode> {
-        let n = u16::try_from(w.len()).map_err(|_| ExceptionCode::IllegalDataValue)?;
+        let n = u16::try_from(w.len())
+            .map_err(|std::num::TryFromIntError { .. }| ExceptionCode::IllegalDataValue)?;
         self.check_write(unit, table, a, n)?;
         let words: Vec<Word> = w.iter().map(|v| Word::whole(*v)).collect();
         self.put(unit, table, a, &words, true)

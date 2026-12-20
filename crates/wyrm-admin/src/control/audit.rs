@@ -175,28 +175,18 @@ pub(super) async fn watch_audit(ctl: Arc<Control>, ctx: LinkCtx) {
         } else {
             0
         };
-        let Ok(Value::Map(m)) = wyrm_core::codec::from_slice::<Value>(&s.payload().to_bytes())
+        let Some(ev) = wyrm_core::codec::from_slice::<Value>(&s.payload().to_bytes())
+            .ok()
+            .and_then(LinkEvent::read)
         else {
             continue;
         };
-        let text = |k: &str| match m.get(k) {
-            Some(Value::Str(v)) => cut(v.clone(), AUDIT_MAX_TEXT),
-            _ => String::new(),
-        };
-        let status = match m.get("status") {
-            Some(Value::UInt(u)) => u8::try_from(*u).unwrap_or(u8::MAX),
-            _ => u8::MAX,
-        };
-        let hash = match m.get("args_hash") {
-            Some(Value::Bytes(b)) => hex::encode(b),
-            _ => String::new(),
-        };
+        let text = |v: Option<String>| v.map(|v| cut(v, AUDIT_MAX_TEXT)).unwrap_or_default();
+        let status = ev.status.unwrap_or(u8::MAX);
+        let hash = ev.args_hash.map(hex::encode).unwrap_or_default();
         // The link's own clock and `sub` are claims; the admin's clock is the
         // record time, and a key outside the link's subtree is flagged.
-        let key = match m.get("key") {
-            Some(Value::Str(v)) => cut(v.clone(), AUDIT_MAX_KEY),
-            _ => String::new(),
-        };
+        let key = ev.key.map(|v| cut(v, AUDIT_MAX_KEY)).unwrap_or_default();
         let root = if link == FLOWS_LINK {
             format!("wy/{}/dataflows", ctl.cfg.site)
         } else if link == STORAGE_LINK {
@@ -205,21 +195,18 @@ pub(super) async fn watch_audit(ctl: Arc<Control>, ctx: LinkCtx) {
             format!("wy/{}/downstream/{link}", ctl.cfg.site)
         };
         let in_subtree = key == root || key.starts_with(&format!("{root}/"));
-        let link_t = match m.get("t") {
-            Some(Value::UInt(t)) => t.to_string(),
-            _ => "-".into(),
-        };
-        let mut suppressed = match m.get("suppressed") {
-            Some(Value::UInt(n)) => format!(" suppressed:{n}"),
-            _ => String::new(),
-        };
+        let link_t = ev.t.map_or_else(|| "-".into(), |t| t.to_string());
+        let mut suppressed = ev
+            .suppressed
+            .map(|n| format!(" suppressed:{n}"))
+            .unwrap_or_default();
         if dropped > 0 {
             suppressed.push_str(&format!(" dropped_by_broker:{dropped}"));
         }
         let rec = AuditRecord {
             t: now_us(),
-            sub: format!("claimed:{}", text("sub")),
-            op: crate::audit::claimed_op(&text("op")),
+            sub: format!("claimed:{}", text(ev.sub)),
+            op: crate::audit::claimed_op(&text(ev.op)),
             key,
             status,
             detail: format!(
@@ -233,6 +220,41 @@ pub(super) async fn watch_audit(ctl: Arc<Control>, ctx: LinkCtx) {
         if let Err(e) = ctl.audit.push_record(rec).await {
             warn!("audit write failed: {e}");
         }
+    }
+}
+
+/// A link's own audit event (`sys/audit/<link>`): the claim of another process, maybe of
+/// another version. Each field is read on its own, and one that is absent or of the wrong
+/// type is left empty (`status` reads as 255), so a record is never lost for one field
+/// (rule 10); what is no map is no event.
+struct LinkEvent {
+    sub: Option<String>,
+    op: Option<String>,
+    status: Option<u8>,
+    args_hash: Option<Vec<u8>>,
+    key: Option<String>,
+    t: Option<u64>,
+    suppressed: Option<u64>,
+}
+
+impl LinkEvent {
+    fn read(v: Value) -> Option<Self> {
+        fn field<T: wyrm_core::decode::ArgValue>(
+            r: &mut wyrm_core::decode::Record,
+            name: &str,
+        ) -> Option<T> {
+            r.opt(name).unwrap_or_default()
+        }
+        let mut r = wyrm_core::decode::Record::new(v).ok()?;
+        Some(Self {
+            sub: field(&mut r, "sub"),
+            op: field(&mut r, "op"),
+            status: field(&mut r, "status"),
+            args_hash: field(&mut r, "args_hash"),
+            key: field(&mut r, "key"),
+            t: field(&mut r, "t"),
+            suppressed: field(&mut r, "suppressed"),
+        })
     }
 }
 

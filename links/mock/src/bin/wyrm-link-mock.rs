@@ -45,7 +45,7 @@ async fn main() -> Result<(), zenoh::Error> {
     for k in &args.admin_keys {
         let bytes: [u8; 32] = hex::decode(k)?
             .try_into()
-            .map_err(|_| "admin key must be 32 bytes")?;
+            .map_err(|v: Vec<u8>| format!("admin key must be 32 bytes, not {}", v.len()))?;
         lcfg.admin_keys.push(VerifyingKey::from_bytes(&bytes)?);
     }
     if lcfg.admin_keys.is_empty() {

@@ -94,6 +94,7 @@ enum AppIcon {
   uiMore('ui_more'),
   uiPair('ui_pair'),
   uiPin('ui_pin'),
+  uiPipeline('ui_pipeline'),
   uiProfile('ui_profile'),
   uiRestore('ui_restore'),
   uiSearch('ui_search'),
@@ -101,6 +102,7 @@ enum AppIcon {
   uiShield('ui_shield'),
   uiSpinner('ui_spinner'),
   uiSun('ui_sun'),
+  uiTrend('ui_trend'),
   uiUpload('ui_upload'),
   uiView('ui_view'),
 

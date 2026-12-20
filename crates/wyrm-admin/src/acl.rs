@@ -123,6 +123,10 @@ pub struct Peers {
     /// sites' `sys`) at `config`; every upstream gets `write` on the other
     /// sections (ADR 0018).
     pub config_from: Vec<String>,
+    /// Upstream sites (of `config_from`) whose dataflows' key this broker trusts at `config` on
+    /// its `sys` and `downstream` (ADR 0075): a flow there runs config actions here. The ACL
+    /// needs no rule of its own: the requests are those `config_from` already lets in.
+    pub flow_config_from: Vec<String>,
     /// The QUIC peer listener is open: a warm standby of this site (CN
     /// `standby:<site>`, a certificate only the site's own CA can issue) may
     /// query `sys/replication/**` and watch the broker token, nothing else

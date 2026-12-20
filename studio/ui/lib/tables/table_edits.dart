@@ -199,10 +199,18 @@ enum TableRefusal {
 }
 
 /// What an edit gives: the new table, or why it is refused.
-typedef TableEdit = ({TableDataVm? table, TableRefusal? refused});
+final class TableEdit {
+  const TableEdit._(this.table, this.refused);
 
-TableEdit _ok(TableDataVm t) => (table: t, refused: null);
-TableEdit _no(TableRefusal why) => (table: null, refused: why);
+  /// The new table; null when the edit is refused.
+  final TableDataVm? table;
+
+  /// Why the edit is refused; null when it is done.
+  final TableRefusal? refused;
+}
+
+TableEdit _ok(TableDataVm t) => TableEdit._(t, null);
+TableEdit _no(TableRefusal why) => TableEdit._(null, why);
 
 /// The weight of the cells of [t] as the engine counts it (`size` in
 /// `table.rs`): null and a bool 1, a number 9, a text its UTF-8 bytes + 3,

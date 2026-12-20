@@ -129,7 +129,6 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         ),
         user: FieldVm(
           value: login.user,
-          validator: requiredValidator.call,
           onChanged: (v) => dispatchSync(SetUserAction(v)),
           enabled: !busy,
         ),
@@ -137,7 +136,6 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         // made the user chose it, and the gateway is the one that checks it.
         password: FieldVm(
           value: login.password,
-          validator: requiredValidator.call,
           onChanged: (v) => dispatchSync(SetPasswordAction(v)),
           enabled: !busy,
         ),

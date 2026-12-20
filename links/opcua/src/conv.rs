@@ -41,11 +41,15 @@ pub fn parse_node(s: &str) -> Result<NodeRef, String> {
         (Ns::Uri(uri.to_owned()), rest)
     } else if let Some(r) = s.strip_prefix("ns=") {
         let (n, rest) = r.split_once(';').ok_or_else(bad)?;
-        (Ns::Index(n.parse::<u16>().map_err(|_| bad())?), rest)
+        let index = n
+            .parse::<u16>()
+            .map_err(|e| format!("{}: namespace {n:?}: {e}", bad()))?;
+        (Ns::Index(index), rest)
     } else {
         (Ns::Device, s)
     };
-    let id = Identifier::from_str(rest).map_err(|_| bad())?;
+    // the library's error is `()`: no reason to keep
+    let id = Identifier::from_str(rest).map_err(|()| bad())?;
     if matches!(&id, Identifier::String(u) if u.is_empty()) {
         return Err(bad());
     }
@@ -313,10 +317,10 @@ fn integer(v: &Value, min: i128, max: i128, name: &str) -> Result<i128, String> 
             if (f - r).abs() > 4.0 * f64::EPSILON * r.abs().max(1.0) {
                 return Err(format!("{f} has a fraction; {name} takes whole numbers"));
             }
-            if r < -1.8e19 || r > 1.9e19 {
-                return Err(format!("{f} does not fit {name}"));
-            }
-            r as i128
+            // above 2^53 a float no longer holds every integer: send it as an integer
+            i128::from(
+                wyrm_core::value::whole(r).map_err(|e| format!("{f} does not fit {name}: {e}"))?,
+            )
         }
         _ => return Err(format!("expected a number for {name}")),
     };
@@ -372,7 +376,7 @@ fn scalar(v: &Value, t: VariantScalarTypeId) -> Result<Variant, String> {
         T::DateTime => match v {
             Value::Str(s) => Variant::DateTime(Box::new(
                 DateTime::parse_from_rfc3339(s)
-                    .map_err(|_| format!("{s:?} is not an RFC 3339 time"))?,
+                    .map_err(|e| format!("{s:?} is not an RFC 3339 time: {e}"))?,
             )),
             _ => return Err("expected an RFC 3339 string for DateTime".into()),
         },
@@ -385,8 +389,11 @@ fn scalar(v: &Value, t: VariantScalarTypeId) -> Result<Variant, String> {
 }
 
 /// An integer already checked against the type's range.
-fn fit<T: TryFrom<i128>>(n: i128, name: &str) -> Result<T, String> {
-    T::try_from(n).map_err(|_| format!("{n} is out of range for {name}"))
+fn fit<T: TryFrom<i128, Error = std::num::TryFromIntError>>(
+    n: i128,
+    name: &str,
+) -> Result<T, String> {
+    T::try_from(n).map_err(|e| format!("{n} is out of range for {name}: {e}"))
 }
 
 /// A finite number; an integer beyond 2^53 does not fit a double exactly.

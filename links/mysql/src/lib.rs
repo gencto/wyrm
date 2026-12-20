@@ -18,31 +18,23 @@
 use sha1::Sha1;
 use sha2::Digest;
 use std::collections::HashMap;
+use wyrm_core::args::{ArgValue, Fault};
+use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
 use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
-use wyrm_link_api::{ConnId, Host};
+use wyrm_link_api::{ConnId, Host, Level};
 
 /// The app: `Portable<MySync>` embedded or as a process, `export!(MySync)` in WASM.
 pub type MySync = SyncApp<My>;
 
-const KEYS: [&str; 10] = [
-    "host",
-    "port",
-    "database",
-    "user",
-    "table",
-    "ssl",
-    "ca_pem",
-    "timeout_ms",
-    "create_table",
-    "insecure_plaintext",
-];
 const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 /// The longest key that fits the primary key (utf8mb4, InnoDB's 3072 bytes).
 const MAX_KEY: usize = 700;
 /// The largest packet either side sends (one packet per statement, no splitting).
 const MAX_PACKET: usize = (1 << 24) - 1;
+/// [`MAX_PACKET`] as the handshake's 32-bit little-endian field.
+const MAX_PACKET_LE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0x00];
 /// utf8mb4_general_ci: MySQL and MariaDB both know it.
 const UTF8MB4: u8 = 45;
 
@@ -67,13 +59,22 @@ struct Cfg {
     create_table: bool,
 }
 
-fn text(cfg: &Map, key: &str) -> Result<Option<String>, String> {
-    match cfg.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.trim().to_owned())),
-        Some(_) => Err(format!("params.{key}: text")),
-    }
+/// A text param, trimmed; absent, `null` and blank are `None`.
+fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
+    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
+    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// A number param; absent is `None`, `null` (no number) is refused.
+fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
+    r.present(key)
+        .map(|mut v| T::from_value(&mut v))
+        .transpose()
+}
+
+/// A true/false param; absent and `null` are `default`.
+fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
+    r.or(key, default).map_err(|e| format!("params.{e}"))
 }
 
 /// A plain identifier, quoted with backticks.
@@ -89,24 +90,19 @@ fn ident(s: &str, what: &str) -> Result<String, String> {
 }
 
 fn parse(cfg: &Map) -> Result<Cfg, String> {
-    if let Some(k) = cfg.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(format!("params.{k}: unknown"));
-    }
-    let host = text(cfg, "host")?.ok_or("params.host: the server")?;
-    let port = match cfg.get("port") {
-        None => 3306,
-        Some(v) => v
-            .to_int::<u16>()
-            .ok()
-            .filter(|p| *p >= 1)
-            .ok_or("params.port: 1 to 65535")?,
-    };
-    let tls = match text(cfg, "ssl")?.as_deref() {
+    let mut r = Record::of(cfg.clone());
+    let host = text(&mut r, "host")?.ok_or("params.host: the server")?;
+    let port = number::<u16>(&mut r, "port")
+        .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
+        .map_or(Ok(3306), |v| {
+            Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
+        })?;
+    let tls = match text(&mut r, "ssl")?.as_deref() {
         None | Some("require") => true,
         Some("disable") => false,
         Some(m) => return Err(format!("params.ssl: {m:?}: require or disable")),
     };
-    let insecure = matches!(cfg.get("insecure_plaintext"), Some(Value::Bool(true)));
+    let insecure = flag(&mut r, "insecure_plaintext", false)?;
     if !tls && !loopback(&host) && !insecure {
         return Err(
             "params.ssl: disable sends the data in the clear; only to loopback, or \
@@ -114,30 +110,34 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
                 .into(),
         );
     }
-    let timeout_ms = match cfg.get("timeout_ms") {
-        None => DEFAULT_TIMEOUT_MS,
-        Some(v) => v
-            .to_int::<u32>()
-            .ok()
-            .filter(|t| (100..=60_000).contains(t))
-            .ok_or("params.timeout_ms: 100 to 60000")?,
-    };
-    let database = text(cfg, "database")?.ok_or("params.database: the database")?;
+    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
+        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
+        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
+            Some(v)
+                .filter(|t| (100..=60_000).contains(t))
+                .ok_or("params.timeout_ms: 100 to 60000")
+        })?;
+    let database = text(&mut r, "database")?.ok_or("params.database: the database")?;
     ident(&database, "database")?;
-    Ok(Cfg {
+    let out = Cfg {
         host,
         port,
         database,
-        user: text(cfg, "user")?.ok_or("params.user: the user")?,
+        user: text(&mut r, "user")?.ok_or("params.user: the user")?,
         table: ident(
-            &text(cfg, "table")?.unwrap_or_else(|| "wyrm_history".into()),
+            &text(&mut r, "table")?.unwrap_or_else(|| "wyrm_history".into()),
             "table",
         )?,
         tls,
-        ca_pem: text(cfg, "ca_pem")?,
+        ca_pem: text(&mut r, "ca_pem")?,
         timeout_ms,
-        create_table: !matches!(cfg.get("create_table"), Some(Value::Bool(false))),
-    })
+        create_table: flag(&mut r, "create_table", true)?,
+    };
+    // every param is taken above: what is left is no param of the link
+    match r.rest().into_keys().next() {
+        Some(k) => Err(format!("params.{k}: unknown")),
+        None => Ok(out),
+    }
 }
 
 /// Text as a utf8mb4 hex literal: nothing in it is ever read as SQL.
@@ -277,9 +277,9 @@ impl My {
                 "mysql: a statement over 16 MiB: lower batch".into(),
             ));
         }
-        let len = payload.len() as u32;
-        let mut out = len.to_le_bytes()[..3].to_vec();
-        out.push(self.seq);
+        // below 2^24: the three low bytes are the whole length
+        let [a, b, c, ..] = payload.len().to_le_bytes();
+        let mut out = vec![a, b, c, self.seq];
         self.seq = self.seq.wrapping_add(1);
         out.extend_from_slice(payload);
         for chunk in out.chunks(64 << 10) {
@@ -344,19 +344,10 @@ impl My {
         let mut i = ver_end + 1 + 4; // connection id
         let mut nonce = g.get(i..i + 8).ok_or_else(short)?.to_vec();
         i += 9;
-        let caps_lo = u16::from_le_bytes(
-            g.get(i..i + 2)
-                .ok_or_else(short)?
-                .try_into()
-                .map_err(|_| short())?,
-        );
+        let le16 = |i: usize| Some(u16::from_le_bytes([*g.get(i)?, *g.get(i + 1)?]));
+        let caps_lo = le16(i).ok_or_else(short)?;
         i += 2 + 1 + 2; // caps low, charset, status
-        let caps_hi = u16::from_le_bytes(
-            g.get(i..i + 2)
-                .ok_or_else(short)?
-                .try_into()
-                .map_err(|_| short())?,
-        );
+        let caps_hi = le16(i).ok_or_else(short)?;
         let server_caps = u32::from(caps_lo) | (u32::from(caps_hi) << 16);
         i += 2;
         let auth_len = usize::from(*g.get(i).ok_or_else(short)?);
@@ -380,7 +371,7 @@ impl My {
             | (server_caps & CLIENT_PLUGIN_AUTH_LENENC);
         let head = |caps: u32| {
             let mut h = caps.to_le_bytes().to_vec();
-            h.extend_from_slice(&(MAX_PACKET as u32).to_le_bytes());
+            h.extend_from_slice(&MAX_PACKET_LE);
             h.push(UTF8MB4);
             h.extend_from_slice(&[0u8; 23]);
             h
@@ -413,7 +404,7 @@ impl My {
         p.extend_from_slice(self.cfg.user.as_bytes());
         p.push(0);
         // 20 or 32 bytes: one length byte, plain or length-encoded alike
-        p.push(u8::try_from(answer.len()).map_err(|_| lost("auth answer too long"))?);
+        p.push(u8::try_from(answer.len()).map_err(|e| lost(format!("auth answer too long: {e}")))?);
         p.extend_from_slice(&answer);
         p.extend_from_slice(self.cfg.database.as_bytes());
         p.push(0);
@@ -514,7 +505,10 @@ impl Target for My {
 
     fn close(mut self, net: &mut dyn Host) {
         self.seq = 0;
-        let _ = self.send(net, &[0x01]);
+        // COM_QUIT; the connection is closed below either way
+        if let Err(e) = self.send(net, &[0x01]) {
+            net.log(Level::Debug, &format!("mysql: COM_QUIT not sent: {e}"));
+        }
         net.tcp_close(self.conn);
     }
 }

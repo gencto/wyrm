@@ -185,7 +185,7 @@ async fn backup_while_writing() {
     assert_eq!(wyrm_core::hex::sha256_hex(&bytes), job.sha256);
     let too_long = args_map(&[
         ("offset", Value::UInt(0)),
-        ("len", Value::UInt((16 << 20) + 1)),
+        ("length", Value::UInt((16 << 20) + 1)),
     ]);
     assert!(c
         .invoke_one(&node, "download_part", too_long)
@@ -1013,7 +1013,7 @@ async fn uploads_in_parts_through_the_gateway() {
     loop {
         let args = args_map(&[
             ("offset", Value::UInt(file.len() as u64)),
-            ("len", Value::UInt(1 << 20)),
+            ("length", Value::UInt(1 << 20)),
         ]);
         let Some(Value::Map(m)) = conn.invoke(&node, "download_part", args).await.unwrap() else {
             panic!("download_part: a map");

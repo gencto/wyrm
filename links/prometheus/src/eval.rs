@@ -34,20 +34,51 @@ pub enum Function {
     HistogramQuantile,
 }
 
+/// Why a point has no value from the series it selects.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EvalError {
+    /// No series matches (any aggregate but `count`).
+    NoSeries,
+    /// More than one series matches and `aggregate` is `none`.
+    Many(usize),
+    /// A histogram without a `le="+Inf"` bucket.
+    NoInfBucket,
+    /// A histogram of fewer than two buckets.
+    FewBuckets,
+    /// A histogram whose total count is 0.
+    NoObservations,
+}
+
+impl std::fmt::Display for EvalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EvalError::NoSeries => f.write_str("no series matches the selector"),
+            EvalError::Many(n) => {
+                write!(
+                    f,
+                    "{n} series match the selector; narrow it or set aggregate"
+                )
+            }
+            EvalError::NoInfBucket => f.write_str("the histogram has no le=\"+Inf\" bucket"),
+            EvalError::FewBuckets => f.write_str("the histogram needs at least two buckets"),
+            EvalError::NoObservations => f.write_str("the histogram has no observations"),
+        }
+    }
+}
+
+impl std::error::Error for EvalError {}
+
 /// Aggregate `values` (one per matching series).
-pub fn aggregate(a: Aggregate, values: &[f64]) -> Result<f64, String> {
+pub fn aggregate(a: Aggregate, values: &[f64]) -> Result<f64, EvalError> {
     // a count of none is 0; every other aggregate needs a series
     if values.is_empty() && a != Aggregate::Count {
-        return Err("no series matches the selector".into());
+        return Err(EvalError::NoSeries);
     }
     Ok(match a {
         Aggregate::Count => values.len() as f64,
         Aggregate::None => {
             if values.len() > 1 {
-                return Err(format!(
-                    "{} series match the selector; narrow it or set aggregate",
-                    values.len()
-                ));
+                return Err(EvalError::Many(values.len()));
             }
             values[0]
         }
@@ -71,7 +102,7 @@ pub fn increase(prev: f64, cur: f64) -> f64 {
 /// The `q` quantile (0…1) of a histogram given as `(le, cumulative count)`
 /// buckets, as PromQL `histogram_quantile`: buckets sorted by `le`, equal
 /// bounds merged, counts made monotonic, a `+Inf` bucket required.
-pub fn histogram_quantile(q: f64, buckets: &[(f64, f64)]) -> Result<f64, String> {
+pub fn histogram_quantile(q: f64, buckets: &[(f64, f64)]) -> Result<f64, EvalError> {
     let mut b: Vec<(f64, f64)> = buckets
         .iter()
         .copied()
@@ -87,10 +118,10 @@ pub fn histogram_quantile(q: f64, buckets: &[(f64, f64)]) -> Result<f64, String>
     }
     let b = merged;
     if b.last().map(|x| x.0) != Some(f64::INFINITY) {
-        return Err("the histogram has no le=\"+Inf\" bucket".into());
+        return Err(EvalError::NoInfBucket);
     }
     if b.len() < 2 {
-        return Err("the histogram needs at least two buckets".into());
+        return Err(EvalError::FewBuckets);
     }
     let mut counts: Vec<f64> = b.iter().map(|x| x.1).collect();
     for i in 1..counts.len() {
@@ -101,7 +132,7 @@ pub fn histogram_quantile(q: f64, buckets: &[(f64, f64)]) -> Result<f64, String>
     let n = counts.len();
     let total = counts[n - 1];
     if total <= 0.0 {
-        return Err("the histogram has no observations".into());
+        return Err(EvalError::NoObservations);
     }
     let rank = q.clamp(0.0, 1.0) * total;
     let i = counts.iter().position(|c| *c >= rank).unwrap_or(n - 1);
@@ -139,9 +170,8 @@ mod tests {
         assert_eq!(aggregate(Aggregate::Avg, &v), Ok(2.5));
         assert_eq!(aggregate(Aggregate::Count, &v), Ok(3.0));
         assert_eq!(aggregate(Aggregate::Count, &[]), Ok(0.0));
-        assert!(aggregate(Aggregate::None, &v)
-            .unwrap_err()
-            .contains("3 series"));
+        assert_eq!(aggregate(Aggregate::None, &v), Err(EvalError::Many(3)));
+        assert!(EvalError::Many(3).to_string().contains("3 series"));
         assert_eq!(aggregate(Aggregate::None, &[9.0]), Ok(9.0));
         for a in [
             Aggregate::None,
@@ -186,11 +216,18 @@ mod tests {
             (1.0, 3.0),
         ];
         assert!((histogram_quantile(0.5, &b).unwrap() - 0.5).abs() < 1e-12);
-        assert!(histogram_quantile(0.5, &[(1.0, 2.0)]).is_err(), "no +Inf");
-        assert!(histogram_quantile(0.5, &[(f64::INFINITY, 2.0)]).is_err());
-        assert!(histogram_quantile(0.5, &[(1.0, 0.0), (f64::INFINITY, 0.0)])
-            .unwrap_err()
-            .contains("no observations"));
+        assert_eq!(
+            histogram_quantile(0.5, &[(1.0, 2.0)]),
+            Err(EvalError::NoInfBucket)
+        );
+        assert_eq!(
+            histogram_quantile(0.5, &[(f64::INFINITY, 2.0)]),
+            Err(EvalError::FewBuckets)
+        );
+        assert_eq!(
+            histogram_quantile(0.5, &[(1.0, 0.0), (f64::INFINITY, 0.0)]),
+            Err(EvalError::NoObservations)
+        );
         // a first bound <= 0
         let b = [(-1.0, 5.0), (0.0, 6.0), (f64::INFINITY, 10.0)];
         assert_eq!(histogram_quantile(0.1, &b), Ok(-1.0));

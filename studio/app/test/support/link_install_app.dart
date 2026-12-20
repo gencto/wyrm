@@ -145,10 +145,13 @@ final class FakeFilePicker extends FilePickerPlatform {
 /// package to offer, one link `modbus` already there, and answers for
 /// each install call. With [directions] the broker places its links (ADR
 /// 0056): its catalog rows say where the data goes (modbus in, s3 both,
-/// postgres out) and `sys/upstream` ▸ `add_output` offers s3 and postgres.
+/// postgres out) and `sys/upstream` ▸ `add_output` offers s3 and postgres;
+/// with [platforms] also the platform link `uplink-homeassistant` (ADR
+/// 0074), a driver of the broker that sends out.
 class LinkInstallApp {
-  LinkInstallApp({this.directions = false})
-    : login = FakeLogin(
+  LinkInstallApp({bool directions = false, this.platforms = false})
+    : directions = directions || platforms,
+      login = FakeLogin(
         session: FakeSession(
           who: identityOf(
             subject: 'user:olena',
@@ -172,6 +175,9 @@ class LinkInstallApp {
 
   /// The broker places its links (ADR 0056).
   final bool directions;
+
+  /// It offers a platform link (ADR 0074) too.
+  final bool platforms;
 
   FakeWyrmApi get api => login.session.api;
 
@@ -202,6 +208,17 @@ class LinkInstallApp {
                 'official': true,
                 'direction': 'both',
               },
+            if (platforms)
+              {
+                'id': 'driver:uplink-homeassistant',
+                'title': 'Home Assistant',
+                'summary': 'Live values to Home Assistant by MQTT discovery',
+                'category': 'Platforms',
+                'version': '0.1.0',
+                'form': 'builtin',
+                'official': true,
+                'direction': 'out',
+              },
             {
               'id': 'package:postgres',
               'title': 'PostgreSQL / TimescaleDB',
@@ -224,6 +241,7 @@ class LinkInstallApp {
                   'modbus',
                   'mock',
                   if (directions) 's3',
+                  if (platforms) 'uplink-homeassistant',
                 ],
               ),
             },
@@ -302,7 +320,10 @@ class LinkInstallApp {
               params: {
                 'driver': ParamMeta(
                   ty: TypeCode.enum_,
-                  enumValues: const ['s3'],
+                  enumValues: [
+                    's3',
+                    if (platforms) 'uplink-homeassistant',
+                  ],
                 ),
                 'package': ParamMeta(
                   ty: TypeCode.enum_,
@@ -314,6 +335,24 @@ class LinkInstallApp {
         )
         ..invokes['$sys/upstream ▸ add_output'] = [
           Value.from({'success': true, 'message': 'link postgres installed'}),
+        ];
+    }
+    if (platforms) {
+      api
+        ..invokes['$sys/links ▸ install'] = [
+          Value.from({
+            'success': true,
+            'message': 'link uplink-homeassistant installed',
+          }),
+        ]
+        ..invokes['$sys/upstream ▸ add_output'] = [
+          Value.from({
+            'success': true,
+            'message': 'link uplink-homeassistant installed',
+          }),
+        ]
+        ..invokes['$sys/links/uplink-homeassistant ▸ grant'] = const [
+          VNull(),
         ];
     }
   }

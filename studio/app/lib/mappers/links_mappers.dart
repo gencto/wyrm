@@ -1,4 +1,8 @@
+import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/links/actions/open_link_update_action.dart';
+import 'package:business/redux/links/actions/start_link_action.dart';
+import 'package:business/redux/links/actions/stop_link_action.dart';
 import 'package:business/wyrm/link_update.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/backups_read.dart';
@@ -18,6 +22,7 @@ import 'package:ui/forms/param_form.dart';
 import 'package:ui/models/disabled.dart';
 import 'package:ui/pages/links_data.dart';
 
+import '../common/forms.dart';
 import 'link_install_mappers.dart';
 import 'rights_mappers.dart';
 
@@ -51,7 +56,7 @@ LinkData linkDataOf(Selectors r, LinkInfo l) {
     id: l.id,
     driver: l.driver,
     mode: l.mode.ui,
-    state: r.stateOfLink(l).ui,
+    state: r.stateOfLink(l)?.ui ?? LinkStateWord.unknown,
     package: pkg?.data(
       peers: r.linksOfPackage(pkg.name).length,
       restorePoints: points,
@@ -63,6 +68,59 @@ LinkData linkDataOf(Selectors r, LinkInfo l) {
     reason: r.linkConfigReason(l.id)?.disabled,
     twoWay: r.directionOfLink(l) == LinkDirection.both,
   );
+}
+
+/// The tabs of Links with their counts, as [r] reads them (Updates only
+/// where updates are shown).
+List<LinksTabData> linksTabsOf(Selectors r) => [
+  LinksTabData(LinksTabKey.local, r.localLinks.length),
+  if (r.showsUpdates) LinksTabData(LinksTabKey.updates, r.updateCount),
+  LinksTabData(LinksTabKey.remote, r.remoteLinks.length),
+  LinksTabData(LinksTabKey.quarantine, r.quarantined.length),
+];
+
+/// The connections that wait in Quarantine as their rows, as [r] reads
+/// them: each with the form of its `approve` and why the user may not
+/// decide.
+List<QuarantineData> quarantineDataOf(Selectors r) => [
+  for (final q in r.quarantined)
+    q.data(
+      fields: switch (r.quarantine.forms[q.node]) {
+        final specs? => paramFields(specs),
+        null => null,
+      },
+      reason: r.quarantineReason(q.node)?.disabled,
+    ),
+];
+
+extension LinkActAction on LinkAct {
+  /// What this action card of [link] starts when it runs at once; null for
+  /// the others (they open a dialog or ask first, in `LinksScreen`, or are
+  /// done on the device) and with no link selected.
+  ReduxAction<AppState>? actionFor(String? link) {
+    if (link == null) {
+      return null;
+    }
+    return switch (this) {
+      LinkAct.stop => StopLinkAction(link),
+      LinkAct.start => StartLinkAction(link),
+      LinkAct.updateTo || LinkAct.updateFromFile => OpenLinkUpdateAction(link),
+      LinkAct.versions => OpenLinkUpdateAction(link, follow: true),
+      LinkAct.log ||
+      LinkAct.params ||
+      LinkAct.history ||
+      LinkAct.secrets ||
+      LinkAct.grant ||
+      LinkAct.grants ||
+      LinkAct.backup ||
+      LinkAct.remove ||
+      LinkAct.removeForGood ||
+      LinkAct.deauthorize ||
+      LinkAct.builtIn ||
+      LinkAct.deviceRun ||
+      LinkAct.deviceUpgrade => null,
+    };
+  }
 }
 
 /// The links that run here by where their data goes (ADR 0056), as [r]

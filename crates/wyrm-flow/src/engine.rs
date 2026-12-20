@@ -15,6 +15,15 @@
 //! `max(maxperm, write)`; targets must be exact keys under `wy/<site>/downstream/`
 //! or `wy/<site>/storage/` (ADR 0008, ADR 0017).
 //!
+//! Sites below (ADR 0075): a flow at `maxperm: config` may run actions of `sys` and
+//! `downstream` of the sites below this broker ([`Below::sites`]), never on its own site. Its
+//! token for such a target carries that site and `config`; the deployer's proof is a token of
+//! that site at `config`, signed by a key of this site (admin or gateway), with the subject
+//! `<sub>` or `<sub>@<this site>`. Before each such command the deployer must still hold
+//! `config` there ([`Below::holds_config`]); a refusal is `permission_denied`, counted in
+//! `~val.stats.commands.refused`, and the flow runs on. The broker below decides whether it
+//! trusts the flow key at all (`allow_flow_config`).
+//!
 //! Live values (ADR 0038): `<id>/~act/watch` and `<id>/~act/ports` for a deployed flow;
 //! `preview {def}` runs a draft in a sandbox whose sinks only report (`crate::preview`).
 //!
@@ -30,9 +39,11 @@
 //! artifact and run its `init`, so a missing or broken component keeps the
 //! running version. Hot load = `put_artifact` + `deploy`, no restart.
 
+use crate::actions;
 use crate::artifacts::Artifacts;
 use crate::def::{self, FlowDef};
 use crate::nodes::{Io, Ports};
+use crate::progress::Progress;
 use crate::runtime::{self, FlowStats, Running, StatsSnapshot};
 use crate::store::{FlowStore, NodeStateRec, Op};
 use crate::watch::{self as live, Probe, Watches};
@@ -46,11 +57,11 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 use wyrm_client::{SigningTokens, WyrmClient};
-use wyrm_core::meta::{ActionResult, ParamMeta, Profile, TextOrCode};
+use wyrm_core::meta::{ActionResult, Profile, TextOrCode};
 use wyrm_core::ptok::Grant;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
 use wyrm_link_sdk::auth::Verifier;
-use wyrm_link_sdk::{now_us, Caller, Link, LinkCtx, LinkError, ReplySink, VerifyingKey};
+use wyrm_link_sdk::{now_us, Args as _, Caller, Link, LinkCtx, LinkError, ReplySink, VerifyingKey};
 use wyrm_state::Store;
 
 /// State older than this is not restored (wiki: `state_ttl` 1 h).
@@ -95,6 +106,17 @@ impl From<wyrm_state::StateError> for HostError {
     }
 }
 
+/// What the broker that runs the engine says about the sites below it (ADR 0075): a flow may
+/// run `config` actions there, and each one asks first whether its deployer still may.
+pub trait Below: Send + Sync {
+    /// The sites below this broker (its downstream sites and those they relay).
+    fn sites(&self) -> Vec<String>;
+    /// Whether `subject`, who deployed a flow with proofs that `signer` (a key of this site:
+    /// an admin key or the gateway's) signed, still exists and still holds `config` on `key`
+    /// (a full key of a site below). Asked before each config command the flow sends.
+    fn holds_config(&self, subject: &str, signer: &VerifyingKey, key: &str) -> bool;
+}
+
 /// What survives broker reloads: the store and the flow signing key.
 pub struct FlowHost {
     site: String,
@@ -103,6 +125,12 @@ pub struct FlowHost {
     artifacts: Artifacts,
     /// The period of the counters' publication in `~val.stats`, in ms (ADR 0045).
     stats_every_ms: AtomicU64,
+    /// The broker's answers about the sites below ([`FlowHost::set_below`]); none: no flow
+    /// reaches below this site.
+    below: std::sync::RwLock<Option<Arc<dyn Below>>>,
+    /// The deployed flows with config targets on sites below (ADR 0075): while there is one,
+    /// the broker publishes the flow key for the sites below ([`FlowHost::config_key`]).
+    config_flows: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl FlowHost {
@@ -144,7 +172,46 @@ impl FlowHost {
             signer: SigningKey::from_bytes(&seed),
             artifacts: Artifacts::new(dir.join("artifacts")),
             stats_every_ms: AtomicU64::new(STATS_EVERY_MS),
+            below: std::sync::RwLock::new(None),
+            config_flows: Mutex::new(std::collections::BTreeSet::new()),
         }))
+    }
+
+    /// Tell the engine about the sites below this broker (ADR 0075). Set before the engine
+    /// starts: a stored flow with config targets compiles against these sites.
+    pub fn set_below(&self, below: Arc<dyn Below>) {
+        *self.below.write().unwrap_or_else(|p| p.into_inner()) = Some(below);
+    }
+
+    fn below(&self) -> Option<Arc<dyn Below>> {
+        self.below.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// The sites below this broker, as [`Below::sites`] says; none without it.
+    fn below_sites(&self) -> Vec<String> {
+        self.below().map(|b| b.sites()).unwrap_or_default()
+    }
+
+    /// The flow key while a deployed flow has config targets on sites below (ADR 0075 §2):
+    /// the key the broker publishes for them in `sys/signing_keys` (`flow_config`). `None`
+    /// when no flow uses it, so no key is published that nothing uses.
+    pub fn config_key(&self) -> Option<VerifyingKey> {
+        let any = !self
+            .config_flows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty();
+        any.then(|| self.verifying_key())
+    }
+
+    /// Whether flow `id` has config targets on sites below: kept for [`Self::config_key`].
+    fn mark_config_flow(&self, id: &str, on: bool) {
+        let mut set = self.config_flows.lock().unwrap_or_else(|p| p.into_inner());
+        if on {
+            set.insert(id.to_owned());
+        } else {
+            set.remove(id);
+        }
     }
 
     /// A flow's `~val` carries new counters at most once per `every` (ADR 0045; default
@@ -211,6 +278,11 @@ struct FlowRt {
     /// The error of a draft that did not compile while this version runs: shown in `~val`
     /// (state `error`) until the next state change (deploy, start, stop, reload, restart).
     refused: Option<String>,
+    /// The steps of each pipeline's last run (ADR 0076): new at each deploy, `start` and
+    /// `reload`, kept across a stop and a restart after a panic.
+    progress: Arc<Progress>,
+    /// The task that publishes `progress` at `<id>/progress/<pipeline>`.
+    publisher: Option<JoinHandle<()>>,
 }
 
 impl FlowRt {
@@ -238,8 +310,10 @@ fn stats_value(def: &FlowDef, s: &StatsSnapshot) -> Value {
                 ("sent".to_owned(), u(s.commands_sent)),
                 ("ok".to_owned(), u(s.commands_ok)),
                 ("error".to_owned(), u(s.commands_error)),
+                ("refused".to_owned(), u(s.commands_refused)),
             ])),
         ),
+        ("rows_refused".to_owned(), u(s.rows_refused)),
     ]);
     if s.last_sample_t > 0 {
         m.insert("last_sample_t".into(), u(s.last_sample_t));
@@ -268,38 +342,98 @@ fn type_code(name: &str) -> TypeCode {
 }
 
 /// `publish.meta` → node meta (`is`, `type`, `unit`, `attr`).
-fn publish_meta(cfg: &def::Map) -> NodeMeta {
+fn publish_meta(meta: crate::nodes::PublishMeta) -> NodeMeta {
+    // the leaf's own `type` and `is` stay unless the meta names its own
     let mut m = NodeMeta::leaf(TypeCode::Dynamic);
-    if let Some(Value::Map(meta)) = cfg.get("meta") {
-        if let Some(Value::Str(t)) = meta.get("type") {
-            m.ty = Some(type_code(t));
-        }
-        if let Some(Value::Str(is)) = meta.get("is") {
-            m.is = Some(Profile::Name(is.clone()));
-        }
-        if let Some(Value::Str(u)) = meta.get("unit") {
-            m.unit = Some(TextOrCode::Text(u.clone()));
-        }
-        if let Some(Value::Map(attr)) = meta.get("attr") {
-            m.attr = Some(attr.clone());
-        }
+    if let Some(t) = meta.ty {
+        m.ty = Some(type_code(&t));
+    }
+    if let Some(is) = meta.is {
+        m.is = Some(Profile::Name(is));
+    }
+    if let Some(u) = meta.unit {
+        m.unit = Some(TextOrCode::Text(u));
+    }
+    if let Some(attr) = meta.attr {
+        m.attr = Some(attr);
     }
     m
 }
 
 impl State {
-    /// Tokens of a flow cover only the keys its command sinks declare.
+    /// Tokens of a flow cover only the keys its command sinks declare, each at its own level
+    /// ([`target_level`]): `write` on the flow's own site, `config` on a site below (ADR 0075).
+    /// A token for a site below carries that site (claim `site`) and the subject
+    /// `flow:<id>@<site of the flow>`.
     fn client_for(&self, def: &FlowDef) -> WyrmClient {
         let site = &self.host.site;
-        let grants = targets(def, site)
-            .into_iter()
-            .map(|k| Grant { k, p: def.maxperm })
-            .collect();
-        let tokens = SigningTokens::new(self.host.signer.clone(), site.clone())
-            .subject(format!("flow:{}", def.id))
-            .max(def.maxperm)
-            .grants(grants);
-        WyrmClient::new(self.ctx.client().clone()).with_tokens(Arc::new(tokens))
+        let mut by_site: BTreeMap<String, Vec<Grant>> = BTreeMap::new();
+        for k in targets(def, site) {
+            let p = target_level(&k, site).min(def.maxperm);
+            let on = site_of(&k).unwrap_or(site).to_owned();
+            by_site.entry(on).or_default().push(Grant { k, p });
+        }
+        let mut sites = BTreeMap::new();
+        for (on, grants) in by_site {
+            let (sub, max) = if on == *site {
+                (format!("flow:{}", def.id), def.maxperm.min(Perm::Write))
+            } else {
+                (format!("flow:{}@{site}", def.id), def.maxperm)
+            };
+            let tokens = SigningTokens::new(self.host.signer.clone(), on.clone())
+                .subject(sub)
+                .max(max)
+                .grants(grants);
+            sites.insert(on, tokens);
+        }
+        WyrmClient::new(self.ctx.client().clone()).with_tokens(Arc::new(FlowTokens(sites)))
+    }
+
+    /// The [`CommandGuard`](crate::nodes::CommandGuard) of a flow with config targets on sites
+    /// below (ADR 0075 §5): before each command there, its deployer (subject and the key that
+    /// signed its proofs, as kept with the definition) must still exist and hold `config` on
+    /// the target, by the broker's answer ([`Below::holds_config`]), and the site must still be
+    /// below this broker. A refusal is counted in `stats.commands.refused`; the flow runs on.
+    /// Commands on the flow's own site pass (the 2026-10-21 rule: no re-check for `write`).
+    fn guard_for(
+        &self,
+        def: &FlowDef,
+        stats: &Arc<FlowStats>,
+    ) -> Option<crate::nodes::CommandGuard> {
+        if def.maxperm < Perm::Config {
+            return None;
+        }
+        let (by, key) = {
+            let store = self.host.store();
+            let state = store.state();
+            (
+                state.deployers.get(&def.id).cloned(),
+                state.deployer_keys.get(&def.id).cloned(),
+            )
+        };
+        let key = key
+            .and_then(|h| wyrm_core::hex::decode_array::<32>(&h))
+            .and_then(|b| VerifyingKey::from_bytes(&b).ok());
+        let (host, site, stats) = (self.host.clone(), self.host.site.clone(), stats.clone());
+        Some(Arc::new(move |target: &str| {
+            let Some(d) = site_of(target) else {
+                return true;
+            };
+            if d == site {
+                return true;
+            }
+            let ok = match (host.below(), &by, &key) {
+                (Some(below), Some(by), Some(key)) => {
+                    below.sites().iter().any(|s| s == d) && below.holds_config(by, key, target)
+                }
+                _ => false,
+            };
+            if !ok {
+                stats.commands_refused.fetch_add(1, Ordering::Relaxed);
+                tracing::debug!(%target, "flow config command refused: its deployer no longer holds config there");
+            }
+            ok
+        }))
     }
 
     async fn publish_val(&self, id: &str) {
@@ -362,10 +496,7 @@ impl State {
             .declare_action(
                 id,
                 "rollback",
-                ActionMeta::new()
-                    .param("version", ParamMeta::of(TypeCode::Number).required(true))
-                    .param("proofs", ParamMeta::of(TypeCode::Map))
-                    .level(Perm::Config),
+                actions::Rollback::action().level(Perm::Config),
             )
             .await?;
         // live values of the deployed version (ADR 0038 §3, §4)
@@ -373,10 +504,8 @@ impl State {
             .declare_action(
                 id,
                 "watch",
-                ActionMeta::new()
+                actions::Live::action()
                     .display("Watch")
-                    .param("nodes", ParamMeta::of(TypeCode::Array))
-                    .param("max_hz", ParamMeta::of(TypeCode::Number))
                     .result(ActionResult::Stream)
                     .stream(true)
                     .timeout_ms(live::TIMEOUT_MS)
@@ -387,9 +516,8 @@ impl State {
             .declare_action(
                 id,
                 "ports",
-                ActionMeta::new()
+                actions::Ports::action()
                     .display("Ports")
-                    .param("nodes", ParamMeta::of(TypeCode::Array))
                     .result(ActionResult::Type(TypeCode::Map))
                     .level(Perm::Read),
             )
@@ -399,9 +527,8 @@ impl State {
             .declare_action(
                 id,
                 "trigger",
-                ActionMeta::new()
+                actions::Trigger::action()
                     .display("Trigger")
-                    .param("node", ParamMeta::of(TypeCode::String).required(true))
                     .level(Perm::Write),
             )
             .await?;
@@ -410,16 +537,8 @@ impl State {
             self.ctx.declare_node(&nodes, NodeMeta::folder()).await?;
         }
         // Publish nodes: keep the ones still defined, remove the others.
-        let wanted: BTreeMap<String, &def::Map> = f
-            .def
-            .nodes
-            .values()
-            .filter(|n| n.ty == "publish")
-            .filter_map(|n| match n.cfg.get("node") {
-                Some(Value::Str(name)) => Some((name.clone(), &n.cfg)),
-                _ => None,
-            })
-            .collect();
+        let wanted: BTreeMap<String, crate::nodes::PublishMeta> =
+            f.def.publishes().map(|(_, p)| (p.node, p.meta)).collect();
         let existing = self
             .ctx
             .meta(&nodes)
@@ -430,13 +549,48 @@ impl State {
                 self.ctx.remove_node(&format!("{nodes}/{name}")).await?;
             }
         }
-        for (name, cfg) in wanted {
+        for (name, meta) in wanted {
             self.ctx
-                .declare_node(&format!("{nodes}/{name}"), publish_meta(cfg))
+                .declare_node(&format!("{nodes}/{name}"), publish_meta(meta))
                 .await?;
         }
+        self.declare_progress(id).await?;
         let raw = wyrm_core::codec::value_to_vec(&f.def.raw);
         self.ctx.set_doc(id, "~def", Some(raw))?;
+        Ok(())
+    }
+
+    /// The nodes `<id>/progress/<pipeline>` (ADR 0076): one per pipeline of the definition, the
+    /// others removed; no `progress` folder when it has none.
+    async fn declare_progress(&self, id: &str) -> Result<(), LinkError> {
+        let f = &self.flows[id];
+        let pipelines = Progress::pipelines(&f.def);
+        let folder = format!("{id}/progress");
+        let existing = self.ctx.meta(&folder);
+        if pipelines.is_empty() {
+            if existing.is_some() {
+                self.ctx.remove_node(&folder).await?;
+            }
+            return Ok(());
+        }
+        let existing = match existing {
+            Some(m) => m.children.unwrap_or_default(),
+            None => {
+                self.ctx.declare_node(&folder, NodeMeta::folder()).await?;
+                Vec::new()
+            }
+        };
+        for name in existing {
+            if !pipelines.contains(&name) {
+                self.ctx.remove_node(&format!("{folder}/{name}")).await?;
+            }
+        }
+        for p in pipelines {
+            let meta = NodeMeta::leaf(TypeCode::Map).display(format!("Progress {p}"));
+            self.ctx
+                .declare_node(&format!("{folder}/{p}"), meta)
+                .await?;
+        }
         Ok(())
     }
 
@@ -479,6 +633,48 @@ impl State {
         }
     }
 
+    /// Start the task that publishes the progress of `id` (its nodes declared), in place of none.
+    fn publish_progress(&mut self, id: &str) {
+        let Some(f) = self.flows.get_mut(id) else {
+            return;
+        };
+        let (ctx, flow) = (self.ctx.clone(), id.to_owned());
+        f.publisher = Some(tokio::spawn(crate::progress::publish(
+            f.progress.clone(),
+            move |pipeline, v| {
+                let (ctx, path) = (ctx.clone(), format!("{flow}/progress/{pipeline}"));
+                async move {
+                    if let Err(e) = ctx.update(&path, v, Quality::Good, now_us()).await {
+                        tracing::debug!(%path, "progress: {e}");
+                    }
+                }
+            },
+        )));
+    }
+
+    /// End the task that publishes the progress of `id`: when it returns, it puts nothing more.
+    async fn end_publisher(&mut self, id: &str) {
+        let Some(t) = self.flows.get_mut(id).and_then(|f| f.publisher.take()) else {
+            return;
+        };
+        t.abort();
+        if let Err(e) = t.await {
+            if e.is_panic() {
+                warn!(flow = %id, "progress publisher panicked");
+            }
+        }
+    }
+
+    /// A new progress of `id` (a `start`, a `reload`): every step pending, published at once.
+    async fn renew_progress(&mut self, id: &str) {
+        self.end_publisher(id).await;
+        let Some(f) = self.flows.get_mut(id) else {
+            return;
+        };
+        f.progress = Progress::new(&f.def);
+        self.publish_progress(id);
+    }
+
     /// Stop the current run (state saved), if any.
     async fn halt(&mut self, id: &str) -> BTreeMap<String, (u32, Value)> {
         let Some(f) = self.flows.get_mut(id) else {
@@ -508,24 +704,27 @@ impl State {
             return;
         }
         let client = self.client_for(&f.def);
+        let guard = self.guard_for(&f.def, &f.stats);
         let (ctx, site, flow) = (self.ctx.clone(), self.host.site.clone(), id.to_owned());
         let (ptx, prx) = mpsc::unbounded_channel();
         let run = runtime::start(
             &f.def,
             &f.ports,
             &restored,
-            |_node, inject| Io {
+            Arc::new(move |_node, inject| Io {
                 client: client.clone(),
                 ctx: ctx.clone(),
                 site: site.clone(),
                 flow: flow.clone(),
+                guard: guard.clone(),
                 inject,
-            },
+            }),
             ptx,
             Some(&self.host.artifacts),
             f.probe.clone(),
             &crate::nodes::Mode::Live,
             f.stats.clone(),
+            f.progress.clone(),
         );
         let flush = f.def.policy.state_flush;
         let backoff = f.def.policy.backoff_max.min(Duration::from_secs(5));
@@ -551,26 +750,32 @@ impl State {
     }
 
     /// Compile and (re)deploy. A compile error keeps the running version.
-    /// `by`: the deployer's subject (persisted with the definition).
+    /// `persist`: the deployer, kept with the definition; `None` for a stored flow started
+    /// again.
     async fn deploy(
         &mut self,
         raw: Value,
-        persist: Option<Option<String>>,
+        persist: Option<Deployer>,
         shared: &Shared,
     ) -> Result<(), LinkError> {
-        let by = persist.clone().flatten();
+        let (by, key) = match &persist {
+            Some(d) => (
+                d.by.clone(),
+                d.key.map(|k| wyrm_core::hex::encode(k.to_bytes())),
+            ),
+            None => (None, None),
+        };
         let persist = persist.is_some();
-        let (def, ports) = match compile(&raw, &self.host.artifacts, &self.host.site) {
+        let (def, ports) = match compile(
+            &raw,
+            &self.host.artifacts,
+            &self.host.site,
+            &self.host.below_sites(),
+        ) {
             Ok(x) => x,
             Err(e) => {
                 // Show the error on the flow if it exists; old version keeps running.
-                if let Some(id) = match &raw {
-                    Value::Map(m) => match m.get("id") {
-                        Some(Value::Str(s)) => Some(s.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                } {
+                if let Some(id) = def::Head::of(&raw).id {
                     if let Some(f) = self.flows.get_mut(&id) {
                         // still running: keep `run`; the error describes the draft and stays
                         // in every `~val` (the counters' too) until the next state change
@@ -597,8 +802,10 @@ impl State {
                 id: id.clone(),
                 cbor,
                 by,
+                key,
             })?;
         }
+        self.host.mark_config_flow(&id, def.maxperm >= Perm::Config);
         // Hot swap: keep state of unchanged nodes (same id and config hash).
         let mut states = self.halt(&id).await;
         if states.is_empty() {
@@ -617,6 +824,9 @@ impl State {
         if let Some(old) = self.flows.get(&id) {
             old.probe.end(live::End::Redeployed(def.version));
         }
+        // the old version's progress is no more published: the new one starts idle (ADR 0076)
+        self.end_publisher(&id).await;
+        let progress = Progress::new(&def);
         let probe = Probe::new(&def);
         self.flows.insert(
             id.clone(),
@@ -632,9 +842,12 @@ impl State {
                 stats: Arc::new(FlowStats::default()),
                 shown: Mutex::new(None),
                 refused: None,
+                progress,
+                publisher: None,
             },
         );
         self.declare(&id).await?;
+        self.publish_progress(&id);
         self.launch(&id, states, shared);
         self.publish_val(&id).await;
         info!(flow = %id, version = self.flows[&id].def.version, "flow deployed");
@@ -643,15 +856,18 @@ impl State {
 }
 
 /// [`def::compile`] plus the checks that need the host: every `wasm` node's
-/// artifact loads and its `init` succeeds, and every source reads this site's
-/// `downstream`, `dataflows` or `storage` only.
+/// artifact loads and its `init` succeeds, every source reads this site's
+/// `downstream`, `dataflows` or `storage` only, and every target on another site is an action
+/// on a site `below` this broker (ADR 0075).
 fn compile(
     raw: &Value,
     artifacts: &Artifacts,
     site: &str,
+    below: &[String],
 ) -> def::Result<(FlowDef, BTreeMap<String, Ports>)> {
     let (d, p) = def::compile(raw)?;
     check_sources(&d, site)?;
+    check_below(&d, site, below)?;
     for (id, n) in d.nodes.iter().filter(|(_, n)| n.ty == "wasm") {
         crate::nodes::WasmCfg::parse(&n.cfg)
             .and_then(|w| w.check(artifacts))
@@ -790,6 +1006,93 @@ fn check_sources(def: &FlowDef, site: &str) -> def::Result<()> {
     Ok(())
 }
 
+/// The site of a full key `wy/<site>/…`.
+fn site_of(full: &str) -> Option<&str> {
+    full.strip_prefix("wy/")?.split('/').next()
+}
+
+/// The level a flow's token carries for a command target, and so the level its deployer
+/// proves and a trigger's caller holds (ADR 0075): `config` for an action on a site below,
+/// `write` on the flow's own site, whatever the flow's `maxperm`.
+fn target_level(full: &str, site: &str) -> Perm {
+    if site_of(full) == Some(site) {
+        Perm::Write
+    } else {
+        Perm::Config
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The sections of a site below where a flow may run actions (ADR 0075).
+    enum SectionBelow as "section below" without codec {
+        Sys => "sys",
+        Downstream => "downstream",
+    }
+}
+
+/// `t` is an exact `wy/<d>/sys/…/~act/<a>` or `wy/<d>/downstream/…/~act/<a>` (ADR 0075).
+fn is_action_below(t: &str, d: &str) -> bool {
+    if t.contains(['*', '$']) || zenoh::key_expr::keyexpr::new(t).is_err() {
+        return false;
+    }
+    let Some(rest) = t
+        .strip_prefix("wy/")
+        .and_then(|r| r.strip_prefix(d))
+        .and_then(|r| r.strip_prefix('/'))
+    else {
+        return false;
+    };
+    let Some((node, action)) = rest.rsplit_once("/~act/") else {
+        return false;
+    };
+    let section = node.split('/').next().unwrap_or_default();
+    SectionBelow::from_name(section).is_some()
+        && !node.contains('~')
+        && !action.is_empty()
+        && !action.contains(['/', '~'])
+}
+
+/// Spec 06 step 7 with the sites this broker reaches (ADR 0075): a command target on another
+/// site needs `maxperm` `config`, a site in `below` and an exact action of its `sys` or
+/// `downstream`; a flow at `config` has at least one such target (on its own site a flow
+/// never does config). Checked at deploy, at validate and when a stored flow starts again.
+fn check_below(def: &FlowDef, site: &str, below: &[String]) -> def::Result<()> {
+    let mut reaches = false;
+    for t in targets(def, site) {
+        let Some(d) = site_of(&t) else { continue };
+        if d == site {
+            continue;
+        }
+        let error = if def.maxperm < Perm::Config {
+            Some(def::BelowError::NeedsConfig)
+        } else if !below.iter().any(|b| b == d) {
+            Some(def::BelowError::NotBelow)
+        } else if !is_action_below(&t, d) {
+            Some(def::BelowError::NotAnAction)
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            return Err(def::DefError::Below { target: t, error });
+        }
+        reaches = true;
+    }
+    if def.maxperm >= Perm::Config && !reaches {
+        return Err(def::DefError::MaxPermConfig);
+    }
+    Ok(())
+}
+
+/// A flow's tokens, one source per site its targets are on ([`State::client_for`]): a key of
+/// another site gets none.
+struct FlowTokens(BTreeMap<String, SigningTokens>);
+
+impl wyrm_client::TokenSource for FlowTokens {
+    fn token(&self, key: &str) -> Option<Vec<u8>> {
+        self.0.get(site_of(key)?)?.token(key)
+    }
+}
+
 fn targets(def: &FlowDef, site: &str) -> Vec<String> {
     def.nodes
         .values()
@@ -802,17 +1105,6 @@ fn targets(def: &FlowDef, site: &str) -> Vec<String> {
             }
         })
         .collect()
-}
-
-fn version_of(v: &Value) -> Option<u64> {
-    match v {
-        Value::Map(m) => match m.get("version") {
-            Some(Value::UInt(u)) => Some(*u),
-            Some(Value::Int(i)) => u64::try_from(*i).ok(),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 /// A deploying caller may not give a flow more than it holds: `maxperm` is
@@ -898,6 +1190,26 @@ fn reads_key(auth: &[Grant], full: &str) -> bool {
     holds_key(auth, full, Perm::Read)
 }
 
+/// [`holds_key`] for a key of this site or of a site below: a caller's `auth` names this
+/// site's keys (`wy/<site>/…`), and on a site below they read as the gateway mints a user's
+/// tokens there ([`wyrm_core::ptok::grant_for_site`], ADR 0018): `wy/<site>/…` becomes
+/// `wy/<d>/…`, `wy/**` stays (ADR 0075).
+fn auth_holds(auth: &[Grant], full: &str, need: Perm, site: &str) -> bool {
+    match site_of(full) {
+        Some(d) if d != site => {
+            let there: Vec<Grant> = auth
+                .iter()
+                .map(|g| Grant {
+                    k: wyrm_core::ptok::grant_for_site(&g.k, site, d),
+                    p: g.p,
+                })
+                .collect();
+            holds_key(&there, full, need)
+        }
+        _ => holds_key(auth, full, need),
+    }
+}
+
 /// [`reads_key`] for any level: `auth` gives `need` on all of `full`.
 fn holds_key(auth: &[Grant], full: &str, need: Perm) -> bool {
     use zenoh::key_expr::keyexpr;
@@ -940,7 +1252,7 @@ fn reads_flow(def: &FlowDef, who: &Caller, site: &str) -> Result<(), LinkError> 
                  `auth` (spec 04)",
             ));
         };
-        if !reads_key(auth, node) {
+        if !auth_holds(auth, node, Perm::Read, site) {
             return Err(LinkError::new(
                 Status::PermissionDenied,
                 format!("{node}: the caller may not read it"),
@@ -952,11 +1264,11 @@ fn reads_flow(def: &FlowDef, who: &Caller, site: &str) -> Result<(), LinkError> 
 
 /// `trigger` (ADR 0040 §2): the caller itself may do what the block does, on the block's
 /// target (`…/~act/<a>`, `…/~set`), by its `auth` (spec 04). The level is the one the deploy
-/// asked of the deployer's proof ([`proves_targets`]): the flow's token for the target carries
-/// up to `maxperm`, so the caller needs `max(maxperm, write)`. A caller with less could
-/// otherwise run through the flow what it may not run itself. The flow's own token only says
-/// that its deployer could.
-fn triggers(n: &def::NodeDef, maxperm: Perm, who: &Caller, site: &str) -> Result<(), LinkError> {
+/// asked of the deployer's proof ([`proves_targets`], [`target_level`]): `write` on this
+/// site, `config` on a site below, where the caller's grants read as [`auth_holds`] says. A
+/// caller with less could otherwise run through the flow what it may not run itself. The
+/// flow's own token only says that its deployer could.
+fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError> {
     let denied = |m: String| LinkError::new(Status::PermissionDenied, m);
     // a reader (ADR 0044 §4): the caller reads what it reads, its key and its scope as a
     // whole (and the children `list_children` lists), as a watcher of the flow must
@@ -968,10 +1280,10 @@ fn triggers(n: &def::NodeDef, maxperm: Perm, who: &Caller, site: &str) -> Result
         };
         for (field, scope) in crate::nodes::read_fields(&n.ty) {
             for param in [*field, *scope] {
-                let Some(Value::Str(k)) = n.cfg.get(param) else {
+                let Some(k) = crate::nodes::text_field(&n.cfg, param) else {
                     continue;
                 };
-                let full = crate::scope::full_key(site, k);
+                let full = crate::scope::full_key(site, &k);
                 if !reads_key(auth, &full) {
                     return Err(denied(format!("{full}: the caller may not read it")));
                 }
@@ -996,8 +1308,8 @@ fn triggers(n: &def::NodeDef, maxperm: Perm, who: &Caller, site: &str) -> Result
             "trigger needs the rights of the caller: a token with `auth` (spec 04)".into(),
         ));
     };
-    let needed = maxperm.max(Perm::Write);
-    if !holds_key(auth, &full, needed) {
+    let needed = target_level(&full, site);
+    if !auth_holds(auth, &full, needed, site) {
         return Err(denied(format!(
             "{full}: the caller does not hold {} on it",
             needed.name()
@@ -1018,18 +1330,30 @@ fn trigger_rights(def: &FlowDef, id: &str, who: &Caller, site: &str) -> Result<(
         .nodes
         .get(id)
         .ok_or_else(|| LinkError::invalid_parameter(format!("node: {id} is not a node")))?;
-    triggers(n, def.maxperm, who, site)?;
+    triggers(n, who, site)?;
     let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::from([id]);
     let mut todo: Vec<&str> = vec![id];
     while let Some(at) = todo.pop() {
-        for e in def.edges.iter().filter(|e| e.from.node == at) {
-            let next = e.to.node.as_str();
+        // a repeat runs its block's nodes for every row (ADR 0076 §1): its model is downstream
+        let model = def
+            .repeats
+            .get(at)
+            .into_iter()
+            .flat_map(|r| r.nodes.iter())
+            .filter_map(|n| def.nodes.get_key_value(&format!("{at}/{n}")))
+            .map(|(k, _)| k.as_str());
+        let wired = def
+            .edges
+            .iter()
+            .filter(|e| e.from.node == at)
+            .map(|e| e.to.node.as_str());
+        for next in wired.chain(model).collect::<Vec<_>>() {
             if !seen.insert(next) {
                 continue;
             }
             if let Some(d) = def.nodes.get(next) {
                 if crate::nodes::command_target(&d.ty, &d.cfg).is_some() {
-                    triggers(d, def.maxperm, who, site).map_err(|err| {
+                    triggers(d, who, site).map_err(|err| {
                         LinkError::new(
                             err.status,
                             format!("{next} (downstream of {id}): {}", err.message),
@@ -1045,16 +1369,6 @@ fn trigger_rights(def: &FlowDef, id: &str, who: &Caller, site: &str) -> Result<(
 
 /// A library block's definition is at most this large (CBOR).
 const MAX_BLOCK_BYTES: usize = 256 * 1024;
-
-fn name_arg(args: &Value) -> Result<String, LinkError> {
-    match args {
-        Value::Map(m) => match m.get("name") {
-            Some(Value::Str(n)) => Ok(n.clone()),
-            _ => Err(LinkError::invalid_parameter("name: required string")),
-        },
-        _ => Err(LinkError::invalid_parameter("name: required string")),
-    }
-}
 
 /// A block of the library: its version and its definition.
 fn library_block(host: &FlowHost, name: &str) -> Option<(u64, Value)> {
@@ -1093,6 +1407,13 @@ fn library_with(
     Ok(found)
 }
 
+/// Who deploys a definition, as it is kept with it: the subject ([`deployer`]) and, for a flow
+/// with config targets on sites below, the key of this site that signed its proofs there.
+struct Deployer {
+    by: Option<String>,
+    key: Option<VerifyingKey>,
+}
+
 /// The deployer's subject: the token-bound `origin`, else the token subject.
 fn deployer(who: &Caller) -> Option<String> {
     who.origin
@@ -1103,56 +1424,110 @@ fn deployer(who: &Caller) -> Option<String> {
 /// The deployer proves rights on every command target: the flow key is
 /// trusted by links, so without this a `config` right on `dataflows/**` would
 /// become a `write` right on every device.
+///
+/// A target on this site: an exact key under `downstream/` or `storage/`, a proof of this
+/// site with the deployer's subject at `write`. A target on a site below (ADR 0075): a proof
+/// for that site (claim `site`) at `config`, signed by a key of this site (an admin key or
+/// the gateway's), whose subject is the deployer's (`sub`) or the one this site's gateway gives
+/// the deployer there (`<sub>@<this site>`); a deployer whose own token came from above (a
+/// limited key) proves nothing below. Returns the key that signed the proofs below, which the
+/// re-check of each config command names ([`Below::holds_config`]); all of them must be signed
+/// by one key.
 fn proves_targets(
     raw: &Value,
-    args: &Value,
+    proofs: Option<&actions::Proofs>,
     who: &Caller,
     site: &str,
-    verifier: &Verifier,
-) -> Result<(), LinkError> {
+    trust: &ProofTrust<'_>,
+) -> Result<Option<VerifyingKey>, LinkError> {
     let Ok(def) = def::parse(raw) else {
-        return Ok(()); // the compiler reports it
+        return Ok(None); // the compiler reports it
     };
-    let proofs = match args {
-        Value::Map(m) => match m.get("proofs") {
-            Some(Value::Map(p)) => Some(p),
-            None => None,
-            Some(_) => return Err(LinkError::invalid_parameter("proofs: map key → token")),
-        },
-        _ => None,
-    };
+    // the rules of the targets below first: their refusal says why, not "no proof"
+    check_below(&def, site, trust.below)
+        .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
     let sections = [
         format!("wy/{site}/downstream/"),
         format!("wy/{site}/storage/"),
     ];
+    let sub = who.claims.as_ref().map(|c| c.sub.as_str());
+    let mut signer: Option<VerifyingKey> = None;
     // one proof per target key: two blocks with one target share it (a token is taken once)
     let unique: std::collections::BTreeSet<String> = targets(&def, site).into_iter().collect();
     for t in unique {
-        if !sections.iter().any(|s| t.starts_with(s)) || t.contains(['*', '$']) {
+        let below = site_of(&t).filter(|d| *d != site);
+        if below.is_none() && (!sections.iter().any(|s| t.starts_with(s)) || t.contains(['*', '$']))
+        {
             return Err(LinkError::invalid_parameter(format!(
                 "{t}: command targets must be exact keys under {} or {}",
                 sections[0], sections[1]
             )));
         }
         let denied = |why: &str| LinkError::new(Status::PermissionDenied, format!("{t}: {why}"));
-        let Some(Value::Bytes(tok)) = proofs.and_then(|p| p.get(&t)) else {
+        let Some(tok) = proofs.and_then(|p| p.get(&t)) else {
             return Err(denied("no proof of the deployer's rights"));
         };
         let ke = zenoh::key_expr::keyexpr::new(&t).map_err(|_| denied("bad key"))?;
-        let (claims, perm) = verifier
-            .verify(tok, ke, None, now_us() / 1_000_000)
-            .map_err(|_| denied("proof rejected"))?;
-        // The flow token for this target carries up to `maxperm`.
-        let needed = def.maxperm.max(Perm::Write);
-        let same = who.claims.as_ref().is_some_and(|c| c.sub == claims.sub);
-        if !same || perm < needed {
+        let now = now_us() / 1_000_000;
+        let needed = target_level(&t, site);
+        let Some(d) = below else {
+            let (claims, perm) = trust
+                .verifier
+                .verify(tok, ke, None, now)
+                .map_err(|_| denied("proof rejected"))?;
+            if sub != Some(claims.sub.as_str()) || perm < needed {
+                return Err(denied(&format!(
+                    "proof does not give the deployer {}",
+                    needed.name()
+                )));
+            }
+            continue;
+        };
+        if who.signer.is_some() {
+            return Err(denied(
+                "config on a site below: only a deployer of this site, by its admin key or its \
+                 gateway (ADR 0075)",
+            ));
+        }
+        let (claims, perm, scopes) = trust
+            .verifier
+            .verify_on_site(tok, ke, d, now)
+            .map_err(|e| denied(&format!("proof rejected: {}", e.reason())))?;
+        let same = sub.is_some_and(|s| claims.sub == s || claims.sub == format!("{s}@{site}"));
+        if scopes.is_some() || !same || perm < needed {
             return Err(denied(&format!(
                 "proof does not give the deployer {}",
                 needed.name()
             )));
         }
+        let key = signed_by(tok, trust.own_keys)
+            .ok_or_else(|| denied("proof not signed by a key of this site"))?;
+        match signer {
+            Some(k) if k != key => {
+                return Err(denied("proofs for sites below signed by different keys"))
+            }
+            _ => signer = Some(key),
+        }
     }
-    Ok(())
+    Ok(signer)
+}
+
+/// What [`proves_targets`] checks proofs with: the engine's verifier, the keys of this site
+/// that may sign a proof for a site below (its admin keys and the gateway's) and the sites
+/// below this broker.
+struct ProofTrust<'a> {
+    verifier: &'a Verifier,
+    own_keys: &'a [VerifyingKey],
+    below: &'a [String],
+}
+
+/// The key of `keys` whose signature `tok` carries.
+fn signed_by(tok: &[u8], keys: &[VerifyingKey]) -> Option<VerifyingKey> {
+    let parts = wyrm_core::ptok::split(tok)?;
+    let sig = ed25519_dalek::Signature::from_bytes(parts.sig);
+    keys.iter()
+        .find(|k| k.verify_strict(parts.signed, &sig).is_ok())
+        .copied()
 }
 
 pub struct EngineStart {
@@ -1168,36 +1543,45 @@ pub struct EngineStart {
 pub struct Engine {
     shared: Shared,
     verifier: Verifier,
+    /// The keys of this site that sign deployers' proofs ([`EngineStart::admin_keys`]).
+    own_keys: Vec<VerifyingKey>,
     site: String,
 }
 
-fn def_param() -> ParamMeta {
-    ParamMeta::of(TypeCode::Map).required(true)
+impl Engine {
+    /// Check a deploy's proofs ([`proves_targets`]) and give the deployer to keep with it.
+    fn deployer_of(
+        &self,
+        host: &FlowHost,
+        raw: &Value,
+        proofs: Option<&actions::Proofs>,
+        who: &Caller,
+    ) -> Result<Deployer, LinkError> {
+        let below = host.below_sites();
+        let trust = ProofTrust {
+            verifier: &self.verifier,
+            own_keys: &self.own_keys,
+            below: &below,
+        };
+        let key = proves_targets(raw, proofs, who, &self.site, &trust)?;
+        Ok(Deployer {
+            by: deployer(who),
+            key,
+        })
+    }
 }
 
-/// One call of an action of the engine: its arguments, its caller and the engine's site.
+/// The caller of an action of the engine and the engine's site.
 struct Call<'a> {
-    args: &'a Value,
     who: &'a Caller,
     site: &'a str,
 }
 
-/// The argument `def` of an action.
-fn def_arg(args: &Value) -> Result<Value, LinkError> {
-    match args {
-        Value::Map(m) => m
-            .get("def")
-            .cloned()
-            .ok_or_else(|| LinkError::invalid_parameter("def: required")),
-        _ => Err(LinkError::invalid_parameter("def: required")),
-    }
-}
-
 /// `put_block`: a block checked to work alone in a flow, with the library blocks it uses,
 /// and stored in the library. Its name and its new version.
-fn put_block(host: &FlowHost, args: &Value) -> Result<(String, u64), LinkError> {
-    let name = name_arg(args)?;
-    let block = def_arg(args)?;
+fn put_block(host: &FlowHost, args: actions::PutBlock) -> Result<(String, u64), LinkError> {
+    let actions::PutBlock { name, def } = args;
+    let block = Value::Map(def);
     let cbor = wyrm_core::codec::to_vec(&block)
         .map_err(|e| LinkError::invalid_parameter(format!("def: {e}")))?;
     if cbor.len() > MAX_BLOCK_BYTES {
@@ -1222,7 +1606,7 @@ fn put_block(host: &FlowHost, args: &Value) -> Result<(String, u64), LinkError> 
             )])),
         ),
     ]));
-    compile(&probe, &host.artifacts, &host.site)
+    compile(&probe, &host.artifacts, &host.site, &host.below_sites())
         .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
     host.apply(Op::PutBlock {
         name: name.clone(),
@@ -1237,7 +1621,8 @@ fn put_block(host: &FlowHost, args: &Value) -> Result<(String, u64), LinkError> 
     Ok((name, version))
 }
 
-/// `list_blocks`: one row per block of the library, with its inputs, outputs and description.
+/// `list_blocks`: one row per block of the library, with its inputs, outputs, read-only inputs
+/// and description.
 fn block_rows(host: &FlowHost) -> Vec<Value> {
     let names: Vec<String> = host.store().state().blocks.keys().cloned().collect();
     let mut rows = Vec::new();
@@ -1259,6 +1644,16 @@ fn block_rows(host: &FlowHost) -> Vec<Value> {
                 "outputs".into(),
                 names(b.outputs.iter().map(|o| o.name.clone()).collect()),
             );
+            // inputs only the block itself gives (ADR 0076 §1): not bindable from outside
+            let read_only: Vec<String> = b
+                .inputs
+                .iter()
+                .filter(|i| i.read_only)
+                .map(|i| i.name.clone())
+                .collect();
+            if !read_only.is_empty() {
+                row.insert("read_only".into(), names(read_only));
+            }
             if let Some(d) = b.description {
                 row.insert("description".into(), Value::Str(d));
             }
@@ -1269,9 +1664,14 @@ fn block_rows(host: &FlowHost) -> Vec<Value> {
 }
 
 /// `validate`: whether `def` compiles, and why not.
-fn validate(host: &FlowHost, args: &Value) -> Result<BTreeMap<String, Value>, LinkError> {
+fn validate(host: &FlowHost, args: actions::Validate) -> BTreeMap<String, Value> {
     let mut m = BTreeMap::new();
-    match compile(&def_arg(args)?, &host.artifacts, &host.site) {
+    match compile(
+        &Value::Map(args.def),
+        &host.artifacts,
+        &host.site,
+        &host.below_sites(),
+    ) {
         Ok(_) => {
             m.insert("ok".into(), Value::Bool(true));
         }
@@ -1280,7 +1680,7 @@ fn validate(host: &FlowHost, args: &Value) -> Result<BTreeMap<String, Value>, Li
             m.insert("error".into(), Value::Str(e.to_string()));
         }
     }
-    Ok(m)
+    m
 }
 
 /// `history`: the previous definitions of flow `id` (oldest first) and the current one.
@@ -1304,14 +1704,24 @@ fn definitions(host: &FlowHost, id: &str) -> Vec<Value> {
 /// The actions of the engine that run under its lock.
 impl State {
     /// `preview`: a draft compiled as for deploy and run with the caller's rights to read.
-    fn preview(&mut self, call: &Call<'_>, out: ReplySink) -> Result<(), LinkError> {
+    fn preview(
+        &mut self,
+        args: actions::Preview,
+        call: &Call<'_>,
+        out: ReplySink,
+    ) -> Result<(), LinkError> {
         // a draft: compiled as for deploy, run with the caller's rights to read, never
         // stored; no `maxperm` or proofs, as nothing is written
-        let (def, ports) = compile(&def_arg(call.args)?, &self.host.artifacts, &self.host.site)
-            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        let (def, ports) = compile(
+            &Value::Map(args.def),
+            &self.host.artifacts,
+            &self.host.site,
+            &self.host.below_sites(),
+        )
+        .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
         reads_flow(&def, call.who, call.site)?;
-        let only = live::only(call.args, &def)?;
-        let period = live::period(call.args)?;
+        let only = live::only(args.live.nodes.as_deref(), &def)?;
+        let period = live::period(args.live.max_hz)?;
         let subject = deployer(call.who).unwrap_or_default();
         let ticket = self.previews.open(&subject, &subject)?;
         let p = crate::preview::start(
@@ -1344,6 +1754,8 @@ impl State {
             }
         }
         if on {
+            // and its progress starts idle; a stopped flow keeps its last run (ADR 0076)
+            self.renew_progress(id).await;
             self.launch(id, states, shared);
         }
         self.publish_val(id).await;
@@ -1351,14 +1763,7 @@ impl State {
     }
 
     /// `rollback`: the stored definition of `version` of flow `id`, as its next version.
-    fn rollback_def(&self, id: &str, args: &Value) -> Result<Value, LinkError> {
-        let want: u64 = match args {
-            Value::Map(m) => m.get("version"),
-            _ => None,
-        }
-        .ok_or_else(|| LinkError::invalid_parameter("version: required"))?
-        .to_int()
-        .map_err(|e| LinkError::invalid_parameter(format!("version: {e}")))?;
+    fn rollback_def(&self, id: &str, want: u64) -> Result<Value, LinkError> {
         let current = self
             .flows
             .get(id)
@@ -1373,14 +1778,11 @@ impl State {
                 .into_iter()
                 .flatten()
                 .filter_map(|b| wyrm_core::codec::from_slice::<Value>(b).ok())
-                .find(|v| version_of(v) == Some(want))
+                .find(|v| def::Head::of(v).version == Some(want))
         }
         .ok_or_else(|| LinkError::not_found(format!("{id} version {want}")))?;
-        let Value::Map(mut m) = old else {
-            return Err(LinkError::internal("stored definition is not a map"));
-        };
-        m.insert("version".into(), Value::UInt(current + 1));
-        Ok(Value::Map(m))
+        def::with_version(old, current + 1)
+            .ok_or_else(|| LinkError::internal("stored definition is not a map"))
     }
 
     /// `watch`, `ports`: the live values of flow `id`, a stream of rows or one row.
@@ -1388,6 +1790,7 @@ impl State {
         &mut self,
         id: &str,
         action: &str,
+        args: Value,
         call: &Call<'_>,
         out: ReplySink,
     ) -> Result<(), LinkError> {
@@ -1397,7 +1800,14 @@ impl State {
             .ok_or_else(|| LinkError::not_found(id.to_owned()))?;
         // the values of a flow come from its sources and its command targets
         reads_flow(&f.def, call.who, call.site)?;
-        let only = live::only(call.args, &f.def)?;
+        let (nodes, max_hz) = match action {
+            "ports" => (actions::Ports::decode(args)?.nodes, None),
+            _ => {
+                let a = actions::Live::decode(args)?;
+                (a.nodes, a.max_hz)
+            }
+        };
+        let only = live::only(nodes.as_deref(), &f.def)?;
         let probe = f.probe.clone();
         self.streams.retain(|t| !t.is_finished());
         if action == "ports" {
@@ -1407,7 +1817,7 @@ impl State {
             }));
             return Ok(());
         }
-        let period = live::period(call.args)?;
+        let period = live::period(max_hz)?;
         let ticket = self
             .watches
             .open(id, &deployer(call.who).unwrap_or_default())?;
@@ -1426,20 +1836,19 @@ impl State {
     }
 
     /// `trigger`: one run of a command block of flow `id`, which must be running.
-    fn trigger(&self, id: &str, call: &Call<'_>) -> Result<(), LinkError> {
+    fn trigger(&self, id: &str, args: Value, call: &Call<'_>) -> Result<(), LinkError> {
         // ADR 0040 §2: one run of a command block of a deployed, running flow, with
         // the rights the block's target asks of the caller itself
         let f = self
             .flows
             .get(id)
             .ok_or_else(|| LinkError::not_found(id.to_owned()))?;
-        let node = match call.args {
-            Value::Map(m) => match m.get("node") {
-                Some(Value::Str(n)) => n.clone(),
-                _ => return Err(LinkError::invalid_parameter("node: required string")),
-            },
-            _ => return Err(LinkError::invalid_parameter("node: required string")),
-        };
+        let node = actions::Trigger::decode(args)?.node;
+        if let Some(r) = f.def.repeat_of(&node) {
+            return Err(LinkError::invalid_parameter(format!(
+                "node: {node} is inside the block that {r} repeats (each row runs its own copy)"
+            )));
+        }
         let n = f
             .def
             .nodes
@@ -1471,28 +1880,12 @@ impl Link for Engine {
     type Config = EngineStart;
 
     async fn start(cfg: EngineStart, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
-        ctx.declare_action(
-            "",
-            "deploy",
-            ActionMeta::new()
-                .param("def", def_param())
-                // target key → the deployer's token for it
-                .param("proofs", ParamMeta::of(TypeCode::Map))
-                .level(Perm::Config),
-        )
-        .await?;
+        ctx.declare_action("", "deploy", actions::Deploy::action().level(Perm::Config))
+            .await?;
         ctx.declare_action(
             "",
             "put_artifact",
-            ActionMeta::new()
-                // a component is larger than a gateway's WebSocket frame:
-                // `editor: file` lets it go by `POST /api/invoke` (ADR 0011)
-                .param(
-                    "bytes",
-                    ParamMeta::of(TypeCode::Binary)
-                        .required(true)
-                        .editor(wyrm_core::meta::Editor::File),
-                )
+            actions::PutArtifact::action()
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Config),
         )
@@ -1500,8 +1893,7 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "validate",
-            ActionMeta::new()
-                .param("def", def_param())
+            actions::Validate::action()
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Read),
         )
@@ -1510,11 +1902,8 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "preview",
-            ActionMeta::new()
+            actions::Preview::action()
                 .display("Preview")
-                .param("def", def_param())
-                .param("nodes", ParamMeta::of(TypeCode::Array))
-                .param("max_hz", ParamMeta::of(TypeCode::Number))
                 .result(ActionResult::Stream)
                 .stream(true)
                 .timeout_ms(live::TIMEOUT_MS)
@@ -1526,10 +1915,8 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "put_block",
-            ActionMeta::new()
+            actions::PutBlock::action()
                 .display("Put block")
-                .param("name", ParamMeta::of(TypeCode::String).required(true))
-                .param("def", def_param())
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Config),
         )
@@ -1537,18 +1924,16 @@ impl Link for Engine {
         ctx.declare_action(
             "",
             "remove_block",
-            ActionMeta::new()
+            actions::BlockName::action()
                 .display("Remove block")
-                .param("name", ParamMeta::of(TypeCode::String).required(true))
                 .level(Perm::Config),
         )
         .await?;
         ctx.declare_action(
             "",
             "get_block",
-            ActionMeta::new()
+            actions::BlockName::action()
                 .display("Get block")
-                .param("name", ParamMeta::of(TypeCode::String).required(true))
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Read),
         )
@@ -1599,7 +1984,9 @@ impl Link for Engine {
         }
         Ok(Engine {
             shared,
-            verifier: Verifier::new(cfg.admin_keys, ctx.site()).with_limited(cfg.proof_keys),
+            verifier: Verifier::new(cfg.admin_keys.clone(), ctx.site())
+                .with_limited(cfg.proof_keys),
+            own_keys: cfg.admin_keys,
             site: ctx.site().to_owned(),
         })
     }
@@ -1613,7 +2000,6 @@ impl Link for Engine {
         out: ReplySink,
     ) -> wyrm_link_sdk::Result<()> {
         let call = Call {
-            args: &args,
             who,
             site: &self.site,
         };
@@ -1621,23 +2007,18 @@ impl Link for Engine {
         let mut st = self.shared.lock().await;
         match (path, action) {
             ("", "deploy") => {
-                let raw = def_arg(&args)?;
+                let a = actions::Deploy::decode(args)?;
+                let raw = Value::Map(a.def);
                 caller_covers(&raw, who)?;
                 reads_sources(&raw, who, &self.site)?;
-                proves_targets(&raw, &args, who, &self.site, &self.verifier)?;
-                st.deploy(raw, Some(deployer(who)), &shared).await?
+                let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
+                st.deploy(raw, Some(by), &shared).await?
             }
             ("", "put_artifact") => {
-                let Value::Map(m) = &args else {
-                    return Err(LinkError::invalid_parameter("bytes: required"));
-                };
-                let Some(Value::Bytes(b)) = m.get("bytes") else {
-                    return Err(LinkError::invalid_parameter("bytes: required binary"));
-                };
+                let b = actions::PutArtifact::decode(args)?.bytes;
                 let host = st.host.clone();
                 drop(st);
                 // Compiling a component takes milliseconds to seconds.
-                let b = b.clone();
                 let sha = tokio::task::spawn_blocking(move || host.artifacts.put(&b))
                     .await
                     .map_err(|e| LinkError::internal(e.to_string()))?
@@ -1647,13 +2028,13 @@ impl Link for Engine {
                 r.insert("artifact".into(), Value::Str(sha));
                 return out.reply(Value::Map(r)).await;
             }
-            ("", "preview") => return st.preview(&call, out),
+            ("", "preview") => return st.preview(actions::Preview::decode(args)?, &call, out),
             ("", "node_types") => {
                 drop(st);
                 return out.reply(crate::catalog::value()).await;
             }
             ("", "put_block") => {
-                let (name, version) = put_block(&st.host, &args)?;
+                let (name, version) = put_block(&st.host, actions::PutBlock::decode(args)?)?;
                 drop(st);
                 info!(block = %name, version, "custom block stored");
                 return out
@@ -1664,14 +2045,14 @@ impl Link for Engine {
                     .await;
             }
             ("", "remove_block") => {
-                let name = name_arg(&args)?;
+                let name = actions::BlockName::decode(args)?.name;
                 if !st.host.store().state().blocks.contains_key(&name) {
                     return Err(LinkError::not_found(format!("block {name}")));
                 }
                 st.host.apply(Op::RemoveBlock(name))?;
             }
             ("", "get_block") => {
-                let name = name_arg(&args)?;
+                let name = actions::BlockName::decode(args)?.name;
                 let (version, block) = library_block(&st.host, &name)
                     .ok_or_else(|| LinkError::not_found(format!("block {name}")))?;
                 // with every library block it uses, so the editor copies all of them
@@ -1692,7 +2073,7 @@ impl Link for Engine {
                 return out.reply(Value::Array(rows)).await;
             }
             ("", "validate") => {
-                let m = validate(&st.host, &args)?;
+                let m = validate(&st.host, actions::Validate::decode(args)?);
                 drop(st);
                 return out.reply(Value::Map(m)).await;
             }
@@ -1703,6 +2084,7 @@ impl Link for Engine {
                     f.stats = Arc::new(FlowStats::default());
                     f.refused = None;
                 }
+                st.renew_progress(id).await;
                 st.launch(id, states, &shared);
                 st.publish_val(id).await;
             }
@@ -1714,20 +2096,28 @@ impl Link for Engine {
             (id, "rollback") => {
                 // Deploy an earlier definition as a new version, with the
                 // same checks as `deploy` (ADR 0008).
-                let raw = st.rollback_def(id, &args)?;
+                // what does not exist is `not_found`, whatever the arguments are
+                if !st.flows.contains_key(id) {
+                    return Err(LinkError::not_found(id.to_owned()));
+                }
+                let a = actions::Rollback::decode(args)?;
+                let raw = st.rollback_def(id, a.version)?;
                 caller_covers(&raw, who)?;
                 reads_sources(&raw, who, &self.site)?;
-                proves_targets(&raw, &args, who, &self.site, &self.verifier)?;
-                st.deploy(raw, Some(deployer(who)), &shared).await?
+                let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
+                st.deploy(raw, Some(by), &shared).await?
             }
-            (id, "watch" | "ports") => return st.live(id, action, &call, out),
-            (id, "trigger") => st.trigger(id, &call)?,
+            (id, "watch" | "ports") => return st.live(id, action, args, &call, out),
+            (id, "trigger") => st.trigger(id, args, &call)?,
             (id, "remove") => {
                 if let Some(f) = st.flows.get(id) {
                     f.probe.end(live::End::Gone);
                 }
                 st.halt(id).await;
+                // no late put of its progress brings a removed node back
+                st.end_publisher(id).await;
                 st.host.apply(Op::RemoveDef(id.to_owned()))?;
+                st.host.mark_config_flow(id, false);
                 st.flows.remove(id);
                 st.ctx.remove_node(id).await?;
                 let _ = st.ctx.client().delete(st.ctx.key(id, "~val")).await;
@@ -1770,6 +2160,7 @@ impl Link for Engine {
         let ids: Vec<String> = st.flows.keys().cloned().collect();
         for id in ids {
             st.halt(&id).await;
+            st.end_publisher(&id).await;
         }
     }
 }
@@ -1797,6 +2188,237 @@ mod tests {
             }),
             signer: None,
         }
+    }
+
+    fn below_def(targets: &[(&str, &str)], maxperm: &str) -> Value {
+        let nodes: BTreeMap<String, Value> = targets
+            .iter()
+            .enumerate()
+            .map(|(i, (path, action))| {
+                let mut n = BTreeMap::from([
+                    ("path".to_owned(), Value::from(*path)),
+                    ("type".to_owned(), Value::from("invoke")),
+                    ("action".to_owned(), Value::from(*action)),
+                ]);
+                if action.is_empty() {
+                    n.insert("type".into(), Value::from("set"));
+                    n.remove("action");
+                }
+                (format!("n{i}"), Value::Map(n))
+            })
+            .collect();
+        Value::Map(BTreeMap::from([
+            ("id".to_owned(), Value::from("fleet")),
+            ("nodes".to_owned(), Value::Map(nodes)),
+            (
+                "permissions".to_owned(),
+                Value::Map(BTreeMap::from([(
+                    "maxperm".to_owned(),
+                    Value::from(maxperm),
+                )])),
+            ),
+        ]))
+    }
+
+    /// ADR 0075 (spec 06 step 7): a target on another site is an exact action of `sys` or
+    /// `downstream` of a site below, in a flow at `config`; a flow at `config` reaches below.
+    #[test]
+    fn targets_below_follow_adr_0075() {
+        let below = ["d".to_owned(), "p".to_owned()];
+        let check = |targets: &[(&str, &str)], maxperm: &str| {
+            let def = def::parse(&below_def(targets, maxperm)).unwrap();
+            check_below(&def, "s", &below)
+        };
+        // accepted: actions of sys and downstream of sites below, with own-site targets beside
+        check(&[("wy/d/sys/links", "install")], "config").unwrap();
+        check(&[("wy/d/sys", "get_permissions")], "config").unwrap();
+        check(&[("wy/p/downstream/modbus/plc1", "edit")], "config").unwrap();
+        check(
+            &[("wy/d/sys/links", "install"), ("downstream/mock/p0", "")],
+            "config",
+        )
+        .unwrap();
+        // a write flow on its own site, as before
+        check(&[("downstream/mock/p0", "")], "write").unwrap();
+        let said = |targets: &[(&str, &str)], maxperm: &str| {
+            check(targets, maxperm).unwrap_err().to_string()
+        };
+        // a target below needs a config flow
+        assert!(said(&[("wy/d/sys/links", "install")], "write")
+            .contains("needs permissions.maxperm config"));
+        // only a site below; never the own site at config
+        assert!(said(&[("wy/x/sys/links", "install")], "config").contains("not a site below"));
+        assert!(said(&[("wy/s/sys/links", "install")], "config")
+            .contains("config only for actions on sites below"));
+        assert!(said(&[("downstream/mock/p0", "")], "config")
+            .contains("config only for actions on sites below"));
+        // only an exact action of sys or downstream: no ~set, no other section, no pattern
+        for t in [
+            ("wy/d/downstream/mock/p0", ""),
+            ("wy/d/dataflows/f", "start"),
+            ("wy/d/storage/x", "remove"),
+            ("wy/d/sys/*", "install"),
+            ("wy/d/sys/**", "install"),
+        ] {
+            assert!(
+                said(&[t], "config").contains("only an action of sys or downstream"),
+                "{t:?}"
+            );
+        }
+    }
+
+    fn proof_args(proofs: &[(&str, Vec<u8>)]) -> actions::Proofs {
+        actions::Proofs(
+            proofs
+                .iter()
+                .map(|(k, t)| ((*k).to_owned(), t.clone()))
+                .collect(),
+        )
+    }
+
+    fn deployer_caller(sub: &str, from_above: bool) -> Caller {
+        let mut c = caller(None);
+        if let Some(claims) = c.claims.as_mut() {
+            claims.sub = sub.into();
+        }
+        c.perm = Perm::Config;
+        if from_above {
+            c.signer = Some(vec![("wy/s/dataflows".into(), Perm::Config)]);
+        }
+        c
+    }
+
+    /// ADR 0075 §4: a proof for a target below is a token of that site, at config, signed by a
+    /// key of this site, with the deployer's subject or the one this site's gateway gives it
+    /// there (`<sub>@<site>`); the key that signed it is kept for the re-check.
+    #[test]
+    fn proofs_for_sites_below() {
+        use wyrm_client::TokenSource as _;
+        let admin = SigningKey::from_bytes(&[3; 32]);
+        let gateway = SigningKey::from_bytes(&[4; 32]);
+        let above = SigningKey::from_bytes(&[5; 32]);
+        let own = vec![admin.verifying_key(), gateway.verifying_key()];
+        // as the engine is started: this site's keys are its admin keys, an upstream's key is
+        // a limited key scoped to this site's sections
+        let verifier =
+            Verifier::new(own.clone(), "s").with_limited(vec![wyrm_link_sdk::LimitedKey {
+                key: above.verifying_key(),
+                cap: Perm::Config,
+                scopes: vec!["wy/s/downstream".into()],
+                subject: None,
+            }]);
+        let below = vec!["d".to_owned()];
+        let trust = ProofTrust {
+            verifier: &verifier,
+            own_keys: &own,
+            below: &below,
+        };
+        let t = "wy/d/sys/links/~act/install";
+        let def = below_def(&[("wy/d/sys/links", "install")], "config");
+        let tok = |key: &SigningKey, site: &str, sub: &str, max: Perm| {
+            SigningTokens::new(key.clone(), site)
+                .subject(sub)
+                .max(max)
+                .grants(vec![Grant {
+                    k: "wy/**".into(),
+                    p: Perm::Config,
+                }])
+                .token(t)
+                .unwrap()
+        };
+        // the gateway's proof for a user of this site: `user:u@s` on site d
+        let user = deployer_caller("user:u", false);
+        let args = proof_args(&[(t, tok(&gateway, "d", "user:u@s", Perm::Config))]);
+        let key = proves_targets(&def, Some(&args), &user, "s", &trust).unwrap();
+        assert_eq!(key, Some(gateway.verifying_key()));
+        // an admin key's proof with the same subject
+        let svc = deployer_caller("svc:wyr", false);
+        let args = proof_args(&[(t, tok(&admin, "d", "svc:wyr", Perm::Config))]);
+        assert_eq!(
+            proves_targets(&def, Some(&args), &svc, "s", &trust).unwrap(),
+            Some(admin.verifying_key())
+        );
+        let refused = |who: &Caller, proof: Vec<u8>| {
+            let args = proof_args(&[(t, proof)]);
+            proves_targets(&def, Some(&args), who, "s", &trust).unwrap_err()
+        };
+        // capped at write (a session the step-up did not confirm): not config
+        let e = refused(&user, tok(&gateway, "d", "user:u@s", Perm::Write));
+        assert_eq!(e.status, Status::PermissionDenied);
+        assert!(
+            e.message.contains("does not give the deployer config"),
+            "{e}"
+        );
+        // another subject, a token of this site, a key from above
+        assert!(refused(&user, tok(&gateway, "d", "user:x@s", Perm::Config))
+            .message
+            .contains("does not give the deployer config"));
+        assert!(refused(&user, tok(&gateway, "s", "user:u", Perm::Config))
+            .message
+            .contains("proof rejected"));
+        assert!(refused(&user, tok(&above, "d", "user:u@s", Perm::Config))
+            .message
+            .contains("proof rejected"));
+        // a deployer whose own token came from above proves nothing below
+        let up = deployer_caller("user:u@top", true);
+        assert!(refused(&up, tok(&gateway, "d", "user:u@top", Perm::Config))
+            .message
+            .contains("only a deployer of this site"));
+        // no proof at all
+        let e = proves_targets(&def, Some(&proof_args(&[])), &user, "s", &trust).unwrap_err();
+        assert!(e.message.contains("no proof"), "{e}");
+        // a site not below: refused for that before any proof is read
+        let elsewhere = below_def(&[("wy/x/sys/links", "install")], "config");
+        let e = proves_targets(&elsewhere, Some(&proof_args(&[])), &user, "s", &trust).unwrap_err();
+        assert_eq!(e.status, Status::InvalidParameter);
+        assert!(e.message.contains("not a site below"), "{e}");
+    }
+
+    /// A flow's tokens carry, per target, the target's site and level (ADR 0075): `write` on
+    /// its own site as `flow:<id>`, `config` below as `flow:<id>@<site>`.
+    #[test]
+    fn flow_tokens_name_the_site_of_each_target() {
+        use wyrm_client::TokenSource as _;
+        let key = SigningKey::from_bytes(&[6; 32]);
+        let mut sites = BTreeMap::new();
+        sites.insert(
+            "s".to_owned(),
+            SigningTokens::new(key.clone(), "s")
+                .subject("flow:f")
+                .max(Perm::Write)
+                .grants(vec![Grant {
+                    k: "wy/s/downstream/m/p/~set".into(),
+                    p: Perm::Write,
+                }]),
+        );
+        sites.insert(
+            "d".to_owned(),
+            SigningTokens::new(key, "d")
+                .subject("flow:f@s")
+                .max(Perm::Config)
+                .grants(vec![Grant {
+                    k: "wy/d/sys/links/~act/install".into(),
+                    p: Perm::Config,
+                }]),
+        );
+        let tokens = FlowTokens(sites);
+        let claims = |t: Vec<u8>| -> PtokClaims {
+            wyrm_core::codec::from_slice(wyrm_core::ptok::split(&t).unwrap().claims).unwrap()
+        };
+        let c = claims(tokens.token("wy/d/sys/links/~act/install").unwrap());
+        assert_eq!((c.site.as_str(), c.sub.as_str()), ("d", "flow:f@s"));
+        assert_eq!(c.grants[0].p, Perm::Config);
+        let c = claims(tokens.token("wy/s/downstream/m/p/~set").unwrap());
+        assert_eq!(
+            (c.site.as_str(), c.sub.as_str(), c.max),
+            ("s", "flow:f", Perm::Write)
+        );
+        assert!(tokens.token("wy/x/sys/links/~act/install").is_none());
+        assert_eq!(target_level("wy/s/downstream/m/p/~set", "s"), Perm::Write);
+        assert_eq!(
+            target_level("wy/d/sys/links/~act/install", "s"),
+            Perm::Config
+        );
     }
 
     /// Issue #205: the host's own check of a `wasm` node in [`compile`] (its artifact is in
@@ -1830,7 +2452,7 @@ mod tests {
             ]
             .into(),
         );
-        let e = compile(&def, &artifacts, "s").unwrap_err();
+        let e = compile(&def, &artifacts, "s", &[]).unwrap_err();
         assert!(matches!(e, def::DefError::Wasm { .. }), "{e:?}");
         assert_eq!(
             e.to_string(),
@@ -2175,22 +2797,22 @@ mod tests {
         let (h, c) = (def.nodes["h"].clone(), def.nodes["c"].clone());
         // read is enough for a reader: it runs no command
         let reader = caller(Some(vec![g("wy/s/**", Perm::Read)]));
-        triggers(&h, def.maxperm, &reader, "s").unwrap();
-        triggers(&c, def.maxperm, &reader, "s").unwrap();
+        triggers(&h, &reader, "s").unwrap();
+        triggers(&c, &reader, "s").unwrap();
         // the scope is read as a whole: one denied key inside refuses it
         let holed = caller(Some(vec![
             g("wy/s/downstream/l/secret", Perm::None),
             g("wy/s/**", Perm::Read),
         ]));
-        let e = triggers(&h, def.maxperm, &holed, "s").unwrap_err();
+        let e = triggers(&h, &holed, "s").unwrap_err();
         assert_eq!(e.status, Status::PermissionDenied);
         assert!(e.message.contains("downstream/l/*"), "{e}");
         // list_children: the children too
-        let e = triggers(&c, def.maxperm, &holed, "s").unwrap_err();
+        let e = triggers(&c, &holed, "s").unwrap_err();
         assert!(e.message.contains("children"), "{e}");
-        assert!(triggers(&h, def.maxperm, &caller(None), "s").is_err());
+        assert!(triggers(&h, &caller(None), "s").is_err());
         let other = caller(Some(vec![g("wy/s/storage/**", Perm::Config)]));
-        assert!(triggers(&h, def.maxperm, &other, "s").is_err());
+        assert!(triggers(&h, &other, "s").is_err());
     }
 
     #[test]
@@ -2203,7 +2825,7 @@ mod tests {
             )
         };
         let s = |x: &str| Value::from(x);
-        let mut def = def::parse(&m(&[
+        let def = def::parse(&m(&[
             ("id", s("f")),
             (
                 "nodes",
@@ -2217,47 +2839,58 @@ mod tests {
                         ]),
                     ),
                     ("w", m(&[("type", s("set")), ("path", s("storage/out"))])),
+                    (
+                        "up",
+                        m(&[
+                            ("type", s("invoke")),
+                            ("path", s("wy/d/sys/links")),
+                            ("action", s("install")),
+                        ]),
+                    ),
                 ]),
             ),
-            ("permissions", m(&[("maxperm", s("write"))])),
+            ("permissions", m(&[("maxperm", s("config"))])),
         ]))
         .unwrap();
         let g = |k: &str, p: Perm| Grant { k: k.into(), p };
         let cmd = def.nodes["cmd"].clone();
         let set = def.nodes["w"].clone();
+        let up = def.nodes["up"].clone();
         let writer = caller(Some(vec![g("wy/s/**", Perm::Write)]));
         let reader = caller(Some(vec![g("wy/s/**", Perm::Read)]));
         let admin = caller(Some(vec![g("wy/s/**", Perm::Config)]));
-        // a flow at `write`: write on the target is enough, read is not, no `auth` neither
-        triggers(&cmd, def.maxperm, &writer, "s").unwrap();
-        triggers(&set, def.maxperm, &writer, "s").unwrap();
-        let e = triggers(&cmd, def.maxperm, &reader, "s").unwrap_err();
+        // a target on the flow's own site: write is enough whatever `maxperm` says (ADR
+        // 0075: a flow never does config on its own site), read is not, no `auth` neither
+        triggers(&cmd, &writer, "s").unwrap();
+        triggers(&set, &writer, "s").unwrap();
+        let e = triggers(&cmd, &reader, "s").unwrap_err();
         assert_eq!(e.status, Status::PermissionDenied);
-        assert!(triggers(&cmd, def.maxperm, &caller(None), "s").is_err());
+        assert!(triggers(&cmd, &caller(None), "s").is_err());
         // write elsewhere is not write on the target; a deny on the target comes first
         let elsewhere = caller(Some(vec![g("wy/s/storage/**", Perm::Write)]));
-        assert!(triggers(&cmd, def.maxperm, &elsewhere, "s").is_err());
+        assert!(triggers(&cmd, &elsewhere, "s").is_err());
         let holed = caller(Some(vec![
             g("wy/s/downstream/l/dev/**", Perm::Read),
             g("wy/s/**", Perm::Config),
         ]));
-        assert!(triggers(&cmd, def.maxperm, &holed, "s").is_err());
-        // a flow whose token carries `config` (the compiler caps `maxperm` at write today;
-        // the gate must hold if that cap ever moves): a writer is refused, an admin is not
-        def.maxperm = Perm::Config;
-        let e = triggers(&cmd, def.maxperm, &writer, "s").unwrap_err();
+        assert!(triggers(&cmd, &holed, "s").is_err());
+        // a target on a site below needs config, by the caller's grants of this site read
+        // there as the gateway mints them (`wy/s/…` → `wy/d/…`)
+        let e = triggers(&up, &writer, "s").unwrap_err();
         assert_eq!(e.status, Status::PermissionDenied);
         assert!(
             e.message
-                .contains("wy/s/downstream/l/dev/~act/edit: the caller does not hold config"),
+                .contains("wy/d/sys/links/~act/install: the caller does not hold config"),
             "{e}"
         );
-        assert!(triggers(&set, def.maxperm, &writer, "s").is_err());
-        triggers(&cmd, def.maxperm, &admin, "s").unwrap();
-        // a flow at `read` still needs write: a trigger is a command
-        def.maxperm = Perm::Read;
-        assert!(triggers(&cmd, def.maxperm, &reader, "s").is_err());
-        triggers(&cmd, def.maxperm, &writer, "s").unwrap();
+        triggers(&up, &admin, "s").unwrap();
+        let everywhere = caller(Some(vec![g("wy/**", Perm::Config)]));
+        triggers(&up, &everywhere, "s").unwrap();
+        let only_here = caller(Some(vec![
+            g("wy/s/sys/**", Perm::Read),
+            g("wy/s/**", Perm::Config),
+        ]));
+        assert!(triggers(&up, &only_here, "s").is_err());
     }
 
     /// Security review 2026-11-10: `list_children` shows a row per child, so the deployer and
@@ -2354,7 +2987,7 @@ mod tests {
         let flow =
             |nodes: Value, edges: Value| m(&[("id", s("f")), ("nodes", nodes), ("edges", edges)]);
         let artifacts = Artifacts::new(std::env::temp_dir().join("wyrm-flow-no-artifacts"));
-        let said = |raw: &Value| match compile(raw, &artifacts, "s") {
+        let said = |raw: &Value| match compile(raw, &artifacts, "s", &[]) {
             // Zenoh ends its own error with the place in its source, a path of the build host
             Err(e) => {
                 let t = e.to_string();

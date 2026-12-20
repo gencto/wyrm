@@ -108,6 +108,8 @@ fn params_are_checked() {
         c.insert(k.into(), v);
         Influx::check(&c).unwrap_err()
     };
+    // a null number is refused, not read as the default
+    assert!(with("timeout_ms", Value::Null).contains("timeout_ms"));
     assert!(with("oops", Value::UInt(1)).contains("oops"));
     assert!(with("url", Value::from("http://10.0.0.5:8086")).contains("in the clear"));
     assert!(with("url", Value::from("ftp://x")).contains("http"));

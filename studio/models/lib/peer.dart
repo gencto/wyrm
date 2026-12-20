@@ -18,6 +18,10 @@ abstract class Peer with _$Peer {
     String? url,
     String? status,
     bool? allowConfig,
+
+    /// Its flows may run config actions on this site (ADR 0075): only
+    /// while [allowConfig] is on too.
+    bool? allowFlowConfig,
     num? valHz,
     @Default(IListConst([])) IList<String> via,
 

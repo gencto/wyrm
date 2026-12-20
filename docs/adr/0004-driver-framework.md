@@ -47,7 +47,8 @@ impl Driver for ModbusDriver {
     fn plan(dev: &Device, points: &[(PointId, Point)]) -> Plan;
     async fn poll(t: &mut Transport, dev: &Device, plan: &Plan) -> Vec<(PointId, Result<Value, DriverError>)>;
     async fn write(t: &mut Transport, dev: &Device, id: &str, p: &Point, v: &Value) -> Result<(), DriverError>;
-    // optional hooks with defaults: io_timeout, poll_timeout, write_timeout, read_back_on_error, republish,
+    // optional hooks with defaults: poll_readings (values with the device's own times, several per point;
+    // ADR 0059 amendment 2026-12-16), io_timeout, poll_timeout, write_timeout, read_back_on_error, republish,
     // stale_misses, choices, RESCAN, actions, invoke, root_imports, convert, DIAGNOSTICS, DIAG_EXTRA,
     // take_outcomes, FOLDERS, and the server hooks of ADR 0024
 }
@@ -58,3 +59,4 @@ Everything else — tree, actions, edit, states, scheduling, subscription gating
 - Drivers are ~300–600 lines and behave identically to operators (same actions, same states, same error reporting).
 - `links/mock` is the first framework driver; `links/modbus` the first real one. BACnet/DLMS reuse the same kinds with discovery actions.
 - The framework adds iteration-1 scope; `wyrm-link-sdk` is delivered in two steps: raw layer, then `driver` module before `links/modbus`.
+- **Amended 2026-12-19 (ADR 0073, the framework's core):** the framework is compiled once for all drivers. `Framework<D>` is a thin `Link` over a core with no type parameter (`driver/framework/erased.rs`): the core holds a node's config as `Arc<dyn Cfg>`, the open connection as `Box<dyn Any>`, a poll plan as `Arc<dyn Any>`, and a shim per driver casts them back and calls the `Driver` function of that name. A driver's futures are boxed one per operation (open, ping, poll of a group, write, action), never one per sample. The link runtime takes a link the same way (`link.rs`: `Kind`, `Running`). The `Driver`, `Params` and `Link` traits did not change, so no link changed. Measured on `wyrmd` with `full` (release, macOS arm64): 87.2 MiB → 76.1 MiB. `cargo bench -p wyrm-link-sdk --bench driver`, before and after: 2.4–2.9 µs of CPU and 32 allocations per polled sample in both; one `~set` with its read-back 177 → 182 allocations, p50 46 → 48 µs (within the noise of the run).

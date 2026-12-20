@@ -12,6 +12,9 @@ import '../models/session_state.dart';
 class LogOutAction extends Action with WaitingAction {
   @override
   Future<AppState> reduce() async {
+    // a log out by the person forgets what was kept for them
+    // (offline.md §3), on disk and in memory
+    await deps.answerCache.forget();
     await deps.detach();
     await deps.dropRoleless();
     return loggedOut(state);

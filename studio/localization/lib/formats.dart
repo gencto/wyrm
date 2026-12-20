@@ -127,9 +127,9 @@ abstract final class Formats {
 
   /// A size given in MiB as a tile shows it: the [figure] in MiB, or GiB
   /// with one decimal from 1024 MiB up: `(842, MiB)`, `(18.0, GiB)`.
-  static ({String figure, String unit}) mebibyteFigure(num mib) => mib >= 1024
-      ? (figure: (mib / 1024).toStringAsFixed(1), unit: 'GiB')
-      : (figure: figure(mib), unit: 'MiB');
+  static SizeFigure mebibyteFigure(num mib) => mib >= 1024
+      ? SizeFigure(figure: (mib / 1024).toStringAsFixed(1), unit: 'GiB')
+      : SizeFigure(figure: figure(mib), unit: 'MiB');
 
   /// [mebibyteFigure] as one text: `842 MiB`, `18.0 GiB`.
   static String mebibyteText(num mib) {
@@ -152,6 +152,19 @@ abstract final class Formats {
     return '${_two(u.hour)}:${_two(u.minute)}:${_two(u.second)}';
   }
 
+  /// How long a step of a flow took, or runs so far, short enough for its
+  /// pill: `0s`, `48s`, `2m 05s`, `1h 03m`.
+  static String stepTime(Duration d) {
+    final s = d.inSeconds < 0 ? 0 : d.inSeconds;
+    if (s < 60) {
+      return '${s}s';
+    }
+    if (s < 3600) {
+      return '${s ~/ 60}m ${_two(s % 60)}s';
+    }
+    return '${s ~/ 3600}h ${_two(s % 3600 ~/ 60)}m';
+  }
+
   /// How long something has run, in its two largest units: `6 d 4 h`,
   /// `3 h 12 min`, `5 min`.
   static String runFor(Duration d) {
@@ -163,4 +176,23 @@ abstract final class Formats {
     }
     return '${d.inMinutes} min';
   }
+}
+
+/// A size as a tile shows it: its [figure] (`842`, `18.0`) and its [unit]
+/// (`MiB`, `GiB`), drawn apart.
+final class SizeFigure {
+  const SizeFigure({required this.figure, required this.unit});
+
+  final String figure;
+  final String unit;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SizeFigure && other.figure == figure && other.unit == unit;
+
+  @override
+  int get hashCode => Object.hash(figure, unit);
+
+  @override
+  String toString() => '$figure $unit';
 }

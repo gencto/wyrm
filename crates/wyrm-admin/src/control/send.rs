@@ -25,6 +25,7 @@
 use super::backups::{Job, JobStatus, SendLink, SendStatus};
 use super::*;
 use ed25519_dalek::SigningKey;
+use wyrm_core::decode::{DecodeError, Record};
 
 /// The name the sender key is kept under in the secret store (no link id:
 /// `:` is in no segment).
@@ -100,6 +101,9 @@ pub enum SendError {
     /// `upload_status` named a state that is none of ADR 0028.
     #[error("the store answered upload state {0:?}")]
     UnknownState(String),
+    /// An answer of the store's upload actions with a known name of the wrong type.
+    #[error("the store's answer: {0}")]
+    Answer(#[source] DecodeError),
     /// The store's commit failed; holds the error the link gave.
     #[error("the store refused it: {0}")]
     Refused(String),
@@ -292,10 +296,34 @@ fn target_of(j: &Job, a: &SendBackup, send_links: &[SendLink]) -> Result<Target,
     })
 }
 
-fn field<'a>(v: &'a Option<Value>, name: &str) -> Option<&'a Value> {
-    match v {
-        Some(Value::Map(m)) => m.get(name),
-        _ => None,
+/// An answer of a file store's upload actions (ADR 0028): `upload_begin` gives `upload`,
+/// `upload_status` gives `state` and, when it failed, `error`. The names another version adds
+/// are left; a known name of the wrong type ends the send ([`SendError::Answer`]).
+struct StoreAnswer {
+    upload: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+impl StoreAnswer {
+    fn read(v: &Option<Value>) -> Result<Self, SendError> {
+        let mut r = match v {
+            None => Record::default(),
+            Some(v) => Record::new(v.clone()).map_err(SendError::Answer)?,
+        };
+        let mut text = |name: &str| r.opt::<String>(name).map_err(SendError::Answer);
+        Ok(Self {
+            upload: text("upload")?,
+            state: text("state")?,
+            error: text("error")?,
+        })
+    }
+
+    /// The state it names; any other ends the send (it was waited on until the timeout, as
+    /// if the commit were still running).
+    fn state(&self) -> Result<UploadState, SendError> {
+        let name = self.state.clone().unwrap_or_default();
+        UploadState::from_name(&name).ok_or(SendError::UnknownState(name))
     }
 }
 
@@ -309,18 +337,10 @@ wyrm_core::name_enum! {
     }
 }
 
-/// The state an `upload_status` answer names; any other answer ends the send (it was
-/// waited on until the timeout, as if the commit were still running).
+/// The state an `upload_status` answer names ([`StoreAnswer::state`]).
+#[cfg(test)]
 fn upload_state(st: &Option<Value>) -> Result<UploadState, SendError> {
-    let name = text(st, "state");
-    UploadState::from_name(&name).ok_or(SendError::UnknownState(name))
-}
-
-fn text(v: &Option<Value>, name: &str) -> String {
-    match field(v, name) {
-        Some(Value::Str(s)) => s.clone(),
-        _ => String::new(),
-    }
+    StoreAnswer::read(st)?.state()
 }
 
 fn request_of<const N: usize>(pairs: [(&str, Value); N]) -> Value {
@@ -392,10 +412,12 @@ impl Sending {
         self.call("upload_commit", upload()).await?;
         let until = tokio::time::Instant::now() + COMMIT_TIMEOUT;
         loop {
-            let st = self.call("upload_status", upload()).await?;
-            match upload_state(&st)? {
+            let st = StoreAnswer::read(&self.call("upload_status", upload()).await?)?;
+            match st.state()? {
                 UploadState::Done => return Ok(()),
-                UploadState::Failed => return Err(SendError::Refused(text(&st, "error"))),
+                UploadState::Failed => {
+                    return Err(SendError::Refused(st.error.unwrap_or_default()))
+                }
                 _ if tokio::time::Instant::now() > until => return Err(SendError::CommitTimeout),
                 UploadState::Receiving | UploadState::Committing => {
                     tokio::time::sleep(Duration::from_millis(500)).await
@@ -500,8 +522,12 @@ pub(super) async fn send(
     let begun = client
         .invoke_one(&format!("{scope}/{}", to.folder), "upload_begin", begin)
         .await;
-    let upload = match begun {
-        Ok(v) => text(&v, "upload"),
+    let upload = match begun.map_err(|e| e.to_string()).and_then(|v| {
+        StoreAnswer::read(&v)
+            .map(|a| a.upload.unwrap_or_default())
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(upload) => upload,
         Err(e) => {
             ctl.backups().sending(false);
             ctl.record(

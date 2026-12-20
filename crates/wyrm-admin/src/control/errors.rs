@@ -90,9 +90,10 @@ pub enum EnrollError {
     CertKey,
     #[error("bad answer: no port")]
     NoPort,
-    /// No status this broker knows.
-    #[error("bad answer")]
-    BadAnswer,
+    /// No status this broker knows, or a field of the wrong type (an extra name of another
+    /// version is left).
+    #[error("bad answer: {0}")]
+    BadAnswer(#[source] wyrm_core::decode::DecodeError),
 }
 
 /// Why the sites a downstream broker relays are not free here.

@@ -10,6 +10,7 @@ import 'package:models/live_value.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
 
+import '../flow_run.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
@@ -142,6 +143,7 @@ final class BlockView extends Equatable {
     this.ghost = false,
     this.openable = false,
     this.variadic,
+    this.step,
   });
 
   /// Its id; its title unless it is a [boundary] block.
@@ -166,8 +168,14 @@ final class BlockView extends Equatable {
   final IList<RowView> rows;
   final VariadicView? variadic;
 
+  /// A `step`, `step_report` or action block with `step`: the state of its
+  /// step in the deployed flow's last run (ADR 0076), whose colours it
+  /// takes; null: no step, or no run of it is known.
+  final StepMark? step;
+
   @override
   List<Object?> get props => [
+    step,
     id,
     boundary,
     role,
@@ -233,6 +241,7 @@ BlockView blockViewOf(
   required bool previewFailed,
   required IMap<String, NodeInfo> nodes,
   required bool customBlocks,
+  StepMark? step,
 }) {
   final role = roleOf(b.type);
   final writes = writesTo(b.type);
@@ -271,6 +280,7 @@ BlockView blockViewOf(
       },
     ].where((x) => x.isNotEmpty).toIList(),
     openable: isInstance(b.type) && customBlocks,
+    step: step,
     x: b.x,
     y: b.y,
     width: boundary != null ? boundaryBlockWidth : blockWidthOf(role),

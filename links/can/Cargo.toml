@@ -1,0 +1,50 @@
+[package]
+name = "wyrm-link-can"
+description = "WYRM CAN link (SocketCAN with CAN FD, cannelloni UDP bridge; DBC signals; J1939; CANopen) on the driver framework (ADR 0063, ADR 0072)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process CAN bus simulator (cannelloni over UDP) for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-can-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-can"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core.workspace = true
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
+tracing.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socketcan = { version = "4.0", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+wyrm-link-can = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "can"
+description = "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939, CANopen"
+bin = "wyrm-link-can"
+features = ["process"]
+
+[lints]
+workspace = true

@@ -1,4 +1,3 @@
-import 'package:business/redux/app_state.dart' show TrafficTrendView;
 import 'package:business/redux/backups/models/backups_state.dart';
 import 'package:business/redux/last_result.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -21,6 +20,7 @@ import 'package:models/system_notice.dart';
 import 'package:models/system_tab.dart';
 import 'package:models/traffic_measure.dart';
 import 'package:models/traffic_sample.dart';
+import 'package:models/trend_span_view.dart';
 import 'package:ui/alerts/system_toast.dart';
 import 'package:ui/pages/system_data.dart';
 
@@ -202,6 +202,27 @@ List<SysRate> sysRatesOf(
 
 final _rates = LastResult<List<SysRate>>();
 
+extension TrafficMeasureData on TrafficMeasure {
+  /// System's traffic trend of this measure: the decoded `sys` [status]
+  /// gives the rates now, [samples] the ring, [window] the window on it;
+  /// [unit] is the rates' unit.
+  SysTrafficData traffic(
+    SysStatus status, {
+    required String? unit,
+    required IList<TrafficSample> samples,
+    required TrendSpanView? window,
+  }) => SysTrafficData(
+    measure: sys,
+    inKey: inward.key,
+    outKey: outward.key,
+    inNow: status[inward],
+    outNow: status[outward],
+    unit: unit,
+    samples: sysRatesOf(samples, this),
+    window: window?.sys,
+  );
+}
+
 extension BackupSendStatusSys on BackupSendStatus {
   /// The backup is being sent to a file store now.
   bool get sending => switch (this) {
@@ -352,7 +373,7 @@ extension SysStatusBroker on SysStatus {
   );
 }
 
-extension TrafficTrendSys on TrafficTrendView {
+extension TrendSpanSys on TrendSpanView {
   SysTrendWindow get sys => SysTrendWindow(
     rangeStart: rangeStart,
     rangeEnd: rangeEnd,

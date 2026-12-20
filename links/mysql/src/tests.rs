@@ -34,6 +34,8 @@ fn params_are_checked() {
         c.insert(k.into(), v);
         My::check(&c).unwrap_err()
     };
+    // a null number is refused, not read as the default
+    assert!(with("port", Value::Null).contains("port"));
     assert!(with("oops", Value::UInt(1)).contains("oops"));
     assert!(with("host", Value::from("db.example.com")).contains("in the clear"));
     assert!(with("table", Value::from("t`; DROP")).contains("table"));
@@ -313,4 +315,9 @@ fn nothing_in_the_clear_passes_for_tls() {
     let mut h = TcpHost::default();
     let e = My::connect(&mut h, &c, Some("s3cret")).err().unwrap();
     assert!(e.message().contains("before TLS"), "{e}");
+}
+
+#[test]
+fn max_packet_field_is_max_packet() {
+    assert_eq!(u32::from_le_bytes(MAX_PACKET_LE) as usize, MAX_PACKET);
 }

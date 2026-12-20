@@ -64,6 +64,34 @@ pub struct Tables {
     pub device_id: BTreeMap<u8, String>,
     /// Objects per FC43 reply (0 = all); fewer sets `more follows`.
     pub id_per_reply: usize,
+    /// Holding registers beyond the table (a SunSpec map at 40000): a
+    /// request wholly inside is served from here.
+    pub region: Option<Region>,
+}
+
+/// Holding registers from `base` on, beside the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Region {
+    pub base: u16,
+    pub words: Vec<u16>,
+}
+
+impl Region {
+    /// Set the registers from `addr` on; false when they are not all
+    /// inside.
+    pub fn set(&mut self, addr: u16, w: &[u16]) -> bool {
+        let Some(span) = self.span(addr, w.len()) else {
+            return false;
+        };
+        self.words[span].copy_from_slice(w);
+        true
+    }
+
+    /// The words of `addr..addr + n`, when all are inside.
+    fn span(&self, addr: u16, n: usize) -> Option<std::ops::Range<usize>> {
+        let from = usize::from(addr.checked_sub(self.base)?);
+        (from + n <= self.words.len()).then_some(from..from + n)
+    }
 }
 
 /// Entries kept in [`Tables::log`] (a long-running simulator stays bounded).
@@ -105,6 +133,7 @@ impl Default for Tables {
                 (5, "SIM-1000".to_owned()),
             ]),
             id_per_reply: 0,
+            region: None,
         }
     }
 }
@@ -121,6 +150,28 @@ fn range<T: Clone>(t: &[T], addr: u16, n: u16) -> Result<Vec<T>, ExceptionCode> 
 fn slot<T>(t: &mut [T], addr: u16) -> Result<&mut T, ExceptionCode> {
     t.get_mut(addr as usize)
         .ok_or(ExceptionCode::IllegalDataAddress)
+}
+
+/// The region's words of a holding request, when wholly inside it.
+fn region(t: &Tables, addr: u16, n: usize) -> Option<&[u16]> {
+    let r = t.region.as_ref()?;
+    r.words.get(r.span(addr, n)?)
+}
+
+fn region_mut(t: &mut Tables, addr: u16, n: usize) -> Option<&mut [u16]> {
+    let r = t.region.as_mut()?;
+    let span = r.span(addr, n)?;
+    r.words.get_mut(span)
+}
+
+/// One holding register, in the region or the table.
+fn holding_slot(t: &mut Tables, addr: u16) -> Result<&mut u16, ExceptionCode> {
+    if region(t, addr, 1).is_some() {
+        return region_mut(t, addr, 1)
+            .and_then(|w| w.first_mut())
+            .ok_or(ExceptionCode::IllegalDataAddress);
+    }
+    slot(&mut t.holding, addr)
 }
 
 struct Sim(Device);
@@ -205,40 +256,51 @@ impl Sim {
             Request::ReadInputRegisters(a, n) => {
                 range(&t.input, a, n).map(Response::ReadInputRegisters)
             }
-            Request::ReadHoldingRegisters(a, n) => {
-                range(&t.holding, a, n).map(Response::ReadHoldingRegisters)
-            }
+            Request::ReadHoldingRegisters(a, n) => match region(t, a, n.into()) {
+                Some(r) => Ok(Response::ReadHoldingRegisters(r.to_vec())),
+                None => range(&t.holding, a, n).map(Response::ReadHoldingRegisters),
+            },
             Request::WriteSingleCoil(a, v) => slot(&mut t.coils, a)
                 .map(|c| *c = v)
                 .map(|_| Response::WriteSingleCoil(a, v)),
-            Request::WriteSingleRegister(a, v) => slot(&mut t.holding, a)
+            Request::WriteSingleRegister(a, v) => holding_slot(t, a)
                 .map(|r| *r = v)
                 .map(|_| Response::WriteSingleRegister(a, v)),
             Request::WriteMultipleRegisters(a, words) => {
                 let end = a as usize + words.len();
-                match t.holding.get_mut(a as usize..end) {
-                    Some(dst) => {
+                let dst = match region(t, a, words.len()) {
+                    Some(_) => region_mut(t, a, words.len()),
+                    None => t.holding.get_mut(a as usize..end),
+                };
+                match (dst, u16::try_from(words.len())) {
+                    (Some(dst), Ok(n)) => {
                         dst.copy_from_slice(&words);
-                        Ok(Response::WriteMultipleRegisters(a, words.len() as u16))
+                        Ok(Response::WriteMultipleRegisters(a, n))
                     }
-                    None => Err(ExceptionCode::IllegalDataAddress),
+                    (None, _) => Err(ExceptionCode::IllegalDataAddress),
+                    (Some(_), Err(std::num::TryFromIntError { .. })) => {
+                        Err(ExceptionCode::IllegalDataValue)
+                    }
                 }
             }
             Request::WriteMultipleCoils(a, bits) => {
                 let end = a as usize + bits.len();
-                match t.coils.get_mut(a as usize..end) {
-                    Some(dst) => {
+                match (t.coils.get_mut(a as usize..end), u16::try_from(bits.len())) {
+                    (Some(dst), Ok(n)) => {
                         dst.copy_from_slice(&bits);
-                        Ok(Response::WriteMultipleCoils(a, bits.len() as u16))
+                        Ok(Response::WriteMultipleCoils(a, n))
                     }
-                    None => Err(ExceptionCode::IllegalDataAddress),
+                    (None, _) => Err(ExceptionCode::IllegalDataAddress),
+                    (Some(_), Err(std::num::TryFromIntError { .. })) => {
+                        Err(ExceptionCode::IllegalDataValue)
+                    }
                 }
             }
             Request::MaskWriteRegister(a, and, or) => {
                 if t.no_fc22 {
                     Err(ExceptionCode::IllegalFunction)
                 } else {
-                    slot(&mut t.holding, a)
+                    holding_slot(t, a)
                         .map(|r| *r = (*r & and) | (or & !and))
                         .map(|_| Response::MaskWriteRegister(a, and, or))
                 }
@@ -336,7 +398,9 @@ pub async fn spawn_rtu_over_tcp(
     let device = Device::default();
     let d = device.clone();
     let task = tokio::spawn(async move {
-        let _ = serve_rtu_over_tcp(listener, d).await;
+        if let Err(e) = serve_rtu_over_tcp(listener, d).await {
+            tracing::debug!("Modbus simulator (RTU over TCP): {e}");
+        }
     });
     Ok((local, device, task))
 }
@@ -350,7 +414,170 @@ pub async fn spawn(
     let device = Device::default();
     let d = device.clone();
     let task = tokio::spawn(async move {
-        let _ = serve(listener, d).await;
+        if let Err(e) = serve(listener, d).await {
+            tracing::debug!("Modbus simulator: {e}");
+        }
     });
     Ok((local, device, task))
+}
+
+/// A SunSpec map for the simulator's [`Region`]: `SunS`, models, the end
+/// model.
+#[derive(Debug, Clone)]
+pub struct SunSpecMap {
+    base: u16,
+    words: Vec<u16>,
+    missing: Vec<String>,
+}
+
+/// One model of a [`SunSpecMap`]: its registers from `ID` on, set by the
+/// point ids the link gives them (`w`, `module_1_dca`).
+#[derive(Debug, Clone)]
+pub struct SunSpecModel {
+    id: u16,
+    words: Vec<u16>,
+    /// Points set that the model does not have.
+    missing: Vec<String>,
+}
+
+impl SunSpecModel {
+    /// Model `id` with `len` registers after `ID` and `L`, all zero.
+    pub fn new(id: u16, len: u16) -> Self {
+        let mut words = vec![0; usize::from(len) + 2];
+        words[0] = id;
+        words[1] = len;
+        Self {
+            id,
+            words,
+            missing: Vec::new(),
+        }
+    }
+
+    /// Set point `id` (its tree id without the model's prefix) to `w`. A
+    /// point the model does not have is named by [`SunSpecMap::region`].
+    #[must_use]
+    pub fn set(mut self, id: &str, w: &[u16]) -> Self {
+        let want = format!("x_{id}");
+        let at = crate::sunspec::model(self.id).and_then(|m| {
+            let laid = crate::sunspec::layout(m, "x", 0, &self.words);
+            laid.points
+                .iter()
+                .find(|l| l.id == want)
+                .map(|l| (usize::from(l.addr), usize::from(l.pt.size)))
+        });
+        match at {
+            Some((from, size)) => {
+                let n = w.len().min(size);
+                self.words[from..from + n].copy_from_slice(&w[..n]);
+            }
+            None => self.missing.push(format!("{}.{id}", self.id)),
+        }
+        self
+    }
+
+    /// Set a string point.
+    #[must_use]
+    pub fn text(self, id: &str, s: &str) -> Self {
+        let mut b = s.as_bytes().to_vec();
+        if b.len() % 2 == 1 {
+            b.push(0);
+        }
+        let w: Vec<u16> = b
+            .chunks(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        self.set(id, &w)
+    }
+}
+
+impl SunSpecMap {
+    pub fn new(base: u16) -> Self {
+        Self {
+            base,
+            words: crate::sunspec::MARKER.to_vec(),
+            missing: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn model(mut self, m: SunSpecModel) -> Self {
+        self.words.extend_from_slice(&m.words);
+        self.missing.extend(m.missing);
+        self
+    }
+
+    /// The region, closed by the end model; the points set that their
+    /// model does not have, as `<model>.<id>`, when there are any.
+    pub fn region(mut self) -> Result<Region, Vec<String>> {
+        if !self.missing.is_empty() {
+            return Err(self.missing);
+        }
+        self.words.extend_from_slice(&[crate::sunspec::END, 0]);
+        Ok(Region {
+            base: self.base,
+            words: self.words,
+        })
+    }
+}
+
+/// The register that holds the int16 `v`.
+pub fn word(v: i16) -> u16 {
+    u16::from_be_bytes(v.to_be_bytes())
+}
+
+/// A three-phase inverter at 40000: common (model 1), inverter (103,
+/// scale factors), MPPT with two modules (160), battery (802), the end.
+/// `Err` names a point set that its model lacks (a mistake here).
+pub fn sunspec_inverter() -> Result<Region, Vec<String>> {
+    let common = SunSpecModel::new(1, 66)
+        .text("mn", "WYRM")
+        .text("md", "SIM-INV-10K")
+        .text("vr", "1.2.3")
+        .text("sn", "SN0001");
+    let inverter = SunSpecModel::new(103, 50)
+        .set("a", &[421])
+        .set("a_sf", &[word(-1)])
+        .set("ph_vph_a", &[2301])
+        .set("v_sf", &[word(-1)])
+        .set("w", &[315])
+        .set("w_sf", &[1])
+        .set("hz", &[5001])
+        .set("hz_sf", &[word(-2)])
+        .set("wh", &[0, 12_345])
+        .set("wh_sf", &[0])
+        // not implemented: reactive power and its scale factor
+        .set("v_ar", &[0x8000])
+        .set("v_ar_sf", &[0x8000])
+        .set("tmp_cab", &[452])
+        .set("tmp_sf", &[word(-1)])
+        .set("st", &[4]);
+    let mppt = SunSpecModel::new(160, 8 + 2 * 20)
+        .set("dca_sf", &[word(-2)])
+        .set("dcv_sf", &[word(-1)])
+        .set("dcw_sf", &[0])
+        .set("dcwh_sf", &[0])
+        .set("n", &[2])
+        .text("module_1_id_str", "PV1")
+        .set("module_1_dca", &[812])
+        .set("module_1_dcv", &[3905])
+        .set("module_1_dcw", &[3170])
+        .text("module_2_id_str", "PV2")
+        .set("module_2_dca", &[0xFFFF])
+        .set("module_2_dcv", &[3880])
+        .set("module_2_dcw", &[0]);
+    let battery = SunSpecModel::new(802, 62)
+        .set("ah_rtg", &[100])
+        .set("w_cha_rte_max", &[5000])
+        .set("w_dis_cha_rte_max", &[5000])
+        .set("soc", &[875])
+        .set("soc_sf", &[word(-1)])
+        // not implemented: the state of health
+        .set("soh", &[0xFFFF])
+        .set("w_cha_dis_cha_max_sf", &[0]);
+    SunSpecMap::new(40_000)
+        .model(common)
+        .model(inverter)
+        .model(mppt)
+        .model(battery)
+        .region()
 }

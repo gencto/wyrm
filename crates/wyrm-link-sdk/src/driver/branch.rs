@@ -21,6 +21,7 @@
 use crate::error::{LinkError, Result};
 use serde_json::{Map as JsonMap, Number, Value as Json};
 use std::collections::BTreeMap;
+use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::Value;
 
 /// The `format` of this version.
@@ -173,42 +174,36 @@ pub fn parse(text: &str, driver: &str, folders: bool, top: &[Level]) -> Result<N
 
 /// A branch already decoded (an import built by a driver, Task 7).
 pub fn from_value(v: &Value, driver: &str, folders: bool, top: &[Level]) -> Result<Node> {
-    let Value::Map(m) = v else {
-        return Err(LinkError::invalid_parameter(
-            "json: expected a branch object",
-        ));
-    };
-    match m.get("format") {
-        Some(Value::Str(f)) if f == FORMAT => {}
-        _ => {
-            return Err(LinkError::invalid_parameter(format!(
-                "format: expected {FORMAT:?}"
-            )))
-        }
+    let mut r = Record::new(v.clone())
+        .map_err(|_not_a_map| LinkError::invalid_parameter("json: expected a branch object"))?;
+    let field = |e: DecodeError| LinkError::invalid_parameter(e.to_string());
+    if r.opt::<String>("format").map_err(field)?.as_deref() != Some(FORMAT) {
+        return Err(LinkError::invalid_parameter(format!(
+            "format: expected {FORMAT:?}"
+        )));
     }
-    match m.get("driver") {
-        Some(Value::Str(d)) if d == driver => {}
-        Some(Value::Str(d)) => {
+    match r.opt::<String>("driver").map_err(field)? {
+        Some(d) if d == driver => {}
+        Some(d) => {
             return Err(LinkError::invalid_parameter(format!(
                 "driver: {d:?} is not {driver:?}"
             )))
         }
-        _ => {
+        None => {
             return Err(LinkError::invalid_parameter(format!(
                 "driver: expected {driver:?}"
             )))
         }
     }
     let mut nodes = 0;
-    let node = node(m, "", &["format", "driver"], folders, top, &mut nodes)?;
-    Ok(node)
+    node(r, "", folders, top, &mut nodes)
 }
 
-/// One node map at `at` (the path above it, for errors).
+/// One node map at `at` (the path above it, for errors). Every name it holds
+/// is a field of a node: any other is refused.
 fn node(
-    m: &BTreeMap<String, Value>,
+    mut r: Record,
     at: &str,
-    extra: &[&str],
     folders: bool,
     allowed: &[Level],
     nodes: &mut usize,
@@ -219,23 +214,21 @@ fn node(
             "json: more than {MAX_NODES} nodes"
         )));
     }
-    let name = match m.get("name") {
-        Some(Value::Str(n)) => n.clone(),
-        _ if at.is_empty() => return Err(LinkError::invalid_parameter("name: expected a string")),
-        _ => {
-            return Err(LinkError::invalid_parameter(format!(
-                "{at}: name: expected a string"
-            )))
-        }
-    };
+    let name: String = r.req("name").map_err(|e| {
+        LinkError::invalid_parameter(match at.is_empty() {
+            true => e.to_string(),
+            false => format!("{at}: {e}"),
+        })
+    })?;
     let here = if at.is_empty() {
         name.clone()
     } else {
         format!("{at}/{name}")
     };
     let bad = |what: String| LinkError::invalid_parameter(format!("{here}: {what}"));
-    let level = match m.get("kind") {
-        Some(Value::Str(k)) => Level::from_name(k)
+    let field = |e: DecodeError| bad(e.to_string());
+    let level = match r.opt::<String>("kind").map_err(field)? {
+        Some(k) => Level::from_name(&k)
             .filter(|l| allowed.contains(l))
             .ok_or_else(|| {
                 bad(format!(
@@ -243,45 +236,37 @@ fn node(
                     names(allowed)
                 ))
             })?,
-        _ => return Err(bad(format!("kind: expected {}", names(allowed)))),
+        None => return Err(bad(format!("kind: expected {}", names(allowed)))),
     };
-    let known = ["kind", "name", "params", "enabled", "children"];
-    if let Some(k) = m
-        .keys()
-        .find(|k| !known.contains(&k.as_str()) && !extra.contains(&k.as_str()))
-    {
-        return Err(bad(format!("{k}: unknown field")));
-    }
-    let params = match m.get("params") {
-        Some(Value::Map(p)) => p.clone(),
-        None => BTreeMap::new(),
-        Some(_) => return Err(bad("params: expected an object".into())),
-    };
+    let params: BTreeMap<String, Value> = r.or("params", BTreeMap::new()).map_err(field)?;
     if level == Level::Folder && !params.is_empty() {
         return Err(bad("params: a folder has none".into()));
     }
-    let enabled = match (m.get("enabled"), level.has_enabled()) {
+    let enabled = match (
+        r.opt::<bool>("enabled").map_err(field)?,
+        level.has_enabled(),
+    ) {
         (None, _) => true,
-        (Some(Value::Bool(b)), true) => *b,
-        (Some(_), true) => return Err(bad("enabled: expected true or false".into())),
+        (Some(b), true) => b,
         (Some(_), false) => return Err(bad(format!("enabled: not on a {}", level.name()))),
     };
     let holds = level.holds(folders);
-    let children = match m.get("children") {
+    let children = match r.opt_list("children", |_path, c| Ok(c)).map_err(field)? {
         None => Vec::new(),
-        Some(Value::Array(a)) if a.is_empty() || !holds.is_empty() => {
+        Some(a) if a.is_empty() || !holds.is_empty() => {
             let mut out = Vec::with_capacity(a.len());
             for c in a {
-                let Value::Map(cm) = c else {
-                    return Err(bad("children: expected objects".into()));
-                };
-                out.push(node(cm, &here, &[], folders, holds, nodes)?);
+                let c = Record::new(c)
+                    .map_err(|_not_a_map| bad("children: expected objects".into()))?;
+                out.push(node(c, &here, folders, holds, nodes)?);
             }
             out
         }
-        Some(Value::Array(_)) => return Err(bad(format!("children: a {} has none", level.name()))),
-        Some(_) => return Err(bad("children: expected an array".into())),
+        Some(_) => return Err(bad(format!("children: a {} has none", level.name()))),
     };
+    if let Some(k) = r.rest().into_keys().next() {
+        return Err(bad(format!("{k}: unknown field")));
+    }
     Ok(Node {
         level,
         name,

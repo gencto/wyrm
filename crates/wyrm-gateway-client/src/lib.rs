@@ -27,7 +27,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_rustls::rustls;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
+use wyrm_core::args::Fault;
 use wyrm_core::codec::{from_slice, to_vec};
+use wyrm_core::decode::DecodeError;
 use wyrm_core::status::StatusCode;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
 use wyrm_core::{NodeMeta, Perm, Status, Value};
@@ -53,6 +55,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(185);
 /// Largest response head read.
 const MAX_HEAD: usize = 64 * 1024;
 
+mod decode;
 pub mod setup;
 
 #[cfg(test)]
@@ -506,16 +509,6 @@ async fn http_with(
     Ok((status, v))
 }
 
-fn text_field(v: &Value, k: &str) -> Option<String> {
-    match v {
-        Value::Map(m) => match m.get(k) {
-            Some(Value::Str(s)) => Some(s.clone()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// A logged-in user of one gateway.
 #[derive(Clone)]
 pub struct Gateway {
@@ -550,8 +543,8 @@ impl Gateway {
             ("password".to_owned(), Value::from(password)),
         ]));
         let (st, v) = http(&ep, "/api/login", None, Some(&body)).await?;
-        match (st, text_field(&v, "session")) {
-            (200, Some(session)) => Ok(Self { ep, session }),
+        match (st, decode::text(v, "session")) {
+            (200, Ok(session)) => Ok(Self { ep, session }),
             (401 | 403, _) => Err(Error::refused(
                 Status::PermissionDenied,
                 format!("login as {user}: wrong user or password, or the user is disabled"),
@@ -569,48 +562,7 @@ impl Gateway {
         if st != 200 {
             return Err(Error::Transport(format!("/api/me: HTTP {st}")));
         }
-        let Value::Map(m) = &v else {
-            return Err(Error::Transport("/api/me: not a map".into()));
-        };
-        let strs = |k: &str| match m.get(k) {
-            Some(Value::Array(a)) => a
-                .iter()
-                .filter_map(|x| match x {
-                    Value::Str(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        // a level this build does not know refuses the answer: a grant is never dropped
-        // from the list (grants match in order) nor read as another level
-        let level = |p: Option<String>| {
-            p.as_deref()
-                .and_then(Perm::from_name)
-                .ok_or_else(|| Error::Transport("/api/me: a level that is not a level".into()))
-        };
-        let grants = match m.get("grants") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|g| {
-                    let k = text_field(g, "k")
-                        .ok_or_else(|| Error::Transport("/api/me: a grant without a key".into()))?;
-                    Ok((k, level(text_field(g, "p"))?))
-                })
-                .collect::<Result<Vec<_>>>()?,
-            _ => Vec::new(),
-        };
-        Ok(Me {
-            sub: text_field(&v, "sub").unwrap_or_default(),
-            roles: strs("roles"),
-            grants,
-            max: level(text_field(&v, "max"))?,
-            exp: match m.get("exp") {
-                Some(Value::UInt(e)) => *e,
-                _ => 0,
-            },
-            site: text_field(&v, "site").unwrap_or_default(),
-        })
+        decode::me(v).map_err(|e| Error::Transport(format!("/api/me: {e}")))
     }
 
     /// A WebSocket connection (one ticket each).
@@ -622,8 +574,8 @@ impl Gateway {
             Some(&Value::Map(BTreeMap::new())),
         )
         .await?;
-        let ticket = match (st, text_field(&v, "ticket")) {
-            (200, Some(t)) => t,
+        let ticket = match (st, decode::text(v, "ticket")) {
+            (200, Ok(t)) => t,
             _ => return Err(Error::Transport(format!("ws ticket: HTTP {st}"))),
         };
         let scheme = if self.ep.is_tls() { "wss" } else { "ws" };
@@ -720,22 +672,15 @@ fn bulk_answer(action: &str, buf: &[u8]) -> Result<Option<Value>> {
     };
     let v = from_slice::<Value>(body).unwrap_or(Value::Null);
     if st == 200 {
-        return Ok(match v {
-            Value::Map(mut m) => m.remove("result").filter(|r| *r != Value::Null),
-            _ => None,
-        });
+        return decode::invoked(v)
+            .map_err(|e| Error::Transport(format!("POST /api/invoke {action}: {e}")));
     }
-    // `{status, message}` of the gateway, or only the HTTP status
-    let (code, text) = match &v {
-        Value::Map(m) => (
-            match m.get("status") {
-                Some(Value::UInt(c)) => u8::try_from(*c).ok(),
-                _ => None,
-            },
-            text_field(&v, "message"),
-        ),
-        _ => (None, None),
-    };
+    // `{status, message}` of the gateway, or only the HTTP status (also for a body of
+    // another shape: the refusal is the HTTP status's)
+    let decode::Refusal {
+        status: code,
+        message: text,
+    } = decode::refusal(v).unwrap_or_default();
     let status = match code {
         Some(c) => StatusCode::from(c),
         None => StatusCode::Known(match st {
@@ -832,10 +777,13 @@ async fn bulk_invoke(b: &Bulk, key: &str, action: &str, body: &[u8]) -> Result<O
     bulk_answer(action, &buf)
 }
 
+/// The last frame of a request, typed or why it does not read.
+type Last = std::result::Result<decode::Final, DecodeError>;
+
 enum Pending {
-    Once(oneshot::Sender<Value>),
+    Once(oneshot::Sender<Last>),
     Stream {
-        started: Option<oneshot::Sender<Value>>,
+        started: Option<oneshot::Sender<Last>>,
         events: mpsc::UnboundedSender<Event>,
     },
 }
@@ -881,84 +829,15 @@ pub enum Event {
     Other(Value),
 }
 
-fn meta_of(v: Option<&Value>) -> NodeMeta {
-    match v {
-        Some(Value::Bytes(b)) => from_slice(b).unwrap_or_default(),
-        _ => NodeMeta::default(),
+/// What a request's last frame says: its `result`, or the error it carries.
+fn outcome(last: std::result::Result<decode::Final, DecodeError>) -> Result<Option<Value>> {
+    let f = last.map_err(|e| Error::Transport(format!("frame: {e}")))?;
+    if f.ok {
+        return Ok(f.result);
     }
-}
-
-fn event_of(ev: Value) -> Event {
-    let Value::Map(m) = &ev else {
-        return Event::Other(ev);
-    };
-    let s = |k: &str| match m.get(k) {
-        Some(Value::Str(s)) => Some(s.clone()),
-        _ => None,
-    };
-    match s("type").as_deref() {
-        Some("refreshed") => {
-            let kids = match m.get("children") {
-                Some(Value::Array(a)) => a
-                    .iter()
-                    .filter_map(|c| match c {
-                        Value::Map(c) => match c.get("name") {
-                            Some(Value::Str(n)) => Some((n.clone(), meta_of(c.get("meta")))),
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
-            Event::Refreshed(kids)
-        }
-        Some("added") => Event::Added(s("name").unwrap_or_default(), meta_of(m.get("meta"))),
-        Some("changed") => Event::Changed(s("name").unwrap_or_default(), meta_of(m.get("meta"))),
-        Some("removed") if m.contains_key("key") => {
-            Event::SampleRemoved(s("key").unwrap_or_default())
-        }
-        Some("removed") => Event::Removed(s("name").unwrap_or_default()),
-        Some("connected") => Event::Connected(s("name").unwrap_or_default()),
-        Some("disconnected") => Event::Disconnected(s("name")),
-        Some("sample") => Event::Sample {
-            key: s("key").unwrap_or_default(),
-            v: m.get("v").cloned().unwrap_or(Value::Null),
-            q: s("q").unwrap_or_default(),
-            t: match m.get("t") {
-                Some(Value::UInt(t)) => *t,
-                _ => 0,
-            },
-        },
-        Some("closed") => Event::Closed,
-        _ => Event::Other(ev),
-    }
-}
-
-/// The final frame of a request: its `result`, or the error it carries.
-fn outcome(frame: Value) -> Result<Option<Value>> {
-    let Value::Map(mut m) = frame else {
-        return Err(Error::Transport("frame is not a map".into()));
-    };
-    if m.get("ok") == Some(&Value::Bool(true)) {
-        return Ok(m.remove("result"));
-    }
-    let (status, message) = match m.remove("error") {
-        Some(Value::Map(e)) => (
-            match e.get("status") {
-                Some(Value::UInt(c)) => u8::try_from(*c).unwrap_or(u8::MAX),
-                _ => u8::MAX,
-            },
-            match e.get("message") {
-                Some(Value::Str(s)) => s.clone(),
-                _ => String::new(),
-            },
-        ),
-        _ => (u8::MAX, String::new()),
-    };
     Err(Error::Refused {
-        status: StatusCode::from(status),
-        message,
+        status: StatusCode::from(f.error.status.unwrap_or(u8::MAX)),
+        message: f.error.message.unwrap_or_default(),
         http: None,
     })
 }
@@ -1012,34 +891,40 @@ impl Conn {
                 let Message::Binary(b) = m else {
                     continue;
                 };
-                let Ok(Value::Map(f)) = from_slice::<Value>(&b) else {
-                    continue;
-                };
-                let Some(Value::UInt(id)) = f.get("id").cloned() else {
+                // a frame that is no CBOR map with a request id is nobody's
+                let Ok((id, body)) = from_slice::<Value>(&b)
+                    .map_err(|_bad_cbor| DecodeError::new("frame", Fault::Type("CBOR")))
+                    .and_then(decode::frame)
+                else {
                     continue;
                 };
                 let mut t = table.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(ev) = f.get("event").cloned() {
-                    let ev = event_of(ev);
-                    let closed = ev == Event::Closed;
-                    if let Some(Pending::Stream { events, .. }) = t.get(&id) {
-                        let _ = events.send(ev);
+                let last = match body {
+                    decode::Body::Final(last) => last,
+                    decode::Body::Event(ev) => {
+                        // an event that does not read comes as `Other`, with why
+                        let ev = decode::event(ev)
+                            .unwrap_or_else(|e| Event::Other(Value::from(e.to_string())));
+                        let closed = ev == Event::Closed;
+                        if let Some(Pending::Stream { events, .. }) = t.get(&id) {
+                            let _ = events.send(ev);
+                        }
+                        if closed {
+                            t.remove(&id);
+                        }
+                        continue;
                     }
-                    if closed {
-                        t.remove(&id);
-                    }
-                    continue;
-                }
+                };
                 match t.get_mut(&id) {
                     Some(Pending::Once(_)) => {
                         if let Some(Pending::Once(tx)) = t.remove(&id) {
-                            let _ = tx.send(Value::Map(f));
+                            let _ = tx.send(last);
                         }
                     }
                     Some(Pending::Stream { started, .. }) => {
-                        let ok = f.get("ok") == Some(&Value::Bool(true));
+                        let ok = last.as_ref().is_ok_and(|f| f.ok);
                         if let Some(tx) = started.take() {
-                            let _ = tx.send(Value::Map(f));
+                            let _ = tx.send(last);
                         }
                         if !ok {
                             t.remove(&id);
@@ -1162,25 +1047,13 @@ impl Conn {
     }
 
     pub async fn meta(&self, key: &str) -> Result<NodeMeta> {
-        Ok(meta_of(
-            self.request("meta", key, Vec::new()).await?.as_ref(),
-        ))
+        decode::meta(self.request("meta", key, Vec::new()).await?)
+            .map_err(|e| Error::Transport(format!("meta {key}: {e}")))
     }
 
     pub async fn children(&self, key: &str) -> Result<Vec<(String, NodeMeta)>> {
-        match self.request("children", key, Vec::new()).await? {
-            Some(Value::Array(a)) => Ok(a
-                .into_iter()
-                .filter_map(|c| match c {
-                    Value::Map(c) => match c.get("name") {
-                        Some(Value::Str(n)) => Some((n.clone(), meta_of(c.get("meta")))),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect()),
-            _ => Ok(Vec::new()),
-        }
+        decode::children(self.request("children", key, Vec::new()).await?)
+            .map_err(|e| Error::Transport(format!("children {key}: {e}")))
     }
 
     pub async fn set(&self, key: &str, v: Value) -> Result<()> {

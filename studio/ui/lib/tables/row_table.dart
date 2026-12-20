@@ -2,6 +2,8 @@ import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../flows/flow_progress.dart';
+import '../flows/flow_step_bar.dart';
 import '../indicators/quality_mark.dart';
 import '../indicators/tag_chip.dart';
 import '../models/tone.dart';
@@ -21,6 +23,7 @@ final class CellVm extends Equatable {
     this.strong = false,
     this.monospace = false,
     this.tag,
+    this.run,
   });
 
   final String title;
@@ -40,6 +43,9 @@ final class CellVm extends Equatable {
   /// A small tag after the title (a link that is both ways: `two-way`).
   final String? tag;
 
+  /// Drawn as the bar of a flow's run instead of the title (ADR 0076).
+  final FlowRunVm? run;
+
   @override
   List<Object?> get props => [
     title,
@@ -50,6 +56,7 @@ final class CellVm extends Equatable {
     strong,
     monospace,
     tag,
+    run,
   ];
 }
 
@@ -224,7 +231,9 @@ class _Cell extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final Widget head;
-    if (vm.chip case final chip?) {
+    if (vm.run case final run?) {
+      head = FlowStepBar(run: run);
+    } else if (vm.chip case final chip?) {
       head = Align(
         alignment: .centerLeft,
         child: TagChip(vm: TagChipVm(label: chip)),

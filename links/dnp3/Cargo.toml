@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-dnp3"
-description = "WYRM DNP3 master (IEEE 1815) on the driver framework: TCP client, serial, and a listener for outstations that dial in (ADR 0059)"
+description = "WYRM DNP3 master and outstation (IEEE 1815) on the driver framework: TCP client, serial, a listener for outstations that dial in, and a server that serves the tree to masters (ADR 0059)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,11 +24,22 @@ name = "wyrm-link-dnp3"
 required-features = ["process"]
 
 [dependencies]
-wyrm-core.workspace = true
-wyrm-link-sdk.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
+wyrm-link-sdk = { workspace = true, features = ["tls62351"] }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+# DNP3 over TLS (IEC 62351-3): tokio-rustls with the ring provider, as links/iec104.
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { workspace = true, features = ["std"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 # Serial lines (RS-232/485); no libudev (port listing reads sysfs on Linux).
 tokio-serial = { version = "5.4", default-features = false }
+# Secure Authentication v5 (src/sav5.rs): HMAC-SHA-256 (wyrm_core::mac) and
+# HMAC-SHA-1, AES key wrap (RFC 3394) on the block cipher.
+aes.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 clap = { workspace = true, optional = true }
@@ -37,11 +48,13 @@ clap = { workspace = true, optional = true }
 wyrm-link-dnp3 = { path = ".", features = ["sim"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+zenoh.workspace = true
+rcgen.workspace = true
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
 name = "dnp3"
-description = "DNP3 outstations (IEEE 1815 master): TCP, serial and dial-in, integrity and event polls, unsolicited responses, CROB and analog output commands, register book"
+description = "DNP3 (IEEE 1815) master and outstation: TCP, serial, dial-in, TLS, Secure Authentication v5, event times, unsolicited, CROB and analog commands, counter freezes, register book; serves the tree to SCADA"
 bin = "wyrm-link-dnp3"
 features = ["process"]
 

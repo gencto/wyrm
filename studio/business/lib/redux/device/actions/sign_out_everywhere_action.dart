@@ -41,6 +41,8 @@ class SignOutEverywhereAction extends Action with NonReentrant {
       );
     }
     final forgotten = await forgetOwnKey(this);
+    // what was kept for this person goes too (offline.md §3)
+    await deps.answerCache.forget();
     await deps.detach();
     return loggedOut(forgotten);
   }

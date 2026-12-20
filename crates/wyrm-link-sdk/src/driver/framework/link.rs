@@ -3,12 +3,56 @@
 
 use super::*;
 
+/// Each call goes to the [`Core`], and each future here is the `Core`'s
+/// own, so nothing of a call is compiled once per driver.
 impl<D: Driver> Link for Framework<D> {
     const NAME: &'static str = D::NAME;
     const VERSION: &'static str = D::VERSION;
     type Config = Tree;
 
     async fn start(tree: Tree, ctx: LinkCtx) -> Result<Self> {
+        let core: Fut<'static, Result<Core>> = Box::pin(Core::start(erased::<D>(), tree, ctx));
+        Ok(Framework {
+            core: core.await?,
+            driver: PhantomData,
+        })
+    }
+
+    fn on_set(
+        &mut self,
+        path: &str,
+        value: Value,
+        _who: &Caller,
+    ) -> impl Future<Output = Result<()>> + Send {
+        self.core.on_set(path, value)
+    }
+
+    fn on_invoke(
+        &mut self,
+        path: &str,
+        action: &str,
+        args: Value,
+        _who: &Caller,
+        out: ReplySink,
+    ) -> impl Future<Output = Result<()>> + Send {
+        self.core.on_invoke(path, action, args, out)
+    }
+
+    fn on_event(&mut self, ev: crate::ctx::LinkEvent) -> impl Future<Output = ()> + Send {
+        self.core.on_events(vec![ev])
+    }
+
+    fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) -> impl Future<Output = ()> + Send {
+        self.core.on_events(evs)
+    }
+
+    fn stop(&mut self) -> impl Future<Output = ()> + Send {
+        self.core.stop()
+    }
+}
+
+impl Core {
+    async fn start(drv: Drv, tree: Tree, ctx: LinkCtx) -> Result<Self> {
         // Runtime edits kept in `data_dir` win over the bootstrap params
         // they were made on; new bootstrap params win over them.
         let persist = Persist::open(&ctx, &tree.0);
@@ -27,14 +71,15 @@ impl<D: Driver> Link for Framework<D> {
                 "params.{k}: unknown field"
             )));
         }
-        let mut fw = Framework::<D> {
+        let mut fw = Core {
+            drv,
             ctx,
             conns: BTreeMap::new(),
             poll_unsubscribed,
             persist,
         };
         for (cn, cv) in conns_raw {
-            let entry = load_conn::<D>(&cn, &cv)?;
+            let entry = load_conn(drv, &cn, &cv)?;
             fw.conns.insert(cn, entry);
         }
         fw.declare_root().await?;
@@ -48,7 +93,7 @@ impl<D: Driver> Link for Framework<D> {
         Ok(fw)
     }
 
-    async fn on_set(&mut self, path: &str, value: Value, _who: &Caller) -> Result<()> {
+    async fn on_set(&mut self, path: &str, value: Value) -> Result<()> {
         let parts: Vec<String> = path.split('/').map(str::to_owned).collect();
         let At::Point(conn, dev, point) = self.resolve(&parts)? else {
             return Err(LinkError::not_supported("only points take values"));
@@ -102,7 +147,6 @@ impl<D: Driver> Link for Framework<D> {
         path: &str,
         action: &str,
         args: Value,
-        _who: &Caller,
         out: ReplySink,
     ) -> Result<()> {
         let parts: Vec<String> = if path.is_empty() {
@@ -121,11 +165,11 @@ impl<D: Driver> Link for Framework<D> {
             };
             return out.reply(reply).await;
         }
-        if parts.is_empty() && root_imports::<D>().iter().any(|(n, _)| *n == action) {
+        if parts.is_empty() && root_imports(self.drv).iter().any(|(n, _)| *n == action) {
             let reply = self.root_import(action, &args).await?;
             return out.reply(reply).await;
         }
-        if parts.len() == 2 && device_imports::<D>().iter().any(|(n, _)| *n == action) {
+        if parts.len() == 2 && device_imports(self.drv).iter().any(|(n, _)| *n == action) {
             let reply = self.device_import(&parts, action, &args).await?;
             return out.reply(reply).await;
         }
@@ -138,17 +182,13 @@ impl<D: Driver> Link for Framework<D> {
         Ok(())
     }
 
-    async fn on_event(&mut self, ev: crate::ctx::LinkEvent) {
-        self.on_events(vec![ev]).await;
-    }
-
     async fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) {
         // Devices that came, added one by one, re-planned and saved once
         // (per connection, the whole tree) before the next import and at
         // the end: a burst of dial-ins costs one re-plan, not one each.
         let mut came = BTreeSet::new();
         for ev in evs {
-            let Some(ev) = fw_event::<D>(ev) else {
+            let Some(ev) = fw_event(ev) else {
                 continue;
             };
             match ev {
@@ -200,33 +240,32 @@ impl<D: Driver> Link for Framework<D> {
             self.tear_down(&n).await;
         }
     }
-}
 
-impl<D: Driver> Framework<D> {
     /// Add a device that came to a listening connection (ADR 0059), like
     /// `add_<kind>` there, but not yet re-planned or saved
-    /// ([`Framework::settle_arrivals`]): `true` = added. One that is there
+    /// ([`Core::settle_arrivals`]): `true` = added. One that is there
     /// is left as it is; a connection that no longer listens adds nothing,
     /// a full one refuses.
-    async fn arrive(&mut self, conn: &str, a: super::super::Arrival<D::Dev>) -> Result<bool> {
+    async fn arrive(&mut self, conn: &str, a: Came) -> Result<bool> {
+        let drv = self.drv;
         let c = self
             .conns
             .get(conn)
             .ok_or_else(|| LinkError::not_found(conn.to_owned()))?;
-        let Some(cfg) = c.slot.cfg.as_ref().filter(|c| D::listens(c)) else {
+        let Some(cfg) = c.slot.cfg.as_deref().filter(|c| drv.listens(*c)) else {
             return Ok(false);
         };
         if c.devices.contains_key(&a.name) || c.run.is_none() {
             return Ok(false);
         }
-        if c.devices.len() >= D::max_devices(cfg) {
+        if c.devices.len() >= drv.max_devices(cfg) {
             return Err(LinkError::new(
                 Status::Busy,
-                format!("{} devices at most", D::max_devices(cfg)),
+                format!("{} devices at most", drv.max_devices(cfg)),
             ));
         }
         // the checks of `add_<kind>`: the kind's schema and bounds
-        normalize(&D::Dev::kind_schema(a.dev.kind())?, &a.dev.to_value())?;
+        normalize(&drv.dev().kind_schema(a.dev.kind())?, &a.dev.to_value())?;
         let name = a.name;
         self.insert_dev(conn, name.clone(), a.dev, a.display)
             .await?;

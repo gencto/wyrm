@@ -119,33 +119,28 @@ SystemPage _page({
   final attention = <AttentionItemVm>[
     if (lag)
       const AttentionItemVm(
-        id: 'standby',
         title: 'Standby is 1,240 records behind',
         detail: 'And one fork was moved aside after a split',
         go: 'Open Availability ›',
       ),
     const AttentionItemVm(
-      id: 'link:bacnet',
       title: 'bacnet failed',
       detail: 'wasm component stopped: fuel limit reached during start',
       go: 'Open in Links ›',
       tone: Tone.bad,
     ),
     const AttentionItemVm(
-      id: 'quarantine:field-gw',
       title: 'field-gw waits in quarantine',
       detail: 'Unknown certificate CN link:field-gw since 01:20',
       go: 'Open Quarantine ›',
     ),
     const AttentionItemVm(
-      id: 'broker:line2',
       title: 'line2 waits for Authorize',
       detail: 'A downstream broker that relays 1 site',
       go: 'Open in Sites ›',
     ),
     if (ha == Ha.none)
       const AttentionItemVm(
-        id: 'no-standby',
         title: 'No standby follows this broker',
         detail: 'standby_connected is 0',
         go: 'Open Availability ›',
@@ -459,62 +454,62 @@ SystemPage _page({
           ? const [
               LogRowVm(
                 time: '02:01:44',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'gateway',
                 message: 'olena: set …/plc1/t2/~set ok (read back in 212 ms)',
               ),
               LogRowVm(
                 time: '01:58:10',
-                level: 'WARN',
+                level: SysLevel.warn,
                 target: 'admin::peers',
                 message: 'line2 asks for broker:line2 relaying 1 site; waits for Authorize',
               ),
               LogRowVm(
                 time: '01:56:31',
-                level: 'ERROR',
+                level: SysLevel.error,
                 target: 'link{id=bacnet}',
                 message:
                     'wasm component stopped: fuel limit reached during start',
               ),
               LogRowVm(
                 time: '01:56:30',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'admin::supervisor',
                 message: 'bacnet: restart 3 of 5, back-off 8 s',
               ),
               LogRowVm(
                 time: '01:41:02',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'admin',
                 message: 'ACL rebuilt from registry (23 rules); router runtime restarted in 0.9 s',
               ),
               LogRowVm(
                 time: '01:41:01',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'admin::standby',
                 message: 'standby held for the rebuild (hold_until +60 s)',
               ),
               LogRowVm(
                 time: '01:30:00',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'history',
                 message: 'day file 2026-11-10 opened; 1,204 series',
               ),
               LogRowVm(
                 time: '01:12:22',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'admin::peers',
                 message: 'upstream edge connected; 6 streams reopened',
               ),
               LogRowVm(
                 time: '01:12:18',
-                level: 'WARN',
+                level: SysLevel.warn,
                 target: 'admin::peers',
                 message: 'upstream edge unreachable, retry in 4 s',
               ),
               LogRowVm(
                 time: '01:02:07',
-                level: 'INFO',
+                level: SysLevel.info,
                 target: 'gateway',
                 message: 'admin logged in from 10.0.1.24',
               ),
@@ -626,21 +621,18 @@ SystemPage _page({
       backupNote: "Everything the broker owns is in its `data_dir` (here 1.9 GiB). Studio does not take backups: they hold the site's keys and are made on the host. The steps, ready to copy:",
       commands: const [
         CommandCardVm(
-          id: 'backup',
           title: 'Back up (broker stopped)',
           code: 'sudo systemctl stop wyrmd\nsudo tar --same-permissions -czf /backup/wyrm-plant.tgz -C /var/lib wyrm\nsudo systemctl start wyrmd',
           note: 'Consistent and simplest. With a filesystem snapshot (LVM, btrfs, ZFS) the broker can keep running.',
           copyLabel: 'Copy: Back up (broker stopped)',
         ),
         CommandCardVm(
-          id: 'verify',
           title: 'Check a copy',
           code: 'wyrmd -c /etc/wyrm/wyrmd.json5 verify',
           note: 'Checks every control-plane store offline: CRC, HMAC chain, anchors. Run it on the restored data_dir before a start.',
           copyLabel: 'Copy: Check a copy',
         ),
         CommandCardVm(
-          id: 'check',
           title: 'Before a restart with a changed file',
           code: 'wyrmd -c /etc/wyrm/wyrmd.json5 check',
           note:

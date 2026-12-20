@@ -1,5 +1,6 @@
 import 'package:models/node_glyph.dart';
 import 'package:models/node_info.dart';
+import 'package:models/site_reach.dart';
 import 'package:models/staged_change.dart';
 import 'package:models/studio_error.dart';
 import 'package:models/studio_notice.dart';
@@ -7,6 +8,7 @@ import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
 import 'decode/node_glyph.dart';
+import 'freshness.dart';
 import 'keys.dart';
 
 /// A staged change as the review panel shows it: whether the user's grants
@@ -98,6 +100,15 @@ final class _Shell with Selectors, StateAlone {
     }.toList();
   }
 
+  /// The sites of the switcher whose broker does not answer
+  /// (`siteReachOf`, docs/design/specs/offline.md §2): the point
+  /// `connected` of its node reads false, the broker it is reached through
+  /// is away itself, or its reads failed for want of it.
+  Set<String> get awaySites => {
+    for (final c in site.choices)
+      if (siteReachOf(state, c.site) == SiteReach.away) c.site,
+  };
+
   /// The staged changes, with the level each needs checked against the
   /// user's own grants.
   List<ReviewCard> get reviewCards => [
@@ -174,6 +185,8 @@ final class _Shell with Selectors, StateAlone {
 // What the shell shows, as functions of the state: the selectors in
 // business/lib/redux/selectors.dart call them.
 List<String> viewedViaOf(AppState s) => _Shell(s).viewedVia;
+
+Set<String> awaySitesOf(AppState s) => _Shell(s).awaySites;
 
 List<ReviewCard> reviewCardsOf(AppState s) => _Shell(s).reviewCards;
 

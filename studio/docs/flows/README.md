@@ -55,9 +55,9 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `LogInPage` | `/login` | yes | 27 | [logIn](logIn.md) |
 | `GalleryPage` | `/gallery` | no | 0 | [gallery](gallery.md) |
 | `StudioPage` | `/studio` | no | 18 | [studio](studio.md) |
-| `ExplorerPage` | `/studio/explorer` | no | 58 | [explorer](explorer.md) |
+| `ExplorerPage` | `/studio/explorer` | no | 59 | [explorer](explorer.md) |
 | `LinksPage` | `/studio/links` | no | 21 | [links](links.md) |
-| `FlowsPage` | `/studio/flows` | no | 5 | [flows](flows.md) |
+| `FlowsPage` | `/studio/flows` | no | 6 | [flows](flows.md) |
 | `ViewsPage` | `/studio/views` | no | 2 | [views](views.md) |
 | `HistoryPage` | `/studio/history` | no | 10 | [history](history.md) |
 | `AccessPage` | `/studio/access` | no | 5 | [access](access.md) |
@@ -65,7 +65,7 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `AssistantPage` | `/studio/assistant` | no | 23 | [assistant](assistant.md) |
 | `SystemPage` | `/studio/system` | no | 27 | [system](system.md) |
 | `LinkInstallPage` | `/link-install` | no | 18 | [linkInstall](linkInstall.md) |
-| `FlowEditorPage` | `/flow-editor/:id` | no | 41 | [flowEditor](flowEditor.md) |
+| `FlowEditorPage` | `/flow-editor/:id` | no | 43 | [flowEditor](flowEditor.md) |
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
 | `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
 | `ViewEditorPage` | `/view-editor/:id` | no | 6 | [viewEditor](viewEditor.md) |

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/link_install/actions/change_install_answers_action.dart';
 import 'package:business/redux/link_install/actions/continue_install_action.dart';
 import 'package:business/redux/link_install/actions/open_link_install_action.dart';
 import 'package:business/redux/link_install/actions/set_accept_rights_action.dart';
@@ -27,10 +26,10 @@ import 'package:ui/pages/links_data.dart';
 
 import '../common/install_file_actions.dart';
 import '../common/window.dart';
+import '../dialogs/link_dialogs.dart';
 import '../mappers/link_install_mappers.dart';
 import '../mappers/links_mappers.dart';
 import '../navigation/go_action.dart';
-import '../navigation/show_installed_link_action.dart';
 
 /// Add a link (docs/studio.md §7.3): the connector reads the selectors of
 /// `LinkInstallScreen`, maps the domain through
@@ -86,6 +85,7 @@ class _LinkInstallPageConnectorState extends State<LinkInstallPageConnector> {
       onAccept: vm.onAccept,
       onSecret: vm.onSecret,
       onResult: vm.onResult,
+      onGrant: () => unawaited(grantInstalledLink(context)),
       onStep: vm.onStep,
       onBack: vm.onBack,
       onNext: vm.onNext,
@@ -126,17 +126,7 @@ class _Factory extends VmFactory<AppState, LinkInstallPageConnector, _Vm>
       onName: (n) => dispatch(SetNameAction(n)),
       onAccept: (on) => dispatch(SetAcceptRightsAction(on)),
       onSecret: (p) => _held.passphrase = p,
-      onResult: (a) => dispatch(switch (a) {
-        InstallResultAction.explorer => ShowInstalledLinkAction(
-          installedLinkKey,
-        ),
-        InstallResultAction.links => GoAction.pop(),
-        InstallResultAction.again => StartInstallOverAction(
-          _held,
-          InstallPath.official,
-        ),
-        InstallResultAction.back => ChangeInstallAnswersAction(),
-      }),
+      onResult: (a) => dispatch(installResultAction(this, _held, a)),
       onStep: last
           ? null
           : (s) => dispatch(InstallBackAction(_held, to: s.domain)),

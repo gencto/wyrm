@@ -10,6 +10,7 @@
 //! device.
 
 use std::collections::HashMap;
+use std::num::TryFromIntError;
 use std::time::{Duration, Instant};
 use wyrm_core::Value;
 
@@ -153,10 +154,16 @@ pub fn metric_value(dt: Option<DataType>, m: &Metric) -> Result<Value, String> {
         return Ok(Value::Null);
     };
     Ok(match (dt, v) {
-        (Some(D::Int8), M::Int(x)) => Value::from(i64::from(*x as u8 as i8)),
-        (Some(D::Int16), M::Int(x)) => Value::from(i64::from(*x as u16 as i16)),
-        (Some(D::Int32), M::Int(x)) => Value::from(i64::from(*x as i32)),
-        (Some(D::Int64), M::Long(x)) => Value::from(*x as i64),
+        (Some(D::Int8), M::Int(x)) => {
+            let [.., b] = x.to_be_bytes();
+            Value::from(i64::from(b.cast_signed()))
+        }
+        (Some(D::Int16), M::Int(x)) => {
+            let [.., a, b] = x.to_be_bytes();
+            Value::from(i64::from(i16::from_be_bytes([a, b])))
+        }
+        (Some(D::Int32), M::Int(x)) => Value::from(i64::from(x.cast_signed())),
+        (Some(D::Int64), M::Long(x)) => Value::from(x.cast_signed()),
         (_, M::Int(x)) => Value::UInt(u64::from(*x)),
         (_, M::Long(x)) => Value::UInt(*x),
         (_, M::Float(f)) => Value::Float(f64::from(*f)),
@@ -170,25 +177,23 @@ pub fn metric_value(dt: Option<DataType>, m: &Metric) -> Result<Value, String> {
 /// A whole number written to a Sparkplug metric (`Value::to_int`): a float only when
 /// it is whole and at most 2^53 (`as` saturated above 2^63 and lost the exact value
 /// above 2^53), then within `min..=max`.
-fn int_in(v: &Value, min: i64, max: i64) -> Result<i64, String> {
+fn int_in<T: TryFrom<i64, Error = TryFromIntError>>(
+    v: &Value,
+    min: i64,
+    max: i64,
+) -> Result<T, String> {
     let i: i64 = v
         .to_int()
         .map_err(|e| format!("expected an integer: {e}"))?;
-    if i < min || i > max {
-        return Err(format!("{i} is out of range {min}..={max}"));
-    }
-    Ok(i)
+    T::try_from(i).map_err(|TryFromIntError { .. }| format!("{i} is out of range {min}..={max}"))
 }
 
 /// As [`int_in`], unsigned.
-fn uint_in(v: &Value, max: u64) -> Result<u64, String> {
+fn uint_in<T: TryFrom<u64, Error = TryFromIntError>>(v: &Value, max: u64) -> Result<T, String> {
     let u: u64 = v
         .to_int()
         .map_err(|e| format!("expected an unsigned integer: {e}"))?;
-    if u > max {
-        return Err(format!("{u} is out of range 0..={max}"));
-    }
-    Ok(u)
+    T::try_from(u).map_err(|TryFromIntError { .. }| format!("{u} is out of range 0..={max}"))
 }
 
 /// Encode a written value for `dt`.
@@ -196,14 +201,26 @@ pub fn encode_value(dt: DataType, v: &Value) -> Result<MetricValue, String> {
     use DataType as D;
     use MetricValue as M;
     Ok(match dt {
-        D::Int8 => M::Int(int_in(v, i8::MIN.into(), i8::MAX.into())? as i32 as u32),
-        D::Int16 => M::Int(int_in(v, i16::MIN.into(), i16::MAX.into())? as i32 as u32),
-        D::Int32 => M::Int(int_in(v, i32::MIN.into(), i32::MAX.into())? as i32 as u32),
-        D::Int64 => M::Long(int_in(v, i64::MIN, i64::MAX)? as u64),
-        D::UInt8 => M::Int(uint_in(v, u8::MAX.into())? as u32),
-        D::UInt16 => M::Int(uint_in(v, u16::MAX.into())? as u32),
-        D::UInt32 => M::Int(uint_in(v, u32::MAX.into())? as u32),
-        D::UInt64 | D::DateTime => M::Long(uint_in(v, u64::MAX)?),
+        // signed values sign-extended to 32 bits, sent as their bits
+        D::Int8 => {
+            M::Int(i32::from(int_in::<i8>(v, i8::MIN.into(), i8::MAX.into())?).cast_unsigned())
+        }
+        D::Int16 => {
+            M::Int(i32::from(int_in::<i16>(v, i16::MIN.into(), i16::MAX.into())?).cast_unsigned())
+        }
+        D::Int32 => M::Int(int_in::<i32>(v, i32::MIN.into(), i32::MAX.into())?.cast_unsigned()),
+        D::Int64 => M::Long(
+            v.to_int::<i64>()
+                .map_err(|e| format!("expected an integer: {e}"))?
+                .cast_unsigned(),
+        ),
+        D::UInt8 => M::Int(u32::from(uint_in::<u8>(v, u8::MAX.into())?)),
+        D::UInt16 => M::Int(u32::from(uint_in::<u16>(v, u16::MAX.into())?)),
+        D::UInt32 => M::Int(uint_in::<u32>(v, u32::MAX.into())?),
+        D::UInt64 | D::DateTime => M::Long(
+            v.to_int::<u64>()
+                .map_err(|e| format!("expected an unsigned integer: {e}"))?,
+        ),
         D::Float => M::Float(v.as_f64().ok_or("expected a number")? as f32),
         D::Double => M::Double(v.as_f64().ok_or("expected a number")?),
         D::Boolean => match v {
@@ -555,20 +572,26 @@ mod tests {
     /// `2^53 + 2` (a float that no longer holds the integer it was meant to be).
     #[test]
     fn a_float_is_written_only_as_the_exact_whole_number() {
-        assert_eq!(int_in(&Value::Float(-5.0), -10, 10), Ok(-5));
-        assert_eq!(uint_in(&Value::Float(5.0), 10), Ok(5));
-        assert!(int_in(
-            &Value::Float(9_223_372_036_854_775_808.0),
-            i64::MIN,
-            i64::MAX
-        )
-        .is_err());
-        assert!(uint_in(&Value::Float(9_007_199_254_740_994.0), u64::MAX).is_err());
-        assert!(uint_in(&Value::Float(2.5), 10).is_err());
-        assert!(uint_in(&Value::Float(-1.0), 10).is_err());
-        assert!(int_in(&Value::Float(f64::NAN), -10, 10).is_err());
-        assert_eq!(int_in(&Value::UInt(7), -10, 10), Ok(7));
-        assert!(uint_in(&Value::Int(-1), 10).is_err());
+        let enc = |dt, v| encode_value(dt, &v);
+        assert_eq!(
+            enc(DataType::Int8, Value::Float(-5.0)),
+            Ok(MetricValue::Int(0xFFFF_FFFB))
+        );
+        assert_eq!(
+            enc(DataType::UInt8, Value::Float(5.0)),
+            Ok(MetricValue::Int(5))
+        );
+        assert!(enc(DataType::Int64, Value::Float(9_223_372_036_854_775_808.0)).is_err());
+        assert!(enc(DataType::UInt64, Value::Float(9_007_199_254_740_994.0)).is_err());
+        assert!(enc(DataType::UInt8, Value::Float(2.5)).is_err());
+        assert!(enc(DataType::UInt8, Value::Float(-1.0)).is_err());
+        assert!(enc(DataType::Int8, Value::Float(f64::NAN)).is_err());
+        assert_eq!(enc(DataType::Int8, Value::UInt(7)), Ok(MetricValue::Int(7)));
+        assert!(enc(DataType::UInt8, Value::Int(-1)).is_err());
+        assert_eq!(
+            int_in::<i8>(&Value::Int(200), i8::MIN.into(), i8::MAX.into()),
+            Err("200 is out of range -128..=127".into())
+        );
     }
 
     /// Hand-encoded protobuf, independent of the prost structs: checks the
@@ -655,6 +678,37 @@ mod tests {
         }
         assert!(encode_value(DataType::Int8, &Value::Int(200)).is_err());
         assert!(encode_value(DataType::UInt16, &Value::Int(-1)).is_err());
+        // the bits on the wire: signed values sign-extended to 32 bits
+        let enc = |dt, v: i64| encode_value(dt, &Value::Int(v)).unwrap();
+        assert_eq!(enc(DataType::Int8, -1), MetricValue::Int(0xFFFF_FFFF));
+        assert_eq!(enc(DataType::Int16, -2), MetricValue::Int(0xFFFF_FFFE));
+        assert_eq!(
+            enc(DataType::Int32, i32::MIN.into()),
+            MetricValue::Int(0x8000_0000)
+        );
+        assert_eq!(enc(DataType::Int64, -1), MetricValue::Long(u64::MAX));
+        assert_eq!(enc(DataType::UInt8, 255), MetricValue::Int(255));
+        // a reader takes the low bits of a signed value, sign-extended or not
+        let read = |dt, v| {
+            let m = Metric {
+                value: Some(v),
+                ..Default::default()
+            };
+            metric_value(Some(dt), &m).unwrap()
+        };
+        assert_eq!(read(DataType::Int8, MetricValue::Int(0xFF)), Value::Int(-1));
+        assert_eq!(
+            read(DataType::Int8, MetricValue::Int(0xFFFF_FF80)),
+            Value::Int(-128)
+        );
+        assert_eq!(
+            read(DataType::Int16, MetricValue::Int(0x8000)),
+            Value::Int(-32768)
+        );
+        assert_eq!(
+            read(DataType::Int32, MetricValue::Int(0xFFFF_FFFF)),
+            Value::Int(-1)
+        );
     }
 
     fn metric(name: Option<&str>, alias: Option<u64>, dt: DataType, v: MetricValue) -> Metric {

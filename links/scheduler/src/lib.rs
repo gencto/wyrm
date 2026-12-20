@@ -17,6 +17,8 @@
 //! The params (a map, validated in `start`): `default_tz` (IANA name, default `UTC`), the zone
 //! of a schedule added without `tz` and of a DSA import (a WASM app cannot read the host zone).
 
+mod args;
+mod decode;
 pub mod limits;
 mod store;
 mod targets;
@@ -25,12 +27,12 @@ mod wake;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use wyrm_core::args::ArgValue;
 use wyrm_core::{Quality, Sample, Status, Value};
-use wyrm_link_api::{App, AppError, Host, Level, ReqId, SubId, TimerId, Who};
+use wyrm_link_api::{App, AppError, Args as _, Host, Level, ReqId, SubId, TimerId, Who};
 use wyrm_schedule::{
     dsa, next_transition, occurrences, schedule_from_value, state_at, valid_id, validate,
-    value_from_json, value_to_json, Compiled, Event, Invalid, Micros, Rule, Schedule, Source,
-    State, MAX_EVENTS,
+    value_to_json, Compiled, Event, Invalid, Micros, Rule, Schedule, Source, State, MAX_EVENTS,
 };
 
 use limits::{
@@ -80,41 +82,13 @@ fn good(host: &dyn Host, v: Value) -> Sample {
     }
 }
 
+/// The arguments of an action: a map (`null` is none); each action's struct reads them.
 fn args_of(args: Value) -> Result<Args, AppError> {
     match args {
-        Value::Map(m) => Ok(m),
         Value::Null => Ok(Args::new()),
-        _ => Err(invalid("args", "a map")),
-    }
-}
-
-/// Text, or `None` when absent or null.
-fn opt_str(m: &Args, k: &str) -> Result<Option<String>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(invalid(k, "must be text")),
-    }
-}
-
-fn req_str(m: &Args, k: &str) -> Result<String, AppError> {
-    opt_str(m, k)?.ok_or_else(|| invalid(k, "required"))
-}
-
-fn opt_bool(m: &Args, k: &str) -> Result<Option<bool>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(invalid(k, "must be true or false")),
-    }
-}
-
-/// A whole number, or `None` when absent or null.
-fn opt_uint(m: &Args, k: &str) -> Result<Option<u64>, AppError> {
-    let bad = || invalid(k, "must be a whole number from 0");
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v.to_int().ok().map(Some).ok_or_else(bad),
+        mut v => {
+            <Args as ArgValue>::from_value(&mut v).map_err(|_not_a_map| invalid("args", "a map"))
+        }
     }
 }
 
@@ -180,32 +154,70 @@ fn params(config: &Value) -> Result<String, AppError> {
     Ok(tz)
 }
 
+/// The fields of an event as `add_event` or an event's `edit` gives them; `None` is not
+/// given.
+struct EventFields {
+    display: Option<String>,
+    value: Option<Value>,
+    start: Option<String>,
+    end: Option<String>,
+    recurrence: Option<String>,
+    priority: Option<u64>,
+    special: Option<bool>,
+}
+
+impl From<args::AddEvent> for EventFields {
+    fn from(a: args::AddEvent) -> Self {
+        Self {
+            display: a.display,
+            value: Some(a.value),
+            start: Some(a.start),
+            end: Some(a.end),
+            recurrence: a.recurrence,
+            priority: a.priority,
+            special: a.special,
+        }
+    }
+}
+
+impl From<args::EditEvent> for EventFields {
+    fn from(a: args::EditEvent) -> Self {
+        Self {
+            display: a.display,
+            value: a.value,
+            start: a.start,
+            end: a.end,
+            recurrence: a.recurrence,
+            priority: a.priority,
+            special: a.special,
+        }
+    }
+}
+
 /// The fields of `add_event` (`base` = `None`, `value`, `start`, `end` required) or of an
 /// event's `edit` over `base` (absent or null keeps a field; an empty `recurrence` clears it).
-fn event_from(id: String, m: &Args, base: Option<&Event>) -> Result<Event, AppError> {
-    let local = |k: &str| -> Result<Option<_>, AppError> {
-        opt_str(m, k)?
-            .map(|t| wyrm_schedule::parse_local(k, &t).map_err(|e| refused(e, None)))
+fn event_from(id: String, f: EventFields, base: Option<&Event>) -> Result<Event, AppError> {
+    let local = |k: &str, t: Option<String>| -> Result<Option<_>, AppError> {
+        t.map(|t| wyrm_schedule::parse_local(k, &t).map_err(|e| refused(e, None)))
             .transpose()
     };
     let required = |k: &str| invalid(k, "required");
-    let value = match (m.get("value"), base) {
-        (Some(v), None) => v.clone(),
+    let value = match (f.value, base) {
+        (Some(v), _) => v,
+        (None, Some(b)) => b.value.clone(),
         (None, None) => return Err(required("value")),
-        (None | Some(Value::Null), Some(b)) => b.value.clone(),
-        (Some(v), Some(_)) => v.clone(),
     };
-    let start = match (local("start")?, base) {
+    let start = match (local("start", f.start)?, base) {
         (Some(t), _) => t,
         (None, Some(b)) => b.start,
         (None, None) => return Err(required("start")),
     };
-    let end = match (local("end")?, base) {
+    let end = match (local("end", f.end)?, base) {
         (Some(t), _) => t,
         (None, Some(b)) => b.end,
         (None, None) => return Err(required("end")),
     };
-    let recurrence = match opt_str(m, "recurrence")? {
+    let recurrence = match f.recurrence {
         Some(t) if t.trim().is_empty() => None,
         Some(t) => Some(
             t.parse::<Rule>()
@@ -213,20 +225,19 @@ fn event_from(id: String, m: &Args, base: Option<&Event>) -> Result<Event, AppEr
         ),
         None => base.and_then(|b| b.recurrence.clone()),
     };
-    let priority = match opt_uint(m, "priority")? {
+    let priority = match f.priority {
         Some(p) => u8::try_from(p).map_err(|_| invalid("priority", "must be 0 to 9"))?,
         None => base.map_or(0, |b| b.priority),
     };
     Ok(Event {
         id,
-        display: opt_str(m, "display")?
+        display: f
+            .display
             .or_else(|| base.map(|b| b.display.clone()))
             .unwrap_or_default(),
         value,
         priority,
-        special: opt_bool(m, "special")?
-            .or(base.map(|b| b.special))
-            .unwrap_or(false),
+        special: f.special.or(base.map(|b| b.special)).unwrap_or(false),
         start,
         end,
         recurrence,
@@ -746,17 +757,16 @@ impl Scheduler {
     }
 
     fn add_schedule(&mut self, cx: &mut Counted, m: &Args, now: Micros) -> Result<Value, AppError> {
-        let id = req_str(m, "id")?;
+        let a = args::AddSchedule::decode(Value::Map(m.clone()))?;
+        let id = a.id;
         let def = Schedule {
-            display: opt_str(m, "display")?.unwrap_or_else(|| id.clone()),
-            tz: opt_str(m, "tz")?
+            display: a.display.unwrap_or_else(|| id.clone()),
+            tz: a
+                .tz
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| self.default_tz.clone()),
-            default: m
-                .get("default")
-                .cloned()
-                .ok_or_else(|| invalid("default", "required"))?,
-            enabled: opt_bool(m, "enabled")?.unwrap_or(true),
+            default: a.default,
+            enabled: a.enabled.unwrap_or(true),
             events: Vec::new(),
             next_event: 1,
             id,
@@ -784,51 +794,47 @@ impl Scheduler {
         who: &Who,
     ) -> Result<Value, AppError> {
         self.loaded()?;
-        let json = req_str(m, "json")?;
-        let id = opt_str(m, "id")?.filter(|i| !i.is_empty());
-        let overwrite = opt_bool(m, "overwrite")?.unwrap_or(false);
-        let parsed: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|e| invalid("json", format!("not valid JSON: {e}")))?;
-        let new = if parsed.get("format").is_some() {
-            let v = value_from_json(&parsed);
-            let (mut s, t) = schedule_from_value(&v).map_err(|e| refused(e, None))?;
-            if let Some(id) = id {
-                s.id = id;
-                validate(&s).map_err(|e| refused(e, None))?;
-            }
-            let by = who.subject.clone().unwrap_or_default();
-            let targets = match &t {
-                Value::Array(a) if !a.is_empty() => {
-                    let rights = targets::author_rights(who)?;
-                    targets::defs_from_value(&t, Some((&by, &rights)))?
+        let a = args::Import::decode(Value::Map(m.clone()))?;
+        let (json, id) = (a.json, a.id);
+        let overwrite = a.overwrite.unwrap_or(false);
+        let new = match decode::import_file(&json)? {
+            decode::ImportFile::Own(v) => {
+                let (mut s, t) = schedule_from_value(&v).map_err(|e| refused(e, None))?;
+                if let Some(id) = id {
+                    s.id = id;
+                    validate(&s).map_err(|e| refused(e, None))?;
                 }
-                _ => targets::defs_from_value(&t, None)?,
-            };
-            let saved = match &v {
-                Value::Map(m) => m.get("next_target"),
-                _ => None,
-            };
-            store::Loaded {
-                next_target: targets::next_target(saved, &targets)?,
-                schedule: s,
-                targets,
-            }
-        } else {
-            let id = match (id, parsed.get("name")) {
-                (Some(id), _) => id,
-                (None, Some(serde_json::Value::String(n))) if valid_id(n) => n.clone(),
-                _ => {
-                    return Err(invalid(
-                        "id",
-                        "required: the DSA export's name is not an id",
-                    ))
+                let by = who.subject.clone().unwrap_or_default();
+                let targets = match &t {
+                    Value::Array(a) if !a.is_empty() => {
+                        let rights = targets::author_rights(who)?;
+                        targets::defs_from_value(&t, Some((&by, &rights)))?
+                    }
+                    _ => targets::defs_from_value(&t, None)?,
+                };
+                store::Loaded {
+                    next_target: targets::next_target(decode::next_target(&v)?, &targets)?,
+                    schedule: s,
+                    targets,
                 }
-            };
-            store::Loaded {
-                schedule: dsa::import(&json, &id, &self.default_tz)
-                    .map_err(|e| refused(e, None))?,
-                targets: Vec::new(),
-                next_target: 1,
+            }
+            decode::ImportFile::Dsa { name } => {
+                let id = match (id, name) {
+                    (Some(id), _) => id,
+                    (None, Some(n)) if valid_id(&n) => n,
+                    _ => {
+                        return Err(invalid(
+                            "id",
+                            "required: the DSA export's name is not an id",
+                        ))
+                    }
+                };
+                store::Loaded {
+                    schedule: dsa::import(&json, &id, &self.default_tz)
+                        .map_err(|e| refused(e, None))?,
+                    targets: Vec::new(),
+                    next_target: 1,
+                }
             }
         };
         let id = new.schedule.id.clone();
@@ -884,7 +890,8 @@ impl Scheduler {
             )));
         }
         let eid = format!("e{}", def.next_event);
-        def.events.push(event_from(eid.clone(), m, None)?);
+        let a = args::AddEvent::decode(Value::Map(m.clone()))?;
+        def.events.push(event_from(eid.clone(), a.into(), None)?);
         def.next_event = def.next_event.saturating_add(1);
         self.check_nodes(1, 0)?;
         let i = def.events.len() - 1;
@@ -901,8 +908,9 @@ impl Scheduler {
 
     fn get_events(&self, sid: &str, m: &Args) -> Result<Value, AppError> {
         let s = self.sched(sid)?;
-        let (from, to) = parse_timerange(&req_str(m, "timerange")?)?;
-        let limit = match opt_uint(m, "limit")? {
+        let a = args::GetEvents::decode(Value::Map(m.clone()))?;
+        let (from, to) = parse_timerange(&a.timerange)?;
+        let limit = match a.limit {
             None => DEFAULT_ROWS,
             Some(n) if (1..=MAX_ROWS as u64).contains(&n) => n as usize,
             Some(_) => return Err(invalid("limit", format!("must be 1 to {MAX_ROWS}"))),
@@ -941,16 +949,16 @@ impl Scheduler {
         now: Micros,
     ) -> Result<Value, AppError> {
         let old = self.sched(sid)?.def().clone();
+        let a = args::EditSchedule::decode(Value::Map(m.clone()))?;
         let mut def = old.clone();
-        if let Some(d) = opt_str(m, "display")? {
+        if let Some(d) = a.display {
             def.display = d;
         }
-        if let Some(t) = opt_str(m, "tz")?.filter(|t| !t.is_empty()) {
+        if let Some(t) = a.tz.filter(|t| !t.is_empty()) {
             def.tz = t;
         }
-        match m.get("default") {
-            None | Some(Value::Null) => {}
-            Some(v) => def.default = v.clone(),
+        if let Some(v) = a.default {
+            def.default = v;
         }
         self.save(cx, def.clone(), None)?;
         if def.default != old.default {
@@ -1007,7 +1015,8 @@ impl Scheduler {
     ) -> Result<Value, AppError> {
         let i = self.event_at(sid, eid)?;
         let mut def = self.sched(sid)?.def().clone();
-        def.events[i] = event_from(eid.to_owned(), m, Some(&def.events[i]))?;
+        let a = args::EditEvent::decode(Value::Map(m.clone()))?;
+        def.events[i] = event_from(eid.to_owned(), a.into(), Some(&def.events[i]))?;
         let meta = tree::event_meta(&def.events[i]);
         self.save(cx, def, Some(i))?;
         cx.declare_node(&tree::event(sid, eid), meta);
@@ -1081,9 +1090,9 @@ impl Scheduler {
                 self.refresh(cx, sid, now, false, false);
             }
             "enabled" => {
-                let Value::Bool(on) = value else {
-                    return Err(invalid("enabled", "must be true or false"));
-                };
+                let mut value = value;
+                let on = <bool as ArgValue>::from_value(&mut value)
+                    .map_err(|_fault| invalid("enabled", "must be true or false"))?;
                 let was = def.enabled;
                 def.enabled = on;
                 self.save(cx, def, None)?;

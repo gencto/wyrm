@@ -418,8 +418,8 @@ class _Network extends CustomPainter {
     for (final p in _paths) p.computeMetrics().first,
   ];
 
-  /// `(x, y, r, delay in s)` of the 34 stars, as the board seeds them.
-  static final List<(double, double, double, double)> _stars = () {
+  /// The 34 stars, as the board seeds them.
+  static final List<_Star> _stars = () {
     var seed = 7;
     double rnd() {
       seed = (seed * 9301 + 49297) % 233280;
@@ -430,7 +430,7 @@ class _Network extends CustomPainter {
         double.parse(v.toStringAsFixed(digits));
     return [
       for (var i = 0; i < 34; i++)
-        (
+        _Star(
           (rnd() * 900).roundToDouble(),
           (rnd() * 900).roundToDouble(),
           fixed(.8 + rnd() * 1.4, 1),
@@ -451,7 +451,7 @@ class _Network extends CustomPainter {
       ..translate((size.width - 900 * k) / 2, (size.height - 900 * k) / 2)
       ..scale(k);
 
-    for (final (x, y, r, d) in _stars) {
+    for (final _Star(:x, :y, :r, delay: d) in _stars) {
       final opacity = still
           ? .5
           : keyframes(
@@ -460,7 +460,7 @@ class _Network extends CustomPainter {
                 Motion.stars,
                 Duration(microseconds: (d * 1e6).round()),
               ),
-              const [(0, .25), (.5, .9), (1, .25)],
+              const [Keyframe(0, .25), Keyframe(.5, .9), Keyframe(1, .25)],
             );
       canvas.drawCircle(
         Offset(x, y),
@@ -548,4 +548,15 @@ class _Network extends CustomPainter {
       old.star != star ||
       old.node != node ||
       old.edge != edge;
+}
+
+/// A star of the hero: its centre ([x], [y]) and radius [r] on the
+/// 900 × 900 board, and the [delay] of its twinkle in seconds.
+final class _Star {
+  const _Star(this.x, this.y, this.r, this.delay);
+
+  final double x;
+  final double y;
+  final double r;
+  final double delay;
 }

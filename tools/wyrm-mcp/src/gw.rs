@@ -49,20 +49,21 @@ pub async fn tree(c: &Conn, key: &str, depth: usize) -> Result<Vec<Json>> {
         for k in level {
             for (name, m) in c.children(&k).await.map_err(err)? {
                 let child = format!("{k}/{name}");
-                let mut line = json!({ "key": child });
+                let mut line = serde_json::Map::new();
+                line.insert("key".into(), json!(child));
                 if let Some(t) = m.ty {
-                    line["type"] = json!(t.name());
+                    line.insert("type".into(), json!(t.name()));
                 }
                 if let Some(wyrm_core::meta::TextOrCode::Text(u)) = &m.unit {
-                    line["unit"] = json!(u);
+                    line.insert("unit".into(), json!(u));
                 }
                 if let Some(w) = m.writable {
-                    line["writable"] = json!(w.name());
+                    line.insert("writable".into(), json!(w.name()));
                 }
                 if m.ty.is_none() {
                     next.push(child);
                 }
-                out.push(line);
+                out.push(Json::Object(line));
             }
         }
         level = next;
@@ -215,101 +216,9 @@ pub enum Test {
     Changes,
 }
 
-fn text<'a>(o: &'a serde_json::Map<String, Json>, k: &str) -> Result<&'a str> {
-    o.get(k)
-        .and_then(Json::as_str)
-        .ok_or_else(|| format!("`{k}` (text) is required"))
-}
-
-fn secs(o: &serde_json::Map<String, Json>, d: f64) -> f64 {
-    o.get("timeout_s")
-        .and_then(Json::as_f64)
-        .unwrap_or(d)
-        .clamp(0.0, 600.0)
-}
-
 /// The steps of a plan file: `{"steps": [...]}` or a bare list.
 pub fn parse_plan(j: &Json) -> Result<Vec<Step>> {
-    let list = match j {
-        Json::Array(a) => a,
-        Json::Object(o) => o
-            .get("steps")
-            .and_then(Json::as_array)
-            .ok_or("a plan is {\"steps\": [...]}")?,
-        _ => return Err("a plan is {\"steps\": [...]}".into()),
-    };
-    if list.len() > 200 {
-        return Err("a plan has at most 200 steps".into());
-    }
-    list.iter()
-        .enumerate()
-        .map(|(i, s)| parse_step(s).map_err(|e| format!("step {}: {e}", i + 1)))
-        .collect()
-}
-
-fn parse_step(s: &Json) -> Result<Step> {
-    let o = s.as_object().ok_or("a step is an object")?;
-    if let Some(k) = o.get("invoke") {
-        return Ok(Step::Invoke {
-            key: k.as_str().ok_or("`invoke`: a node key")?.to_owned(),
-            action: text(o, "action")?.to_owned(),
-            args: o.get("args").cloned().unwrap_or(json!({})),
-            unless: o.get("unless").and_then(Json::as_str).map(str::to_owned),
-            ok_if_error: o
-                .get("ok_if_error")
-                .and_then(Json::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
-        });
-    }
-    if let Some(k) = o.get("set") {
-        return Ok(Step::Set {
-            key: k.as_str().ok_or("`set`: a node key")?.to_owned(),
-            value: o.get("value").cloned().ok_or("`value` is required")?,
-        });
-    }
-    if let Some(k) = o.get("deploy") {
-        let def = o.get("def").cloned().ok_or("`def` is required")?;
-        def.get("id")
-            .and_then(Json::as_str)
-            .ok_or("`def.id` is required")?;
-        return Ok(Step::Deploy {
-            dataflows: k
-                .as_str()
-                .ok_or("`deploy`: wy/<site>/dataflows")?
-                .to_owned(),
-            def,
-        });
-    }
-    if let Some(k) = o.get("wait") {
-        return Ok(Step::Wait {
-            key: k.as_str().ok_or("`wait`: a node key")?.to_owned(),
-            timeout_s: secs(o, 10.0),
-        });
-    }
-    if let Some(k) = o.get("expect") {
-        let test = if let Some(v) = o.get("equals") {
-            Test::Equals(v.clone())
-        } else if o.get("changes").and_then(Json::as_bool) == Some(true) {
-            Test::Changes
-        } else if o.contains_key("min") || o.contains_key("max") {
-            Test::Range(
-                o.get("min").and_then(Json::as_f64),
-                o.get("max").and_then(Json::as_f64),
-            )
-        } else {
-            Test::Any
-        };
-        return Ok(Step::Expect {
-            key: k.as_str().ok_or("`expect`: a node key")?.to_owned(),
-            test,
-            timeout_s: secs(o, 10.0),
-        });
-    }
-    if let Some(s) = o.get("sleep_s").and_then(Json::as_f64) {
-        return Ok(Step::Sleep(s.clamp(0.0, 600.0)));
-    }
-    Err("one of invoke, set, deploy, wait, expect, sleep_s".into())
+    crate::decode::plan(j).map_err(|e| e.0)
 }
 
 /// A node's `~meta`, or `None` when it does not exist (yet).
@@ -359,13 +268,16 @@ pub async fn check_step(c: &Conn, step: &Step) -> Json {
             },
         },
         Step::Deploy { dataflows, def } => {
-            let id = def["id"].as_str().unwrap_or_default();
+            let id = match crate::decode::flow_id(def) {
+                Ok(id) => id,
+                Err(e) => return json!({ "step": "deploy", "check": "error", "error": e.0 }),
+            };
             match json_to_value(def) {
                 Err(e) => json!({ "step": "deploy", "flow": id, "check": "error", "error": e }),
                 Ok(v) => match c.invoke(dataflows, "validate", map([("def", v)])).await {
                     Ok(Some(r)) => {
                         let r = value_to_json(&r);
-                        let ok = r["ok"] == json!(true);
+                        let ok = crate::decode::validated(&r);
                         json!({ "step": "deploy", "flow": id, "check": if ok { "ok" } else { "error" }, "validate": r })
                     }
                     Ok(None) => json!({ "step": "deploy", "flow": id, "check": "ok" }),
@@ -448,15 +360,16 @@ pub async fn run_step(c: &Conn, step: &Step) -> Result<Json> {
             set(c, key, set_value(&m, value)?).await
         }
         Step::Deploy { dataflows, def } => {
-            let id = def["id"].as_str().unwrap_or_default().to_owned();
-            // one above what runs, so the same plan deploys again
-            let current = get(c, &format!("{dataflows}/{id}"), Duration::from_secs(2))
-                .await
-                .ok()
-                .and_then(|j| j["v"]["version"].as_u64())
-                .unwrap_or(0);
+            let id = crate::decode::flow_id(def).map_err(|e| e.0)?;
+            // one above what runs (none yet: 0), so the same plan deploys again
+            let current = match get(c, &format!("{dataflows}/{id}"), Duration::from_secs(2)).await {
+                Ok(j) => crate::decode::deployed_version(&j).map_err(|e| e.0)?,
+                Err(_none) => 0,
+            };
             let mut def = def.clone();
-            def["version"] = json!(current + 1);
+            if let Some(o) = def.as_object_mut() {
+                o.insert("version".into(), json!(current + 1));
+            }
             let v = json_to_value(&def)?;
             c.invoke(dataflows, "deploy", map([("def", v)]))
                 .await

@@ -7,7 +7,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ui/charts/trend.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:ui/views/view_edit_scope.dart';
@@ -16,6 +15,8 @@ import 'package:ui/views/view_shape.dart';
 import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
 import 'package:ui/views/view_symbol.dart';
+
+import 'frames/fixed_trend_format.dart';
 
 const _key = 'wy/plant/downstream/modbus/plc1/level';
 
@@ -69,12 +70,12 @@ Widget _app(
           data: data,
           density: ViewDensity.desktop,
           padding: EdgeInsets.zero,
-          format: TrendFormat(
+          format: FixedTrendFormat(
             locale: 'test',
-            clock: (t) => '12:00',
-            clockSeconds: (t) => '12:00:00',
-            day: (t) => 'Thu 12 Nov',
-            weekday: (t) => 'Thu',
+            clockOf: (t) => '12:00',
+            clockSecondsOf: (t) => '12:00:00',
+            dayOf: (t) => 'Thu 12 Nov',
+            weekdayOf: (t) => 'Thu',
           ),
           onAction: (_) {},
           confirm: (_, _) async => true,

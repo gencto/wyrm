@@ -32,8 +32,10 @@
 //! 6. the link gets `approvals {"<n>": token}` and `plan`; a step that needs a human and was
 //!    not named gets no token, and the link skips it and the steps that need it.
 
+mod decode;
+
 use crate::Refusal;
-use std::collections::BTreeMap;
+use decode::Does;
 use std::time::Duration;
 use wyrm_core::{Perm, Status, Value};
 
@@ -100,20 +102,11 @@ fn bad(m: impl Into<String>) -> Refusal {
     Refusal::new(Status::InvalidParameter, m)
 }
 
-fn text<'a>(m: &'a BTreeMap<String, Value>, k: &str) -> Option<&'a str> {
-    match m.get(k) {
-        Some(Value::Str(s)) => Some(s),
-        _ => None,
-    }
-}
-
 /// Is this `approve` the form of a gateway user (`steps`), for the gateway to sign? With
 /// `approvals` the caller brings its own tokens and the gateway adds nothing.
 pub(crate) fn asks_for_tokens(args: &Value) -> bool {
     // a `null` is not given (spec 05 0.2.38): `approvals: null` asks as its absence does
-    let given =
-        |m: &BTreeMap<String, Value>, k: &str| !matches!(m.get(k), None | Some(Value::Null));
-    matches!(args, Value::Map(m) if given(m, "steps") && !given(m, "approvals"))
+    decode::given(args, "steps") && !decode::given(args, "approvals")
 }
 
 /// Rule 0 of the module, before anything is read: `human` is a person's own session,
@@ -136,20 +129,19 @@ pub(crate) fn gate(human: bool, agent_task: bool) -> Result<(), Refusal> {
 
 impl Ask {
     pub fn parse(args: &Value) -> Result<Self, Refusal> {
-        let Value::Map(m) = args else {
-            return Err(bad("args: {steps, plan} required"));
-        };
+        let a = decode::ask(args).ok_or_else(|| bad("args: {steps, plan} required"))?;
         // a `null` is not given (spec 05 0.2.38): `approvals: null` is taken as its absence
         // is, as `asks_for_tokens` takes it
-        if let Some(k) = m
-            .iter()
-            .find(|(k, v)| !matches!(k.as_str(), "steps" | "plan") && **v != Value::Null)
-            .map(|(k, _)| k)
-        {
+        if let Some(k) = a.unknown {
             return Err(bad(format!("args.{k}: only steps and plan are taken")));
         }
-        let Some(Value::Array(items)) = m.get("steps") else {
-            return Err(bad("args.steps: an array of step numbers required"));
+        let items = match a.steps {
+            None => return Err(bad("args.steps: an array of step numbers required")),
+            Some(Err(e)) if e.path == "args.steps" => {
+                return Err(bad("args.steps: an array of step numbers required"))
+            }
+            Some(Err(_element)) => return Err(bad("args.steps: step numbers (from 1) required")),
+            Some(Ok(items)) => items,
         };
         if items.is_empty() {
             return Err(bad(
@@ -161,23 +153,19 @@ impl Ask {
         }
         let mut steps: Vec<usize> = Vec::with_capacity(items.len());
         for i in items {
-            let n = match i {
-                Value::UInt(n) => usize::try_from(*n).ok().filter(|n| *n >= 1),
-                _ => None,
-            }
-            .ok_or_else(|| bad("args.steps: step numbers (from 1) required"))?;
+            let n = usize::try_from(i)
+                .ok()
+                .filter(|n| *n >= 1)
+                .ok_or_else(|| bad("args.steps: step numbers (from 1) required"))?;
             if steps.contains(&n) {
                 return Err(bad(format!("args.steps: step {n} is named twice")));
             }
             steps.push(n);
         }
-        let plan = text(m, "plan").filter(|h| !h.is_empty()).ok_or_else(|| {
+        let plan = a.plan.filter(|h| !h.is_empty()).ok_or_else(|| {
             bad("args.plan: the hash of the plan you read is required (plan_hash)")
         })?;
-        Ok(Self {
-            steps,
-            plan: plan.to_owned(),
-        })
+        Ok(Self { steps, plan })
     }
 }
 
@@ -211,31 +199,24 @@ impl Request {
     /// `{invoke: <node>, action, args}`. The node must be a plain node key of `site` (no
     /// wildcard, no `~` segment): the request key becomes a token's grant. `Ok(None)`: a
     /// step that sends nothing.
-    fn of(s: &BTreeMap<String, Value>, site: &str) -> Result<Option<Self>, &'static str> {
-        let (node, suffix, body) = if let Some(node) = text(s, "set") {
-            let v = s.get("value").cloned().unwrap_or(Value::Null);
-            (node, "~set".to_owned(), wyrm_client::set_payload(v))
-        } else if let Some(node) = text(s, "invoke") {
-            let action = text(s, "action").ok_or("no action")?;
-            wyrm_core::keyspace::validate_segment(action).map_err(|_| "a bad action name")?;
-            let args = s.get("args").cloned().unwrap_or(Value::Null);
-            (
-                node,
-                format!("~act/{action}"),
-                wyrm_client::invoke_payload(&args),
-            )
-        } else if ["wait", "expect", "sleep_s"]
-            .iter()
-            .any(|k| s.contains_key(*k))
-        {
-            return Ok(None);
-        } else {
-            return Err("not one of set, invoke, wait, expect, sleep_s");
+    fn of(s: decode::StepRecord, site: &str) -> Result<Option<Self>, &'static str> {
+        let (node, suffix, body) = match s.does {
+            Does::Set { node, value } => (node, "~set".to_owned(), wyrm_client::set_payload(value)),
+            Does::Invoke { node, action, args } => {
+                let action = action.ok_or("no action")?;
+                wyrm_core::keyspace::validate_segment(&action).map_err(|_| "a bad action name")?;
+                let body = wyrm_client::invoke_payload(&args);
+                (node, format!("~act/{action}"), body)
+            }
+            Does::Nothing => return Ok(None),
+            Does::Other => return Err("not one of set, invoke, wait, expect, sleep_s"),
         };
-        if crate::ws::check_key(site, node, false).is_err() {
+        if crate::ws::check_key(site, &node, false).is_err() {
             return Err("its key is not a node of this site");
         }
-        let level = text(s, "level")
+        let level = s
+            .level
+            .as_deref()
             .and_then(level_of)
             .filter(|p| *p >= Perm::Write)
             .ok_or("no level of write or config")?;
@@ -258,30 +239,28 @@ impl Plan {
                 "this node is not a task of an agent link that takes approvals from the gateway",
             )
         };
-        let Value::Map(m) = doc else {
-            return Err(old());
-        };
-        let state = text(m, "state").ok_or_else(old)?.to_owned();
-        // absent on an agent link older than ADR 0049: it knows no step numbers
-        let claimed = text(m, "plan_hash").ok_or_else(old)?;
-        let Some(Value::Array(items)) = m.get("plan") else {
-            return Err(old());
-        };
+        // absent `plan_hash`: an agent link older than ADR 0049, it knows no step numbers
+        let task = decode::task(doc)
+            .map_err(|e| Refusal::new(Status::InternalError, format!("task record: {e}")))?
+            .ok_or_else(old)?;
+        let items = &task.plan;
         let mut steps: Vec<Step> = Vec::with_capacity(items.len());
         for (i, s) in items.iter().enumerate() {
             let n = i + 1;
             let broken =
                 |what: &str| Refusal::new(Status::InternalError, format!("plan step {n}: {what}"));
-            let Value::Map(s) = s else {
-                return Err(broken("not a map"));
-            };
-            if s.get("n") != Some(&Value::UInt(n as u64)) {
+            let s = decode::step(s).map_err(|e| match e.path.is_empty() {
+                true => broken("not a map"),
+                false => broken(&e.to_string()),
+            })?;
+            if s.n != Some(n as u64) {
                 return Err(broken("its number is not its place"));
             }
+            let approval = s.approval;
             let request = Request::of(s, site).map_err(broken)?;
             steps.push(Step {
                 n,
-                approval: request.is_some() && matches!(s.get("approval"), Some(Value::Bool(true))),
+                approval: request.is_some() && approval,
                 request,
             });
         }
@@ -289,15 +268,15 @@ impl Plan {
         // approval is for these very requests, whatever the link says its hash is.
         let hash = plan_hash(items)
             .ok_or_else(|| Refusal::new(Status::InternalError, "the plan does not encode"))?;
-        if hash != claimed {
+        if hash != task.plan_hash {
             return Err(Refusal::new(
                 Status::InternalError,
                 "the task's plan_hash is not the hash of its plan",
             ));
         }
         Ok(Self {
-            state,
-            replaced_by: text(m, "replaced_by").map(str::to_owned),
+            state: task.state,
+            replaced_by: task.replaced_by,
             hash,
             steps,
         })
@@ -373,6 +352,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn map<const N: usize>(f: [(&str, Value); N]) -> Value {
         Value::Map(f.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
@@ -548,6 +528,10 @@ mod tests {
             set(1, A, "admin", true),
             set(2, A, "write", true),
             map([("n", Value::UInt(1)), ("deploy", Value::from(A))]),
+            // a field of the wrong type is refused, never read as false or as no request
+            with(set(1, A, "write", true), "approval", Value::from("yes")),
+            with(set(1, A, "write", true), "set", Value::UInt(7)),
+            with(set(1, A, "write", true), "n", Value::from("1")),
         ] {
             let doc = record("awaiting_approval", vec![step.clone()]);
             let e = Plan::parse(&doc, "s").unwrap_err();

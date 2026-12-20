@@ -45,9 +45,18 @@
 //!
 //! Each `wal/state` query tells how far the standby is: `sys/standby_connected`
 //! and `sys/standby_lag` show it.
+//!
+//! Terms (amendment 2026-12-16): every `wal/state` page carries the active's
+//! `term`, the number of its promotion ([`TERM_FILE`]); the standby keeps the
+//! highest it saw, and a promotion takes the next one. `term` answers
+//! `{term}` alone: an active broker of a pair asks its peer for it, and the
+//! one with the lower term (on a tie, the one that is not primary) steps
+//! down. A process link refuses a broker whose term is lower than one it
+//! has served (`hello` carries it).
 
 use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
+use wyrm_core::decode::{self, ArgValue, DecodeError, Record};
 use wyrm_state::replicate::records_after;
 
 /// The control-plane WALs a standby follows: name on the wire, directory
@@ -80,6 +89,30 @@ pub const SEEN_FOR: Duration = Duration::from_secs(15);
 /// time (unix ms) the standby does not count it as away (it rebuilds its
 /// router and its listeners are closed).
 pub const HOLD_UNTIL: &str = "hold_until";
+
+/// The key of the registry page, and of the `term` answer, that carries the
+/// active's term (ADR 0036, amendment 2026-12-16).
+pub const TERM: &str = "term";
+
+/// Where a broker of a standby pair keeps its term: the number of the last
+/// promotion it knows of, its own or one the active's pages carried. Not
+/// replicated as a file (each host keeps its own), never a secret.
+pub const TERM_FILE: &str = "standby/term";
+
+/// The term of a broker of a pair (0: none was ever promoted here, or a
+/// broker without a standby). An unreadable file counts as 0: a promotion
+/// then starts above what the active's pages bring.
+pub fn read_term(data_dir: &Path) -> u64 {
+    std::fs::read_to_string(data_dir.join(TERM_FILE))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Keep `term` (written to a new file, synced and renamed into place).
+pub fn write_term(data_dir: &Path, term: u64) -> std::io::Result<()> {
+    crate::secret::write_private(&data_dir.join(TERM_FILE), term.to_string().as_bytes())
+}
 
 /// The prefix of the cursor a standby keeps of an active's journal in its
 /// own historian store (`standby-<id>`): not a sink of the site, never
@@ -256,7 +289,13 @@ pub fn is_file_name(name: &str) -> bool {
 
 /// A page of one WAL as a value: `{chain, last, records: [[lsn, mac, op], …]}`.
 pub fn page_value(page: &wyrm_state::replicate::Page) -> Value {
-    Value::Map(BTreeMap::from([
+    Value::Map(page_map(page))
+}
+
+/// The fields of [`page_value`], for the registry page to add the active's
+/// hold and term to.
+fn page_map(page: &wyrm_state::replicate::Page) -> BTreeMap<String, Value> {
+    BTreeMap::from([
         ("chain".to_owned(), Value::Bytes(page.chain.to_vec())),
         ("last".to_owned(), Value::UInt(page.last)),
         (
@@ -274,51 +313,25 @@ pub fn page_value(page: &wyrm_state::replicate::Page) -> Value {
                     .collect(),
             ),
         ),
-    ]))
+    ])
 }
 
-/// The page a value of [`page_value`] holds, or `None` for anything else.
-pub fn parse_page(v: Value) -> Option<wyrm_state::replicate::Page> {
-    let Value::Map(mut m) = v else {
-        return None;
-    };
-    let Some(Value::Bytes(chain)) = m.remove("chain") else {
-        return None;
-    };
-    let chain: [u8; 32] = chain.try_into().ok()?;
-    let Some(Value::UInt(last)) = m.remove("last") else {
-        return None;
-    };
-    let Some(Value::Array(recs)) = m.remove("records") else {
-        return None;
-    };
-    let mut records = Vec::with_capacity(recs.len());
-    for r in recs {
-        let Value::Array(mut parts) = r else {
-            return None;
-        };
-        if parts.len() != 3 {
-            return None;
-        }
-        let Value::Bytes(payload) = parts.remove(2) else {
-            return None;
-        };
-        let Value::Bytes(mac) = parts.remove(1) else {
-            return None;
-        };
-        let Value::UInt(lsn) = parts.remove(0) else {
-            return None;
-        };
-        records.push(wyrm_state::replicate::RawRecord {
-            lsn,
-            mac: mac.try_into().ok()?,
-            payload,
-        });
-    }
-    Some(wyrm_state::replicate::Page {
-        chain,
-        last,
-        records,
+/// The page a value of [`page_value`] holds; a field of the wrong type is
+/// refused with its path. Names this build does not read are left (a newer
+/// active may send more).
+pub fn parse_page(v: Value) -> Result<wyrm_state::replicate::Page, DecodeError> {
+    let mut r = Record::new(v)?;
+    Ok(wyrm_state::replicate::Page {
+        chain: r.req_with("chain", decode::byte_array::<32>)?,
+        last: r.req("last")?,
+        records: r.req_list("records", |path, e| {
+            let [lsn, mac, payload] = decode::row(&path, e, "[lsn, mac, payload]")?;
+            Ok(wyrm_state::replicate::RawRecord {
+                lsn: decode::slot(&path, 0, lsn, u64::from_value)?,
+                mac: decode::slot(&path, 1, mac, decode::byte_array::<32>)?,
+                payload: decode::slot(&path, 2, payload, Vec::<u8>::from_value)?,
+            })
+        })?,
     })
 }
 
@@ -340,32 +353,19 @@ pub fn files_value(files: &[FileEntry]) -> Value {
 }
 
 /// What [`files_value`] made; entries with a name this side would not
-/// serve are dropped.
-pub fn parse_files(v: Value) -> Option<Vec<FileEntry>> {
-    let Value::Array(list) = v else {
-        return None;
-    };
-    let mut out = Vec::with_capacity(list.len());
-    for e in list {
-        let Value::Map(mut m) = e else {
-            return None;
-        };
-        let (Some(Value::Str(name)), Some(Value::UInt(len)), Some(Value::UInt(mtime))) =
-            (m.remove("name"), m.remove("len"), m.remove("mtime"))
-        else {
-            return None;
-        };
-        let exec = matches!(m.remove("exec"), Some(Value::Bool(true)));
-        if is_file_name(&name) {
-            out.push(FileEntry {
-                name,
-                len,
-                mtime,
-                exec,
-            });
-        }
-    }
-    Some(out)
+/// serve are dropped. `exec` is absent from an active before it was sent:
+/// not executable.
+pub fn parse_files(v: Value) -> Result<Vec<FileEntry>, DecodeError> {
+    let all = decode::list("files", v, |path, e| {
+        let mut m = Record::at(path, e)?;
+        Ok(FileEntry {
+            name: m.req("name")?,
+            len: m.req("len")?,
+            mtime: m.req("mtime")?,
+            exec: m.or("exec", false)?,
+        })
+    })?;
+    Ok(all.into_iter().filter(|f| is_file_name(&f.name)).collect())
 }
 
 /// One part of a file as a value.
@@ -378,28 +378,14 @@ pub struct FilePart {
     pub sealed: Vec<u8>,
 }
 
-pub fn parse_part(v: Value) -> Option<FilePart> {
-    let Value::Map(mut m) = v else {
-        return None;
-    };
-    let (Some(Value::Str(name)), Some(Value::UInt(offset)), Some(Value::UInt(total))) =
-        (m.remove("name"), m.remove("offset"), m.remove("total"))
-    else {
-        return None;
-    };
-    let sha256 = match m.remove("sha256") {
-        Some(Value::Bytes(b)) => Some(b),
-        _ => None,
-    };
-    let Some(Value::Bytes(sealed)) = m.remove("sealed") else {
-        return None;
-    };
-    Some(FilePart {
-        name,
-        offset,
-        total,
-        sha256,
-        sealed,
+pub fn parse_part(v: Value) -> Result<FilePart, DecodeError> {
+    let mut r = Record::new(v)?;
+    Ok(FilePart {
+        name: r.req("name")?,
+        offset: r.req("offset")?,
+        total: r.req("total")?,
+        sha256: r.opt("sha256")?,
+        sealed: r.req("sealed")?,
     })
 }
 
@@ -427,50 +413,35 @@ pub fn changes_value(c: &wyrm_storage::Changes) -> Value {
     ]))
 }
 
-pub fn parse_changes(v: Value) -> Option<wyrm_storage::Changes> {
-    let Value::Map(mut m) = v else {
-        return None;
-    };
-    let (Some(Value::UInt(epoch)), Some(Value::UInt(rev)), Some(Value::Bool(full))) =
-        (m.remove("epoch"), m.remove("rev"), m.remove("full"))
-    else {
-        return None;
-    };
-    let Some(Value::Array(put)) = m.remove("put") else {
-        return None;
-    };
-    let Some(Value::Array(delete)) = m.remove("delete") else {
-        return None;
-    };
-    let mut puts = Vec::with_capacity(put.len());
-    for e in put {
-        let Value::Array(mut pair) = e else {
-            return None;
-        };
-        if pair.len() != 2 {
-            return None;
-        }
-        let Value::Bytes(rec) = pair.remove(1) else {
-            return None;
-        };
-        let Value::Str(path) = pair.remove(0) else {
-            return None;
-        };
-        puts.push((path, wyrm_storage::Rec::from_bytes(&rec)?));
-    }
-    let mut deletes = Vec::with_capacity(delete.len());
-    for e in delete {
-        let Value::Str(p) = e else {
-            return None;
-        };
-        deletes.push(p);
-    }
-    Some(wyrm_storage::Changes {
-        epoch,
-        rev,
-        full,
-        put: puts,
-        delete: deletes,
+/// What [`changes_value`] made (also the storage tree of a backup).
+pub fn parse_changes(v: Value) -> Result<wyrm_storage::Changes, DecodeError> {
+    let mut r = Record::new(v)?;
+    Ok(wyrm_storage::Changes {
+        epoch: r.req("epoch")?,
+        rev: r.req("rev")?,
+        full: r.req("full")?,
+        put: r.req_list("put", |path, e| {
+            let [node, rec] = decode::row(&path, e, "[path, record]")?;
+            let node = decode::slot(&path, 0, node, String::from_value)?;
+            let rec = decode::slot(&path, 1, rec, Vec::<u8>::from_value)?;
+            let at = format!("{path}[1]");
+            let rec = wyrm_storage::Rec::from_bytes(&rec).map_err(|e| match e {
+                wyrm_storage::RecError::Field(e) => DecodeError::new(
+                    match e.path.is_empty() {
+                        true => at.clone(),
+                        false => format!("{at}.{}", e.path),
+                    },
+                    e.fault,
+                ),
+                // the page names where; the log says why
+                wyrm_storage::RecError::Cbor(cause) => {
+                    tracing::warn!("storage changes: {at}: not CBOR: {cause}");
+                    DecodeError::new(at.clone(), decode::Fault::Type("a storage record"))
+                }
+            })?;
+            Ok((node, rec))
+        })?,
+        delete: r.req_list("delete", |path, e| decode::item(&path, e))?,
     })
 }
 
@@ -525,59 +496,28 @@ pub fn history_value(p: &HistoryPage) -> Value {
     Value::Map(m)
 }
 
-pub fn parse_history(v: Value) -> Option<HistoryPage> {
-    let Value::Map(mut m) = v else {
-        return None;
+/// What [`history_value`] made. `sinks` is absent from an active before
+/// it sent them: `None`, which is not the empty list.
+pub fn parse_history(v: Value) -> Result<HistoryPage, DecodeError> {
+    let mut r = Record::new(v)?;
+    let sinks = match r.has("sinks") {
+        true => Some(r.req_entries::<u64>("sinks")?.into_iter().collect()),
+        false => None,
     };
-    let (Some(Value::UInt(id)), Some(Value::UInt(next)), Some(Value::UInt(last))) =
-        (m.remove("id"), m.remove("next"), m.remove("last"))
-    else {
-        return None;
-    };
-    let Some(Value::Array(rows)) = m.remove("rows") else {
-        return None;
-    };
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let Value::Array(mut parts) = r else {
-            return None;
-        };
-        if parts.len() != 5 {
-            return None;
-        }
-        let Value::UInt(q) = parts.remove(4) else {
-            return None;
-        };
-        let q = Quality::try_from(u8::try_from(q).ok()?).ok()?;
-        let v = parts.remove(3);
-        let Value::UInt(t) = parts.remove(2) else {
-            return None;
-        };
-        let Value::Str(key) = parts.remove(1) else {
-            return None;
-        };
-        let Value::UInt(seq) = parts.remove(0) else {
-            return None;
-        };
-        out.push((seq, key, t, v, q));
-    }
-    let sinks = match m.remove("sinks") {
-        None => None,
-        Some(Value::Map(s)) => Some(
-            s.into_iter()
-                .map(|(n, v)| match v {
-                    Value::UInt(seq) => Some((n, seq)),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?,
-        ),
-        Some(_) => return None,
-    };
-    Some(HistoryPage {
-        id,
-        next,
-        last,
-        rows: out,
+    Ok(HistoryPage {
+        id: r.req("id")?,
+        next: r.req("next")?,
+        last: r.req("last")?,
+        rows: r.req_list("rows", |path, e| {
+            let [seq, key, t, v, q] = decode::row(&path, e, "[seq, key, t, v, q]")?;
+            Ok((
+                decode::slot(&path, 0, seq, u64::from_value)?,
+                decode::slot(&path, 1, key, String::from_value)?,
+                decode::slot(&path, 2, t, u64::from_value)?,
+                v,
+                decode::slot(&path, 4, q, decode::code::<Quality>)?,
+            ))
+        })?,
         sinks,
     })
 }
@@ -646,6 +586,12 @@ fn error_value(why: &str) -> Value {
 }
 
 impl Control {
+    /// This broker's term (ADR 0036, amendment 2026-12-16), read from
+    /// [`TERM_FILE`] when it opened: 0 for a broker without a standby.
+    pub fn broker_term(&self) -> u64 {
+        self.term
+    }
+
     /// The standby's last registry query, if any.
     pub fn standby_seen(&self) -> Option<StandbySeen> {
         *self.standby_seen.lock().unwrap_or_else(|p| p.into_inner())
@@ -749,19 +695,24 @@ impl Control {
                 };
                 match records_after(&d.join(dir), after, max.clamp(1, MAX_RECORDS)) {
                     Ok(page) => {
-                        let mut v = page_value(&page);
+                        let mut m = page_map(&page);
                         if *store == "state" {
                             self.note_standby(after, page.last);
                             let hold = self.standby_hold.load(std::sync::atomic::Ordering::SeqCst);
-                            if let (Value::Map(m), true) = (&mut v, hold != 0) {
+                            if hold != 0 {
                                 m.insert(HOLD_UNTIL.to_owned(), Value::UInt(hold));
                             }
+                            m.insert(TERM.to_owned(), Value::UInt(self.broker_term()));
                         }
-                        v
+                        Value::Map(m)
                     }
                     Err(e) => error_value(&e.to_string()),
                 }
             }
+            ["term"] => Value::Map(BTreeMap::from([(
+                TERM.to_owned(),
+                Value::UInt(self.broker_term()),
+            )])),
             ["forked", t, what, count, n] => {
                 let (Ok(t), Ok(count), Ok(n)) =
                     (t.parse::<u64>(), count.parse::<u64>(), n.parse::<u32>())
@@ -1053,7 +1004,7 @@ mod tests {
         let bytes = wyrm_core::codec::to_vec(&v).unwrap();
         let back = parse_page(wyrm_core::codec::from_slice(&bytes).unwrap()).unwrap();
         assert_eq!(back, page);
-        assert!(parse_page(error_value("x")).is_none());
+        assert!(parse_page(error_value("x")).is_err());
         assert!(is_file_name("secrets.bin"));
         assert!(is_file_name("seed.done"));
         assert!(is_file_name("seed.progress.json"));
@@ -1186,5 +1137,94 @@ mod tests {
         let bytes = wyrm_core::codec::to_vec(&changes_value(&c)).unwrap();
         let back = parse_changes(wyrm_core::codec::from_slice(&bytes).unwrap()).unwrap();
         assert_eq!(back, c);
+    }
+
+    /// Brokers of two versions: a name the reader does not know is left, an
+    /// optional field an older active does not send reads as before, and a
+    /// known field of the wrong type is refused with its path.
+    #[test]
+    fn answers_of_another_version() {
+        let with = |v: Value, k: &str, x: Value| {
+            let Value::Map(mut m) = v else {
+                panic!("a map")
+            };
+            m.insert(k.to_owned(), x);
+            Value::Map(m)
+        };
+        let without = |v: Value, k: &str| {
+            let Value::Map(mut m) = v else {
+                panic!("a map")
+            };
+            m.remove(k);
+            Value::Map(m)
+        };
+        // a page with a field of a newer active
+        let page = wyrm_state::replicate::Page {
+            chain: [1; 32],
+            last: 4,
+            records: vec![wyrm_state::replicate::RawRecord {
+                lsn: 4,
+                mac: [2; 32],
+                payload: vec![3],
+            }],
+        };
+        let v = with(page_value(&page), "newer", Value::Bool(true));
+        assert_eq!(parse_page(v).unwrap(), page);
+        let e = parse_page(with(page_value(&page), "last", Value::from("4"))).unwrap_err();
+        assert_eq!(e.to_string(), "last: expected a number");
+        let bad_row = Value::Array(vec![Value::Array(vec![
+            Value::UInt(4),
+            Value::Bytes(vec![2; 31]),
+            Value::Bytes(vec![]),
+        ])]);
+        let e = parse_page(with(page_value(&page), "records", bad_row)).unwrap_err();
+        assert_eq!(e.to_string(), "records[0][1]: expected bytes of its length");
+        // a file list of an active before `exec`; `exec` of the wrong type
+        let file = |exec: Option<Value>| {
+            let mut m = BTreeMap::from([
+                ("name".to_owned(), Value::from("secrets.bin")),
+                ("len".to_owned(), Value::UInt(3)),
+                ("mtime".to_owned(), Value::UInt(9)),
+                ("later".to_owned(), Value::UInt(1)),
+            ]);
+            if let Some(x) = exec {
+                m.insert("exec".to_owned(), x);
+            }
+            Value::Array(vec![Value::Map(m)])
+        };
+        assert!(!parse_files(file(None)).unwrap()[0].exec);
+        let e = parse_files(file(Some(Value::from("yes")))).unwrap_err();
+        assert_eq!(e.to_string(), "files[0].exec: expected true or false");
+        // a part: no digest after the first; a digest of the wrong type
+        let part = |sha: Option<Value>| {
+            let mut m = BTreeMap::from([
+                ("name".to_owned(), Value::from("secrets.bin")),
+                ("offset".to_owned(), Value::UInt(0)),
+                ("total".to_owned(), Value::UInt(3)),
+                ("sealed".to_owned(), Value::Bytes(vec![1, 2])),
+            ]);
+            if let Some(x) = sha {
+                m.insert("sha256".to_owned(), x);
+            }
+            Value::Map(m)
+        };
+        assert_eq!(parse_part(part(None)).unwrap().sha256, None);
+        let e = parse_part(part(Some(Value::from("ab"))))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(e.to_string(), "sha256: expected bytes");
+        // history: a quality this build does not know, sinks not a map
+        let p = HistoryPage {
+            id: 1,
+            next: 2,
+            last: 1,
+            rows: vec![(1, "k".into(), 5, Value::Null, Quality::Good)],
+            sinks: None,
+        };
+        let v = with(history_value(&p), "sinks", Value::UInt(1));
+        let e = parse_history(v).unwrap_err();
+        assert_eq!(e.to_string(), "sinks: expected a map");
+        let e = parse_history(without(history_value(&p), "rows")).unwrap_err();
+        assert_eq!(e.to_string(), "rows: required");
     }
 }

@@ -1,4 +1,4 @@
-import 'package:app/common/broker_update_sheets.dart';
+import 'package:app/mappers/broker_update_mappers.dart';
 import 'package:business/wyrm/features.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +8,7 @@ import 'package:models/self_update_state.dart';
 import 'package:ui/indicators/level_badge.dart';
 import 'package:ui/models/disabled.dart';
 import 'package:ui/models/tone.dart';
+import 'package:ui/overlays/broker_update_sheet.dart';
 import 'package:ui/overlays/task_sheet.dart';
 
 BrokerUpdateData _data({
@@ -19,7 +20,7 @@ BrokerUpdateData _data({
   Disabled? reason,
   UpdateLast last = const UpdateLast(),
   int lostSeconds = 0,
-}) => BrokerUpdateData(
+}) => brokerUpdateDataOf(
   site: 'plant',
   version: '0.1.0',
   latest: '0.2.0',

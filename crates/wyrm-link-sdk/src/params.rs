@@ -99,6 +99,20 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// The array `key` of strings; empty when absent.
+    pub fn strs(&self, key: &str) -> Result<Vec<String>> {
+        let Some(v) = self.get(key) else {
+            return Ok(Vec::new());
+        };
+        <Vec<String> as wyrm_core::args::ArgValue>::from_value(&mut v.clone()).map_err(|f| {
+            bad(
+                &self.at,
+                key,
+                &format!("expected an array of strings ({f})"),
+            )
+        })
+    }
+
     /// Each element of the array `key` as a nested map.
     pub fn list(&self, key: &str) -> Result<Vec<Fields<'a>>> {
         match self.get(key) {

@@ -2,6 +2,7 @@
 //! ACL rows and removals.
 
 use super::*;
+use serde::Deserialize as _;
 
 fn link_node(def: &LinkDef) -> NodeMeta {
     let mut node = match &def.display {
@@ -44,12 +45,12 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
             .collect();
         node = node.attr("grants", Value::Array(rows));
     }
-    if let Value::Map(m) = decode_params(&def.params) {
-        if let Some(Value::Str(net)) = m.get("net").filter(|v| !matches!(v, Value::Null)) {
-            if !net.trim().is_empty() {
-                node = node.attr("net", net.as_str());
-            }
+    match StoredParams::read(&def.params) {
+        Ok(StoredParams { net: Some(net), .. }) if !net.trim().is_empty() => {
+            node = node.attr("net", net.as_str());
         }
+        Ok(_) => {}
+        Err(e) => warn!(link = %def.id, "params: {e}"),
     }
     node
 }
@@ -333,9 +334,6 @@ pub(crate) async fn publish_overlays(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_
     if ctl.cfg.alarm {
         links.insert(ALARM_LINK.to_owned());
     }
-    if ctl.cfg.uplink {
-        links.insert(UPLINK_LINK.to_owned());
-    }
     links.insert(SITES_OVERLAY.to_owned());
     links.extend(maps.keys().cloned());
     drop(reg);
@@ -437,34 +435,57 @@ pub(super) async fn declare_remove(ctx: &LinkCtx, path: &str) -> wyrm_link_sdk::
 }
 
 /// Rows of the generated router ACL: one per (subject, rule).
+/// The parts of the router ACL (`acl::access_control_with_peers`, Zenoh's `access_control`
+/// section) that `get_permissions` shows; the rest is left.
+#[derive(serde::Deserialize)]
+struct AclShown {
+    #[serde(default)]
+    rules: Vec<AclRule>,
+    #[serde(default)]
+    policies: Vec<AclPolicy>,
+}
+
+#[derive(serde::Deserialize)]
+struct AclRule {
+    id: String,
+    #[serde(default)]
+    key_exprs: Vec<String>,
+    #[serde(default)]
+    messages: Vec<String>,
+    #[serde(default)]
+    flows: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct AclPolicy {
+    #[serde(default)]
+    subjects: Vec<String>,
+    #[serde(default)]
+    rules: Vec<String>,
+}
+
 pub(super) fn acl_rows(acl: &serde_json::Value) -> Vec<Value> {
-    let strs = |v: &serde_json::Value| -> Vec<String> {
-        v.as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|x| x.as_str().map(str::to_owned))
-            .collect()
+    // the broker made it: a shape it cannot read is its own fault, shown as no rows
+    let acl = match AclShown::deserialize(acl) {
+        Ok(a) => a,
+        Err(e) => {
+            warn!("router ACL: {e}");
+            return Vec::new();
+        }
     };
-    let rules: HashMap<String, &serde_json::Value> = acl["rules"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| Some((r["id"].as_str()?.to_owned(), r)))
-        .collect();
+    let rules: HashMap<&str, &AclRule> = acl.rules.iter().map(|r| (r.id.as_str(), r)).collect();
     let mut rows = Vec::new();
-    for policy in acl["policies"].as_array().into_iter().flatten() {
-        for subject in strs(&policy["subjects"]) {
-            for id in strs(&policy["rules"]) {
-                let Some(rule) = rules.get(&id) else { continue };
+    for policy in &acl.policies {
+        for subject in &policy.subjects {
+            for id in &policy.rules {
+                let Some(rule) = rules.get(id.as_str()) else {
+                    continue;
+                };
                 rows.push(perm_row(
                     "acl",
-                    &subject,
-                    &strs(&rule["key_exprs"]).join(" "),
-                    &format!(
-                        "{} ({})",
-                        strs(&rule["messages"]).join(", "),
-                        strs(&rule["flows"]).join("/")
-                    ),
+                    subject,
+                    &rule.key_exprs.join(" "),
+                    &format!("{} ({})", rule.messages.join(", "), rule.flows.join("/")),
                 ));
             }
         }

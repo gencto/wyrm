@@ -27,8 +27,8 @@
     {
       "id": "opcua",
       "crate": "wyrm-link-opcua",
-      "title": "OPC UA client",
-      "summary": "Nodes of OPC UA servers as points: batched reads, typed writes, browse",
+      "title": "OPC UA client and server",
+      "summary": "Nodes of OPC UA servers as points (reads or subscriptions, typed writes, browse), and an OPC UA server for SCADA of its points or mirrored subtrees",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,
@@ -70,7 +70,7 @@
       "id": "dnp3",
       "crate": "wyrm-link-dnp3",
       "title": "DNP3",
-      "summary": "DNP3 outstations (IEEE 1815 master): TCP, serial and dial-in, integrity and event polls, unsolicited responses, CROB and analog output commands, register book",
+      "summary": "DNP3 (IEEE 1815) master and outstation: TCP, serial, dial-in, TLS, SAv5, event times, unsolicited, CROB and analog commands, counter freezes, register book; serves the tree to SCADA",
       "category": "Equipment",
       "version": "0.3.0",
       "wyrm_link": 1,
@@ -78,6 +78,20 @@
       "forms": {
         "builtin": "dnp3",
         "process": "dnp3"
+      }
+    },
+    {
+      "id": "iec104",
+      "crate": "wyrm-link-iec104",
+      "title": "IEC 60870-5-104",
+      "summary": "IEC 60870-5-104 and IEC 60870-5-101 stations (interrogation, spontaneous data, commands, register book) and WYRM as an IEC 104 controlled station, with IEC 62351-3 TLS and redundancy",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "iec104",
+        "process": "iec104"
       }
     },
     {
@@ -109,6 +123,34 @@
       }
     },
     {
+      "id": "can",
+      "crate": "wyrm-link-can",
+      "title": "CAN",
+      "summary": "CAN buses over SocketCAN (CAN FD) or a cannelloni UDP bridge: frames, DBC signals, J1939 with DM1, CANopen nodes",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "can",
+        "process": "can"
+      }
+    },
+    {
+      "id": "wmbus",
+      "crate": "wyrm-link-wmbus",
+      "title": "Wireless M-Bus",
+      "summary": "Wireless M-Bus meters (EN 13757-4, OMS) through an iM871A or AMB8465 stick or hex telegrams over TCP: T1/C1/S1, AES modes 5 and 7, meters heard and added",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "wmbus",
+        "process": "wmbus"
+      }
+    },
+    {
       "id": "s7",
       "crate": "wyrm-link-s7",
       "title": "Siemens S7",
@@ -120,6 +162,34 @@
       "forms": {
         "builtin": "s7",
         "process": "s7"
+      }
+    },
+    {
+      "id": "enip",
+      "crate": "wyrm-link-enip",
+      "title": "EtherNet/IP",
+      "summary": "Allen-Bradley Logix, SLC 500, MicroLogix and PLC-5 over EtherNet/IP: tags by name, PCCC data table addresses, tag lists with UDTs",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "enip",
+        "process": "enip"
+      }
+    },
+    {
+      "id": "lorawan",
+      "crate": "wyrm-link-lorawan",
+      "title": "LoRaWAN",
+      "summary": "LoRaWAN sensors through ChirpStack or The Things Stack: uplinks as points, downlinks as writes",
+      "category": "Equipment",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "lorawan",
+        "process": "lorawan"
       }
     },
     {
@@ -361,17 +431,93 @@
       }
     },
     {
-      "id": "uplink",
-      "crate": "wyrm-link-uplink",
-      "title": "Platform upstreams",
-      "summary": "Live values to MQTT/UNS, Sparkplug B, ThingsBoard, Azure IoT Hub, AWS IoT Core",
+      "id": "uplink-mqtt",
+      "crate": "wyrm-link-uplink-mqtt",
+      "title": "MQTT (UNS)",
+      "summary": "Live values to an MQTT broker as a Unified Namespace: one topic per point, JSON or the value alone",
       "category": "Platforms",
       "version": "0.3.0",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
       "forms": {
-        "wasm": "uplink",
-        "process": "uplink-process"
+        "builtin": "uplink-mqtt",
+        "wasm": "uplink-mqtt",
+        "process": "uplink-mqtt-process"
+      }
+    },
+    {
+      "id": "uplink-sparkplug",
+      "crate": "wyrm-link-uplink-sparkplug",
+      "title": "Sparkplug B",
+      "summary": "Live values to a Sparkplug B 3.0 host: the site as an edge node, births, DATA and rebirth",
+      "category": "Platforms",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "uplink-sparkplug",
+        "wasm": "uplink-sparkplug",
+        "process": "uplink-sparkplug-process"
+      }
+    },
+    {
+      "id": "uplink-thingsboard",
+      "crate": "wyrm-link-uplink-thingsboard",
+      "title": "ThingsBoard",
+      "summary": "Live values to ThingsBoard through its gateway API over MQTT",
+      "category": "Platforms",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "uplink-thingsboard",
+        "wasm": "uplink-thingsboard",
+        "process": "uplink-thingsboard-process"
+      }
+    },
+    {
+      "id": "uplink-azure",
+      "crate": "wyrm-link-uplink-azure",
+      "title": "Azure IoT Hub",
+      "summary": "Live values to Azure IoT Hub as a device with a SAS token",
+      "category": "Platforms",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "uplink-azure",
+        "wasm": "uplink-azure",
+        "process": "uplink-azure-process"
+      }
+    },
+    {
+      "id": "uplink-aws",
+      "crate": "wyrm-link-uplink-aws",
+      "title": "AWS IoT Core",
+      "summary": "Live values to AWS IoT Core over HTTPS with Signature V4",
+      "category": "Platforms",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "uplink-aws",
+        "wasm": "uplink-aws",
+        "process": "uplink-aws-process"
+      }
+    },
+    {
+      "id": "uplink-homeassistant",
+      "crate": "wyrm-link-uplink-homeassistant",
+      "title": "Home Assistant",
+      "summary": "Live values to Home Assistant by MQTT discovery; commands back to writable points if asked",
+      "category": "Platforms",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "builtin": "uplink-homeassistant",
+        "wasm": "uplink-homeassistant",
+        "process": "uplink-homeassistant-process"
       }
     },
     {
@@ -400,6 +546,48 @@
       "forms": {
         "wasm": "slack",
         "process": "slack-process"
+      }
+    },
+    {
+      "id": "email",
+      "crate": "wyrm-link-email",
+      "title": "Email",
+      "summary": "Email over SMTP (password, XOAUTH2 for Microsoft 365 and Gmail, or a named relay): templates, To/Cc/Bcc recipients and file attachments, send only",
+      "category": "Messaging",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "wasm": "email",
+        "process": "email-process"
+      }
+    },
+    {
+      "id": "webhook",
+      "crate": "wyrm-link-webhook",
+      "title": "Webhook",
+      "summary": "Generic webhooks: templates and recipients as JSON, optionally HMAC-signed (Stripe form or Standard Webhooks), send only",
+      "category": "Messaging",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "wasm": "webhook",
+        "process": "webhook-process"
+      }
+    },
+    {
+      "id": "teams",
+      "crate": "wyrm-link-teams",
+      "title": "Microsoft Teams",
+      "summary": "Teams channels through a workflow: Adaptive Card templates, send only",
+      "category": "Messaging",
+      "version": "0.3.0",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "wasm": "teams",
+        "process": "teams-process"
       }
     },
     {

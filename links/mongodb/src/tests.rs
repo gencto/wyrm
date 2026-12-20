@@ -41,6 +41,9 @@ fn params_are_checked() {
         c.insert(k.into(), v);
         Mongo::check(&c).unwrap_err()
     };
+    // a null number is refused, not read as the default
+    assert!(with("port", Value::Null).contains("port"));
+    assert!(with("ttl_days", Value::Null).contains("ttl_days"));
     assert!(with("oops", Value::UInt(1)).contains("oops"));
     assert!(with("host", Value::from("db.example.com")).contains("in the clear"));
     assert!(with("collection", Value::from("a.$b")).contains("collection"));
@@ -170,9 +173,9 @@ fn read_msg(s: &mut TcpStream) -> Option<(i32, Doc)> {
 }
 
 fn reply(s: &mut TcpStream, to: i32, d: &Doc) {
-    let body = bson::write(d);
+    let body = bson::write(d).unwrap();
     let len = 21 + body.len();
-    let mut m = (len as i32).to_le_bytes().to_vec();
+    let mut m = i32::try_from(len).unwrap().to_le_bytes().to_vec();
     m.extend_from_slice(&99i32.to_le_bytes());
     m.extend_from_slice(&to.to_le_bytes());
     m.extend_from_slice(&OP_MSG.to_le_bytes());

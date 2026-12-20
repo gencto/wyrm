@@ -7,11 +7,19 @@ import 'package:flutter/widgets.dart';
 abstract final class AppSpacing {
   /// No space, where a constructor asks for every side.
   static const double none = 0;
+
   static const double xs = 4;
   static const double sm = 8;
   static const double md = 16;
   static const double lg = 24;
   static const double xl = 32;
+
+  /// Between the parts of a site in the switcher: its mark, name, route
+  /// and state.
+  static const double siteParts = 10;
+
+  /// Between a site's name and the route under it.
+  static const double siteLines = 2;
 
   // The flow editor's gaps off the scale, named for what they part
   // (studio/docs/design/specs/flow-editor.md).
@@ -36,6 +44,17 @@ abstract final class AppSpacing {
 
   /// Between a command's name and its keys in the shortcut card.
   static const double flowShortcutRow = 12;
+
+  /// Between two stages of the pipeline (the wires run there), and
+  /// between two parallel steps of one stage.
+  static const double flowStage = 36;
+  static const double flowLane = 8;
+
+  /// Between a named stage's title and its first step.
+  static const double flowStageTitle = 8;
+
+  /// Between two segments of the bar of a run.
+  static const double flowSegment = 2;
 
   /// Between the two columns of the shortcut card.
   static const double flowShortcutColumns = 28;
@@ -405,6 +424,19 @@ abstract final class Insets {
   /// Inside a suggest field of the inspector, before its menu button.
   static const flowSuggestField = EdgeInsets.only(left: 10);
 
+  /// Inside the pipeline popup: around its steps, its header row and the
+  /// line under the steps.
+  static const flowPipeline = EdgeInsets.fromLTRB(20, 12, 20, 16);
+  static const flowPipelineHead = EdgeInsets.only(left: 20, right: 8);
+  static const flowPipelineFoot = EdgeInsets.symmetric(
+    horizontal: 20,
+    vertical: 10,
+  );
+
+  /// Inside a step's pill, and an instance row of an open repeat step.
+  static const flowStepPill = EdgeInsets.symmetric(horizontal: 10);
+  static const flowStepInstances = EdgeInsets.fromLTRB(10, 2, 10, 6);
+
   /// Inside a kind or tag chip in a flow block's header.
   static const flowBlockChip = EdgeInsets.symmetric(
     horizontal: AppSpacing.xs,
@@ -632,6 +664,10 @@ abstract final class Insets {
 
   /// Inside a row of a menu (the account's, a node's, the flow canvas's).
   static const menuItem = EdgeInsets.symmetric(horizontal: 14);
+
+  /// Before the route under a site's name in the list of sites: the width
+  /// of the row's mark and the gap after it.
+  static const siteRoute = EdgeInsets.only(left: 18);
 
   /// Inside a box set into a card or a sheet: a note, a tile, a section,
   /// the trend's tip.
@@ -973,6 +1009,25 @@ abstract final class Insets {
   static const taskListNote = EdgeInsets.fromLTRB(2, 10, 2, AppSpacing.sm);
   static const taskListLabel = EdgeInsets.fromLTRB(2, 10, 2, 6);
   static const taskListRow = EdgeInsets.symmetric(horizontal: 10, vertical: 9);
+
+  /// A suggestion the Assistant offers, as a tile.
+  static const suggestionTile = EdgeInsets.fromLTRB(12, 9, 12, 10);
+
+  /// The parts of the card of what the Assistant found: its head, its
+  /// rows, what is missing, the note under the rows, the timeline's head,
+  /// the trend and the foot.
+  static const foundHead = EdgeInsets.fromLTRB(12, 9, 12, 9);
+  static const foundRows = EdgeInsets.fromLTRB(12, 10, 12, AppSpacing.xs);
+  static const foundMissing = EdgeInsets.fromLTRB(12, 6, 12, AppSpacing.none);
+  static const foundNote = EdgeInsets.fromLTRB(12, 2, 12, 10);
+  static const foundTimelineHead = EdgeInsets.fromLTRB(12, 9, 12, 6);
+  static const foundTrend = EdgeInsets.fromLTRB(
+    AppSpacing.xs,
+    AppSpacing.none,
+    12,
+    AppSpacing.sm,
+  );
+  static const foundFoot = EdgeInsets.fromLTRB(12, AppSpacing.sm, 12, 10);
 
   // --- the table grid (a table value in the viewer and in the flow editor)
 

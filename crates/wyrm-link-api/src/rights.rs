@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use wyrm_core::args::Fault;
+use wyrm_core::decode::{item, list, DecodeError, Record};
 use wyrm_core::{Perm, Value};
 
 use crate::Who;
@@ -70,30 +72,27 @@ impl Rights {
 
     /// A grant it cannot read makes the whole thing unreadable: never widened.
     pub fn from_value(v: &Value) -> Option<Self> {
-        let Value::Map(m) = v else { return None };
-        let Some(Value::Str(site)) = m.get("site") else {
-            return None;
-        };
-        let Some(Value::Array(gs)) = m.get("grants") else {
-            return None;
-        };
-        let grants = gs
-            .iter()
-            .map(|g| match g {
-                Value::Array(a) => match a.as_slice() {
-                    [Value::Str(k), Value::UInt(p)] => u8::try_from(*p)
-                        .ok()
-                        .and_then(|p| Perm::try_from(p).ok())
-                        .map(|p| (k.clone(), p)),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self {
-            site: site.clone(),
-            grants,
-        })
+        Self::decode(v.clone()).ok()
+    }
+
+    /// `{site, grants: [[<key>, <perm code>], …]}`; a field of another shape is refused with
+    /// its path (`grants[2]`).
+    pub fn decode(v: Value) -> Result<Self, DecodeError> {
+        let mut r = Record::new(v)?;
+        let site: String = r.req("site")?;
+        let path = r.path_of("grants");
+        let grants = r
+            .opt_list("grants", |at, g| {
+                let pair = list(&at, g, |_at, x| Ok(x))?;
+                let [k, p] = <[Value; 2]>::try_from(pair)
+                    .map_err(|_not_a_pair| DecodeError::new(&at, Fault::Type("[key, perm]")))?;
+                let code: u8 = item(&at, p)?;
+                let perm = Perm::try_from(code)
+                    .map_err(|_no_perm| DecodeError::new(&at, Fault::Type("a permission code")))?;
+                Ok((item::<String>(&at, k)?, perm))
+            })?
+            .ok_or_else(|| DecodeError::new(path, Fault::Missing))?;
+        Ok(Self { site, grants })
     }
 }
 
@@ -114,6 +113,16 @@ mod tests {
         let r = Rights::of(&who).unwrap();
         assert_eq!(r.site, "s");
         assert_eq!(Rights::from_value(&r.to_value()), Some(r.clone()));
+        // a grant it cannot read makes the whole thing unreadable, naming where
+        let mut bad = r.to_value();
+        if let Value::Map(m) = &mut bad {
+            m.insert(
+                "grants".into(),
+                Value::Array(vec![Value::Array(vec![Value::from("k"), Value::UInt(99)])]),
+            );
+        }
+        assert_eq!(Rights::from_value(&bad), None);
+        assert_eq!(Rights::decode(bad).unwrap_err().path, "grants[0]");
         assert!(r.may("wy/s/downstream/plc/heat", Perm::Write));
         assert!(!r.may("wy/s/downstream/plc/secret", Perm::Read));
         assert!(!r.may("wy/s/downstream/ahu/fan", Perm::Read));

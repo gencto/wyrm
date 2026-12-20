@@ -10,33 +10,68 @@ WebAssembly as `wyrm_image::Catalog`:
     {"links": [{"id", "form", "driver"?, "file"?, "title", "category", "summary"}]}
 
 From `links/official.json`, in its order:
-  - a link with a `builtin` form is `builtin`, with that driver;
-  - `scheduler`, `alarm`, `dql` and `uplink` are `service`: every `wyrmd` carries
+  - a link with a `builtin` form whose driver the images' broker carries is
+    `builtin`, with that driver. The broker of an image is built with the cargo
+    feature `board` of crates/wyrmd (ADR 0073 §5); the drivers of a feature are
+    the rows of `builtin!` in crates/wyrmd/src/embedded.rs;
+  - `scheduler`, `alarm` and `dql` are `service`: the images' `wyrmd` carries
     them, switched by their section (crates/wyrm-image: `Service`);
   - a link whose `wasm` package is a file of `--seed-dir` (the seed packages the
     images carry in /usr/share/wyrm/seed) is `seed`, with that file. The file's
     `wyrm-link.json` names the package; a file that names no official link's
     `wasm` package, two files of one package and `seed.json` are refused.
 Every other link is left out: an image cannot run it without a download.
-Python 3.10+, standard library only.
+Python 3.11+, standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 # The broker's own links (crates/wyrm-image/src/choices.rs, `Service`).
-SERVICES = ("scheduler", "alarm", "dql", "uplink")
+SERVICES = ("scheduler", "alarm", "dql")
 MANIFEST = "wyrm-link.json"
+# The cargo feature of crates/wyrmd the images' broker is built with (ADR 0073 §5).
+FEATURE = "board"
+# A row of `builtin!`: `"<feature>" "<driver>" => <type>`.
+ROW = re.compile(r'^\s*"([a-z0-9-]+)"\s+"([a-z0-9-]+)"\s*=>', re.M)
 
 
 class CatalogError(Exception):
     pass
+
+
+def features(cargo: dict, name: str) -> set[str]:
+    """The cargo features `name` turns on, itself included."""
+    table = cargo.get("features", {})
+    if name not in table:
+        raise CatalogError(f"crates/wyrmd has no feature {name}")
+    out: set[str] = set()
+    todo = [name]
+    while todo:
+        f = todo.pop()
+        if f in out or f not in table:
+            continue
+        out.add(f)
+        todo.extend(table[f])
+    return out
+
+
+def board_build(feature: str = FEATURE) -> tuple[set[str], set[str]]:
+    """What a `wyrmd` built with `feature` carries: its built-in drivers and its features."""
+    cargo = tomllib.loads((REPO / "crates/wyrmd/Cargo.toml").read_text(encoding="utf-8"))
+    on = features(cargo, feature)
+    rows = ROW.findall((REPO / "crates/wyrmd/src/embedded.rs").read_text(encoding="utf-8"))
+    if not rows:
+        raise CatalogError("crates/wyrmd/src/embedded.rs: no rows of builtin!")
+    return {driver for feat, driver in rows if feat in on}, on
 
 
 def package_name(path: Path) -> str:
@@ -71,7 +106,12 @@ def seeds(seed_dir: Path | None) -> dict[str, str]:
     return out
 
 
-def catalog(official: dict, seed_files: dict[str, str]) -> dict:
+def catalog(official: dict, seed_files: dict[str, str], feature: str = FEATURE) -> dict:
+    drivers, on = board_build(feature)
+    missing = [s for s in SERVICES if s not in on]
+    if missing:
+        raise CatalogError(f"feature {feature} of crates/wyrmd lacks the broker's own links: "
+                           + ", ".join(missing))
     links = []
     used = set()
     for link in official.get("links", []):
@@ -80,7 +120,7 @@ def catalog(official: dict, seed_files: dict[str, str]) -> dict:
         row: dict[str, str] = {"id": lid}
         if lid in SERVICES:
             row["form"] = "service"
-        elif "builtin" in forms:
+        elif forms.get("builtin") in drivers:
             row["form"] = "builtin"
             row["driver"] = forms["builtin"]
         elif forms.get("wasm") in seed_files:

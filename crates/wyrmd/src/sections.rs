@@ -146,50 +146,21 @@ impl Default for AlarmSection {
     }
 }
 
-/// `uplink` in `wyrmd.json5`: on by default. `net` is the link's allowlist (ADR 0012 syntax,
-/// host names allowed: `broker.example:8883, *.azure-devices.net:8883, 10.0.0.5:1883`); without
-/// it no platform is reachable. `upstreams` are definitions as the Add actions take them, with
-/// `kind` and `name` (shown as `origin: config`, read-only; the secret still goes in with Set
-/// Password).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UplinkSection {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Size of its store (definitions and secrets) in MiB.
-    #[serde(default = "default_uplink_store_mb")]
-    pub store_mb: u32,
-    #[serde(default)]
-    pub net: String,
-    #[serde(default)]
-    pub upstreams: Vec<serde_json::Value>,
-}
-
-impl Default for UplinkSection {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            store_mb: default_uplink_store_mb(),
-            net: String::new(),
-            upstreams: Vec::new(),
-        }
-    }
-}
-
 fn default_alarm_store_mb() -> u32 {
     64
 }
 
+/// The alarm link's own defaults. A build without the link (ADR 0073) still reads the
+/// section, so it carries the same numbers (test `alarm_defaults_are_the_links`).
+pub(super) const ALARM_RETENTION_DAYS: u64 = 365;
+pub(super) const ALARM_MAX_RECORDS: u64 = 100_000;
+
 fn default_alarm_retention_days() -> u64 {
-    wyrm_link_alarm::limits::DEFAULT_RETENTION_DAYS
+    ALARM_RETENTION_DAYS
 }
 
 fn default_alarm_max_records() -> u64 {
-    wyrm_link_alarm::limits::DEFAULT_MAX_RECORDS
-}
-
-fn default_uplink_store_mb() -> u32 {
-    2
+    ALARM_MAX_RECORDS
 }
 
 /// `dql` in `wyrmd.json5`: on by default.
@@ -836,6 +807,10 @@ pub struct UpstreamPeer {
     /// always have.
     #[serde(default)]
     pub allow_config: bool,
+    /// Its dataflows may run `config` actions on our `sys` and `downstream` (ADR 0075): this
+    /// broker trusts its flow key there. In force only with `allow_config`.
+    #[serde(default)]
+    pub allow_flow_config: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -890,6 +865,14 @@ impl PeersSection {
             path("peers.upstream ca", &u.ca)?;
             path("peers.upstream cert", &u.cert)?;
             path("peers.upstream key", &u.key)?;
+            // ADR 0075: a flow's requests to `sys` are those `allow_config` lets in
+            if u.allow_flow_config && !u.allow_config {
+                return Err(format!(
+                    "peers.upstream {}: allow_flow_config needs allow_config",
+                    u.site
+                )
+                .into());
+            }
         }
         for d in &self.downstream {
             for v in &d.via {
@@ -942,6 +925,12 @@ impl PeersSection {
                     .filter(|u| u.allow_config)
                     .map(|u| u.site.clone())
                     .collect(),
+                flow_config_from: self
+                    .upstream
+                    .iter()
+                    .filter(|u| u.allow_config && u.allow_flow_config)
+                    .map(|u| u.site.clone())
+                    .collect(),
             },
             upstream: self
                 .upstream
@@ -953,6 +942,7 @@ impl PeersSection {
                     cert: u.cert.clone(),
                     key: u.key.clone(),
                     allow_config: u.allow_config,
+                    allow_flow_config: u.allow_flow_config,
                 })
                 .collect(),
             listen: self.listen.is_some(),

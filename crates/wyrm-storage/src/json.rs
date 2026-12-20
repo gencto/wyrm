@@ -6,6 +6,7 @@
 
 use crate::store::Rec;
 use crate::{check_value, Limits, ValueEditor, ValueType};
+use serde::Deserialize as _;
 use serde_json::{Map, Number, Value as Json};
 use std::collections::BTreeMap;
 use wyrm_core::keyspace::validate_segment;
@@ -33,6 +34,14 @@ pub fn to_json(v: &Value) -> Json {
     }
 }
 
+/// `{"$hex": "…"}` and no other name: binary.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HexValue {
+    #[serde(rename = "$hex")]
+    hex: String,
+}
+
 /// JSON as a WYRM value; `{"$hex": "…"}` alone is binary.
 pub fn from_json(j: &Json) -> Result<Value> {
     Ok(match j {
@@ -46,11 +55,11 @@ pub fn from_json(j: &Json) -> Result<Value> {
         },
         Json::String(s) => Value::Str(s.clone()),
         Json::Array(a) => Value::Array(a.iter().map(from_json).collect::<Result<_>>()?),
-        Json::Object(m) => match (m.len(), m.get(HEX)) {
-            (1, Some(Json::String(h))) => Value::Bytes(
-                hex::decode(h).map_err(|_| LinkError::invalid_parameter("$hex: not hex"))?,
+        Json::Object(m) => match HexValue::deserialize(j) {
+            Ok(HexValue { hex }) => Value::Bytes(
+                hex::decode(hex).map_err(|_| LinkError::invalid_parameter("$hex: not hex"))?,
             ),
-            _ => Value::Map(
+            Err(_) => Value::Map(
                 m.iter()
                     .map(|(k, v)| Ok((k.clone(), from_json(v)?)))
                     .collect::<Result<_>>()?,
@@ -189,7 +198,7 @@ fn children(
         if out.len() >= limits.nodes {
             return Err(limits.too_many());
         }
-        let rec = record(&path, child, limits)?;
+        let rec = record(&path, j, limits)?;
         let folder = rec.is_folder();
         out.push((path.clone(), rec));
         if folder {
@@ -206,28 +215,36 @@ fn children(
     Ok(())
 }
 
-fn record(path: &str, m: &Map<String, Json>, limits: &Limits) -> Result<Rec> {
+/// A node's own fields in a `/data` export; its other names are its children.
+#[derive(serde::Deserialize)]
+struct NodeFields {
+    #[serde(rename = "$type")]
+    ty: Option<String>,
+    #[serde(rename = "@editor")]
+    editor: Option<String>,
+    /// `null` is no value.
+    #[serde(rename = "?value")]
+    value: Option<Json>,
+}
+
+fn record(path: &str, node: &Json, limits: &Limits) -> Result<Rec> {
     let bad = |what: &str| LinkError::invalid_parameter(format!("import: {path}: {what}"));
-    let ty = match m.get("$type") {
+    let fields = NodeFields::deserialize(node).map_err(|e| bad(&format!("$type, @editor: {e}")))?;
+    let ty = match fields.ty {
         None => None,
-        Some(Json::String(t)) => Some(
-            ValueType::from_name(t)
+        Some(t) => Some(
+            ValueType::from_name(&t)
                 .ok_or_else(|| bad("unknown $type"))?
                 .code(),
         ),
-        Some(_) => return Err(bad("$type is not text")),
     };
-    let editor = match m.get("@editor") {
+    let editor = match fields.editor {
         None => None,
-        Some(Json::String(e)) => ValueEditor::from_name(e)
+        Some(e) => ValueEditor::from_name(&e)
             .ok_or_else(|| bad("unknown @editor"))?
             .stored(),
-        Some(_) => return Err(bad("unknown @editor")),
     };
-    let value = match m.get("?value") {
-        None | Some(Json::Null) => None,
-        Some(v) => Some(from_json(v)?),
-    };
+    let value = fields.value.as_ref().map(from_json).transpose()?;
     let Some(ty) = ty else {
         // A DSA export gives every node a value slot; a folder has none.
         if value.is_some() || editor.is_some() {
@@ -350,6 +367,20 @@ mod tests {
         assert!(import("", "[1]", &l).is_err());
         assert!(import("", r#"{"a b": {}}"#, &l).is_err());
         assert!(import("", r#"{"x": {"$type": "weird"}}"#, &l).is_err());
+        let e = import("", r#"{"x": {"$type": 5}}"#, &l).unwrap_err();
+        assert!(
+            e.message
+                .starts_with("import: x: $type, @editor: invalid type"),
+            "{}",
+            e.message
+        );
+        // another exporter's own field is left
+        assert!(import(
+            "",
+            r#"{"x": {"$type": "number", "$is": "node", "?value": 1}}"#,
+            &l
+        )
+        .is_ok());
         assert!(import("", r#"{"x": {"$type": "number", "?value": "no"}}"#, &l).is_err());
         assert!(import("", r#"{"x": {"?value": 1}}"#, &l).is_err());
         assert!(import("", r#"{"x": {"$type": "bool", "y": {}}}"#, &l).is_err());

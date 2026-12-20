@@ -92,7 +92,8 @@ fn from_json(j: &serde_json::Value, kind: Kind) -> Result<Value, String> {
 pub fn decode(payload: &[u8], format: Format, pointer: &str, kind: Kind) -> Result<Value, String> {
     match format {
         Format::Raw => {
-            let text = std::str::from_utf8(payload).map_err(|_| "payload is not UTF-8")?;
+            let text =
+                std::str::from_utf8(payload).map_err(|e| format!("payload is not UTF-8: {e}"))?;
             coerce(Value::Str(text.to_owned()), kind)
         }
         Format::Json => {
@@ -141,8 +142,9 @@ pub fn encode(v: &Value, format: Format, pointer: &str) -> Result<Vec<u8>, Strin
         }),
         Format::Json => {
             let mut doc = to_json(v)?;
-            if !pointer.is_empty() {
-                for t in pointer[1..].rsplit('/') {
+            // a pointer is empty or starts with `/` (checked with the point)
+            if let Some(path) = pointer.strip_prefix('/') {
+                for t in path.rsplit('/') {
                     let mut m = serde_json::Map::new();
                     m.insert(token(t), doc);
                     doc = serde_json::Value::Object(m);

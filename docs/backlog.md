@@ -505,12 +505,29 @@ before 1.0. Estimates in person-days, tests included.
   the active (audit `standby_forked`, `sys/standby_forks`); lease arbiters
   (`standby.arbiter`, `wyrmd arbiter issue|serve`) keep a split where both
   hosts reach a witness to one active (`sys/arbiter_lease_s`). Left: the
-  arbiter is optional (a pair without one keeps the old gap, with a
-  warning); the standby's history marks are in memory, so after a restart
+  standby's history marks are in memory, so after a restart
   of the standby a sink further behind than its first new page keeps its
   older cursor; a sink created on the other host during a split may miss
   the former active's own rows that never reached the other host; the
   arbiter is not in the Docker compose files.
+- Review 2026-12-16 (owner, against Pacemaker/qdevice, Windows witnesses,
+  OPC UA Part 4, Ignition, WinCC OA): an arbiter is required
+  (`standby.unsafe_without_arbiter: true` to run without one); terms
+  (`data_dir/standby/term`, `sys/broker_term`, `term` in the registry
+  page and in `hello`): the lower term steps down when both are active
+  (`outranked`, was the primary rule), a process link passes over a lower
+  term; measurement `standby_cost_and_takeover` (ignored, by hand):
+
+  | Host | active alone | active + standby | standby | peer link | SIGKILL → served |
+  |---|---|---|---|---|---|
+  | x86_64 cloud container, 4 cores, debug build, takeover_s 10, mock 8 × 20 Hz, 2026-12-16 | 3.4 % CPU, 116 MiB | 4.5 %, 118 MiB | 0.8 %, 90 MiB | 481 B/s up, 770 B/s down | 34.7 s (3 × 10 s wait of a host that is not primary + 4.7 s) |
+  | Raspberry Pi 4, release | not measured | | | | |
+
+  Left: the terms are not handed out by the arbiter (a promotion that
+  missed the active's last page may repeat a term; the lease still keeps
+  one active), gateway clients and peers do not check the term, no
+  health value for clients (OPC UA `ServiceLevel`), no switchover action,
+  no synchronous commit of the control plane, the figures on the board.
 - Option 4 (10–15 on top of 3) stays here until reader scaling is asked for.
 
 ## 14. Performance baseline (slice P0, 2026-11-19)
@@ -548,6 +565,7 @@ measured.
 |---|---|---|---|
 | sdk | `cargo bench -p wyrm-link-sdk --bench verify` | 3 | one `ptok` check with 1 admin + 1/4/10/30 limited keys: signed by the admin key, by the first and by the last limited key, by a key nobody trusts (refused), a new `sub` in every token, the limited keys in turn with their own `sub` and with a new `sub` each time |
 | sdk | `cargo bench -p wyrm-link-sdk --bench tree` | 4, 5, 17 | declare 1k/10k/30k points (time, `~meta` puts and bytes, the parent's apart, bytes kept, peak RSS; pure `NodeTree` with one parent put per child, and through `LinkCtx` over Zenoh; `TREE_DECLARE_ONLY=<n>` runs one size in a process of its own); a wildcard `get` that hits one node of 10k; `view=list` of 1000 children with and without a profile name |
+| sdk | `cargo bench -p wyrm-link-sdk --bench driver` | — | the driver framework alone (a driver that answers at once): 10 × 1000 and 100 × 100 points at 100 ms, 1 × 1000 at 10 ms (samples a subscriber counts, CPU and allocations per sample), and `~set` of one point with its read-back (latency, allocations) |
 | flow | `cargo test --release -p wyrm-flow --test throughput -- --ignored --nocapture` | 7–10 | `subscribe → (scale, add) × n → publish`, a paced rate ladder on one key and on 1000 keys, default and deep inbox; allocations per hop (9 hops minus 3); 10 000-row tables through `table_sort` ×1/×3 and `table_filter` + `table_aggregate` |
 | flow | `cargo test --release -p wyrm-flow --test copies -- --ignored --nocapture` | flow copies | the runtime started directly, no session and no `publish`: samples pushed into the first node's inbox, the end read from the flow's counters; a chain of 10 pure blocks, one output with 16 edges, one `expression` (rhai), a 1000-row table of 3 columns through 3 `table_sort`, through 3 `hub`s and through one `table_sort` with 4 edges into `hub`s; median of 7 rounds: samples/s, CPU per sample, allocations and bytes per sample, and for a table the copies (allocations over one `Value::clone`) |
 | flow | `cargo test --release -p wyrm-flow --test script_calls -- --ignored --nocapture --test-threads=1` | flow rhai calls | one call of a script block alone (a node built by `nodes::build`, its `input` called on the test's thread; no runtime, no inbox, no edge): `expression` with one input, with three and with `state`, `filter`, a 10 000-row table of three cells through `table_filter`, `table_map_columns` and, for scale, `table_sort`; test `stages`: where the allocations of one call are, on rhai itself; median round: time, allocations and bytes per call, and per row for a table |

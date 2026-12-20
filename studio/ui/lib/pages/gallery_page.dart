@@ -148,36 +148,36 @@ class ColorSwatches extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final groups = <String, List<(String, Color, String)>>{
+    final groups = <String, List<_Swatch>>{
       'Ground': [
-        ('ground/0', c.ground0, 'App background, workspace'),
-        ('ground/1', c.ground1, 'Panels: tree, inspector'),
-        ('ground/2', c.ground2, 'Cards, flow blocks'),
-        ('ground/3', c.ground3, 'Inputs, hover, selected row'),
-        ('ground/4', c.ground4, 'Chips, active rail item'),
-        ('line/1', c.line1, 'Panel borders, dividers'),
-        ('line/2', c.line2, 'Input borders'),
-        ('line/3', c.line3, 'Secondary button border'),
+        _Swatch('ground/0', c.ground0, 'App background, workspace'),
+        _Swatch('ground/1', c.ground1, 'Panels: tree, inspector'),
+        _Swatch('ground/2', c.ground2, 'Cards, flow blocks'),
+        _Swatch('ground/3', c.ground3, 'Inputs, hover, selected row'),
+        _Swatch('ground/4', c.ground4, 'Chips, active rail item'),
+        _Swatch('line/1', c.line1, 'Panel borders, dividers'),
+        _Swatch('line/2', c.line2, 'Input borders'),
+        _Swatch('line/3', c.line3, 'Secondary button border'),
       ],
       'Text': [
-        ('text/1', c.text1, 'Primary text, values'),
-        ('text/2', c.text2, 'Body in tables'),
-        ('text/3', c.text3, 'Secondary, labels'),
-        ('text/4', c.text4, 'Captions, keys'),
+        _Swatch('text/1', c.text1, 'Primary text, values'),
+        _Swatch('text/2', c.text2, 'Body in tables'),
+        _Swatch('text/3', c.text3, 'Secondary, labels'),
+        _Swatch('text/4', c.text4, 'Captions, keys'),
       ],
       'Accent': [
-        ('ember', c.ember, 'Primary action, selection, staged'),
-        ('ember/soft', c.emberSoft, 'Staged text, hover links'),
-        ('ember/new', c.emberNew, 'New value in a diff'),
-        ('ember/tint', c.emberTint, 'Selected tree row, OUT tag'),
+        _Swatch('ember', c.ember, 'Primary action, selection, staged'),
+        _Swatch('ember/soft', c.emberSoft, 'Staged text, hover links'),
+        _Swatch('ember/new', c.emberNew, 'New value in a diff'),
+        _Swatch('ember/tint', c.emberTint, 'Selected tree row, OUT tag'),
       ],
       'State': [
-        ('good', c.good, 'Good quality, connected, wires'),
-        ('good/tint', c.goodTint, 'Good chip ground'),
-        ('uncertain', c.warn, 'Uncertain, connecting, quarantine'),
-        ('uncertain/tint', c.warnTint, 'Uncertain chip ground'),
-        ('bad', c.bad, 'Bad, failed, invalid field'),
-        ('bad/tint', c.badTint, 'Bad chip and notice ground'),
+        _Swatch('good', c.good, 'Good quality, connected, wires'),
+        _Swatch('good/tint', c.goodTint, 'Good chip ground'),
+        _Swatch('uncertain', c.warn, 'Uncertain, connecting, quarantine'),
+        _Swatch('uncertain/tint', c.warnTint, 'Uncertain chip ground'),
+        _Swatch('bad', c.bad, 'Bad, failed, invalid field'),
+        _Swatch('bad/tint', c.badTint, 'Bad chip and notice ground'),
       ],
     };
     return Column(
@@ -189,10 +189,7 @@ class ColorSwatches extends StatelessWidget {
           Wrap(
             spacing: 10,
             runSpacing: 10,
-            children: [
-              for (final (name, color, use) in value)
-                _Swatch(name: name, color: color, use: use),
-            ],
+            children: value,
           ),
         ],
       ],
@@ -201,7 +198,7 @@ class ColorSwatches extends StatelessWidget {
 }
 
 class _Swatch extends StatelessWidget {
-  const _Swatch({required this.name, required this.color, required this.use});
+  const _Swatch(this.name, this.color, this.use);
 
   final String name;
   final Color color;
@@ -259,23 +256,23 @@ class TypeScale extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = Theme.of(context).textTheme;
-    final rows = <(String, Widget, String)>[
-      (
+    final rows = <_TypeRow>[
+      _TypeRow(
         'display',
         Text('WYRM Studio', style: wordmark(size: FontSizes.display)),
         'Unbounded 700 · 32',
       ),
-      (
+      _TypeRow(
         'title/page',
         Text('Links on plant', style: t.headlineSmall),
         'Plex Sans 600 · 26/1.2',
       ),
-      (
+      _TypeRow(
         'title/panel',
         Text('3 staged changes', style: t.titleLarge),
         'Plex Sans 600 · 20/1.3',
       ),
-      (
+      _TypeRow(
         'body',
         Text(
           'Values update live. Nothing is written until you apply.',
@@ -283,17 +280,17 @@ class TypeScale extends StatelessWidget {
         ),
         'Plex Sans 400 · 14/1.5',
       ),
-      (
+      _TypeRow(
         'label',
         Text('REGISTER', style: t.labelMedium?.copyWith(color: c.text1)),
         'Plex Sans 600 · 12 · caps +6%',
       ),
-      (
+      _TypeRow(
         'mono/key',
         Text('wy/plant/downstream/modbus/tcp-boiler/plc1', style: mono()),
         'Plex Mono 400 · 13/1.5',
       ),
-      (
+      _TypeRow(
         'mono/value',
         Text('64.1 °C', style: mono(size: FontSizes.figure)),
         'Plex Mono 400 · 22 · inspector value',
@@ -307,35 +304,50 @@ class TypeScale extends StatelessWidget {
       ),
       child: Column(
         children: [
-          for (final (name, sample, spec) in rows)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 14,
-              ),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: c.line1)),
-              ),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 160,
-                    child: Text(
-                      name,
-                      style: TextStyle(
-                        fontSize: FontSizes.sm,
-                        color: c.text4,
-                      ),
-                    ),
-                  ),
-                  Expanded(child: sample),
-                  Text(
-                    spec,
-                    style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
-                  ),
-                ],
+          ...rows,
+        ],
+      ),
+    );
+  }
+}
+
+/// One row of the type scale: the style's [name], a [sample] in it and its
+/// [spec].
+class _TypeRow extends StatelessWidget {
+  const _TypeRow(this.name, this.sample, this.spec);
+
+  final String name;
+  final Widget sample;
+  final String spec;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 20,
+        vertical: 14,
+      ),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: c.line1)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 160,
+            child: Text(
+              name,
+              style: TextStyle(
+                fontSize: FontSizes.sm,
+                color: c.text4,
               ),
             ),
+          ),
+          Expanded(child: sample),
+          Text(
+            spec,
+            style: TextStyle(fontSize: FontSizes.sm, color: c.text3),
+          ),
         ],
       ),
     );
@@ -526,14 +538,14 @@ class ComponentKit extends StatelessWidget {
               columns: 2,
               fields: [
                 ParamFieldVm(
-                  id: 'text',
+                  id: _DemoField.text.name,
                   label: 'Text',
                   kind: .text,
                   value: const TextValue('Return temp'),
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'num',
+                  id: _DemoField.num.name,
                   label: 'Number with unit',
                   kind: .number,
                   value: const NumberValue(1500),
@@ -541,7 +553,7 @@ class ComponentKit extends StatelessWidget {
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'choice',
+                  id: _DemoField.choice.name,
                   label: 'Choice',
                   kind: .choice,
                   value: const TextValue('float32'),
@@ -549,21 +561,21 @@ class ComponentKit extends StatelessWidget {
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'addr',
+                  id: _DemoField.addr.name,
                   label: 'Address',
                   kind: .number,
                   error: 'out of range',
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'secret',
+                  id: _DemoField.secret.name,
                   label: 'Secret',
                   kind: .secret,
                   description: 'sealed, never shown again',
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'zip',
+                  id: _DemoField.zip.name,
                   label: 'Package',
                   kind: .file,
                   hint: 'Choose a .zip',
@@ -612,9 +624,9 @@ class ComponentKit extends StatelessWidget {
             child: Column(
               spacing: 6,
               children: [
-                const TreeRow(
+                TreeRow(
                   vm: TreeRowVm(
-                    id: 'a',
+                    id: _DemoNode.modbus.name,
                     name: 'modbus',
                     depth: 0,
                     icon: AppIcon.nodeLink,
@@ -624,9 +636,9 @@ class ComponentKit extends StatelessWidget {
                     state: .connected,
                   ),
                 ),
-                const TreeRow(
+                TreeRow(
                   vm: TreeRowVm(
-                    id: 'b',
+                    id: _DemoNode.plc1.name,
                     name: 'plc1',
                     depth: 1,
                     icon: AppIcon.nodeDevice,
@@ -635,9 +647,9 @@ class ComponentKit extends StatelessWidget {
                     count: 9,
                   ),
                 ),
-                const TreeRow(
+                TreeRow(
                   vm: TreeRowVm(
-                    id: 'c',
+                    id: _DemoNode.plc2.name,
                     name: 'plc2',
                     depth: 1,
                     icon: AppIcon.nodeDevice,
@@ -647,8 +659,8 @@ class ComponentKit extends StatelessWidget {
                   ),
                 ),
                 TreeRow(
-                  vm: const TreeRowVm(
-                    id: 'd',
+                  vm: TreeRowVm(
+                    id: _DemoNode.boilerGuard.name,
                     name: 'boiler-guard',
                     depth: 0,
                     icon: AppIcon.nodeFlow,
@@ -822,6 +834,12 @@ class IconGrid extends StatelessWidget {
 
 /// The tabs of the gallery's tab bar.
 enum _DemoTab { points, params, history }
+
+/// The fields of the gallery's form.
+enum _DemoField { text, num, choice, addr, secret, zip }
+
+/// The nodes of the gallery's tree rows.
+enum _DemoNode { modbus, plc1, plc2, boilerGuard }
 
 /// The actions of the gallery's action rows.
 enum _DemoAct { start, remove, upgrade }

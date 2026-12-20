@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'flow_step.dart';
+
 part 'flow_summary.freezed.dart';
 
 @freezed
@@ -24,5 +26,9 @@ abstract class FlowSummary with _$FlowSummary {
 
     /// Since when it is in its state (`~val.since`), when the value says.
     DateTime? since,
+
+    /// The progress steps of its newest definition (ADR 0076), in their
+    /// columns and lanes; none: it has no steps.
+    @Default(IListConst([])) IList<FlowStep> steps,
   }) = _FlowSummary;
 }

@@ -5,7 +5,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ui/charts/trend.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/theme/extensions/colors.dart';
 import 'package:ui/views/catalog/bind.dart';
@@ -14,6 +13,8 @@ import 'package:ui/views/view_lamp.dart';
 import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
 import 'package:ui/views/view_value.dart';
+
+import 'frames/fixed_trend_format.dart';
 
 const _k = 'wy/plant/downstream/s7/plc1';
 
@@ -50,12 +51,12 @@ Widget _app(
     messages: messages,
     data: data,
     density: ViewDensity.desktop,
-    format: TrendFormat(
+    format: FixedTrendFormat(
       locale: 'test',
-      clock: (t) => '12:00',
-      clockSeconds: (t) => '12:00:00',
-      day: (t) => 'Thu 12 Nov',
-      weekday: (t) => 'Thu',
+      clockOf: (t) => '12:00',
+      clockSecondsOf: (t) => '12:00:00',
+      dayOf: (t) => 'Thu 12 Nov',
+      weekdayOf: (t) => 'Thu',
     ),
     onAction: (_) {},
     confirm: (_, _) async => true,

@@ -6,7 +6,8 @@ use wyrm_core::{Quality, Sample, Status, Value};
 use wyrm_link_api::{AppError, Args, Patch};
 
 use crate::limits::MAX_STALE_S;
-use crate::model::{stored_bool, stored_f64, stored_u64};
+use crate::model::refused;
+use wyrm_core::decode::Record as Fields;
 
 fn invalid(field: &str, rule: impl std::fmt::Display) -> AppError {
     AppError::new(Status::InvalidParameter, format!("{field}: {rule}"))
@@ -156,8 +157,8 @@ impl Algorithm {
     }
 
     /// The algorithm a stored or imported watch names, with its `params` map; only the
-    /// parameters of that algorithm are read.
-    pub fn stored(name: &str, m: &BTreeMap<String, Value>) -> Result<Self, AppError> {
+    /// parameters of that algorithm are read (a newer version's are left).
+    pub fn stored(name: &str, mut m: Fields) -> Result<Self, AppError> {
         let Some(kind) = AlgorithmName::from_name(name) else {
             return Err(invalid(
                 "algorithm",
@@ -166,21 +167,21 @@ impl Algorithm {
         };
         let given = match kind {
             AlgorithmName::Boolean => AlgorithmArgs {
-                alarm_value: stored_bool(m, "alarm_value")?,
+                alarm_value: m.opt("alarm_value").map_err(refused)?,
                 ..AlgorithmArgs::default()
             },
             AlgorithmName::OutOfRange => AlgorithmArgs {
-                min: stored_f64(m, "min")?.into(),
-                max: stored_f64(m, "max")?.into(),
-                deadband: stored_f64(m, "deadband")?,
+                min: m.opt::<f64>("min").map_err(refused)?.into(),
+                max: m.opt::<f64>("max").map_err(refused)?.into(),
+                deadband: m.opt("deadband").map_err(refused)?,
                 ..AlgorithmArgs::default()
             },
             AlgorithmName::Staleness => AlgorithmArgs {
-                stale_s: stored_u64(m, "stale_s")?,
+                stale_s: m.opt("stale_s").map_err(refused)?,
                 ..AlgorithmArgs::default()
             },
             AlgorithmName::Quality => AlgorithmArgs {
-                include_uncertain: stored_bool(m, "include_uncertain")?,
+                include_uncertain: m.opt("include_uncertain").map_err(refused)?,
                 ..AlgorithmArgs::default()
             },
         };
@@ -385,7 +386,7 @@ mod tests {
             Judged::Same
         );
         let m = BTreeMap::from([("max".to_owned(), Value::UInt(5))]);
-        let a = Algorithm::stored("out_of_range", &m).unwrap();
+        let a = Algorithm::stored("out_of_range", Fields::of(m.clone())).unwrap();
         assert_eq!(
             a,
             Algorithm::OutOfRange {
@@ -463,12 +464,14 @@ mod tests {
             ("max".to_owned(), Value::Null),
         ]);
         assert_eq!(
-            Algorithm::stored("out_of_range", &m).unwrap().params()["max"],
+            Algorithm::stored("out_of_range", Fields::of(m.clone()))
+                .unwrap()
+                .params()["max"],
             Value::Null
         );
         let m = BTreeMap::from([("max".to_owned(), Value::Null)]);
-        assert!(Algorithm::stored("out_of_range", &m).is_err());
-        assert!(Algorithm::stored("nope", &BTreeMap::new()).is_err());
+        assert!(Algorithm::stored("out_of_range", Fields::of(m.clone())).is_err());
+        assert!(Algorithm::stored("nope", Fields::default()).is_err());
         // another algorithm starts from its own defaults, not from the base
         let s =
             Algorithm::build(AlgorithmName::Boolean, &AlgorithmArgs::default(), Some(&a)).unwrap();

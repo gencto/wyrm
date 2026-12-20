@@ -16,7 +16,8 @@ use wyrm_core::{Status, Value};
 use wyrm_link_api::{AppError, Host};
 
 use crate::limits::{JOURNAL_PAGE, PAGE};
-use crate::model::{stored_u64, ClassDef, Map, Record};
+use crate::model::{ClassDef, Map, Record};
+use wyrm_core::decode::{self as fields, Record as Fields};
 
 pub const INDEX: &str = "index";
 pub const OPEN: &str = "open";
@@ -56,17 +57,36 @@ pub fn decode(bytes: &[u8]) -> Option<Value> {
     wyrm_core::codec::from_slice::<Value>(bytes).ok()
 }
 
-fn ids_of(v: Option<Value>) -> Vec<u64> {
-    match v {
-        Some(Value::Array(a)) => a
-            .into_iter()
-            .filter_map(|x| match x {
-                Value::UInt(n) => Some(n),
-                _ => None,
-            })
-            .collect(),
+/// The values of a stored list; what is no list is empty.
+fn items_of(v: Option<Value>) -> Vec<Value> {
+    match v.map(|v| fields::list("", v, |_, x| Ok(x))) {
+        Some(Ok(items)) => items,
         _ => Vec::new(),
     }
+}
+
+/// The values of a stored list, each read by `f`; what is no list is empty, and an entry
+/// `f` refuses is dropped: one bad entry of a page never loses the others.
+fn entries_of<T>(
+    v: Option<Value>,
+    f: impl Fn(String, Value) -> Result<T, fields::DecodeError>,
+) -> Vec<T> {
+    entries(items_of(v), f)
+}
+
+fn entries<T>(
+    items: Vec<Value>,
+    f: impl Fn(String, Value) -> Result<T, fields::DecodeError>,
+) -> Vec<T> {
+    items
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, x)| f(format!("[{i}]"), x).ok())
+        .collect()
+}
+
+fn ids_of(v: Option<Value>) -> Vec<u64> {
+    entries_of(v, |path, x| fields::item(&path, x))
 }
 
 fn encode_ids(ids: impl Iterator<Item = u64>) -> Result<Vec<u8>, AppError> {
@@ -80,17 +100,9 @@ pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
     let Some(bytes) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    match decode(&bytes) {
-        Some(Value::Array(items)) => Ok(items
-            .into_iter()
-            .filter_map(|v| match v {
-                Value::Str(s) => Some(s),
-                _ => None,
-            })
-            .collect()),
-        Some(_) => Err("the index is not an array".into()),
-        None => Err("the index does not decode".into()),
-    }
+    let v = decode(&bytes).ok_or_else(|| "the index does not decode".to_owned())?;
+    let items = fields::list("index", v, |_, x| Ok(x)).map_err(|e| format!("the index: {e}"))?;
+    Ok(entries(items, |path, x| fields::item(&path, x)))
 }
 
 pub fn encode_index(ids: &[String]) -> Result<Vec<u8>, AppError> {
@@ -102,7 +114,7 @@ pub fn load_class(host: &dyn Host, id: &str) -> Result<ClassDef, String> {
         .store_get(&class_key(id))
         .ok_or_else(|| "no stored definition".to_owned())?;
     let v = decode(&bytes).ok_or_else(|| "does not decode".to_owned())?;
-    let c = ClassDef::from_value(&v).map_err(|e| e.msg)?;
+    let c = ClassDef::from_value(v).map_err(|e| e.msg)?;
     if c.id != id {
         return Err(format!("stored under {id} but its id is {}", c.id));
     }
@@ -148,10 +160,15 @@ pub struct Meta {
 
 impl Meta {
     pub fn load(host: &dyn Host) -> Self {
-        let Some(Value::Map(m)) = host.store_get(META).and_then(|b| decode(&b)) else {
+        // an unreadable meta is the default one: the hints are found again by a walk
+        let Some(Ok(mut m)) = host
+            .store_get(META)
+            .and_then(|b| decode(&b))
+            .map(Fields::new)
+        else {
             return Meta::default();
         };
-        let n = |k: &str| stored_u64(&m, k).ok().flatten().unwrap_or(0);
+        let mut n = |k: &str| m.or(k, 0u64).unwrap_or(0);
         Meta {
             first_page: n("first_page"),
             page_hint: n("page_hint"),
@@ -175,10 +192,10 @@ impl Meta {
 
 /// The records of page `n` (empty when absent); unreadable records are dropped.
 pub fn load_page(host: &dyn Host, n: u64) -> Vec<Record> {
-    match host.store_get(&page_key(n)).and_then(|b| decode(&b)) {
-        Some(Value::Array(a)) => a.iter().filter_map(Record::from_value).collect(),
-        _ => Vec::new(),
-    }
+    entries_of(
+        host.store_get(&page_key(n)).and_then(|b| decode(&b)),
+        |_, v| Record::from_value(v),
+    )
 }
 
 pub fn page_exists(host: &dyn Host, n: u64) -> bool {

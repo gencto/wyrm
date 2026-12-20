@@ -45,6 +45,7 @@ async fn env() -> Env {
         ctx: h.ctx().clone(),
         site: "test".into(),
         flow: "f".into(),
+        guard: None,
         inject: Arc::new(|_, _| {}),
     };
     Env { io, _h: h }

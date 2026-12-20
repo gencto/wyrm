@@ -184,7 +184,9 @@ fn ad_hoc_queries_are_shared_and_expire() {
     );
     // read again: renewed
     h.advance_ms(8_000);
-    let t = h.invoke(&id, "get_table", Value::Null, &writer()).unwrap();
+    let t = h
+        .invoke(&id, "get_table", Value::Map(Default::default()), &writer())
+        .unwrap();
     assert!(matches!(&t, Value::Map(m) if m.get("total") == Some(&Value::UInt(2))));
     h.advance_ms(8_000);
     assert!(h.nodes.contains_key(&id));
@@ -404,7 +406,9 @@ fn readers_see_their_own_rows_and_only_published_tables_are_values() {
         authority: None,
         ..writer()
     };
-    let e = h.invoke("q", "get_table", Value::Null, &blind).unwrap_err();
+    let e = h
+        .invoke("q", "get_table", Value::Map(Default::default()), &blind)
+        .unwrap_err();
     assert_eq!(e.status, Status::PermissionDenied);
     // publishing needs config; then the table is a live value, and off again removes it
     let on = || map(&[("publish", Value::Bool(true))]);

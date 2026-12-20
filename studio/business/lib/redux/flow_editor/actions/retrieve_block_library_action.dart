@@ -1,10 +1,12 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/block_info.dart';
+import 'package:models/error_kind.dart';
 import 'package:models/library_off.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/block_library.dart';
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -29,7 +31,12 @@ class RetrieveBlockLibraryAction extends Action with Sequential<AppState> {
       return null;
     }
     final read = await readLibrary(deps.wyrm, root);
-    if (site.root != root) {
+    // a broker lost keeps the library held (offline.md §4)
+    final lost = switch (read.off) {
+      LibraryOffRefused(:final status) => kindOf(status) == ErrorKind.reach,
+      _ => false,
+    };
+    if (site.root != root || lost) {
       return null;
     }
     return state.copyWith.flowEditor(

@@ -56,5 +56,11 @@ abstract class FlowEditorState with _$FlowEditorState {
 
     /// The route the editor was opened on (`newFlowId`: a new flow).
     String? route,
+
+    /// The pipeline popup shows over the editor (ADR 0076).
+    @Default(false) bool pipelineOpen,
+
+    /// The repeated step the popup shows open, by its name.
+    String? pipelineRow,
   }) = _FlowEditorState;
 }

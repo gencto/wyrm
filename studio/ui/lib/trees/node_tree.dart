@@ -33,14 +33,26 @@ final class TreeNoteVm extends Equatable {
   /// `is edited in`.
   final String middle;
 
-  /// `(id, label)` of each workspace named, in order.
-  final List<(String, String)> links;
+  /// Each workspace named, in order.
+  final List<TreeNoteLink> links;
 
   /// `and` before the last link.
   final String and;
 
   @override
   List<Object?> get props => [lead, code, middle, links, and];
+}
+
+/// One workspace link of a [TreeNoteVm]: its name, and what a tap on it
+/// opens (none: the name is drawn, a tap does nothing).
+final class TreeNoteLink extends Equatable {
+  const TreeNoteLink({required this.label, this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  List<Object?> get props => [label, onTap != null];
 }
 
 /// The tree panel of Explorer (flex 260–300, docs/design/specs/explorer.md
@@ -63,7 +75,6 @@ class NodeTree extends StatefulWidget {
     this.onFilter,
     this.filterHint = '',
     this.note,
-    this.onNoteLink,
     this.loading = false,
     this.width = 290,
     super.key,
@@ -82,9 +93,6 @@ class NodeTree extends StatefulWidget {
   final ValueChanged<String>? onFilter;
   final String filterHint;
   final TreeNoteVm? note;
-
-  /// A workspace link of the note, by its id.
-  final ValueChanged<String>? onNoteLink;
   final bool loading;
   final double width;
 
@@ -111,7 +119,6 @@ class _NodeTreeState extends State<NodeTree> {
   ValueChanged<String>? get onFilter => widget.onFilter;
   String get filterHint => widget.filterHint;
   TreeNoteVm? get note => widget.note;
-  ValueChanged<String>? get onNoteLink => widget.onNoteLink;
   bool get loading => widget.loading;
   double get width => widget.width;
 
@@ -301,11 +308,11 @@ class _NodeTreeState extends State<NodeTree> {
       decoration: TextDecoration.underline,
       decorationColor: c.text2,
     );
-    Widget a((String, String) l) => GestureDetector(
-      onTap: onNoteLink == null ? null : () => onNoteLink!(l.$1),
+    Widget a(TreeNoteLink l) => GestureDetector(
+      onTap: l.onTap,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: Text(l.$2, style: base.merge(link)),
+        child: Text(l.label, style: base.merge(link)),
       ),
     );
     final spans = <InlineSpan>[

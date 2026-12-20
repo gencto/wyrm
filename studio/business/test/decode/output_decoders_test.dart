@@ -56,56 +56,59 @@ void main() {
       expect(outputRowsOf({'outputs': Value.from(<Object?>[])}), isEmpty);
     });
 
-    test('rows in order, the built-in one marked, categories typed', () {
-      final rows = outputRowsOf({
-        'outputs': Value.from([
-          {
-            'link': 'uplink',
-            'driver': '',
-            'builtin': true,
-            'title': 'Platform upstreams',
-            'category': 'Platforms',
-            'direction': 'out',
-          },
-          {
-            'link': 'pg',
-            'driver': 'pkg:postgres',
-            'builtin': false,
-            'title': 'PostgreSQL',
-            'category': 'History sync',
-            'direction': 'out',
-          },
-          {
-            'link': 'files',
-            'driver': 's3',
-            'category': 'Their own',
-            'direction': 'both',
-          },
-        ]),
-      })!;
-      expect(rows.toList(), [
-        const OutputRow(
-          link: 'uplink',
-          builtin: true,
-          title: 'Platform upstreams',
-          category: CatalogCategory.known(LinkCategory.platforms),
-        ),
-        const OutputRow(
-          link: 'pg',
-          driver: 'pkg:postgres',
-          title: 'PostgreSQL',
-          category: CatalogCategory.known(LinkCategory.historySync),
-        ),
-        // no title: none (ui names it by its link); a category this
-        // Studio does not know: as it came
-        const OutputRow(
-          link: 'files',
-          driver: 's3',
-          category: CatalogCategory.named('Their own'),
-          direction: LinkDirection.both,
-        ),
-      ]);
-    });
+    test(
+      'rows in order, categories typed; `builtin` is not read (ADR 0074)',
+      () {
+        final rows = outputRowsOf({
+          'outputs': Value.from([
+            {
+              'link': 'uns',
+              'driver': 'uplink-mqtt',
+              'builtin': true,
+              'title': 'MQTT (UNS)',
+              'category': 'Platforms',
+              'direction': 'out',
+            },
+            {
+              'link': 'pg',
+              'driver': 'pkg:postgres',
+              'builtin': false,
+              'title': 'PostgreSQL',
+              'category': 'History sync',
+              'direction': 'out',
+            },
+            {
+              'link': 'files',
+              'driver': 's3',
+              'category': 'Their own',
+              'direction': 'both',
+            },
+          ]),
+        })!;
+        expect(rows.toList(), [
+          const OutputRow(
+            link: 'uns',
+            driver: 'uplink-mqtt',
+            title: 'MQTT (UNS)',
+            category: CatalogCategory.known(LinkCategory.platforms),
+          ),
+          const OutputRow(
+            link: 'pg',
+            driver: 'pkg:postgres',
+            title: 'PostgreSQL',
+            category: CatalogCategory.known(LinkCategory.historySync),
+          ),
+          // no title: none (ui names it by its link); a category this
+          // Studio does not know: as it came
+          const OutputRow(
+            link: 'files',
+            driver: 's3',
+            category: CatalogCategory.named('Their own'),
+            direction: LinkDirection.both,
+          ),
+        ]);
+      },
+    );
 
     test('a row that is not one is left out and logged with its field', () {
       final seen = warnings();
@@ -113,7 +116,7 @@ void main() {
         'outputs': Value.from([
           'not a row',
           {'title': 'no link'},
-          {'link': 'a', 'builtin': 'yes', 'direction': 'out'},
+          {'link': 'a', 'driver': 3, 'direction': 'out'},
           {'link': 'b', 'title': 2, 'direction': 'out'},
           {'link': 'c', 'direction': 'in'},
           {'link': 'd'},
@@ -124,7 +127,7 @@ void main() {
       expect(seen, [
         'attr.outputs: output row.: not a map',
         'attr.outputs: output row.link: missing',
-        'attr.outputs: output row.builtin: not a bool',
+        'attr.outputs: output row.driver: not a text',
         'attr.outputs: output row.title: not a text',
         'attr.outputs: output row.direction: not out or both',
         'attr.outputs: output row.direction: not out or both',

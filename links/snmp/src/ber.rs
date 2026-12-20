@@ -67,7 +67,7 @@ impl Oid {
             }
             let n: u32 = part
                 .parse()
-                .map_err(|_| format!("{s:?}: arc {part} is above 4294967295"))?;
+                .map_err(|e| format!("{s:?}: arc {part} is above 4294967295 ({e})"))?;
             arcs.push(n);
         }
         let oid = Oid(arcs);
@@ -349,7 +349,7 @@ impl<'a> Reader<'a> {
 
     /// An INTEGER that must fit `i32` (request ids, error status).
     pub fn int32(&mut self, what: &'static str) -> Result<i32> {
-        i32::try_from(self.int(what)?).map_err(|_| BerError(what))
+        i32::try_from(self.int(what)?).map_err(|std::num::TryFromIntError { .. }| BerError(what))
     }
 
     pub fn octets(&mut self, what: &'static str) -> Result<&'a [u8]> {
@@ -407,7 +407,8 @@ pub fn decode_oid(c: &[u8]) -> Result<Oid> {
             }
             continue;
         }
-        let v = u32::try_from(acc).map_err(|_| BerError("OID arc out of range"))?;
+        let v = u32::try_from(acc)
+            .map_err(|std::num::TryFromIntError { .. }| BerError("OID arc out of range"))?;
         if first {
             let (a, b) = match v {
                 0..=39 => (0, v),
@@ -430,18 +431,22 @@ pub fn decode_oid(c: &[u8]) -> Result<Oid> {
 
 pub fn decode_value(tag: u8, c: &[u8]) -> Result<SnmpValue> {
     let u32_of = |c: &[u8]| -> Result<u32> {
-        u32::try_from(decode_uint(c, 32)?).map_err(|_| BerError("unsigned out of range"))
+        u32::try_from(decode_uint(c, 32)?)
+            .map_err(|std::num::TryFromIntError { .. }| BerError("unsigned out of range"))
     };
     Ok(match tag {
         INTEGER => SnmpValue::Integer(
-            i32::try_from(decode_int(c)?).map_err(|_| BerError("INTEGER out of range"))?,
+            i32::try_from(decode_int(c)?)
+                .map_err(|std::num::TryFromIntError { .. }| BerError("INTEGER out of range"))?,
         ),
         OCTET_STRING => SnmpValue::OctetString(c.to_vec()),
         NULL => SnmpValue::Null,
         OBJECT_ID => SnmpValue::Oid(decode_oid(c)?),
-        IP_ADDRESS => SnmpValue::IpAddress(
-            <[u8; 4]>::try_from(c).map_err(|_| BerError("IpAddress is 4 octets"))?,
-        ),
+        IP_ADDRESS => {
+            SnmpValue::IpAddress(<[u8; 4]>::try_from(c).map_err(
+                |std::array::TryFromSliceError { .. }| BerError("IpAddress is 4 octets"),
+            )?)
+        }
         COUNTER32 => SnmpValue::Counter32(u32_of(c)?),
         GAUGE32 => SnmpValue::Gauge32(u32_of(c)?),
         TIMETICKS => SnmpValue::TimeTicks(u32_of(c)?),

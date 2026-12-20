@@ -153,7 +153,7 @@ class SystemScreen extends StatelessWidget {
     log: _log(),
     maintenance: _maintenance(),
     attention: _attention(),
-    onAttention: (id) => onAttention(int.parse(id)),
+    onAttention: onAttention,
     onTile: (key) {
       if (vm.tileOf(key) case final t?) {
         onTile(t);
@@ -190,11 +190,7 @@ class SystemScreen extends StatelessWidget {
     onClear: () => _clear(context),
     onPutProfile: onPutProfile,
     onRemoveProfile: (name) => _removeProfile(context, name),
-    onCopyCommand: (id) {
-      if (_commands().where((c) => c.id == id).firstOrNull case final c?) {
-        onCopyCommand(c.code);
-      }
-    },
+    onCopyCommand: onCopyCommand,
     onBrokerUpdate: onBrokerUpdate,
     onBackUp: onBackUp,
     onRestore: onRestore,
@@ -216,13 +212,9 @@ class SystemScreen extends StatelessWidget {
   static String _figure(num? n) => n == null ? '—' : Formats.figure(n);
 
   /// A size in MiB as a tile shows it: its figure and unit.
-  static (String, String) _size(num? mib) {
-    if (mib == null) {
-      return ('—', 'MiB');
-    }
-    final f = Formats.mebibyteFigure(mib);
-    return (f.figure, f.unit);
-  }
+  static SizeFigure _size(num? mib) => mib == null
+      ? const SizeFigure(figure: '—', unit: 'MiB')
+      : Formats.mebibyteFigure(mib);
 
   /// `link:field-gw` and `broker:line2` as the name alone.
   static String _name(String cn) {
@@ -252,9 +244,9 @@ class SystemScreen extends StatelessWidget {
 
   SystemOverviewVm _overview() {
     final quarantined = vm.reading(SysTileKey.quarantined).value ?? 0;
-    final (memory, memoryUnit) = _size(vm.reading(SysTileKey.memory).value);
-    final (disk, diskUnit) = _size(vm.reading(SysTileKey.diskFree).value);
-    final (data, dataUnit) = _size(vm.reading(SysTileKey.dataSize).value);
+    final memory = _size(vm.reading(SysTileKey.memory).value);
+    final disk = _size(vm.reading(SysTileKey.diskFree).value);
+    final data = _size(vm.reading(SysTileKey.dataSize).value);
     SysTileVm tile(
       SysTileKey t, {
       required String value,
@@ -345,20 +337,20 @@ class SystemScreen extends StatelessWidget {
             ),
             tile(
               SysTileKey.memory,
-              value: memory,
-              unit: memoryUnit,
+              value: memory.figure,
+              unit: memory.unit,
               sub: S.current.sysSubMemory,
             ),
             tile(
               SysTileKey.diskFree,
-              value: disk,
-              unit: diskUnit,
+              value: disk.figure,
+              unit: disk.unit,
               sub: S.current.sysSubDisk,
             ),
             tile(
               SysTileKey.dataSize,
-              value: data,
-              unit: dataUnit,
+              value: data.figure,
+              unit: data.unit,
               sub: switch (vm.historySize) {
                 null => S.current.sysSubOpenHistory,
                 final h => S.current.sysSubData(Formats.mebibyteText(h)),
@@ -431,7 +423,7 @@ class SystemScreen extends StatelessWidget {
       ),
       series: [
         TrendSeriesVm(
-          id: 'in',
+          id: _TrafficSeries.inward.name,
           name: t.inKey,
           label: S.current.sysIn,
           color: .good,
@@ -441,7 +433,7 @@ class SystemScreen extends StatelessWidget {
           overview: ins,
         ),
         TrendSeriesVm(
-          id: 'out',
+          id: _TrafficSeries.outward.name,
           name: t.outKey,
           label: S.current.sysOut,
           color: .text4,
@@ -621,7 +613,7 @@ class SystemScreen extends StatelessWidget {
                   final t? => Formats.utcClockSeconds(t),
                   null => line.time,
                 },
-                level: line.level?.label.toUpperCase() ?? '',
+                level: line.level,
                 target: line.target,
                 message: line.message,
               ),
@@ -696,7 +688,6 @@ class SystemScreen extends StatelessWidget {
     final name = vm.site.isEmpty ? 'site' : vm.site;
     return [
       CommandCardVm(
-        id: 'backup',
         title: S.current.sysCmdBackup,
         code:
             'sudo systemctl stop wyrmd\n'
@@ -707,14 +698,12 @@ class SystemScreen extends StatelessWidget {
         copyLabel: S.current.sysCopyCommand(S.current.sysCmdBackup),
       ),
       CommandCardVm(
-        id: 'verify',
         title: S.current.sysCmdVerify,
         code: 'wyrmd -c $configPath verify',
         note: S.current.sysCmdVerifyNote,
         copyLabel: S.current.sysCopyCommand(S.current.sysCmdVerify),
       ),
       CommandCardVm(
-        id: 'check',
         title: S.current.sysCmdCheck,
         code: 'wyrmd -c $configPath check',
         note: S.current.sysCmdCheckNote,
@@ -910,9 +899,8 @@ class SystemScreen extends StatelessWidget {
 
   AttentionPanelVm _attention() {
     final items = [
-      for (final (i, a) in vm.attention.indexed)
+      for (final a in vm.attention)
         AttentionItemVm(
-          id: '$i',
           title: switch (a) {
             SysStandbyBehind(:final lag) =>
               lag > 0
@@ -994,3 +982,6 @@ class SystemScreen extends StatelessWidget {
     );
   }
 }
+
+/// The two series of the traffic trend, each its own line.
+enum _TrafficSeries { inward, outward }

@@ -591,7 +591,6 @@ const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("Config", ""),
     ("BackupsSection", "backups"),
     ("AlarmSection", "alarm"),
-    ("UplinkSection", "uplink"),
     ("DqlSection", "dql"),
     ("SchedulerSection", "scheduler"),
     ("GatewaySection", "gateway"),
@@ -769,13 +768,15 @@ fn the_config_copy_of_a_backup_is_masked_by_default() {
                         note: "Password = hunter2c", privkey: "hunter2d", port: 161,
                         connections: { c1: { url: "http://u:hunter2e@h/x", poll_ms: 500 } },
                     } },
+                    uns: { driver: "uplink-mqtt", params: {
+                        net: "broker.example:8883",
+                        upstreams: [{ name: "main", url: "mqtts://broker.example" }],
+                    } },
                 },
                 gateway: { listen: "0.0.0.0:8445", tls_cert: "/etc/wyrm/gw.pem",
                            tls_key: "/etc/wyrm/gw.key",
                            mcp: { public_url: "https://broker.example:8445" } },
                 packages: { repository: "https://ci:hunter2f@repo.example/index.json?sig=hunter2g" },
-                uplink: { net: "broker.example:8883",
-                          upstreams: [{ kind: "mqtt", name: "main", host: "broker.example" }] },
                 peers: { upstream: [{ site: "central", endpoint: "quic/central.example:7448",
                                       ca: "/etc/wyrm/ca.pem", cert: "/etc/wyrm/b.pem",
                                       key: "/etc/wyrm/b.key" }] },
@@ -817,8 +818,9 @@ fn the_config_copy_of_a_backup_is_masked_by_default() {
         v["packages"]["repository"],
         "https://***@repo.example/index.json?***"
     );
-    assert_eq!(v["uplink"]["net"], "broker.example:8883");
-    assert_eq!(v["uplink"]["upstreams"][0]["host"], mask);
+    // a platform link's upstreams are its params: masked as every link's (ADR 0074)
+    assert_eq!(v["links"]["uns"]["params"]["net"], mask);
+    assert_eq!(v["links"]["uns"]["params"]["upstreams"][0]["url"], mask);
     assert_eq!(
         v["peers"]["upstream"][0]["endpoint"],
         "quic/central.example:7448"
@@ -932,20 +934,15 @@ fn scheduler_section_and_reserved_ids() {
         .alarm;
     assert!(!a.enabled);
     assert_eq!((a.retention_days, a.max_records), (30, 1000));
-    let u = parse("").unwrap().uplink;
-    assert!(u.enabled && u.net.is_empty() && u.upstreams.is_empty());
-    assert_eq!(u.store_mb, 2);
-    let u = parse(
-        r#"uplink: { net: "*.example:8883", upstreams: [{ name: "x", kind: "mqtt", url: "mqtts://b.example" }] }"#,
+    // ADR 0074: no `uplink` section; the platform links are links of `links`, and the id
+    // `uplink` is free
+    assert!(parse("uplink: { net: \"b.example:8883\" }").is_err());
+    let l = parse(
+        r#"links: { uplink: { driver: "uplink-mqtt", params: { net: "*.example:8883", upstreams: [{ name: "x", url: "mqtts://b.example" }] } } }"#,
     )
     .unwrap()
-    .uplink;
-    assert_eq!(u.upstreams.len(), 1);
-    let p = uplink_params("s", &u);
-    let Value::Map(m) = p else { panic!() };
-    assert_eq!(m["own"], Value::from("wy/s/downstream/uplink"));
-    assert_eq!(m["net"], Value::from("*.example:8883"));
-    assert!(matches!(&m["upstreams"], Value::Array(a) if a.len() == 1));
+    .links;
+    assert_eq!(l["uplink"].driver, "uplink-mqtt");
     let off = parse("scheduler: { enabled: false }").unwrap().scheduler;
     assert!(!off.enabled);
     assert_eq!(off.store_mb, 64);
@@ -960,9 +957,6 @@ fn scheduler_section_and_reserved_ids() {
         "alarm: { store_mb: 65 }",
         "alarm: { other: 1 }",
         r#"links: { alarm: { driver: "mock" } }"#,
-        r#"links: { uplink: { driver: "mock" } }"#,
-        "uplink: { store_mb: 0 }",
-        "uplink: { nope: true }",
         r#"links: { storage: { driver: "mock" } }"#,
     ] {
         assert!(parse(bad).is_err(), "{bad}");
@@ -1215,5 +1209,34 @@ fn val_storages_keep_only_raw_puts() {
             "wy/s1/downstream/dev-1/**/~val",
             "wy/s1/sys/**/~val"
         ]
+    );
+}
+
+/// A row of the table of built-in drivers answers to the name its link type declares, and
+/// no name stands twice (ADR 0073).
+#[test]
+fn builtin_rows_carry_their_links_names() {
+    let rows = embedded::builtin_rows();
+    for (row, link) in &rows {
+        assert_eq!(row, link, "the row of {link} is named {row}");
+    }
+    let mut names = Drivers.drivers();
+    let n = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), n, "a driver name stands twice");
+}
+
+/// The `alarm` section's defaults are the alarm link's own, also in a build without it.
+#[cfg(feature = "alarm")]
+#[test]
+fn alarm_defaults_are_the_links() {
+    assert_eq!(
+        sections::ALARM_RETENTION_DAYS,
+        wyrm_link_alarm::limits::DEFAULT_RETENTION_DAYS
+    );
+    assert_eq!(
+        sections::ALARM_MAX_RECORDS,
+        wyrm_link_alarm::limits::DEFAULT_MAX_RECORDS
     );
 }

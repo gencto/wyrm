@@ -1,6 +1,7 @@
 //! Diagnostics counters of connections and devices (ruling 12): value
 //! leaves `requests`, `errors`, `timeouts`, `exceptions`, the driver's
-//! [`Driver::DIAG_EXTRA`], `last_rtt_ms` and `avg_rtt_ms` (EWMA, α = 0.1).
+//! [`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA), `last_rtt_ms` and
+//! `avg_rtt_ms` (EWMA, α = 0.1).
 //!
 //! The owner task counts the [`Outcome`]s of each operation into a
 //! [`Book`] shared with one flusher task per connection. The flusher
@@ -10,7 +11,7 @@
 //! starts empty whenever the connection (re)starts; a device's on its own
 //! `restart` and `start`. A reconnect after a failure keeps the counts.
 
-use super::{Driver, Outcome};
+use super::Outcome;
 use crate::ctx::LinkCtx;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -30,11 +31,14 @@ const COUNTS: [&str; 4] = ["requests", "errors", "timeouts", "exceptions"];
 const RTT: [&str; 2] = ["last_rtt_ms", "avg_rtt_ms"];
 const ALPHA: f64 = 0.1;
 
-/// Leaf names, in order, for driver `D`.
-pub(crate) fn names<D: Driver>() -> Vec<&'static str> {
+/// The driver's own counters ([`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA)).
+pub(crate) type Extra = &'static [&'static str];
+
+/// Leaf names, in order, for a driver with the counters `extra`.
+pub(crate) fn names(extra: Extra) -> Vec<&'static str> {
     COUNTS
         .iter()
-        .chain(D::DIAG_EXTRA)
+        .chain(extra)
         .chain(RTT.iter())
         .copied()
         .collect()
@@ -53,7 +57,7 @@ pub(crate) fn leaf_meta(name: &str) -> NodeMeta {
 /// The counters of one node.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Stats {
-    /// [`COUNTS`] then [`Driver::DIAG_EXTRA`].
+    /// [`COUNTS`] then [`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA).
     counts: Vec<u64>,
     last_rtt_ms: Option<f64>,
     avg_rtt_ms: Option<f64>,
@@ -76,7 +80,7 @@ impl Stats {
         });
     }
 
-    /// Count `o`; `extra` = [`Driver::DIAG_EXTRA`].
+    /// Count `o`; `extra` = [`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA).
     fn apply(&mut self, o: Outcome, extra: &[&str]) {
         match o {
             Outcome::Reply(d) => {
@@ -104,8 +108,8 @@ impl Stats {
     }
 
     /// Leaf values in the order of [`names`]; no RTT yet = 0.
-    fn values<D: Driver>(&self) -> Vec<Value> {
-        let n = COUNTS.len() + D::DIAG_EXTRA.len();
+    fn values(&self, extra: Extra) -> Vec<Value> {
+        let n = COUNTS.len() + extra.len();
         (0..n)
             .map(|i| Value::UInt(self.counts.get(i).copied().unwrap_or(0)))
             .chain([
@@ -130,18 +134,18 @@ fn lock(b: &SharedBook) -> std::sync::MutexGuard<'_, Book> {
 }
 
 /// Count `outcomes` for the connection and, when given, the device.
-pub(crate) fn record<D: Driver>(book: &SharedBook, dev: Option<&str>, outcomes: &[Outcome]) {
+pub(crate) fn record(book: &SharedBook, dev: Option<&str>, outcomes: &[Outcome], extra: Extra) {
     if outcomes.is_empty() {
         return;
     }
     let mut b = lock(book);
     for o in outcomes {
-        b.conn.apply(*o, D::DIAG_EXTRA);
+        b.conn.apply(*o, extra);
     }
     if let Some(d) = dev {
         let s = b.devs.entry(d.to_owned()).or_default();
         for o in outcomes {
-            s.apply(*o, D::DIAG_EXTRA);
+            s.apply(*o, extra);
         }
     }
 }
@@ -168,8 +172,8 @@ pub(crate) fn new_book<'a>(devs: impl IntoIterator<Item = &'a String>) -> Shared
 }
 
 /// Publish the changed leaves of `node` (`conn` or `conn/dev`).
-async fn flush_node<D: Driver>(ctx: &LinkCtx, node: &str, stats: &Stats) {
-    for (name, v) in names::<D>().into_iter().zip(stats.values::<D>()) {
+async fn flush_node(ctx: &LinkCtx, node: &str, stats: &Stats, extra: Extra) {
+    for (name, v) in names(extra).into_iter().zip(stats.values(extra)) {
         let path = format!("{node}/{name}");
         // A stored child of the same name keeps its node: no leaf there.
         let is_leaf = ctx
@@ -202,15 +206,16 @@ pub(crate) type Nudge = mpsc::Sender<Option<String>>;
 
 /// One per running connection: publishes the book's changes every
 /// [`PERIOD`], and at once on a read of a node or a nudge.
-pub(crate) async fn flusher<D: Driver>(
+pub(crate) async fn flusher(
     ctx: LinkCtx,
     conn: String,
+    extra: Extra,
     book: SharedBook,
     mut nudges: mpsc::Receiver<Option<String>>,
     mut stop: watch::Receiver<bool>,
 ) {
     let mut reads = ctx.reads();
-    let leaves = names::<D>();
+    let leaves = names(extra);
     let mut iv = tokio::time::interval(PERIOD);
     iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -237,15 +242,15 @@ pub(crate) async fn flusher<D: Driver>(
         };
         match only {
             None => {
-                flush_node::<D>(&ctx, &conn, &conn_stats).await;
+                flush_node(&ctx, &conn, &conn_stats, extra).await;
                 for (d, s) in &devs {
-                    flush_node::<D>(&ctx, &format!("{conn}/{d}"), s).await;
+                    flush_node(&ctx, &format!("{conn}/{d}"), s, extra).await;
                 }
             }
-            Some(None) => flush_node::<D>(&ctx, &conn, &conn_stats).await,
+            Some(None) => flush_node(&ctx, &conn, &conn_stats, extra).await,
             Some(Some(d)) => {
                 if let Some(s) = devs.get(&d) {
-                    flush_node::<D>(&ctx, &format!("{conn}/{d}"), s).await;
+                    flush_node(&ctx, &format!("{conn}/{d}"), s, extra).await;
                 }
             }
         }

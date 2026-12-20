@@ -60,10 +60,11 @@ fn control_config(
         anchor_dir: cfg.state_anchor_dir.clone(),
         anchor_init: cfg.init_anchors,
         repository: wyrm_admin::official::repository_url(cfg.packages.repository.as_deref()),
-        scheduler: cfg.scheduler.enabled,
-        dql: cfg.dql.enabled,
-        alarm: cfg.alarm.enabled,
-        uplink: cfg.uplink.enabled,
+        // an embedded app runs where its section switches it on and this build has it
+        // (ADR 0073)
+        scheduler: cfg.scheduler.enabled && cfg!(feature = "scheduler"),
+        dql: cfg.dql.enabled && cfg!(feature = "dql"),
+        alarm: cfg.alarm.enabled && cfg!(feature = "alarm"),
         backups: wyrm_admin::BackupConfig {
             keep_days: cfg.backups.keep_days.clamp(1, 3650),
             max_mb: cfg.backups.max_mb,
@@ -132,13 +133,6 @@ fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
     if ctl.registry().links.contains_key(ALARM_LINK) {
         return Err(format!(
             "a link with id {ALARM_LINK:?} exists; the id belongs to the embedded alarm link (ADR 0034): remove the link with the previous wyrmd first"
-        )
-        .into());
-    }
-    // And for the embedded uplink (ADR 0035): `downstream/uplink`.
-    if ctl.registry().links.contains_key(UPLINK_LINK) {
-        return Err(format!(
-            "a link with id {UPLINK_LINK:?} exists; the id belongs to the embedded uplink (ADR 0035): remove the link with the previous wyrmd first"
         )
         .into());
     }
@@ -303,6 +297,15 @@ impl Daemon {
             gw.set_audit(move |e| gateway_audit(&audit, e));
             ctl.set_role_grants(Arc::new(GatewayRoles(Arc::downgrade(gw))));
         }
+        // flows that run config actions on sites below (ADR 0075): the engine asks this broker
+        // which sites are below and whether a deployer still holds config there; the flow key
+        // is published to them while such a flow is deployed
+        flows.set_below(Arc::new(BrokerBelow {
+            ctl: Arc::downgrade(&ctl),
+            gateway: gateway.as_ref().map(Arc::downgrade),
+        }));
+        let host = Arc::downgrade(&flows);
+        ctl.set_flow_config_key(Arc::new(move || host.upgrade()?.config_key()));
         ctl.bootstrap(&cfg.config_links())?;
         record_restore(&ctl, &cfg.data_dir, restored);
         // an update the guard took back is recorded by the version it

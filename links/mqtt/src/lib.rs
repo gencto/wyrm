@@ -749,10 +749,25 @@ fn tls_config(c: &Conn) -> Result<rustls::ClientConfig, DriverError> {
         return Err(DriverError::Transport("cert_pem: no certificate".into()));
     }
     // Never echo the key's content in an error.
-    let key = PrivateKeyDer::from_pem_slice(c.key_pem.expose())
-        .map_err(|_| DriverError::Transport("key_pem: not a PEM private key".into()))?;
+    let key = PrivateKeyDer::from_pem_slice(c.key_pem.expose()).map_err(|e| {
+        DriverError::Transport(format!("key_pem: not a PEM private key ({})", pem_why(&e)))
+    })?;
     b.with_client_auth_cert(chain, key)
         .map_err(|e| tls_err("cert_pem/key_pem", &e))
+}
+
+/// Why a PEM text did not read, without its content: two of the library's
+/// errors carry a line of the text, and the text here is a private key.
+fn pem_why(e: &rustls_pki_types::pem::Error) -> &'static str {
+    use rustls_pki_types::pem::Error as E;
+    match e {
+        E::MissingSectionEnd { .. } => "a section has no END line",
+        E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
+        E::Base64Decode(_) => "the base64 does not decode",
+        E::NoItemsFound => "no private key in it",
+        E::SectionTooLarge => "a section is too large",
+        _ => "unreadable",
+    }
 }
 
 /// A client id from the one random source. A broker ends the session of a client when

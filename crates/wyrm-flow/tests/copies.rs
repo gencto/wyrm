@@ -172,22 +172,25 @@ async fn measure(env: &Env, c: &Case<'_>, rounds: usize) -> Vec<Round> {
     let (def, ports) = wyrm_flow::def::compile(def).unwrap();
     let stats = Arc::new(FlowStats::default());
     let (ptx, mut prx) = mpsc::unbounded_channel();
+    let (client, ctx, flow) = (env.client.clone(), env.ctx.clone(), def.id.clone());
     let run = runtime::start(
         &def,
         &ports,
         &BTreeMap::new(),
-        |_node, inject| Io {
-            client: env.client.clone(),
-            ctx: env.ctx.clone(),
+        Arc::new(move |_node, inject| Io {
+            client: client.clone(),
+            ctx: ctx.clone(),
             site: "test".into(),
-            flow: def.id.clone(),
+            flow: flow.clone(),
+            guard: None,
             inject,
-        },
+        }),
         ptx,
         None,
         Probe::new(&def),
         &Mode::Live,
         stats.clone(),
+        wyrm_flow::progress::Progress::new(&def),
     )
     .unwrap();
     let inbox = run.inboxes[first].clone();
@@ -465,22 +468,25 @@ async fn a_table_on_two_edges_reaches_a_sort_and_a_hub_as_it_came() {
         let stats = Arc::new(FlowStats::default());
         let probe = Probe::new(&def);
         let (ptx, mut prx) = mpsc::unbounded_channel();
+        let (client, ctx, flow) = (env.client.clone(), env.ctx.clone(), def.id.clone());
         let run = runtime::start(
             &def,
             &ports,
             &BTreeMap::new(),
-            |_node, inject| Io {
-                client: env.client.clone(),
-                ctx: env.ctx.clone(),
+            Arc::new(move |_node, inject| Io {
+                client: client.clone(),
+                ctx: ctx.clone(),
                 site: "test".into(),
-                flow: def.id.clone(),
+                flow: flow.clone(),
+                guard: None,
                 inject,
-            },
+            }),
             ptx,
             None,
             probe.clone(),
             &Mode::Live,
             stats.clone(),
+            wyrm_flow::progress::Progress::new(&def),
         )
         .unwrap();
         let input = table(0);

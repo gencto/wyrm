@@ -76,9 +76,16 @@ impl Default for State {
     }
 }
 
+/// The simulator's ETag: the first 32 hex digits of the body's SHA-256.
+fn etag_of(body: &[u8]) -> String {
+    let mut h = wyrm_core::hex::sha256_hex(body);
+    h.truncate(32);
+    h
+}
+
 impl State {
     pub fn put(&mut self, key: &str, data: &[u8]) {
-        let etag = wyrm_core::hex::sha256_hex(data)[..32].to_owned();
+        let etag = etag_of(data);
         self.objects.insert(
             key.to_owned(),
             Obj {
@@ -278,7 +285,7 @@ fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
             if r.header("if-none-match") == Some("*") && s.objects.contains_key(&key) {
                 return Some(error(412, "PreconditionFailed", "the object exists"));
             }
-            let etag = wyrm_core::hex::sha256_hex(&r.body)[..32].to_owned();
+            let etag = etag_of(&r.body);
             let ctype = r
                 .header("content-type")
                 .unwrap_or("application/octet-stream")
@@ -342,10 +349,7 @@ fn multipart(s: &mut State, r: &SimRequest, key: &str) -> Option<SimResponse> {
                 return Some(error(404, "NoSuchUpload", "no such upload"));
             };
             parts.insert(n, r.body.clone());
-            SimResponse::new(200).header(
-                "etag",
-                format!("\"{}\"", &wyrm_core::hex::sha256_hex(&r.body)[..32]),
-            )
+            SimResponse::new(200).header("etag", format!("\"{}\"", etag_of(&r.body)))
         }
         ("POST", Some(id)) => {
             let Some((k, parts)) = s.multipart.remove(&id) else {
@@ -359,7 +363,7 @@ fn multipart(s: &mut State, r: &SimRequest, key: &str) -> Option<SimResponse> {
                 let Some(b) = parts.get(&n) else {
                     return Some(error(400, "InvalidPart", "a part is missing"));
                 };
-                let want = format!("\"{}\"", &wyrm_core::hex::sha256_hex(b)[..32]);
+                let want = format!("\"{}\"", etag_of(b));
                 if p.text_of("ETag") != Some(want.as_str()) {
                     return Some(error(400, "InvalidPart", "an ETag does not match"));
                 }

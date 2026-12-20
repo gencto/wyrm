@@ -33,10 +33,11 @@ enum SampleMark {
     notApplied => S.current.notApplied,
   };
 
-  /// The mark, with [at] (when the value was read) after a quality.
+  /// The mark, with [at] (when the value was read) after a quality, or
+  /// after `stale`: when it was last seen (docs/design/specs/offline.md §2).
   QualityMarkVm vm({DateTime? at}) => QualityMarkVm(
     label: switch ((this, at)) {
-      (good || uncertain || bad, final t?) =>
+      (good || uncertain || bad || stale, final t?) =>
         '$label · ${Formats.clockSeconds(t)}',
       _ => label,
     },

@@ -454,14 +454,14 @@ async fn read_spans(c: &mut Client, spans: &[Span], reqs: &[Vec<Chunk>]) -> Read
             .iter()
             .map(|ch| {
                 let s = &spans[ch.span];
-                Item::bytes(s.area, s.db, s.start + ch.offset, ch.units as u16)
+                Item::bytes(s.area, s.db, s.start + ch.offset, ch.units)
             })
             .collect();
         match c.read(&items).await {
             Ok(res) => {
                 for (ch, r) in req.iter().zip(res) {
                     let ub = spans[ch.span].area.unit_bytes() as usize;
-                    let (from, want) = (ch.offset as usize * ub, ch.units as usize * ub);
+                    let (from, want) = (ch.offset as usize * ub, usize::from(ch.units) * ub);
                     match r {
                         Ok(data) if data.len() >= want => {
                             bufs[ch.span][from..from + want].copy_from_slice(&data[..want]);
@@ -642,7 +642,7 @@ fn connection_info(c: &Client) -> Value {
 /// the read of its maximum-length byte).
 fn write_requests(p: &Point) -> u64 {
     let per = usize::from(MIN_PDU) - proto::WRITE_FIXED;
-    let parts: u64 = p.ty.size().div_ceil(per as u32).max(1).into();
+    let parts = u64::from(p.ty.size()).div_ceil(per as u64).max(1);
     parts + u64::from(matches!(p.ty, DType::String(_)))
 }
 
@@ -829,10 +829,10 @@ impl Driver for S7Driver {
         // up to it), and the PLC program never sees the new length with
         // old characters
         for (done, (k, part)) in bytes.chunks(per).enumerate().rev().enumerate() {
-            let at =
-                u32::try_from(k * per).map_err(|_| DriverError::Point("value too long".into()))?;
-            let len = u16::try_from(part.len())
-                .map_err(|_| DriverError::Point("value too long".into()))?;
+            let too_long =
+                |e: std::num::TryFromIntError| DriverError::Point(format!("value too long: {e}"));
+            let at = u32::try_from(k * per).map_err(too_long)?;
+            let len = u16::try_from(part.len()).map_err(too_long)?;
             let item = Item::bytes(a.area, a.db, start + at, len);
             if let Err(e) = c.write(&item, part).await {
                 if done == 0 {

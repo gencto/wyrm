@@ -14,7 +14,7 @@ class ZoomHistoryAction extends Action {
 
   @override
   AppState? reduce() {
-    final (rs, re) = ExplorerView(state).historyBounds;
+    final HistoryBounds(start: rs, end: re) = ExplorerView(state).historyBounds;
     dispatchSync(SetHistoryWindowAction(trendWindow(start, end, rs, re)));
     return null;
   }

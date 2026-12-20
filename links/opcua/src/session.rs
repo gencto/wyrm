@@ -1,4 +1,4 @@
-//! One OPC UA session per connection (the driver's `Transport`): open with
+//! One OPC UA session per client connection (the driver's `Transport::Client`): open with
 //! the configured security and identity, batched Read, Write with the
 //! server's data type, Browse and GetEndpoints.
 //!
@@ -10,15 +10,19 @@
 
 use crate::conv::{self, NodeRef};
 use crate::pki::{self, Trust};
-use crate::{Conn, Dev, Identity, Mode, Point, Policy};
+use crate::{Client as Conn, Dev, Identity, Mode, Point, Policy};
 use futures_util::StreamExt;
-use opcua::client::{Client, ClientBuilder, IdentityToken, Session, SessionPollResult};
+use opcua::client::{
+    Client, ClientBuilder, IdentityToken, MonitoredItem, Session, SessionPollResult,
+    SubscriptionActivity, SubscriptionCallbacks,
+};
 use opcua::crypto::{PrivateKey, SecurityPolicy, X509};
 use opcua::types::{
-    AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask, DataValue,
-    EndpointDescription, MessageSecurityMode, NamespaceMap, NodeClass, NodeId, ReadValueId,
-    ReferenceTypeId, StatusCode, SubStatusCode, TimestampsToReturn, UserTokenType, VariableId,
-    Variant, VariantScalarTypeId, WriteValue,
+    AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask, DataChangeFilter,
+    DataChangeTrigger, DataValue, EndpointDescription, ExtensionObject, MessageSecurityMode,
+    MonitoredItemCreateRequest, MonitoringMode, MonitoringParameters, NamespaceMap, NodeClass,
+    NodeId, ReadValueId, ReferenceTypeId, StatusChangeNotification, StatusCode, SubStatusCode,
+    TimestampsToReturn, UserTokenType, VariableId, Variant, VariantScalarTypeId, WriteValue,
 };
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
@@ -27,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
-use tracing::debug;
+use tracing::{debug, warn};
 use wyrm_core::{Status, Value};
 use wyrm_link_sdk::driver::{DriverError, Outcome, PointId};
 use wyrm_link_sdk::LinkError;
@@ -55,7 +59,7 @@ fn set_server_limit(url: &str, n: usize) {
 }
 
 /// The open session of one connection.
-pub struct Transport {
+pub struct ClientSession {
     client: Client,
     session: Arc<Session>,
     /// The event loop task; aborted on drop.
@@ -71,9 +75,11 @@ pub struct Transport {
     types: HashMap<NodeId, (VariantScalarTypeId, bool)>,
     outcomes: Vec<Outcome>,
     note: Option<String>,
+    /// Subscriptions and monitored items of subscribed devices (ADR 0066).
+    subs: Subs,
 }
 
-impl Drop for Transport {
+impl Drop for ClientSession {
     fn drop(&mut self) {
         let Some(task) = self.task.take() else {
             return;
@@ -84,8 +90,11 @@ impl Drop for Transport {
             Ok(rt) if alive => {
                 let session = self.session.clone();
                 rt.spawn(async move {
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(2), session.disconnect()).await;
+                    match tokio::time::timeout(Duration::from_secs(2), session.disconnect()).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => debug!("opc ua: disconnect: {e}"),
+                        Err(e) => debug!("opc ua: disconnect: {e}"),
+                    }
                     task.abort();
                 });
             }
@@ -329,17 +338,19 @@ fn identity(conn: &Conn) -> Result<IdentityToken, DriverError> {
         Identity::Anonymous => IdentityToken::Anonymous,
         Identity::Username => IdentityToken::new_user_name(p.username.clone(), p.password.clone()),
         Identity::Certificate => {
-            let cert = X509::from_pem(p.user_cert_pem.as_bytes())
-                .map_err(|_| transport("user_cert_pem: not a PEM certificate"))?;
+            let cert = X509::from_pem(p.user_cert_pem.as_bytes()).map_err(
+                |opcua::crypto::X509Error| transport("user_cert_pem: not a PEM certificate"),
+            )?;
+            // the library's error is a bare name (`PKeyError`), never the key
             let key = PrivateKey::from_pem(p.user_key_pem.as_bytes())
-                .map_err(|_| transport("user_key_pem: not a PEM RSA private key"))?;
+                .map_err(|e| transport(format!("user_key_pem: not a PEM RSA private key ({e})")))?;
             IdentityToken::new_x509(cert, key)
         }
     })
 }
 
-impl Transport {
-    pub async fn open(conn: &Conn) -> Result<Transport, DriverError> {
+impl ClientSession {
+    pub async fn open(conn: &Conn) -> Result<ClientSession, DriverError> {
         if conn.tofu_block.is_set() {
             return Err(transport(
                 "the first use of this server's certificate could not be kept: the \
@@ -451,6 +462,8 @@ impl Transport {
             .map_err(|e| fail(e.status()))?;
         let (up_tx, up_rx) = oneshot::channel::<Result<(), StatusCode>>();
         let (dead_tx, dead_rx) = watch::channel(None);
+        let subs = Subs::default();
+        let pulse = subs.pulse.clone();
         let task = tokio::spawn(async move {
             let events = event_loop.enter();
             let mut events = std::pin::pin!(events);
@@ -459,10 +472,16 @@ impl Transport {
                 match events.next().await {
                     Some(Ok(SessionPollResult::Reconnected(_))) => {
                         if let Some(tx) = up.take() {
-                            let _ = tx.send(Ok(()));
+                            if tx.send(Ok(())).is_err() {
+                                debug!("opc ua: connected, but the opener has gone");
+                            }
                         }
                     }
                     Some(Ok(SessionPollResult::ConnectionLost(code))) => break code,
+                    Some(Ok(SessionPollResult::Subscription(a))) => pulse
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .activity(&a, Instant::now()),
                     Some(Ok(_)) => {}
                     Some(Err(code)) => break code,
                     None => break StatusCode::BadConnectionClosed,
@@ -470,9 +489,13 @@ impl Transport {
             };
             debug!("opc ua session ended: {end}");
             if let Some(tx) = up.take() {
-                let _ = tx.send(Err(end));
+                if tx.send(Err(end)).is_err() {
+                    debug!("opc ua: the opener has gone");
+                }
             }
-            let _ = dead_tx.send(Some(end));
+            if dead_tx.send(Some(end)).is_err() {
+                debug!("opc ua: the session has gone");
+            }
         });
         let mut guard = AbortOnDrop(Some(task));
         match up_rx.await {
@@ -507,7 +530,7 @@ impl Transport {
                 host_of(&p.endpoint)
             )
         });
-        Ok(Transport {
+        Ok(ClientSession {
             client,
             session,
             task: guard.0.take(),
@@ -519,6 +542,7 @@ impl Transport {
             types: HashMap::new(),
             outcomes: Vec::new(),
             note,
+            subs,
         })
     }
 
@@ -555,7 +579,7 @@ impl Transport {
         self.read_coded(ids).await.map_err(|(e, _)| e)
     }
 
-    /// [`Transport::read`], with the service fault's code when the server
+    /// [`ClientSession::read`], with the service fault's code when the server
     /// answered with one.
     async fn read_coded(
         &mut self,
@@ -614,9 +638,28 @@ impl Transport {
         }
     }
 
+    /// The values of `points`: by reads, or (a device with `subscribe`)
+    /// from the device's subscription.
+    pub async fn poll(
+        &mut self,
+        dev: &Dev,
+        points: &[(PointId, Point)],
+    ) -> Vec<(PointId, Result<Value, DriverError>)> {
+        if dev.subscribe {
+            self.poll_subscribed(dev, points).await
+        } else {
+            let out = self.poll_reads(dev, points).await;
+            // items of a device that subscribed before an edit
+            if !self.subs.items.is_empty() {
+                self.drop_unused(Instant::now()).await;
+            }
+            out
+        }
+    }
+
     /// Read every point of `points` in Read requests of at most `chunk`
     /// nodes.
-    pub async fn poll(
+    async fn poll_reads(
         &mut self,
         dev: &Dev,
         points: &[(PointId, Point)],
@@ -820,7 +863,7 @@ impl Transport {
             let t0 = Instant::now();
             let mut results = self
                 .session
-                .browse(&[desc], limit as u32, None)
+                .browse(&[desc], u32::try_from(limit).unwrap_or(u32::MAX), None)
                 .await
                 .map_err(|e| self.action_error(e.status(), "browse"))?;
             self.outcomes.push(Outcome::Reply(t0.elapsed()));
@@ -834,10 +877,14 @@ impl Transport {
                 for rd in r.references.unwrap_or_default() {
                     if found.len() >= limit {
                         if !r.continuation_point.is_null() {
-                            let _ = self
+                            // release the server's continuation point
+                            if let Err(e) = self
                                 .session
                                 .browse_next(true, &[r.continuation_point])
-                                .await;
+                                .await
+                            {
+                                debug!("opc ua: browse: continuation point not released: {e}");
+                            }
                         }
                         break 'outer;
                     }
@@ -933,7 +980,7 @@ impl Transport {
             self.client.get_server_endpoints_from_url(self.url.as_str()),
         )
         .await
-        .map_err(|_| LinkError::timeout("get_endpoints"))?
+        .map_err(|tokio::time::error::Elapsed { .. }| LinkError::timeout("get_endpoints"))?
         .map_err(|e| {
             LinkError::new(
                 Status::InvalidParameter,
@@ -950,6 +997,531 @@ impl Transport {
             Ok(()) => link_error(conv::service_error(code, what)),
         }
     }
+}
+
+// ---------- subscriptions (ADR 0066) ----------
+
+/// A monitored item as configured: the node, the subscription it is in
+/// (by publishing interval), its sampling interval and its deadband.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ItemKey {
+    node: NodeId,
+    publish_ms: u32,
+    sampling_ms: u128,
+    /// `f64::to_bits` of the absolute deadband (0: none).
+    deadband: u64,
+}
+
+/// A monitored item on the server.
+#[derive(Debug)]
+struct Item {
+    /// Our handle: the notifications carry it.
+    handle: u32,
+    /// The server's id of the item.
+    id: u32,
+    /// The subscription it is in.
+    sub: u32,
+    /// The last poll that asked for it.
+    used: Instant,
+    /// Unused this long: deleted.
+    keep: Duration,
+    /// When its node was last seen on the server (created, or a check).
+    checked: Instant,
+}
+
+/// The last value of each item (by handle), written by the session's
+/// notification callback, read by the polls.
+type Last = Arc<Mutex<HashMap<u32, DataValue>>>;
+
+/// The subscriptions of one session.
+#[derive(Default)]
+struct Subs {
+    /// Subscription id by publishing interval (ms).
+    ids: HashMap<u32, u32>,
+    items: HashMap<ItemKey, Item>,
+    /// Items the server refused: the error, and when to ask again.
+    refused: HashMap<ItemKey, (Instant, String)>,
+    last: Last,
+    pulse: Arc<Mutex<Pulse>>,
+    next_handle: u32,
+}
+
+/// What the event loop and the subscriptions' callbacks heard of publishing.
+#[derive(Debug, Default)]
+struct Pulse {
+    /// A subscription status change that ends a subscription.
+    lost: Option<StatusCode>,
+    /// The last answer to a Publish (a keep-alive too), or when the first
+    /// subscription was made.
+    heard: Option<Instant>,
+    /// The server answers Publish with BadNoSubscription since then.
+    none: Option<Instant>,
+}
+
+impl Pulse {
+    fn activity(&mut self, a: &SubscriptionActivity, now: Instant) {
+        match a {
+            SubscriptionActivity::Publish => {
+                self.heard = Some(now);
+                self.none = None;
+            }
+            SubscriptionActivity::PublishFailed(StatusCode::BadNoSubscription) => {
+                self.none.get_or_insert(now);
+            }
+            SubscriptionActivity::PublishFailed(_) | SubscriptionActivity::FatalFailure(_) => {}
+        }
+    }
+
+    /// Why the subscriptions (of the longest publishing `interval`, kept by
+    /// the server for `lifetime`) are gone. BadNoSubscription may still
+    /// answer a Publish sent before a new subscription was made, so it
+    /// counts once no other answer came for two intervals.
+    fn gone(&self, now: Instant, interval: Duration, lifetime: Duration) -> Option<String> {
+        if let Some(code) = self.lost {
+            return Some(code.sub_code().name().to_owned());
+        }
+        let grace = interval * 2 + NONE_GRACE;
+        if self.none.is_some_and(|t| now.duration_since(t) >= grace) {
+            return Some(StatusCode::BadNoSubscription.sub_code().name().to_owned());
+        }
+        self.heard
+            .is_some_and(|t| now.duration_since(t) >= lifetime)
+            .then(|| format!("no Publish answer for {} s", lifetime.as_secs()))
+    }
+}
+
+/// See [`Pulse::gone`].
+const NONE_GRACE: Duration = Duration::from_secs(2);
+
+/// An item the server refused is asked for again after this.
+const REFUSED_RETRY: Duration = Duration::from_secs(30);
+/// An item no poll asked for this long (at least) is deleted.
+const KEEP_MIN: Duration = Duration::from_secs(60);
+/// Keep-alive of a subscription with nothing to send (about).
+const KEEP_ALIVE: Duration = Duration::from_secs(10);
+
+/// The deadband filter of a monitored item (absolute; none for 0).
+fn deadband_filter(deadband: f64) -> ExtensionObject {
+    if deadband > 0.0 {
+        ExtensionObject::from_message(DataChangeFilter {
+            trigger: DataChangeTrigger::StatusValue,
+            // DeadbandType Absolute
+            deadband_type: 1,
+            deadband_value: deadband,
+        })
+    } else {
+        ExtensionObject::null()
+    }
+}
+
+/// Keep-alive and lifetime counts for a publishing interval: a keep-alive
+/// about every [`KEEP_ALIVE`], the lifetime ten keep-alives.
+fn sub_counts(publish_ms: u32) -> (u32, u32) {
+    let keep_alive = u32::try_from(KEEP_ALIVE.as_millis() / u128::from(publish_ms.max(1)))
+        .unwrap_or(1)
+        .clamp(1, 1000);
+    (keep_alive * 10, keep_alive)
+}
+
+impl ClientSession {
+    /// The values of `points` of a subscribed device: each point is a
+    /// monitored item (sampled at its poll rate, in the subscription of the
+    /// device's publishing interval), and its value is the last
+    /// notification. A point whose item has sent nothing yet is read once.
+    async fn poll_subscribed(
+        &mut self,
+        dev: &Dev,
+        points: &[(PointId, Point)],
+    ) -> Vec<(PointId, Result<Value, DriverError>)> {
+        let mut out = Vec::with_capacity(points.len());
+        if let Err(e) = self.check_alive().and_then(|()| self.check_subs()) {
+            return points
+                .iter()
+                .map(|(id, _)| (id.clone(), Err(e.clone())))
+                .collect();
+        }
+        let now = Instant::now();
+        let mut todo: Vec<(&PointId, &Point, ItemKey)> = Vec::with_capacity(points.len());
+        for (id, p) in points {
+            match p.node.resolve(&dev.namespace_uri, &self.nss) {
+                Ok(node) => todo.push((
+                    id,
+                    p,
+                    ItemKey {
+                        node,
+                        publish_ms: dev.publish_ms,
+                        sampling_ms: Duration::from_secs_f64(p.p.poll_s).as_millis(),
+                        deadband: p.p.deadband.to_bits(),
+                    },
+                )),
+                Err(e) => out.push((id.clone(), Err(DriverError::Point(e)))),
+            }
+        }
+        // Items to create: not there, not refused a moment ago.
+        let missing: Vec<(&Point, ItemKey)> = todo
+            .iter()
+            .filter(|(_, _, k)| {
+                !self.subs.items.contains_key(k)
+                    && self.subs.refused.get(k).is_none_or(|(at, _)| *at <= now)
+            })
+            .map(|(_, p, k)| (*p, k.clone()))
+            .collect();
+        if !missing.is_empty() {
+            if let Err(e) = self.create_items(dev, &missing).await {
+                let broken = matches!(e, DriverError::Transport(_));
+                if broken {
+                    out.extend(
+                        todo.iter()
+                            .map(|(id, _, _)| ((*id).clone(), Err(e.clone()))),
+                    );
+                    return out;
+                }
+                for (_, k) in &missing {
+                    self.subs
+                        .refused
+                        .insert(k.clone(), (now + REFUSED_RETRY, e.to_string()));
+                }
+            }
+        }
+        let keys: Vec<&ItemKey> = todo.iter().map(|(_, _, k)| k).collect();
+        if let Err(e) = self.drop_gone(dev, &keys, now).await {
+            if matches!(e, DriverError::Transport(_)) {
+                out.extend(
+                    todo.iter()
+                        .map(|(id, _, _)| ((*id).clone(), Err(e.clone()))),
+                );
+                return out;
+            }
+        }
+        let mut unread: Vec<(PointId, Point)> = Vec::new();
+        {
+            let last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
+            for (id, p, k) in &todo {
+                if let Some(item) = self.subs.items.get_mut(k) {
+                    item.used = now;
+                    match last.get(&item.handle) {
+                        Some(dv) => out.push(((*id).clone(), point_value(p, dv.clone()))),
+                        None => unread.push(((*id).clone(), (*p).clone())),
+                    }
+                } else if let Some((_, why)) = self.subs.refused.get(k) {
+                    out.push(((*id).clone(), Err(DriverError::Point(why.clone()))));
+                } else {
+                    unread.push(((*id).clone(), (*p).clone()));
+                }
+            }
+        }
+        if !unread.is_empty() {
+            out.extend(self.poll_reads(dev, &unread).await);
+        }
+        self.drop_unused(now).await;
+        out
+    }
+
+    /// Items whose node is gone from the server: a notification said so
+    /// (`BadNodeIdUnknown`/`BadNodeIdInvalid`), or a Read of the nodes'
+    /// NodeClass, every `node_check_s`, does (a server may delete a node
+    /// without a word to its monitored items). Each is deleted and its
+    /// point fails with why until it is asked for again after
+    /// [`REFUSED_RETRY`] (a node back on the server is monitored again).
+    async fn drop_gone(
+        &mut self,
+        dev: &Dev,
+        keys: &[&ItemKey],
+        now: Instant,
+    ) -> Result<(), DriverError> {
+        let mut gone: Vec<(ItemKey, StatusCode)> = Vec::new();
+        {
+            let last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
+            for k in keys {
+                let code = self
+                    .subs
+                    .items
+                    .get(*k)
+                    .and_then(|i| last.get(&i.handle))
+                    .and_then(|dv| dv.status);
+                if let Some(code) = code.filter(|c| node_gone(*c)) {
+                    gone.push(((*k).clone(), code));
+                }
+            }
+        }
+        let every = Duration::from_secs_f64(dev.node_check_s);
+        let due: Vec<ItemKey> = if dev.node_check_s > 0.0 {
+            keys.iter()
+                .filter(|k| !gone.iter().any(|(g, _)| g == **k))
+                .filter(|k| {
+                    self.subs
+                        .items
+                        .get(**k)
+                        .is_some_and(|i| now.duration_since(i.checked) >= every)
+                })
+                .map(|k| (*k).clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let chunk = self.chunk(dev);
+        let mut failed = None;
+        for part in due.chunks(chunk) {
+            let ids: Vec<ReadValueId> = part
+                .iter()
+                .map(|k| ReadValueId::new(k.node.clone(), AttributeId::NodeClass))
+                .collect();
+            match self.read(&ids).await {
+                Ok(values) => {
+                    for (k, dv) in part.iter().zip(values) {
+                        match dv.status.filter(|c| node_gone(*c)) {
+                            Some(code) => gone.push((k.clone(), code)),
+                            None => {
+                                if let Some(i) = self.subs.items.get_mut(k) {
+                                    i.checked = now;
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    debug!("opc ua node check: {e}");
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if !gone.is_empty() {
+            let mut by_sub: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            {
+                let mut last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
+                for (k, code) in gone {
+                    if let Some(i) = self.subs.items.remove(&k) {
+                        last.remove(&i.handle);
+                        by_sub.entry(i.sub).or_default().push(i.id);
+                    }
+                    let why = format!(
+                        "the node is gone from the server ({})",
+                        code.sub_code().name()
+                    );
+                    warn!(node = %k.node, "opc ua monitored item: {why}");
+                    self.subs.refused.insert(k, (now + REFUSED_RETRY, why));
+                }
+            }
+            for (sub, ids) in by_sub {
+                // Best effort, as for unused items.
+                if let Err(e) = self.session.delete_monitored_items(sub, &ids).await {
+                    debug!("delete monitored items of gone nodes: {}", e.status());
+                }
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// A subscription the server ended (its lifetime ran out, the server
+    /// lost it) or no longer answers for: the session reopens and makes
+    /// them again, so no point keeps its last notification as good.
+    fn check_subs(&self) -> Result<(), DriverError> {
+        if self.subs.ids.is_empty() {
+            return Ok(());
+        }
+        let (mut interval, mut lifetime) = (Duration::ZERO, Duration::ZERO);
+        {
+            // as the server revised them
+            let state = self.session.subscription_state().lock();
+            for s in self.subs.ids.values().filter_map(|id| state.get(*id)) {
+                let every = s.publishing_interval();
+                interval = interval.max(every);
+                lifetime = lifetime.max(every.saturating_mul(s.lifetime_count()));
+            }
+        }
+        let pulse = self.subs.pulse.lock().unwrap_or_else(|p| p.into_inner());
+        match pulse.gone(Instant::now(), interval, lifetime) {
+            Some(why) => Err(DriverError::Transport(format!("subscription lost: {why}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// The subscription of `publish_ms`, made on first use.
+    async fn subscription(&mut self, publish_ms: u32) -> Result<u32, DriverError> {
+        if let Some(id) = self.subs.ids.get(&publish_ms) {
+            return Ok(*id);
+        }
+        let (lifetime, keep_alive) = sub_counts(publish_ms);
+        let last = self.subs.last.clone();
+        let pulse = self.subs.pulse.clone();
+        let callbacks = SubscriptionCallbacks::new(
+            move |n: StatusChangeNotification| {
+                if n.status.is_bad() {
+                    debug!("opc ua subscription ended: {}", n.status);
+                    pulse.lock().unwrap_or_else(|p| p.into_inner()).lost = Some(n.status);
+                }
+            },
+            move |dv: DataValue, item: &MonitoredItem| {
+                last.lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(item.client_handle(), dv);
+            },
+            |_, _| {},
+        );
+        let t0 = Instant::now();
+        let r = self
+            .session
+            .create_subscription(
+                Duration::from_millis(publish_ms.into()),
+                lifetime,
+                keep_alive,
+                0,
+                0,
+                true,
+                callbacks,
+            )
+            .await;
+        match r {
+            Ok(id) => {
+                self.outcomes.push(Outcome::Reply(t0.elapsed()));
+                if self.subs.ids.is_empty() {
+                    let mut p = self.subs.pulse.lock().unwrap_or_else(|p| p.into_inner());
+                    p.heard = Some(Instant::now());
+                    p.none = None;
+                }
+                self.subs.ids.insert(publish_ms, id);
+                Ok(id)
+            }
+            Err(e) => {
+                let err = conv::service_error(e.status(), "create subscription");
+                self.outcomes.push(Outcome::Error);
+                Err(self.check_alive().err().unwrap_or(err))
+            }
+        }
+    }
+
+    /// Create the monitored items of `missing` (requests of at most the
+    /// device's chunk). Items the server refuses are kept in `refused`.
+    async fn create_items(
+        &mut self,
+        dev: &Dev,
+        missing: &[(&Point, ItemKey)],
+    ) -> Result<(), DriverError> {
+        let sub = self.subscription(dev.publish_ms).await?;
+        let chunk = self.chunk(dev);
+        for part in missing.chunks(chunk) {
+            let mut handles = Vec::with_capacity(part.len());
+            let requests: Vec<MonitoredItemCreateRequest> = part
+                .iter()
+                .map(|(p, k)| {
+                    self.subs.next_handle = self.subs.next_handle.wrapping_add(1).max(1);
+                    let handle = self.subs.next_handle;
+                    handles.push(handle);
+                    MonitoredItemCreateRequest {
+                        item_to_monitor: ReadValueId::from(k.node.clone()),
+                        monitoring_mode: MonitoringMode::Reporting,
+                        requested_parameters: MonitoringParameters {
+                            client_handle: handle,
+                            sampling_interval: p.p.poll_s * 1000.0,
+                            filter: deadband_filter(p.p.deadband),
+                            queue_size: 1,
+                            discard_oldest: true,
+                        },
+                    }
+                })
+                .collect();
+            let t0 = Instant::now();
+            let r = self
+                .session
+                .create_monitored_items(sub, TimestampsToReturn::Neither, requests)
+                .await;
+            let results = match r {
+                Ok(v) if v.len() == part.len() => {
+                    self.outcomes.push(Outcome::Reply(t0.elapsed()));
+                    v
+                }
+                Ok(_) => {
+                    self.outcomes.push(Outcome::Error);
+                    return Err(DriverError::Device(
+                        "create monitored items: wrong number of results".into(),
+                    ));
+                }
+                Err(e) => {
+                    let err = conv::service_error(e.status(), "create monitored items");
+                    self.outcomes.push(Outcome::Error);
+                    return Err(self.check_alive().err().unwrap_or(err));
+                }
+            };
+            let now = Instant::now();
+            for (((p, k), handle), created) in part.iter().zip(handles).zip(results) {
+                let code = created.result.status_code;
+                if code.is_good() {
+                    self.subs.refused.remove(k);
+                    let period = Duration::from_secs_f64(p.p.poll_s);
+                    self.subs.items.insert(
+                        k.clone(),
+                        Item {
+                            handle,
+                            id: created.result.monitored_item_id,
+                            sub,
+                            used: now,
+                            keep: (period * 3).max(KEEP_MIN),
+                            checked: now,
+                        },
+                    );
+                } else {
+                    self.subs.refused.insert(
+                        k.clone(),
+                        (
+                            now + REFUSED_RETRY,
+                            format!("monitored item: {}", code.sub_code().name()),
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete the items no poll asked for a while (a point removed or
+    /// edited), and subscriptions left without items.
+    async fn drop_unused(&mut self, now: Instant) {
+        let old: Vec<ItemKey> = self
+            .subs
+            .items
+            .iter()
+            .filter(|(_, i)| now.duration_since(i.used) > i.keep)
+            .map(|(k, _)| k.clone())
+            .collect();
+        if old.is_empty() {
+            return;
+        }
+        let mut by_sub: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        {
+            let mut last = self.subs.last.lock().unwrap_or_else(|p| p.into_inner());
+            for k in old {
+                if let Some(i) = self.subs.items.remove(&k) {
+                    last.remove(&i.handle);
+                    by_sub.entry(i.sub).or_default().push(i.id);
+                }
+            }
+        }
+        for (sub, ids) in by_sub {
+            let used = self.subs.items.values().any(|i| i.sub == sub);
+            // Best effort: an item left on the server only costs it a sample.
+            let r = if used {
+                self.session
+                    .delete_monitored_items(sub, &ids)
+                    .await
+                    .map(|_| ())
+            } else {
+                self.subs.ids.retain(|_, id| *id != sub);
+                self.session.delete_subscription(sub).await.map(|_| ())
+            };
+            if let Err(e) = r {
+                debug!("delete unused monitored items: {}", e.status());
+            }
+        }
+    }
+}
+
+/// A status that says the node is not (or no longer) on the server.
+fn node_gone(code: StatusCode) -> bool {
+    matches!(
+        code.sub_code(),
+        SubStatusCode::BadNodeIdUnknown | SubStatusCode::BadNodeIdInvalid
+    )
 }
 
 /// A driver error as an action reply; `disconnected` makes the framework
@@ -1293,5 +1865,89 @@ mod tests {
         assert!(
             identity_allowed(Identity::Username, Mode::None, "opc.tcp://127.0.0.1@plc1/").is_err()
         );
+    }
+
+    #[test]
+    fn publishing_that_stops_is_heard() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let gone = |p: &Pulse, at: u64| p.gone(t0 + ms(at), ms(1000), ms(30_000));
+        let mut p = Pulse {
+            heard: Some(t0),
+            ..Pulse::default()
+        };
+        assert_eq!(gone(&p, 29_000), None);
+        assert!(gone(&p, 30_000).is_some(), "no answer for the lifetime");
+        // an answer to a Publish of before a new subscription: the next answer clears it
+        let none = SubscriptionActivity::PublishFailed(StatusCode::BadNoSubscription);
+        p.activity(&none, t0 + ms(1000));
+        assert_eq!(gone(&p, 4000), None);
+        p.activity(&SubscriptionActivity::Publish, t0 + ms(4000));
+        assert_eq!(gone(&p, 10_000), None);
+        p.activity(&none, t0 + ms(10_000));
+        p.activity(&none, t0 + ms(13_000));
+        assert_eq!(gone(&p, 14_000).as_deref(), Some("BadNoSubscription"));
+        let ended = Pulse {
+            lost: Some(StatusCode::BadTimeout),
+            ..Pulse::default()
+        };
+        assert_eq!(gone(&ended, 0).as_deref(), Some("BadTimeout"));
+    }
+
+    /// The server lost the subscription and tells only the next Publish
+    /// (BadNoSubscription): the polls fail instead of repeating the last
+    /// notification as good.
+    #[cfg(feature = "sim")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_subscription_the_server_lost_fails_the_polls() {
+        use crate::sim;
+        use opcua::client::{services::DeleteSubscriptions, UARequest};
+        let dir = std::env::temp_dir().join(format!("wyrm-opcua-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        sim::ensure_server_cert(&dir).unwrap();
+        let s = sim::spawn(sim::Options {
+            pki_dir: dir.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let map = |kv: &[(&str, Value)]| {
+            Value::Map(
+                kv.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        use wyrm_link_sdk::driver::Params;
+        let conn = Conn::from_value(&map(&[("endpoint", s.url().into())])).unwrap();
+        let dev = Dev::from_value(&map(&[
+            ("namespace_uri", sim::NS.into()),
+            ("subscribe", Value::Bool(true)),
+            ("publish_ms", Value::UInt(100)),
+        ]))
+        .unwrap();
+        let p = Point::from_value(&map(&[("node_id", "s=Line1.Double".into())])).unwrap();
+        let points = vec![("dbl".to_owned(), p)];
+        let mut c = ClientSession::open(&conn).await.unwrap();
+        assert!(c.poll_subscribed(&dev, &points).await[0].1.is_ok());
+        let ids: Vec<u32> = c.subs.ids.values().copied().collect();
+        assert_eq!(ids.len(), 1);
+        DeleteSubscriptions::new(&c.session)
+            .subscription_ids(ids)
+            .send(c.session.channel())
+            .await
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        let why = loop {
+            match c.poll_subscribed(&dev, &points).await.remove(0).1 {
+                Err(e) => break e.to_string(),
+                Ok(_) => assert!(Instant::now() < until, "the last value stays good"),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(why.contains("subscription lost"), "{why}");
+        drop(c);
+        s.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

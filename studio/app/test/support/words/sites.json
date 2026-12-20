@@ -94,10 +94,12 @@
     "URL",
     "Status",
     "Config from it",
+    "Config from its flows",
     "An upstream configured in wyrmd.json5 is changed there; one added here is removed with sys/upstream/<name> ▸ Remove.",
     "selectable: quic://central.example:7447",
     "selectable: connected",
     "selectable: yes",
+    "selectable: no",
     "tip: wy/plant/sys/upstream/central"
   ],
   "downstream": [
@@ -326,7 +328,7 @@
     "selectable: line1",
     "tip: wy/line3"
   ],
-  "output uplink": [
+  "output platform": [
     "Sites around plant",
     "What plant connects to and what connects to it: brokers above and below, the outputs its data leaves by, and devices whose links run outside any broker.",
     "Connect to an upstream",
@@ -358,29 +360,42 @@
     "line3",
     "via line1",
     "OUTPUT",
-    "Platform upstreams",
+    "MQTT broker (UNS)",
+    "Connected",
     "wy/plant/dow…/mqtt-cloud",
     "Category",
     "Link",
-    "Target",
-    "From",
     "Status",
     "Last sent",
     "Waiting to be sent",
     "Error",
+    "Access",
+    "UPSTREAMS · 1",
+    "factory",
+    "waiting",
+    "connection refused",
+    "Set password",
+    "Test connection",
+    "Edit",
+    "Remove",
     "WORK WITH IT",
+    "Add MQTT upstream",
+    "One more place this link sends to.",
+    "add_upstream",
+    "Grant access",
+    "The nodes whose values it may read. It reads nothing without a grant.",
+    "grant",
     "Open in Explorer",
-    "Its settings, targets and counters are in its own tree.",
-    "downstream/uplink",
+    "Its settings and counters are in its own tree.",
+    "downstream/mqtt-cloud",
     "selectable: Platforms",
-    "selectable: uplink",
     "selectable: mqtt-cloud",
-    "selectable: built into the broker",
     "selectable: waiting",
     "selectable: nothing sent yet",
     "selectable: 3",
-    "selectable: connection refused",
-    "tip: wy/plant/downstream/uplink/mqtt-cloud"
+    "selectable: factory: connection refused",
+    "selectable: read on wy/{site}/downstream",
+    "tip: wy/plant/downstream/mqtt-cloud"
   ],
   "output link": [
     "Sites around plant",
@@ -424,7 +439,7 @@
     "Waiting to be sent",
     "WORK WITH IT",
     "Open in Explorer",
-    "Its settings, targets and counters are in its own tree.",
+    "Its settings and counters are in its own tree.",
     "downstream/pg-history",
     "selectable: History sync",
     "selectable: pg-history",
@@ -686,5 +701,39 @@
     "This certificate is refused from now on.",
     "Cancel",
     "Reject"
+  ],
+  "add upstream dialog": [
+    "Add MQTT upstream",
+    "Name *",
+    "URL *",
+    "Add MQTT upstream",
+    "tip: name",
+    "tip: url"
+  ],
+  "remove upstream dialog": [
+    "Remove",
+    "Run “Remove” on factory?",
+    "Cancel",
+    "Remove"
+  ],
+  "test connection answer": [
+    "Test connection",
+    "factory",
+    "{",
+    "  \"ok\": false,",
+    "  \"error\": \"connection refused\"",
+    "}"
+  ],
+  "grant dialog": [
+    "Grant access to mqtt-cloud",
+    "Read or write outside its own branch.",
+    "Key or pattern *",
+    "wy/{site}/downstream/<link>",
+    "A node under wy/{site}/downstream, dataflows or storage. Write {site} as it is: the broker puts its own name in.",
+    "Level *",
+    "read",
+    "Grant access",
+    "tip: path",
+    "tip: level"
   ]
 }

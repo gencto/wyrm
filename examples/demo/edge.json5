@@ -31,6 +31,10 @@
   // The project's official link releases instead (ADR 0043; fetched from github.com):
   // packages: { repository: "official" },
   links: {
+    // Platform links (ADR 0035, 0074): the MQTT broker of examples/demo/platforms. One link
+    // per platform; an operator grants it what it may read (sys/links/<id> ▸ grant) and adds
+    // upstreams on it (examples/agent/uplink-and-alarm-export.json).
+    uns: { driver: "uplink-mqtt", params: { net: "127.0.0.1:1883" } },
     // Plain mock: 16 points at 2 Hz on a two-level folder tree.
     mock: { driver: "mock", params: { points: 16, rate_hz: 2, depth: 2, fanout: 2 } },
     // Framework mock (ADR 0004): connections → devices → points, with the
@@ -189,6 +193,4 @@
       },
     },
   },
-  // Platform upstreams (ADR 0035): the MQTT broker of examples/demo/platforms.
-  uplink: { net: "127.0.0.1:1883" },
 }

@@ -52,10 +52,7 @@ pub(crate) struct DynKey {
 impl DynKey {
     pub(crate) fn new(cfg: &Map, scope_param: &str) -> Self {
         Self {
-            scope_written: match cfg.get(scope_param) {
-                Some(Value::Str(s)) => Some(s.clone()),
-                _ => None,
-            },
+            scope_written: crate::nodes::text_field(cfg, scope_param),
             scope: None,
             current: None,
             refused: false,
@@ -160,10 +157,7 @@ impl Source {
     pub(crate) fn new(ty: &str, cfg: &Map) -> Self {
         Self {
             liveliness: ty == "liveliness",
-            start: match cfg.get("key") {
-                Some(Value::Str(k)) => Some(k.clone()),
-                _ => None,
-            },
+            start: crate::nodes::text_field(cfg, "key"),
             key: DynKey::new(cfg, "key_scope"),
             last: None,
             gen: 0,
@@ -219,6 +213,7 @@ impl Source {
                             key: Some(key.into()),
                             start: std::mem::take(&mut first),
                             constant: false,
+                            epoch: 0,
                         },
                     );
                 }

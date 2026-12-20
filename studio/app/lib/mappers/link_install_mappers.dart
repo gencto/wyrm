@@ -308,7 +308,12 @@ extension KnownLinkWords on KnownLink {
     KnownLink.scheduler => .scheduler,
     KnownLink.alarm => .alarm,
     KnownLink.dql => .dql,
-    KnownLink.uplink => .uplink,
+    KnownLink.uplinkMqtt => .uplinkMqtt,
+    KnownLink.uplinkSparkplug => .uplinkSparkplug,
+    KnownLink.uplinkThingsboard => .uplinkThingsboard,
+    KnownLink.uplinkAzure => .uplinkAzure,
+    KnownLink.uplinkAws => .uplinkAws,
+    KnownLink.uplinkHomeassistant => .uplinkHomeassistant,
   };
 }
 
@@ -447,6 +452,9 @@ LinkInstallVm linkInstallVmOf(Selectors r, {required WindowBarVm window}) {
     offersAccept: r.installOffersAccept,
     accepted: li.acceptRights,
     output: li.output,
+    readsByGrant: r.installedByGrant != null,
+    commandsByGrant: r.installedByGrant?.commandsByGrant ?? false,
+    offersGrant: r.installedByGrant != null && r.installedHere,
     groups: [for (final g in r.installGroups) g.ui].lock,
     group: li.group?.ui,
     categories: [for (final c in r.installCategories) c.ui],

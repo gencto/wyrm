@@ -21,7 +21,7 @@ use wyrm_link_sdk::tree::split_parent;
 use wyrm_link_sdk::{now_us, Args, Caller, Link, LinkCtx, LinkError, ReplySink, Result};
 
 pub use actions::{ValueEditor, ValueType};
-pub use store::{Changes, Error, Rec, Store};
+pub use store::{Changes, Error, Rec, RecError, Store};
 
 /// How long values wait in memory before they are written.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);

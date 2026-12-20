@@ -38,6 +38,7 @@ hex.workspace = true
 zeroize.workspace = true
 # Drive API replies are JSON (store data, not the wire codec).
 serde_json.workspace = true
+serde.workspace = true
 clap = { workspace = true, optional = true }
 
 [dev-dependencies]

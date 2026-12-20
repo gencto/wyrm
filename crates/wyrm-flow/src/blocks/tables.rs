@@ -10,6 +10,7 @@ use crate::script;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::Duration;
+use wyrm_core::decode::{item, list, Record};
 use wyrm_core::Value;
 
 /// The longest CSV or JSON text a table block reads or writes, bytes.
@@ -281,6 +282,21 @@ pub enum TableConfigError {
     ExprNotText,
     #[error("expr: {0}")]
     Expr(#[source] script::CompileError),
+    /// A field refused by its typed decoder where no variant above says it.
+    #[error(transparent)]
+    Field(wyrm_core::decode::DecodeError),
+}
+
+impl TableConfigError {
+    /// `wrong` for a value of another type ([`crate::decode::wrong_type`]); any other fault
+    /// of the decoder as it is.
+    fn typed(e: wyrm_core::decode::DecodeError, wrong: Self) -> Self {
+        if crate::decode::wrong_type(&e) {
+            wrong
+        } else {
+            Self::Field(e)
+        }
+    }
 }
 
 /// Why the per-row scripts of a table gave no result: what the block sends on `error`.
@@ -306,23 +322,20 @@ fn mapping(v: Option<&Value>) -> Result<Vec<(String, String)>, TableConfigError>
     let Some(v) = v.filter(|v| **v != Value::Null) else {
         return Ok(Vec::new());
     };
-    let Value::Array(a) = v else {
-        return Err(TableConfigError::MappingList);
-    };
-    if a.len() > MAX_COLUMNS {
+    let items = list("mapping", v.clone(), |_, m| Ok(m))
+        .map_err(|e| TableConfigError::typed(e, TableConfigError::MappingList))?;
+    if items.len() > MAX_COLUMNS {
         return Err(TableConfigError::MappingMany);
     }
-    a.iter()
-        .map(|m| match m {
-            Value::Map(m) => match (m.get("name"), m.get("from")) {
-                (Some(Value::Str(n)), Some(Value::Str(f)))
-                    if !n.is_empty() && n.len() <= MAX_NAME =>
-                {
-                    Ok((n.clone(), f.clone()))
-                }
+    items
+        .into_iter()
+        .map(|m| {
+            let mut r = Record::new(m)
+                .map_err(|e| TableConfigError::typed(e, TableConfigError::MappingItem))?;
+            match (r.opt::<String>("name"), r.opt::<String>("from")) {
+                (Ok(Some(n)), Ok(Some(f))) if !n.is_empty() && n.len() <= MAX_NAME => Ok((n, f)),
                 _ => Err(TableConfigError::MappingTexts),
-            },
-            _ => Err(TableConfigError::MappingItem),
+            }
         })
         .collect()
 }
@@ -332,21 +345,18 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableC
     let Some(v) = v.filter(|v| **v != Value::Null) else {
         return Ok(Vec::new());
     };
-    let Value::Array(a) = v else {
-        return Err(TableConfigError::AggregatesList);
-    };
-    if a.len() > MAX_COLUMNS {
+    let items = list("aggregates", v.clone(), |_, m| Ok(m))
+        .map_err(|e| TableConfigError::typed(e, TableConfigError::AggregatesList))?;
+    if items.len() > MAX_COLUMNS {
         return Err(TableConfigError::AggregatesMany);
     }
-    a.iter()
+    items
+        .into_iter()
         .map(|m| {
-            let Value::Map(m) = m else {
-                return Err(TableConfigError::AggregatesItem);
-            };
-            let t = |k: &str| match m.get(k) {
-                Some(Value::Str(x)) => Some(x.clone()),
-                _ => None,
-            };
+            let mut r = Record::new(m)
+                .map_err(|e| TableConfigError::typed(e, TableConfigError::AggregatesItem))?;
+            // a field of another type counts as absent
+            let mut t = |k: &str| r.opt::<String>(k).ok().flatten();
             let column = t("column")
                 .filter(|c| !c.is_empty())
                 .ok_or(TableConfigError::NoColumn)?;
@@ -364,19 +374,20 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableC
 
 /// The config check and the scripts of a table block.
 pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, TableConfigError> {
+    let mut r = Record::of(cfg.clone());
     match op {
         Op::GroupBy | Op::Rollup => {
-            aggregates(cfg.get("aggregates"))?;
+            aggregates(r.present("aggregates").as_ref())?;
             Ok(None)
         }
         Op::Filter | Op::RemoveRows | Op::EditRows => {
-            let src = match cfg.get("expr") {
-                None => "true",
-                Some(Value::Str(x)) => x.as_str(),
-                Some(_) => return Err(TableConfigError::ExprNotText),
+            let src = match r.present("expr") {
+                None => "true".to_owned(),
+                Some(x) => item::<String>("expr", x)
+                    .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?,
             };
             let engine = script::engine();
-            let ast = script::compile(&engine, src, ROW_VARS).map_err(TableConfigError::Expr)?;
+            let ast = script::compile(&engine, &src, ROW_VARS).map_err(TableConfigError::Expr)?;
             Ok(Some(Scripts {
                 engine,
                 expr: Some(ast),
@@ -387,7 +398,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
         Op::MapColumns => {
             let engine = script::engine();
             let mut columns = Vec::new();
-            for (name, from) in mapping(cfg.get("mapping"))? {
+            for (name, from) in mapping(r.present("mapping").as_ref())? {
                 let f = from.trim_start();
                 let src = match f.chars().next() {
                     Some(c @ ('=' | '+' | '&')) => Some((c, f[1..].to_owned())),

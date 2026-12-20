@@ -1211,6 +1211,69 @@ async fn tokens_of_an_unconfirmed_session_stop_at_write() {
     env.stop().await;
 }
 
+/// ADR 0075: the proof the gateway signs for a flow target on a site below is a token of that
+/// site with the subject `user:<name>@<site>` and the user's grants rewritten there; with
+/// `step_up: config` a session that is not confirmed gets it at `write` (the engine then
+/// refuses the deploy), and the deploy itself asks for the step-up.
+#[tokio::test(flavor = "multi_thread")]
+async fn proofs_below_are_tokens_of_that_site_and_need_the_step_up() {
+    use wyrm_client::TokenSource as _;
+    let policy = DevicePolicy {
+        step_up: StepUp::Config,
+        fresh_s: 2,
+        ..DevicePolicy::default()
+    };
+    let (env, _) = start("below", policy).await;
+    env.gw.set_downstream_sites(vec!["edge".into()]);
+    let admin = env.session("root", ADMIN_PW).await;
+    let target = "wy/edge/sys/history/~act/add_watch_group";
+    let proof = |gw: &Gateway| {
+        let p = gw.authenticate(&admin).unwrap();
+        let tok = gw.tokens_for(&p).token(target).unwrap();
+        let parts = wyrm_core::ptok::split(&tok).unwrap();
+        from_slice::<wyrm_core::PtokClaims>(parts.claims).unwrap()
+    };
+    let c = proof(&env.gw);
+    assert_eq!(c.site, "edge");
+    assert_eq!(c.sub, format!("user:root@{SITE}"));
+    assert_eq!(c.max, Perm::Config, "just logged in");
+    assert!(
+        c.grants
+            .iter()
+            .all(|g| !g.k.starts_with(&format!("wy/{SITE}/"))),
+        "own-site grants rewritten: {:?}",
+        c.grants
+    );
+    // no token for a site that is not below
+    let p = env.gw.authenticate(&admin).unwrap();
+    assert!(env
+        .gw
+        .tokens_for(&p)
+        .token("wy/elsewhere/sys/~act/x")
+        .is_none());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(proof(&env.gw).max, Perm::Write, "not confirmed");
+    // the deploy asks for the step-up before anything is sent
+    let mut ws = env.ws(&admin).await;
+    let f = ws.invoke(&format!("wy/{SITE}/dataflows"), "deploy").await;
+    let err = get(&f, "error");
+    assert_eq!(code(err).as_deref(), Some("confirm_required"), "{f:?}");
+    let (st, _) = env
+        .post(
+            "/api/confirm",
+            Some(&admin),
+            obj(vec![("password", Value::from(ADMIN_PW))]),
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(proof(&env.gw).max, Perm::Config, "confirmed");
+    // what the engine asks before each config command below (ADR 0075 §5): the user's level
+    // there now, no session needed; none for a user that does not exist
+    assert_eq!(env.gw.level_now("root", target), Perm::Config);
+    assert_eq!(env.gw.level_now("nobody", target), Perm::None);
+    env.stop().await;
+}
+
 /// Review of PR 86: the step-up on `POST /api/invoke` (a file action at config), on an
 /// admin removing another user's device, and a confirm signed over another request (L3).
 #[tokio::test(flavor = "multi_thread")]

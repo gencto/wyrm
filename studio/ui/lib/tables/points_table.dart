@@ -101,6 +101,7 @@ final class PointRowVm extends Equatable {
     this.staged = false,
     this.stale = false,
     this.failed,
+    this.recorded = false,
   });
 
   /// The point's key.
@@ -139,6 +140,10 @@ final class PointRowVm extends Equatable {
   /// (`read failed`, docs/design/specs/errors.md §4); the value is `—`.
   final String? failed;
 
+  /// The historian records its values: a trend icon by its name opens its
+  /// history (docs/design/specs/explorer.md §3.5).
+  final bool recorded;
+
   @override
   List<Object?> get props => [
     id,
@@ -158,6 +163,7 @@ final class PointRowVm extends Equatable {
     staged,
     stale,
     failed,
+    recorded,
   ];
 }
 
@@ -170,11 +176,13 @@ final class PointRowVm extends Equatable {
 ///
 /// A click selects the row ([onTap]); the checkbox or ⌘/Ctrl-click toggles
 /// it ([onCheck]); Shift-click checks the range ([onRange]); the header box
-/// checks every row ([onCheckAll]).
+/// checks every row ([onCheckAll]). The trend icon by the name of a
+/// recorded row opens its history ([onHistory]).
 class PointsTable extends StatelessWidget {
   const PointsTable({
     required this.rows,
     this.onTap,
+    this.onHistory,
     this.onCheck,
     this.onRange,
     this.onCheckAll,
@@ -185,6 +193,9 @@ class PointsTable extends StatelessWidget {
 
   final List<PointRowVm> rows;
   final ValueChanged<String>? onTap;
+
+  /// The trend icon of a recorded row: its key.
+  final ValueChanged<String>? onHistory;
   final ValueChanged<String>? onCheck;
   final ValueChanged<String>? onRange;
   final VoidCallback? onCheckAll;
@@ -301,6 +312,7 @@ class PointsTable extends StatelessWidget {
 
   Widget _row(BuildContext context, AppColors c, PointRowVm r) {
     final valueColor = r.stale ? c.muted : c.text1;
+    final open = r.recorded ? onHistory : null;
     return Material(
       color: r.selected ? c.ground3 : (r.staged ? c.emberFill : c.ground1),
       child: InkWell(
@@ -340,7 +352,10 @@ class PointsTable extends StatelessWidget {
                 // left, the ellipsis at its end (a long name cuts it too).
                 Flexible(
                   child: Padding(
-                    padding: const EdgeInsets.only(right: AppSpacing.sm),
+                    // the trend icon, when it follows, keeps the room
+                    padding: EdgeInsets.only(
+                      right: open == null ? AppSpacing.sm : AppSpacing.none,
+                    ),
                     child: Text.rich(
                       TextSpan(
                         text: r.name ?? '—',
@@ -362,6 +377,15 @@ class PointsTable extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (open != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.sm),
+                    child: _TrendButton(
+                      key: ValueKey('trend:${r.id}'),
+                      label: S.current.openHistoryOf(r.name ?? r.id),
+                      onTap: () => open(r.id),
+                    ),
+                  ),
                 if (r.failed case final f?)
                   Padding(
                     padding: const EdgeInsets.only(right: AppSpacing.sm),
@@ -430,6 +454,43 @@ class PointsTable extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The trend icon of a recorded row: opens the point's history, a tooltip
+/// and a label that say so.
+class _TrendButton extends StatelessWidget {
+  const _TrendButton({
+    required this.label,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: label,
+    excludeSemantics: true,
+    child: Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: Radii.chip,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xs),
+          child: AppIconView(
+            AppIcon.uiTrend,
+            size: IconSizes.sm,
+            color: context.colors.text3,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// The 16 px checkbox of a row, ember when checked; null is "some".

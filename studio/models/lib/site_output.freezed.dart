@@ -15,9 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$SiteOutput {
 
- OutputRow get row;/// The target under the link (`downstream/uplink/<target>`); null for
-/// the link itself.
- String? get target;
+ OutputRow get row;
 /// Create a copy of SiteOutput
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -29,20 +27,20 @@ $SiteOutputCopyWith<SiteOutput> get copyWith => _$SiteOutputCopyWithImpl<SiteOut
 @override
 bool operator ==(Object other) {
   final _this = this as SiteOutput;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SiteOutput&&(identical(other.row, _this.row) || other.row == _this.row)&&(identical(other.target, _this.target) || other.target == _this.target));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SiteOutput&&(identical(other.row, _this.row) || other.row == _this.row));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SiteOutput;
-  return Object.hash(runtimeType,_this.row,_this.target);
+  return Object.hash(runtimeType,_this.row);
 }
 
 @override
 String toString() {
   final _this = this as SiteOutput;
-  return 'SiteOutput(row: ${_this.row}, target: ${_this.target})';
+  return 'SiteOutput(row: ${_this.row})';
 }
 
 
@@ -53,7 +51,7 @@ abstract mixin class $SiteOutputCopyWith<$Res>  {
   factory $SiteOutputCopyWith(SiteOutput value, $Res Function(SiteOutput) _then) = _$SiteOutputCopyWithImpl;
 @useResult
 $Res call({
- OutputRow row, String? target
+ OutputRow row
 });
 
 
@@ -70,11 +68,10 @@ class _$SiteOutputCopyWithImpl<$Res>
 
 /// Create a copy of SiteOutput
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? row = null,Object? target = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? row = null,}) {
   return _then(SiteOutput(
 row: null == row ? _self.row : row // ignore: cast_nullable_to_non_nullable
-as OutputRow,target: freezed == target ? _self.target : target // ignore: cast_nullable_to_non_nullable
-as String?,
+as OutputRow,
   ));
 }
 /// Create a copy of SiteOutput
@@ -95,13 +92,10 @@ $OutputRowCopyWith<$Res> get row {
 
 
 class _SiteOutput extends SiteOutput {
-  const _SiteOutput({required this.row, this.target}): super._();
+  const _SiteOutput({required this.row}): super._();
   
 
 @override final  OutputRow row;
-/// The target under the link (`downstream/uplink/<target>`); null for
-/// the link itself.
-@override final  String? target;
 
 /// Create a copy of SiteOutput
 /// with the given fields replaced by the non-null parameter values.
@@ -113,18 +107,18 @@ _$SiteOutputCopyWith<_SiteOutput> get copyWith => __$SiteOutputCopyWithImpl<_Sit
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SiteOutput&&(identical(other.row, row) || other.row == row)&&(identical(other.target, target) || other.target == target));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SiteOutput&&(identical(other.row, row) || other.row == row));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,row,target);
+    return Object.hash(runtimeType,row);
 }
 
 @override
 String toString() {
-    return 'SiteOutput(row: $row, target: $target)';
+    return 'SiteOutput(row: $row)';
 }
 
 
@@ -135,7 +129,7 @@ abstract mixin class _$SiteOutputCopyWith<$Res> implements $SiteOutputCopyWith<$
   factory _$SiteOutputCopyWith(_SiteOutput value, $Res Function(_SiteOutput) _then) = __$SiteOutputCopyWithImpl;
 @override @useResult
 $Res call({
- OutputRow row, String? target
+ OutputRow row
 });
 
 
@@ -152,11 +146,10 @@ class __$SiteOutputCopyWithImpl<$Res>
 
 /// Create a copy of SiteOutput
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? row = null,Object? target = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? row = null,}) {
   return _then(_SiteOutput(
 row: null == row ? _self.row : row // ignore: cast_nullable_to_non_nullable
-as OutputRow,target: freezed == target ? _self.target : target // ignore: cast_nullable_to_non_nullable
-as String?,
+as OutputRow,
   ));
 }
 

@@ -35,7 +35,7 @@ Top bar, left to right: logo (mark + `WYRM` Unbounded 700 16, letter-spacing 0.0
 | Column | Width | Content |
 |---|---|---|
 | select | 44 | checkbox 16, ember when checked |
-| Point | 1.5fr | staged dot (6, ember) when edited · name mono 13 `#ECE9E1` · display name 13 `#8E979C`, ellipsis |
+| Point | 1.5fr | staged dot (6, ember) when edited · name mono 13 `#ECE9E1` · display name 13 `#8E979C`, ellipsis · trend icon of a recorded point (§3b) |
 | Register | 1.1fr | mono 13 `#C5CBCE` (`HR 40003`, `Coil 00001`, `IR 30001`) |
 | Type | 0.9fr | mono 13 `#A3ABAF` (`float32`, `bool`) |
 | Unit | 0.6fr | `°C` or `—` |
@@ -47,6 +47,19 @@ Top bar, left to right: logo (mark + `WYRM` Unbounded 700 16, letter-spacing 0.0
    Header row 40, 12/600 uppercase 0.04 em `#8E979C`. Rows 40 (32 compact), bottom border `#1D2226`; selected row fill `#1D2226`; staged row fill `#191714`. Under the table: `Values update live. Edits are staged in this session; nothing is written to the device until you apply.` (13 `#8E979C`). **No Time column**: the time of the selected point is in the inspector.
 
    Rows are the device's **points** only. Its diagnostic values (`status`, `error`, `requests`, `errors`, `timeouts`, `exceptions`, `reopens`, `last_rtt_ms`, `avg_rtt_ms`) are not points: `status` drives the pill, `last read` the subtitle, and the counters are a **Diagnostics** section in the inspector when nothing is selected **(proposed)**.
+
+## 3b. History tab (owner 2026-12-19)
+A point is **recorded** when the historian keeps its values. Studio learns it, in this order, from:
+1. the node's own meta: `has_history` of its list row (spec 02 `view=list` key 16, the overlay of ADR 0016), or `attr.history` of its full meta. Every role that reads the point sees it; no `sys` right is needed;
+2. the watch groups already in the state (`historian.groups`, loaded by the History screen), only for a role that reaches `sys`.
+
+Explorer starts no `sys/history` read of its own and adds no broker call (`ExplorerView.recordedOf`, `recordedRows`).
+
+1. **No point picked**: the tab lists the node's recorded points: `RECORDED POINTS · <n>` (section label), the note `The values of this node that the historian records. Select one to see its trend and rows.` (13 text/4), then a table (border line/1, radius 10) with the columns **Point** (name mono 13, display name 12 text/4 under it), **Unit** and **Value** (mono 13, live). Rows 48. The list ignores the Points filter and keeps a recorded diagnostic value. A click on a row picks that point.
+2. **No recorded point**: a card (ground/1, border line/1, radius 10): `The historian records no value of this node.` (title, 600) and, under it, `To record a value, add it to a watch group on the History screen.`; a role without `config` on `sys/history` reads `To record a value, ask an administrator to add it to a watch group on the History screen.` Explorer has no action that adds a watch, so the card has no button.
+3. **A point picked**: the quiet small button `← All recorded points` first, then the range tabs (`1 h` · `24 h` · `7 d`), the trend and the rows, as before. The button clears the selection (as Esc): the list comes back, and the inspector shows the node again.
+4. **Layout**: stacked, not side by side. At 1024 the workspace is about 680 wide, too narrow for a list beside a trend.
+5. **Points tab**: a recorded point has a trend icon (`ui_trend`, 14, text/3, 22 × 22 target, radius of a chip) after its name, with the tooltip and the semantic label `Open the history of <name>`. A click on it opens History with that point picked, in one state (`OpenPointHistoryAction`: the point and the tab, then its meta when missing and its history). A click elsewhere on the row selects the point as before.
 
 ## 3a. Frames by node kind (proposed)
 The node's kind picks the frame. It comes from its place, its profile (`is`) and its actions, in this order (`business/lib/wyrm/kinds.dart`, `nodeKindOf`; it agrees with the tree icon):
@@ -106,6 +119,8 @@ Loading (tree rows as skeletons, table header with 6 skeleton rows) · empty dev
 - [x] Review drawer as §7
 - [x] Goldens: device with a point selected, nothing selected, review drawer open, empty device, offline
 - [x] Frames by node kind (§3a): the device frame only for devices; a flow with its state and Edit dataflow; Contents for the rest. Goldens: a flow selected, a folder selected
+- [x] History tab (§3b): the recorded points listed while no point is picked; Back to the list; the empty card with the History screen named. Goldens: `explorer_history_list` (+ `_1024`), `explorer_history_point` (+ `_1024`), `explorer_history_empty` (+ `_1024`)
+- [x] Trend icon by a recorded point's name (§3b.5), only for recorded points; one action opens History with the point. Golden: `explorer_points_recorded` (+ `_1024`); app tests `recorded points`
 - [x] Long names (§3.2): name and subtitle one line with an ellipsis and a tooltip; the node menu header, inspector title, tree names, table cells and key line end in an ellipsis. Golden: a long name and display name at 1100; widget test at 1440, 1100, 900 and 760
 
 ## 10. Found in the app (screenshot 2026-11-08)

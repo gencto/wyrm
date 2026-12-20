@@ -3,15 +3,15 @@
 
 use super::*;
 
-impl<D: Driver> Framework<D> {
-    pub(super) fn point_paths(conn: &str, dev: &str, d: &DevEntry<D>) -> Vec<String> {
+impl Core {
+    pub(super) fn point_paths(conn: &str, dev: &str, d: &DevEntry) -> Vec<String> {
         d.points
             .keys()
             .map(|p| format!("{conn}/{dev}/{}", d.rel(p)))
             .collect()
     }
 
-    fn conn_point_paths(name: &str, c: &ConnEntry<D>) -> Vec<String> {
+    fn conn_point_paths(name: &str, c: &ConnEntry) -> Vec<String> {
         c.devices
             .iter()
             .flat_map(|(d, e)| Self::point_paths(name, d, e))
@@ -39,10 +39,10 @@ impl<D: Driver> Framework<D> {
                     .await?;
             }
         }
-        for (id, k) in adds::<D::Dev>("device") {
+        for (id, k) in adds(self.drv.dev(), "device") {
             let display = add_display("device", &k);
             self.ctx
-                .declare_action(name, &id, add_form::<D>(&k.schema, display))
+                .declare_action(name, &id, add_form(self.drv, &k.schema, display))
                 .await?;
         }
         self.declare_common(name, &c.slot.schema(), &shown, c.slot.display.as_deref())
@@ -56,7 +56,8 @@ impl<D: Driver> Framework<D> {
         self.ctx
             .declare_action(name, "import", import_form())
             .await?;
-        for (id, meta) in driver_actions::<D>(c.server(), Level::Connection, &c.slot.kind) {
+        let server = c.server(self.drv);
+        for (id, meta) in driver_actions(self.drv, server, Level::Connection, &c.slot.kind) {
             self.ctx.declare_action(name, id, meta).await?;
         }
         self.declare_diag(name, |n| c.devices.contains_key(n))
@@ -71,10 +72,10 @@ impl<D: Driver> Framework<D> {
         base: &str,
         taken: impl Fn(&str) -> bool,
     ) -> Result<()> {
-        if !D::DIAGNOSTICS {
+        if !self.drv.diagnostics() {
             return Ok(());
         }
-        for name in diag::names::<D>() {
+        for name in diag::names(self.drv.diag_extra()) {
             if taken(name) {
                 warn!(node = %base, "child {name:?} hides the diagnostics leaf of that name");
                 continue;
@@ -87,7 +88,7 @@ impl<D: Driver> Framework<D> {
     }
 
     pub(super) async fn declare_dev(&self, conn: &str, dev: &str) -> Result<()> {
-        let server = self.conns[conn].server();
+        let server = self.conns[conn].server(self.drv);
         let d = &self.conns[conn].devices[dev];
         let base = format!("{conn}/{dev}");
         let shown = d.slot.shown();
@@ -106,15 +107,15 @@ impl<D: Driver> Framework<D> {
         self.ctx
             .declare_action(&base, "export", export_form())
             .await?;
-        if D::FOLDERS {
+        if self.drv.folders() {
             self.ctx
                 .declare_action(&base, "import", import_form())
                 .await?;
         }
-        for (id, meta) in driver_actions::<D>(server, Level::Device, &d.slot.kind) {
+        for (id, meta) in driver_actions(self.drv, server, Level::Device, &d.slot.kind) {
             self.ctx.declare_action(&base, id, meta).await?;
         }
-        for (id, meta) in device_imports::<D>() {
+        for (id, meta) in device_imports(self.drv) {
             self.ctx.declare_action(&base, id, meta).await?;
         }
         self.declare_diag(&base, |n| d.taken(&[], n)).await?;
@@ -124,13 +125,13 @@ impl<D: Driver> Framework<D> {
     /// The add actions of a device or folder: one per point kind, and
     /// `add_folder` while folders may nest deeper.
     async fn declare_adds_below(&self, base: &str, folder: &[String]) -> Result<()> {
-        for (id, k) in adds::<D::Point>("point") {
+        for (id, k) in adds(self.drv.point(), "point") {
             let display = add_display("point", &k);
             self.ctx
-                .declare_action(base, &id, add_form::<D>(&k.schema, display))
+                .declare_action(base, &id, add_form(self.drv, &k.schema, display))
                 .await?;
         }
-        if D::FOLDERS && folder.len() < MAX_FOLDER_DEPTH {
+        if self.drv.folders() && folder.len() < MAX_FOLDER_DEPTH {
             let form = ActionMeta::new()
                 .level(Perm::Config)
                 .param(
@@ -194,12 +195,12 @@ impl<D: Driver> Framework<D> {
     }
 
     pub(super) async fn declare_point(&self, conn: &str, dev: &str, pt: &str) -> Result<()> {
-        let server = self.conns[conn].server();
+        let server = self.conns[conn].server(self.drv);
         let d = &self.conns[conn].devices[dev];
         let p = &d.points[pt].slot;
         let path = format!("{conn}/{dev}/{}", d.rel(pt));
-        let mut meta = p.label(match &p.cfg {
-            Some(cfg) => D::point_meta(cfg),
+        let mut meta = p.label(match p.cfg.as_deref() {
+            Some(cfg) => self.drv.point_meta(cfg),
             None => NodeMeta::leaf(TypeCode::Dynamic),
         });
         if server && p.cfg.is_some() {
@@ -212,8 +213,8 @@ impl<D: Driver> Framework<D> {
         self.ctx.declare_node(&path, meta).await?;
         self.declare_common(&path, &p.schema(), &shown, p.display.as_deref())
             .await?;
-        if let (false, Some(cfg)) = (server, &p.cfg) {
-            for (id, meta) in point_actions::<D>(cfg) {
+        if let (false, Some(cfg)) = (server, p.cfg.as_deref()) {
+            for (id, meta) in point_actions(self.drv, cfg) {
                 self.ctx.declare_action(&path, id, meta).await?;
             }
         }
@@ -244,7 +245,7 @@ impl<D: Driver> Framework<D> {
         shown: &Map,
         display: Option<&str>,
     ) -> Result<()> {
-        let edit = form::<D>(schema, Some(shown))
+        let edit = form(self.drv, schema, Some(shown))
             .param(DISPLAY, display_param(display))
             .display("Edit")
             .group(GROUP_EDIT);
@@ -270,10 +271,10 @@ impl<D: Driver> Framework<D> {
     /// Root actions: one `add_*` per connection kind, `export` (the whole
     /// tree), `import` (a connection), and `rescan` when the driver has one.
     pub(super) async fn declare_root(&self) -> Result<()> {
-        for (id, k) in adds::<D::Conn>("connection") {
+        for (id, k) in adds(self.drv.conn(), "connection") {
             let display = add_display("connection", &k);
             self.ctx
-                .declare_action("", &id, add_form::<D>(&k.schema, display))
+                .declare_action("", &id, add_form(self.drv, &k.schema, display))
                 .await?;
         }
         self.ctx
@@ -284,10 +285,10 @@ impl<D: Driver> Framework<D> {
             )
             .await?;
         self.ctx.declare_action("", "import", import_form()).await?;
-        for (name, meta) in root_imports::<D>() {
+        for (name, meta) in root_imports(self.drv) {
             self.ctx.declare_action("", name, meta).await?;
         }
-        if let Some(name) = D::RESCAN {
+        if let Some(name) = self.drv.rescan() {
             self.ctx
                 .declare_action(
                     "",
@@ -303,16 +304,16 @@ impl<D: Driver> Framework<D> {
     }
 
     /// The node kind an add action creates below `at`.
-    pub(super) fn add_kind(at: &At<'_>, action: &str) -> Option<&'static str> {
+    pub(super) fn add_kind(&self, at: &At<'_>, action: &str) -> Option<&'static str> {
         let find = |list: Vec<(String, Kind)>| {
             list.into_iter()
                 .find(|(id, _)| id == action)
                 .map(|(_, k)| k.id)
         };
         match at {
-            At::Root => find(adds::<D::Conn>("connection")),
-            At::Conn(_) => find(adds::<D::Dev>("device")),
-            At::Dev(..) | At::Folder(..) => find(adds::<D::Point>("point")),
+            At::Root => find(adds(self.drv.conn(), "connection")),
+            At::Conn(_) => find(adds(self.drv.dev(), "device")),
+            At::Dev(..) | At::Folder(..) => find(adds(self.drv.point(), "point")),
             At::Point(..) => None,
         }
     }
@@ -348,13 +349,16 @@ impl<D: Driver> Framework<D> {
             self.declare_conn_tree(cn).await?;
         }
         let mut found = Map::new();
-        let schemas = D::Conn::kinds()
+        let schemas = self
+            .drv
+            .conn()
+            .kinds()
             .into_iter()
-            .chain(D::Dev::kinds())
-            .chain(D::Point::kinds())
+            .chain(self.drv.dev().kinds())
+            .chain(self.drv.point().kinds())
             .flat_map(|k| k.schema);
         for p in schemas {
-            let list = D::choices(p.name);
+            let list = self.drv.choices(p.name);
             if !list.is_empty() {
                 found.insert(
                     p.name.to_owned(),
@@ -376,13 +380,13 @@ impl<D: Driver> Framework<D> {
     }
 
     /// The runtime view of a connection's devices (valid, enabled ones).
-    fn dev_map(&self, conn: &str) -> DevMap<D> {
+    fn dev_map(&self, conn: &str) -> DevMap {
         let mut out = DevMap::new();
         for (name, d) in &self.conns[conn].devices {
             let (Some(cfg), true) = (&d.slot.cfg, d.enabled) else {
                 continue;
             };
-            let points: BTreeMap<PointId, D::Point> = d
+            let points: BTreeMap<PointId, CfgRef> = d
                 .points
                 .iter()
                 .filter_map(|(n, p)| p.slot.cfg.clone().map(|c| (n.clone(), c)))
@@ -391,19 +395,19 @@ impl<D: Driver> Framework<D> {
                 .keys()
                 .map(|n| (n.clone(), format!("{conn}/{name}/{}", d.rel(n))))
                 .collect();
-            let mut by_period: BTreeMap<Duration, Vec<(PointId, D::Point)>> = BTreeMap::new();
+            let mut by_period: BTreeMap<Duration, Vec<(&str, &dyn Cfg)>> = BTreeMap::new();
             for (n, c) in &points {
                 by_period
-                    .entry(D::poll_period(c).max(Duration::from_millis(10)))
+                    .entry(self.drv.poll_period(&**c).max(Duration::from_millis(10)))
                     .or_default()
-                    .push((n.clone(), c.clone()));
+                    .push((n.as_str(), &**c));
             }
             let groups = by_period
                 .into_iter()
                 .map(|(period, members)| Group {
                     period,
-                    ids: members.iter().map(|(n, _)| n.clone()).collect(),
-                    plan: Arc::new(D::plan(cfg, &members)),
+                    ids: members.iter().map(|(n, _)| (*n).to_owned()).collect(),
+                    plan: self.drv.plan(&**cfg, &members),
                     inflight: Arc::new(AtomicU8::new(POLL_IDLE)),
                 })
                 .collect();
@@ -425,9 +429,9 @@ impl<D: Driver> Framework<D> {
     /// polled or pinged).
     async fn start_tickers(
         &self,
-        devs: &DevMap<D>,
+        devs: &DevMap,
         tx: &mpsc::Sender<Req>,
-        view: &SharedView<D>,
+        view: &SharedView,
         gen: u64,
         server: bool,
     ) -> (Vec<JoinHandle<()>>, watch::Sender<bool>) {
@@ -452,8 +456,9 @@ impl<D: Driver> Framework<D> {
                     .filter_map(|id| run.paths.get(id).cloned())
                     .collect();
                 tickers.push(tokio::spawn(
-                    poll_ticker::<D>(
+                    poll_ticker(
                         Ticker {
+                            drv: self.drv,
                             ctx: self.ctx.clone(),
                             view: view.clone(),
                             tx: tx.clone(),
@@ -471,7 +476,7 @@ impl<D: Driver> Framework<D> {
                     .in_current_span(),
                 ));
             }
-            if let Some(period) = D::ping_period(&run.cfg) {
+            if let Some(period) = self.drv.ping_period(&*run.cfg) {
                 tickers.push(tokio::spawn(
                     ping_ticker(tx.clone(), dev.clone(), gen, period, rx.clone()).in_current_span(),
                 ));
@@ -503,7 +508,7 @@ impl<D: Driver> Framework<D> {
             }
             (Some(cfg), true) => {
                 let cfg = cfg.clone();
-                let server = D::is_server(&cfg);
+                let server = self.drv.is_server(&*cfg);
                 let devs = Arc::new(self.dev_map(name));
                 for (d, e) in &c.devices {
                     let base = format!("{name}/{d}");
@@ -523,12 +528,13 @@ impl<D: Driver> Framework<D> {
                 let note = NoteSlot::default();
                 let (stop, stop_rx) = watch::channel(false);
                 let book = diag::new_book(c.devices.keys());
-                let flusher = D::DIAGNOSTICS.then(|| {
+                let flusher = self.drv.diagnostics().then(|| {
                     let (nudge, nudges) = mpsc::channel(16);
                     let task = tokio::spawn(
-                        diag::flusher::<D>(
+                        diag::flusher(
                             self.ctx.clone(),
                             name.to_owned(),
+                            self.drv.diag_extra(),
                             book.clone(),
                             nudges,
                             stop_rx.clone(),
@@ -545,7 +551,8 @@ impl<D: Driver> Framework<D> {
                     since: tokio::time::Instant::now(),
                 }));
                 let owner = tokio::spawn(
-                    owner::<D>(
+                    owner(
+                        self.drv,
                         self.ctx.clone(),
                         name.to_owned(),
                         cfg,
@@ -602,7 +609,7 @@ impl<D: Driver> Framework<D> {
 
     /// The driver action `action` on the node at `parts`, if it has one.
     pub(super) fn find_action(&self, parts: &[String], action: &str) -> Option<FoundAction> {
-        let server = self.conns.get(parts.first()?)?.server();
+        let server = self.conns.get(parts.first()?)?.server(self.drv);
         let (conn, dev, level, kind) = match parts {
             [c] => (c, None, Level::Connection, &self.conns.get(c)?.slot.kind),
             [c, d] => (
@@ -613,7 +620,7 @@ impl<D: Driver> Framework<D> {
             ),
             _ => return self.find_point_action(parts, action),
         };
-        driver_actions::<D>(server, level, kind)
+        driver_actions(self.drv, server, level, kind)
             .into_iter()
             .find(|(n, _)| *n == action)
             .map(|(_, m)| FoundAction {
@@ -632,11 +639,11 @@ impl<D: Driver> Framework<D> {
             return None;
         };
         let c = self.conns.get(conn)?;
-        if c.server() {
+        if c.server(self.drv) {
             return None;
         }
-        let cfg = c.devices.get(dev)?.points.get(id)?.slot.cfg.as_ref()?;
-        point_actions::<D>(cfg)
+        let cfg = c.devices.get(dev)?.points.get(id)?.slot.cfg.as_deref()?;
+        point_actions(self.drv, cfg)
             .into_iter()
             .find(|(n, _)| *n == action)
             .map(|(_, m)| FoundAction {
@@ -670,7 +677,7 @@ impl<D: Driver> Framework<D> {
         // A device action whose answer is a folder to import (ADR 0059):
         // the link task imports it and answers the caller.
         let import = match (&dev, &point) {
-            (Some(d), None) if D::reads_folder(action) => {
+            (Some(d), None) if self.drv.reads_folder(action) => {
                 Some((self.ctx.clone(), conn.clone(), d.clone(), action.to_owned()))
             }
             _ => None,
@@ -730,7 +737,7 @@ impl<D: Driver> Framework<D> {
                 let _ = match rx.await {
                     Ok(Ok(v)) => match import {
                         Some((ctx, conn, dev, action)) => {
-                            let ev = FwEvent::<D>::Import {
+                            let ev = FwEvent::Import {
                                 conn,
                                 gen,
                                 dev,
@@ -768,7 +775,7 @@ impl<D: Driver> Framework<D> {
     /// returns. It waits only for a publish in progress (no device I/O).
     pub(super) async fn replan(&mut self, conn: &str) {
         let devs = Arc::new(self.dev_map(conn));
-        let server = self.conns.get(conn).is_some_and(ConnEntry::server);
+        let server = self.conns.get(conn).is_some_and(|c| c.server(self.drv));
         let Some(run) = self.conns.get_mut(conn).and_then(|c| c.run.take()) else {
             return;
         };
@@ -857,7 +864,7 @@ impl<D: Driver> Framework<D> {
         Value::Map(m)
     }
 
-    pub(super) fn conn_mut(&mut self, name: &str) -> Result<&mut ConnEntry<D>> {
+    pub(super) fn conn_mut(&mut self, name: &str) -> Result<&mut ConnEntry> {
         self.conns
             .get_mut(name)
             .ok_or_else(|| LinkError::not_found(name.to_owned()))
@@ -865,7 +872,7 @@ impl<D: Driver> Framework<D> {
 }
 
 /// Stop a connection's owner and tickers; returns after they ended.
-pub(super) async fn stop_run<D: Driver>(run: ConnRun<D>) {
+pub(super) async fn stop_run(run: ConnRun) {
     let _ = run.tick_stop.send(true);
     let _ = run.stop.send(true);
     for t in run.tickers {

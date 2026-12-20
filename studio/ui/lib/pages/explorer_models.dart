@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 
 import '../alerts/read_fail.dart';
@@ -356,6 +357,71 @@ final class HistoryRowVm extends Equatable {
 
   @override
   List<Object?> get props => [time, value, mark];
+}
+
+/// One value of the node on screen that the historian records: a row of
+/// the History tab while no point is picked; a click opens its history.
+final class HistoryPointVm extends Equatable {
+  const HistoryPointVm({
+    required this.id,
+    required this.name,
+    this.display,
+    this.unit,
+    this.value,
+  });
+
+  /// The point's key.
+  final String id;
+  final String name;
+  final String? display;
+  final String? unit;
+
+  /// The live value as the user reads it, without its unit; null: `—`.
+  final String? value;
+
+  @override
+  List<Object?> get props => [id, name, display, unit, value];
+}
+
+/// The History tab of a node with no point picked
+/// (docs/design/specs/explorer.md §3b).
+sealed class RecordedPointsVm extends Equatable {
+  const RecordedPointsVm();
+}
+
+/// Its values the historian records, a click opening one's history; empty
+/// while the node's values are not listed yet (nothing is drawn).
+final class SomeRecordedVm extends RecordedPointsVm {
+  const SomeRecordedVm(this.points);
+
+  final IList<HistoryPointVm> points;
+
+  @override
+  List<Object?> get props => [points];
+}
+
+/// None of its values is recorded: [how] one gets recorded.
+final class NoneRecordedVm extends RecordedPointsVm {
+  const NoneRecordedVm(this.how);
+
+  final NoRecordedPoints how;
+
+  @override
+  List<Object?> get props => [how];
+}
+
+/// How a value gets recorded, for the role on screen.
+enum NoRecordedPoints {
+  /// The role reaches `sys`: it adds a watch on the History screen.
+  addWatch,
+
+  /// It does not: an administrator does.
+  askAdmin;
+
+  String get how => switch (this) {
+    addWatch => S.current.noRecordedHow,
+    askAdmin => S.current.noRecordedAsk,
+  };
 }
 
 /// One record of the Audit tab.

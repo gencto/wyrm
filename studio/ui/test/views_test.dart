@@ -27,6 +27,8 @@ import 'package:ui/views/view_surface.dart';
 import 'package:ui/views/view_symbol.dart';
 import 'package:ui/views/view_trend.dart';
 
+import 'frames/fixed_trend_format.dart';
+
 const _sim = 'wy/plant/downstream/bacnet/sim';
 const _cpu = 'wy/plant/downstream/s7/plc1/cpu';
 const _plc = 'wy/plant/downstream/modbus/plc1';
@@ -66,12 +68,12 @@ Map<String, Object?> _plant({double temp = 21.5, double sp = 20}) => {
   '/~meta/${_esc('$_cpu/temp')}/unit': '°C',
 };
 
-TrendFormat _format() => TrendFormat(
+TrendFormat _format() => FixedTrendFormat(
   locale: 'test',
-  clock: (t) => '12:00',
-  clockSeconds: (t) => '12:00:00',
-  day: (t) => 'Thu 12 Nov',
-  weekday: (t) => 'Thu',
+  clockOf: (t) => '12:00',
+  clockSecondsOf: (t) => '12:00:00',
+  dayOf: (t) => 'Thu 12 Nov',
+  weekdayOf: (t) => 'Thu',
 );
 
 final _fired = <ViewActionVm>[];
@@ -421,7 +423,10 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.bySemanticsLabel(S.current.viewsRunning), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(S.current.viewsActionRunning),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Reset S7 marker word'));
       await tester.pump();
       expect(_fired, isEmpty);
@@ -430,7 +435,7 @@ void main() {
         _app(_lines('demo-plant.a2ui.jsonl'), _plant()),
       );
       await tester.pump();
-      expect(find.bySemanticsLabel(S.current.viewsRunning), findsNothing);
+      expect(find.bySemanticsLabel(S.current.viewsActionRunning), findsNothing);
       await tester.tap(find.text('Reset S7 marker word'));
       await tester.pump();
       expect(_fired.single.name, 'wyrm.set');

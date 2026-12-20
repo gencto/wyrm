@@ -1,5 +1,6 @@
 //! Varbind values → point values (`conv`), and point values → SET values.
 
+use wyrm_core::value::whole;
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_sdk::driver::ParamEnum;
 use wyrm_link_sdk::ParamEnum;
@@ -123,9 +124,43 @@ fn malformed(tag: u8) -> &'static str {
     }
 }
 
-fn mismatch(conv: Conv, v: &SnmpValue) -> String {
-    format!("conv {}: cannot convert a {}", conv.name(), v.type_name())
+fn mismatch(conv: Conv, v: &SnmpValue) -> ConvError {
+    ConvError::Mismatch {
+        conv,
+        got: v.type_name(),
+    }
 }
+
+/// Why a varbind gives no value, or a value no SET.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConvError {
+    /// The agent's exception or a malformed encoding ([`exception`]).
+    Agent(&'static str),
+    /// A varbind of a type that `conv` does not take.
+    Mismatch { conv: Conv, got: &'static str },
+    /// A SET value of the wrong kind (`expected a string`, …).
+    Expected(&'static str),
+    /// A SET number that does not fit the type (`INTEGER (32 bits)`, `Gauge32`).
+    DoesNotFit {
+        raw: f64,
+        ty: &'static str,
+        why: String,
+    },
+}
+
+impl std::fmt::Display for ConvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConvError::Agent(why) | ConvError::Expected(why) => f.write_str(why),
+            ConvError::Mismatch { conv, got } => {
+                write!(f, "conv {}: cannot convert a {got}", conv.name())
+            }
+            ConvError::DoesNotFit { raw, ty, why } => write!(f, "{raw} does not fit {ty}: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for ConvError {}
 
 /// OCTET STRING as text: UTF-8 without trailing NULs, else hex pairs.
 pub fn octets_text(b: &[u8]) -> String {
@@ -175,7 +210,7 @@ fn text(v: &SnmpValue) -> Option<String> {
 }
 
 /// A counter's raw value and width (bits), for `rate_per_s`.
-pub fn counter(v: &SnmpValue) -> Result<(u64, u32), String> {
+pub fn counter(v: &SnmpValue) -> Result<(u64, u32), ConvError> {
     match v {
         SnmpValue::Counter32(x) => Ok((u64::from(*x), 32)),
         SnmpValue::Counter64(x) => Ok((*x, 64)),
@@ -200,9 +235,9 @@ pub fn rate(old: u64, new: u64, bits: u32, secs: f64, lin: Linear) -> Option<Val
 }
 
 /// Convert one varbind (not `rate_per_s`, which needs two samples).
-pub fn convert(conv: Conv, v: &SnmpValue, lin: Linear) -> Result<Value, String> {
+pub fn convert(conv: Conv, v: &SnmpValue, lin: Linear) -> Result<Value, ConvError> {
     if let Some(e) = exception(v) {
-        return Err(e.to_owned());
+        return Err(ConvError::Agent(e));
     }
     let bad = || mismatch(conv, v);
     match conv {
@@ -255,32 +290,31 @@ pub fn convert(conv: Conv, v: &SnmpValue, lin: Linear) -> Result<Value, String> 
 
 /// The SET value for `v`: numbers are scaled back (`(v − offset) / scale`,
 /// rounded) and must fit the type.
-pub fn encode_set(set: SetType, v: &Value, lin: Linear) -> Result<SnmpValue, String> {
+pub fn encode_set(set: SetType, v: &Value, lin: Linear) -> Result<SnmpValue, ConvError> {
     match set {
         SetType::OctetString => match v {
             Value::Str(s) => Ok(SnmpValue::OctetString(s.as_bytes().to_vec())),
             Value::Bytes(b) => Ok(SnmpValue::OctetString(b.clone())),
-            _ => Err("expected a string".into()),
+            _ => Err(ConvError::Expected("expected a string")),
         },
         SetType::Integer | SetType::Gauge32 => {
-            let x = v.as_f64().ok_or("expected a number")?;
+            let x = v.as_f64().ok_or(ConvError::Expected("expected a number"))?;
             if !x.is_finite() {
-                return Err("expected a finite number".into());
+                return Err(ConvError::Expected("expected a finite number"));
             }
             let raw = ((x - lin.offset) / lin.scale).round();
+            let fit = |ty, why: String| ConvError::DoesNotFit { raw, ty, why };
             match set {
-                SetType::Integer => {
-                    if raw < f64::from(i32::MIN) || raw > f64::from(i32::MAX) {
-                        return Err(format!("{raw} does not fit an INTEGER (32 bits)"));
-                    }
-                    Ok(SnmpValue::Integer(raw as i32))
-                }
-                _ => {
-                    if raw < 0.0 || raw > f64::from(u32::MAX) {
-                        return Err(format!("{raw} does not fit a Gauge32"));
-                    }
-                    Ok(SnmpValue::Gauge32(raw as u32))
-                }
+                SetType::Integer => match whole(raw).map(i32::try_from) {
+                    Ok(Ok(i)) => Ok(SnmpValue::Integer(i)),
+                    Ok(Err(e)) => Err(fit("an INTEGER (32 bits)", e.to_string())),
+                    Err(e) => Err(fit("an INTEGER (32 bits)", e.to_string())),
+                },
+                _ => match whole(raw).map(u32::try_from) {
+                    Ok(Ok(g)) => Ok(SnmpValue::Gauge32(g)),
+                    Ok(Err(e)) => Err(fit("a Gauge32", e.to_string())),
+                    Err(e) => Err(fit("a Gauge32", e.to_string())),
+                },
             }
         }
     }
@@ -329,7 +363,10 @@ mod tests {
         assert!(c(Conv::Auto, SnmpValue::Unsupported(0x47)).is_err());
         for conv in [Conv::Auto, Conv::String, Conv::Gauge] {
             let e = c(conv, SnmpValue::Malformed(ber::INTEGER)).unwrap_err();
-            assert_eq!(e, "malformed INTEGER encoding from the agent");
+            assert_eq!(
+                e,
+                ConvError::Agent("malformed INTEGER encoding from the agent")
+            );
         }
         assert!(exception(&SnmpValue::Malformed(ber::COUNTER32)).is_some());
         assert_eq!(
@@ -372,7 +409,7 @@ mod tests {
             SnmpValue::NoSuchInstance,
             SnmpValue::EndOfMibView,
         ] {
-            let err = c(Conv::Auto, e).unwrap_err();
+            let err = c(Conv::Auto, e).unwrap_err().to_string();
             assert!(err.starts_with("no") || err.starts_with("end"), "{err}");
         }
     }

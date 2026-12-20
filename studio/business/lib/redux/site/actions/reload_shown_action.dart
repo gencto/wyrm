@@ -1,13 +1,20 @@
+import '../../access/actions/retrieve_access_action.dart';
 import '../../app_state.dart';
 import '../../assistant/actions/load_assistant_action.dart';
 import '../../backups/actions/retrieve_backups_action.dart';
 import '../../common/action.dart';
+import '../../historian/actions/retrieve_historian_action.dart';
 import '../../links/actions/retrieve_links_action.dart';
 import '../../packages/actions/retrieve_packages_action.dart';
+import '../../peers/actions/retrieve_peers_action.dart';
 import '../../quarantine/actions/retrieve_quarantine_action.dart';
+import '../../system/actions/retrieve_profiles_action.dart';
+import '../../system/actions/retrieve_sys_about_action.dart';
+import 'retrieve_sites_action.dart';
 
-/// Reads again what a shown screen holds: after the gateway socket is back
-/// and after a site switch (`deps.reloads`, docs/studio.md §5.2). One
+/// Reads again what a shown screen holds: after the gateway socket is back,
+/// after the site on screen answers again (offline.md §5.3) and after a
+/// site switch (`deps.reloads`, docs/studio.md §5.2). One
 /// action that owns the reload and awaits its parts in parallel
 /// (studio-rules §1, §9), in place of a fire-and-forget dispatch per part.
 ///
@@ -31,6 +38,16 @@ class ReloadShownAction extends Action {
       // the Assistant reads its agent again: after a site switch it is the
       // new site's agent, with its own tasks
       if (assistant.shown) LoadAssistantAction(),
+      // What was kept while the broker did not answer is read again once
+      // it does, so a table held stale is not shown as live
+      // (docs/design/specs/offline.md §5.3): the Sites map, the
+      // switcher's sites, System's own reads, History, Access.
+      if (peers.watching != null) RetrievePeersAction(),
+      if (site.follow != null) RetrieveSitesAction(quiet: true),
+      if (system.shown) RetrieveSysAboutAction(),
+      if (system.shown && system.profiles.isNotEmpty) RetrieveProfilesAction(),
+      if (historian.follow != null) RetrieveHistorianAction(),
+      if (access.shown) RetrieveAccessAction(),
     ]);
     return null;
   }

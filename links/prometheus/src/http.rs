@@ -98,16 +98,18 @@ pub fn parse_headers(text: &str) -> Result<Vec<(HeaderName, HeaderValue)>, Strin
         let (n, v) = line
             .split_once(':')
             .ok_or_else(|| "one `Name: value` per line".to_owned())?;
-        let name = HeaderName::from_bytes(n.trim().as_bytes())
-            .map_err(|_| format!("bad header name {:?}", n.trim()))?;
+        let name = HeaderName::from_bytes(n.trim().as_bytes()).map_err(
+            |hyper::header::InvalidHeaderName { .. }| format!("bad header name {:?}", n.trim()),
+        )?;
         if RESERVED.contains(&name.as_str()) {
             return Err(format!(
                 "header {name} is not allowed here (credentials go in username/password or \
                  bearer_token)"
             ));
         }
-        let value =
-            HeaderValue::from_str(v.trim()).map_err(|_| format!("header {name}: bad value"))?;
+        let value = HeaderValue::from_str(v.trim()).map_err(
+            |hyper::header::InvalidHeaderValue { .. }| format!("header {name}: bad value"),
+        )?;
         out.push((name, value));
     }
     if out.len() > 32 {
@@ -158,7 +160,7 @@ pub fn tls_config(
             return Err("cert_pem: no certificate".into());
         }
         let key = PrivateKeyDer::from_pem_slice(key_pem.expose())
-            .map_err(|_| "key_pem: not a PEM private key".to_owned())?;
+            .map_err(|e| format!("key_pem: not a PEM private key: {}", pem_why(&e)))?;
         b.with_client_auth_cert(chain, key)
             .map_err(|e| format!("cert_pem/key_pem: {e}"))?
     };
@@ -347,8 +349,11 @@ impl Client {
         let tls = match tls {
             None => None,
             Some(cfg) => {
-                let name = ServerName::try_from(url.host.clone())
-                    .map_err(|_| format!("bad server name {}", url.host))?;
+                let name = ServerName::try_from(url.host.clone()).map_err(
+                    |rustls::pki_types::InvalidDnsNameError| {
+                        format!("bad server name {}", url.host)
+                    },
+                )?;
                 Some((TlsConnector::from(Arc::new(cfg)), name))
             }
         };
@@ -375,7 +380,7 @@ impl Client {
         let started = Instant::now();
         let mut f = tokio::time::timeout(self.timeout, self.connect_and_get())
             .await
-            .map_err(|_| FetchError::Timeout)??;
+            .map_err(|tokio::time::error::Elapsed { .. }| FetchError::Timeout)??;
         f.rtt = started.elapsed();
         Ok(f)
     }
@@ -389,7 +394,9 @@ impl Client {
         let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| FetchError::Io(format!("connect {a}: {e}")))?;
-        let _ = tcp.set_nodelay(true);
+        if let Err(e) = tcp.set_nodelay(true) {
+            tracing::debug!("prometheus: no TCP_NODELAY on {a}: {e}");
+        }
         match &self.tls {
             None => self.get(tcp).await,
             Some((connector, name)) => {
@@ -433,7 +440,7 @@ impl Client {
         }
         let req = req
             .body(Empty::<Bytes>::new())
-            .map_err(|_| FetchError::Io("bad request".into()))?;
+            .map_err(|e| FetchError::Io(format!("bad request: {e}")))?;
         let resp = sender.send_request(req).await.map_err(io_err)?;
         let status = resp.status();
         if !status.is_success() {
@@ -512,6 +519,20 @@ pub fn auth_header(username: &str, password: &Secret, bearer: &Secret) -> Option
     let mut v = HeaderValue::from_bytes(&text).ok()?;
     v.set_sensitive(true);
     Some(v)
+}
+
+/// Why a PEM text did not read, without its content: two of the library's
+/// errors carry a line of the text, and the text here is a private key.
+fn pem_why(e: &rustls::pki_types::pem::Error) -> &'static str {
+    use rustls::pki_types::pem::Error as E;
+    match e {
+        E::MissingSectionEnd { .. } => "a section has no END line",
+        E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
+        E::Base64Decode(_) => "the base64 does not decode",
+        E::NoItemsFound => "no private key in it",
+        E::SectionTooLarge => "a section is too large",
+        _ => "unreadable",
+    }
 }
 
 #[cfg(test)]

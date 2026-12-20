@@ -44,7 +44,7 @@ wyrm_core::name_enum! {
     pub enum Category as "link category" {
         /// Devices and systems the site reads and writes.
         Equipment => "Equipment",
-        /// Cloud and IoT platforms the site's values go to (`uplink`).
+        /// Cloud and IoT platforms the site's values go to (the `uplink-<platform>` links).
         Platforms => "Platforms",
         /// Databases the site's history goes to.
         HistorySync => "History sync",

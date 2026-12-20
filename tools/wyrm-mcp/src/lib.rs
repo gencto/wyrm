@@ -15,6 +15,8 @@
 
 pub mod check;
 #[cfg(feature = "gateway")]
+mod decode;
+#[cfg(feature = "gateway")]
 pub mod gateway;
 #[cfg(feature = "gateway")]
 pub mod gw;

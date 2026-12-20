@@ -37,7 +37,7 @@ Future<String?> putProfile(BuildContext context) async {
       child: ActionForm(
         fields: [
           ParamFieldVm(
-            id: 'name',
+            id: _Field.profileName.key,
             label: S.current.sysProfileName,
             kind: ParamKind.text,
             value: base.contains(':') ? TextValue(base) : const NoValue(),
@@ -48,7 +48,7 @@ Future<String?> putProfile(BuildContext context) async {
         ],
         submit: S.current.sysPut,
         onSubmit: (values) {
-          final name = switch (values['name']) {
+          final name = switch (values[_Field.profileName.key]) {
             TextValue(:final text) => text.trim(),
             _ => '',
           };
@@ -69,4 +69,13 @@ Future<String?> putProfile(BuildContext context) async {
     ),
   );
   return put;
+}
+
+/// The field of the dialog, by the name the form gives its value.
+enum _Field {
+  profileName('name');
+
+  const _Field(this.key);
+
+  final String key;
 }

@@ -7,7 +7,7 @@ site       = seg
 branch     = "downstream/" link ("/" path)? ("/" suffix)?
            | "downstream/" site ("/connected")? ("/" suffix)?  ; downstream broker node
            | "upstream/" site ("/connected")? ("/" suffix)?    ; upstream broker node
-           | "dataflows/" flowid ("/" ("~def" | "~meta" | "~val" | "~act/" name | "nodes/" seg "/" suffix))?
+           | "dataflows/" flowid ("/" ("~def" | "~meta" | "~val" | "~act/" name | "nodes/" seg "/" suffix | "progress/" seg "/" suffix))?
            | "storage" ("/" path)? ("/" suffix)?                ; broker storage (0.2.2)
            | "pub/" profile "/~meta"
            | "sys/" syspath
@@ -36,6 +36,8 @@ profile    = "wy:" seg ; або "<vendor>:" seg
 Downstream — те, що підключається до брокера: лінки і брокери нижчих сайтів; їх вузли поруч у `downstream/`. Брокер сайту `d`, що підключається до нас, — вузол `wy/<site>/downstream/<d>`. Upstream — брокери, до яких підключається наш: `wy/<site>/upstream/<u>`. Ці вузли — посилання, а не копії: `is = wy:broker`, `attr.site`, `attr.root = "wy/<peer>"` і bool-точка `connected` (liveliness `wy/<peer>/sys/broker`). Ключі сусіда лишаються під його власним ім'ям (`wy/<peer>/…`); клієнт іде за `attr.root`. Id лінка не може збігатися з іменем downstream-сайту.
 
 Запити згори (0.2.3, ADR 0018; 0.2.9): upstream може надсилати `~set` і `~act` у `downstream`, `dataflows`, `storage` нижчого сайту завжди, а в `sys` — лише коли нижчий сайт дозволив це для цього upstream (`allow_config`). Рівень на `downstream`, `dataflows`, `storage` — `write`; з `allow_config` — `config` (дії лінків Export, Edit, Stop тощо), як і на `sys`. `ptok` такого запиту має `site` нижчого сайту і підписаний ключем upstream. Брокер публікує ключі, якими підписують запити до нижчих сайтів, у `wy/<site>/sys/signing_keys` (`{write: {<site>: [hex…]}, config: {…}}`: свої і ті, що взяв від своїх upstream; у `config` — лише від upstream, яким він дозволив `config`); нижчий сайт довіряє їм лише у своїх межах і на своїх рівнях. Дію `hello` (ключ лінка, без `ptok`) згори не пропускає ACL.
+
+Флоу згори (0.2.41, ADR 0075): нижчий сайт може дозволити флоу upstream'а дії `config` на своєму `sys` і `downstream` — перемикач `allow_flow_config` того самого upstream (`peers.upstream[].allow_flow_config` у `wyrmd.json5`, `sys/upstream/<u>/allow_flow_config`, default false). Він діє лише разом з `allow_config`, і його ставлять лише на самому нижчому сайті, не запитом згори. `sys/signing_keys` має третій набір `flow_config: {<site>: [hex…]}`: ключ флоу самого broker'а, поки в нього є флоу з цілями на сайтах нижче, і ключі флоу, взяті від upstream, яким broker дозволив `allow_flow_config` (так кожен проміжний сайт вирішує сам). Нижчий сайт довіряє ключам `flow_config` лише від upstream з обома перемикачами, на рівні `config`, у межах `wy/<site>/sys` і `wy/<site>/downstream` — не в `dataflows`, не в `storage`. Відповідь без `flow_config` (broker до 0.2.41) означає порожній набір.
 
 ## Селектори
 `key?param=value&...` — параметри **не** впливають на маршрутизацію. Визначені:

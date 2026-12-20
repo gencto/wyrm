@@ -368,14 +368,14 @@ pub fn unwrap(apdu: &[u8]) -> Option<Result<(GloTag, &[u8]), CipherError>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use wyrm_core::hex;
 
     /// The worked example of the Green Book (DLMS UA 1000-2, 9.2.7.2.4):
     /// EK `000102…0F`, AK `D0D1…DF`, system title `4D4D4D0000BC614E`,
     /// IC `01234567`, the plain text a Get of the clock's time.
-    fn example() -> (Keys, SystemTitle, u32, Vec<u8>) {
+    pub(crate) fn example() -> (Keys, SystemTitle, u32, Vec<u8>) {
         let ek = hex::decode_array::<16>("000102030405060708090A0B0C0D0E0F").unwrap();
         let ak = hex::decode_array::<16>("D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF").unwrap();
         let title = hex::decode_array::<8>("4D4D4D0000BC614E").unwrap();

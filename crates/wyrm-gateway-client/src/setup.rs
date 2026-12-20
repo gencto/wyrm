@@ -179,7 +179,7 @@ impl Pending {
             403 => return Err(SetupError::WrongCode),
             400 => {
                 return Err(SetupError::Rejected(
-                    crate::text_field(&v, "message").unwrap_or_else(|| "no reason given".into()),
+                    crate::decode::text(v, "message").unwrap_or_else(|_| "no reason given".into()),
                 ))
             }
             429 => return Err(SetupError::RateLimited),
@@ -196,8 +196,8 @@ impl Pending {
         let (st, v) = http_with(&self.ep, "/api/login", None, Some(&body), timeout)
             .await
             .map_err(login)?;
-        let session = match (st, crate::text_field(&v, "session")) {
-            (200, Some(s)) => s,
+        let session = match (st, crate::decode::text(v, "session")) {
+            (200, Ok(s)) => s,
             (st, _) => return Err(login(Error::Transport(format!("/api/login: HTTP {st}")))),
         };
         let gw = Gateway {

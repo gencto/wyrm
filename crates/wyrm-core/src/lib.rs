@@ -10,6 +10,7 @@ pub mod attachment;
 pub mod audit;
 pub mod clock;
 pub mod codec;
+pub mod decode;
 pub mod display;
 pub mod files;
 pub mod hex;

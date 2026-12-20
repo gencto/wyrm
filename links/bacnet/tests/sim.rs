@@ -1425,7 +1425,7 @@ async fn an_unsolicited_i_am_does_not_move_a_binding() {
         segmentation: 3,
         vendor_id: 1,
     }));
-    let frame = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n);
+    let frame = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n).unwrap();
     for _ in 0..5 {
         evil.send_to(&frame, ("127.0.0.1", port)).await.unwrap();
         tokio::time::sleep(Duration::from_millis(30)).await;

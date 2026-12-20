@@ -1,4 +1,5 @@
 import 'package:async_redux/async_redux.dart';
+import 'package:equatable/equatable.dart';
 import 'package:models/task_state.dart';
 
 import '../../app_state.dart';
@@ -16,7 +17,7 @@ class AgentTasksDispatcher implements AgentTasksServiceListener {
   /// suggestions, whether the model reviews the run and the task that
   /// replaced it, as last heard: when any moves, the record has something
   /// new (a review ends with the state still `failed`).
-  final _seen = <String, (int, int, int, int, bool, String?)>{};
+  final _seen = <String, _RunHeard>{};
 
   /// A stream listener does not wait (studio-rules §1): what was heard is
   /// one action, which reads the task's record again when it is the one on
@@ -35,14 +36,17 @@ class AgentTasksDispatcher implements AgentTasksServiceListener {
     TaskStateHeardAction(
       id,
       state,
-      moved: _moved(id, (
-        step,
-        finished,
-        suggestions,
-        findings,
-        reviewing,
-        replacedBy,
-      )),
+      moved: _moved(
+        id,
+        _RunHeard(
+          step: step,
+          finished: finished,
+          suggestions: suggestions,
+          findings: findings,
+          reviewing: reviewing,
+          replacedBy: replacedBy,
+        ),
+      ),
       step: step,
       reviewing: reviewing,
       replacedBy: replacedBy,
@@ -50,9 +54,39 @@ class AgentTasksDispatcher implements AgentTasksServiceListener {
   );
 
   /// Whether the run of [id] moved since it was last heard ([now] kept).
-  bool _moved(String id, (int, int, int, int, bool, String?) now) {
+  bool _moved(String id, _RunHeard now) {
     final moved = _seen[id] != now;
     _seen[id] = now;
     return moved;
   }
+}
+
+/// What was last heard of a task's run: when any of it moves, its record
+/// has something new.
+final class _RunHeard extends Equatable {
+  const _RunHeard({
+    required this.step,
+    required this.finished,
+    required this.suggestions,
+    required this.findings,
+    required this.reviewing,
+    required this.replacedBy,
+  });
+
+  final int step;
+  final int finished;
+  final int suggestions;
+  final int findings;
+  final bool reviewing;
+  final String? replacedBy;
+
+  @override
+  List<Object?> get props => [
+    step,
+    finished,
+    suggestions,
+    findings,
+    reviewing,
+    replacedBy,
+  ];
 }

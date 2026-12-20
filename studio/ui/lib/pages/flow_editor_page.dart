@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +16,8 @@ import '../flows/flow_block_view.dart';
 import '../flows/flow_canvas.dart';
 import '../flows/flow_intents.dart';
 import '../flows/flow_menu.dart';
+import '../flows/flow_pipeline_button.dart';
+import '../flows/flow_pipeline_view.dart';
 import '../flows/flow_status.dart';
 import '../flows/flow_viewer.dart';
 import '../flows/scope_prompt.dart';
@@ -30,6 +34,7 @@ import '../overlays/value_viewer.dart';
 import '../shell/window_bar.dart';
 import '../shell/wyrm_logo.dart';
 import '../theme/extensions/colors.dart';
+import '../theme/shades.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
@@ -116,8 +121,15 @@ class FlowEditorPage extends StatelessWidget {
     this.onRun,
     this.onForm,
     this.onOpenInside,
+    this.pipeline,
     super.key,
   });
+
+  /// The pipeline of the flow (ADR 0076, spec flow-progress.md §3): its
+  /// last run and its steps, whether the popup shows and what it does.
+  /// Given, the top bar has the pipeline button beside Validate, off while
+  /// the run has no step; null: no button.
+  final FlowPipelineHostVm? pipeline;
 
   /// The custom blocks the canvas is inside of, outermost first (spec
   /// §20): the path reads `Flows › <flow> › <block> …`, each part a link
@@ -456,6 +468,12 @@ class FlowEditorPage extends StatelessWidget {
                             ),
                           ],
                         ),
+                        if (pipeline case final p?)
+                          FlowPipelineButton(
+                            onPressed: p.pipeline.run.steps.isEmpty
+                                ? null
+                                : p.onOpen,
+                          ),
                         Button.secondary(
                           label: S.current.validate,
                           onPressed: onValidate,
@@ -489,6 +507,7 @@ class FlowEditorPage extends StatelessWidget {
               child: Stack(
                 children: [
                   Positioned.fill(child: _panels(context, deployOn)),
+                  if (pipeline case final p? when p.open) ..._pipeline(p),
                   if (viewer case final v?)
                     Positioned.fill(
                       child: ValueViewer(
@@ -519,6 +538,61 @@ class FlowEditorPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// The pipeline popup over the editor: a barrier that closes it, and
+  /// the popup in the middle of the body, as big as its steps within the
+  /// bounds of [AppSizes.flowPipelineWidth] and
+  /// [AppSizes.flowPipelineHeightShare], [AppSizes.flowPipelineMargin]
+  /// from the body's edges.
+  List<Widget> _pipeline(FlowPipelineHostVm p) {
+    final close = p.onClose ?? () {};
+    return [
+      Positioned.fill(
+        child: GestureDetector(
+          onTap: close,
+          child: const ColoredBox(color: Shades.barrier),
+        ),
+      ),
+      Positioned.fill(
+        child: CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+          child: Focus(
+            autofocus: true,
+            child: LayoutBuilder(
+              builder: (context, body) {
+                const margins = 2 * AppSizes.flowPipelineMargin;
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(
+                        0,
+                        math.min(
+                          AppSizes.flowPipelineWidth,
+                          body.maxWidth - margins,
+                        ),
+                      ),
+                      maxHeight: math.max(
+                        0,
+                        math.min(
+                          body.maxHeight * AppSizes.flowPipelineHeightShare,
+                          body.maxHeight - margins,
+                        ),
+                      ),
+                    ),
+                    child: FlowPipelineView(
+                      vm: p.pipeline,
+                      onClose: close,
+                      onStep: p.onStep,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 
   /// A command of the canvas: the page's own two, the rest to the

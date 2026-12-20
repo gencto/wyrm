@@ -10,8 +10,10 @@ sequenceDiagram
     actor User
     participant UI as FlowsPage
     participant VM as FlowsPageConnector
+    participant R1 as FlowRunClockConnector
     participant A1 as FollowFlowsAction
     participant A2 as SetSelectedFlowAction
+    participant A3 as TickClockAction
     participant ST as AppState
     participant NAV as Router
 
@@ -39,6 +41,11 @@ sequenceDiagram
     User->>UI: onEdit
     UI->>VM: onEdit()
     VM->>NAV: GoAction.push FlowEditorRoute(id: id)
+
+    User->>UI: FlowRunClock ▸ onTick
+    UI->>R1: onTick()
+    R1->>A3: dispatchSync
+    A3->>ST: copyWith(clock.now)
 ```
 
 | Interaction | Dispatches | Writes |
@@ -48,6 +55,7 @@ sequenceDiagram
 | `onRow` | `SetSelectedFlowAction` | `flows.selectedFlow` |
 | `onNew` | `GoAction.push` | — |
 | `onEdit` | `GoAction.push` | — |
+| `FlowRunClock ▸ onTick` | `TickClockAction` | `clock.now` |
 
 `?` marks a dispatch that only runs under a condition.
 

@@ -1412,6 +1412,32 @@ async fn the_library_keeps_custom_blocks_for_every_flow() {
         at(&rows[0], &["description"]),
         Some(&s("The mean of two values."))
     );
+    assert_eq!(at(&rows[0], &["read_only"]), None, "none read-only");
+    // a read-only input (owner 2026-12-20) is named in the row, for an editor to show
+    let ro = map(&[
+        ("nodes", map(&[("m", node("block:mean", &[]))])),
+        (
+            "inputs",
+            arr(&[
+                port("a", "to", s("m.a"), &[]),
+                port("b", "to", s("m.b"), &[("read_only", Value::Bool(true))]),
+            ]),
+        ),
+    ]);
+    put(env.client.clone(), "ro", ro).await.unwrap().unwrap();
+    let list = viewer
+        .invoke_one(&root, "list_blocks", map(&[]))
+        .await
+        .unwrap()
+        .unwrap();
+    let Value::Array(rows) = &list else {
+        panic!("{list:?}")
+    };
+    let ro_row = rows
+        .iter()
+        .find(|r| at(r, &["name"]) == Some(&s("ro")))
+        .unwrap();
+    assert_eq!(at(ro_row, &["read_only"]), Some(&arr(&[s("b")])));
     let got = viewer
         .invoke_one(&root, "get_block", map(&[("name", s("twice"))]))
         .await

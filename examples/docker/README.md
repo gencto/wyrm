@@ -2,7 +2,7 @@
 
 A Linux container with the CI toolchain, Mosquitto and PostgreSQL. It runs the
 three-site demo (`examples/demo`) on loopback inside the container, so the
-gateways, the uplink (ADR 0035) and the alarm sinks (ADR 0034) can be tested
+gateways, the platform links (ADR 0035, 0074) and the alarm sinks (ADR 0034) can be tested
 end to end with `wyrm-agent` (ADR 0033).
 
 The repository is mounted read-only at `/src`. Builds go to the named volume
@@ -22,7 +22,7 @@ Inside the container:
 for s in central:8445 edge:8444 plant:8446; do
   wyr probe --gateway http://127.0.0.1:${s##*:} --site ${s%%:*}
 done
-# alarms on edge, then the uplink and the alarm export (check, then --apply)
+# alarms on edge, then the platform links and the alarm export (check, then --apply)
 wyrm-agent --gateway http://127.0.0.1:8445 run /src/examples/agent/alarms.json --apply
 wyrm-agent --gateway http://127.0.0.1:8445 run /src/examples/agent/uplink-and-alarm-export.json --apply
 # what reached the platforms

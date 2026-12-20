@@ -12,7 +12,7 @@ Start with the root [README](../README.md): what WYRM is, a quick start with one
 | [scheduler.md](scheduler.md) | switch equipment on a weekly schedule, with special days and overrides |
 | [dql.md](dql.md) | collect values from many points into one table, or write them on to a target |
 | [alarm.md](alarm.md) | raise alarms from points (range, boolean, staleness, quality), acknowledge them, send the records to a central database |
-| [uplink.md](uplink.md) | send live values to an MQTT broker (UNS), a Sparkplug B host, ThingsBoard, Azure IoT Hub or AWS IoT Core |
+| [uplink.md](uplink.md) | the platform links: send live values to an MQTT broker (UNS), a Sparkplug B host, ThingsBoard, Azure IoT Hub, AWS IoT Core or Home Assistant |
 | [messenger.md](messenger.md) | send alarms and reports to chat platforms from templates and recipients; [telegram.md](telegram.md): paired users read and set points; [slack.md](slack.md): mrkdwn and Block Kit |
 | [../deploy/docker](../deploy/docker/README.md) | run the broker and links in minimal `scratch` containers; image sizes and memory |
 | [filestores.md](filestores.md) | connect S3, Google Drive, WebDAV or a local directory and move files |
@@ -31,8 +31,10 @@ Start with the root [README](../README.md): what WYRM is, a quick start with one
 | [bacnet.md](bacnet.md) | BACnet/IP devices |
 | [knx.md](knx.md) | KNX installations over KNXnet/IP (tunnelling and routing) |
 | [dnp3.md](dnp3.md) | DNP3 outstations as a master: TCP, serial, outstations that dial in, register book |
+| [iec104.md](iec104.md) | IEC 60870-5-104 as a controlling or a controlled station, and IEC 60870-5-101 lines (serial or TCP) as a controlling station: interrogation, spontaneous data, commands, register book |
 | [dlms.md](dlms.md) | DLMS/COSEM (IEC 62056) meters: wrapper, HDLC, optical probe, dial-in, object list as register book |
 | [mbus.md](mbus.md) | Wired M-Bus meters (EN 13757): serial or TCP gateway, scans, register book |
+| [can.md](can.md) | CAN / CAN FD over SocketCAN or a cannelloni bridge: DBC signals, J1939, DM1, CANopen |
 | [opcua.md](opcua.md) | OPC UA servers |
 | [s7.md](s7.md) | Siemens S7 PLCs |
 | [snmp.md](snmp.md) | SNMP v2c and v3 agents |

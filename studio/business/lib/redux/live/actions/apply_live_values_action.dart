@@ -1,4 +1,5 @@
 import 'package:models/live_value.dart';
+import 'package:models/site_reach.dart';
 
 import '../../../wyrm/failures.dart';
 import '../../../wyrm/mappers/live_overlay_mapper.dart';
@@ -8,6 +9,7 @@ import '../../flows/actions/apply_flow_values_action.dart';
 import '../../flows/actions/retrieve_flow_defs_action.dart';
 import '../../historian/actions/append_samples_action.dart';
 import '../../problems/actions/resolve_stream_action.dart';
+import '../../site/actions/reload_shown_action.dart';
 import 'set_live_values_action.dart';
 
 /// One batch of the live values service ([changed]: the changed keys only;
@@ -35,6 +37,9 @@ class ApplyLiveValuesAction extends Action {
         root,
         outputs: {
           for (final o in [...?peers.outputs]) o.path,
+          // the upstreams of the output picked show the same leaves
+          if (peers.outputTree case final tree?)
+            for (final u in tree.upstreams) '${tree.link}/$u',
         },
       );
     }
@@ -52,8 +57,15 @@ class ApplyLiveValuesAction extends Action {
         dispatchSync(ResolveStreamAction(site), notify: false);
       }
     }
+    // The site on screen was away and answers again: what was held while
+    // it did not is read again (docs/design/specs/offline.md §5.3).
+    final viewed = site.viewed ?? '';
+    final wasAway = site.reachOf(viewed) == SiteReach.away;
     // The values last: the one step that notifies, for all of the above.
     dispatchSync(SetLiveValuesAction(changed));
+    if (wasAway && site.reachOf(viewed) == SiteReach.reached) {
+      await dispatchAndWait(ReloadShownAction());
+    }
     if (flows.unread.isNotEmpty) {
       await dispatchAndWait(RetrieveFlowDefsAction(flows.unread));
     }

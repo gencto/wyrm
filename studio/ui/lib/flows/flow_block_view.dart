@@ -15,6 +15,8 @@ import '../theme/typography.dart';
 import 'block_palette.dart';
 import 'field_word.dart';
 import 'flow_intents.dart';
+import 'flow_progress.dart';
+import 'flow_step_mark.dart';
 
 /// What a block is (spec §3 header chip): a point of the tree, logic, a
 /// sink, an action of the tree, an own block.
@@ -240,9 +242,16 @@ final class FlowBlockVm extends Equatable {
     this.selected = false,
     this.preview = false,
     this.openable = false,
+    this.step,
   });
 
   final String id;
+
+  /// The state of the step a `step` or `step_report` block reports into
+  /// (ADR 0076): its header and border take that state's colour, as its
+  /// pill in the progress strip does, and its mark stands before the
+  /// title; null: not a step block, or no run is shown.
+  final FlowStepStateVm? step;
 
   /// The inputs or outputs block of a custom block's inside; null: a block
   /// of the flow, titled by its id.
@@ -300,6 +309,7 @@ final class FlowBlockVm extends Equatable {
     selected: selected ?? this.selected,
     preview: preview,
     openable: openable,
+    step: step,
   );
 
   /// The block's box on the canvas.
@@ -374,6 +384,7 @@ final class FlowBlockVm extends Equatable {
     selected,
     preview,
     openable,
+    step,
   ];
 }
 
@@ -418,7 +429,9 @@ class FlowBlockView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final step = vm.step;
     final (headerFill, ink) = switch (vm.kind) {
+      _ when step != null => (step.tint(c), step.ink(c)),
       .node => (c.goodTint, c.good),
       .logic => (c.ground4, c.text2),
       .sink => (c.ground4, c.emberSoft),
@@ -431,7 +444,7 @@ class FlowBlockView extends StatelessWidget {
         color: c.ground2,
         borderRadius: const BorderRadius.all(Radius.circular(AppRadii.control)),
         border: .all(
-          color: vm.selected ? c.ember : c.line2,
+          color: vm.selected ? c.ember : (step?.line(c) ?? c.line2),
           width: vm.selected ? 1.5 : 1,
         ),
         boxShadow: [
@@ -477,6 +490,7 @@ class FlowBlockView extends StatelessWidget {
                       ).copyWith(height: LineHeights.pageTitle),
                     ),
                   ),
+                  if (step != null) FlowStepMark(state: step),
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: vm.width * 0.55),
                     child: Text(

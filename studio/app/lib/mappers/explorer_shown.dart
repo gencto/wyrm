@@ -55,7 +55,7 @@ final class ExplorerShown extends Equatable {
     required this.range,
     required this.trend,
     required this.historyRows,
-    required this.historyNoPoint,
+    required this.recorded,
     required this.historyFailed,
     required this.auditRows,
     required this.auditNote,
@@ -103,7 +103,9 @@ final class ExplorerShown extends Equatable {
   final HistoryRangeTag range;
   final TrendVm? trend;
   final IList<HistoryRowVm> historyRows;
-  final bool historyNoPoint;
+
+  /// The History tab's recorded values while no point is picked.
+  final RecordedPointsVm? recorded;
   final String? historyFailed;
   final IList<AuditRowVm> auditRows;
   final AuditNote? auditNote;
@@ -158,7 +160,7 @@ final class ExplorerShown extends Equatable {
     range,
     trend,
     historyRows,
-    historyNoPoint,
+    recorded,
     historyFailed,
     auditRows,
     auditNote,
@@ -237,7 +239,6 @@ ExplorerShown _shownOf(
   final sel = x.selected;
   final selection = x.selection;
   final answer = x.answer;
-  final cards = x.actionCards;
   final history = x.history;
   final point = nodes.point;
   final toolbar = sel == null
@@ -261,6 +262,7 @@ ExplorerShown _shownOf(
         (connected ? NodeState.connected : NodeState.offline).pill(
           ring: false,
         ),
+      UnknownPill() => NodeState.unknown.pill(),
       DriverPill(:final name, :final status) => StatusPillVm(
         label: name,
         tone: status.tone,
@@ -294,7 +296,10 @@ ExplorerShown _shownOf(
       LacksLevel() => const NotThere(.readFlow),
       _ => null,
     },
-    tabs: [for (final (t, n) in x.tabs) ExplorerTabVm(t.tag, count: n)].lock,
+    tabs: [
+      for (final ExplorerTabCount(:tab, :count) in x.tabs)
+        ExplorerTabVm(tab.tag, count: count),
+    ].lock,
     tab: x.tab.tag,
     toolbar: toolbar,
     selectionBar: switch (selection) {
@@ -324,7 +329,7 @@ ExplorerShown _shownOf(
     children: [for (final c in x.childRows) c.vm].lock,
     params: [for (final s in x.params) s.vm].lock,
     actionGroups: [
-      for (final (staged, cards) in [(true, cards.staged), (false, cards.now)])
+      for (final ExplorerActionGroup(:staged, :cards) in x.actionGroups)
         if (cards.isNotEmpty)
           ActionCardGroupVm(
             staged: staged,
@@ -358,7 +363,7 @@ ExplorerShown _shownOf(
       for (final h in history?.rows ?? const <ExplorerHistoryRow>[])
         HistoryRowVm(time: h.time, value: h.value, mark: h.quality?.sample),
     ].lock,
-    historyNoPoint: point == null,
+    recorded: _recorded(x, point),
     historyFailed: history?.failed,
     auditRows: [
       for (final e in x.auditRows)
@@ -387,6 +392,18 @@ ExplorerShown _shownOf(
   );
 }
 
+/// The History tab with no point picked: the node's recorded values, or
+/// how one gets recorded; nothing while its values are not listed yet.
+RecordedPointsVm? _recorded(ExplorerView x, String? point) {
+  if (point != null) {
+    return null;
+  }
+  final rows = x.recordedRows;
+  return rows.isNotEmpty || x.pointsLoading
+      ? SomeRecordedVm([for (final p in rows) p.historyVm].lock)
+      : NoneRecordedVm(x.addsWatches ? .addWatch : .askAdmin);
+}
+
 /// A tree row: its kind's icon, a link's mode and state.
 TreeRowVm _treeRow(_Read r, ExplorerTreeRow row) => TreeRowVm(
   id: row.key,
@@ -398,7 +415,7 @@ TreeRowVm _treeRow(_Read r, ExplorerTreeRow row) => TreeRowVm(
   selected: row.selected,
   marked: row.marked,
   mode: row.mode?.tag,
-  state: row.linkState?.node,
+  state: row.stateUnknown ? NodeState.unknown : row.linkState?.node,
   count: row.count,
   hasHistory: row.info?.hasHistory ?? false,
   staged: row.staged,

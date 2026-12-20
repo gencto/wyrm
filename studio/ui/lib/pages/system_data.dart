@@ -6,6 +6,9 @@ import '../models/broker_said.dart';
 import '../models/disabled.dart';
 import '../models/tone.dart';
 import '../overlays/backup_data.dart';
+import '../tables/log_table.dart' show SysLevel;
+
+export '../tables/log_table.dart' show SysLevel;
 
 // What System is drawn from (specs/system.md), as typed values: the
 // connector maps the domain into these; `SystemScreen` words them in the
@@ -223,18 +226,6 @@ final class SysTrafficData extends Equatable {
     samples,
     window,
   ];
-}
-
-/// A level of the broker's log.
-enum SysLevel {
-  error,
-  warn,
-  info,
-  debug,
-  trace;
-
-  /// The level as the broker names it.
-  String get label => name;
 }
 
 /// One line of the broker's log: its time as written and as read, level

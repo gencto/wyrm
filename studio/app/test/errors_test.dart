@@ -465,7 +465,6 @@ void main() {
         _refused(Status.busy, 'rebuilding').copyWith(retry: Object.new),
       );
       expect(vm.countdown, busyWait);
-      expect(vm.countdownLabel!(4), 'Try again in 4 s');
       expect(vm.primary, 'Try again');
       // Opened from Problems it does not.
       expect(

@@ -13,11 +13,12 @@
 use crate::auth::{Caller, Verifier};
 use crate::ctx::LinkCtx;
 use crate::error::{LinkError, Result};
-use crate::link::{Link, ReplySink, SinkItem};
+use crate::link::{kind, Conf, Fut, Kind, Link, ReplySink, Running, SinkItem};
 use crate::support::{Metrics, SecretStore};
 use ed25519_dalek::VerifyingKey;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::sync::atomic::{self, AtomicU32};
 use std::sync::Arc;
 use std::time::Duration;
@@ -193,7 +194,7 @@ impl Drop for Answering {
     }
 }
 
-enum Cmd<C> {
+enum Cmd {
     Set {
         path: String,
         value: Value,
@@ -219,7 +220,7 @@ enum Cmd<C> {
         tx: oneshot::Sender<Result<()>>,
     },
     Reconfigure {
-        cfg: C,
+        cfg: Conf,
         tx: oneshot::Sender<Result<()>>,
     },
     Stop {
@@ -229,9 +230,42 @@ enum Cmd<C> {
 
 /// A running link. Dropping it aborts the tasks; prefer [`stop`](Self::stop).
 pub struct LinkHandle<L: Link> {
+    h: Handle,
+    link: PhantomData<fn() -> L>,
+}
+
+impl<L: Link> LinkHandle<L> {
+    pub fn ctx(&self) -> &LinkCtx {
+        self.h.ctx()
+    }
+
+    /// Replace the keys this link trusts (process links: after a new
+    /// `hello`, e.g. when the broker comes back with another trust list).
+    pub fn set_trust(&self, admin_keys: Vec<VerifyingKey>, limited: Vec<crate::auth::LimitedKey>) {
+        self.h.set_trust(admin_keys, limited);
+    }
+
+    pub async fn reconfigure(&self, cfg: L::Config) -> Result<()> {
+        self.h.reconfigure(Box::new(cfg)).await
+    }
+
+    /// Stop taking requests, run `Link::stop` (≤ 10 s), drop liveliness. When it returns,
+    /// the queryable is undeclared and the driver value is dropped (whatever it owned is
+    /// released): a link started again at once on the same key is the only one that answers.
+    /// The requests the driver has finished are answered by then (streams apart), so the
+    /// session may be closed next.
+    pub async fn stop(self) {
+        let stopped: Fut<'static, ()> = Box::pin(self.h.stop());
+        stopped.await;
+    }
+}
+
+/// A running link of any type: what a [`LinkHandle`] holds. Dropping it
+/// aborts the tasks.
+pub(crate) struct Handle {
     ctx: LinkCtx,
     verifier: Arc<Verifier>,
-    cmd: mpsc::Sender<Cmd<L::Config>>,
+    cmd: mpsc::Sender<Cmd>,
     in_flight: Arc<InFlight>,
     query_task: JoinHandle<()>,
     actor: JoinHandle<()>,
@@ -239,18 +273,21 @@ pub struct LinkHandle<L: Link> {
     token: Option<LivelinessToken>,
 }
 
-impl<L: Link> LinkHandle<L> {
-    pub fn ctx(&self) -> &LinkCtx {
+impl Handle {
+    pub(crate) fn ctx(&self) -> &LinkCtx {
         &self.ctx
     }
 
-    /// Replace the keys this link trusts (process links: after a new
-    /// `hello`, e.g. when the broker comes back with another trust list).
-    pub fn set_trust(&self, admin_keys: Vec<VerifyingKey>, limited: Vec<crate::auth::LimitedKey>) {
+    /// [`LinkHandle::set_trust`].
+    pub(crate) fn set_trust(
+        &self,
+        admin_keys: Vec<VerifyingKey>,
+        limited: Vec<crate::auth::LimitedKey>,
+    ) {
         self.verifier.set_trust(admin_keys, limited);
     }
 
-    pub async fn reconfigure(&self, cfg: L::Config) -> Result<()> {
+    async fn reconfigure(&self, cfg: Conf) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.cmd
             .send(Cmd::Reconfigure { cfg, tx })
@@ -260,12 +297,8 @@ impl<L: Link> LinkHandle<L> {
             .map_err(|_| LinkError::new(Status::Closed, "link stopped"))?
     }
 
-    /// Stop taking requests, run `Link::stop` (≤ 10 s), drop liveliness. When it returns,
-    /// the queryable is undeclared and the driver value is dropped (whatever it owned is
-    /// released): a link started again at once on the same key is the only one that answers.
-    /// The requests the driver has finished are answered by then (streams apart), so the
-    /// session may be closed next.
-    pub async fn stop(mut self) {
+    /// [`LinkHandle::stop`].
+    pub(crate) async fn stop(mut self) {
         self.query_task.abort();
         self.ctx.close();
         // An abort only asks: the task is dropped when a worker gets to it, and one in
@@ -296,7 +329,7 @@ impl<L: Link> LinkHandle<L> {
     }
 }
 
-impl<L: Link> Drop for LinkHandle<L> {
+impl Drop for Handle {
     fn drop(&mut self) {
         self.ctx.close();
         self.query_task.abort();
@@ -311,10 +344,26 @@ impl<L: Link> Drop for LinkHandle<L> {
 /// driver task and the liveliness token `wy/<site>/downstream/<link>`.
 pub async fn spawn<L: Link>(
     session: Session,
-    mut cfg: LinkConfig,
+    cfg: LinkConfig,
     link_cfg: L::Config,
 ) -> Result<LinkHandle<L>> {
-    if let Some(floor) = L::call_timeout(&link_cfg) {
+    let started: Fut<'static, Result<Handle>> =
+        Box::pin(spawn_kind(session, cfg, kind::<L>(), Box::new(link_cfg)));
+    Ok(LinkHandle {
+        h: started.await?,
+        link: PhantomData,
+    })
+}
+
+/// [`spawn`] of a link type behind its [`Kind`], with the config of that
+/// type: the one copy of the runtime's start.
+pub(crate) async fn spawn_kind(
+    session: Session,
+    mut cfg: LinkConfig,
+    kind: &'static dyn Kind,
+    link_cfg: Conf,
+) -> Result<Handle> {
+    if let Some(floor) = kind.call_timeout(&*link_cfg) {
         cfg.driver_timeout = cfg.driver_timeout.max(floor);
     }
     keyspace::validate_segment(&cfg.site)?;
@@ -328,8 +377,8 @@ pub async fn spawn<L: Link>(
         is: Some(Profile::Code(is_code::LINK)),
         ..Default::default()
     }
-    .attr("driver", L::NAME)
-    .attr("version", L::VERSION)
+    .attr("driver", kind.name())
+    .attr("version", kind.version())
     .attr(crate::ctx::CHECK_ATTR, true);
     let prefix = match &cfg.root {
         Some(r) => r.clone(),
@@ -425,7 +474,7 @@ pub async fn spawn<L: Link>(
         }
         .instrument(span.clone()),
     );
-    let link = match guarded(L::start(link_cfg, ctx.clone()))
+    let link = match guarded(kind.start(link_cfg, ctx.clone()))
         .instrument(span.clone())
         .await
     {
@@ -451,7 +500,7 @@ pub async fn spawn<L: Link>(
     let watcher = cfg
         .republish_on
         .map(|key| tokio::spawn(republish_on(ctx.clone(), key).instrument(span)));
-    Ok(LinkHandle {
+    Ok(Handle {
         ctx,
         verifier,
         cmd: tx,
@@ -585,10 +634,10 @@ fn panicked() -> LinkError {
     LinkError::internal("driver panicked; the link stopped")
 }
 
-async fn run_driver<L: Link>(
+async fn run_driver(
     ctx: LinkCtx,
-    mut link: L,
-    mut rx: mpsc::Receiver<Cmd<L::Config>>,
+    mut link: Box<dyn Running>,
+    mut rx: mpsc::Receiver<Cmd>,
     mut events: mpsc::Receiver<crate::ctx::LinkEvent>,
 ) {
     // A panic leaves the driver in an unknown state: answer, mark every
@@ -725,10 +774,10 @@ async fn run_driver<L: Link>(
     }
 }
 
-struct Shared<C> {
+struct Shared {
     ctx: LinkCtx,
     verifier: Arc<Verifier>,
-    cmd: mpsc::Sender<Cmd<C>>,
+    cmd: mpsc::Sender<Cmd>,
     driver_timeout: Duration,
     answer_val: bool,
     open_actions: Vec<String>,
@@ -756,11 +805,7 @@ struct Shared<C> {
 }
 
 /// `queryable` stays declared as long as this runs.
-async fn serve<C: Send + 'static>(
-    sh: Arc<Shared<C>>,
-    queryable: Queryable<()>,
-    mut queries: mpsc::Receiver<Query>,
-) {
+async fn serve(sh: Arc<Shared>, queryable: Queryable<()>, mut queries: mpsc::Receiver<Query>) {
     let _declared = queryable;
     while let Some(q) = queries.recv().await {
         sh.route(q).await;
@@ -993,7 +1038,7 @@ async fn reply_here(q: &Query, payload: Vec<u8>, att: Attachment, express: bool)
     reply(q, &key, payload, Some(att), express).await;
 }
 
-impl<C: Send + 'static> Shared<C> {
+impl Shared {
     /// `target`: the node path, or the wildcard key of a fan-in.
     /// A profile from the followed cache, else a built-in one.
     fn profile(&self, name: &str) -> Option<ProfileDef> {
@@ -1632,7 +1677,7 @@ impl<C: Send + 'static> Shared<C> {
         Ok(())
     }
 
-    fn submit(&self, cmd: Cmd<C>) -> Result<()> {
+    fn submit(&self, cmd: Cmd) -> Result<()> {
         self.cmd.try_send(cmd).map_err(|e| match e {
             mpsc::error::TrySendError::Full(_) => LinkError::new(Status::Busy, "driver queue full"),
             mpsc::error::TrySendError::Closed(_) => {

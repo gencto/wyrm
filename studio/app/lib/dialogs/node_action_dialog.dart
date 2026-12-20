@@ -1,5 +1,5 @@
 import 'package:async_redux/async_redux.dart';
-import 'package:business/redux/app_state.dart';
+import 'package:business/redux/common/action.dart' show NextAction;
 import 'package:business/redux/nodes/actions/invoke_node_action.dart';
 import 'package:business/redux/nodes/actions/retrieve_node_detail_action.dart';
 import 'package:business/wyrm/calls.dart' show clearedNames;
@@ -23,7 +23,7 @@ Future<void> runNodeAction(
   BuildContext context,
   String key,
   String action, {
-  ReduxAction<AppState> Function()? then,
+  NextAction? then,
   String? confirm,
 }) async {
   final store = AppStore.of(context);

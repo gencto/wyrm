@@ -6,7 +6,8 @@ import 'preview_flow_action.dart';
 import 'watch_flow_action.dart';
 
 /// The flow editor of route [routeId] closes: the keys it follows are let
-/// go, and the flow's watch and the draft's preview stop.
+/// go (its progress subscription too), the flow's watch and the draft's
+/// preview stop, and the pipeline popup closes.
 class CloseFlowEditorAction extends Action {
   CloseFlowEditorAction(this.routeId);
 
@@ -20,7 +21,7 @@ class CloseFlowEditorAction extends Action {
     );
     dispatchSync(WatchFlowAction(null), notify: false);
     dispatchSync(PreviewFlowAction(stop: true), notify: false);
-    // One rebuild for the three.
-    return state;
+    // One rebuild for the three; the pipeline popup goes with the editor.
+    return state.copyWith.flowEditor(pipelineOpen: false, pipelineRow: null);
   }
 }

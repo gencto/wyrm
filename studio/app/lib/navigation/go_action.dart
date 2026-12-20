@@ -1,6 +1,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
+import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:models/workspace.dart';
 
 import 'app_router.dart';
@@ -37,7 +38,7 @@ class GoAction extends Action {
   /// Pops every route back to the root of the stack.
   factory GoAction.popUntilRoot() => GoAction._(() => appRouter.popUntilRoot());
 
-  final void Function() _navigate;
+  final VoidCallback _navigate;
 
   @override
   AppState? reduce() {

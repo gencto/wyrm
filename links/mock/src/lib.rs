@@ -65,6 +65,12 @@ impl FromParams for MockConfig {
 
 /// Folder paths, parents before children.
 pub fn folder_paths(cfg: &MockConfig) -> Vec<String> {
+    tree(cfg).0
+}
+
+/// Every folder path (parents before children) and the deepest level alone;
+/// with `depth = 0` that level is the one empty path, the link root.
+fn tree(cfg: &MockConfig) -> (Vec<String>, Vec<String>) {
     let mut out = Vec::new();
     let mut level = vec![String::new()];
     for _ in 0..cfg.depth {
@@ -82,18 +88,12 @@ pub fn folder_paths(cfg: &MockConfig) -> Vec<String> {
         }
         level = next;
     }
-    out
+    (out, level)
 }
 
 /// Point paths, index = point number.
 pub fn point_paths(cfg: &MockConfig) -> Vec<String> {
-    let leaves: Vec<String> = if cfg.depth == 0 {
-        vec![String::new()]
-    } else {
-        let all = folder_paths(cfg);
-        let leaf_count = cfg.fanout.max(1).pow(cfg.depth as u32);
-        all[all.len() - leaf_count..].to_vec()
-    };
+    let leaves = tree(cfg).1;
     (0..cfg.points)
         .map(|k| {
             let leaf = &leaves[k % leaves.len()];
@@ -196,16 +196,24 @@ impl Link for Mock {
                     Value::Map(m) => m.get("n").and_then(Value::as_f64).unwrap_or(0.0),
                     _ => 0.0,
                 };
-                if !(0.0..=1_000_000.0).contains(&n) {
-                    return Err(LinkError::new(Status::OutOfRange, "n must be 0..=1000000"));
-                }
+                let n = match wyrm_core::value::whole(n).map(u64::try_from) {
+                    Ok(Ok(n)) if n <= 1_000_000 => n,
+                    Ok(Ok(_) | Err(_)) | Err(_) => {
+                        return Err(LinkError::new(
+                            Status::OutOfRange,
+                            "n must be a whole number 0..=1000000",
+                        ))
+                    }
+                };
                 tokio::spawn(async move {
-                    for i in 0..n as u64 {
+                    for i in 0..n {
                         if out.reply(i).await.is_err() {
                             return;
                         }
                     }
-                    let _ = out.done(None).await;
+                    if let Err(e) = out.done(None).await {
+                        debug!("mock: count: the caller left before the end: {e}");
+                    }
                 });
                 Ok(())
             }

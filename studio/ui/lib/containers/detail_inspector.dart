@@ -1,17 +1,20 @@
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../alerts/notice.dart';
 import '../buttons/action_row.dart';
 import '../forms/action_form.dart';
 import '../forms/param_form.dart';
 import '../indicators/key_text.dart';
 import '../indicators/status_pill.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'fact_grid.dart';
 import 'section_label.dart';
+import 'upstream_card.dart';
 
 /// A labelled group of actions.
 final class ActionGroupVm<T> extends Equatable {
@@ -59,6 +62,24 @@ final class InspectorFormVm extends Equatable {
   ];
 }
 
+/// The upstreams of a platform link in the inspector: the group's
+/// [label], a card per upstream, and what is said while there is none
+/// ([empty]).
+final class InspectorUpstreamsVm extends Equatable {
+  const InspectorUpstreamsVm({
+    required this.label,
+    required this.empty,
+    this.cards = const [],
+  });
+
+  final String label;
+  final String empty;
+  final List<UpstreamCardVm> cards;
+
+  @override
+  List<Object?> get props => [label, empty, cards];
+}
+
 /// What the right panel shows for one selection.
 final class DetailInspectorVm<T> extends Equatable {
   const DetailInspectorVm({
@@ -67,6 +88,8 @@ final class DetailInspectorVm<T> extends Equatable {
     this.pill,
     this.keyName,
     this.facts = const [],
+    this.notices = const [],
+    this.upstreams,
     this.groups = const [],
     this.form,
     this.footer,
@@ -79,6 +102,13 @@ final class DetailInspectorVm<T> extends Equatable {
   /// The node it is about, in mono under the title.
   final String? keyName;
   final List<FactVm> facts;
+
+  /// What the user must know before acting, above everything else of the
+  /// body.
+  final List<NoticeVm> notices;
+
+  /// The upstreams of a platform link, above the groups of actions.
+  final InspectorUpstreamsVm? upstreams;
 
   /// Groups of actions, in order.
   final List<ActionGroupVm<T>> groups;
@@ -94,6 +124,8 @@ final class DetailInspectorVm<T> extends Equatable {
     pill,
     keyName,
     facts,
+    notices,
+    upstreams,
     groups,
     form,
     footer,
@@ -109,6 +141,7 @@ class DetailInspector<T> extends StatelessWidget {
     required ValueChanged<T> onAction,
     this.onSubmit,
     this.onSecondary,
+    this.onUpstream,
     this.busy = false,
     this.width = 340,
     super.key,
@@ -124,6 +157,9 @@ class DetailInspector<T> extends StatelessWidget {
   final List<List<ActionRow<T>>> _rows;
   final FormSubmit? onSubmit;
   final VoidCallback? onSecondary;
+
+  /// An action (its name) of an upstream (its name) was picked.
+  final RowAction<String, String>? onUpstream;
   final bool busy;
   final double width;
 
@@ -181,6 +217,30 @@ class DetailInspector<T> extends StatelessWidget {
               crossAxisAlignment: .stretch,
               spacing: 8,
               children: [
+                for (final n in vm.notices) Notice(vm: n),
+                if (vm.upstreams case final u?) ...[
+                  Padding(
+                    padding: Insets.inspectorGroup,
+                    child: SectionLabel(u.label),
+                  ),
+                  if (u.cards.isEmpty)
+                    Text(
+                      u.empty,
+                      style: TextStyle(
+                        fontSize: FontSizes.md,
+                        height: LineHeights.body,
+                        color: c.text3,
+                      ),
+                    ),
+                  for (final card in u.cards)
+                    UpstreamCard(
+                      vm: card,
+                      onAction: switch (onUpstream) {
+                        final on? => (action) => on(card.name, action),
+                        null => null,
+                      },
+                    ),
+                ],
                 for (final (i, g) in vm.groups.indexed) ...[
                   Padding(
                     padding: Insets.inspectorGroup,

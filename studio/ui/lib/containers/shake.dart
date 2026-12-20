@@ -25,18 +25,18 @@ class Shake extends StatefulWidget {
 class _ShakeState extends State<Shake> with SingleTickerProviderStateMixin {
   late final _shake = AnimationController(vsync: this, duration: Motion.shake);
 
-  static const _frames = [
-    (0.0, 0.0),
-    (.1, -1.0),
-    (.2, 2.0),
-    (.3, -4.0),
-    (.4, 4.0),
-    (.5, -4.0),
-    (.6, 4.0),
-    (.7, -4.0),
-    (.8, 2.0),
-    (.9, -1.0),
-    (1.0, 0.0),
+  static const _frames = <Keyframe>[
+    Keyframe(0, 0),
+    Keyframe(.1, -1),
+    Keyframe(.2, 2),
+    Keyframe(.3, -4),
+    Keyframe(.4, 4),
+    Keyframe(.5, -4),
+    Keyframe(.6, 4),
+    Keyframe(.7, -4),
+    Keyframe(.8, 2),
+    Keyframe(.9, -1),
+    Keyframe(1, 0),
   ];
 
   @override

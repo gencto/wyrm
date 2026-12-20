@@ -81,10 +81,76 @@ void main() {
     'resized panels',
     (t) => shoot(t, 'explorer_resized', explorerResized()),
   );
+  testWidgets(
+    'offline: the site does not answer',
+    (t) => shoot(t, 'offline_explorer_away', explorerStale()),
+  );
+  testWidgets(
+    'offline: answers from the cache',
+    (t) => shoot(
+      t,
+      'offline_explorer_cached',
+      explorerStale(
+        banner: 'Shown: the answers of plant kept 2 h ago. Reading them again…',
+      ),
+    ),
+  );
   testWidgets('flow', (t) => shoot(t, 'explorer_flow', explorerFlow()));
   testWidgets(
     'folder',
     (t) => shoot(t, 'explorer_folder', explorerFolder()),
+  );
+  testWidgets(
+    'the trend icons of the recorded points',
+    (t) => shoot(t, 'explorer_points_recorded', explorerPointsRecorded()),
+  );
+  testWidgets(
+    'the trend icons of the recorded points at 1024',
+    (t) => shoot(
+      t,
+      'explorer_points_recorded_1024',
+      explorerPointsRecorded(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
+    'history: the recorded points',
+    (t) => shoot(t, 'explorer_history_list', explorerHistoryList()),
+  );
+  testWidgets(
+    'history: the recorded points at 1024',
+    (t) => shoot(
+      t,
+      'explorer_history_list_1024',
+      explorerHistoryList(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
+    'history: a point picked',
+    (t) => shoot(t, 'explorer_history_point', explorerHistoryPoint()),
+  );
+  testWidgets(
+    'history: a point picked at 1024',
+    (t) => shoot(
+      t,
+      'explorer_history_point_1024',
+      explorerHistoryPoint(),
+      size: const Size(1024, 800),
+    ),
+  );
+  testWidgets(
+    'history: no value recorded',
+    (t) => shoot(t, 'explorer_history_empty', explorerHistoryEmpty()),
+  );
+  testWidgets(
+    'history: no value recorded at 1024',
+    (t) => shoot(
+      t,
+      'explorer_history_empty_1024',
+      explorerHistoryEmpty(),
+      size: const Size(1024, 800),
+    ),
   );
   testWidgets(
     'long name',

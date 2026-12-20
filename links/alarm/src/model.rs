@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use wyrm_core::decode::{ArgValue, DecodeError, Fault, Record as Fields};
 use wyrm_core::{Status, Value};
 use wyrm_link_api::{AppError, Rights};
 
@@ -23,65 +24,20 @@ pub fn invalid(field: &str, rule: impl std::fmt::Display) -> AppError {
 // ---------- reading stored maps (the store, an import, the link's params) ----------
 //
 // An action's arguments are never read here: each action has its struct (`crate::actions`).
+// A stored or imported map is read into its struct by one reader per shape over
+// `wyrm_core::decode::Record` (here `Fields`, beside the alarm's own `Record`): a name the
+// reader does not know is left (a store or an export of another version), a known one of
+// the wrong type is refused with its path (docs/rust-rules.md rule 7).
 
-/// Text, or `None` when absent or null.
-pub fn stored_str(m: &Map, k: &str) -> Result<Option<String>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(invalid(k, "must be text")),
-    }
+/// A refused field of a stored or imported map, as the link answers it
+/// (`watches[0].to_alarm_s: expected a whole number …`).
+pub fn refused(e: DecodeError) -> AppError {
+    AppError::new(Status::InvalidParameter, e.to_string())
 }
 
-pub fn stored_req(m: &Map, k: &str) -> Result<String, AppError> {
-    stored_str(m, k)?.ok_or_else(|| invalid(k, "required"))
-}
-
-pub fn stored_bool(m: &Map, k: &str) -> Result<Option<bool>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(invalid(k, "must be true or false")),
-    }
-}
-
-/// A whole number, or `None` when absent or null.
-pub fn stored_u64(m: &Map, k: &str) -> Result<Option<u64>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .to_int()
-            .map(Some)
-            .map_err(|e| invalid(k, format_args!("must be a whole number from 0 ({e})"))),
-    }
-}
-
-/// A finite number, or `None` when absent or null.
-pub fn stored_f64(m: &Map, k: &str) -> Result<Option<f64>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_f64()
-            .filter(|f| f.is_finite())
-            .map(Some)
-            .ok_or_else(|| invalid(k, "must be a finite number")),
-    }
-}
-
-/// An instant stored as a number (CBOR gives a positive integer back as unsigned).
-fn instant(v: Option<&Value>) -> Option<Micros> {
-    match v? {
-        Value::Int(n) => Some(*n),
-        Value::UInt(n) => Micros::try_from(*n).ok(),
-        _ => None,
-    }
-}
-
-fn text(v: Option<&Value>) -> Option<String> {
-    match v? {
-        Value::Str(s) => Some(s.clone()),
-        _ => None,
-    }
+/// An instant stored as a whole number of µs (CBOR gives a positive one back as unsigned).
+fn instant(v: &mut Value) -> Result<Micros, Fault> {
+    Micros::from_value(v)
 }
 
 /// An RFC 3339 instant (`2026-11-04T17:00:00Z`).
@@ -154,14 +110,9 @@ impl AlarmType {
         }
     }
 
-    /// The type a stored or imported map names at `k`; `None` when absent or null.
-    pub fn stored(m: &Map, k: &str) -> Result<Option<Self>, AppError> {
-        match m.get(k) {
-            None | Some(Value::Null) => Ok(None),
-            Some(v) => Self::parse(v)
-                .map(Some)
-                .ok_or_else(|| invalid(k, "alert, warning or fault")),
-        }
+    /// The type a stored or imported map names: its name, or its index.
+    fn field(v: &mut Value) -> Result<Self, Fault> {
+        Self::parse(v).ok_or(Fault::Type("alert, warning or fault"))
     }
 }
 
@@ -220,6 +171,13 @@ impl Record {
     /// The record as stored (CBOR of this map) and as `get_alarm` answers it, with instants as
     /// numbers (`rfc`: as RFC 3339 text, for people).
     pub fn to_value(&self, rfc: bool) -> Value {
+        let mut m = self.fields(rfc);
+        m.insert("notes".to_owned(), self.notes_value(rfc));
+        Value::Map(m)
+    }
+
+    /// Every field of [`Record::to_value`] but the notes.
+    fn fields(&self, rfc: bool) -> Map {
         let at = |t: Option<Micros>| {
             if rfc {
                 opt_rfc3339(t)
@@ -227,7 +185,7 @@ impl Record {
                 t.map_or(Value::Null, Value::from)
             }
         };
-        let mut m = Map::from([
+        Map::from([
             ("id".to_owned(), Value::UInt(self.id)),
             ("class".to_owned(), Value::Str(self.class.clone())),
             (
@@ -251,73 +209,66 @@ impl Record {
                 "by".to_owned(),
                 self.by.clone().map_or(Value::Null, Value::Str),
             ),
-        ]);
-        m.insert(
-            "notes".to_owned(),
-            Value::Array(
-                self.notes
-                    .iter()
-                    .map(|n| {
-                        Value::Map(Map::from([
-                            ("t".to_owned(), at(Some(n.t))),
-                            ("by".to_owned(), Value::Str(n.by.clone())),
-                            ("text".to_owned(), Value::Str(n.text.clone())),
-                        ]))
-                    })
-                    .collect(),
-            ),
-        );
-        Value::Map(m)
+        ])
+    }
+
+    /// The notes as [`Record::to_value`] gives them (`get_notes` answers them alone).
+    pub fn notes_value(&self, rfc: bool) -> Value {
+        let at = |t: Micros| {
+            if rfc {
+                rfc3339(t)
+            } else {
+                Value::from(t)
+            }
+        };
+        Value::Array(
+            self.notes
+                .iter()
+                .map(|n| {
+                    Value::Map(Map::from([
+                        ("t".to_owned(), at(n.t)),
+                        ("by".to_owned(), Value::Str(n.by.clone())),
+                        ("text".to_owned(), Value::Str(n.text.clone())),
+                    ]))
+                })
+                .collect(),
+        )
     }
 
     /// A row of `get_alarms` and of a class's table: the record without its notes, with their
     /// count.
     pub fn to_row(&self) -> Value {
-        let mut v = self.to_value(true);
-        if let Value::Map(m) = &mut v {
-            m.insert("notes".to_owned(), Value::UInt(self.notes.len() as u64));
-        }
-        v
+        let mut m = self.fields(true);
+        m.insert("notes".to_owned(), Value::UInt(self.notes.len() as u64));
+        Value::Map(m)
     }
 
-    pub fn from_value(v: &Value) -> Option<Self> {
-        let Value::Map(m) = v else { return None };
-        let notes = match m.get("notes") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|n| match n {
-                    Value::Map(n) => Some(Note {
-                        t: instant(n.get("t"))?,
-                        by: text(n.get("by"))?,
-                        text: text(n.get("text"))?,
-                    }),
-                    _ => None,
+    /// A record as a store page keeps it ([`Record::to_value`] with instants as numbers).
+    /// Optional fields a record of an older version lacks read as none; `state` is
+    /// derived, never read.
+    pub fn from_value(v: Value) -> Result<Self, DecodeError> {
+        let mut r = Fields::new(v)?;
+        Ok(Record {
+            id: r.req("id")?,
+            class: r.req("class")?,
+            watch: r.opt("watch")?,
+            source: r.req("source")?,
+            ty: r.req_with("type", AlarmType::field)?,
+            message: r.req("message")?,
+            value: r.any("value").unwrap_or(Value::Null),
+            created: r.req_with("created", instant)?,
+            normal: r.opt_with("normal", instant)?,
+            ack: r.opt_with("ack", instant)?,
+            ack_by: r.opt("ack_by")?,
+            escalation: r.or("escalation", 0)?,
+            notes: r.records("notes", |mut n| {
+                Ok(Note {
+                    t: n.req_with("t", instant)?,
+                    by: n.req("by")?,
+                    text: n.req("text")?,
                 })
-                .collect::<Option<Vec<_>>>()?,
-            _ => Vec::new(),
-        };
-        let id = match m.get("id")? {
-            Value::UInt(n) => *n,
-            _ => return None,
-        };
-        Some(Record {
-            id,
-            class: text(m.get("class"))?,
-            watch: text(m.get("watch")),
-            source: text(m.get("source"))?,
-            ty: AlarmType::parse(m.get("type")?)?,
-            message: text(m.get("message"))?,
-            value: m.get("value").cloned().unwrap_or(Value::Null),
-            created: instant(m.get("created"))?,
-            normal: instant(m.get("normal")),
-            ack: instant(m.get("ack")),
-            ack_by: text(m.get("ack_by")),
-            escalation: match m.get("escalation") {
-                Some(Value::UInt(n)) => u8::try_from(*n).unwrap_or(2),
-                _ => 0,
-            },
-            notes,
-            by: text(m.get("by")),
+            })?,
+            by: r.opt("by")?,
         })
     }
 
@@ -440,31 +391,35 @@ impl WatchDef {
         Value::Map(m)
     }
 
-    pub fn from_value(v: &Value) -> Result<Self, AppError> {
-        let Value::Map(m) = v else {
-            return Err(invalid("watch", "a map"));
-        };
-        let id = stored_req(m, "id")?;
-        let (source, subtree) = parse_source(&stored_req(m, "source")?)?;
-        let params = match m.get("params") {
-            Some(Value::Map(p)) => p.clone(),
-            _ => Map::new(),
-        };
-        let algorithm = Algorithm::stored(&stored_req(m, "algorithm")?, &params)?;
-        let ty = AlarmType::stored(m, "type")?.unwrap_or(AlarmType::Alert);
+    /// A watch of a stored or imported class: `id`, `source` and `algorithm` are
+    /// required, the rest has its default.
+    fn from_record(mut r: Fields) -> Result<Self, AppError> {
+        let id: String = r.req("id").map_err(refused)?;
+        let source: String = r.req("source").map_err(refused)?;
+        let (source, subtree) = parse_source(&source)?;
+        let name: String = r.req("algorithm").map_err(refused)?;
+        let params = r
+            .opt_record("params", Ok)
+            .map_err(refused)?
+            .unwrap_or_default();
+        let algorithm = Algorithm::stored(&name, params)?;
+        let ty = r.opt_with("type", AlarmType::field).map_err(refused)?;
+        let message: Option<String> = r.opt("message").map_err(refused)?;
+        let to_alarm_s = r.opt("to_alarm_s").map_err(refused)?;
+        let to_normal_s = r.opt("to_normal_s").map_err(refused)?;
         Ok(WatchDef {
-            message: stored_str(m, "message")?
-                .unwrap_or_else(|| algorithm.default_message().to_owned()),
-            to_alarm_s: stored_seconds(m, "to_alarm_s", MAX_INHIBIT_S)?.unwrap_or(0),
-            to_normal_s: stored_seconds(m, "to_normal_s", MAX_INHIBIT_S)?.unwrap_or(0),
-            enabled: stored_bool(m, "enabled")?.unwrap_or(true),
-            created_by: stored_str(m, "created_by")?.unwrap_or_default(),
-            rights: m.get("rights").and_then(Rights::from_value),
+            message: message.unwrap_or_else(|| algorithm.default_message().to_owned()),
+            to_alarm_s: seconds(&r.path_of("to_alarm_s"), to_alarm_s, MAX_INHIBIT_S)?.unwrap_or(0),
+            to_normal_s: seconds(&r.path_of("to_normal_s"), to_normal_s, MAX_INHIBIT_S)?
+                .unwrap_or(0),
+            enabled: r.or("enabled", true).map_err(refused)?,
+            created_by: r.or("created_by", String::new()).map_err(refused)?,
+            rights: r.any("rights").and_then(|v| Rights::from_value(&v)),
             id,
             source,
             subtree,
             algorithm,
-            ty,
+            ty: ty.unwrap_or(AlarmType::Alert),
         })
     }
 }
@@ -475,11 +430,6 @@ fn seconds(field: &str, s: Option<u64>, max: u64) -> Result<Option<u64>, AppErro
         Some(s) if s > max => Err(invalid(field, format!("at most {max} seconds"))),
         other => Ok(other),
     }
-}
-
-/// The seconds a stored or imported map holds at `k`, at most `max`.
-fn stored_seconds(m: &Map, k: &str, max: u64) -> Result<Option<u64>, AppError> {
-    seconds(k, stored_u64(m, k)?, max)
 }
 
 pub fn inhibit(field: &str, s: Option<u64>) -> Result<Option<u64>, AppError> {
@@ -550,20 +500,17 @@ impl ClassDef {
         ]))
     }
 
-    pub fn from_value(v: &Value) -> Result<Self, AppError> {
-        let Value::Map(m) = v else {
-            return Err(invalid("class", "a map"));
-        };
-        let id = stored_req(m, "id")?;
+    /// A class as the store keeps it or an export (`wyrm-alarm-class/1`) gives it.
+    pub fn from_value(v: Value) -> Result<Self, AppError> {
+        let mut r = Fields::new(v).map_err(refused)?;
+        let id: String = r.req("id").map_err(refused)?;
         valid_id(&id)?;
-        let watches = match m.get("watches") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(WatchDef::from_value)
-                .collect::<Result<Vec<_>, _>>()?,
-            None | Some(Value::Null) => Vec::new(),
-            _ => return Err(invalid("watches", "an array")),
-        };
+        let watches = r
+            .list("watches", |path, w| Ok(Fields::at(path, w)))
+            .map_err(refused)?
+            .into_iter()
+            .map(|w| WatchDef::from_record(w.map_err(refused)?))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut seen = std::collections::HashSet::new();
         let mut max_n = 0u32;
         for w in &watches {
@@ -576,18 +523,23 @@ impl ClassDef {
                     .ok_or_else(|| invalid("watches", format!("{}: not a watch id w<n>", w.id)))?;
             max_n = max_n.max(n);
         }
-        let next_watch = match stored_u64(m, "next_watch")? {
-            Some(n) => u32::try_from(n).map_err(|_| invalid("next_watch", "too large"))?,
-            None => max_n + 1,
-        };
+        let next_watch = r
+            .opt::<u32>("next_watch")
+            .map_err(refused)?
+            .unwrap_or(max_n + 1);
         if next_watch <= max_n {
             return Err(invalid("next_watch", "below a watch id in use"));
         }
+        let escalation1_s = r.opt("escalation1_s").map_err(refused)?;
+        let escalation2_s = r.opt("escalation2_s").map_err(refused)?;
         Ok(ClassDef {
-            display: stored_str(m, "display")?.unwrap_or_else(|| id.clone()),
-            escalation1_s: stored_seconds(m, "escalation1_s", MAX_ESCALATION_S)?.unwrap_or(0),
-            escalation2_s: stored_seconds(m, "escalation2_s", MAX_ESCALATION_S)?.unwrap_or(0),
-            created_by: stored_str(m, "created_by")?.unwrap_or_default(),
+            display: r
+                .opt("display")
+                .map_err(refused)?
+                .unwrap_or_else(|| id.clone()),
+            escalation1_s: seconds("escalation1_s", escalation1_s, MAX_ESCALATION_S)?.unwrap_or(0),
+            escalation2_s: seconds("escalation2_s", escalation2_s, MAX_ESCALATION_S)?.unwrap_or(0),
+            created_by: r.or("created_by", String::new()).map_err(refused)?,
             id,
             watches,
             next_watch,
@@ -648,7 +600,7 @@ mod tests {
         assert_eq!(r.state(), "active");
         let bytes = wyrm_core::codec::to_vec(&r.to_value(false)).unwrap();
         let back = wyrm_core::codec::from_slice::<Value>(&bytes).unwrap();
-        assert_eq!(Record::from_value(&back), Some(r.clone()));
+        assert_eq!(Record::from_value(back).unwrap(), r.clone());
         r.ack = Some(5);
         r.ack_by = Some("user:ann".into());
         assert_eq!(r.state(), "acked");
@@ -706,11 +658,69 @@ mod tests {
                 ]))]),
             ),
         ]);
-        let c = ClassDef::from_value(&Value::Map(m)).unwrap();
+        let c = ClassDef::from_value(Value::Map(m)).unwrap();
         assert_eq!(c.next_watch, 4);
         assert!(c.watches[0].subtree);
         assert_eq!(c.watches[0].message, "{name}: quality {quality}");
-        let back = ClassDef::from_value(&c.to_value(true)).unwrap();
+        let back = ClassDef::from_value(c.to_value(true)).unwrap();
         assert_eq!(back, c);
+    }
+
+    /// A record or a class of another version: an unknown name is left, an optional field
+    /// an older version did not write reads as none, a known field of the wrong type is
+    /// refused with its path.
+    #[test]
+    fn stored_maps_of_another_version() {
+        let rec = Map::from([
+            ("id".to_owned(), Value::UInt(3)),
+            ("class".to_owned(), Value::from("c")),
+            ("source".to_owned(), Value::from("wy/s/downstream/plc/t")),
+            ("type".to_owned(), Value::UInt(1)),
+            ("message".to_owned(), Value::from("m")),
+            ("created".to_owned(), Value::UInt(5)),
+            ("newer".to_owned(), Value::Bool(true)),
+        ]);
+        let r = Record::from_value(Value::Map(rec.clone())).unwrap();
+        assert_eq!(
+            (r.ty, r.watch, r.by, r.escalation),
+            (AlarmType::Warning, None, None, 0)
+        );
+        assert!(r.notes.is_empty());
+        let mut bad = rec.clone();
+        bad.insert("escalation".to_owned(), Value::from("2"));
+        let e = Record::from_value(Value::Map(bad)).unwrap_err();
+        assert_eq!(e.to_string(), "escalation: expected a number");
+        let mut bad = rec;
+        bad.insert(
+            "notes".to_owned(),
+            Value::Array(vec![Value::Map(Map::from([(
+                "t".to_owned(),
+                Value::UInt(1),
+            )]))]),
+        );
+        let e = Record::from_value(Value::Map(bad)).unwrap_err();
+        assert_eq!(e.to_string(), "notes[0].by: required");
+        // a class: a watch's params that are no map, a number of the wrong type
+        let class = |w: Map| {
+            Value::Map(Map::from([
+                ("id".to_owned(), Value::from("c")),
+                ("later".to_owned(), Value::UInt(1)),
+                ("watches".to_owned(), Value::Array(vec![Value::Map(w)])),
+            ]))
+        };
+        let watch = Map::from([
+            ("id".to_owned(), Value::from("w1")),
+            ("source".to_owned(), Value::from("wy/s/downstream/plc/**")),
+            ("algorithm".to_owned(), Value::from("quality")),
+        ]);
+        assert!(ClassDef::from_value(class(watch.clone())).is_ok());
+        let mut w = watch.clone();
+        w.insert("params".to_owned(), Value::from("x"));
+        let e = ClassDef::from_value(class(w)).unwrap_err();
+        assert_eq!(e.msg, "watches[0].params: expected a map");
+        let mut w = watch;
+        w.insert("to_alarm_s".to_owned(), Value::Bool(true));
+        let e = ClassDef::from_value(class(w)).unwrap_err();
+        assert_eq!(e.msg, "watches[0].to_alarm_s: expected a number");
     }
 }

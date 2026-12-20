@@ -111,6 +111,7 @@ fn state(ctl: &Control) {
             enroll: "quic/central.example:7451".into(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         }),
         // a downstream broker admitted by name, then held: no key to compare
         Op::AddPeer(PeerDef {
@@ -125,6 +126,7 @@ fn state(ctl: &Control) {
             enroll: String::new(),
             key_sha256: String::new(),
             allow_config: false,
+            allow_flow_config: false,
         }),
         Op::HoldBroker {
             site: "edge".into(),
@@ -418,7 +420,7 @@ async fn an_upstream_callers_download_is_denied_before_its_arguments_are_read() 
     };
     for bad in [
         args(&[("offset", Value::Float(0.5))]),
-        args(&[("offset", Value::UInt(0)), ("len", Value::Float(1.5))]),
+        args(&[("offset", Value::UInt(0)), ("length", Value::Float(1.5))]),
         args(&[("offset", Value::UInt(0))]),
     ] {
         let r = h
@@ -582,7 +584,7 @@ async fn what_does_not_exist_is_said_before_the_arguments_are_read() {
 /// installs anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
-    let ctl = control_tweaked("outputs", |c| c.uplink = true);
+    let ctl = control("outputs", false, |_| {});
     let entry = |name: &str, category: &str| -> packages::RepoEntry {
         serde_json::from_value(serde_json::json!({
             "name": name, "version": "1.0.0", "url": "https://x.example/a.zip",
@@ -602,6 +604,7 @@ async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
         ("plc", "modbus"),
         ("hist", "pkg:tsdb"),
         ("bot", "pkg:robot"),
+        ("uns", "uplink-mqtt"),
     ] {
         let mut def = link(id, Mode::Embedded);
         def.driver = driver.into();
@@ -622,8 +625,8 @@ async fn upstream_lists_outputs_and_add_output_takes_only_outputs() {
     let links: Vec<String> = rows.iter().map(link_of).collect();
     assert_eq!(
         links,
-        ["hist", "uplink"],
-        "outputs only, the built-in uplink last"
+        ["hist", "uns"],
+        "outputs only: a package by its category, a driver by the official manifest"
     );
     let refuse = |r: &[wyrm_link_sdk::harness::Reply]| {
         r.first()

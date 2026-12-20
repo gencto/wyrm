@@ -1,10 +1,13 @@
+import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/action_answer.dart';
 import 'package:models/action_info.dart';
 import 'package:models/audit_entry.dart';
 import 'package:models/driver_status.dart';
+import 'package:models/edit_param.dart';
 import 'package:models/explorer_tab.dart';
 import 'package:models/flow_summary.dart';
+import 'package:models/freshness.dart';
 import 'package:models/hist_point.dart';
 import 'package:models/link_mode.dart';
 import 'package:models/link_state.dart';
@@ -21,6 +24,7 @@ import 'package:models/point_register.dart';
 import 'package:models/quality.dart';
 import 'package:models/read_failure.dart';
 import 'package:models/staged_change.dart';
+import 'package:models/trend_span_view.dart';
 import 'package:models/word_order.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm, SiteSection, TypeCode;
 
@@ -33,6 +37,8 @@ import 'decode/live_values.dart';
 import 'decode/node_glyph.dart';
 import 'decode/plain_value.dart';
 import 'decode/point_edit.dart';
+import 'failures.dart';
+import 'freshness.dart';
 import 'history_steps.dart';
 import 'kinds.dart';
 import 'labels.dart';
@@ -58,7 +64,18 @@ SiteSection sectionOf(String s) =>
 const explorerPolls = [0.25, 0.5, 1.0, 5.0];
 
 /// A read of a node that failed: what, and why (the status's wire name).
-typedef ReadFail = ({ReadFailure what, String reason});
+final class ReadFail extends Equatable {
+  const ReadFail({
+    required this.what,
+    required this.reason,
+  });
+
+  final ReadFailure what;
+  final String reason;
+
+  @override
+  List<Object?> get props => [what, reason];
+}
 
 /// Whether a control can run: the action is there and the user has its
 /// level on the node.
@@ -87,30 +104,71 @@ final class LacksLevel extends Reach {
 }
 
 /// One row of the tree.
-typedef ExplorerTreeRow = ({
-  String key,
-  String name,
-  int depth,
-  NodeInfo? info,
+final class ExplorerTreeRow extends Equatable {
+  const ExplorerTreeRow({
+    required this.key,
+    required this.name,
+    required this.depth,
+    required this.info,
+    required this.glyph,
+    required this.section,
+    required this.open,
+    required this.count,
+    required this.mode,
+    required this.linkState,
+    required this.stateUnknown,
+    required this.selected,
+    required this.marked,
+    required this.staged,
+    required this.fails,
+  });
+
+  final String key;
+  final String name;
+  final int depth;
+  final NodeInfo? info;
 
   /// What the row is drawn as.
-  NodeGlyph glyph,
-  bool section,
-  bool open,
+  final NodeGlyph glyph;
+  final bool section;
+  final bool open;
 
   /// The children shown under an open row.
-  int? count,
+  final int? count;
 
   /// A link's run mode (`downstream/<l>` only).
-  LinkMode? mode,
+  final LinkMode? mode;
 
-  /// A link's state (`downstream/<l>` only): null with no sample yet.
-  Decoded<LinkState>? linkState,
-  bool selected,
-  bool marked,
-  bool staged,
-  List<ReadFail> fails,
-});
+  /// A link's state (`downstream/<l>` only): null with no sample yet and
+  /// while the sample held is not live.
+  final Decoded<LinkState>? linkState;
+
+  /// A link's state is held but not live: drawn as not known.
+  final bool stateUnknown;
+  final bool selected;
+  final bool marked;
+  final bool staged;
+  final List<ReadFail> fails;
+
+  @override
+  List<Object?> get props => [
+    key,
+    name,
+    depth,
+    info,
+    glyph,
+    section,
+    open,
+    count,
+    mode,
+    linkState,
+    stateUnknown,
+    selected,
+    marked,
+    staged,
+    fails,
+  ];
+}
 
 /// The pill beside the node's name.
 sealed class ExplorerPill {
@@ -138,6 +196,12 @@ final class BrokerPill extends ExplorerPill {
   final bool connected;
 }
 
+/// A state read from a value that is not live (docs/design/specs/offline.md
+/// §2): the pill says it is not known now, not the last state read.
+final class UnknownPill extends ExplorerPill {
+  const UnknownPill();
+}
+
 /// A connection's or a device's framework `status`: its enum name as the
 /// driver gives it, and the state it is when this client knows it.
 final class DriverPill extends ExplorerPill {
@@ -150,55 +214,135 @@ final class DriverPill extends ExplorerPill {
 /// The line under the node's name: `modbus device · unit 1 ·
 /// 127.0.0.1:5020 · last read 12:00:03`, `dataflow · deployed by admin`,
 /// `folder · 3 children`, then a flow's description.
-typedef ExplorerSubtitle = ({
-  String? driver,
-  NodeKind kind,
-  String? deployedBy,
-  String? problem,
-  String? unit,
-  String? host,
-  String? port,
-  String? serialPort,
-  String? root,
-  int? children,
-  DateTime? lastRead,
-  String? description,
-});
+final class ExplorerSubtitle extends Equatable {
+  const ExplorerSubtitle({
+    required this.driver,
+    required this.kind,
+    required this.deployedBy,
+    required this.problem,
+    required this.unit,
+    required this.host,
+    required this.port,
+    required this.serialPort,
+    required this.root,
+    required this.children,
+    required this.lastRead,
+    required this.description,
+  });
+
+  final String? driver;
+  final NodeKind kind;
+  final String? deployedBy;
+  final String? problem;
+  final String? unit;
+  final String? host;
+  final String? port;
+  final String? serialPort;
+  final String? root;
+  final int? children;
+  final DateTime? lastRead;
+  final String? description;
+
+  @override
+  List<Object?> get props => [
+    driver,
+    kind,
+    deployedBy,
+    problem,
+    unit,
+    host,
+    port,
+    serialPort,
+    root,
+    children,
+    lastRead,
+    description,
+  ];
+}
 
 /// One row of the points table: a point, or one staged to be added
 /// (`adding`: `not applied`).
-typedef ExplorerPointRow = ({
-  String id,
+final class ExplorerPointRow extends Equatable {
+  const ExplorerPointRow({
+    required this.id,
+    required this.name,
+    required this.display,
+    required this.register,
+    required this.dtype,
+    required this.type,
+    required this.unit,
+    required this.poll,
+    required this.pollWas,
+    required this.value,
+    required this.mark,
+    required this.failed,
+    required this.writable,
+    required this.checked,
+    required this.selected,
+    required this.staged,
+    required this.stale,
+    required this.adding,
+    required this.recorded,
+  });
+
+  final String id;
 
   /// Null: a point staged to be added with no name given.
-  String? name,
-  String? display,
-  PointRegister register,
+  final String? name;
+  final String? display;
+  final PointRegister register;
 
   /// The driver's data type (`f32_wswap`), when it names one.
-  String? dtype,
+  final String? dtype;
 
   /// The value's type.
-  TypeCode? type,
-  String? unit,
-  num? poll,
+  final TypeCode? type;
+  final String? unit;
+  final num? poll;
 
   /// The rate before a staged edit of it.
-  num? pollWas,
+  final num? pollWas;
 
   /// The value as the user reads it; null: none to show (`—`).
-  String? value,
-  PointMark mark,
+  final String? value;
+  final PointMark mark;
 
   /// Why reading the value failed (the status's wire name).
-  String? failed,
-  bool writable,
-  bool checked,
-  bool selected,
-  bool staged,
-  bool stale,
-  bool adding,
-});
+  final String? failed;
+  final bool writable;
+  final bool checked;
+  final bool selected;
+  final bool staged;
+  final bool stale;
+  final bool adding;
+
+  /// The historian records its values ([ExplorerView.recordedOf]): the
+  /// trend icon by its name opens its history.
+  final bool recorded;
+
+  @override
+  List<Object?> get props => [
+    id,
+    name,
+    display,
+    register,
+    dtype,
+    type,
+    unit,
+    poll,
+    pollWas,
+    value,
+    mark,
+    failed,
+    writable,
+    checked,
+    selected,
+    staged,
+    stale,
+    adding,
+    recorded,
+  ];
+}
 
 /// One row of the Contents tab: a child value ([ExplorerValueRow]) or
 /// node ([ExplorerNodeRow]).
@@ -531,91 +675,258 @@ final class NoSubmit extends InspectorSubmit {
 }
 
 /// One card of the Actions tab.
-typedef ExplorerActionCard = ({
-  ActionInfo action,
-  String title,
-  bool selected,
-  Reach reach,
-});
+final class ExplorerActionCard extends Equatable {
+  const ExplorerActionCard({
+    required this.action,
+    required this.title,
+    required this.selected,
+    required this.reach,
+  });
+
+  final ActionInfo action;
+  final String title;
+  final bool selected;
+  final Reach reach;
+
+  @override
+  List<Object?> get props => [action, title, selected, reach];
+}
 
 /// A menu item of the node menu.
-typedef ExplorerMenuItem = ({
-  ActionInfo action,
-  String label,
-  bool danger,
-  Reach reach,
-});
+final class ExplorerMenuItem extends Equatable {
+  const ExplorerMenuItem({
+    required this.action,
+    required this.label,
+    required this.danger,
+    required this.reach,
+  });
+
+  final ActionInfo action;
+  final String label;
+  final bool danger;
+  final Reach reach;
+
+  @override
+  List<Object?> get props => [action, label, danger, reach];
+}
 
 /// The node menu (§5): groups from the action `group` (null: the level's
 /// own, Configure · staged or Operate · runs now), in `~meta.actions`
 /// order.
-typedef ExplorerMenu = ({
-  String key,
-  String name,
-  String? driver,
-  NodeKind kind,
-  int actions,
-  List<({String? group, bool staged, List<ExplorerMenuItem> items})> groups,
-});
+final class ExplorerMenu extends Equatable {
+  const ExplorerMenu({
+    required this.key,
+    required this.name,
+    required this.driver,
+    required this.kind,
+    required this.actions,
+    required this.groups,
+  });
+
+  final String key;
+  final String name;
+  final String? driver;
+  final NodeKind kind;
+  final int actions;
+  final List<ExplorerMenuGroup> groups;
+
+  @override
+  List<Object?> get props => [key, name, driver, kind, actions, groups];
+}
+
+/// One group of the node menu: its `group` (null: the level's own),
+/// whether its actions are staged, and its items.
+final class ExplorerMenuGroup extends Equatable {
+  const ExplorerMenuGroup({
+    required this.group,
+    required this.staged,
+    required this.items,
+  });
+
+  final String? group;
+  final bool staged;
+  final List<ExplorerMenuItem> items;
+
+  @override
+  List<Object?> get props => [group, staged, items];
+}
+
+/// A tab of the node's frame with its count, where it has one.
+final class ExplorerTabCount extends Equatable {
+  const ExplorerTabCount(this.tab, [this.count]);
+
+  final ExplorerTab tab;
+  final int? count;
+
+  @override
+  List<Object?> get props => [tab, count];
+}
+
+/// One group of the Actions tab: Configure · staged ([staged]) or
+/// Operate · runs now, with its cards.
+final class ExplorerActionGroup extends Equatable {
+  const ExplorerActionGroup({required this.staged, required this.cards});
+
+  final bool staged;
+  final List<ExplorerActionCard> cards;
+
+  @override
+  List<Object?> get props => [staged, cards];
+}
+
+/// The answer of the selected action's last run, with the action's
+/// [title] and its columns' labels.
+final class ExplorerAnswer extends Equatable {
+  const ExplorerAnswer({
+    required this.title,
+    required this.answer,
+    required this.columns,
+  });
+
+  final String title;
+  final ActionAnswer answer;
+  final List<String> columns;
+
+  @override
+  List<Object?> get props => [title, answer, columns];
+}
+
+/// A point's history range in µs since the epoch: [start]…[end].
+final class HistoryBounds {
+  const HistoryBounds(this.start, this.end);
+
+  final int start;
+  final int end;
+}
+
+/// The key of a node menu group while it is gathered.
+final class _MenuGroupOf {
+  const _MenuGroupOf(this.group, {required this.staged});
+
+  final String? group;
+  final bool staged;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _MenuGroupOf && other.group == group && other.staged == staged;
+
+  @override
+  int get hashCode => Object.hash(group, staged);
+}
 
 /// One history row, newest first.
-typedef ExplorerHistoryRow = ({DateTime time, String value, Quality? quality});
+final class ExplorerHistoryRow extends Equatable {
+  const ExplorerHistoryRow({
+    required this.time,
+    required this.value,
+    required this.quality,
+  });
+
+  final DateTime time;
+  final String value;
+  final Quality? quality;
+
+  @override
+  List<Object?> get props => [time, value, quality];
+}
 
 /// What the History tab shows for the point.
-typedef ExplorerHistory = ({
-  String point,
-  List<ExplorerHistoryRow> rows,
+final class ExplorerHistory extends Equatable {
+  const ExplorerHistory({
+    required this.point,
+    required this.rows,
+    required this.failed,
+  });
+
+  final String point;
+  final List<ExplorerHistoryRow> rows;
 
   /// Why reading it failed (the status's wire name).
-  String? failed,
-});
+  final String? failed;
+
+  @override
+  List<Object?> get props => [point, rows, failed];
+}
 
 /// The selection bar's: how many rows are checked and what they allow.
-typedef ExplorerSelection = ({
-  int count,
+final class ExplorerSelection extends Equatable {
+  const ExplorerSelection({
+    required this.count,
+    required this.canSetPoll,
+    required this.remove,
+  });
+
+  final int count;
 
   /// Every checked row has an `edit`.
-  bool canSetPoll,
+  final bool canSetPoll;
 
   /// The first checked row the user cannot remove.
-  Reach remove,
-});
+  final Reach remove;
 
-/// The trend's range and window (µs).
-typedef ExplorerTrendSpan = ({
-  int rangeStart,
-  int rangeEnd,
-  int windowStart,
-  int windowEnd,
-  int minWindow,
-  bool following,
-});
+  @override
+  List<Object?> get props => [count, canSetPoll, remove];
+}
 
 /// The point's trend (spec trend.md §4): its rows read for the range and
 /// the range and window over them.
-typedef ExplorerTrend = ({
-  String point,
-  String name,
-  String? display,
-  String? unit,
+final class ExplorerTrend extends Equatable {
+  const ExplorerTrend({
+    required this.point,
+    required this.name,
+    required this.display,
+    required this.unit,
+    required this.precision,
+    required this.rows,
+    required this.span,
+    required this.loading,
+  });
+
+  final String point;
+  final String name;
+  final String? display;
+  final String? unit;
 
   /// The point's `cfg.precision`, when it has one.
-  String? precision,
-  IList<HistPoint> rows,
-  ExplorerTrendSpan span,
-  bool loading,
-});
+  final String? precision;
+  final IList<HistPoint> rows;
+  final TrendSpanView span;
+  final bool loading;
+
+  @override
+  List<Object?> get props => [
+    point,
+    name,
+    display,
+    unit,
+    precision,
+    rows,
+    span,
+    loading,
+  ];
+}
 
 /// The point in the value viewer, live: its key under the site, its sample.
-typedef ExplorerViewer = ({
-  String title,
-  LiveValue? sample,
-  String? unit,
-  List<String> choices,
+final class ExplorerViewer extends Equatable {
+  const ExplorerViewer({
+    required this.title,
+    required this.sample,
+    required this.unit,
+    required this.choices,
+    required this.connected,
+  });
+
+  final String title;
+  final LiveValue? sample;
+  final String? unit;
+  final List<String> choices;
 
   /// The site is online: the sample is live, not the last one held.
-  bool connected,
-});
+  final bool connected;
+
+  @override
+  List<Object?> get props => [title, sample, unit, choices, connected];
+}
 
 /// Explorer's view of the state.
 extension type ExplorerView(AppState _state) {
@@ -639,25 +950,36 @@ extension type ExplorerView(AppState _state) {
   LinkMode? linkModeOf(String key) =>
       _isLink(key) ? _state.links.table[key.split('/').last]?.mode : null;
 
-  /// A link's state, from `sys/links/<id>/state`; null with no sample.
+  /// A link's state, from `sys/links/<id>/state`; null with no sample, and
+  /// while the sample held is not live (it says nothing of the state now,
+  /// docs/design/specs/offline.md §2).
   Decoded<LinkState>? linkStateOf(String key) {
     if (!_isLink(key)) {
       return null;
     }
-    final v =
-        _state.live.values['$root/sys/links/${key.split('/').last}/state'];
-    return v == null ? null : linkStateSampleOf(v.value);
+    final at = '$root/sys/links/${key.split('/').last}/state';
+    final v = _state.live.values[at];
+    return v == null || !_live(at) ? null : linkStateSampleOf(v.value);
   }
+
+  /// A sample of the link [key]'s state is held, live or not.
+  bool _linkStateHeld(String key) => _state.live.values.containsKey(
+    '$root/sys/links/${key.split('/').last}/state',
+  );
+
+  /// The value of [key] is live: its site answers and the cache does not
+  /// hold it alone.
+  bool _live(String key) => freshnessOfKey(_state, key) == Freshness.live;
 
   /// The reads of [key] that failed: its value, its list, its `~meta`
   /// (docs/design/specs/errors.md §4).
   List<ReadFail> failsOf(String key) => [
     if (_state.live.failed[key] case final s?)
-      (what: ReadFailure.value, reason: s),
+      ReadFail(what: ReadFailure.value, reason: s),
     if (_nodes.listFailed[key] case final s?)
-      (what: ReadFailure.list, reason: s),
+      ReadFail(what: ReadFailure.list, reason: s),
     if (_nodes.metaFailed[key] case final s?)
-      (what: ReadFailure.meta, reason: s),
+      ReadFail(what: ReadFailure.meta, reason: s),
   ];
 
   bool _staged(String key) =>
@@ -694,22 +1016,26 @@ extension type ExplorerView(AppState _state) {
           _nodes.expanded.contains(key) ||
           (f.isNotEmpty && keep.any((k) => k.startsWith('$key/')));
       final kids = open ? childrenOf(key) : const <NodeInfo>[];
-      out.add((
-        key: key,
-        name: name,
-        depth: depth,
-        info: info,
-        glyph: nodeGlyphAt(key, root: root, info: info),
-        section: section,
-        open: open,
-        count: open && kids.isNotEmpty ? kids.length : null,
-        mode: linkModeOf(key),
-        linkState: linkStateOf(key),
-        selected: key == selected,
-        marked: _nodes.marked.contains(key),
-        staged: _staged(key),
-        fails: failsOf(key),
-      ));
+      out.add(
+        ExplorerTreeRow(
+          key: key,
+          name: name,
+          depth: depth,
+          info: info,
+          glyph: nodeGlyphAt(key, root: root, info: info),
+          section: section,
+          open: open,
+          count: open && kids.isNotEmpty ? kids.length : null,
+          mode: linkModeOf(key),
+          linkState: linkStateOf(key),
+          stateUnknown:
+              _isLink(key) && _linkStateHeld(key) && linkStateOf(key) == null,
+          selected: key == selected,
+          marked: _nodes.marked.contains(key),
+          staged: _staged(key),
+          fails: failsOf(key),
+        ),
+      );
       if (open) {
         for (final k in kids) {
           if (k.type == null || k.hasChildren) {
@@ -850,17 +1176,20 @@ extension type ExplorerView(AppState _state) {
 
   /// The tabs of the node's frame (docs/design/specs/explorer.md "Frames
   /// by node kind"), each with its count where it has one.
-  List<(ExplorerTab, int?)> get tabs {
+  List<ExplorerTabCount> get tabs {
     final k = kind;
     return [
       if (k == NodeKind.device)
-        (ExplorerTab.points, points.length)
+        ExplorerTabCount(ExplorerTab.points, points.length)
       else if (k != NodeKind.flow)
-        (ExplorerTab.children, _kids.where((c) => !_hidden(c)).length),
-      (ExplorerTab.params, null),
-      (ExplorerTab.actions, _detail?.actions.length ?? 0),
-      if (k != NodeKind.flow) (ExplorerTab.history, null),
-      (ExplorerTab.audit, null),
+        ExplorerTabCount(
+          ExplorerTab.children,
+          _kids.where((c) => !_hidden(c)).length,
+        ),
+      const ExplorerTabCount(ExplorerTab.params),
+      ExplorerTabCount(ExplorerTab.actions, _detail?.actions.length ?? 0),
+      if (k != NodeKind.flow) const ExplorerTabCount(ExplorerTab.history),
+      const ExplorerTabCount(ExplorerTab.audit),
     ];
   }
 
@@ -868,7 +1197,7 @@ extension type ExplorerView(AppState _state) {
   /// frame's first.
   ExplorerTab get tab {
     final all = tabs;
-    return all.any((t) => t.$1 == _nodes.tab) ? _nodes.tab : all.first.$1;
+    return all.any((t) => t.tab == _nodes.tab) ? _nodes.tab : all.first.tab;
   }
 
   /// The display name, with the name under it (owner 2026-11-11,
@@ -886,13 +1215,17 @@ extension type ExplorerView(AppState _state) {
       return null;
     }
     if (_flow case final f?) {
-      return FlowPill(f);
+      return _live(s) ? FlowPill(f) : const UnknownPill();
     }
     if (linkStateOf(s) case final l?) {
       return LinkPill(l);
     }
+    if (_isLink(s) && _linkStateHeld(s)) {
+      return const UnknownPill();
+    }
     if (kind == NodeKind.broker) {
       return switch (_state.live.values['$s/connected']) {
+        final _? when !_live('$s/connected') => const UnknownPill(),
         final v? => switch (brokerConnectedOf(v.value)) {
           Valid(:final value) => BrokerPill(connected: value),
           Invalid() => null,
@@ -903,6 +1236,9 @@ extension type ExplorerView(AppState _state) {
     final v = _state.live.values['$s/status'];
     if (v == null) {
       return null;
+    }
+    if (!_live('$s/status')) {
+      return const UnknownPill();
     }
     final status = driverStatusSampleOf(v.value, choicesOf('$s/status'));
     return DriverPill(status.name, status.status);
@@ -935,7 +1271,7 @@ extension type ExplorerView(AppState _state) {
       NodeKind.device || NodeKind.connection || NodeKind.link => true,
       _ => false,
     };
-    return (
+    return ExplorerSubtitle(
       driver: driverKind && driver != null && driver.isNotEmpty ? driver : null,
       kind: k,
       deployedBy: _flow?.deployedBy,
@@ -1019,9 +1355,14 @@ extension type ExplorerView(AppState _state) {
     if (s == null) {
       return const [];
     }
-    final offline = !_site.connected;
+    // the site's freshness once, not per row
+    final siteLive =
+        siteFreshnessOf(_state, siteOf(s) ?? _site.viewed ?? '') ==
+        Freshness.live;
+    final restored = _state.live.restored;
     return [
-      for (final p in shownPoints) _pointRow(p, offline: offline),
+      for (final p in shownPoints)
+        _pointRow(p, offline: !siteLive || restored.contains(p.key)),
       for (final c in _state.changes.table.values)
         if (c.key == s && c.action == 'add_point') _added(c),
     ];
@@ -1034,7 +1375,7 @@ extension type ExplorerView(AppState _state) {
     final stagedPoll = _seconds(edit?.args[pollParam]);
     final poll = _seconds(d?.cfg[pollParam]);
     final failed = _state.live.failed[p.key];
-    return (
+    return ExplorerPointRow(
       id: p.key,
       name: p.name,
       display: p.display ?? d?.display,
@@ -1058,11 +1399,12 @@ extension type ExplorerView(AppState _state) {
       staged: _staged(p.key),
       stale: offline,
       adding: false,
+      recorded: recordedOf(p.key),
     );
   }
 
   /// A point staged to be added to the device: `not applied`.
-  ExplorerPointRow _added(StagedChange c) => (
+  ExplorerPointRow _added(StagedChange c) => ExplorerPointRow(
     id: c.id,
     name: _text(c.args['name']),
     display: null,
@@ -1086,6 +1428,7 @@ extension type ExplorerView(AppState _state) {
     staged: true,
     stale: false,
     adding: true,
+    recorded: false,
   );
 
   /// A staged argument as text; null when it is not given.
@@ -1111,7 +1454,7 @@ extension type ExplorerView(AppState _state) {
     if (checked.length < 2) {
       return null;
     }
-    return (
+    return ExplorerSelection(
       count: checked.length,
       canSetPoll: checked.every((k) => actionOf(k, 'edit') != null),
       remove:
@@ -1150,7 +1493,7 @@ extension type ExplorerView(AppState _state) {
 
   /// The Contents tab of a node that is not a device or a flow.
   List<ExplorerChildRow> get childRows {
-    if (selected == null || tabs.every((t) => t.$1 != ExplorerTab.children)) {
+    if (selected == null || tabs.every((t) => t.tab != ExplorerTab.children)) {
       return const [];
     }
     return [
@@ -1188,7 +1531,7 @@ extension type ExplorerView(AppState _state) {
   List<ExplorerField> _editFields(String key, Iterable<EditParam> params) {
     final staged = _state.changes.table[StagePointEditAction.idOf(key)]?.args;
     return [
-      for (final (:spec, :param) in params)
+      for (final EditParam(:spec, :param) in params)
         ExplorerField(
           code: spec.name,
           param: param,
@@ -1403,8 +1746,10 @@ extension type ExplorerView(AppState _state) {
             ? null
             : valueOf(v, pd?.unit ?? info?.unit, choices: choices),
         fails: failsOf(point),
-        mark: !_site.connected ? PointMark.stale : _markOf(v),
-        time: _site.connected ? v?.time : null,
+        mark: _live(point) ? _markOf(v) : PointMark.stale,
+        // the time of the sample held, live or stale: a stale value says
+        // how old it is (docs/design/specs/offline.md §2)
+        time: v?.time,
         sections: pointSections(point),
         edit: writable == null
             ? null
@@ -1470,38 +1815,37 @@ extension type ExplorerView(AppState _state) {
 
   /// The cards of the Actions tab: Configure · staged, then Operate · runs
   /// now.
-  ({List<ExplorerActionCard> staged, List<ExplorerActionCard> now})
-  get actionCards {
+  List<ExplorerActionGroup> get actionGroups {
     final sel = selected ?? '';
     final all = _detail?.actions ?? const IListConst<ActionInfo>([]);
-    ExplorerActionCard card(ActionInfo a) => (
+    ExplorerActionCard card(ActionInfo a) => ExplorerActionCard(
       action: a,
       title: labelOf(a.name, display: a.display),
       selected: _nodes.action == a.name,
       reach: reachOf(a.level, sel),
     );
-    return (
-      staged: [
-        for (final a in all)
-          if (a.staged) card(a),
-      ],
-      now: [
-        for (final a in all)
-          if (!a.staged) card(a),
-      ],
-    );
+    return [
+      for (final staged in const [true, false])
+        ExplorerActionGroup(
+          staged: staged,
+          cards: [
+            for (final a in all)
+              if (a.staged == staged) card(a),
+          ],
+        ),
+    ];
   }
 
   /// The answer of the last run of the selected action; with its title
   /// and its columns' labels.
-  ({String title, ActionAnswer answer, List<String> columns})? get answer {
+  ExplorerAnswer? get answer {
     final sel = selected;
     final a = _nodes.action;
     if (sel == null || a == null) {
       return null;
     }
     return switch (_nodes.answers[InvokeNodeAction.resultId(sel, a)]) {
-      final r? => (
+      final r? => ExplorerAnswer(
         title: labelOf(a, display: actionOf(sel, a)?.display),
         answer: r,
         columns: [for (final c in r.columns) humanize(c)],
@@ -1516,30 +1860,32 @@ extension type ExplorerView(AppState _state) {
     if (d == null) {
       return null;
     }
-    final groups = <(String?, bool), List<ExplorerMenuItem>>{};
+    final groups = <_MenuGroupOf, List<ExplorerMenuItem>>{};
     for (final a in d.actions) {
-      final g = (a.group, a.group == null && a.staged);
-      (groups[g] ??= []).add((
-        action: a,
-        label: labelOf(a.name, display: a.display),
-        danger: a.name.startsWith('remove') || a.name.startsWith('delete'),
-        reach: reachOf(a.level, key),
-      ));
+      final g = _MenuGroupOf(a.group, staged: a.group == null && a.staged);
+      (groups[g] ??= []).add(
+        ExplorerMenuItem(
+          action: a,
+          label: labelOf(a.name, display: a.display),
+          danger: a.name.startsWith('remove') || a.name.startsWith('delete'),
+          reach: reachOf(a.level, key),
+        ),
+      );
     }
     final parts = key.split('/');
     final driver = parts.length > 3
         ? _state.links.table[parts[3]]?.driver
         : null;
-    return (
+    return ExplorerMenu(
       key: key,
       name: parts.last,
       driver: driver == null || driver.isEmpty ? null : driver,
       kind: kindOf(key),
       actions: d.actions.length,
       groups: [
-        for (final MapEntry(key: (group, staged), value: items)
+        for (final MapEntry(key: _MenuGroupOf(:group, :staged), value: items)
             in groups.entries)
-          (group: group, staged: staged, items: items),
+          ExplorerMenuGroup(group: group, staged: staged, items: items),
       ],
     );
   }
@@ -1555,6 +1901,45 @@ extension type ExplorerView(AppState _state) {
   /// The point whose history the History tab shows; null: none picked.
   String? get historyPoint => _nodes.point;
 
+  /// The historian records the values of [key]. Told first by the point's
+  /// own meta: `has_history` of its list row (spec 02 key 16, an overlay
+  /// the broker lays, ADR 0016) or of its full meta (`attr.history`
+  /// there), which needs no right on `sys`. Else, and only for a role that
+  /// reaches `sys`, by the watch groups History has read (`sys/history`,
+  /// a watch's `attr.path`): Explorer reads no `sys/history` of its own.
+  bool recordedOf(String key) {
+    if ((_nodes.table[key]?.hasHistory ?? false) ||
+        (_nodes.detail[key]?.hasHistory ?? false)) {
+      return true;
+    }
+    return _site.reaches(SiteSection.sys, Perm.read) &&
+        _state.historian.groups.any((g) => g.keys.contains(key));
+  }
+
+  /// The user may add a watch to the historian (`config` on
+  /// `sys/history`): the History tab's empty state says where; else it
+  /// says to ask an administrator.
+  bool get addsWatches => _site.can(Perm.config, '$root/sys/history');
+
+  /// The History tab of a node with no point picked: its values the
+  /// historian records ([recordedOf]), in the broker's order, whatever the
+  /// Points tab's filter; each with its name, unit and live value.
+  List<ExplorerPointRow> get recordedRows {
+    final s = selected;
+    if (s == null) {
+      return const [];
+    }
+    final siteLive =
+        siteFreshnessOf(_state, siteOf(s) ?? _site.viewed ?? '') ==
+        Freshness.live;
+    final restored = _state.live.restored;
+    return [
+      for (final k in _kids)
+        if (k.type != null && recordedOf(k.key))
+          _pointRow(k, offline: !siteLive || restored.contains(k.key)),
+    ];
+  }
+
   /// The rows read for the point (newest first, at most 50) and why the
   /// read failed; null until its history is read.
   ExplorerHistory? get history {
@@ -1563,11 +1948,11 @@ extension type ExplorerView(AppState _state) {
       return null;
     }
     final choices = choicesOf(point);
-    return (
+    return ExplorerHistory(
       point: point,
       rows: [
         for (final h in _nodes.history.reversed.take(50))
-          (
+          ExplorerHistoryRow(
             time: h.time,
             value: switch (h.value) {
               final n? when choices.isNotEmpty => valueText(
@@ -1585,23 +1970,23 @@ extension type ExplorerView(AppState _state) {
 
   /// The point's history range in µs: the span of `nodes.historyRange` up
   /// to when it was read (stable between dispatches).
-  (int, int) get historyBounds {
+  HistoryBounds get historyBounds {
     final span = _nodes.historyRange.span;
     final e = trendRangeEnd(_nodes.historyAt, [
       _nodes.history.lastOrNull?.time,
     ]);
-    return (e - span.inMicroseconds, e);
+    return HistoryBounds(e - span.inMicroseconds, e);
   }
 
   /// The trend's range and window over the rows read (≤ 2000), zoomed on
   /// them without reading again (spec trend.md §4).
-  ExplorerTrendSpan get trendSpan {
-    final (rs, re) = historyBounds;
+  TrendSpanView get trendSpan {
+    final HistoryBounds(start: rs, end: re) = historyBounds;
     final w = _nodes.historyWindow;
     final we = w?.end?.microsecondsSinceEpoch ?? re;
     final ws = w == null ? rs : we - w.span.inMicroseconds;
     final span = _nodes.historyRange.span;
-    return (
+    return TrendSpanView(
       rangeStart: rs,
       rangeEnd: re,
       windowStart: ws.clamp(rs, re),
@@ -1621,7 +2006,7 @@ extension type ExplorerView(AppState _state) {
     final info = _nodes.table[point];
     final detail = _nodes.detail[point];
     final rows = _nodes.history;
-    return (
+    return ExplorerTrend(
       point: point,
       name: point.split('/').last,
       display: info?.display,
@@ -1640,12 +2025,12 @@ extension type ExplorerView(AppState _state) {
     if (key == null) {
       return null;
     }
-    return (
+    return ExplorerViewer(
       title: key.startsWith('$root/') ? key.substring(root.length + 1) : key,
       sample: _state.live.values[key],
       unit: _nodes.detail[key]?.unit ?? _nodes.table[key]?.unit,
       choices: choicesOf(key),
-      connected: _site.connected,
+      connected: _live(key),
     );
   }
 
@@ -1706,12 +2091,15 @@ List<Object?> _liveOf(AppState s, List<String> keys) => [
 /// The parts of the state it reads ([SelectSite], [SelectNodes], the links'
 /// and the changes' tables), the one wait it reads (a history read: the
 /// trend's spinner, `waiting.history`) and the live values of
-/// [ExplorerView.readKeys]. It reads no clock.
+/// [ExplorerView.readKeys]. The watch groups History has read, not the
+/// rest of its state: a trend sample there builds no Explorer
+/// ([ExplorerView.recordedOf]). It reads no clock.
 List<Object?> explorerInputsOf(AppState s, Waiting w) => [
   s.site,
   s.nodes,
   s.links.table,
   s.changes.table,
+  s.historian.groups,
   w.history,
   ..._liveOf(
     s,

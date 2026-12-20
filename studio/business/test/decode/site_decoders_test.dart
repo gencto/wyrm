@@ -107,6 +107,7 @@ void main() {
       'status': VStr('issued'),
       'enabled': VBool(true),
       'allow_config': VBool(false),
+      'allow_flow_config': VBool(false),
     };
 
     test('its values, typed; connected only when enabled', () {
@@ -127,6 +128,7 @@ void main() {
             url: 'quic://central.example:7447',
             status: 'issued',
             allowConfig: false,
+            allowFlowConfig: false,
           ),
         ),
       );
@@ -176,6 +178,7 @@ void main() {
         // "yes" is not taken as enabled
         ('enabled', const VStr('yes'), 'not a bool'),
         ('allow_config', const VInt(1), 'not a bool'),
+        ('allow_flow_config', const VStr('on'), 'not a bool'),
         ('val_hz', const VStr('fast'), 'not a number'),
       ]) {
         final i = _invalid(

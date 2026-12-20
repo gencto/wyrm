@@ -67,6 +67,7 @@ pub mod dsa;
 #[cfg(feature = "sim")]
 pub mod sim;
 pub mod slave;
+pub mod sunspec;
 
 use codec::{DType, Span};
 use std::collections::{BTreeMap, HashSet};
@@ -83,8 +84,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, normalize, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Changed, Converted, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId,
-    Remote, Served, Target,
+    Changed, Converted, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
+    Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{ParamEnum, Params};
@@ -112,7 +113,7 @@ pub enum Ping {
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ParamEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ParamEnum)]
 pub enum Table {
     Coil,
     Discrete,
@@ -124,6 +125,20 @@ impl Table {
     fn is_bits(self) -> bool {
         matches!(self, Table::Coil | Table::Discrete)
     }
+}
+
+/// A value that stands for "not implemented" (SunSpec, ADR 0065): the
+/// point answers an error instead of the number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ParamEnum)]
+pub enum NotImpl {
+    /// Every value is a value.
+    #[default]
+    None,
+    /// SunSpec's marker of the data type: `0xFFFF…` unsigned, `0x8000…`
+    /// signed, NaN, a string of zeros.
+    Sunspec,
+    /// All registers zero (SunSpec accumulators).
+    Zero,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
@@ -316,6 +331,12 @@ pub struct Point {
     /// Under a slave connection: a master may write the point (coil and
     /// holding only). Ignored under a master connection.
     pub writable_by_master: bool,
+    /// The register (same table) of a SunSpec scale factor: the value is
+    /// scaled by `10^sf` on top of `scale` and `offset`, read in the same
+    /// poll and before a write (ADR 0065). Ignored under a slave connection.
+    pub sf_reg: Option<u16>,
+    /// What value means "not implemented" (ADR 0065).
+    pub not_implemented: NotImpl,
 }
 
 static DTYPE_NAMES: LazyLock<&'static [&'static str]> = LazyLock::new(|| {
@@ -393,6 +414,16 @@ impl Params for Point {
                 .default(false)
                 .desc("slave connections: a master may write it (coil and holding)")
                 .display("Writable by master"),
+            ParamSpec::new("sf_reg", TypeCode::Number)
+                .default(-1i64)
+                .bounds(-1.0, 65535.0)
+                .desc("register of a SunSpec scale factor (10^sf); -1 = none")
+                .display("Scale factor register"),
+            ParamSpec::new("not_implemented", TypeCode::Enum)
+                .one_of(NotImpl::NAMES)
+                .default("none")
+                .desc("sunspec: the type's not-implemented value is an error, not a number")
+                .display("Not implemented value"),
         ]
     }
 
@@ -423,6 +454,8 @@ impl Params for Point {
             writable: field::bool(m, "writable")?,
             unit: field::string(m, "unit")?,
             writable_by_master: field::bool(m, "writable_by_master")?,
+            sf_reg: u16::try_from(field::int::<i64>(m, "sf_reg")?).ok(),
+            not_implemented: field::enumv(m, "not_implemented")?,
         };
         if p.table.is_bits() && p.dtype != DType::Binary {
             return Err(LinkError::invalid_parameter(
@@ -439,6 +472,11 @@ impl Params for Point {
                 "writable_by_master: a master writes coil and holding points only",
             ));
         }
+        if p.sf_reg.is_some() && p.table.is_bits() {
+            return Err(LinkError::invalid_parameter(
+                "sf_reg: coil and discrete points have no scale factor",
+            ));
+        }
         if p.scale == 0.0 {
             return Err(LinkError::invalid_parameter("scale: must not be 0"));
         }
@@ -449,7 +487,7 @@ impl Params for Point {
     }
 
     fn to_map(&self) -> BTreeMap<String, Value> {
-        BTreeMap::from([
+        let mut m = BTreeMap::from([
             ("table".into(), Value::Str(self.table.name().into())),
             ("addr".into(), Value::UInt(self.addr.into())),
             ("dtype".into(), Value::Str(self.dtype.name().into())),
@@ -464,7 +502,18 @@ impl Params for Point {
                 "writable_by_master".into(),
                 Value::Bool(self.writable_by_master),
             ),
-        ])
+        ]);
+        // Only when set: a plain point exports as before.
+        if let Some(a) = self.sf_reg {
+            m.insert("sf_reg".into(), Value::UInt(a.into()));
+        }
+        if self.not_implemented != NotImpl::None {
+            m.insert(
+                "not_implemented".into(),
+                Value::Str(self.not_implemented.name().into()),
+            );
+        }
+        m
     }
 }
 
@@ -603,6 +652,8 @@ pub struct TableReads {
     spans: Vec<Span>,
     /// Indexed like the requests given to `codec::plan`.
     members: Vec<(PointId, Point)>,
+    /// Scale factor registers (ADR 0065), the requests after `members`.
+    sf_addrs: Vec<u16>,
 }
 
 pub struct Plan {
@@ -617,6 +668,56 @@ impl Plan {
 }
 
 type Reply<T> = Result<Result<T, ExceptionCode>, DriverError>;
+
+/// The scale factor of every `sf_addrs` register of `tr` from the spans
+/// read (`reads`, in the order of `tr.spans`; a span not read has none).
+fn scale_factors(
+    tr: &TableReads,
+    reads: &[Reply<Vec<u16>>],
+) -> BTreeMap<u16, Result<i8, DriverError>> {
+    let mut out = BTreeMap::new();
+    for (span, r) in tr.spans.iter().zip(reads) {
+        for &i in &span.members {
+            let Some(a) = i
+                .checked_sub(tr.members.len())
+                .and_then(|j| tr.sf_addrs.get(j))
+            else {
+                continue;
+            };
+            let sf = match r {
+                Err(e) => Err(e.clone()),
+                Ok(Err(e)) => Err(exception(*e)),
+                Ok(Ok(words)) => codec::slice(span, words, *a, 1)
+                    .first()
+                    .ok_or_else(|| DriverError::Point("short read".into()))
+                    .and_then(|w| sunspec::scale_factor(*w)),
+            };
+            out.insert(*a, sf);
+        }
+    }
+    out
+}
+
+/// A register point's value from its words `w`: "not implemented"
+/// (ADR 0065), then its scale factor from `sfs`, then the codec.
+fn decode_point(
+    p: &Point,
+    w: &[u16],
+    sfs: &BTreeMap<u16, Result<i8, DriverError>>,
+) -> Result<Value, DriverError> {
+    if sunspec::not_implemented(p.not_implemented, p.dtype, w) {
+        return Err(DriverError::Point("not implemented by the device".into()));
+    }
+    let scale = match p.sf_reg {
+        None => p.scale,
+        Some(a) => match sfs.get(&a) {
+            Some(Ok(sf)) => p.scale * 10f64.powi((*sf).into()),
+            Some(Err(e)) => return Err(e.clone()),
+            None => return Err(DriverError::Point("scale factor not read".into())),
+        },
+    };
+    codec::decode(p.dtype, w, p.bit, scale, p.offset).map_err(codec_err)
+}
 
 fn exception(e: ExceptionCode) -> DriverError {
     DriverError::Point(format!("device exception {e:?}"))
@@ -694,7 +795,9 @@ async fn connect(
             let target = format!("{}:{}", c.host, c.port);
             let addr: SocketAddr = tokio::time::timeout(timeout, tokio::net::lookup_host(&target))
                 .await
-                .map_err(|_| DriverError::Transport(format!("resolve {target}: timeout")))?
+                .map_err(|tokio::time::error::Elapsed { .. }| {
+                    DriverError::Transport(format!("resolve {target}: timeout"))
+                })?
                 .map_err(|e| DriverError::Transport(format!("resolve {target}: {e}")))?
                 .next()
                 .ok_or_else(|| DriverError::Transport(format!("resolve {target}: no address")))?;
@@ -702,14 +805,16 @@ async fn connect(
                 IpTransport::Tcp => {
                     tokio::time::timeout(timeout, tcp::connect_slave(addr, Slave(1)))
                         .await
-                        .map_err(|_| DriverError::Transport(format!("connect {target}: timeout")))?
+                        .map_err(|tokio::time::error::Elapsed { .. }| {
+                            DriverError::Transport(format!("connect {target}: timeout"))
+                        })?
                         .map_err(|e| DriverError::Transport(format!("connect {target}: {e}")))?
                 }
                 IpTransport::RtuOverTcp => {
                     let stream =
                         tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
                             .await
-                            .map_err(|_| {
+                            .map_err(|tokio::time::error::Elapsed { .. }| {
                                 DriverError::Transport(format!("connect {target}: timeout"))
                             })?
                             .map_err(|e| {
@@ -764,7 +869,12 @@ impl Master {
     /// serial port) is waited out and cleared (P10).
     async fn reopen(&mut self) -> Result<(), DriverError> {
         // Close first: a serial port opens exclusively.
-        let _ = tokio::time::timeout(self.timeout, self.ctx.disconnect()).await;
+        match tokio::time::timeout(self.timeout, self.ctx.disconnect()).await {
+            Ok(Ok(())) => {}
+            // the transport is dropped and opened again either way
+            Ok(Err(e)) => debug!("close before reopen: {e}"),
+            Err(tokio::time::error::Elapsed { .. }) => debug!("close before reopen: timeout"),
+        }
         let guard = match &self.conn {
             Conn::Serial(c) => {
                 let rest = self
@@ -1251,7 +1361,8 @@ async fn scan_units(
         )));
     }
     let timeout = Duration::from_millis(per_unit);
-    let unit_id = |u| u8::try_from(u).map_err(|_| LinkError::invalid_parameter("unit id"));
+    let unit_id =
+        |u| u8::try_from(u).map_err(|e| LinkError::invalid_parameter(format!("unit id: {e}")));
     let started = tokio::time::Instant::now();
     let mut found: Vec<u8> = Vec::new();
     for unit in unit_id(from)?..=unit_id(to)? {
@@ -1357,10 +1468,10 @@ impl Driver for ModbusDriver {
     }
 
     fn plan(dev: &Device, points: &[(PointId, Point)]) -> Plan {
-        let mut by_table: BTreeMap<u8, Vec<(PointId, Point)>> = BTreeMap::new();
+        let mut by_table: BTreeMap<Table, Vec<(PointId, Point)>> = BTreeMap::new();
         for (id, p) in points {
             by_table
-                .entry(p.table as u8)
+                .entry(p.table)
                 .or_default()
                 .push((id.clone(), p.clone()));
         }
@@ -1368,8 +1479,15 @@ impl Driver for ModbusDriver {
             .into_values()
             .map(|members| {
                 let table = members[0].1.table;
-                let reqs: Vec<(u16, u16)> =
+                let mut reqs: Vec<(u16, u16)> =
                     members.iter().map(|(_, p)| (p.addr, p.words())).collect();
+                let sf_addrs: Vec<u16> = members
+                    .iter()
+                    .filter_map(|(_, p)| p.sf_reg)
+                    .collect::<std::collections::BTreeSet<u16>>()
+                    .into_iter()
+                    .collect();
+                reqs.extend(sf_addrs.iter().map(|a| (*a, 1)));
                 let max = if table.is_bits() {
                     dev.max_bits
                 } else {
@@ -1379,6 +1497,7 @@ impl Driver for ModbusDriver {
                     table,
                     spans: codec::plan(&reqs, max, dev.contiguous_only),
                     members,
+                    sf_addrs,
                 }
             })
             .collect();
@@ -1414,11 +1533,25 @@ impl Driver for ModbusDriver {
         }
         let mut out = Vec::new();
         for tr in &plan.tables {
+            let mut reads = Vec::with_capacity(tr.spans.len());
+            let mut broken = false;
             for span in &tr.spans {
                 let r = t.read(tr.table, span.start, span.count).await;
+                // A broken connection: the framework reconnects; stop here.
+                broken = matches!(r, Err(DriverError::Transport(_)));
+                reads.push(r);
+                if broken {
+                    break;
+                }
+            }
+            let sfs = scale_factors(tr, &reads);
+            for (span, r) in tr.spans.iter().zip(&reads) {
                 for &i in &span.members {
-                    let (id, p) = &tr.members[i];
-                    let v = match &r {
+                    // the requests past the points are scale factors
+                    let Some((id, p)) = tr.members.get(i) else {
+                        continue;
+                    };
+                    let v = match r {
                         Err(e) => Err(e.clone()),
                         Ok(Err(e)) => Err(exception(*e)),
                         Ok(Ok(words)) => {
@@ -1428,17 +1561,15 @@ impl Driver for ModbusDriver {
                                     .map(|b| Value::Bool(*b != 0))
                                     .ok_or_else(|| DriverError::Point("short read".into()))
                             } else {
-                                codec::decode(p.dtype, w, p.bit, p.scale, p.offset)
-                                    .map_err(codec_err)
+                                decode_point(p, w, &sfs)
                             }
                         }
                     };
                     out.push((id.clone(), v));
                 }
-                // A broken connection: the framework reconnects; stop here.
-                if matches!(r, Err(DriverError::Transport(_))) {
-                    return out;
-                }
+            }
+            if broken {
+                return out;
             }
         }
         out
@@ -1490,8 +1621,20 @@ impl Driver for ModbusDriver {
                         codec::MAX_WRITE_REGISTERS
                     )));
                 }
+                let scale = match p.sf_reg {
+                    None => p.scale,
+                    Some(a) => {
+                        let w = t.read(p.table, a, 1).await?.map_err(exception)?;
+                        let word = w
+                            .first()
+                            .copied()
+                            .ok_or_else(|| DriverError::Point("short read".into()))?;
+                        let sf = sunspec::scale_factor(word)?;
+                        p.scale * 10f64.powi(sf.into())
+                    }
+                };
                 let words =
-                    codec::encode(p.dtype, v, p.regs, p.scale, p.offset).map_err(codec_err)?;
+                    codec::encode(p.dtype, v, p.regs, scale, p.offset).map_err(codec_err)?;
                 t.write_words(p.addr, words).await
             }
             _ => Err(DriverError::Point("point is not writable".into())),
@@ -1543,7 +1686,7 @@ impl Driver for ModbusDriver {
         let requests = match (p.table, p.dtype) {
             (Table::Holding, DType::Binary) => 3,
             _ => u64::from(p.words()),
-        };
+        } + u64::from(p.sf_reg.is_some());
         let per = u64::from(conn.timeout_ms()) * (1 + u64::from(conn.retries()));
         let bound = Duration::from_millis(per.saturating_mul(requests).saturating_add(1000));
         bound.max(Self::io_timeout(conn))
@@ -1606,7 +1749,10 @@ impl Driver for ModbusDriver {
                         ),
                 ),
                 ("read_device_id", read("Read device identification")),
-            ],
+            ]
+            .into_iter()
+            .chain(sunspec::actions())
+            .collect(),
             Level::Connection => vec![(
                 "scan_units",
                 ActionMeta::new()
@@ -1638,6 +1784,7 @@ impl Driver for ModbusDriver {
         let Transport::Master(t) = t else {
             return Err(LinkError::not_supported(format!("action {action}")));
         };
+        let args_v = args.clone();
         let empty = BTreeMap::new();
         let args = match args {
             Value::Map(m) => m,
@@ -1646,6 +1793,8 @@ impl Driver for ModbusDriver {
         match (target, action) {
             (Target::Device { dev, .. }, "read_registers") => read_registers(t, dev, args).await,
             (Target::Device { dev, .. }, "read_device_id") => read_device_id(t, dev).await,
+            (Target::Device { dev, .. }, sunspec::SCAN) => sunspec::scan(t, dev, &args_v).await,
+            (Target::Device { dev, .. }, sunspec::CREATE) => sunspec::create(t, dev, &args_v).await,
             (Target::Connection, "scan_units") => scan_units(t, conn, args).await,
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
@@ -1654,6 +1803,18 @@ impl Driver for ModbusDriver {
     /// `import_dsa {json, name?}`: a dslink-java-modbus tree ([`dsa`]).
     fn root_imports() -> Vec<(&'static str, ActionMeta)> {
         vec![(dsa::ACTION, dsa::form())]
+    }
+
+    /// `create_from_sunspec` answers a folder of points (ADR 0065).
+    fn reads_folder(action: &str) -> bool {
+        action == sunspec::CREATE
+    }
+
+    fn convert_folder(action: &str, args: &Value) -> Result<FolderImport, LinkError> {
+        match action {
+            sunspec::CREATE => sunspec::convert_folder(args),
+            _ => Err(LinkError::not_supported(format!("action {action}"))),
+        }
     }
 
     fn convert(action: &str, args: &Value) -> Result<Converted, LinkError> {

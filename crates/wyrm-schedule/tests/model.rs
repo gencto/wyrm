@@ -292,3 +292,32 @@ fn dsa_import() {
     let e = wyrm_schedule::dsa::import(&bad, "lobby", "Europe/Kyiv").unwrap_err();
     assert_eq!(e.field, "events[0].timeRange.freq");
 }
+
+#[test]
+fn a_field_of_the_wrong_type_is_refused_with_its_path() {
+    let bad = DSA.replacen("\"special\":true", "\"special\":\"yes\"", 1);
+    let e = wyrm_schedule::dsa::import(&bad, "lobby", "Europe/Kyiv").unwrap_err();
+    assert_eq!(e.field, "events[1].special");
+    let bad = DSA.replacen("\"name\":\"Lobby\"", "\"name\":5", 1);
+    let e = wyrm_schedule::dsa::import(&bad, "lobby", "Europe/Kyiv").unwrap_err();
+    assert_eq!(e.field, "name");
+
+    let s = sched(vec![event(
+        "e1",
+        "2026-11-01T06:00",
+        "2026-11-01T07:00",
+        None,
+    )]);
+    let Value::Map(mut m) = schedule_to_value(&s) else {
+        panic!()
+    };
+    let Some(Value::Array(events)) = m.get_mut("events") else {
+        panic!()
+    };
+    let Some(Value::Map(e1)) = events.get_mut(0) else {
+        panic!()
+    };
+    e1.insert("special".into(), Value::Str("no".into()));
+    let e = schedule_from_value(&Value::Map(m)).unwrap_err();
+    assert_eq!(e.field, "events[0].special");
+}

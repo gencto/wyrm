@@ -44,6 +44,7 @@ void main() {
       onDeauthorize: () {},
       onApprove: (_) => null,
       onReject: () {},
+      onOutput: (_) {},
     ),
   );
 

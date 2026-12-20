@@ -4,6 +4,9 @@
 //! bytes of a PLC area and published values. Pure: no I/O.
 
 use std::fmt;
+use std::num::TryFromIntError;
+pub use wyrm_core::time::{civil_from_days, days_from_civil};
+use wyrm_core::value::{whole, IntError};
 use wyrm_core::{TypeCode, Value};
 
 /// The highest byte offset the 3-byte S7 address field can carry
@@ -483,6 +486,26 @@ impl fmt::Display for ConvError {
     }
 }
 
+/// A whole number that does not fit the data type is out of range; the
+/// standard library's error says no more than that.
+impl From<TryFromIntError> for ConvError {
+    fn from(_: TryFromIntError) -> Self {
+        ConvError::OutOfRange
+    }
+}
+
+impl From<IntError> for ConvError {
+    fn from(e: IntError) -> Self {
+        match e {
+            IntError::NotANumber => ConvError::TypeMismatch,
+            IntError::NotFinite
+            | IntError::Fractional
+            | IntError::Negative
+            | IntError::OutOfRange => ConvError::OutOfRange,
+        }
+    }
+}
+
 /// How values are scaled and timestamps are zoned.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conv {
@@ -515,21 +538,18 @@ impl Conv {
         Value::Float(x * self.scale + self.offset)
     }
 
-    fn raw_int(&self, v: &Value, lo: i64, hi: i64) -> Result<i64, ConvError> {
+    /// The raw whole number of a value in the range of `T`.
+    fn raw_int<T: TryFrom<i64, Error = TryFromIntError>>(&self, v: &Value) -> Result<T, ConvError> {
         let x = if self.unscaled() {
             match v {
-                Value::UInt(u) => i64::try_from(*u).map_err(|_| ConvError::OutOfRange)?,
+                Value::UInt(u) => i64::try_from(*u)?,
                 Value::Int(i) => *i,
                 _ => round(self.raw_float(v)?)?,
             }
         } else {
             round(self.raw_float(v)?)?
         };
-        if (lo..=hi).contains(&x) {
-            Ok(x)
-        } else {
-            Err(ConvError::OutOfRange)
-        }
+        Ok(T::try_from(x)?)
     }
 
     fn raw_float(&self, v: &Value) -> Result<f64, ConvError> {
@@ -543,13 +563,10 @@ impl Conv {
     }
 }
 
+/// A float rounded to the whole number it is nearest to; a value too large
+/// for any S7 integer (above 2^53) is out of range.
 fn round(f: f64) -> Result<i64, ConvError> {
-    let r = f.round();
-    if r.abs() < 9.0e18 {
-        Ok(r as i64)
-    } else {
-        Err(ConvError::OutOfRange)
-    }
+    Ok(whole(f.round())?)
 }
 
 /// An f32 as the shortest decimal that reads back as it (`0.1`, not
@@ -620,19 +637,11 @@ pub fn encode(t: DType, v: &Value, c: &Conv) -> Result<Vec<u8>, ConvError> {
             Value::Bool(on) => vec![u8::from(*on)],
             _ => return Err(ConvError::TypeMismatch),
         },
-        DType::Byte => {
-            vec![u8::try_from(c.raw_int(v, 0, 0xFF)?).map_err(|_| ConvError::OutOfRange)?]
-        }
-        DType::Word => (c.raw_int(v, 0, 0xFFFF)? as u16).to_be_bytes().to_vec(),
-        DType::Dword => (c.raw_int(v, 0, 0xFFFF_FFFF)? as u32)
-            .to_be_bytes()
-            .to_vec(),
-        DType::Int => (c.raw_int(v, i16::MIN.into(), i16::MAX.into())? as i16)
-            .to_be_bytes()
-            .to_vec(),
-        DType::Dint => (c.raw_int(v, i32::MIN.into(), i32::MAX.into())? as i32)
-            .to_be_bytes()
-            .to_vec(),
+        DType::Byte => vec![c.raw_int::<u8>(v)?],
+        DType::Word => c.raw_int::<u16>(v)?.to_be_bytes().to_vec(),
+        DType::Dword => c.raw_int::<u32>(v)?.to_be_bytes().to_vec(),
+        DType::Int => c.raw_int::<i16>(v)?.to_be_bytes().to_vec(),
+        DType::Dint => c.raw_int::<i32>(v)?.to_be_bytes().to_vec(),
         DType::Real => {
             let f = c.raw_float(v)?;
             if f.abs() > f64::from(f32::MAX) {
@@ -644,13 +653,13 @@ pub fn encode(t: DType, v: &Value, c: &Conv) -> Result<Vec<u8>, ConvError> {
         DType::S5time => s5time_word(c.raw_float(v)?)?.to_be_bytes().to_vec(),
         DType::Time => {
             let ms = round(c.raw_float(v)? * 1000.0)?;
-            i32::try_from(ms)
-                .map_err(|_| ConvError::OutOfRange)?
-                .to_be_bytes()
-                .to_vec()
+            i32::try_from(ms)?.to_be_bytes().to_vec()
         }
         DType::Counter => {
-            let n = c.raw_int(v, 0, 999)? as u32;
+            let n = u32::from(c.raw_int::<u16>(v)?);
+            if n > 999 {
+                return Err(ConvError::OutOfRange);
+            }
             vec![to_bcd(n / 100), to_bcd(n % 100)]
         }
         DType::String(n) => {
@@ -660,7 +669,10 @@ pub fn encode(t: DType, v: &Value, c: &Conv) -> Result<Vec<u8>, ConvError> {
             let mut out = Vec::with_capacity(s.len() + 1);
             out.push(0);
             for ch in s.chars() {
-                out.push(u8::try_from(u32::from(ch)).map_err(|_| ConvError::NotLatin1)?);
+                out.push(
+                    u8::try_from(ch)
+                        .map_err(|std::char::TryFromCharError { .. }| ConvError::NotLatin1)?,
+                );
             }
             let len = out.len() - 1;
             out[0] = u8::try_from(len).ok().filter(|l| *l <= n).ok_or_else(|| {
@@ -698,10 +710,9 @@ pub fn s5time_word(s: f64) -> Result<u16, ConvError> {
     for (i, base) in S5_BASE_MS.iter().enumerate() {
         let n = (ms / f64::from(*base)).round();
         if n <= 999.0 {
-            let n = n as u32;
-            let w =
-                ((i as u32) << 12) | (u32::from(to_bcd(n / 100)) << 8) | u32::from(to_bcd(n % 100));
-            return Ok(w as u16);
+            let n = u32::try_from(whole(n)?)?;
+            let base = u16::try_from(i)?;
+            return Ok((base << 12) | u16::from_be_bytes([to_bcd(n / 100), to_bcd(n % 100)]));
         }
     }
     Err(ConvError::OutOfRange)
@@ -720,31 +731,6 @@ fn decode_string(b: &[u8], n: u8) -> Result<String, ConvError> {
     let len = usize::from(cur.min(n));
     let chars = b.get(2..2 + len).ok_or(ConvError::Short)?;
     Ok(chars.iter().map(|&c| char::from(c)).collect())
-}
-
-/// Days since 1970-01-01 of a civil date (proleptic Gregorian).
-pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = i64::from((m + 9) % 12);
-    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// The civil date of a day count since 1970-01-01.
-pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 fn offset_text(tz_min: i32) -> String {
@@ -788,13 +774,16 @@ pub fn decode_dt(b: &[u8; 8], tz_min: i32) -> Result<String, ConvError> {
 /// DATE_AND_TIME in the PLC's zone (`tz_min`), 1990…2089.
 pub fn encode_dt(s: &str, tz_min: i32) -> Result<[u8; 8], ConvError> {
     let bad = || ConvError::Invalid(format!("not an RFC 3339 time: {s:?}"));
+    let too_long = |e: std::num::ParseIntError| {
+        ConvError::Invalid(format!("not an RFC 3339 time: {s:?}: {e}"))
+    };
     let s = s.trim();
     let num = |a: usize, b: usize| -> Result<u32, ConvError> {
         let part = s.get(a..b).ok_or_else(bad)?;
         if !part.bytes().all(|c| c.is_ascii_digit()) {
             return Err(bad());
         }
-        part.parse().map_err(|_| bad())
+        part.parse().map_err(too_long)
     };
     let sep = |i: usize, ok: &[u8]| s.as_bytes().get(i).is_some_and(|c| ok.contains(c));
     if !(sep(4, b"-") && sep(7, b"-") && sep(10, b"Tt ") && sep(13, b":") && sep(16, b":")) {
@@ -815,7 +804,7 @@ pub fn encode_dt(s: &str, tz_min: i32) -> Result<[u8; 8], ConvError> {
         }
         let frac = s.get(start..end).ok_or_else(bad)?;
         let three: String = frac.chars().chain("000".chars()).take(3).collect();
-        ms = three.parse().map_err(|_| bad())?;
+        ms = three.parse().map_err(too_long)?;
         i = end;
     }
     let zone = s.get(i..).ok_or_else(bad)?;
@@ -853,7 +842,10 @@ pub fn encode_dt(s: &str, tz_min: i32) -> Result<[u8; 8], ConvError> {
     // the instant in UTC, then the PLC's wall time
     let secs =
         days * 86_400 + i64::from(h * 3600 + mi * 60 + sec) - off_min * 60 + i64::from(tz_min) * 60;
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400) as u32);
+    let (days, rem) = (
+        secs.div_euclid(86_400),
+        u32::try_from(secs.rem_euclid(86_400))?,
+    );
     let (y, mo, d) = civil_from_days(days);
     if !(1990..=2089).contains(&y) {
         return Err(ConvError::Invalid(
@@ -863,7 +855,7 @@ pub fn encode_dt(s: &str, tz_min: i32) -> Result<[u8; 8], ConvError> {
     // weekday 1 = Sunday; 1970-01-01 was a Thursday
     let dow = u8::try_from((days + 4).rem_euclid(7)).unwrap_or(0) + 1;
     Ok([
-        to_bcd((y % 100) as u32),
+        to_bcd(u32::try_from(y % 100)?),
         to_bcd(mo),
         to_bcd(d),
         to_bcd(rem / 3600),

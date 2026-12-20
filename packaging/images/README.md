@@ -90,6 +90,13 @@ The container has the runtime's default network.
   `apk checks the feeds of … against the keys of the archive`. OpenWrt may
   publish a newer build of a package inside a release, so **two builds of
   one `boards.json` may differ** in package versions.
+- **Patched**: one line of the ImageBuilder's `Makefile` (`GetABISuffix`).
+  The 25.12.0-rc1 … 25.12.6 ImageBuilders misread the ABI suffix once a
+  feed package carries another tag after `openwrt:abiversion` (the feeds
+  were rebuilt so on 2026-12-15), and `apk` then asks for a package named
+  `openwrt:section`. `build.sh` swaps in the line OpenWrt fixed on its
+  branches (PR 21660) and prints `patched GetABISuffix…`; an ImageBuilder
+  that has the fix already is left alone.
 - **Recorded**: the manifest (every package with its version) is published
   beside the image, and its SHA-256 is `manifest_sha256` of the index
   entry. Two images of one release with the same `manifest_sha256` hold the
@@ -356,8 +363,11 @@ page offers them on its path "USB or SD image".
 git tag images-v0.9.0 && git push origin images-v0.9.0
 ```
 
-`catalog.json` comes from `catalog.py`: a link with a `builtin` form is
-offered with its driver, `scheduler`, `alarm`, `dql` and `uplink` as the
+The broker of the images is built with the cargo feature `board` of
+`crates/wyrmd` (ADR 0073 §5: the system apps, every protocol but OPC UA,
+`localfs`, the platform links `uplink-<platform>` of ADR 0074). `catalog.json`
+comes from `catalog.py`: a link with a `builtin` form whose driver that build
+carries is offered with its driver, `scheduler`, `alarm` and `dql` as the
 broker's own links, and a package-only link only when its `wasm` package is
 a file of the seed directory the images carry (none yet: name the same
 directory as `wyr image base --seed-dir` and `catalog.py --seed-dir`).

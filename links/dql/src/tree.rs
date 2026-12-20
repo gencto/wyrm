@@ -13,7 +13,10 @@
 
 use std::collections::BTreeMap;
 
-use wyrm_core::meta::{ActionResult, Editor, ParamMeta, Writable, GROUP_EDIT, GROUP_NEW};
+use wyrm_core::meta::{ActionResult, Writable, GROUP_EDIT, GROUP_NEW};
+use wyrm_link_api::Args as _;
+
+use crate::args::{AddQuery, ConvertDsa, EditQuery, Explain, GetTable, Import, Run};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, TypeCode, Value};
 
 pub const STATS: &str = "stats";
@@ -34,140 +37,46 @@ pub fn stat(n: &str) -> String {
     format!("{STATS}/{n}")
 }
 
-fn text(display: &str) -> ParamMeta {
-    ParamMeta::of(TypeCode::String).display(display)
-}
-
-const TEXT_ABOUT: &str = "list <pattern> | where <CEL> | subscribe … | expression … | \
-     invoke … | set … (docs/dql.md). Keys are full: wy/<site>/downstream/…; * is one segment, \
-     ** any.";
-const PUBLISH_ABOUT: &str = "The table is published at most this often, ms (500; 100 to 60000).";
-const PUBLISH_TABLE_ABOUT: &str = "Publish the whole table as the value <query>/table, live, for \
-     whoever may read that node (needs config). Off: Get Table answers each caller with the rows \
-     it may read itself.";
-
-fn query_params(a: ActionMeta, required: bool) -> ActionMeta {
-    a.param("display", text("Display"))
-        .param(
-            "text",
-            text("Query")
-                .required(required)
-                .editor(Editor::Textarea)
-                .placeholder(
-                    "list wy/site/downstream/plc/** | where type == \"number\" | subscribe",
-                )
-                .description(TEXT_ABOUT),
-        )
-        .param(
-            "publish_ms",
-            ParamMeta::of(TypeCode::Number)
-                .display("Publish interval")
-                .description(PUBLISH_ABOUT),
-        )
-        .param(
-            "publish",
-            ParamMeta::of(TypeCode::Bool)
-                .display("Publish table")
-                .description(PUBLISH_TABLE_ABOUT),
-        )
-}
-
 /// The actions of the link root.
 pub fn root_actions() -> [(&'static str, ActionMeta); 5] {
     [
         (
             "add_query",
-            query_params(
-                ActionMeta::new()
-                    .level(Perm::Write)
-                    .display("Add query")
-                    .group(GROUP_NEW)
-                    .result(ActionResult::Type(TypeCode::Map))
-                    .param("id", text("ID").required(true).placeholder("temps")),
-                true,
-            )
-            .param("enabled", ParamMeta::of(TypeCode::Bool).display("Enabled")),
+            AddQuery::action()
+                .level(Perm::Write)
+                .display("Add query")
+                .group(GROUP_NEW)
+                .result(ActionResult::Type(TypeCode::Map)),
         ),
         (
             "run",
-            ActionMeta::new()
+            Run::action()
                 .level(Perm::Write)
                 .display("Run query")
-                .result(ActionResult::Type(TypeCode::Map))
-                .param(
-                    "text",
-                    text("Query")
-                        .required(true)
-                        .editor(Editor::Textarea)
-                        .description(TEXT_ABOUT),
-                )
-                .param(
-                    "id",
-                    text("ID")
-                        .description("Name the ad-hoc query (a dataflow subscribes <id>/table)."),
-                )
-                .param(
-                    "ttl_s",
-                    ParamMeta::of(TypeCode::Number)
-                        .display("Time to live")
-                        .description(
-                            "Seconds the ad-hoc query lives unless read again (300; at most 3600).",
-                        ),
-                ),
+                .result(ActionResult::Type(TypeCode::Map)),
         ),
         (
             "explain",
-            ActionMeta::new()
+            Explain::action()
                 .level(Perm::Read)
                 .display("Explain query")
-                .result(ActionResult::Type(TypeCode::Map))
-                .param(
-                    "text",
-                    text("Query").required(true).editor(Editor::Textarea),
-                ),
+                .result(ActionResult::Type(TypeCode::Map)),
         ),
         (
             "import",
             // a definition may carry sinks
-            ActionMeta::new()
+            Import::action()
                 .level(Perm::Config)
                 .display("Import query")
                 .group(GROUP_NEW)
-                .result(ActionResult::Type(TypeCode::Map))
-                .param(
-                    "json",
-                    text("JSON")
-                        .required(true)
-                        .editor(Editor::Textarea)
-                        .description("This link's export (wyrm-dql/1)."),
-                )
-                .param(
-                    "id",
-                    text("ID").description("Default: the id in the export."),
-                )
-                .param(
-                    "overwrite",
-                    ParamMeta::of(TypeCode::Bool)
-                        .display("Overwrite")
-                        .description("Replace a query with the same id."),
-                ),
+                .result(ActionResult::Type(TypeCode::Map)),
         ),
         (
             "convert_dsa",
-            ActionMeta::new()
+            ConvertDsa::action()
                 .level(Perm::Read)
                 .display("Convert DSA query")
-                .result(ActionResult::Type(TypeCode::Map))
-                .param(
-                    "text",
-                    text("DSA query").required(true).editor(Editor::Textarea),
-                )
-                .param(
-                    "site",
-                    text("Site")
-                        .required(true)
-                        .description("The site its /downstream, /upstream, /sys paths belong to."),
-                ),
+                .result(ActionResult::Type(TypeCode::Map)),
         ),
     ]
 }
@@ -176,17 +85,10 @@ fn query_actions() -> BTreeMap<String, ActionMeta> {
     let mut a = BTreeMap::new();
     a.insert(
         "get_table".into(),
-        ActionMeta::new()
+        GetTable::action()
             .level(Perm::Read)
             .display("Get table")
-            .result(ActionResult::Type(TypeCode::Map))
-            .param("from", ParamMeta::of(TypeCode::Number).display("From"))
-            .param(
-                "limit",
-                ParamMeta::of(TypeCode::Number)
-                    .display("Limit")
-                    .description("Rows at most (1000; at most 5000)."),
-            ),
+            .result(ActionResult::Type(TypeCode::Map)),
     );
     a.insert(
         "export".into(),
@@ -197,13 +99,10 @@ fn query_actions() -> BTreeMap<String, ActionMeta> {
     );
     a.insert(
         "edit".into(),
-        query_params(
-            ActionMeta::new()
-                .level(Perm::Write)
-                .display("Edit")
-                .group(GROUP_EDIT),
-            false,
-        ),
+        EditQuery::action()
+            .level(Perm::Write)
+            .display("Edit")
+            .group(GROUP_EDIT),
     );
     a.insert(
         "remove".into(),
@@ -253,4 +152,227 @@ pub fn stat_meta(n: &str) -> NodeMeta {
         _ => "Sink calls",
     };
     NodeMeta::leaf(TypeCode::Number).display(d)
+}
+
+#[cfg(test)]
+mod form_tests {
+    //! The forms as they were written out before the structs declared them.
+    use super::*;
+    use wyrm_core::meta::{Editor, ParamMeta};
+
+    fn text(display: &str) -> ParamMeta {
+        ParamMeta::of(TypeCode::String).display(display)
+    }
+
+    const TEXT_ABOUT: &str = "list <pattern> | where <CEL> | subscribe … | expression … | \
+         invoke … | set … (docs/dql.md). Keys are full: wy/<site>/downstream/…; * is one segment, \
+         ** any.";
+    const PUBLISH_ABOUT: &str =
+        "The table is published at most this often, ms (500; 100 to 60000).";
+    const PUBLISH_TABLE_ABOUT: &str = "Publish the whole table as the value <query>/table, live, for \
+         whoever may read that node (needs config). Off: Get Table answers each caller with the rows \
+         it may read itself.";
+
+    fn query_params(a: ActionMeta, required: bool) -> ActionMeta {
+        a.param("display", text("Display"))
+            .param(
+                "text",
+                text("Query")
+                    .required(required)
+                    .editor(Editor::Textarea)
+                    .placeholder(
+                        "list wy/site/downstream/plc/** | where type == \"number\" | subscribe",
+                    )
+                    .description(TEXT_ABOUT),
+            )
+            .param(
+                "publish_ms",
+                ParamMeta::of(TypeCode::Number)
+                    .display("Publish interval")
+                    .description(PUBLISH_ABOUT),
+            )
+            .param(
+                "publish",
+                ParamMeta::of(TypeCode::Bool)
+                    .display("Publish table")
+                    .description(PUBLISH_TABLE_ABOUT),
+            )
+    }
+
+    /// The actions of the link root.
+    fn old_root_actions() -> [(&'static str, ActionMeta); 5] {
+        [
+            (
+                "add_query",
+                query_params(
+                    ActionMeta::new()
+                        .level(Perm::Write)
+                        .display("Add query")
+                        .group(GROUP_NEW)
+                        .result(ActionResult::Type(TypeCode::Map))
+                        .param("id", text("ID").required(true).placeholder("temps")),
+                    true,
+                )
+                .param("enabled", ParamMeta::of(TypeCode::Bool).display("Enabled")),
+            ),
+            (
+                "run",
+                ActionMeta::new()
+                    .level(Perm::Write)
+                    .display("Run query")
+                    .result(ActionResult::Type(TypeCode::Map))
+                    .param(
+                        "text",
+                        text("Query")
+                            .required(true)
+                            .editor(Editor::Textarea)
+                            .description(TEXT_ABOUT),
+                    )
+                    .param(
+                        "id",
+                        text("ID").description(
+                            "Name the ad-hoc query (a dataflow subscribes <id>/table).",
+                        ),
+                    )
+                    .param(
+                        "ttl_s",
+                        ParamMeta::of(TypeCode::Number)
+                            .display("Time to live")
+                            .description(
+                            "Seconds the ad-hoc query lives unless read again (300; at most 3600).",
+                        ),
+                    ),
+            ),
+            (
+                "explain",
+                ActionMeta::new()
+                    .level(Perm::Read)
+                    .display("Explain query")
+                    .result(ActionResult::Type(TypeCode::Map))
+                    .param(
+                        "text",
+                        text("Query").required(true).editor(Editor::Textarea),
+                    ),
+            ),
+            (
+                "import",
+                // a definition may carry sinks
+                ActionMeta::new()
+                    .level(Perm::Config)
+                    .display("Import query")
+                    .group(GROUP_NEW)
+                    .result(ActionResult::Type(TypeCode::Map))
+                    .param(
+                        "json",
+                        text("JSON")
+                            .required(true)
+                            .editor(Editor::Textarea)
+                            .description("This link's export (wyrm-dql/1)."),
+                    )
+                    .param(
+                        "id",
+                        text("ID").description("Default: the id in the export."),
+                    )
+                    .param(
+                        "overwrite",
+                        ParamMeta::of(TypeCode::Bool)
+                            .display("Overwrite")
+                            .description("Replace a query with the same id."),
+                    ),
+            ),
+            (
+                "convert_dsa",
+                ActionMeta::new()
+                    .level(Perm::Read)
+                    .display("Convert DSA query")
+                    .result(ActionResult::Type(TypeCode::Map))
+                    .param(
+                        "text",
+                        text("DSA query").required(true).editor(Editor::Textarea),
+                    )
+                    .param(
+                        "site",
+                        text("Site").required(true).description(
+                            "The site its /downstream, /upstream, /sys paths belong to.",
+                        ),
+                    ),
+            ),
+        ]
+    }
+
+    fn old_query_actions() -> BTreeMap<String, ActionMeta> {
+        let mut a = BTreeMap::new();
+        a.insert(
+            "get_table".into(),
+            ActionMeta::new()
+                .level(Perm::Read)
+                .display("Get table")
+                .result(ActionResult::Type(TypeCode::Map))
+                .param("from", ParamMeta::of(TypeCode::Number).display("From"))
+                .param(
+                    "limit",
+                    ParamMeta::of(TypeCode::Number)
+                        .display("Limit")
+                        .description("Rows at most (1000; at most 5000)."),
+                ),
+        );
+        a.insert(
+            "export".into(),
+            ActionMeta::new()
+                .level(Perm::Read)
+                .display("Export")
+                .result(ActionResult::Type(TypeCode::Map)),
+        );
+        a.insert(
+            "edit".into(),
+            query_params(
+                ActionMeta::new()
+                    .level(Perm::Write)
+                    .display("Edit")
+                    .group(GROUP_EDIT),
+                false,
+            ),
+        );
+        a.insert(
+            "remove".into(),
+            ActionMeta::new()
+                .level(Perm::Write)
+                .display("Remove")
+                .group(GROUP_EDIT),
+        );
+        a
+    }
+
+    /// `required: false` is no longer written out; `run` declares `publish`, which it reads.
+    fn normal(mut a: ActionMeta) -> ActionMeta {
+        for p in a.params.values_mut() {
+            if p.required == Some(false) {
+                p.required = None;
+            }
+        }
+        a
+    }
+
+    #[test]
+    fn the_forms_are_unchanged() {
+        let new: BTreeMap<_, _> = root_actions().into_iter().collect();
+        let mut old: BTreeMap<_, _> = old_root_actions()
+            .into_iter()
+            .map(|(n, a)| (n, normal(a)))
+            .collect();
+        if let Some(run) = old.get_mut("run") {
+            run.params.insert(
+                "publish".into(),
+                ParamMeta::of(TypeCode::Bool)
+                    .display("Publish table")
+                    .description(PUBLISH_TABLE_ABOUT),
+            );
+        }
+        assert_eq!(new, old);
+        let old: BTreeMap<_, _> = old_query_actions()
+            .into_iter()
+            .map(|(n, a)| (n, normal(a)))
+            .collect();
+        assert_eq!(query_actions(), old);
+    }
 }

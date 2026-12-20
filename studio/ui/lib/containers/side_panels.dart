@@ -300,7 +300,7 @@ class _Handle extends StatefulWidget {
   final FocusNode focusNode;
   final bool dragging;
   final double lineAt;
-  final KeyEventResult Function(KeyEvent) onKey;
+  final PanelKeyPressed onKey;
   final GestureDragStartCallback onDragStart;
   final GestureDragUpdateCallback onDragUpdate;
   final VoidCallback onDragEnd;

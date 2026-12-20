@@ -278,6 +278,10 @@ class $AssetsSvgIconsGen {
   /// File path: assets/svg/icons/ui_pin.svg
   SvgGenImage get uiPin => const SvgGenImage('assets/svg/icons/ui_pin.svg');
 
+  /// File path: assets/svg/icons/ui_pipeline.svg
+  SvgGenImage get uiPipeline =>
+      const SvgGenImage('assets/svg/icons/ui_pipeline.svg');
+
   /// File path: assets/svg/icons/ui_profile.svg
   SvgGenImage get uiProfile =>
       const SvgGenImage('assets/svg/icons/ui_profile.svg');
@@ -303,6 +307,9 @@ class $AssetsSvgIconsGen {
 
   /// File path: assets/svg/icons/ui_sun.svg
   SvgGenImage get uiSun => const SvgGenImage('assets/svg/icons/ui_sun.svg');
+
+  /// File path: assets/svg/icons/ui_trend.svg
+  SvgGenImage get uiTrend => const SvgGenImage('assets/svg/icons/ui_trend.svg');
 
   /// File path: assets/svg/icons/ui_upload.svg
   SvgGenImage get uiUpload =>
@@ -413,6 +420,7 @@ class $AssetsSvgIconsGen {
     uiMore,
     uiPair,
     uiPin,
+    uiPipeline,
     uiProfile,
     uiRestore,
     uiSearch,
@@ -420,6 +428,7 @@ class $AssetsSvgIconsGen {
     uiShield,
     uiSpinner,
     uiSun,
+    uiTrend,
     uiUpload,
     uiView,
     wsAccess,

@@ -11,5 +11,9 @@ abstract class LiveState with _$LiveState {
     @Default(IMapConst({})) IMap<String, int> watched,
     @Default(IMapConst({})) IMap<String, String> failed,
     @Default(IMapConst({})) IMap<String, int> lists,
+
+    /// The keys of [values] that came from the answer cache and no sample
+    /// has confirmed yet: shown stale (docs/design/specs/offline.md §3).
+    @Default(ISetConst({})) ISet<String> restored,
   }) = _LiveState;
 }

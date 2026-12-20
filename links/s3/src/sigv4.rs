@@ -70,7 +70,7 @@ pub fn authorization(s: &Signing<'_>) -> String {
         signed,
         s.payload_sha256
     );
-    let date = &s.amz_date[..8.min(s.amz_date.len())];
+    let date = s.amz_date.get(..8).unwrap_or(s.amz_date);
     let scope = format!("{date}/{}/{}/aws4_request", s.region, s.service);
     let sts = format!(
         "{ALGORITHM}\n{}\n{scope}\n{}",

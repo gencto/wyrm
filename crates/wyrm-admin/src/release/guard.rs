@@ -208,18 +208,31 @@ pub fn stamp_guard(data_dir: &Path, version: &str) {
         tracing::error!(dir = %data_dir.display(), "guard: no stamp, self updates stay refused: {e}");
         return;
     }
-    let v = serde_json::json!({ "at": now_s(), "version": version });
+    let stamp = GuardStamp {
+        at: now_s(),
+        version: version.to_owned(),
+    };
     let path = data_dir.join(GUARD_STAMP);
-    if let Err(e) = crate::secret::write_private(&path, v.to_string().as_bytes()) {
+    let text = serde_json::to_string(&stamp).unwrap_or_default();
+    if let Err(e) = crate::secret::write_private(&path, text.as_bytes()) {
         tracing::error!(file = %path.display(), "guard: no stamp, self updates stay refused: {e}");
     }
+}
+
+/// `data_dir/update.guard`: when the guard ran (unix seconds) and the version it found.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GuardStamp {
+    at: u64,
+    #[serde(default)]
+    version: String,
 }
 
 /// When the guard ran last (unix seconds).
 pub fn guard_stamp(data_dir: &Path) -> Option<u64> {
     let bytes = std::fs::read(data_dir.join(GUARD_STAMP)).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    v.get("at")?.as_u64()
+    serde_json::from_slice::<GuardStamp>(&bytes)
+        .ok()
+        .map(|s| s.at)
 }
 
 /// What the guard did.

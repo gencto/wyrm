@@ -10,10 +10,6 @@ import 'live_leaves.dart';
 
 const _shape = 'output row';
 
-/// The id of the output link built into the broker (`downstream/uplink`,
-/// ADR 0035): it shows the leaves per target, one level down.
-const uplinkLink = 'uplink';
-
 /// The rows of `attr.outputs` of `sys/upstream` (ADR 0056), in the
 /// broker's order; null when the broker sends none (built before ADR 0056,
 /// or a reader without the meta). A row that is not one is left out **and
@@ -28,10 +24,12 @@ IList<OutputRow>? outputRowsOf(Map<String, Value>? attr) {
   ].lock;
 }
 
-/// One row of `attr.outputs`: `{link, driver, builtin, title, category,
+/// One row of `attr.outputs`: `{link, driver, title, category,
 /// direction}`. A row without a `link`, with a field of another type, or
 /// whose direction is not one that leaves the site (`out`, `both`) is
-/// [Invalid].
+/// [Invalid]. The row's `builtin` is not read: no link is built into the
+/// broker as an output since ADR 0074 (the broker keeps the field, always
+/// false).
 Decoded<OutputRow> outputRowOf(Value r) {
   if (r is! VMap) {
     return const Invalid(_shape, '', 'not a map');
@@ -44,14 +42,6 @@ Decoded<OutputRow> outputRowOf(Value r) {
   final link = textAt('link');
   if (link == null || link.isEmpty) {
     return const Invalid(_shape, 'link', 'missing');
-  }
-  final builtin = switch (r.v['builtin']) {
-    null || VNull() => false,
-    VBool(:final v) => v,
-    _ => null,
-  };
-  if (builtin == null) {
-    return const Invalid(_shape, 'builtin', 'not a bool');
   }
   final driver = textAt('driver');
   final title = textAt('title');
@@ -78,7 +68,6 @@ Decoded<OutputRow> outputRowOf(Value r) {
     OutputRow(
       link: link,
       driver: driver!,
-      builtin: builtin,
       title: title!,
       category: category!.isEmpty ? null : CatalogCategory.of(category),
       direction: leaves,

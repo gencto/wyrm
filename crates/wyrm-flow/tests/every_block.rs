@@ -62,6 +62,7 @@ async fn env() -> Env {
         ctx: h.ctx().clone(),
         site: "test".into(),
         flow: "f".into(),
+        guard: None,
         inject: Arc::new(|_, _| {}),
     };
     Env { io, session, _h: h }
@@ -4098,6 +4099,26 @@ fn edges() -> Vec<Case> {
 /// `(type, "tests/<file>.rs::<test_fn> covers it")`. The meta test checks that the file holds
 /// the test and names the type.
 const EXEMPT: &[(&str, &str)] = &[
+    (
+        "repeat",
+        "tests/flow.rs::repeat_runs_one_copy_per_row covers it",
+    ),
+    (
+        "map",
+        "tests/flow.rs::repeat_runs_one_copy_per_row covers it",
+    ),
+    (
+        "step",
+        "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
+    ),
+    (
+        "step_report",
+        "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
+    ),
+    (
+        "run",
+        "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
+    ),
     (
         "subscribe",
         "tests/behaviours.rs::a_subscribe_follows_the_key_on_its_port covers it",

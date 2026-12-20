@@ -32,11 +32,12 @@ Decoded<List<RequestedRight>> requestedRightsOf(
             'not a list of texts',
           );
       }
-      for (final (field, right) in <(String, RequestedRight Function(int))>[
-        ('store_mb', RequestedRight.store),
-        ('memory_mb', RequestedRight.memory),
-        ('call_ms', RequestedRight.call),
-      ]) {
+      for (final MapEntry(key: field, value: right)
+          in <String, RequestedRight Function(int)>{
+            'store_mb': RequestedRight.store,
+            'memory_mb': RequestedRight.memory,
+            'call_ms': RequestedRight.call,
+          }.entries) {
         switch (c[field]) {
           case null:
             break;

@@ -20,6 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::debug;
 use wyrm_client::WyrmClient;
+use wyrm_core::args::Fault;
+use wyrm_core::decode::{item, list, DecodeError, Record};
 use wyrm_core::{Perm, Quality, Value};
 use wyrm_link_sdk::{now_us, LinkCtx};
 
@@ -44,6 +46,13 @@ pub struct Msg {
     /// mark on). Always also `start`. Unlike `start`, it holds on `in` of `set` and `invoke`
     /// too: such a sample gives the command its value and runs nothing.
     pub constant: bool,
+    /// The progress run it belongs to (ADR 0076): the flow-wide number a `run` block, or a
+    /// run that started by itself, began with; 0 for none. A `run` block's outputs and a
+    /// step's outputs carry it, the runtime carries it on to everything a node sends while it
+    /// handles such a sample, and a command block carries it from the sample that ran it to
+    /// its `sent`, `ok` and `error`. A step report with an older number than its pipeline's
+    /// open run is dropped; a sample with none belongs to the open run.
+    pub epoch: u64,
 }
 
 impl Msg {
@@ -55,6 +64,7 @@ impl Msg {
             key: None,
             start: false,
             constant: false,
+            epoch: 0,
         }
     }
 
@@ -189,6 +199,12 @@ pub enum ConfigError {
     // ----- the node types of this module -----
     #[error("inputs: names must be [A-Za-z0-9_]+")]
     InputNames,
+    #[error("columns: a map {{<block input>: <column>}} of non-empty texts")]
+    RepeatColumns,
+    #[error("values: a map {{<block input>: <constant>}}")]
+    RepeatValues,
+    #[error("columns: a list of at most 64 unique names [A-Za-z0-9_]+")]
+    MapColumns,
     #[error("inputs: required non-empty array")]
     NoInputs,
     #[error("max_samples: integer 1..=100000")]
@@ -207,8 +223,6 @@ pub enum ConfigError {
     /// `publish.node` is no key segment.
     #[error("node: {0}")]
     PublishNode(#[source] wyrm_core::keyspace::KeyError),
-    #[error("meta: expected a map")]
-    MetaNotMap,
     /// Holds the type.
     #[error("type: unknown node type {0}")]
     UnknownType(String),
@@ -285,11 +299,79 @@ pub enum ConfigError {
     Limit,
     #[error(transparent)]
     Query(#[from] crate::readers::QueryError),
+    // ----- progress steps (`crate::progress`) -----
+    #[error("total: a whole number 1..={}", crate::progress::MAX_TOTAL)]
+    Total,
+    /// A field refused by its typed decoder ([`wyrm_core::decode::Record`]) with its path
+    /// (`meta.type: expected text`), where no variant above says it.
+    #[error(transparent)]
+    Field(DecodeError),
 }
 
 impl ConfigError {
+    /// `wrong` for a value of another type ([`crate::decode::wrong_type`]); any other fault
+    /// of the decoder as it is.
+    pub(crate) fn typed(e: DecodeError, wrong: Self) -> Self {
+        if crate::decode::wrong_type(&e) {
+            wrong
+        } else {
+            Self::Field(e)
+        }
+    }
+
     pub(crate) fn required(field: &str) -> Self {
         Self::Required(field.to_owned())
+    }
+}
+
+/// A field refused by a typed decoder, as the variant that has said it so far: the same text
+/// whether a node reads its config through a struct or did by hand.
+impl From<DecodeError> for ConfigError {
+    fn from(e: DecodeError) -> Self {
+        match e.fault {
+            Fault::Missing => Self::Required(e.path),
+            Fault::Type("text") => Self::Text(e.path),
+            Fault::Type("true or false") => Self::Bool(e.path),
+            Fault::Type("a number") | Fault::NotFinite => Self::Number(e.path),
+            _ => Self::Field(e),
+        }
+    }
+}
+
+/// The config of a `publish` node, decoded once: the node it publishes under
+/// `dataflows/<id>/nodes/` and the meta that node is declared with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublishCfg {
+    pub node: String,
+    pub meta: PublishMeta,
+}
+
+/// `publish.meta`: what the published node declares (`type`, `is`, `unit`, `attr`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PublishMeta {
+    pub ty: Option<String>,
+    pub is: Option<String>,
+    pub unit: Option<String>,
+    pub attr: Option<Map>,
+}
+
+impl PublishCfg {
+    pub fn of(cfg: &Map) -> Result<Self, ConfigError> {
+        only(cfg, &["node", "meta"])?;
+        let mut r = Record::of(cfg.clone());
+        let node: String = r.req("node")?;
+        wyrm_core::keyspace::validate_segment(&node).map_err(ConfigError::PublishNode)?;
+        let meta = r
+            .opt_record("meta", |mut m| {
+                Ok(PublishMeta {
+                    ty: m.opt("type")?,
+                    is: m.opt("is")?,
+                    unit: m.opt("unit")?,
+                    attr: m.opt("attr")?,
+                })
+            })?
+            .unwrap_or_default();
+        Ok(Self { node, meta })
     }
 }
 
@@ -306,23 +388,31 @@ pub(crate) fn f(cfg: &Map, k: &str) -> Result<Option<f64>, ConfigError> {
     }
 }
 
-pub(crate) fn s<'a>(cfg: &'a Map, k: &str) -> Result<Option<&'a str>, ConfigError> {
-    match cfg.get(k) {
+/// The text of the field `k` of a node's config; `None` when there is none or it is of
+/// another type (the config check refused that before any node is built).
+pub(crate) fn text_field(cfg: &Map, k: &str) -> Option<String> {
+    cfg.get(k).cloned().and_then(|v| item::<String>(k, v).ok())
+}
+
+/// The text field `k` of a config; another type, `null` too, is refused with its name.
+pub(crate) fn s(cfg: &Map, k: &str) -> Result<Option<String>, ConfigError> {
+    match cfg.get(k).cloned() {
         None => Ok(None),
-        Some(Value::Str(x)) => Ok(Some(x)),
-        Some(_) => Err(ConfigError::Text(k.to_owned())),
+        Some(v) => Ok(Some(item::<String>(k, v)?)),
     }
 }
 
-pub(crate) fn req_s<'a>(cfg: &'a Map, k: &str) -> Result<&'a str, ConfigError> {
+/// [`s`] of a field that must be there.
+pub(crate) fn req_s(cfg: &Map, k: &str) -> Result<String, ConfigError> {
     s(cfg, k)?.ok_or_else(|| ConfigError::required(k))
 }
 
+/// The true-or-false field `k` of a config, `default` when absent; another type, `null`
+/// too, is refused with its name.
 pub(crate) fn b(cfg: &Map, k: &str, default: bool) -> Result<bool, ConfigError> {
-    match cfg.get(k) {
+    match cfg.get(k).cloned() {
         None => Ok(default),
-        Some(Value::Bool(x)) => Ok(*x),
-        Some(_) => Err(ConfigError::Bool(k.to_owned())),
+        Some(v) => Ok(item::<bool>(k, v)?),
     }
 }
 
@@ -342,38 +432,42 @@ pub(crate) fn pick_of<T: wyrm_core::named::Named>(
 ) -> Result<T, ConfigError> {
     match s(cfg, k)? {
         None => Ok(default),
-        Some(v) => T::from_name(v).ok_or_else(|| ConfigError::OneOf {
+        Some(v) => T::from_name(&v).ok_or_else(|| ConfigError::OneOf {
             field: k.to_owned(),
             names: T::NAMES,
         }),
     }
 }
 
+/// `inputs`: a list of one or more names `[A-Za-z0-9_]+`.
 pub(crate) fn names(cfg: &Map) -> Result<Vec<String>, ConfigError> {
-    match cfg.get("inputs") {
-        Some(Value::Array(a)) if !a.is_empty() => a
-            .iter()
-            .map(|v| match v {
-                Value::Str(n)
-                    if !n.is_empty()
-                        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
-                {
-                    Ok(n.clone())
-                }
-                _ => Err(ConfigError::InputNames),
-            })
-            .collect(),
-        _ => Err(ConfigError::NoInputs),
+    given_names(cfg)?.ok_or(ConfigError::NoInputs)
+}
+
+/// [`names`] when `inputs` is there; `None` when it is not.
+pub(crate) fn given_names(cfg: &Map) -> Result<Option<Vec<String>>, ConfigError> {
+    let ok = |n: &String| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let Some(v) = Record::of(cfg.clone()).present("inputs") else {
+        return Ok(None);
+    };
+    match item::<Vec<String>>("inputs", v) {
+        Ok(all) if all.is_empty() => Err(ConfigError::NoInputs),
+        Ok(all) if all.iter().all(ok) => Ok(Some(all)),
+        Ok(_)
+        | Err(DecodeError {
+            fault: Fault::Item { .. },
+            ..
+        }) => Err(ConfigError::InputNames),
+        Err(_) => Err(ConfigError::NoInputs),
     }
 }
 
 /// `window.max_samples`: an integer 1..=100 000, default 10 000. One parser
 /// for the node and for the compiler's memory check.
 pub fn max_samples(cfg: &Map) -> Result<u64, ConfigError> {
-    match cfg.get("max_samples") {
+    match Record::of(cfg.clone()).present("max_samples") {
         None => Ok(10_000),
-        Some(v) => v
-            .to_int::<u64>()
+        Some(v) => item::<u64>("max_samples", v)
             .ok()
             .filter(|u| (1..=100_000).contains(u))
             .ok_or(ConfigError::MaxSamples),
@@ -383,15 +477,24 @@ pub fn max_samples(cfg: &Map) -> Result<u64, ConfigError> {
 /// The key a command sink acts on (`<path>/~act/<action>`, `<path>/~set`),
 /// relative or absolute as written; `None` for other node types.
 pub fn command_target(ty: &str, cfg: &Map) -> Option<String> {
-    let path = match cfg.get("path") {
-        Some(Value::Str(p)) => p.trim_end_matches('/'),
-        _ => return None,
-    };
-    match (ty, cfg.get("action")) {
-        ("invoke", Some(Value::Str(a))) => Some(format!("{path}/~act/{a}")),
-        ("set", _) => Some(format!("{path}/~set")),
+    let mut r = Record::of(cfg.clone());
+    let path = text_of(r.present("path")?)?;
+    let path = path.trim_end_matches('/');
+    match ty {
+        "invoke" => Some(format!("{path}/~act/{}", text_of(r.present("action")?)?)),
+        "set" => Some(format!("{path}/~set")),
         _ => None,
     }
+}
+
+/// `v` as a text; `None` for any other value.
+fn text_of(v: Value) -> Option<String> {
+    item::<String>("", v).ok()
+}
+
+/// `const.value` as it is there, `null` too.
+fn const_value(cfg: &Map) -> Option<Value> {
+    Record::of(cfg.clone()).present("value")
 }
 
 /// The fields of a node type that name what it reads, each with the parameter that holds its
@@ -467,9 +570,17 @@ pub fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     Ok(p)
 }
 
+/// The ports of a type that its own module declares (blocks, progress steps, `repeat`).
+fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
+    crate::blocks::ports(ty, cfg)
+        .or_else(|| crate::progress::ports_of(ty, cfg))
+        .or_else(|| crate::repeat::ports_of(ty, cfg))
+        .or_else(|| crate::repeat::map::ports_of(ty, cfg))
+}
+
 fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     use PortType::*;
-    if let Some(r) = crate::blocks::ports(ty, cfg) {
+    if let Some(r) = module_ports(ty, cfg) {
         return r;
     }
     Ok(match ty {
@@ -489,8 +600,7 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         }
         "const" => {
             only(cfg, &["value"])?;
-            cfg.get("value")
-                .ok_or_else(|| ConfigError::required("value"))?;
+            const_value(cfg).ok_or_else(|| ConfigError::required("value"))?;
             Ports::new(&[], &[("out", Any)])
         }
         "expression" => {
@@ -594,14 +704,7 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
             Ports::new(&[("in", Any)], &[("out", Any)])
         }
         "publish" => {
-            only(cfg, &["node", "meta"])?;
-            let n = req_s(cfg, "node")?;
-            wyrm_core::keyspace::validate_segment(n).map_err(ConfigError::PublishNode)?;
-            if let Some(m) = cfg.get("meta") {
-                if !matches!(m, Value::Map(_)) {
-                    return Err(ConfigError::MetaNotMap);
-                }
-            }
+            PublishCfg::of(cfg)?;
             Ports::new(&[("in", Any)], &[])
         }
         "invoke" | "set" => crate::commands::ports(ty, cfg)?,
@@ -633,11 +736,11 @@ pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
         "expression" => {
             let n = names(cfg)?;
             let refs: Vec<&str> = n.iter().map(String::as_str).collect();
-            script::compile(&e, req_s(cfg, "expr")?, &refs)
+            script::compile(&e, &req_s(cfg, "expr")?, &refs)
                 .map(|_| ())
                 .map_err(ConfigError::Expr)
         }
-        "filter" => filter_script(&e, req_s(cfg, "expr")?)
+        "filter" => filter_script(&e, &req_s(cfg, "expr")?)
             .map(|_| ())
             .map_err(ConfigError::Expr),
         _ => Ok(()),
@@ -685,6 +788,12 @@ impl Out {
 /// Feeds a sample into a node's own inbox on an internal port.
 pub type Inject = Arc<dyn Fn(&str, Msg) + Send + Sync>;
 
+/// The check a command of a flow passes just before it is sent (ADR 0075 §5): `true` sends
+/// it. Given the full target key (`…/~act/<a>`, `…/~set`). A flow with config targets on
+/// sites below gets one that asks whether its deployer still holds `config` there (and counts
+/// a refusal); a command on the flow's own site always passes.
+pub type CommandGuard = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Side-effect handle of a node (I/O happens in spawned tasks; results
 /// come back through `inject` as inputs on internal ports `__*`).
 #[derive(Clone)]
@@ -694,6 +803,8 @@ pub struct Io {
     pub site: String,
     pub flow: String,
     pub inject: Inject,
+    /// [`CommandGuard`] of the flow's commands; `None` sends every one.
+    pub guard: Option<CommandGuard>,
 }
 
 impl Io {
@@ -741,6 +852,15 @@ pub trait Node: Send {
     /// Called before [`Node::start`] when no edge leads into the node: a pure block then
     /// calculates once at the start from its constants (spec 06 0.2.30).
     fn unwired(&mut self) {}
+    /// Called before [`Node::start`] with the flow's progress (ADR 0076): the progress blocks
+    /// (`step`, `step_report`, `run`) keep it; every other node ignores it.
+    fn progress(&mut self, _progress: &Arc<crate::progress::Progress>) {}
+    /// Called before [`Node::start`] on a `repeat` with its block and the way to start its
+    /// instances (ADR 0076 §1); every other node is never given one.
+    fn instances(&mut self, _host: crate::runtime::RepeatHost) {}
+    /// Called before [`Node::start`] on each node of an instance of a repeated block (ADR 0076
+    /// §1): a `map` block then takes its row from the repeat; every other node ignores it.
+    fn in_repeat(&mut self) {}
 }
 
 /// `map[key] = v`; the key is copied only when the map does not have it yet.
@@ -899,9 +1019,12 @@ impl Node for Expression {
             // the script sets the quality: `{v, q}` with `q` a code or a name; a result
             // without a valid one is `bad`, never `good` (docs/flow-blocks.md)
             QualityMode::Custom => match v {
-                Value::Map(mut m) if m.contains_key("v") => {
-                    let q = crate::codes::quality_of(m.get("q"));
-                    (m.remove("v").unwrap_or(Value::Null), q)
+                Value::Map(m) => {
+                    let mut r = Record::of(m);
+                    match r.present("v") {
+                        Some(v) => (v, crate::codes::quality_of(r.present("q").as_ref())),
+                        None => (Value::Map(r.rest()), Quality::Bad),
+                    }
                 }
                 v => (v, Quality::Bad),
             },
@@ -921,6 +1044,15 @@ impl Node for Expression {
     }
 }
 
+/// One sample of a window's state, `[t, x, q]`; `None` when it does not decode.
+fn window_sample(v: Value) -> Option<(u64, f64, Quality)> {
+    let mut a = list("", v, |_, v| Ok(v)).ok()?.into_iter();
+    let t = item::<u64>("", a.next()?).ok()?;
+    let x = item::<f64>("", a.next()?).ok()?;
+    let q = a.next()?;
+    Some((t, x, crate::codes::quality_of(Some(&q))))
+}
+
 struct Scale {
     k: f64,
     b: f64,
@@ -933,9 +1065,10 @@ struct Scale {
 
 impl Scale {
     fn range_from(cfg: &Map) -> Option<[f64; 4]> {
+        let mut r = Record::of(cfg.clone());
         let given: Vec<Option<f64>> = SCALE_RANGE
             .iter()
-            .map(|k| cfg.get(*k).and_then(Value::as_f64))
+            .map(|k| r.opt::<f64>(k).ok().flatten())
             .collect();
         given.iter().any(Option::is_some).then(|| {
             let d = [0.0, 1.0, 0.0, 100.0];
@@ -1038,10 +1171,12 @@ impl Node for Deadband {
             .map(|(x, q)| Value::Array(vec![Value::Float(x), Value::UInt(u64::from(q.code()))]))
     }
     fn restore(&mut self, st: &Value) {
-        if let Value::Array(a) = st {
-            if let (Some(x), Some(q)) = (a.first().and_then(Value::as_f64), a.get(1)) {
-                self.last = Some((x, crate::codes::quality_of(Some(q))));
-            }
+        // `[x, q]`, as `state` writes it
+        let mut a = list("state", st.clone(), |_, v| Ok(v))
+            .unwrap_or_default()
+            .into_iter();
+        if let (Some(x), Some(q)) = (a.next().and_then(|v| item::<f64>("", v).ok()), a.next()) {
+            self.last = Some((x, crate::codes::quality_of(Some(&q))));
         }
     }
     fn live_params(&self) -> Option<(u64, &BTreeMap<String, Value>)> {
@@ -1158,22 +1293,20 @@ impl Node for Window {
         ])))
     }
     fn restore(&mut self, st: &Value) {
-        let Value::Map(m) = st else { return };
-        if let Some(Value::UInt(s)) = m.get("start") {
-            self.start = Some(*s);
+        // `{start, buf: [[t, x, q], …]}`, as `state` writes it; a sample that does not
+        // decode is left out, the others are kept
+        let Ok(mut r) = Record::new(st.clone()) else {
+            return;
+        };
+        if let Ok(Some(s)) = r.opt::<u64>("start") {
+            self.start = Some(s);
         }
-        if let Some(Value::Array(items)) = m.get("buf") {
-            for it in items {
-                if let Value::Array(a) = it {
-                    if let (Some(Value::UInt(t)), Some(x), Some(q)) =
-                        (a.first(), a.get(1).and_then(Value::as_f64), a.get(2))
-                    {
-                        self.buf
-                            .push_back((*t, x, crate::codes::quality_of(Some(q))));
-                    }
-                }
-            }
-        }
+        let samples = r
+            .opt_list("buf", |_, it| Ok(window_sample(it)))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        self.buf.extend(samples.into_iter().flatten());
     }
     fn live_params(&self) -> Option<(u64, &BTreeMap<String, Value>)> {
         self.live.get()
@@ -1274,8 +1407,8 @@ impl Node for Alarm {
         Some(Value::Bool(self.active))
     }
     fn restore(&mut self, st: &Value) {
-        if let Value::Bool(b) = st {
-            self.active = *b;
+        if let Ok(b) = item::<bool>("state", st.clone()) {
+            self.active = b;
         }
     }
     fn live_params(&self) -> Option<(u64, &BTreeMap<String, Value>)> {
@@ -1306,8 +1439,8 @@ impl Node for Latch {
         Some(Value::Bool(self.on))
     }
     fn restore(&mut self, st: &Value) {
-        if let Value::Bool(b) = st {
-            self.on = *b;
+        if let Ok(b) = item::<bool>("state", st.clone()) {
+            self.on = b;
         }
     }
 }
@@ -1506,7 +1639,7 @@ fn capture(
             "wy/{}/dataflows/{}/nodes/{}",
             sb.site,
             sb.flow,
-            req_s(cfg, "node")?
+            PublishCfg::of(cfg)?.node
         ),
         probe: sb.probe.clone(),
     })))
@@ -1543,12 +1676,12 @@ pub fn build_with(
             n: 0,
             live: Live::new("timer", cfg),
         }),
-        "const" => Box::new(Const(cfg.get("value").cloned().unwrap_or(Value::Null))),
+        "const" => Box::new(Const(const_value(cfg).unwrap_or(Value::Null))),
         "expression" => {
             let inputs = names(cfg)?;
             let engine = script::engine();
             let refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
-            let ast = script::compile(&engine, req_s(cfg, "expr")?, &refs)?;
+            let ast = script::compile(&engine, &req_s(cfg, "expr")?, &refs)?;
             let vars = script::Vars::new(&refs);
             Box::new(Expression {
                 engine,
@@ -1606,17 +1739,20 @@ pub fn build_with(
         }),
         "filter" => {
             let engine = script::engine();
-            let (ast, vars) = filter_script(&engine, req_s(cfg, "expr")?)?;
+            let (ast, vars) = filter_script(&engine, &req_s(cfg, "expr")?)?;
             Box::new(Filter { engine, ast, vars })
         }
         "publish" => Box::new(Publish {
-            path: format!("{flow}/nodes/{}", req_s(cfg, "node")?),
+            path: format!("{flow}/nodes/{}", PublishCfg::of(cfg)?.node),
             tx: None,
         }),
         "invoke" | "set" => crate::commands::build(ty, id, cfg, mode)?,
         "load_value" | "list_children" | "load_history" | "get_node" => {
             crate::readers::build(ty, cfg)?
         }
+        "step" | "step_report" | "run" => crate::progress::build(ty, id, cfg)?,
+        crate::repeat::TYPE => crate::repeat::build(id, cfg)?,
+        crate::repeat::map::TYPE => crate::repeat::map::build(cfg)?,
         "wasm" => {
             let store = artifacts.ok_or(ConfigError::NoArtifactStore)?;
             Box::new(Wasm::new(WasmCfg::parse(cfg)?, store)?)
@@ -1645,33 +1781,40 @@ pub struct WasmCfg {
     pub limits: wyrm_wasm_host::Limits,
 }
 
-fn port_names(cfg: &Map, k: &str, default: &str) -> Result<Vec<String>, ConfigError> {
+/// The port names of `k` (`v`): 1..=16 unique names `[A-Za-z0-9_]+`, not `__…`; `default`
+/// alone when absent.
+fn port_names(v: Option<Value>, k: &str, default: &str) -> Result<Vec<String>, ConfigError> {
     let ok = |n: &str| {
         !n.is_empty()
             && !n.starts_with("__")
             && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
-    match cfg.get(k) {
-        None => Ok(vec![default.to_owned()]),
-        Some(Value::Array(a)) if !a.is_empty() && a.len() <= 16 => {
-            let mut out: Vec<String> = Vec::new();
-            for v in a {
-                match v {
-                    Value::Str(n) if ok(n) && !out.contains(n) => out.push(n.clone()),
-                    _ => return Err(ConfigError::PortNames(k.to_owned())),
-                }
-            }
-            Ok(out)
-        }
-        Some(_) => Err(ConfigError::PortCount(k.to_owned())),
+    let Some(v) = v else {
+        return Ok(vec![default.to_owned()]);
+    };
+    let count = match &v {
+        Value::Array(a) => a.len(),
+        _ => 0,
+    };
+    if count == 0 || count > 16 {
+        return Err(ConfigError::PortCount(k.to_owned()));
     }
+    let all = item::<Vec<String>>(k, v)
+        .map_err(|e| ConfigError::typed(e, ConfigError::PortNames(k.to_owned())))?;
+    let mut out: Vec<String> = Vec::with_capacity(all.len());
+    for n in all {
+        if !ok(&n) || out.contains(&n) {
+            return Err(ConfigError::PortNames(k.to_owned()));
+        }
+        out.push(n);
+    }
+    Ok(out)
 }
 
-fn uint_in(cfg: &Map, k: &str, lo: u64, hi: u64, default: u64) -> Result<u64, ConfigError> {
-    match cfg.get(k) {
+fn uint_in(v: Option<Value>, k: &str, lo: u64, hi: u64, default: u64) -> Result<u64, ConfigError> {
+    match v {
         None => Ok(default),
-        Some(v) => v
-            .to_int::<u64>()
+        Some(v) => item::<u64>(k, v)
             .ok()
             .filter(|u| (lo..=hi).contains(u))
             .ok_or_else(|| ConfigError::Integer {
@@ -1696,24 +1839,28 @@ impl WasmCfg {
                 "memory_mb",
             ],
         )?;
-        let artifact = req_s(cfg, "artifact")?;
-        if !wyrm_core::hex::is_lower_hex(artifact, 32) {
+        let mut r = Record::of(cfg.clone());
+        let artifact = match r.present("artifact") {
+            None => return Err(ConfigError::required("artifact")),
+            Some(v) => item::<String>("artifact", v)?,
+        };
+        if !wyrm_core::hex::is_lower_hex(&artifact, 32) {
             return Err(ConfigError::ArtifactName);
         }
         let d = Limits::default();
-        let fuel = uint_in(cfg, "fuel", 1_000, Limits::MAX.fuel, d.fuel)?;
+        let fuel = uint_in(r.present("fuel"), "fuel", 1_000, Limits::MAX.fuel, d.fuel)?;
         let mb = uint_in(
-            cfg,
+            r.present("memory_mb"),
             "memory_mb",
             1,
             (Limits::MAX.memory_bytes >> 20) as u64,
             (d.memory_bytes >> 20) as u64,
         )?;
         Ok(Self {
-            artifact: artifact.to_owned(),
-            inputs: port_names(cfg, "inputs", "in")?,
-            outputs: port_names(cfg, "outputs", "out")?,
-            config: cfg.get("config").cloned().unwrap_or(Value::Null),
+            artifact,
+            inputs: port_names(r.present("inputs"), "inputs", "in")?,
+            outputs: port_names(r.present("outputs"), "outputs", "out")?,
+            config: r.present("config").unwrap_or(Value::Null),
             limits: Limits {
                 fuel,
                 memory_bytes: (mb as usize) << 20,
@@ -1845,8 +1992,8 @@ impl Node for Wasm {
     }
 
     fn restore(&mut self, state: &Value) {
-        if let Value::Bytes(b) = state {
-            self.state = b.clone();
+        if let Ok(b) = item::<Vec<u8>>("state", state.clone()) {
+            self.state = b;
         }
     }
 }

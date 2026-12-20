@@ -20,14 +20,27 @@ wyrm_core::wire_enum! {
         Operate = 0x04 => "OPERATE",
         DirectOperate = 0x05 => "DIRECT_OPERATE",
         DirectOperateNoAck = 0x06 => "DIRECT_OPERATE_NR",
+        ImmedFreeze = 0x07 => "IMMED_FREEZE",
+        ImmedFreezeNoAck = 0x08 => "IMMED_FREEZE_NR",
+        FreezeClear = 0x09 => "FREEZE_CLEAR",
+        FreezeClearNoAck = 0x0A => "FREEZE_CLEAR_NR",
+        FreezeAtTime = 0x0B => "FREEZE_AT_TIME",
+        FreezeAtTimeNoAck = 0x0C => "FREEZE_AT_TIME_NR",
         ColdRestart = 0x0D => "COLD_RESTART",
         WarmRestart = 0x0E => "WARM_RESTART",
         EnableUnsolicited = 0x14 => "ENABLE_UNSOLICITED",
         DisableUnsolicited = 0x15 => "DISABLE_UNSOLICITED",
         DelayMeasure = 0x17 => "DELAY_MEASURE",
         RecordCurrentTime = 0x18 => "RECORD_CURRENT_TIME",
+        /// Secure Authentication (IEEE 1815-2012 §7): a master's g120
+        /// request (challenge reply, key status request, key change).
+        AuthRequest = 0x20 => "AUTH_REQUEST",
+        AuthRequestNoAck = 0x21 => "AUTH_REQUEST_NO_ACK",
         Response = 0x81 => "RESPONSE",
         UnsolicitedResponse = 0x82 => "UNSOLICITED_RESPONSE",
+        /// Secure Authentication: an outstation's challenge, key status
+        /// or error (g120).
+        AuthResponse = 0x83 => "AUTH_RESPONSE",
     }
 }
 
@@ -301,7 +314,7 @@ pub fn parse_response(apdu: &[u8]) -> Result<Response<'_>, FragmentError> {
         return Err(FragmentError::Short(apdu.len()));
     };
     let function = match Function::try_from(*fc) {
-        Ok(f @ (Function::Response | Function::UnsolicitedResponse)) => f,
+        Ok(f @ (Function::Response | Function::UnsolicitedResponse | Function::AuthResponse)) => f,
         _ => return Err(FragmentError::NotResponse(*fc)),
     };
     Ok(Response {

@@ -164,8 +164,6 @@ pub struct ControlConfig {
     pub dql: bool,
     /// The embedded alarm link runs ([`ALARM_LINK`], ADR 0034), as the scheduler.
     pub alarm: bool,
-    /// The embedded uplink runs ([`UPLINK_LINK`], ADR 0035): platform upstreams.
-    pub uplink: bool,
     /// Backups kept on the broker (`backups` in `wyrmd.json5`, ADR 0048).
     pub backups: backups::BackupConfig,
     /// Days a replaced package version and the restore points of its links
@@ -207,11 +205,8 @@ pub const DQL_LINK: &str = "dql";
 /// Link id of the embedded alarm link (`wy/<site>/downstream/alarm`, ADR 0034): a built-in
 /// link as the scheduler; it reads the tree and writes nothing, so links need not trust its key.
 pub const ALARM_LINK: &str = "alarm";
-/// Link id of the embedded uplink (`wy/<site>/downstream/uplink`, ADR 0035): a built-in link
-/// as the scheduler; it only reads, its requester key is never trusted by anyone.
-pub const UPLINK_LINK: &str = "uplink";
 /// Built-in links: not in the registry, ids reserved, own keys made by the admin.
-pub const BUILTIN_LINKS: [&str; 4] = [SCHEDULER_LINK, DQL_LINK, ALARM_LINK, UPLINK_LINK];
+pub const BUILTIN_LINKS: [&str; 3] = [SCHEDULER_LINK, DQL_LINK, ALARM_LINK];
 /// `sys/overlays/.sites`: overlays of downstream sites' points this site
 /// records, by full key, laid on by the gateway (ADR 0020). Never a link
 /// id: those may not start with `.`.
@@ -229,6 +224,9 @@ pub struct ConfigLink {
 /// What a test runs at the moment `update.json` is written ([`Control::save_update`]).
 #[cfg(test)]
 type UpdateSaved = Box<dyn Fn(&Control) + Send + Sync>;
+
+/// The flow engine's key while a flow has config targets on sites below ([`Control::set_flow_config_key`]).
+pub type FlowConfigKey = Arc<dyn Fn() -> Option<VerifyingKey> + Send + Sync>;
 
 pub struct Control {
     cfg: ControlConfig,
@@ -253,6 +251,9 @@ pub struct Control {
     /// Broker start (unix seconds), `sys/start_time`; survives reloads.
     started: u64,
     role_grants: Mutex<Option<Arc<dyn RoleGrants>>>,
+    /// The flow key this broker publishes for the sites below while a flow has config targets
+    /// there (ADR 0075, [`Control::set_flow_config_key`]).
+    flow_config_key: Mutex<Option<FlowConfigKey>>,
     /// The repository index: `None` until fetched, then the entries or why
     /// it failed. Fetched in the background on every broker build.
     repo: Mutex<Option<Result<Vec<packages::RepoEntry>, String>>>,
@@ -268,8 +269,6 @@ pub struct Control {
     dql_keys: std::sync::atomic::AtomicBool,
     /// The embedded alarm link's keys are saved: it runs ([`Control::alarm_runs`]).
     alarm_keys: std::sync::atomic::AtomicBool,
-    /// The embedded uplink's keys are saved: it runs ([`Control::uplink_runs`]).
-    uplink_keys: std::sync::atomic::AtomicBool,
     /// The embedded historian (`sys/history`, ADR 0014); outlives rebuilds.
     pub(crate) history: Arc<wyrm_history::Historian>,
     /// Wakes [`enroll_upstreams`] for a new or re-enabled upstream site.
@@ -289,6 +288,10 @@ pub struct Control {
     /// Until this time (unix ms; 0 = none) the standby waits: the router is
     /// being rebuilt (ADR 0036).
     standby_hold: std::sync::atomic::AtomicU64,
+    /// The term of this broker of a standby pair, read at open (ADR 0036,
+    /// amendment 2026-12-16; `wyrmd` writes it before a promotion opens
+    /// the daemon). 0 without a standby.
+    term: u64,
     /// Fork reports of the standby: how many, and the last ones (to drop a
     /// report sent again).
     standby_forks: Mutex<(u64, std::collections::VecDeque<(u64, String)>)>,
@@ -350,6 +353,47 @@ fn encode_params(v: &Value) -> Result<Vec<u8>, LinkError> {
 
 fn decode_params(b: &[u8]) -> Value {
     wyrm_core::codec::from_slice(b).unwrap_or(Value::Map(Default::default()))
+}
+
+/// The value a `~set` writes into the broker's own node `field`, as a `T`
+/// (a switch: `bool`); another type is refused with the field's name.
+pub(crate) fn set_value<T: wyrm_core::decode::ArgValue>(
+    field: &str,
+    value: Value,
+) -> Result<T, LinkError> {
+    wyrm_core::decode::item(field, value).map_err(|e| LinkError::invalid_parameter(e.to_string()))
+}
+
+/// A link's stored params (`LinkDef::params`) as the broker reads them: the
+/// network allowlist `net` (comma-separated text; absent or `null`: none) and
+/// every other name as the link keeps it; a link without params (`null`) has
+/// none. A `net` that is no text is refused with its name, never read as none.
+struct StoredParams {
+    net: Option<String>,
+    rest: BTreeMap<String, Value>,
+}
+
+impl StoredParams {
+    fn read(b: &[u8]) -> Result<Self, wyrm_core::decode::DecodeError> {
+        let mut r = match decode_params(b) {
+            Value::Null => wyrm_core::decode::Record::default(),
+            v => wyrm_core::decode::Record::new(v)?,
+        };
+        Ok(Self {
+            net: r.opt("net")?,
+            rest: r.rest(),
+        })
+    }
+
+    /// The entries of `net`, trimmed, without empty ones.
+    fn net_list(&self) -> Vec<String> {
+        self.net
+            .iter()
+            .flat_map(|n| n.split(','))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
 }
 
 pub(crate) fn rejected(e: StateError) -> LinkError {
@@ -422,6 +466,7 @@ impl Control {
         let (reload, rx) = mpsc::unbounded_channel();
         let kept = backups::Backups::open(&cfg.data_dir.join("backups"));
         let update = broker_update::BrokerUpdate::open(&cfg.data_dir);
+        let term = replication::read_term(&cfg.data_dir);
         let ctl = Arc::new(Self {
             cfg,
             store: Mutex::new(store),
@@ -437,13 +482,13 @@ impl Control {
             peers: Mutex::new(PeerConfig::default()),
             started: now_s(),
             role_grants: Mutex::new(None),
+            flow_config_key: Mutex::new(None),
             repo: Mutex::new(None),
             inflight: Default::default(),
             closing: Default::default(),
             scheduler_keys: Default::default(),
             dql_keys: Default::default(),
             alarm_keys: Default::default(),
-            uplink_keys: Default::default(),
             history,
             enroll_wake: tokio::sync::Notify::new(),
             enroll_seen: Mutex::default(),
@@ -451,6 +496,7 @@ impl Control {
             standby_seen: Mutex::new(None),
             storage: Mutex::new(std::sync::Weak::new()),
             standby_hold: std::sync::atomic::AtomicU64::new(0),
+            term,
             standby_forks: Mutex::default(),
             arbiter_lease: Mutex::default(),
             backups: kept,
@@ -513,6 +559,24 @@ impl Control {
 
     /// The user gateway's roles for `sys` Get/Update Permissions; set before
     /// the broker starts.
+    /// Where the flow key comes from that `sys/signing_keys` publishes under `flow_config`
+    /// (ADR 0075): asked at each answer, `None` while no flow has config targets below.
+    pub fn set_flow_config_key(&self, key: FlowConfigKey) {
+        *self
+            .flow_config_key
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(key);
+    }
+
+    fn flow_config_key(&self) -> Option<VerifyingKey> {
+        let f = self
+            .flow_config_key
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()?;
+        f()
+    }
+
     pub fn set_role_grants(&self, r: Arc<dyn RoleGrants>) {
         *self.role_grants.lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
     }

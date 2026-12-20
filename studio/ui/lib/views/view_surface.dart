@@ -359,7 +359,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
             right: 0,
             child: IgnorePointer(
               child: Semantics(
-                label: S.current.viewsRunning,
+                label: S.current.viewsActionRunning,
                 liveRegion: true,
                 child: reduceMotion(context)
                     ? Container(

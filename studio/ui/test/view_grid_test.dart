@@ -12,12 +12,14 @@ import 'package:ui/views/view_grid.dart';
 import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
 
-TrendFormat _format() => TrendFormat(
+import 'frames/fixed_trend_format.dart';
+
+TrendFormat _format() => FixedTrendFormat(
   locale: 'test',
-  clock: (t) => '12:00',
-  clockSeconds: (t) => '12:00:00',
-  day: (t) => 'Thu 12 Nov',
-  weekday: (t) => 'Thu',
+  clockOf: (t) => '12:00',
+  clockSecondsOf: (t) => '12:00:00',
+  dayOf: (t) => 'Thu 12 Nov',
+  weekdayOf: (t) => 'Thu',
 );
 
 List<String> _doc() => [

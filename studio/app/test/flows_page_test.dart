@@ -95,7 +95,10 @@ void main() {
   testWidgets('Flows follows dataflows while it is shown', (t) async {
     final app = await shown(t);
     expect(app.store.state.flows.follow?.lists, ['$plant/dataflows']);
-    expect(app.store.state.flows.follow?.values, ['$plant/dataflows/*']);
+    expect(app.store.state.flows.follow?.values, [
+      '$plant/dataflows/*',
+      '$plant/dataflows/*/progress/*',
+    ]);
     await app.leave(t);
     expect(app.store.state.flows.follow, isNull);
   });

@@ -3,6 +3,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/agent_config.dart';
 import '../../../wyrm/decode/decoded.dart';
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -30,7 +31,14 @@ class RetrieveAgentAction extends Action with WaitingAction {
       );
     }
     final key = '$root/downstream/$id';
-    final read = switch (await _meta(key)) {
+    final NodeMeta? meta;
+    try {
+      meta = await _meta(key);
+    } on WyrmException {
+      // a broker lost keeps the agent held (offline.md §4)
+      return null;
+    }
+    final read = switch (meta) {
       final NodeMeta m => agentConfigOf(m.cfg ?? const {}),
       null => null,
     };
@@ -51,7 +59,10 @@ class RetrieveAgentAction extends Action with WaitingAction {
   Future<NodeMeta?> _meta(String key) async {
     try {
       return await deps.wyrm.meta(key);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return null;
     }
   }

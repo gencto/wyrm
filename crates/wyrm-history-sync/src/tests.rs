@@ -597,3 +597,49 @@ fn http_bodies_and_bounds() {
     ));
     assert!(h.sent.is_empty());
 }
+
+/// `set_password` declares what it declared when its form was written out.
+#[test]
+fn set_password_form_is_unchanged() {
+    use wyrm_core::meta::ParamMeta;
+    let old = ActionMeta::new()
+        .display("Set password")
+        .level(Perm::Config)
+        .param(
+            "password",
+            ParamMeta::of(TypeCode::String)
+                .display("Password")
+                .editor(wyrm_core::meta::Editor::Password)
+                .description(
+                    "The database's password or token, kept in the link's sealed store; \
+                     empty removes it.",
+                ),
+        );
+    assert_eq!(
+        SetPassword::action()
+            .display("Set password")
+            .level(Perm::Config),
+        old
+    );
+}
+
+#[test]
+fn a_sink_answer_of_the_wrong_type_is_refused_with_its_field() {
+    let row = |q: Value| {
+        Value::Map(Map::from([
+            ("seq".to_owned(), Value::UInt(1)),
+            ("key".to_owned(), Value::from("wy/s/downstream/l/p")),
+            ("t".to_owned(), Value::UInt(5)),
+            ("q".to_owned(), q),
+        ]))
+    };
+    let answer = |q: Value| {
+        Value::Map(Map::from([
+            ("next".to_owned(), Value::UInt(2)),
+            ("rows".to_owned(), Value::Array(vec![row(q)])),
+        ]))
+    };
+    assert!(parse_batch(answer(Value::UInt(0))).is_ok());
+    let e = parse_batch(answer(Value::from("good"))).unwrap_err();
+    assert!(e.contains("rows[0].q"), "{e}");
+}

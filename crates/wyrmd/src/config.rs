@@ -73,9 +73,6 @@ pub struct Config {
     /// The embedded alarm link at `wy/<site>/downstream/alarm` (ADR 0034).
     #[serde(default)]
     pub alarm: AlarmSection,
-    /// The embedded uplink at `wy/<site>/downstream/uplink` (ADR 0035): platform upstreams.
-    #[serde(default)]
-    pub uplink: UplinkSection,
     /// A warm standby pair (ADR 0036): the other broker of this site. With
     /// it, `wyrmd` follows the other broker until it is away, then opens
     /// the daemon on the followed `data_dir`.
@@ -169,7 +166,6 @@ pub(super) const CONFIG_SHOWN: &[&str] = &[
     "gateway.sign_in.methods.attributes.kind",
     "gateway.sign_in.methods.attributes.field",
     "gateway.sign_in.methods.attributes.transform",
-    "uplink.net",
     "standby.peer",
     "standby.witness",
     "standby.arbiter",
@@ -184,15 +180,11 @@ pub(super) const CONFIG_SHOWN: &[&str] = &[
 
 /// The text fields of `wyrmd.json5` that are masked on purpose: where a
 /// private key is (a path, and a name that says secret), and what a link
-/// or a platform upstream is given (free maps: any text may be a secret).
+/// is given (a free map: any text may be a secret).
 /// Masked is the default; this list is what the test checks a choice by.
 #[cfg(test)]
-pub(super) const CONFIG_MASKED: &[&str] = &[
-    "gateway.tls_key",
-    "peers.upstream.key",
-    "links.*.params",
-    "uplink.upstreams",
-];
+pub(super) const CONFIG_MASKED: &[&str] =
+    &["gateway.tls_key", "peers.upstream.key", "links.*.params"];
 
 /// The configuration file `path` as JSON, for the `config` section of a
 /// backup: masked by default, [`CONFIG_SHOWN`] in clear. `None` when it
@@ -331,9 +323,9 @@ impl Config {
             if cfg.links.contains_key(&d.site) {
                 return Err(format!("links.{}: the name of a downstream site", d.site).into());
             }
-            // `downstream/scheduler`, `downstream/dql`, `downstream/alarm` and `downstream/uplink`
-            // are built-in links (ADR 0022, 0025, 0034, 0035)
-            if [SCHEDULER_LINK, DQL_LINK, ALARM_LINK, UPLINK_LINK].contains(&d.site.as_str()) {
+            // `downstream/scheduler`, `downstream/dql` and `downstream/alarm` are built-in
+            // links (ADR 0022, 0025, 0034)
+            if [SCHEDULER_LINK, DQL_LINK, ALARM_LINK].contains(&d.site.as_str()) {
                 return Err(
                     format!("peers.downstream {}: the id belongs to the broker", d.site).into(),
                 );
@@ -343,7 +335,6 @@ impl Config {
             ("scheduler", cfg.scheduler.store_mb),
             ("dql", cfg.dql.store_mb),
             ("alarm", cfg.alarm.store_mb),
-            ("uplink", cfg.uplink.store_mb),
         ] {
             if !(1..=wyrm_link_portable::MAX_STORE_MB).contains(&mb) {
                 return Err(format!(
@@ -418,15 +409,7 @@ impl Config {
         for id in cfg.links.keys() {
             wyrm_core::keyspace::validate_segment(id).map_err(|e| format!("links.{id}: {e}"))?;
             // ids of the broker's own links (ADR 0017, 0022, 0025, 0034)
-            if [
-                STORAGE_LINK,
-                SCHEDULER_LINK,
-                DQL_LINK,
-                ALARM_LINK,
-                UPLINK_LINK,
-            ]
-            .contains(&id.as_str())
-            {
+            if [STORAGE_LINK, SCHEDULER_LINK, DQL_LINK, ALARM_LINK].contains(&id.as_str()) {
                 return Err(format!("links.{id}: the id belongs to the broker").into());
             }
         }

@@ -57,6 +57,7 @@ wyrm_core::name_enum! {
         PackageUpdate => "package_update",
         PeerAdd => "peer_add",
         PeerAllowConfig => "peer_allow_config",
+        PeerAllowFlowConfig => "peer_allow_flow_config",
         PeerCert => "peer_cert",
         PeerEnable => "peer_enable",
         PeerRemove => "peer_remove",

@@ -96,19 +96,21 @@ pub fn import(data_dir: &Path, bundle: &[u8], passphrase: &[u8]) -> Result<Vec<S
         wyrm_link_sdk::seal::open(&key, &bundle[MAGIC.len() + SALT_LEN..])
             .ok_or("wrong passphrase, or the bundle was changed")?,
     );
-    let Value::Map(files) =
-        wyrm_core::codec::from_slice::<Value>(&plain).map_err(|e| e.to_string())?
-    else {
-        return Err("bundle: not a map".into());
-    };
+    // file name → its bytes; a name of no file the bundle carries is refused below
+    let files = wyrm_core::decode::map_of::<Vec<u8>>(
+        "bundle",
+        wyrm_core::codec::from_slice::<Value>(&plain).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let files: Vec<(String, Zeroizing<Vec<u8>>)> = files
+        .into_iter()
+        .map(|(name, bytes)| (name, Zeroizing::new(bytes)))
+        .collect();
     let mut names = Vec::new();
-    for (name, v) in &files {
+    for (name, _) in &files {
         if !FILES.contains(&name.as_str()) {
             return Err(format!("bundle: unexpected file {name}").into());
         }
-        let Value::Bytes(_) = v else {
-            return Err(format!("bundle: {name} is not bytes").into());
-        };
         if data_dir.join(name).exists() {
             return Err(format!(
                 "{}: exists; the bundle goes into an empty data_dir",
@@ -118,10 +120,7 @@ pub fn import(data_dir: &Path, bundle: &[u8], passphrase: &[u8]) -> Result<Vec<S
         }
         names.push(name.clone());
     }
-    for (name, v) in files {
-        let Value::Bytes(bytes) = v else {
-            continue;
-        };
+    for (name, bytes) in files {
         // `name` is one of FILES: plain segments
         let rel = Path::new(&name);
         let (Some(dir), Some(file)) = (rel.parent(), rel.file_name().and_then(|f| f.to_str()))

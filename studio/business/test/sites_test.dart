@@ -58,12 +58,8 @@ void main() {
           attr: {'site': const VStr('edge')},
         ),
       ),
-      Child('uplink', NodeMeta(is_: const TText('wy:link'))),
+      Child('uns', NodeMeta(is_: const TText('wy:link'))),
       Child('mock', NodeMeta(is_: const TText('wy:link'))),
-    ];
-    api.children_['wy/central/downstream/uplink'] = [
-      Child('stats', NodeMeta()),
-      Child('uns', NodeMeta(display: 'MQTT (UNS)')),
     ];
     api.initial['wy/central/sys/upstream/*/*'] = [
       const ValSample(
@@ -82,9 +78,10 @@ void main() {
         attr: {
           'outputs': Value.from([
             {
-              'link': 'uplink',
-              'builtin': true,
-              'title': 'Platform upstreams',
+              'link': 'uns',
+              'driver': 'uplink-mqtt',
+              'builtin': false,
+              'title': 'MQTT (UNS)',
               'category': 'Platforms',
               'direction': 'out',
             },
@@ -102,7 +99,7 @@ void main() {
   }
 
   test('RetrievePeersAction: upstreams with values, brokers below, and the '
-      'outputs of attr.outputs (ADR 0056), uplink by its targets', () async {
+      'outputs of attr.outputs (ADR 0056), one per row (ADR 0074)', () async {
     broker();
     await s.dispatchAndWait(RetrievePeersAction());
 
@@ -114,10 +111,10 @@ void main() {
     expect(byKind['upstream:ops']!.connected, isTrue);
     expect(
       [for (final o in s.state.peers.outputs!) o.path],
-      ['uplink/uns', 'pg'],
-      reason: "uplink's stats are no target",
+      ['uns', 'pg'],
+      reason: 'a platform link is an ordinary output: one card per link',
     );
-    expect(s.state.peers.outputs!.first.row.builtin, isTrue);
+    expect(s.state.peers.outputs!.first.row.driver, 'uplink-mqtt');
   });
 
   test('a broker before ADR 0056 names no outputs: none, no platform card '
@@ -131,13 +128,18 @@ void main() {
     );
   });
 
-  test('a built-in output with no target is one card of its own', () async {
+  test('a row of a broker before ADR 0074 (the built-in `uplink`) is one '
+      'ordinary card: its mark is not read', () async {
     broker();
-    api.children_['wy/central/downstream/uplink'] = [
-      Child('stats', NodeMeta()),
-    ];
+    api.metas['wy/central/sys/upstream'] = NodeMeta(
+      attr: {
+        'outputs': Value.from([
+          {'link': 'uplink', 'builtin': true, 'direction': 'out'},
+        ]),
+      },
+    );
     await s.dispatchAndWait(RetrievePeersAction());
-    expect([for (final o in s.state.peers.outputs!) o.path], ['uplink', 'pg']);
+    expect([for (final o in s.state.peers.outputs!) o.path], ['uplink']);
   });
 
   test('the map draws each output above this broker with what it shows, '
@@ -163,7 +165,7 @@ void main() {
             'wy/central/downstream/pg/error': v(
               const PlainValue.text('connection refused'),
             ),
-            'wy/central/downstream/uplink/uns/status': v(
+            'wy/central/downstream/uns/status': v(
               const PlainValue.text('connected'),
             ),
           }.lock,
@@ -189,10 +191,11 @@ void main() {
       const CatalogCategory.known(LinkCategory.historySync),
     );
     final uns = outputs.first;
-    expect(uns.offline, isFalse, reason: 'a built-in link has no state');
+    expect(uns.offline, isFalse, reason: 'its link did not fail');
     expect(uns.output!.status, 'connected');
-    expect(uns.output!.builtIn, isTrue);
-    expect(uns.output!.title, 'Platform upstreams');
+    expect(uns.output!.readsByGrant, isTrue);
+    expect(uns.output!.title, 'MQTT (UNS)');
+    expect(pg.output!.readsByGrant, isFalse);
 
     s.dispatchSync(
       _Set(
@@ -209,9 +212,15 @@ void main() {
       containsAll([
         'wy/central/sys/links/*/state',
         'wy/central/downstream/*/last_sent',
-        'wy/central/downstream/uplink/*/backlog',
+        'wy/central/downstream/pg/*/status',
+        'wy/central/downstream/pg/*/error',
       ]),
-      reason: 'static patterns: shown and hidden watch the same keys',
+      reason: 'the leaves of the upstreams of the output picked alone',
+    );
+    expect(
+      sitesKeysOf(s.state).where((k) => k.contains('/uplink/')),
+      isEmpty,
+      reason: 'no pattern of a built-in uplink is left',
     );
   });
 

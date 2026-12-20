@@ -1401,6 +1401,27 @@ impl Gateway {
         Ok(())
     }
 
+    /// The level user `name` holds now on `key` (a key of this site or of a site below, read
+    /// as the user's own-site grants rewritten there): what a flow the user deployed may still
+    /// do there (ADR 0075 §5). `Perm::None` for a user that does not exist, is disabled, or
+    /// whose account no longer holds (a company account's method and re-check, ADR 0060). Roles
+    /// by hand count until their end; no session is needed.
+    pub fn level_now(&self, name: &str, key: &str) -> Perm {
+        let now = wyrm_core::clock::now_s();
+        let roles = {
+            let store = self.store();
+            let db = store.state();
+            let Some(u) = db.users.get(name) else {
+                return Perm::None;
+            };
+            if u.disabled || !self.account_holds(db, u, now) {
+                return Perm::None;
+            }
+            u.roles_at(now)
+        };
+        self.grants_of(&roles).perm(&self.as_own(key))
+    }
+
     pub fn grants_of(&self, roles: &[String]) -> Grants {
         self.role_table().grants(&self.cfg.site, roles)
     }

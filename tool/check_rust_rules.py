@@ -474,9 +474,9 @@ def a4(s: Source) -> list[int]:
     return [s.line_of(o) for o in opened]
 
 
-# `stored_*` and `Type::stored(m, "x")`: the readers of a stored map in a crate of C12
-# (`links/alarm`), where the names of the argument readers are C12's: a field read by hand is
-# counted here all the same. Not clap's attribute `#[arg(long, default_value = "x")]`: it
+# `stored_*` and `Type::stored(m, "x")`: the old readers of a stored map in a crate of C12
+# (`links/alarm`, gone 2026-12-20: a reader over `wyrm_core::decode::Record` now, rule 7),
+# still counted so that a field read by hand under those names does not come back. Not clap's attribute `#[arg(long, default_value = "x")]`: it
 # declares a command-line argument and reads no `Value`.
 ARG_HELPERS = (
     r"(?:(?<!#\[)\b(?:arg|arg_str|opt_str|req_str|get_str|get_u64|get_bool|get_f64|enum_arg|text_arg|choice|uint_arg|bool_arg|"
@@ -1617,6 +1617,33 @@ PROBES = [
     ("C4", ALARM + "model.rs", 'fn f(m: &Map) -> R<T> { Ok(AlarmType::stored(m, "type")?.unwrap_or(T::Alert)) }', 1),
     # a reader by a name that comes from a reader (counted there), not by a literal
     ("C4", ALARM + "model.rs", 'fn f(m: &Map, p: &Map) -> R<A> { Algorithm::stored(&stored_req(m, "algorithm")?, p) }', 1),
+    # rule 7, stored and replicated records in a crate of C12: one reader per shape over
+    # `wyrm_core::decode::Record` is the declared form (no name read by hand, no argument
+    # reader); a reader named `decode` with a `Value` stays C12's, a read by hand stays C4's
+    (
+        "C4",
+        ADMIN + "control/replication.rs",
+        "fn parse_part(v: Value) -> Result<Part, DecodeError> {\n"
+        '    let mut r = Record::new(v)?;\n'
+        '    Ok(Part { size: r.req("size")?, exec: r.or("exec", false)?, sha256: r.opt("sha256")? })\n'
+        "}",
+        0,
+    ),
+    (
+        "C12",
+        ADMIN + "control/replication.rs",
+        "fn parse_part(v: Value) -> Result<Part, DecodeError> {\n"
+        '    let mut r = Record::new(v)?;\n'
+        '    Ok(Part { size: r.req("size")?, exec: r.or("exec", false)?, sha256: r.opt("sha256")? })\n'
+        "}",
+        0,
+    ),
+    ("C4", ALARM + "model.rs", 'fn read(v: Value) -> Result<S, DecodeError> { let mut m = Fields::new(v)?; Ok(S { n: m.items("classes")? }) }', 0),
+    ("C12", ADMIN + "control/replication.rs", "fn decode(v: Value) -> Option<Part> { read(v) }", 1),
+    ("C4", ADMIN + "control/replication.rs", 'fn parse_part(v: Value) -> Option<u64> { match v { Value::Map(m) => match m.get("size") { Some(Value::UInt(n)) => Some(*n), _ => None }, _ => None } }', 2),
+    # a JSON document (rule 5: user files, the router ACL) is a `#[derive(Deserialize)]` struct
+    ("C4", ADMIN + "control/declare.rs", 'fn f(acl: &serde_json::Value) -> Vec<&str> { acl["rules"].as_array() }', 1),
+    ("C4", ADMIN + "control/declare.rs", "fn f(acl: &serde_json::Value) -> Option<AclShown> { AclShown::deserialize(acl).ok() }", 0),
     # C4 has no `.as_map()` / `?.as_str()` form: `Value` has neither method (only `as_f64`),
     # so such code does not compile; a key that is a variable is not counted (it would count
     # every map of the workspace)

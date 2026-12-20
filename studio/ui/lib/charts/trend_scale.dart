@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../models/value_changed.dart';
 import 'trend.dart';
 
 /// The geometry of a [Trend] (spec `docs/design/specs/trend.md` §1, §3, §4):
@@ -249,7 +250,7 @@ int snap(int t, {int? step, int? anchor, List<int> times = const []}) {
 
 /// [start]…[end] moved and clamped into [lo]…[hi], never narrower than
 /// [min] (nor wider than the range).
-(int, int) clampWindow(int start, int end, int lo, int hi, int min) {
+TrendWindow clampWindow(int start, int end, int lo, int hi, int min) {
   final full = hi - lo;
   var w = end - start;
   if (w < min) {
@@ -269,12 +270,12 @@ int snap(int t, {int? step, int? anchor, List<int> times = const []}) {
   if (a + w > hi) {
     a = hi - w;
   }
-  return (a, a + w);
+  return TrendWindow(a, a + w);
 }
 
 /// [start]…[end] zoomed by [factor] (> 1 out, < 1 in) around [at].
-(int, int) zoomWindow(int start, int end, int at, double factor) {
-  final a = at - ((at - start) * factor).round();
-  final b = at + ((end - at) * factor).round();
-  return (a, b);
-}
+TrendWindow zoomWindow(int start, int end, int at, double factor) =>
+    TrendWindow(
+      at - ((at - start) * factor).round(),
+      at + ((end - at) * factor).round(),
+    );

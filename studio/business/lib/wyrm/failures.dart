@@ -79,6 +79,15 @@ String saidOf(String message, String field) {
   return rest.isEmpty ? message : rest;
 }
 
+/// [error] says the broker could not be reached (a timeout, a lost
+/// socket, a broker not there): what was read before is kept and shown
+/// stale, never emptied (docs/design/specs/offline.md §4).
+bool lostReach(Object error) => switch (error) {
+  WyrmException(:final status) => kindOf(status) == ErrorKind.reach,
+  StudioException(:final error) => error.kind == ErrorKind.reach,
+  _ => false,
+};
+
 /// The site of a full key (`wy/<site>/…`), or null.
 String? siteOf(String? key) {
   final parts = key?.split('/') ?? const <String>[];

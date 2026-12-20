@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod actions;
 pub mod artifacts;
 pub mod blocks;
 pub mod catalog;
@@ -19,7 +20,9 @@ pub mod modes;
 pub mod nodes;
 pub mod payload;
 pub mod preview;
+pub mod progress;
 mod readers;
+pub mod repeat;
 pub mod runtime;
 pub mod scope;
 pub mod script;
@@ -28,6 +31,6 @@ pub mod store;
 pub mod watch;
 
 pub use artifacts::ArtifactError;
-pub use engine::{command_targets, Engine, EngineStart, FlowHost, HostError};
+pub use engine::{command_targets, Below, Engine, EngineStart, FlowHost, HostError};
 pub use nodes::ConfigError;
 pub use readers::QueryError;

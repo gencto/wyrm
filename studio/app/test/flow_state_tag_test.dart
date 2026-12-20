@@ -34,7 +34,7 @@ void main() {
     const odd = FlowSummary(id: 'f', unreadable: true);
     expect(odd.tag, FlowStateTag.unreadable);
     expect(odd.tag.tone, Tone.warn);
-    expect(odd.row.state, FlowStateTag.unreadable);
+    expect(odd.row(null).state, FlowStateTag.unreadable);
     expect(odd.tag.label(odd.version), 'state not read');
     expect(odd.tag.label(odd.version), isNot(S.current.notDeployed));
 

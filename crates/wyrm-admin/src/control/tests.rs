@@ -73,7 +73,13 @@ fn errors_read_as_before() {
     said(&E::CertFor(s("?")), "bad answer: certificate for ?");
     said(&E::CertKey, "bad answer: certificate for another key");
     said(&E::NoPort, "bad answer: no port");
-    said(&E::BadAnswer, "bad answer");
+    said(
+        &E::BadAnswer(wyrm_core::decode::DecodeError::new(
+            "status",
+            wyrm_core::decode::Fault::Missing,
+        )),
+        "bad answer: status: required",
+    );
 
     let seg = wyrm_core::keyspace::validate_segment("").unwrap_err();
     let seg_text = seg.to_string();
@@ -287,7 +293,6 @@ fn control_on(
         scheduler,
         dql: scheduler,
         alarm: scheduler,
-        uplink: scheduler,
         backups: Default::default(),
         keep_previous_days: 7,
         updates: Default::default(),
@@ -323,6 +328,18 @@ fn agent_api_key_ref_is_not_the_signing_key() {
         );
     }
     assert!(super::check_agent_refs(&Value::Map(std::collections::BTreeMap::new())).is_ok());
+    // a name the broker does not read is left; a known one of the wrong type is refused
+    let mut m = std::collections::BTreeMap::from([("model".to_owned(), Value::from("m"))]);
+    assert!(super::check_agent_refs(&Value::Map(m.clone())).is_ok());
+    m.insert("api_key_ref".to_owned(), Value::UInt(1));
+    let e = super::check_agent_refs(&Value::Map(m.clone())).unwrap_err();
+    assert!(e.message.contains("api_key_ref"), "{}", e.message);
+    // params that do not read drop the key under the default name too (fails closed)
+    assert_eq!(
+        super::agent_keys_to_drop(&p("k", "agent_key"), &Value::Map(m)),
+        ["k", "anthropic_api_key"]
+    );
+    assert!(super::agent_keys_to_drop(&p("k", "a"), &p("k", "b")).is_empty());
 }
 
 /// The token check of `hello` is not run on the worker of its caller: on a runtime of
@@ -726,6 +743,70 @@ fn the_dql_key_is_pinned_and_not_trusted_by_itself() {
     assert!(crate::registry::validate_new_link_id(DQL_LINK).is_err());
 }
 
+/// ADR 0074: a platform link is an ordinary link, so it has no key of its own until an
+/// operator grants it something (ADR 0013). The Home Assistant link's commands need `write`
+/// where they should land; a link granted `read` is trusted at `read` only, and a link with no
+/// grant has no key at all. The id `uplink` is no longer reserved.
+#[test]
+fn a_platform_link_writes_only_by_a_grant() {
+    use crate::registry::{LinkDef, LinkGrant, Mode, Op, Origin};
+    let ctl = control("uplink-grants", true, |_| {});
+    let link = |id: &str, driver: &str, grants: Vec<LinkGrant>| LinkDef {
+        id: id.into(),
+        driver: driver.into(),
+        mode: Mode::Embedded,
+        params: Vec::new(),
+        token_hash: crate::secret::hash_token("the token").unwrap(),
+        rev: 1,
+        origin: Origin::Runtime,
+        created: 1,
+        display: None,
+        granted: None,
+        log_level: None,
+        grants,
+    };
+    let defs = [
+        link(
+            "ha",
+            "uplink-homeassistant",
+            vec![
+                LinkGrant::new("wy/{site}/downstream", Perm::Read),
+                LinkGrant::new("wy/{site}/downstream/plc", Perm::Write),
+            ],
+        ),
+        link(
+            "uns",
+            "uplink-mqtt",
+            vec![LinkGrant::new("wy/{site}/downstream", Perm::Read)],
+        ),
+        link("bare", "uplink-sparkplug", Vec::new()),
+    ];
+    for def in defs {
+        ctl.ensure_requester_key(&def).unwrap();
+        ctl.apply(Op::Install(def)).unwrap();
+    }
+    let trust = ctl.link_trust().1;
+    let of = |id: &str| -> Vec<(Perm, String)> {
+        let subject = format!("link:{id}");
+        trust
+            .iter()
+            .filter(|k| k.subject.as_deref() == Some(subject.as_str()))
+            .map(|k| (k.cap, k.scopes.join(",")))
+            .collect()
+    };
+    assert_eq!(
+        of("ha"),
+        [
+            (Perm::Read, "wy/s/downstream".to_owned()),
+            (Perm::Write, "wy/s/downstream/plc".to_owned()),
+        ]
+    );
+    assert_eq!(of("uns"), [(Perm::Read, "wy/s/downstream".to_owned())]);
+    assert!(of("bare").is_empty());
+    assert!(ctl.requester_key_of("bare").is_none());
+    assert!(crate::registry::validate_new_link_id("uplink").is_ok());
+}
+
 /// ADR 0034: the embedded alarm link has its keys (its sealed store) but writes nothing, so
 /// no link trusts its key; its id is reserved.
 #[test]
@@ -770,6 +851,11 @@ fn the_alarm_link_has_keys_and_no_trust() {
     assert_eq!(gateway_scopes(&own, &flow.key), ["wy/s/downstream"]);
     let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
     assert!(!unbound(&other, "wy/s/storage"));
+    // a link with a grant there reads its callers' rights on that section only
+    let grants = vec![("wy/s/dataflows/f1".to_owned(), Perm::Read)];
+    let mirror = ctl.embedded_link_config("ua", grants).unwrap();
+    assert!(unbound(&mirror, "wy/s/dataflows") && !unbound(&mirror, "wy/s/storage"));
+    assert_eq!(gateway_scopes(&mirror, &flow.key), ["wy/s/downstream"]);
     assert!(crate::registry::validate_new_link_id(ALARM_LINK).is_err());
     let off = control("alarm-off", false, |_| {});
     off.prepare_alarm();
@@ -1012,6 +1098,7 @@ fn json5_peers_shadow_runtime_ones() {
         enroll: String::new(),
         key_sha256: String::new(),
         allow_config: false,
+        allow_flow_config: false,
     };
     let config = crate::acl::Peers {
         upstream: vec!["cloud".into()],

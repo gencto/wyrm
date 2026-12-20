@@ -11,7 +11,7 @@
 #                                   the wyrmd that makes the sites' CAs
 #                                   (default target/release/wyrmd).
 #
-# Platforms for the uplink and the alarm export (MQTT, PostgreSQL and two web
+# Platforms for the platform links and the alarm export (MQTT, PostgreSQL and two web
 # views): docker compose -f examples/demo/platforms/compose.yaml up -d, then
 # the plans in examples/agent (alarms.json, uplink-and-alarm-export.json).
 #

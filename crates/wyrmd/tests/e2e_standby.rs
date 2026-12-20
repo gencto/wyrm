@@ -425,7 +425,7 @@ fn standby_text(
             listen: ["tcp/127.0.0.1:{tcp}"],
             admin_keys: ["{}"],
             peers: {{ listen: "quic/127.0.0.1:{own_quic}" }},
-            standby: {{ peer: "quic/127.0.0.1:{peer_quic}", takeover_s: {takeover_s}, primary: {primary}, witness: ["127.0.0.1:{witness}"] }},
+            standby: {{ peer: "quic/127.0.0.1:{peer_quic}", takeover_s: {takeover_s}, primary: {primary}, unsafe_without_arbiter: true, witness: ["127.0.0.1:{witness}"] }},
         }}"#,
         dir.display(),
         hex::encode(key.verifying_key().to_bytes())
@@ -1084,7 +1084,7 @@ async fn arbiter_keeps_a_split_to_one_active() {
     let arb_port = free_port();
     let with_arbiter = |dir: &std::path::Path, peer: u16, own: u16| {
         let text = standby_text(dir, free_port(), peer, own, true, 1, witness_port()).replace(
-            "witness: [",
+            "unsafe_without_arbiter: true, witness: [",
             &format!(r#"arbiter: ["127.0.0.1:{arb_port}"], witness: ["#),
         );
         Config::from_json5(&text).unwrap()
@@ -1170,7 +1170,7 @@ async fn a_broker_without_its_lease_steps_down() {
     env.stop().await;
     let (tcp, arb_port) = (free_port(), free_port());
     let text = standby_text(&dir, tcp, free_port(), free_port(), true, 2, witness_port()).replace(
-        "witness: [",
+        "unsafe_without_arbiter: true, witness: [",
         &format!(r#"arbiter: ["127.0.0.1:{arb_port}"], witness: ["#),
     );
     wyrmd::arbiter::issue(&Config::from_json5(&text).unwrap(), "127.0.0.1", &arb_dir).unwrap();
@@ -1393,4 +1393,253 @@ async fn cut_off_active_steps_down() {
     .await;
     let _ = broker.kill();
     let _ = broker.wait();
+}
+
+/// CPU time of a process in seconds, from `/proc/<pid>/stat` (Linux;
+/// `utime + stime` in `USER_HZ`, which the kernel ABI fixes at 100).
+fn cpu_s(pid: u32) -> Option<f64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = s.get(s.rfind(')')? + 2..)?;
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let ticks: u64 = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+    Some(ticks as f64 / 100.0)
+}
+
+/// A UDP relay to `127.0.0.1:<to>` for one client at a time (the
+/// standby's QUIC session to the active), counting the bytes each way:
+/// `(port, to the active, from the active)`.
+async fn counting_relay(
+    to: u16,
+) -> (
+    u16,
+    Arc<std::sync::atomic::AtomicU64>,
+    Arc<std::sync::atomic::AtomicU64>,
+) {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let front = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = front.local_addr().unwrap().port();
+    let back = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    back.connect(("127.0.0.1", to)).await.unwrap();
+    let (up, down) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let (u, d) = (up.clone(), down.clone());
+    tokio::spawn(async move {
+        let mut client = None;
+        let (mut a, mut b) = (vec![0u8; 65_536], vec![0u8; 65_536]);
+        loop {
+            tokio::select! {
+                r = front.recv_from(&mut a) => if let Ok((n, from)) = r {
+                    client = Some(from);
+                    u.fetch_add(n as u64, Relaxed);
+                    let _ = back.send(&a[..n]).await;
+                },
+                r = back.recv(&mut b) => match (r, client) {
+                    (Ok(n), Some(c)) => {
+                        d.fetch_add(n as u64, Relaxed);
+                        let _ = front.send_to(&b[..n], c).await;
+                    }
+                    // the active is gone (ICMP refused): no busy loop
+                    (Err(_), _) => tokio::time::sleep(Duration::from_millis(50)).await,
+                    _ => {}
+                },
+            }
+        }
+    });
+    (port, up, down)
+}
+
+/// ADR 0036, amendment 2026-12-16: what a standby pair costs and how long
+/// a takeover takes, with real `wyrmd` processes, an arbiter and an
+/// embedded mock link (8 points at 20 Hz) on each host. Prints the active's
+/// CPU and RSS alone and with its standby, the standby's CPU and RSS, the
+/// bytes between them (a counting UDP relay on the standby's peer link)
+/// and the time from a SIGKILL of the active until the standby serves the
+/// link; checks that the promotion took the next term. A measurement:
+/// `cargo test --release -p wyrmd --test e2e_standby standby_cost_and_takeover
+/// -- --ignored --nocapture`; `WYRM_MEASURE_TAKEOVER_S` (default 10) sets
+/// `takeover_s` of both hosts, `WYRM_MEASURE_WINDOW_S` (default 30) the
+/// length of each measuring window. Figures go to docs/backlog.md §13.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement of about two minutes: run by hand (docs/backlog.md §13)"]
+async fn standby_cost_and_takeover() {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::time::Instant;
+    let _heavy = HEAVY.lock().await;
+    let secs = |name: &str, default: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    let takeover_s = secs("WYRM_MEASURE_TAKEOVER_S", 10);
+    let window = Duration::from_secs(secs("WYRM_MEASURE_WINDOW_S", 30));
+    let (a_dir, b_dir, arb_dir) = (
+        temp_dir("cost-a"),
+        temp_dir("cost-b"),
+        temp_dir("cost-arbiter"),
+    );
+    // the site's keys: a broker that has run once, then exported to B
+    Env::start_in(&a_dir, "").await.stop().await;
+    let bundle = wyrm_admin::keys::export(&a_dir, BUNDLE_PASS).unwrap();
+    std::fs::create_dir_all(&b_dir).unwrap();
+    wyrm_admin::keys::import(&b_dir, &bundle, BUNDLE_PASS).unwrap();
+    let (a_tcp, b_tcp, a_quic, b_quic, arb_port) = (
+        free_port(),
+        free_port(),
+        free_port(),
+        free_port(),
+        free_port(),
+    );
+    // B reaches A through the relay: the bytes of the peer link
+    let (relay, to_active, from_active) = counting_relay(a_quic).await;
+    let admin = hex::encode(
+        ed25519_dalek::SigningKey::from_bytes(&SEED)
+            .verifying_key()
+            .to_bytes(),
+    );
+    let text = |dir: &std::path::Path, tcp: u16, own: u16, peer: u16, primary: bool| {
+        format!(
+            r#"{{
+                site: "{SITE}",
+                data_dir: "{}",
+                listen: ["tcp/127.0.0.1:{tcp}"],
+                admin_keys: ["{admin}"],
+                metrics_interval_ms: 1000,
+                links: {{ mock: {{ driver: "mock", params: {{ points: 8, rate_hz: 20, depth: 1, fanout: 2 }} }} }},
+                peers: {{ listen: "quic/127.0.0.1:{own}" }},
+                standby: {{ peer: "quic/127.0.0.1:{peer}", takeover_s: {takeover_s}, primary: {primary},
+                           witness: ["127.0.0.1:{}"], arbiter: ["127.0.0.1:{arb_port}"] }},
+            }}"#,
+            dir.display(),
+            witness_port()
+        )
+    };
+    let a_text = text(&a_dir, a_tcp, a_quic, b_quic, true);
+    let b_text = text(&b_dir, b_tcp, b_quic, relay, false);
+    wyrmd::arbiter::issue(&Config::from_json5(&a_text).unwrap(), "127.0.0.1", &arb_dir).unwrap();
+    let (arb_stop, arb_rx) = oneshot::channel::<()>();
+    let d = arb_dir.clone();
+    let arbiter = tokio::spawn(async move {
+        wyrmd::arbiter::serve_with(
+            &d,
+            &format!("127.0.0.1:{arb_port}"),
+            Duration::from_secs(1),
+            async {
+                let _ = arb_rx.await;
+            },
+        )
+        .await
+    });
+    struct Wyrmd(std::process::Child);
+    impl Drop for Wyrmd {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let spawn = |name: &str, text: &str| {
+        let path = a_dir.with_file_name(format!("wyrmd-e2e-cost-{name}.json5"));
+        std::fs::write(&path, text).unwrap();
+        Wyrmd(
+            Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+                .arg("-c")
+                .arg(&path)
+                .env("RUST_LOG", "warn")
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("spawn wyrmd"),
+        )
+    };
+    // the link's live samples reach a client of `port`: that broker serves
+    let serves = |port: u16, secs: u64| async move {
+        eventually("the broker serves the link", secs, || async {
+            let c = client_on(port).await?;
+            let sub = c
+                .session()
+                .declare_subscriber(format!("wy/{SITE}/downstream/mock/**/~val"))
+                .await
+                .ok()?;
+            tokio::time::timeout(Duration::from_secs(2), sub.recv_async())
+                .await
+                .ok()?
+                .ok()
+                .map(|_| c)
+        })
+        .await
+    };
+    // CPU in % of one core and RSS in MiB of a process over `window`
+    let measure = |pids: Vec<u32>| async move {
+        let before: Vec<_> = pids.iter().map(|p| cpu_s(*p).unwrap_or(0.0)).collect();
+        let t = Instant::now();
+        tokio::time::sleep(window).await;
+        let wall = t.elapsed().as_secs_f64();
+        pids.iter()
+            .zip(before)
+            .map(|(p, b)| {
+                let cpu = (cpu_s(*p).unwrap_or(0.0) - b) / wall * 100.0;
+                let rss = rss_kib(*p).unwrap_or(0) as f64 / 1024.0;
+                (cpu, rss)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // A alone: the primary of a pair takes the role after takeover_s
+    let mut a = spawn("a", &a_text);
+    drop(serves(a_tcp, takeover_s * 3 + 30).await);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let alone = measure(vec![a.0.id()]).await;
+
+    // B follows A
+    let b = spawn("b", &b_text);
+    eventually("the standby caught up", 60, || async {
+        let (x, y) = (registry_lsn(&a_dir), registry_lsn(&b_dir));
+        (x > 0 && x == y).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (up0, down0) = (to_active.load(Relaxed), from_active.load(Relaxed));
+    let pair = measure(vec![a.0.id(), b.0.id()]).await;
+    let (up, down) = (
+        to_active.load(Relaxed) - up0,
+        from_active.load(Relaxed) - down0,
+    );
+
+    // SIGKILL of the active: the standby takes over and serves the link
+    let killed = Instant::now();
+    let _ = a.0.kill();
+    let _ = a.0.wait();
+    let c = serves(b_tcp, takeover_s * 3 + 60).await;
+    let rto = killed.elapsed();
+    // A took term 1 at its lone start, B the next one
+    let term = last_val(&c, &format!("wy/{SITE}/sys/broker_term")).await;
+    assert_eq!(
+        term,
+        Some(Value::UInt(2)),
+        "the promotion took the next term"
+    );
+    drop(b);
+    let _ = arb_stop.send(());
+    let _ = arbiter.await;
+
+    let w = window.as_secs_f64();
+    println!(
+        "standby_cost_and_takeover (takeover_s {takeover_s}, window {w} s, mock 8 points × 20 Hz on each host):\n\
+         \x20 active alone:        CPU {:.1} %, RSS {:.1} MiB\n\
+         \x20 active with standby: CPU {:.1} %, RSS {:.1} MiB\n\
+         \x20 standby:             CPU {:.1} %, RSS {:.1} MiB\n\
+         \x20 peer link: {:.0} B/s to the active, {:.0} B/s from it\n\
+         \x20 takeover: SIGKILL → the standby serves the link {} ms \
+         (the standby is not primary: it waits 3 × takeover_s = {} s)",
+        alone[0].0,
+        alone[0].1,
+        pair[0].0,
+        pair[0].1,
+        pair[1].0,
+        pair[1].1,
+        up as f64 / w,
+        down as f64 / w,
+        rto.as_millis(),
+        takeover_s * 3
+    );
 }

@@ -56,8 +56,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with: { targets: aarch64-unknown-linux-gnu }
-      # static glibc (ADR 0055): the C library is linked in, the board's own (musl) is not used
-      - run: cargo build --locked --release -p wyrmd --target aarch64-unknown-linux-gnu
+      # static glibc (ADR 0055): the C library is linked in, the board's own (musl) is not used;
+      # feature `board` (ADR 0073 §5): what an image's broker carries, catalog.py reads the same list
+      - run: cargo build --locked --release -p wyrmd --no-default-features --features board --target aarch64-unknown-linux-gnu
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: the binary is static (no program interpreter)

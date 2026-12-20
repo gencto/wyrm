@@ -29,6 +29,9 @@ final class SearchEntryVm<T> extends Equatable {
   List<Object?> get props => [id, title, icon, detail];
 }
 
+/// The "Go to" entry of a palette for the text typed, or null.
+typedef GoToOf<T> = SearchEntryVm<T>? Function(String text);
+
 /// ⌘K: type to filter workspaces, sites, links and loaded nodes; a typed key
 /// (`wy/…` or relative to the site) is offered as "Go to".
 ///
@@ -44,14 +47,14 @@ class SearchPalette<T> extends StatefulWidget {
   final List<SearchEntryVm<T>> entries;
 
   /// Builds the "Go to" entry for a typed key, or null.
-  final SearchEntryVm<T>? Function(String text) goTo;
+  final GoToOf<T> goTo;
   final String hint;
 
   /// Opens the palette as a dialog; the picked id or null.
   static Future<T?> show<T>(
     BuildContext context, {
     required List<SearchEntryVm<T>> entries,
-    required SearchEntryVm<T>? Function(String text) goTo,
+    required GoToOf<T> goTo,
     String hint = 'Go to a node, action or link',
   }) => showDialog<T>(
     context: context,

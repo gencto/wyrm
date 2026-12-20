@@ -1,5 +1,5 @@
 //! The services every broker runs in process: the flow engine, the broker
-//! storage and the embedded apps (scheduler, DQL, alarm, uplink).
+//! storage and the embedded apps (scheduler, DQL, alarm).
 
 use super::*;
 
@@ -10,16 +10,32 @@ pub struct Broker {
     pub(super) admin: Option<Attached>,
     pub(super) flows: Option<LinkHandle<Engine>>,
     pub(super) storage: Option<LinkHandle<Storage>>,
-    pub(super) scheduler: Option<LinkHandle<Portable<Scheduler>>>,
-    pub(super) dql: Option<LinkHandle<Portable<Dql>>>,
-    pub(super) alarm: Option<LinkHandle<Portable<Alarm>>>,
-    pub(super) uplink: Option<LinkHandle<Portable<Uplink>>>,
+    pub(super) scheduler: Option<Box<dyn RunningLink>>,
+    pub(super) dql: Option<Box<dyn RunningLink>>,
+    pub(super) alarm: Option<Box<dyn RunningLink>>,
     pub(super) gateway: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
+}
+
+/// One embedded portable app on its link, as something the broker can stop.
+#[cfg(any(feature = "scheduler", feature = "dql", feature = "alarm"))]
+async fn app<A>(
+    session: &Session,
+    lcfg: LinkConfig,
+    pcfg: wyrm_link_portable::PortableConfig,
+) -> Result<Box<dyn RunningLink>, LinkError>
+where
+    A: wyrm_link_api::App,
+    wyrm_link_portable::Portable<A>: Link<Config = wyrm_link_portable::PortableConfig>,
+{
+    let h = wyrm_link_sdk::spawn::<wyrm_link_portable::Portable<A>>(session.clone(), lcfg, pcfg)
+        .await?;
+    Ok(Box::new(embedded::Running(h)))
 }
 
 /// What the embedded alarm link may reach (ADR 0034): `read` on this site's `downstream`,
 /// `dataflows` and `storage`. It writes nothing. Never `sys`, never other sites (D4 of ADR
 /// 0025 left for later).
+#[cfg(feature = "alarm")]
 fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
     ["downstream", "dataflows", "storage"]
         .iter()
@@ -27,41 +43,10 @@ fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
         .collect()
 }
 
-/// What the embedded uplink may reach (ADR 0035): `read` on this site's `downstream`,
-/// `dataflows` and `storage` and on the sections of every downstream site this one reads (as
-/// the DQL link). Never `sys`, never a write.
-pub(super) fn uplink_grants(
-    site: &str,
-    peers: &wyrm_admin::acl::Peers,
-) -> Vec<(String, wyrm_core::Perm)> {
-    dql_grants(site, peers)
-        .into_iter()
-        .map(|(k, _)| (k, wyrm_core::Perm::Read))
-        .collect()
-}
-
-/// The embedded uplink's params: the site and its own key (never sent), the allowlist as text
-/// (an Add refuses a host it does not cover) and the definitions from `wyrmd.json5`.
-pub(super) fn uplink_params(site: &str, section: &UplinkSection) -> Value {
-    let mut m = BTreeMap::new();
-    m.insert("site".to_owned(), Value::Str(site.to_owned()));
-    m.insert(
-        "own".to_owned(),
-        Value::Str(format!("wy/{site}/downstream/{UPLINK_LINK}")),
-    );
-    m.insert("net".to_owned(), Value::Str(section.net.clone()));
-    if !section.upstreams.is_empty() {
-        m.insert(
-            "upstreams".to_owned(),
-            Value::Array(section.upstreams.iter().map(json_to_value).collect()),
-        );
-    }
-    Value::Map(m)
-}
-
 /// What the embedded DQL link may reach (ADR 0025): `read` on this site's `downstream`,
 /// `dataflows`, `storage` and `upstream` and on the sections of every downstream site this one
 /// reads (ADR 0007, 0018; D4), `write` on this site's `downstream` for its sinks. Never `sys`.
+#[cfg(feature = "dql")]
 pub(super) fn dql_grants(
     site: &str,
     peers: &wyrm_admin::acl::Peers,
@@ -87,6 +72,7 @@ pub(super) fn dql_grants(
 
 /// The zone of schedules added without one (ruling 3): the system's IANA
 /// zone when the scheduler knows it, else UTC.
+#[cfg(feature = "scheduler")]
 fn system_zone() -> String {
     jiff::tz::TimeZone::system()
         .iana_name()
@@ -107,10 +93,9 @@ struct Embed<'a> {
 /// The embedded portable links of one router build, each one only where its section
 /// switches it on.
 struct Portables {
-    pub(super) scheduler: Option<LinkHandle<Portable<Scheduler>>>,
-    pub(super) dql: Option<LinkHandle<Portable<Dql>>>,
-    pub(super) alarm: Option<LinkHandle<Portable<Alarm>>>,
-    pub(super) uplink: Option<LinkHandle<Portable<Uplink>>>,
+    pub(super) scheduler: Option<Box<dyn RunningLink>>,
+    pub(super) dql: Option<Box<dyn RunningLink>>,
+    pub(super) alarm: Option<Box<dyn RunningLink>>,
 }
 
 impl Embed<'_> {
@@ -198,19 +183,20 @@ impl Embed<'_> {
     /// its writes with its own key, which links trust at write on
     /// `downstream` (made by the admin at attach; without it the broker
     /// runs without the scheduler, R22).
-    pub(super) async fn scheduler(&self) -> Result<LinkHandle<Portable<Scheduler>>, LinkError> {
+    #[cfg(feature = "scheduler")]
+    pub(super) async fn scheduler(&self) -> Result<Box<dyn RunningLink>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         let site_down = format!("wy/{}/downstream", cfg.site);
         match ctl.embedded_link_config(SCHEDULER_LINK, vec![(site_down, wyrm_core::Perm::Write)]) {
             Ok(lcfg) => {
                 let mut params = BTreeMap::new();
                 params.insert("default_tz".to_owned(), Value::Str(system_zone()));
-                let pcfg = PortableConfig {
-                    params: Value::Map(params),
+                let pcfg = wyrm_link_portable::PortableConfig {
+                    params,
                     store_mb: cfg.scheduler.store_mb,
-                    ..PortableConfig::default()
+                    ..wyrm_link_portable::PortableConfig::default()
                 };
-                wyrm_link_sdk::spawn::<Portable<Scheduler>>(self.session.clone(), lcfg, pcfg).await
+                app::<wyrm_link_scheduler::Scheduler>(self.session, lcfg, pcfg).await
             }
             Err(e) => Err(e),
         }
@@ -219,15 +205,16 @@ impl Embed<'_> {
     /// The DQL link (ADR 0025): as the scheduler. It reads this site's sections and the
     /// sections other sites let this one read (ADR 0018, D4), and writes only its sinks,
     /// signed with its own key, which links trust at write on `downstream`.
-    pub(super) async fn dql(&self) -> Result<LinkHandle<Portable<Dql>>, LinkError> {
+    #[cfg(feature = "dql")]
+    pub(super) async fn dql(&self) -> Result<Box<dyn RunningLink>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         match ctl.embedded_link_config(DQL_LINK, dql_grants(&cfg.site, &ctl.peers())) {
             Ok(lcfg) => {
-                let pcfg = PortableConfig {
+                let pcfg = wyrm_link_portable::PortableConfig {
                     store_mb: cfg.dql.store_mb,
-                    ..PortableConfig::default()
+                    ..wyrm_link_portable::PortableConfig::default()
                 };
-                wyrm_link_sdk::spawn::<Portable<Dql>>(self.session.clone(), lcfg, pcfg).await
+                app::<wyrm_link_dql::Dql>(self.session, lcfg, pcfg).await
             }
             Err(e) => Err(e),
         }
@@ -235,7 +222,8 @@ impl Embed<'_> {
 
     /// The alarm link (ADR 0034): as the scheduler; it only reads, so its key is trusted
     /// by nobody.
-    pub(super) async fn alarm(&self) -> Result<LinkHandle<Portable<Alarm>>, LinkError> {
+    #[cfg(feature = "alarm")]
+    pub(super) async fn alarm(&self) -> Result<Box<dyn RunningLink>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         match ctl.embedded_link_config(ALARM_LINK, alarm_grants(&cfg.site)) {
             Ok(lcfg) => {
@@ -245,45 +233,41 @@ impl Embed<'_> {
                     Value::UInt(cfg.alarm.retention_days),
                 );
                 params.insert("max_records".to_owned(), Value::UInt(cfg.alarm.max_records));
-                let pcfg = PortableConfig {
-                    params: Value::Map(params),
+                let pcfg = wyrm_link_portable::PortableConfig {
+                    params,
                     store_mb: cfg.alarm.store_mb,
-                    ..PortableConfig::default()
+                    ..wyrm_link_portable::PortableConfig::default()
                 };
-                wyrm_link_sdk::spawn::<Portable<Alarm>>(self.session.clone(), lcfg, pcfg).await
+                app::<wyrm_link_alarm::Alarm>(self.session, lcfg, pcfg).await
             }
             Err(e) => Err(e),
         }
     }
 
-    /// The uplink (ADR 0035): as the DQL link, reads only; its network is `uplink.net`.
-    pub(super) async fn uplink(&self) -> Result<LinkHandle<Portable<Uplink>>, LinkError> {
-        let (cfg, ctl) = (self.cfg, self.ctl);
-        match ctl.embedded_link_config(UPLINK_LINK, uplink_grants(&cfg.site, &ctl.peers())) {
-            Ok(lcfg) => {
-                let net = wyrm_link_api::net::NetPolicy::parse(&cfg.uplink.net)
-                    .map_err(|e| format!("uplink.net: {e}"));
-                match net {
-                    Ok(net) => {
-                        let pcfg = PortableConfig {
-                            params: uplink_params(&cfg.site, &cfg.uplink),
-                            net,
-                            store_mb: cfg.uplink.store_mb,
-                            call_ms: 5_000,
-                            ..PortableConfig::default()
-                        };
-                        wyrm_link_sdk::spawn::<Portable<Uplink>>(self.session.clone(), lcfg, pcfg)
-                            .await
-                    }
-                    Err(e) => Err(LinkError::invalid_parameter(e)),
-                }
-            }
-            Err(e) => Err(e),
-        }
+    /// An embedded app this build was made without (ADR 0073): the daemon never switches it
+    /// on, so this is only what a caller reads if it asks all the same.
+    #[cfg(not(all(feature = "scheduler", feature = "dql", feature = "alarm")))]
+    fn not_built(name: &str) -> LinkError {
+        LinkError::invalid_parameter(format!("{name}: not in this build of wyrmd"))
     }
 
-    /// The scheduler, the DQL link, the alarm link and the uplink, in this order, each one
-    /// where its section switches it on. When one does not start, the ones started before it
+    #[cfg(not(feature = "scheduler"))]
+    pub(super) async fn scheduler(&self) -> Result<Box<dyn RunningLink>, LinkError> {
+        Err(Self::not_built("scheduler"))
+    }
+
+    #[cfg(not(feature = "dql"))]
+    pub(super) async fn dql(&self) -> Result<Box<dyn RunningLink>, LinkError> {
+        Err(Self::not_built("dql"))
+    }
+
+    #[cfg(not(feature = "alarm"))]
+    pub(super) async fn alarm(&self) -> Result<Box<dyn RunningLink>, LinkError> {
+        Err(Self::not_built("alarm"))
+    }
+
+    /// The scheduler, the DQL link and the alarm link, in this order, each one where its
+    /// section switches it on. When one does not start, the ones started before it
     /// are stopped, last first, and its error is returned.
     async fn portables(&self) -> Result<Portables, Error> {
         let ctl = self.ctl;
@@ -324,30 +308,10 @@ impl Embed<'_> {
         } else {
             None
         };
-        let uplink = if ctl.uplink_runs() {
-            match self.uplink().await {
-                Ok(h) => Some(h),
-                Err(e) => {
-                    if let Some(a) = alarm {
-                        a.stop().await;
-                    }
-                    if let Some(d) = dql {
-                        d.stop().await;
-                    }
-                    if let Some(s) = scheduler {
-                        s.stop().await;
-                    }
-                    return Err(format!("uplink: {e}").into());
-                }
-            }
-        } else {
-            None
-        };
         Ok(Portables {
             scheduler,
             dql,
             alarm,
-            uplink,
         })
     }
 }
@@ -485,7 +449,6 @@ impl Broker {
             scheduler: portables.scheduler,
             dql: portables.dql,
             alarm: portables.alarm,
-            uplink: portables.uplink,
             gateway,
         })
     }
@@ -512,9 +475,6 @@ impl Broker {
         // first: they send requests to the other links
         if let Some(a) = self.alarm.take() {
             a.stop().await;
-        }
-        if let Some(u) = self.uplink.take() {
-            u.stop().await;
         }
         if let Some(d) = self.dql.take() {
             d.stop().await;

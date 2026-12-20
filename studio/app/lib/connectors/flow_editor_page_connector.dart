@@ -35,6 +35,7 @@ import 'package:ui/flows/block_palette.dart';
 import 'package:ui/flows/custom_block_dialog.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_intents.dart';
+import 'package:ui/flows/flow_pipeline_view.dart';
 import 'package:ui/models/panels.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/flow_editor_page.dart';
@@ -49,6 +50,7 @@ import '../mappers/flow_intent_mappers.dart';
 import '../mappers/flow_queries.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
+import 'flow_pipeline_connector.dart';
 
 @RoutePage()
 class FlowEditorPageConnector extends StatelessWidget {
@@ -61,9 +63,7 @@ class FlowEditorPageConnector extends StatelessWidget {
     debug: this,
     vm: () => _Factory(this),
     onInit: (store) => store.dispatch(OpenFlowEditorAction(id)),
-    // What the editor follows (the Tree tab's points, the blocks' points,
-    // the flow's `~val`, the preview and the engine's checks, the action
-    // blocks' nodes): one step.
+    // What the editor follows (`FlowFollow`, its progress too): one step.
     onWillChange: (context, store, before, now) =>
         before.view.follow != now.view.follow
         ? store.dispatch(
@@ -71,81 +71,85 @@ class FlowEditorPageConnector extends StatelessWidget {
           )
         : null,
     onDispose: (store) => store.dispatchSync(CloseFlowEditorAction(id)),
-    builder: (context, vm) => FlowEditorPage(
-      window: vm.window,
-      flowName: vm.view.flowName,
-      selected: vm.view.selected,
-      selectedCount: vm.view.selectedCount,
-      status: vm.view.status.vm,
-      version: vm.view.version,
-      stateDot: vm.view.dot,
-      deployOff: vm.view.deployOff?.disabled,
-      onDeploy: vm.onDeploy,
-      onValidate: vm.onValidate,
-      onClose: vm.onClose,
-      onFlows: vm.onClose,
-      myBlocksOff: vm.view.myBlocksOff,
-      tree: vm.view.treeVms?.unlock,
-      onTreeToggle: vm.onTreeToggle,
-      onTreeQuery: vm.onTreeQuery,
-      onPlace: vm.onPlace,
-      onPaletteMenu: vm.onPaletteMenu,
-      onRenameBlock: vm.onRenameBlock,
-      onTreePlace: vm.onTreePlace,
-      crumbs: vm.view.crumbs.unlock,
-      onBack: vm.onBack,
-      instances: vm.view.instances,
-      createBlock: vm.view.customBlock?.vm,
-      checkBlock: CustomBlockQuery(vm.view.questions),
-      onCreateBlock: vm.onCreateBlock,
-      checkBlockName: BlockNameQuery(vm.view.questions),
-      prompt: vm.view.prompt?.vm,
-      onPromptSave: vm.onPromptSave,
-      onPromptCancel: vm.onPromptCancel,
-      checkScope: ScopeQuery(vm.view.questions),
-      onRun: vm.onRun,
-      onForm: vm.onForm,
-      onOpenInside: vm.onOpenInside,
-      paletteTab: vm.view.palette.vm,
-      onPaletteTab: vm.onPaletteTab,
-      palette: vm.view.paletteVms.unlock,
-      blocks: [for (final x in vm.view.blocks) x.vm],
-      wires: [for (final w in vm.view.wires) w.vm],
-      onSelect: vm.onSelect,
-      onBind: vm.onBind,
-      onRebind: vm.onRebind,
-      onUnbind: vm.onUnbind,
-      onResize: vm.onResize,
-      refusal: WireRefusalQuery(vm.view.questions),
-      onOpen: vm.onOpen,
-      onRowAction: vm.onRowAction,
-      onClear: vm.onClear,
-      onMove: vm.onMove,
-      newFlowName: vm.newFlowName,
-      inspector: vm.view.inspector?.head,
-      inspectorRows: vm.view.inspector?.rowVms ?? const [],
-      summary: vm.view.summary?.vm,
-      onFieldChanged: vm.onFieldChanged,
-      onFieldUnbind: vm.onFieldUnbind,
-      onFieldBind: vm.onFieldBind,
-      onProblem: vm.onSelect,
-      onGoToSource: vm.onSelect,
-      onRemove: vm.onRemove,
-      onLogo: vm.onLogo,
-      panels: vm.panelWidths,
-      onPanelWidth: (side, width) => vm.onPanelWidth(PanelWidth(side, width)),
-      viewer: vm.view.viewer?.vm,
-      onView: vm.onView,
-      onCloseViewer: vm.onCloseViewer,
-      onSelectMany: vm.onSelectMany,
-      onCommand: vm.onCommand,
-      menu: FlowMenuQuery(vm.view.questions, onPin: vm.onPin),
-      onViewField: vm.onViewField,
-      onFieldPin: vm.onFieldPin,
-      onSaveViewer: vm.onSaveViewer,
-      checkViewer: ViewerTextQuery(vm.view.questions),
-      viewerTables: viewerTables,
-    ),
+    builder: (context, vm) =>
+        FlowPipelineConnector(builder: (_, pipeline, _) => _page(vm, pipeline)),
+  );
+
+  Widget _page(_Vm vm, FlowPipelineHostVm pipeline) => FlowEditorPage(
+    window: vm.window,
+    pipeline: pipeline,
+    flowName: vm.view.flowName,
+    selected: vm.view.selected,
+    selectedCount: vm.view.selectedCount,
+    status: vm.view.status.vm,
+    version: vm.view.version,
+    stateDot: vm.view.dot,
+    deployOff: vm.view.deployOff?.disabled,
+    onDeploy: vm.onDeploy,
+    onValidate: vm.onValidate,
+    onClose: vm.onClose,
+    onFlows: vm.onClose,
+    myBlocksOff: vm.view.myBlocksOff,
+    tree: vm.view.treeVms?.unlock,
+    onTreeToggle: vm.onTreeToggle,
+    onTreeQuery: vm.onTreeQuery,
+    onPlace: vm.onPlace,
+    onPaletteMenu: vm.onPaletteMenu,
+    onRenameBlock: vm.onRenameBlock,
+    onTreePlace: vm.onTreePlace,
+    crumbs: vm.view.crumbs.unlock,
+    onBack: vm.onBack,
+    instances: vm.view.instances,
+    createBlock: vm.view.customBlock?.vm,
+    checkBlock: CustomBlockQuery(vm.view.questions),
+    onCreateBlock: vm.onCreateBlock,
+    checkBlockName: BlockNameQuery(vm.view.questions),
+    prompt: vm.view.prompt?.vm,
+    onPromptSave: vm.onPromptSave,
+    onPromptCancel: vm.onPromptCancel,
+    checkScope: ScopeQuery(vm.view.questions),
+    onRun: vm.onRun,
+    onForm: vm.onForm,
+    onOpenInside: vm.onOpenInside,
+    paletteTab: vm.view.palette.vm,
+    onPaletteTab: vm.onPaletteTab,
+    palette: vm.view.paletteVms.unlock,
+    blocks: [for (final x in vm.view.blocks) x.vm],
+    wires: [for (final w in vm.view.wires) w.vm],
+    onSelect: vm.onSelect,
+    onBind: vm.onBind,
+    onRebind: vm.onRebind,
+    onUnbind: vm.onUnbind,
+    onResize: vm.onResize,
+    refusal: WireRefusalQuery(vm.view.questions),
+    onOpen: vm.onOpen,
+    onRowAction: vm.onRowAction,
+    onClear: vm.onClear,
+    onMove: vm.onMove,
+    newFlowName: vm.newFlowName,
+    inspector: vm.view.inspector?.head,
+    inspectorRows: vm.view.inspector?.rowVms ?? const [],
+    summary: vm.view.summary?.vm,
+    onFieldChanged: vm.onFieldChanged,
+    onFieldUnbind: vm.onFieldUnbind,
+    onFieldBind: vm.onFieldBind,
+    onProblem: vm.onSelect,
+    onGoToSource: vm.onSelect,
+    onRemove: vm.onRemove,
+    onLogo: vm.onLogo,
+    panels: vm.panelWidths,
+    onPanelWidth: (side, width) => vm.onPanelWidth(PanelWidth(side, width)),
+    viewer: vm.view.viewer?.vm,
+    onView: vm.onView,
+    onCloseViewer: vm.onCloseViewer,
+    onSelectMany: vm.onSelectMany,
+    onCommand: vm.onCommand,
+    menu: FlowMenuQuery(vm.view.questions, onPin: vm.onPin),
+    onViewField: vm.onViewField,
+    onFieldPin: vm.onFieldPin,
+    onSaveViewer: vm.onSaveViewer,
+    checkViewer: ViewerTextQuery(vm.view.questions),
+    viewerTables: viewerTables,
   );
 }
 
@@ -233,13 +237,10 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
   }
 }
 
-/// The view-model holds the part of the Store state the dumb-widget needs.
-///
 /// Everything drawn is made of [view] (memoized: identical while nothing it
 /// shows changed), [window] and [panelWidths], so those are what it compares:
-/// the palette, the tree and the questions the widgets ask (each holding the
-/// values its answers are made of) are made of [view] where they are drawn;
-/// the callbacks only name what was done.
+/// the palette, the tree and the questions the widgets ask are made of [view]
+/// where they are drawn; the callbacks only name what was done.
 class _Vm extends Vm {
   _Vm({
     required this.window,
@@ -299,8 +300,6 @@ class _Vm extends Vm {
        );
 
   final WindowBarVm window;
-
-  /// The business view of the editor: every value drawn is made of it.
   final FlowView view;
   final SidePanelWidths panelWidths;
   final ValueChanged<int> onBack;

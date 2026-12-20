@@ -13,6 +13,7 @@ import '../decode/live_values.dart';
 import '../decode/outputs.dart' show recordOutputLeaf;
 import '../decode/package_info.dart';
 import '../decode/sys_answers.dart';
+import '../flow_run.dart';
 
 /// A live value as the historian's text: a number without a trailing `.0`,
 /// a text or a bool as it is; null for anything else.
@@ -86,7 +87,8 @@ FlowSummary liveFlow(FlowSummary f, LiveValue? v) =>
 
 /// Records each value of [changed] (one batch of the live values, under
 /// the site [root]) that the screens read and that is not of its shape: a
-/// flow's `~val`, the settings of a watch group, a link's `state` and
+/// flow's `~val` and the progress of its runs, the settings of a watch
+/// group, a link's `state` and
 /// `restore_points`, and the leaves of the site's outputs ([outputs]: their
 /// nodes under `downstream`, `SiteOutput.path`; ADR 0056). Called once per
 /// batch
@@ -110,6 +112,8 @@ void warnUnreadLive(
       final id = key.substring(flows.length);
       if (!id.contains('/')) {
         flowValOf(value.value).record(key);
+      } else if (isProgressKey('$root/dataflows', key)) {
+        progressOf(value).record(key);
       }
     } else if (key.startsWith(links)) {
       final parts = key.substring(links.length).split('/');

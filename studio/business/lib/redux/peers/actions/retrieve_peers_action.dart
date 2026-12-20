@@ -11,14 +11,16 @@ import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/outputs.dart';
 import '../../../wyrm/decode/peers.dart';
 import '../../../wyrm/decode/unreadable.dart';
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../problems/actions/add_problem_action.dart';
+import '../../site/actions/site_unreached_action.dart';
 
 /// Reads what the Sites map draws around the site on screen: its upstreams
 /// (`sys/upstream/*` and their values), the ways its data leaves it
-/// (`attr.outputs` of `sys/upstream`, ADR 0056; the built-in `uplink` by
-/// its targets), the brokers below it (`downstream/*` of profile
+/// (`attr.outputs` of `sys/upstream`, ADR 0056: one per link), the
+/// brokers below it (`downstream/*` of profile
 /// `wy:broker`) and the sites they relay, and the devices of its external
 /// links. Quarantine entries come from
 /// `RetrieveQuarantineAction`. A broker node this client cannot read is
@@ -32,6 +34,20 @@ class RetrievePeersAction extends Action with WaitingAction {
     if (root == null || viewed == null) {
       return null;
     }
+    try {
+      return await _read(root, viewed);
+    } on WyrmException catch (e) {
+      if (!lostReach(e)) {
+        rethrow;
+      }
+      // Its broker is not there: the map keeps what it drew, shown stale
+      // (docs/design/specs/offline.md §4).
+      dispatchSync(SiteUnreachedAction(viewed));
+      return null;
+    }
+  }
+
+  Future<AppState?> _read(String root, String viewed) async {
     final api = deps.wyrm;
     final peers = <Peer>[];
     final unread = Unread();
@@ -134,49 +150,31 @@ class RetrievePeersAction extends Action with WaitingAction {
   }
 
   /// The ways data leaves the site (ADR 0056): the rows of `attr.outputs`
-  /// of `sys/upstream`, a link built into the broker (`uplink`) once per
-  /// target under its node (its `stats` aside), or once itself while it
-  /// has none; null when the broker names no outputs (built before it, or
-  /// a reader without the meta).
+  /// of `sys/upstream`, one output per link (a platform link too, whatever
+  /// the number of its upstreams, ADR 0074); null when the broker names no
+  /// outputs (built before it, or a reader without the meta).
   static Future<IList<SiteOutput>?> _outputs(WyrmApi api, String root) async {
     final NodeMeta meta;
     try {
       meta = await api.meta('$root/sys/upstream');
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return null;
     }
-    final rows = outputRowsOf(meta.attr);
-    if (rows == null) {
-      return null;
-    }
-    final out = <SiteOutput>[];
-    for (final row in rows) {
-      final targets = row.builtin
-          ? [
-              for (final t in await _children(
-                api,
-                '$root/downstream/${row.link}',
-              ))
-                if (t.name != _stats) t.name,
-            ]
-          : const <String>[];
-      if (targets.isEmpty) {
-        out.add(SiteOutput(row: row));
-      }
-      for (final t in targets) {
-        out.add(SiteOutput(row: row, target: t));
-      }
-    }
-    return out.lock;
+    return outputRowsOf(
+      meta.attr,
+    )?.map((row) => SiteOutput(row: row)).toIList();
   }
-
-  /// The node of a built-in output's own counters, no target.
-  static const _stats = 'stats';
 
   static Future<List<Child>> _children(WyrmApi api, String key) async {
     try {
       return await api.children(key);
-    } on WyrmException {
+    } on WyrmException catch (e) {
+      if (lostReach(e)) {
+        rethrow;
+      }
       return const [];
     }
   }

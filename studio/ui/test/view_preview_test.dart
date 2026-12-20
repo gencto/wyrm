@@ -7,11 +7,12 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ui/charts/trend.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/view_preview.dart';
 import 'package:ui/views/view_project_shell.dart';
 import 'package:ui/views/view_stage.dart';
+
+import 'frames/fixed_trend_format.dart';
 
 List<String> _lines(String file) {
   final dir = Directory('../docs/design/genui').existsSync()
@@ -29,12 +30,12 @@ List<String> _lines(String file) {
   ];
 }
 
-final _format = TrendFormat(
+final _format = FixedTrendFormat(
   locale: 'test',
-  clock: (t) => '12:00',
-  clockSeconds: (t) => '12:00:00',
-  day: (t) => 'Thu 12 Nov',
-  weekday: (t) => 'Thu',
+  clockOf: (t) => '12:00',
+  clockSecondsOf: (t) => '12:00:00',
+  dayOf: (t) => 'Thu 12 Nov',
+  weekdayOf: (t) => 'Thu',
 );
 
 void main() {

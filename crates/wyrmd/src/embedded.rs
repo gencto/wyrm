@@ -3,7 +3,7 @@
 
 use super::*;
 
-struct Running<L: Link>(LinkHandle<L>);
+pub(super) struct Running<L: Link>(pub(super) LinkHandle<L>);
 
 impl<L: Link> RunningLink for Running<L> {
     fn stop(self: Box<Self>) -> wyrm_admin::control::BoxFut<'static, ()> {
@@ -25,73 +25,156 @@ where
     )))
 }
 
-/// `mock`, `mockdev`, `modbus`, `mqtt`, `agent` and `portable-echo` (the portable example app,
-/// ADR 0023), embedded or as `wyrmd link <driver>`; `wasm` and `app` embedded.
-/// `http` (`links/http`), embedded or as `wyrmd link http`.
-/// `snmp` (SNMP v2c/v3), embedded or as `wyrmd link snmp`.
-/// `s7` embedded or as `wyrmd link s7`.
-/// `bacnet` (BACnet/IP client, `links/bacnet`) embedded or as `wyrmd link bacnet`.
-/// `knx` (KNXnet/IP client, `links/knx`) embedded or as `wyrmd link knx`.
-/// `dnp3`, `dlms` and `mbus` (metering and SCADA, ADR 0059) embedded or as
-/// `wyrmd link <driver>`.
-/// `opcua` (OPC UA client, `links/opcua`) embedded or as a process.
-/// `prometheus` (scrape connector), embedded or as `wyrmd link prometheus`.
-/// `s3`, `gdrive`, `webdav` and `localfs` (file stores, `wyrm-filestore`), embedded or as
-/// processes.
+/// How a framework driver's params are checked before a start: only the shape of the tree
+/// (a framework driver keeps an invalid node as `Failed`).
+fn tree(params: &Value) -> Result<(), LinkError> {
+    Tree::from_params(params).map(|_| ())
+}
+
+/// How a portable app's params are checked before a start: the host's keys (`net`,
+/// `store_mb`, …); the app checks its own in `start`.
+#[cfg(any(
+    feature = "portable-echo",
+    feature = "uplink-mqtt",
+    feature = "uplink-sparkplug",
+    feature = "uplink-thingsboard",
+    feature = "uplink-azure",
+    feature = "uplink-aws",
+    feature = "uplink-homeassistant"
+))]
+fn portable(params: &Value) -> Result<(), LinkError> {
+    wyrm_link_portable::PortableConfig::from_params(params).map(|_| ())
+}
+
+/// The drivers compiled into this binary, one row each: the cargo feature that brings it,
+/// its name, its link type and the check of its params. A row serves the embedded form and
+/// `wyrmd link <driver>`. A build without a row's feature does not know the driver
+/// (ADR 0073).
+macro_rules! builtin {
+    ($( $feature:literal $name:literal => $link:ty, $check:expr; )+) => {
+        fn builtin_names() -> Vec<&'static str> {
+            let names: &[&'static str] = &[ $( #[cfg(feature = $feature)] $name, )+ ];
+            names.to_vec()
+        }
+
+        fn builtin_check(driver: &str, params: &Value) -> Option<Result<(), LinkError>> {
+            match driver {
+                $( #[cfg(feature = $feature)] $name => Some(($check)(params)), )+
+                _ => {
+                    // a build without a row has no other use for them
+                    let _ = params;
+                    None
+                }
+            }
+        }
+
+        async fn builtin_start(
+            driver: &str,
+            session: Session,
+            cfg: LinkConfig,
+            params: Value,
+        ) -> Option<Result<Box<dyn RunningLink>, LinkError>> {
+            match driver {
+                $( #[cfg(feature = $feature)]
+                   $name => Some(start_boxed::<$link>(session, cfg, params).await), )+
+                _ => {
+                    // a build without a row has no other use for them
+                    drop((session, cfg, params));
+                    None
+                }
+            }
+        }
+
+        async fn builtin_run(driver: &str) -> Option<Result<(), Error>> {
+            match driver {
+                $( #[cfg(feature = $feature)]
+                   $name => Some(wyrm_link_sdk::process::run::<$link>().await.map_err(Into::into)), )+
+                _ => None,
+            }
+        }
+
+        /// Each row's name beside the name its link type declares.
+        #[cfg(test)]
+        pub(super) fn builtin_rows() -> Vec<(&'static str, &'static str)> {
+            let rows: &[(&'static str, &'static str)] =
+                &[ $( #[cfg(feature = $feature)] ($name, <$link as Link>::NAME), )+ ];
+            rows.to_vec()
+        }
+    };
+}
+
+builtin! {
+    "mock" "mock" => wyrm_link_mock::Mock,
+        |p| wyrm_link_mock::MockConfig::from_params(p).map(|_| ());
+    "mock" "mockdev" => Framework<wyrm_link_mock::df::MockDev>, tree;
+    "modbus" "modbus" => wyrm_link_modbus::Modbus, tree;
+    "mqtt" "mqtt" => wyrm_link_mqtt::Mqtt, tree;
+    "http" "http" => wyrm_link_http::Http, tree;
+    "snmp" "snmp" => wyrm_link_snmp::Snmp, tree;
+    "mikrotik" "mikrotik" => wyrm_link_mikrotik::Mikrotik, tree;
+    "s7" "s7" => wyrm_link_s7::S7, tree;
+    "enip" "enip" => wyrm_link_enip::Enip, tree;
+    "lorawan" "lorawan" => wyrm_link_lorawan::Lorawan, tree;
+    "bacnet" "bacnet" => wyrm_link_bacnet::Bacnet, tree;
+    "knx" "knx" => wyrm_link_knx::Knx, tree;
+    "dnp3" "dnp3" => wyrm_link_dnp3::Dnp3, tree;
+    "iec104" "iec104" => wyrm_link_iec104::Iec104, tree;
+    "dlms" "dlms" => wyrm_link_dlms::Dlms, tree;
+    "mbus" "mbus" => wyrm_link_mbus::Mbus, tree;
+    "can" "can" => wyrm_link_can::Can, tree;
+    "wmbus" "wmbus" => wyrm_link_wmbus::Wmbus, tree;
+    "opcua" "opcua" => wyrm_link_opcua::Opcua, tree;
+    "prometheus" "prometheus" => wyrm_link_prometheus::Prometheus, tree;
+    "s3" "s3" => wyrm_link_s3::S3,
+        wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>;
+    "gdrive" "gdrive" => wyrm_link_gdrive::GDrive,
+        wyrm_filestore::store::validate::<wyrm_link_gdrive::GDriveStore>;
+    "webdav" "webdav" => wyrm_link_webdav::WebDav,
+        wyrm_filestore::store::validate::<wyrm_link_webdav::WebDavStore>;
+    "localfs" "localfs" => wyrm_link_localfs::LocalFs,
+        wyrm_filestore::store::validate::<wyrm_link_localfs::LocalStore>;
+    "agent" "agent" => wyrm_link_agent::Agent,
+        |p| wyrm_link_agent::AgentConfig::from_params(p).map(|_| ());
+    // the portable example on the native adapter (ADR 0023); the app validates its own
+    // params in `start`
+    "portable-echo" "portable-echo" => wyrm_link_portable::Portable<wyrm_example_portable::Echo>,
+        portable;
+    // the platform links (ADR 0035, 0074): one portable app per platform on `wyrm-uplink`,
+    // each told its site, its own key and its allowlist by the native host (`App::PLACE`)
+    "uplink-mqtt" "uplink-mqtt" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_mqtt::MqttLink>, portable;
+    "uplink-sparkplug" "uplink-sparkplug" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_sparkplug::SparkplugLink>, portable;
+    "uplink-thingsboard" "uplink-thingsboard" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_thingsboard::ThingsBoardLink>, portable;
+    "uplink-azure" "uplink-azure" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_azure::AzureLink>, portable;
+    "uplink-aws" "uplink-aws" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_aws::AwsLink>, portable;
+    "uplink-homeassistant" "uplink-homeassistant" =>
+        wyrm_link_portable::Portable<wyrm_link_uplink_homeassistant::HomeAssistantLink>, portable;
+}
+
+/// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
+/// `wyrmd link <driver>`, and the two that every build has: `wasm` and `app`, embedded only,
+/// which run the components of `wasm` packages.
 pub struct Drivers;
 
 impl EmbeddedHost for Drivers {
     fn drivers(&self) -> Vec<&'static str> {
-        vec![
-            Mock::NAME,
-            Framework::<MockDev>::NAME,
-            Modbus::NAME,
-            Mqtt::NAME,
-            Http::NAME,
-            Snmp::NAME,
-            Mikrotik::NAME,
-            S7::NAME,
-            wyrm_link_bacnet::Bacnet::NAME,
-            wyrm_link_knx::Knx::NAME,
-            wyrm_link_dnp3::Dnp3::NAME,
-            wyrm_link_dlms::Dlms::NAME,
-            wyrm_link_mbus::Mbus::NAME,
-            wyrm_link_opcua::Opcua::NAME,
-            Prometheus::NAME,
-            S3::NAME,
-            GDrive::NAME,
-            WebDav::NAME,
-            LocalFs::NAME,
-            Agent::NAME,
-            Framework::<Wasm>::NAME,
-            wyrm_link_wasm::App::NAME,
-            Portable::<Echo>::NAME,
-        ]
+        let mut v = builtin_names();
+        v.push(Framework::<Wasm>::NAME);
+        v.push(wyrm_link_wasm::App::NAME);
+        v
     }
 
     fn validate(&self, driver: &str, params: &Value) -> Result<(), LinkError> {
+        if let Some(r) = builtin_check(driver, params) {
+            return r;
+        }
         match driver {
-            "mock" => MockConfig::from_params(params).map(|_| ()),
-            // Framework drivers keep invalid nodes as `Failed`; only the
-            // tree shape is checked up front.
-            "mockdev" | "modbus" | "mqtt" | "wasm" => Tree::from_params(params).map(|_| ()),
-            "http" => Tree::from_params(params).map(|_| ()),
-            "snmp" => Tree::from_params(params).map(|_| ()),
-            "mikrotik" => Tree::from_params(params).map(|_| ()),
-            "s7" => Tree::from_params(params).map(|_| ()),
-            "bacnet" => Tree::from_params(params).map(|_| ()),
-            "knx" => Tree::from_params(params).map(|_| ()),
-            "dnp3" | "dlms" | "mbus" => Tree::from_params(params).map(|_| ()),
-            "opcua" => Tree::from_params(params).map(|_| ()),
-            "prometheus" => Tree::from_params(params).map(|_| ()),
-            "s3" => wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>(params),
-            "gdrive" => wyrm_filestore::store::validate::<wyrm_link_gdrive::GDriveStore>(params),
-            "webdav" => wyrm_filestore::store::validate::<wyrm_link_webdav::WebDavStore>(params),
-            "localfs" => wyrm_filestore::store::validate::<wyrm_link_localfs::LocalStore>(params),
-            "agent" => AgentConfig::from_params(params).map(|_| ()),
+            "wasm" => tree(params),
             "app" => <wyrm_link_wasm::App as Link>::Config::from_params(params).map(|_| ()),
-            // the app validates its own params in `start`
-            "portable-echo" => PortableConfig::from_params(params).map(|_| ()),
             // a `wasm` package link, through the driver it runs on (as `start` picks it); the
             // admin does not ask for a process package, whose params its own binary parses
             d if d.starts_with("pkg:") => {
@@ -138,31 +221,17 @@ impl EmbeddedHost for Drivers {
         params: Value,
     ) -> wyrm_admin::control::BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>> {
         Box::pin(async move {
+            if builtin_names().contains(&driver.as_str()) {
+                return match builtin_start(&driver, session, cfg, params).await {
+                    Some(r) => r,
+                    None => Err(LinkError::invalid_parameter(format!(
+                        "unknown driver {driver}"
+                    ))),
+                };
+            }
             match driver.as_str() {
-                "mock" => start_boxed::<Mock>(session, cfg, params).await,
-                "mockdev" => start_boxed::<Framework<MockDev>>(session, cfg, params).await,
-                "modbus" => start_boxed::<Modbus>(session, cfg, params).await,
-                "mqtt" => start_boxed::<Mqtt>(session, cfg, params).await,
-                "http" => start_boxed::<Http>(session, cfg, params).await,
-                "snmp" => start_boxed::<Snmp>(session, cfg, params).await,
-                "mikrotik" => start_boxed::<Mikrotik>(session, cfg, params).await,
-                "s7" => start_boxed::<S7>(session, cfg, params).await,
-                "bacnet" => start_boxed::<wyrm_link_bacnet::Bacnet>(session, cfg, params).await,
-                "knx" => start_boxed::<wyrm_link_knx::Knx>(session, cfg, params).await,
-                "dnp3" => start_boxed::<wyrm_link_dnp3::Dnp3>(session, cfg, params).await,
-                "dlms" => start_boxed::<wyrm_link_dlms::Dlms>(session, cfg, params).await,
-                "mbus" => start_boxed::<wyrm_link_mbus::Mbus>(session, cfg, params).await,
-                "opcua" => start_boxed::<wyrm_link_opcua::Opcua>(session, cfg, params).await,
-                "prometheus" => start_boxed::<Prometheus>(session, cfg, params).await,
-                "s3" => start_boxed::<S3>(session, cfg, params).await,
-                "gdrive" => start_boxed::<GDrive>(session, cfg, params).await,
-                "webdav" => start_boxed::<WebDav>(session, cfg, params).await,
-                "localfs" => start_boxed::<LocalFs>(session, cfg, params).await,
-                "agent" => start_boxed::<Agent>(session, cfg, params).await,
                 // a portable link on a WASM component (ADR 0023)
                 "app" => start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await,
-                // the portable example on the native adapter (ADR 0023)
-                "portable-echo" => start_boxed::<Portable<Echo>>(session, cfg, params).await,
                 // a `wasm` package link runs in the broker (ADR 0011, 0012); its component's
                 // exports tell an app from a point driver
                 d if d
@@ -204,39 +273,34 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
     Ok(Value::Map(m))
 }
 
-/// `wyrmd link <driver>`: host one driver as a supervised process.
+/// `wyrmd link <driver>`: host one driver of this build as a supervised process.
 pub async fn run_link(driver: &str) -> Result<(), Error> {
-    match driver {
-        "mock" => wyrm_link_sdk::process::run::<Mock>().await?,
-        "mockdev" => wyrm_link_sdk::process::run::<Framework<MockDev>>().await?,
-        "modbus" => wyrm_link_sdk::process::run::<Modbus>().await?,
-        "mqtt" => wyrm_link_sdk::process::run::<Mqtt>().await?,
-        "http" => wyrm_link_sdk::process::run::<Http>().await?,
-        "snmp" => wyrm_link_sdk::process::run::<Snmp>().await?,
-        "mikrotik" => wyrm_link_sdk::process::run::<Mikrotik>().await?,
-        "s7" => wyrm_link_sdk::process::run::<S7>().await?,
-        "bacnet" => wyrm_link_sdk::process::run::<wyrm_link_bacnet::Bacnet>().await?,
-        "knx" => wyrm_link_sdk::process::run::<wyrm_link_knx::Knx>().await?,
-        "dnp3" => wyrm_link_sdk::process::run::<wyrm_link_dnp3::Dnp3>().await?,
-        "dlms" => wyrm_link_sdk::process::run::<wyrm_link_dlms::Dlms>().await?,
-        "mbus" => wyrm_link_sdk::process::run::<wyrm_link_mbus::Mbus>().await?,
-        "opcua" => wyrm_link_sdk::process::run::<wyrm_link_opcua::Opcua>().await?,
-        "prometheus" => wyrm_link_sdk::process::run::<Prometheus>().await?,
-        "s3" => wyrm_link_sdk::process::run::<S3>().await?,
-        "gdrive" => wyrm_link_sdk::process::run::<GDrive>().await?,
-        "webdav" => wyrm_link_sdk::process::run::<WebDav>().await?,
-        "localfs" => wyrm_link_sdk::process::run::<LocalFs>().await?,
-        "agent" => wyrm_link_sdk::process::run::<Agent>().await?,
-        "portable-echo" => wyrm_link_sdk::process::run::<Portable<Echo>>().await?,
-        // the scheduler as a process link (ADR 0022 run modes)
-        "scheduler" => wyrm_link_sdk::process::run::<Portable<Scheduler>>().await?,
-        // the DQL link as a process link (ADR 0025 run modes)
-        "dql" => wyrm_link_sdk::process::run::<Portable<Dql>>().await?,
-        // the alarm link as a process link (ADR 0034 run modes)
-        "alarm" => wyrm_link_sdk::process::run::<Portable<Alarm>>().await?,
-        // the uplink as a process link (ADR 0035)
-        "uplink" => wyrm_link_sdk::process::run::<Portable<Uplink>>().await?,
-        d => return Err(format!("unknown driver {d}").into()),
+    if let Some(r) = builtin_run(driver).await {
+        return r;
     }
-    Ok(())
+    match driver {
+        // the scheduler as a process link (ADR 0022 run modes)
+        #[cfg(feature = "scheduler")]
+        "scheduler" => Ok(run_app::<wyrm_link_scheduler::Scheduler>().await?),
+        // the DQL link as a process link (ADR 0025 run modes)
+        #[cfg(feature = "dql")]
+        "dql" => Ok(run_app::<wyrm_link_dql::Dql>().await?),
+        // the alarm link as a process link (ADR 0034 run modes)
+        #[cfg(feature = "alarm")]
+        "alarm" => Ok(run_app::<wyrm_link_alarm::Alarm>().await?),
+        d => Err(format!("unknown driver {d}").into()),
+    }
+}
+
+/// One portable app as a supervised process.
+#[cfg(any(feature = "scheduler", feature = "dql", feature = "alarm"))]
+async fn run_app<A>() -> Result<(), Error>
+where
+    A: wyrm_link_api::App,
+    wyrm_link_portable::Portable<A>: Link,
+    <wyrm_link_portable::Portable<A> as Link>::Config: FromParams,
+{
+    wyrm_link_sdk::process::run::<wyrm_link_portable::Portable<A>>()
+        .await
+        .map_err(Into::into)
 }

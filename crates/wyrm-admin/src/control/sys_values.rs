@@ -50,7 +50,7 @@ const ACL_DENIED: &str = "acl_denied";
 
 /// Broker status values of `sys`, measured every metrics interval: key,
 /// display name, unit, description.
-const SYS_STATUS: [(&str, &str, &str); 18] = [
+const SYS_STATUS: [(&str, &str, &str); 19] = [
     ("uptime", "s", "Seconds since the broker process started."),
     ("links_total", "", "Installed links."),
     (
@@ -121,6 +121,13 @@ const SYS_STATUS: [(&str, &str, &str); 18] = [
         "",
         "Sets of records the standby moved aside after a healed split (both brokers were \
          active) and reported since this broker started; each is an audit record standby_forked.",
+    ),
+    (
+        "broker_term",
+        "",
+        "Term of this broker of a standby pair: the number of the promotion that made it \
+         active (ADR 0036). Links and the other broker of the pair go with the higher term; \
+         0 for a broker without a standby.",
     ),
     (
         "arbiter_lease_s",
@@ -419,12 +426,14 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
     let mut prev: Option<(std::time::Instant, Vec<f64>)> = None;
     let mut cpu_prev: Option<(std::time::Instant, f64)> = None;
     let mut data_size_at: Option<std::time::Instant> = None;
+    let mut keys_shown = None;
     let mut tick = tokio::time::interval(ctl.cfg.metrics_interval);
     loop {
         tick.tick().await;
         if ctx.is_closed() {
             return;
         }
+        signers::refresh_signing_keys(&ctx, &ctl, &mut keys_shown).await;
         let set = |key: &'static str, v: f64| {
             let ctx = ctx.clone();
             async move {
@@ -462,6 +471,7 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
         set("standby_lag", standby.map_or(0.0, |s| s.lag as f64)).await;
         set("standby_forks", ctl.standby_forks() as f64).await;
         set("arbiter_lease_s", ctl.arbiter_lease_s()).await;
+        set("broker_term", ctl.broker_term() as f64).await;
         set("audit_records", ctl.audit.lsn() as f64).await;
         let now = std::time::Instant::now();
         if let Some(c) = cpu_seconds() {

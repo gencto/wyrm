@@ -14,14 +14,21 @@
 //! Rights (D2): defining a query is `write`; a query with a sink (`set`, `invoke`) needs the
 //! caller's effective `config` on the action, checked here from [`Who`].
 
+mod args;
+mod decode;
 mod store;
 pub mod tree;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use wyrm_core::args::ArgValue;
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 use wyrm_dql::{parse, Effect, Engine, Handle, Limits};
-use wyrm_link_api::{App, AppError, Host, Level, ListChange, ReqId, SubId, TimerId, Who};
+use wyrm_link_api::{
+    App, AppError, Args as _, Host, Level, ListChange, ReqId, SubId, TimerId, Who,
+};
+
+use args::{AddQuery, ConvertDsa, EditQuery, Explain, GetTable, Import, Run};
 
 pub use store::{Def, Rights};
 
@@ -40,47 +47,8 @@ pub const MAX_TTL_S: u64 = 3_600;
 pub const TABLE_PAGE: usize = 1_000;
 pub const MAX_TABLE_PAGE: usize = 5_000;
 
-type Args = BTreeMap<String, Value>;
-
 fn invalid(field: &str, rule: impl std::fmt::Display) -> AppError {
     AppError::new(Status::InvalidParameter, format!("{field}: {rule}"))
-}
-
-fn args_of(args: Value) -> Result<Args, AppError> {
-    match args {
-        Value::Map(m) => Ok(m),
-        Value::Null => Ok(Args::new()),
-        _ => Err(invalid("args", "a map")),
-    }
-}
-
-fn opt_str(m: &Args, k: &str) -> Result<Option<String>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(invalid(k, "must be text")),
-    }
-}
-
-fn req_str(m: &Args, k: &str) -> Result<String, AppError> {
-    opt_str(m, k)?.ok_or_else(|| invalid(k, "required"))
-}
-
-fn opt_uint(m: &Args, k: &str) -> Result<Option<u64>, AppError> {
-    let bad = || invalid(k, "must be a whole number from 0");
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v.to_int().ok().map(Some).ok_or_else(bad),
-    }
-}
-
-fn opt_bool(m: &Args, k: &str) -> Result<Option<bool>, AppError> {
-    match m.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(invalid(k, "must be true or false")),
-    }
 }
 
 /// A query id: one key segment, not a reserved name.
@@ -92,8 +60,8 @@ fn check_id(id: &str) -> Result<(), AppError> {
         .map_err(|_| invalid("id", "one key segment: letters, digits, _ . -"))
 }
 
-fn publish_ms(m: &Args) -> Result<Option<u64>, AppError> {
-    match opt_uint(m, "publish_ms")? {
+fn publish_ms(p: Option<u64>) -> Result<Option<u64>, AppError> {
+    match p {
         Some(v) if !(MIN_PUBLISH_MS..=MAX_PUBLISH_MS).contains(&v) => Err(invalid(
             "publish_ms",
             format!("{MIN_PUBLISH_MS} to {MAX_PUBLISH_MS}"),
@@ -136,8 +104,7 @@ fn rights_of(who: &Who) -> Result<Rights, AppError> {
 
 /// `publish` of the args; turning it on needs `config`: the whole table is then a value for
 /// whoever may read `<id>/table`, whatever its author's rights.
-fn publish_arg(m: &Args, who: &Who) -> Result<Option<bool>, AppError> {
-    let p = opt_bool(m, "publish")?;
+fn publish_arg(p: Option<bool>, who: &Who) -> Result<Option<bool>, AppError> {
     if p == Some(true) && !may_config(who) {
         return Err(AppError::new(
             Status::PermissionDenied,
@@ -645,8 +612,8 @@ impl Dql {
         }
     }
 
-    fn add(&mut self, cx: &mut Cx<'_>, m: &Args, who: &Who) -> Result<Value, AppError> {
-        let id = req_str(m, "id")?;
+    fn add(&mut self, cx: &mut Cx<'_>, a: AddQuery, who: &Who) -> Result<Value, AppError> {
+        let id = a.id;
         check_id(&id)?;
         if self.queries.contains_key(&id) {
             return Err(invalid("id", format!("{id} exists")));
@@ -657,16 +624,16 @@ impl Dql {
                 format!("at most {MAX_QUERIES} queries"),
             ));
         }
-        let text = req_str(m, "text")?;
+        let text = a.text;
         refuse_sinks(&text, who)?;
         let rights = rights_of(who)?;
         let def = Def {
             id: id.clone(),
-            display: opt_str(m, "display")?.unwrap_or_else(|| id.clone()),
+            display: a.display.unwrap_or_else(|| id.clone()),
             text,
-            enabled: opt_bool(m, "enabled")?.unwrap_or(true),
-            publish_ms: publish_ms(m)?.unwrap_or(DEFAULT_PUBLISH_MS),
-            publish: publish_arg(m, who)?.unwrap_or(false),
+            enabled: a.enabled.unwrap_or(true),
+            publish_ms: publish_ms(a.publish_ms)?.unwrap_or(DEFAULT_PUBLISH_MS),
+            publish: publish_arg(a.publish, who)?.unwrap_or(false),
             created_by: who.subject.clone().unwrap_or_default(),
             rights: Some(rights),
         };
@@ -690,18 +657,16 @@ impl Dql {
         Ok(())
     }
 
-    fn run(&mut self, cx: &mut Cx<'_>, m: &Args, who: &Who) -> Result<Value, AppError> {
-        let text = req_str(m, "text")?;
-        let ttl_s = opt_uint(m, "ttl_s")?
-            .unwrap_or(DEFAULT_TTL_S)
-            .clamp(1, MAX_TTL_S);
+    fn run(&mut self, cx: &mut Cx<'_>, a: Run, who: &Who) -> Result<Value, AppError> {
+        let text = a.text;
+        let ttl_s = a.ttl_s.unwrap_or(DEFAULT_TTL_S).clamp(1, MAX_TTL_S);
         refuse_sinks(&text, who)?;
         let rights = rights_of(who)?;
-        let publish = publish_arg(m, who)?.unwrap_or(false);
+        let publish = publish_arg(a.publish, who)?.unwrap_or(false);
         let now = cx.now();
         // identical text with the same author rights shares one ad-hoc query (DSA's
         // QueryManager): a table made with one user's rights is never handed to another
-        let id = match opt_str(m, "id")? {
+        let id = match a.id {
             Some(id) => {
                 check_id(&id)?;
                 id
@@ -750,7 +715,7 @@ impl Dql {
                     display: id.clone(),
                     text: text.trim().to_owned(),
                     enabled: true,
-                    publish_ms: publish_ms(m)?.unwrap_or(DEFAULT_PUBLISH_MS),
+                    publish_ms: DEFAULT_PUBLISH_MS,
                     publish,
                     created_by: who.subject.clone().unwrap_or_default(),
                     rights: Some(rights),
@@ -773,14 +738,21 @@ impl Dql {
         Ok(Value::Map(out))
     }
 
-    fn edit(&mut self, cx: &mut Cx<'_>, id: &str, m: &Args, who: &Who) -> Result<Value, AppError> {
+    fn edit(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: &str,
+        args: Value,
+        who: &Who,
+    ) -> Result<Value, AppError> {
         let q = self.queries.get(id).ok_or_else(|| not_found(id))?;
         guard_sink_query(&q.def.text, who, "edit")?;
+        let a = EditQuery::decode(args)?;
         let mut def = q.def.clone();
-        if let Some(d) = opt_str(m, "display")? {
+        if let Some(d) = a.display {
             def.display = d;
         }
-        let text = opt_str(m, "text")?;
+        let text = a.text;
         // the same text again is no change: its author and rights stay
         if let Some(t) = text.as_ref().filter(|t| t.trim() != def.text) {
             refuse_sinks(t, who)?;
@@ -796,10 +768,10 @@ impl Dql {
             def.rights = Some(rights_of(who)?);
             def.created_by = who.subject.clone().unwrap_or_default();
         }
-        if let Some(p) = publish_ms(m)? {
+        if let Some(p) = publish_ms(a.publish_ms)? {
             def.publish_ms = p;
         }
-        if let Some(p) = publish_arg(m, who)? {
+        if let Some(p) = publish_arg(a.publish, who)? {
             def.publish = p;
         }
         let restart = def.text != q.def.text || def.rights != q.def.rights;
@@ -847,7 +819,7 @@ impl Dql {
         &mut self,
         cx: &mut Cx<'_>,
         id: &str,
-        m: &Args,
+        args: Value,
         who: &Who,
     ) -> Result<Value, AppError> {
         let reader = rights_of(who)?;
@@ -860,9 +832,9 @@ impl Dql {
         if q.expires_us.is_some() {
             q.expires_us = Some(now + q.ttl_s * 1_000_000);
         }
-        let from = opt_uint(m, "from")?.unwrap_or(0) as usize;
-        let limit =
-            (opt_uint(m, "limit")?.unwrap_or(TABLE_PAGE as u64) as usize).clamp(1, MAX_TABLE_PAGE);
+        let a = GetTable::decode(args)?;
+        let from = a.from.unwrap_or(0) as usize;
+        let limit = (a.limit.unwrap_or(TABLE_PAGE as u64) as usize).clamp(1, MAX_TABLE_PAGE);
         let (rows, total, cols) = match &q.engine {
             Some(e) => {
                 let (rows, total) = e.table_where(from, limit, |k| {
@@ -883,14 +855,13 @@ impl Dql {
         Ok(Value::Map(out))
     }
 
-    fn import(&mut self, cx: &mut Cx<'_>, m: &Args, who: &Who) -> Result<Value, AppError> {
-        let json = req_str(m, "json")?;
-        let mut def = store::from_json(&json).map_err(|e| invalid("json", e))?;
-        if let Some(id) = opt_str(m, "id")? {
+    fn import(&mut self, cx: &mut Cx<'_>, a: Import, who: &Who) -> Result<Value, AppError> {
+        let mut def = store::from_json(&a.json).map_err(|e| invalid("json", e))?;
+        if let Some(id) = a.id {
             def.id = id;
         }
         check_id(&def.id)?;
-        let overwrite = opt_bool(m, "overwrite")?.unwrap_or(false);
+        let overwrite = a.overwrite.unwrap_or(false);
         if let Some(q) = self.queries.get(&def.id) {
             if !overwrite || q.expires_us.is_some() {
                 return Err(invalid("id", format!("{} exists", def.id)));
@@ -926,28 +897,28 @@ impl Dql {
         cx: &mut Cx<'_>,
         path: &str,
         action: &str,
-        m: &Args,
+        args: Value,
         who: &Who,
     ) -> Result<Value, AppError> {
         match (path, action) {
-            ("", "add_query") => self.add(cx, m, who),
-            ("", "run") => self.run(cx, m, who),
-            ("", "import") => self.import(cx, m, who),
-            ("", "explain") => Ok(wyrm_dql::explain(&req_str(m, "text")?)),
+            ("", "add_query") => self.add(cx, AddQuery::decode(args)?, who),
+            ("", "run") => self.run(cx, Run::decode(args)?, who),
+            ("", "import") => self.import(cx, Import::decode(args)?, who),
+            ("", "explain") => Ok(wyrm_dql::explain(&Explain::decode(args)?.text)),
             ("", "convert_dsa") => {
-                let site = req_str(m, "site")?;
-                let text = wyrm_dql::dsa::convert(&req_str(m, "text")?, &site)
-                    .map_err(|e| invalid("text", e))?;
+                let a = ConvertDsa::decode(args)?;
+                let text =
+                    wyrm_dql::dsa::convert(&a.text, &a.site).map_err(|e| invalid("text", e))?;
                 Ok(Value::Map([("text".to_owned(), Value::Str(text))].into()))
             }
-            (id, "get_table") => self.get_table(cx, id, m, who),
+            (id, "get_table") => self.get_table(cx, id, args, who),
             (id, "export") => {
                 let q = self.queries.get(id).ok_or_else(|| not_found(id))?;
                 Ok(Value::Map(
                     [("json".to_owned(), Value::Str(store::to_json(&q.def)))].into(),
                 ))
             }
-            (id, "edit") => self.edit(cx, id, m, who),
+            (id, "edit") => self.edit(cx, id, args, who),
             (id, "remove") => {
                 if let Some(q) = self.queries.get(id) {
                     guard_sink_query(&q.def.text, who, "remove")?;
@@ -973,9 +944,9 @@ impl Dql {
             .filter(|id| self.queries.contains_key(*id))
             .ok_or_else(|| AppError::new(Status::NotFound, format!("{path} is not writable")))?
             .to_owned();
-        let Value::Bool(on) = value else {
-            return Err(invalid("value", "true or false"));
-        };
+        let mut value = value;
+        let on = <bool as ArgValue>::from_value(&mut value)
+            .map_err(|_fault| invalid("value", "true or false"))?;
         let q = self.queries.get(&id).ok_or_else(|| not_found(&id))?;
         if q.def.enabled == on {
             return Ok(());
@@ -1082,9 +1053,8 @@ impl App for Dql {
         args: Value,
         who: &Who,
     ) -> Result<Value, AppError> {
-        let m = args_of(args)?;
         let mut cx = Cx { host, used: 0 };
-        let r = self.invoke(&mut cx, path, action, &m, who);
+        let r = self.invoke(&mut cx, path, action, args, who);
         self.settle(&mut cx);
         r
     }

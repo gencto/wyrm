@@ -56,7 +56,7 @@ fn lobby() -> SimHost {
 }
 
 fn read_back(point: &str) -> Value {
-    map([("point", text(point)), ("confirm", text("read_back"))])
+    map([("point", text(point)), ("confirm", confirm("read_back"))])
 }
 
 fn add_target(h: &mut SimHost, sid: &str, args: Value) -> Result<Value, AppError> {
@@ -186,7 +186,7 @@ fn targets_write_within_their_authors_rights() {
     assert!(msg.contains("may not write"), "{msg}");
     let fb = map([
         ("point", text(FAN)),
-        ("confirm", text("feedback")),
+        ("confirm", confirm("feedback")),
         ("feedback", text(FREE)),
     ]);
     let (r, _) = h.invoke_as(&narrow, "lobby", "add_target", fb);
@@ -255,8 +255,16 @@ fn targets_write_within_their_authors_rights() {
     assert_eq!(one_set(&h).1, FAN);
 }
 
+/// `confirm` of an action: the index of the choice, as the responder hands an enum arg.
+fn confirm(name: &str) -> Value {
+    let i = ["read_back", "feedback", "ack"]
+        .iter()
+        .position(|n| *n == name);
+    Value::UInt(i.expect("a confirm name") as u64)
+}
+
 /// The responder hands an enum arg as its index (`read_back | feedback | ack`); an import
-/// carries the text.
+/// carries the text, and an action takes no name.
 #[test]
 fn confirm_by_enum_index() {
     let mut h = lobby();
@@ -265,7 +273,12 @@ fn confirm_by_enum_index() {
     assert_eq!(h.attr("lobby/targets/t1", "confirm"), text("ack"));
     add_target(&mut h, "lobby", by_index(PUMP, 0)).unwrap();
     assert_eq!(h.attr("lobby/targets/t2", "confirm"), text("read_back"));
-    for bad in [Value::UInt(3), Value::Bool(true), text("never")] {
+    for bad in [
+        Value::UInt(3),
+        Value::Bool(true),
+        text("never"),
+        text("ack"),
+    ] {
         let args = map([("point", text(FREE)), ("confirm", bad.clone())]);
         let (st, msg) = status(add_target(&mut h, "lobby", args));
         assert_eq!(st, Status::InvalidParameter, "{bad:?}");
@@ -300,7 +313,7 @@ fn add_target_checks_the_point() {
         "lobby",
         map([
             ("point", text(FAN)),
-            ("confirm", text("feedback")),
+            ("confirm", confirm("feedback")),
             ("feedback", text("wy/s/downstream/plc/~x")),
         ]),
     ));
@@ -309,7 +322,7 @@ fn add_target_checks_the_point() {
     let (st, msg) = status(add_target(
         &mut h,
         "lobby",
-        map([("point", text(FAN)), ("confirm", text("feedback"))]),
+        map([("point", text(FAN)), ("confirm", confirm("feedback"))]),
     ));
     assert_eq!(st, Status::InvalidParameter);
     assert!(msg.contains("feedback"), "{msg}");
@@ -449,7 +462,7 @@ fn feedback_confirms_on_the_other_point() {
         "lobby",
         map([
             ("point", text(FAN)),
-            ("confirm", text("feedback")),
+            ("confirm", confirm("feedback")),
             ("feedback", text(FAN_STATUS)),
             (
                 "feedback_map",
@@ -484,7 +497,7 @@ fn ack_confirms_on_reply() {
     let (r, cmds) = h.invoke_cmds(
         "lobby",
         "add_target",
-        map([("point", text(FAN)), ("confirm", text("ack"))]),
+        map([("point", text(FAN)), ("confirm", confirm("ack"))]),
     );
     r.unwrap();
     assert_eq!(subscribes(&cmds, FAN), 1, "the site check");
@@ -512,7 +525,7 @@ fn map_and_tolerance() {
         "lobby",
         map([
             ("point", text(FAN)),
-            ("confirm", text("read_back")),
+            ("confirm", confirm("read_back")),
             (
                 "map",
                 map([("true", Value::UInt(1)), ("false", Value::UInt(0))]),
@@ -542,7 +555,7 @@ fn map_and_tolerance() {
         "lobby",
         map([
             ("point", text(PUMP)),
-            ("confirm", text("read_back")),
+            ("confirm", confirm("read_back")),
             ("map", text(r#"{"true": 50, "false": 0}"#)),
             ("tolerance", Value::Float(0.1)),
         ]),
@@ -1010,7 +1023,7 @@ fn target_edit_rechecks_the_point() {
     let (st, _) = status(h.invoke(
         "lobby/targets/t1",
         "edit",
-        map([("confirm", text("feedback"))]),
+        map([("confirm", confirm("feedback"))]),
     ));
     assert_eq!(st, Status::InvalidParameter);
     assert_eq!(h.attr("lobby/targets/t1", "confirm"), text("read_back"));
@@ -1024,7 +1037,7 @@ fn shared_subscription() {
     let fb = |point: &str| {
         map([
             ("point", text(point)),
-            ("confirm", text("feedback")),
+            ("confirm", confirm("feedback")),
             ("feedback", text(FAN_STATUS)),
         ])
     };
@@ -1309,7 +1322,7 @@ fn a_bad_sample_forgets_the_last_value() {
     let same = map([("true", Value::UInt(1)), ("false", Value::UInt(1))]);
     let args = map([
         ("point", text(FAN)),
-        ("confirm", text("read_back")),
+        ("confirm", confirm("read_back")),
         ("map", same),
     ]);
     add_target(&mut h, "lobby", args).unwrap();
@@ -1344,7 +1357,7 @@ fn non_finite_values_are_refused() {
     ] {
         let mut args = map([
             ("point", text(FAN)),
-            ("confirm", text("feedback")),
+            ("confirm", confirm("feedback")),
             ("feedback", text(FAN_STATUS)),
         ]);
         if let Value::Map(m) = &mut args {

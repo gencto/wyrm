@@ -16,8 +16,39 @@ abstract final class AppSizes {
   /// the node's name keeps the rest of the pill.
   static const double siteNodeTag = 72;
 
-  /// A menu's width (the account menu, a node's menu).
+  /// The least room an action row keeps for its title and note beside its
+  /// code; a longer code (`downstream/<link>` names a link of any length)
+  /// goes under the note instead.
+  static const double actionRowTitleMin = 80;
+
+  /// The square of an action row's icon.
+  static const double actionRowIcon = 30;
+
+  /// The gap between an action row's icon, its text and its code.
+  static const double actionRowGap = 12;
+
+  /// A menu's width (the account menu, a node's menu, the list of sites).
   static const double menu = 300;
+
+  /// The widest the top bar's site switcher grows: a site's name and its
+  /// route are user text.
+  static const double siteSwitcher = 320;
+
+  /// The room the top bar keeps beside the site switcher for its search
+  /// box, and as much again for the space after it: the box with its
+  /// glyph alone.
+  static const double topBarSearchMin = 44;
+
+  /// The least room a site's name needs in the switcher; with less the
+  /// switcher is its mark and its chevron, the name in the tooltip.
+  static const double siteNameMin = 24;
+
+  /// The least room the route of the site (`via edge`) needs in the
+  /// switcher; with less it is left to the tooltip.
+  static const double siteRoute = 64;
+
+  /// A row of the list of sites: a name, and its route under it.
+  static const double siteRow = 50;
 
   /// The Assistant drawer over Explorer (⌘J, board *AssistantDrawer*).
   static const double assistantDrawer = 420;
@@ -350,6 +381,51 @@ abstract final class AppSizes {
 
   /// The tick in a field's box of the `Fields ▸` checklist.
   static const flowMenuTickIcon = IconSize._(12);
+
+  // The progress of a flow (ADR 0076, studio/docs/design/specs/
+  // flow-progress.md): the strip above the canvas and the bar of Flows.
+
+  /// A step's pill: its width, one line, two lines (a failed step's
+  /// message, a repeat step's counts).
+  static const double flowStepPill = 232;
+  static const double flowStepPillHeight = 36;
+  static const double flowStepPillTall = 52;
+
+  /// One instance of an open repeat step, under its pill.
+  static const double flowStepInstance = 26;
+
+  /// The box of a step's mark: its ring, spinner, tick, cross.
+  static const double flowStepMark = 14;
+
+  /// The line that joins one stage's steps to the next one's.
+  static const flowStepWire = 1.5;
+
+  /// The line between a repeat step's pill and its instances.
+  static const double flowStepRule = 1;
+
+  /// The pipeline popup of the flow editor (spec flow-progress.md §3): its
+  /// header row; as wide as its steps, from [flowPipelineMin] to
+  /// [flowPipelineWidth]; at most [flowPipelineHeightShare] of the editor's
+  /// body high; never closer than [flowPipelineMargin] to the body's edges.
+  /// What does not fit scrolls inside it.
+  static const double flowPipelineHeader = 52;
+  static const double flowPipelineMin = 480;
+  static const double flowPipelineWidth = 960;
+  static const flowPipelineHeightShare = 0.7;
+  static const double flowPipelineMargin = 32;
+
+  /// How far the pipeline popup's shadow spreads.
+  static const double flowPipelineShadow = 64;
+
+  /// The title row of a named stage, over its column.
+  static const double flowStageTitle = 18;
+
+  /// A segment of the bar of a run: its height, and its least width.
+  static const double flowStepBar = 6;
+  static const double flowStepSegment = 6;
+
+  /// The mark of a step, as an icon (a tick, a cross).
+  static const flowStepIcon = IconSize._(12);
 
   /// The × that removes a list editor's row.
   static const flowRowsRemoveIcon = IconSize._(14);

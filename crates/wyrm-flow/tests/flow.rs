@@ -266,12 +266,16 @@ fn compiler_checks() {
     }
     let e = def::compile(&d).unwrap_err();
     assert!(e.to_string().starts_with("permissions.maxperm"), "{e}");
-    // flows never get config (spec 06 step 7)
+    // config only for actions on sites below (spec 06 step 7, ADR 0075): none here
     if let Value::Map(m) = &mut d {
         m.insert("permissions".into(), map(&[("maxperm", s("config"))]));
     }
     let e = def::compile(&d).unwrap_err();
-    assert!(e.to_string().contains("at most write"), "{e}");
+    assert!(
+        e.to_string()
+            .contains("config only for actions on sites below"),
+        "{e}"
+    );
     // cycle without delay, then through delay
     let cyc = |via_delay: bool| {
         map(&[
@@ -1983,5 +1987,439 @@ async fn preview_caps() {
     let (_st, first) = open(as_user(99)).await;
     let e = first.unwrap_err();
     assert_eq!(e.status, StatusCode::Known(Status::Busy), "{e}");
+    env.stop().await;
+}
+
+/// ADR 0076 through the engine: a `run` block starts a run, an action block reports into its
+/// step by its `step` field, a `step_report` and a `step`'s `changed` report into other steps,
+/// and `dataflows/<id>/progress/main` follows; `run.done` fires when the run ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn progress_steps_follow_the_flows_blocks() {
+    let env = Env::start("progress").await;
+    let count = |n: u64| {
+        map(&[
+            ("type", s("invoke")),
+            ("path", s("downstream/mock")),
+            ("action", s("count")),
+            ("args", map(&[("n", Value::UInt(n))])),
+        ])
+    };
+    let mut call = count(2);
+    if let Value::Map(m) = &mut call {
+        m.insert("step".into(), s("fetch"));
+    }
+    let step = |id: &str| map(&[("type", s("step")), ("id", s(id))]);
+    let def = map(&[
+        ("id", s("prog")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            map(&[
+                ("kick", count(0)),
+                ("go", map(&[("type", s("run"))])),
+                ("fetch", step("fetch")),
+                ("check", step("check")),
+                ("skip", step("skip")),
+                ("call", call),
+                (
+                    "rep",
+                    map(&[("type", s("step_report")), ("step", s("check"))]),
+                ),
+                (
+                    "ended",
+                    map(&[("type", s("publish")), ("node", s("ended"))]),
+                ),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("kick.ok", "go.start"),
+                // the run's work is wired from the echo of `start`
+                edge("go.start", "call.trigger"),
+                edge("call.ok", "rep.done"),
+                edge("fetch.changed", "skip.cancelled"),
+                edge("go.done", "ended.in"),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    env.deploy(def).await.unwrap();
+    let field = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(m) => m.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let progress = |env: &Env| env.last("prog/progress/main").map(|s| s.v);
+    let idle = wait("the idle progress", || progress(&env)).await;
+    assert_eq!(field(&idle, &["state"]), Some(s("idle")));
+    assert_eq!(
+        field(&idle, &["steps", "skip", "state"]),
+        Some(s("pending"))
+    );
+    let flow = format!("wy/{SITE}/dataflows/prog");
+    for run in 1..=2u64 {
+        env.client
+            .invoke_one(&flow, "trigger", map(&[("node", s("kick"))]))
+            .await
+            .unwrap();
+        let done = wait("the run done", || {
+            progress(&env).filter(|v| {
+                field(v, &["run"]) == Some(Value::UInt(run))
+                    && field(v, &["state"]) == Some(s("done"))
+            })
+        })
+        .await;
+        assert_eq!(field(&done, &["steps", "fetch", "state"]), Some(s("done")));
+        assert_eq!(field(&done, &["steps", "check", "state"]), Some(s("done")));
+        assert_eq!(
+            field(&done, &["steps", "skip", "state"]),
+            Some(s("cancelled"))
+        );
+        let ended = wait("run.done", || {
+            env.last("prog/nodes/ended")
+                .filter(|e| field(&e.v, &["run"]) == Some(Value::UInt(run)))
+        })
+        .await;
+        assert_eq!(field(&ended.v, &["event"]), Some(s("done")));
+    }
+    env.stop().await;
+}
+
+/// The rows of one table: `(id, n)`.
+fn rows_of(rows: &[(&str, u64)]) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|(id, n)| map(&[("id", s(id)), ("n", Value::UInt(*n))]))
+            .collect(),
+    )
+}
+
+/// The table of `out` as `[(index, id, twice, at)]`.
+fn out_rows(o: &Value) -> Vec<(u64, Value, Value, Value)> {
+    let f = |x: &Value, k: &str| at(x, &[k]).cloned().unwrap_or(Value::Null);
+    match at(o, &["rows"]) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| {
+                (
+                    f(x, "index").as_f64().map_or(u64::MAX, |i| i as u64),
+                    f(x, "id"),
+                    f(x, "twice"),
+                    f(x, "at"),
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The block of the repeat tests (ADR 0076 §1): `n` bound by a column runs the action block
+/// (its step `work`); a `map` block gives the row: `twice` = its column `n` × 2, `at` = its row
+/// number.
+fn repeat_job() -> Value {
+    map(&[
+        (
+            "nodes",
+            map(&[
+                ("work", map(&[("type", s("step")), ("id", s("work"))])),
+                (
+                    "call",
+                    map(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("count")),
+                        ("args", map(&[("n", Value::UInt(1))])),
+                        ("step", s("work")),
+                    ]),
+                ),
+                (
+                    "row",
+                    map(&[("type", s("map")), ("columns", arr(&[s("n")]))]),
+                ),
+                (
+                    "twice",
+                    map(&[
+                        ("type", s("expression")),
+                        ("inputs", arr(&[s("a")])),
+                        ("expr", s("a.v * 2")),
+                    ]),
+                ),
+            ]),
+        ),
+        ("edges", arr(&[edge("row.column.n", "twice.in.a")])),
+        (
+            "inputs",
+            arr(&[map(&[("name", s("n")), ("to", s("call.in"))])]),
+        ),
+        (
+            "outputs",
+            arr(&[
+                map(&[("name", s("twice")), ("from", s("twice.out"))]),
+                map(&[("name", s("at")), ("from", s("row.index"))]),
+            ]),
+        ),
+    ])
+}
+
+/// ADR 0076 §1 through the engine (owner 2026-12-20): `repeat` is a loop over the rows of the
+/// table on `in`, one instance per row number. A `const` table goes in twice (at once and
+/// through a `delay`): every row runs both times (a second run of the progress, which only
+/// reports from the rows), equal rows too (`tests/stats.rs` counts the commands); the
+/// instance gets its row through `columns` and through the `map` block. Steps are
+/// `r/<row>/work`, the label (column `id`) is in the progress map and in `out`. The nodes of
+/// an instance show in `ports` as `r/<row>/<inner>`; a `map` block outside a repeat sends
+/// `null`.
+#[tokio::test(flavor = "multi_thread")]
+async fn repeat_runs_one_copy_per_row() {
+    let env = Env::start("repeat").await;
+    let def = map(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", map(&[("job", repeat_job())])),
+        (
+            "nodes",
+            map(&[
+                (
+                    "rows",
+                    map(&[
+                        ("type", s("const")),
+                        ("value", rows_of(&[("a", 1), ("b", 2), ("a", 1)])),
+                    ]),
+                ),
+                (
+                    "again",
+                    map(&[("type", s("delay")), ("ms", Value::UInt(400))]),
+                ),
+                (
+                    "r",
+                    map(&[
+                        ("type", s("repeat")),
+                        ("block", s("job")),
+                        ("key", s("id")),
+                        ("columns", map(&[("n", s("n"))])),
+                    ]),
+                ),
+                (
+                    "alone",
+                    map(&[("type", s("map")), ("columns", arr(&[s("n")]))]),
+                ),
+                ("o", map(&[("type", s("publish")), ("node", s("o"))])),
+                ("c", map(&[("type", s("publish")), ("node", s("c"))])),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("rows.out", "r.in"),
+                edge("rows.out", "again.in"),
+                edge("again.out", "r.in"),
+                edge("r.out", "o.in"),
+                edge("r.count", "c.in"),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    // the proofs name the block's one target, whatever the rows will be
+    assert_eq!(
+        wyrm_flow::command_targets(&def, SITE).unwrap(),
+        [format!("wy/{SITE}/downstream/mock/~act/count")]
+    );
+    env.deploy(def).await.unwrap();
+    // two tables: every row ran twice (the same table: no row changed), so a second run
+    let progress = wait("the second run done", || {
+        env.last("rep/progress/main")
+            .map(|s| s.v)
+            .filter(|v| at(v, &["run"]) == Some(&Value::UInt(2)))
+            .filter(|v| at(v, &["state"]) == Some(&s("done")))
+    })
+    .await;
+    let out = wait("out with every row", || {
+        env.last("rep/nodes/o")
+            .filter(|o| out_rows(&o.v).iter().filter(|r| r.3 != Value::Null).count() == 3)
+    })
+    .await;
+    let rows = out_rows(&out.v);
+    let index: Vec<u64> = rows.iter().map(|r| r.0).collect();
+    assert_eq!(index, [0, 1, 2]);
+    let ids: Vec<Value> = rows.iter().map(|r| r.1.clone()).collect();
+    assert_eq!(ids, [s("a"), s("b"), s("a")], "the label column");
+    let twice: Vec<Option<f64>> = rows.iter().map(|r| r.2.as_f64()).collect();
+    assert_eq!(
+        twice,
+        [Some(2.0), Some(4.0), Some(2.0)],
+        "the map block's column"
+    );
+    let at_row: Vec<Option<f64>> = rows.iter().map(|r| r.3.as_f64()).collect();
+    assert_eq!(
+        at_row,
+        [Some(0.0), Some(1.0), Some(2.0)],
+        "the map block's index"
+    );
+    assert_eq!(env.last("rep/nodes/c").map(|c| num(&c)), Some(3.0));
+    for row in 0..3 {
+        assert_eq!(
+            at(&progress, &["steps", &format!("r/{row}/work"), "state"]),
+            Some(&s("done")),
+            "{progress:?}"
+        );
+    }
+    let Some(Value::Array(steps)) = at(&progress, &["repeated", "r/work", "rows"]) else {
+        panic!("{progress:?}")
+    };
+    assert_eq!(at(&steps[1], &["step"]), Some(&s("r/1/work")));
+    assert_eq!(at(&steps[1], &["label"]), Some(&s("b")));
+    // `ports` of the instance at row 1: its nodes under `r/1/<inner>`, its row on the map
+    let fl = format!("wy/{SITE}/dataflows/rep");
+    let row = env
+        .client
+        .invoke_one(&fl, "ports", map(&[("nodes", arr(&[s("r/1")]))]))
+        .await
+        .unwrap()
+        .unwrap();
+    let Some(Value::Map(nodes)) = at(&row, &["nodes"]) else {
+        panic!("{row:?}")
+    };
+    assert_eq!(
+        nodes.keys().collect::<Vec<_>>(),
+        ["r/1/call", "r/1/row", "r/1/twice", "r/1/work"]
+    );
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "column.n"]),
+        Some(&arr(&[Value::UInt(2), Value::UInt(0)]))
+    );
+    // the map block's other outputs: the row number, the label and the row itself
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "index"]),
+        Some(&arr(&[Value::UInt(1), Value::UInt(0)]))
+    );
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "label"]),
+        Some(&arr(&[s("b"), Value::UInt(0)]))
+    );
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "row"]),
+        Some(&arr(&[
+            map(&[("id", s("b")), ("n", Value::UInt(2))]),
+            Value::UInt(0)
+        ])),
+        "the cells of row 1"
+    );
+    assert_eq!(
+        at(&row, &["nodes", "r/1/call", "params", "action"]),
+        Some(&s("count")),
+        "the model's parameters"
+    );
+    // a map block outside a repeat sends null on every output
+    let alone = env
+        .client
+        .invoke_one(&fl, "ports", map(&[("nodes", arr(&[s("alone")]))]))
+        .await
+        .unwrap()
+        .unwrap();
+    for o in ["row", "index", "label", "column.n"] {
+        assert_eq!(
+            at(&alone, &["nodes", "alone", "out", o]),
+            Some(&arr(&[Value::Null, Value::UInt(0)])),
+            "{o}: {alone:?}"
+        );
+    }
+    env.stop().await;
+}
+
+/// A shorter table stops the instances past its end (ADR 0076 §1): their steps leave the map
+/// and their nodes leave `ports`.
+#[tokio::test(flavor = "multi_thread")]
+async fn fewer_rows_stop_the_tail() {
+    let env = Env::start("repeat-tail").await;
+    let source = |version: u64, rows: &[(&str, u64)]| {
+        map(&[
+            ("id", s("src")),
+            ("version", Value::UInt(version)),
+            (
+                "nodes",
+                map(&[
+                    ("t", map(&[("type", s("const")), ("value", rows_of(rows))])),
+                    ("rows", map(&[("type", s("publish")), ("node", s("rows"))])),
+                ]),
+            ),
+            ("edges", arr(&[edge("t.out", "rows.in")])),
+        ])
+    };
+    let def = map(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", map(&[("job", repeat_job())])),
+        (
+            "nodes",
+            map(&[
+                (
+                    "rows",
+                    map(&[
+                        ("type", s("subscribe")),
+                        ("key", s("dataflows/src/nodes/rows")),
+                    ]),
+                ),
+                (
+                    "r",
+                    map(&[
+                        ("type", s("repeat")),
+                        ("block", s("job")),
+                        ("columns", map(&[("n", s("n"))])),
+                    ]),
+                ),
+                ("c", map(&[("type", s("publish")), ("node", s("c"))])),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[edge("rows.out", "r.in"), edge("r.count", "c.in")]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    env.deploy(def).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    env.deploy(source(1, &[("a", 1), ("b", 2), ("c", 3)]))
+        .await
+        .unwrap();
+    wait("three instances", || {
+        env.last("rep/nodes/c").filter(|c| num(c) == 3.0)
+    })
+    .await;
+    let progress = |env: &Env| env.last("rep/progress/main").map(|s| s.v);
+    wait("three steps", || {
+        progress(&env).filter(|v| at(v, &["steps", "r/2/work"]).is_some())
+    })
+    .await;
+    env.deploy(source(2, &[("a", 1), ("b", 5)])).await.unwrap();
+    let after = wait("row 2's step gone", || {
+        progress(&env).filter(|v| at(v, &["steps", "r/2/work"]).is_none())
+    })
+    .await;
+    assert_eq!(
+        at(&after, &["repeated", "r/work", "instances"]),
+        Some(&Value::UInt(2))
+    );
+    assert!(at(&after, &["steps", "r/1/work"]).is_some());
+    wait("count 2", || {
+        env.last("rep/nodes/c").filter(|c| num(c) == 2.0)
+    })
+    .await;
+    // the instance's nodes are gone from `ports`
+    let row = env
+        .client
+        .invoke_one(
+            &format!("wy/{SITE}/dataflows/rep"),
+            "ports",
+            map(&[("nodes", arr(&[s("r/2"), s("r/1/call")]))]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let Some(Value::Map(nodes)) = at(&row, &["nodes"]) else {
+        panic!("{row:?}")
+    };
+    assert_eq!(nodes.keys().collect::<Vec<_>>(), ["r/1/call"]);
     env.stop().await;
 }

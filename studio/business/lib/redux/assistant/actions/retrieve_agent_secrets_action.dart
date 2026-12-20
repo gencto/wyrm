@@ -2,6 +2,7 @@ import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/agent_config.dart';
+import '../../../wyrm/failures.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -32,7 +33,11 @@ class RetrieveAgentSecretsAction extends Action {
       return state.copyWith.assistant(
         secrets: secretNamesOf(names).orWarn(key),
       );
-    } on Object {
+    } on Object catch (e) {
+      // a broker lost keeps the names held (offline.md §4)
+      if (lostReach(e)) {
+        return null;
+      }
       // An older broker without the action, or no rights: not known.
       return state.copyWith.assistant(secrets: null);
     }

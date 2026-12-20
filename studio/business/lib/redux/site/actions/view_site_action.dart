@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
+import '../../../wyrm/keys.dart';
 import '../../app_state.dart';
 import '../../assistant/models/assistant_state.dart';
 import '../../backups/models/backups_state.dart';
@@ -13,6 +14,8 @@ import '../../live/actions/unwatch_keys_action.dart';
 import '../../nodes/models/nodes_state.dart';
 import '../../tasks/models/tasks_state.dart';
 import '../../updates/models/updates_state.dart';
+import 'restore_answers_action.dart';
+import 'save_answers_action.dart';
 
 /// Shows [target] (a site the switcher offers): every screen's tables are
 /// emptied and read again from `wy/<target>` (the links by
@@ -41,7 +44,12 @@ class ViewSiteAction extends Action {
     // site's state).
     final assistantWatched = state.assistant.watched;
     final drawerWatched = state.assistant.drawerWatched;
+    // what the site left showed is kept, before its tables are emptied
+    // and its values dropped (offline.md §3); what the new one showed when
+    // it was left comes back, stale, until it is read again
+    dispatchSync(SaveAnswersAction(), notify: false);
     dispatchSync(_Viewed(target), notify: false);
+    dispatchSync(RestoreAnswersAction(target), notify: false);
     afterSafely(() {
       if (assistantWatched.isNotEmpty) {
         dispatchSync(UnwatchKeysAction(assistantWatched), notify: false);
@@ -74,7 +82,11 @@ class _Viewed extends Action {
   @override
   AppState reduce() => state.copyWith(
     site: state.site.copyWith(current: target == site.name ? null : target),
-    nodes: const NodesState(),
+    // What Explorer watches stays known, at the new site: `_MoveWatched`
+    // moves those keys there, and a shown Explorer lets them go when its
+    // keys change. Emptied, Explorer would watch nothing for the next node
+    // it shows (owner report 2026-12-19: every point read "no value").
+    nodes: NodesState(watching: _moved(state.nodes.watching)),
     // whether Links is on screen is the screen's, not the site's
     links: LinksState(tab: state.links.tab, shown: state.links.shown),
     quarantine: state.quarantine.copyWith(
@@ -116,6 +128,17 @@ class _Viewed extends Action {
       shown: state.assistant.shown,
     ),
   );
+
+  /// [keys] of the site on screen now, named under [target] instead.
+  IList<String>? _moved(IList<String>? keys) {
+    final from = 'wy/${site.viewed}/';
+    return keys
+        ?.map(
+          (k) =>
+              k.startsWith(from) ? 'wy/$target/${k.substring(from.length)}' : k,
+        )
+        .toIList();
+  }
 }
 
 /// The keys a shown screen still watches on the site that was left
@@ -123,6 +146,12 @@ class _Viewed extends Action {
 /// the new site: the screen stays shown, so nothing would watch them again,
 /// and its `onHide` later unwatches the keys of the site it is on then.
 /// History and Flows moved their own before this runs.
+///
+/// The site switcher's keys do not move: they name the site logged into
+/// and the brokers below it (`site.follow`), whatever site is on screen,
+/// and they keep what they read. Moved to the viewed site they would
+/// leave every broker without its `connected` value, so one that is away
+/// would read as there.
 class _MoveWatched extends Action {
   _MoveWatched(this.from, this.to);
 
@@ -134,17 +163,31 @@ class _MoveWatched extends Action {
     if (!state.live.watched.keys.any((k) => k.startsWith(from))) {
       return null;
     }
+    final kept = {...?state.site.follow?.values};
     var watched = const IMapConst<String, int>({}) as IMap<String, int>;
-    for (final e in state.live.watched.entries) {
-      final key = e.key.startsWith(from)
-          ? '$to${e.key.substring(from.length)}'
-          : e.key;
-      watched = watched.add(key, (watched[key] ?? 0) + e.value);
+    void add(String key, int n) {
+      if (n > 0) {
+        watched = watched.add(key, (watched[key] ?? 0) + n);
+      }
     }
+
+    for (final e in state.live.watched.entries) {
+      if (!e.key.startsWith(from)) {
+        add(e.key, e.value);
+        continue;
+      }
+      // the switcher's own reader of the key stays where it is
+      final stays = kept.contains(e.key) ? 1 : 0;
+      add(e.key, stays);
+      add('$to${e.key.substring(from.length)}', e.value - stays);
+    }
+    final live = watched.keys.where((k) => k.startsWith(from)).toList();
     deps.liveValues.sync(watched.keys);
     return state.copyWith.live(
       watched: watched,
-      values: state.live.values.removeWhere((k, _) => k.startsWith(from)),
+      values: state.live.values.removeWhere(
+        (k, _) => k.startsWith(from) && !live.any((p) => keyMatches(p, k)),
+      ),
     );
   }
 }

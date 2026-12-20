@@ -5,14 +5,11 @@ import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/links/actions/deauthorize_link_action.dart';
 import 'package:business/redux/links/actions/hide_links_action.dart';
-import 'package:business/redux/links/actions/open_link_update_action.dart';
 import 'package:business/redux/links/actions/open_links_row_action.dart';
 import 'package:business/redux/links/actions/remove_link_action.dart';
 import 'package:business/redux/links/actions/set_tab_action.dart';
 import 'package:business/redux/links/actions/show_link_here_action.dart';
 import 'package:business/redux/links/actions/show_links_action.dart';
-import 'package:business/redux/links/actions/start_link_action.dart';
-import 'package:business/redux/links/actions/stop_link_action.dart';
 import 'package:business/redux/links/actions/update_all_official_action.dart';
 import 'package:business/redux/quarantine/actions/approve_quarantine_action.dart';
 import 'package:business/redux/quarantine/actions/reject_quarantine_action.dart';
@@ -85,40 +82,8 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
     with Selectors {
   _Factory(super._connector);
 
-  /// What an action card of the selected link that runs at once starts;
-  /// null for the others (they open a dialog or ask first, in
-  /// `LinksScreen`, or are done on the device).
-  ReduxAction<AppState>? _actionOf(LinkAct a) {
-    final id = links.selectedLink;
-    if (id == null) {
-      return null;
-    }
-    return switch (a) {
-      LinkAct.stop => StopLinkAction(id),
-      LinkAct.start => StartLinkAction(id),
-      LinkAct.updateTo || LinkAct.updateFromFile => OpenLinkUpdateAction(id),
-      LinkAct.versions => OpenLinkUpdateAction(id, follow: true),
-      LinkAct.log ||
-      LinkAct.params ||
-      LinkAct.history ||
-      LinkAct.secrets ||
-      LinkAct.grant ||
-      LinkAct.grants ||
-      LinkAct.backup ||
-      LinkAct.remove ||
-      LinkAct.removeForGood ||
-      LinkAct.deauthorize ||
-      LinkAct.builtIn ||
-      LinkAct.deviceRun ||
-      LinkAct.deviceUpgrade => null,
-    };
-  }
-
   @override
   _Vm fromStore() {
-    final local = localLinks;
-    final remote = remoteLinks;
-    final held = quarantined;
     final tab = links.tab;
     return _Vm(
       screen: LinksScreenVm(
@@ -126,28 +91,14 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
         root: site.root ?? '',
         brokerVersion: links.version,
         tab: tab.ui,
-        tabs: [
-          LinksTabData(LinksTabKey.local, local.length),
-          if (showsUpdates) LinksTabData(LinksTabKey.updates, updateCount),
-          LinksTabData(LinksTabKey.remote, remote.length),
-          LinksTabData(LinksTabKey.quarantine, held.length),
-        ],
+        tabs: linksTabsOf(this),
         addReason: linksConfigReason?.disabled,
         updateAll: tab == .updates && updatablePackages.isNotEmpty,
-        local: [for (final l in local) linkDataOf(this, l)],
+        local: [for (final l in localLinks) linkDataOf(this, l)],
         groups: linkGroupsDataOf(this),
         toUpdate: [for (final l in linksToUpdate) linkDataOf(this, l)],
-        remote: [for (final l in remote) linkDataOf(this, l)],
-        waiting: [
-          for (final q in held)
-            q.data(
-              fields: switch (quarantine.forms[q.node]) {
-                final specs? => paramFields(specs),
-                null => null,
-              },
-              reason: quarantineReason(q.node)?.disabled,
-            ),
-        ],
+        remote: [for (final l in remoteLinks) linkDataOf(this, l)],
+        waiting: quarantineDataOf(this),
         loading: waiting.links && links.table.isEmpty,
         selectedLink: links.selectedLink,
         selectedEntry: quarantine.selectedEntry,
@@ -172,7 +123,7 @@ class _Factory extends VmFactory<AppState, LinksPageConnector, _Vm>
       onAdd: () => dispatch(GoAction.push(LinkInstallRoute())),
       onTab: (t) => dispatch(SetTabAction(t.domain)),
       onRow: (id) => dispatch(OpenLinksRowAction(id)),
-      onAct: (a) => switch (_actionOf(a)) {
+      onAct: (a) => switch (a.actionFor(links.selectedLink)) {
         final action? => dispatch(action),
         null => null,
       },

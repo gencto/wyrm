@@ -5,6 +5,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/hist_point.dart';
 import '../../../wyrm/decode/node_detail.dart';
+import '../../../wyrm/failures.dart';
 import '../../../wyrm/history_steps.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -33,6 +34,8 @@ class RetrieveSeriesAction extends Action with WaitingAction {
     }
     final span = historian.range.span;
     final from = DateTime.now().toUtc().subtract(span).toIso8601String();
+    // a read of a point whose broker is not there
+    var held = false;
     Future<IList<HistPoint>> read(String key, String? step) async {
       try {
         final rows = await deps.wyrm.history(
@@ -43,7 +46,13 @@ class RetrieveSeriesAction extends Action with WaitingAction {
           limit: step == null ? rawLimit : 1000,
         );
         return [for (final r in rows) histPointOf(r)].lock;
-      } on WyrmException {
+      } on WyrmException catch (e) {
+        // A broker that is not there keeps what was drawn, shown stale
+        // (docs/design/specs/offline.md §4).
+        if (lostReach(e)) {
+          held = true;
+          return historian.series[key] ?? const IListConst([]);
+        }
         return const IListConst([]);
       }
     }
@@ -72,7 +81,8 @@ class RetrieveSeriesAction extends Action with WaitingAction {
         ? state
         : state.copyWith.nodes(detail: nodes.detail.addMap(metas));
     return withMeta.copyWith.historian(
-      seriesAt: DateTime.now().toUtc(),
+      // what was held is as old as it was: its time stays
+      seriesAt: held ? historian.seriesAt : DateTime.now().toUtc(),
       series: {
         for (final (i, k) in keys.indexed)
           if (now.contains(k)) k: got[i],

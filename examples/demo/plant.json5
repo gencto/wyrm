@@ -23,6 +23,10 @@
   // workspace, plus the examples (examples/packages/build.sh), served by run.sh.
   packages: { repository: "http://127.0.0.1:18070/index.json" },
   links: {
+    // Platform links (ADR 0035, 0074): the MQTT broker of examples/demo/platforms. One link
+    // per platform; an operator grants it what it may read (sys/links/<id> ▸ grant) and adds
+    // upstreams on it (examples/agent/uplink-and-alarm-export.json).
+    uns: { driver: "uplink-mqtt", params: { net: "127.0.0.1:1883" } },
     // A production line: 8 points at 1 Hz in two folders.
     mock: { driver: "mock", params: { points: 8, rate_hz: 1, depth: 1, fanout: 2 } },
     // These three are reached from central only through edge (a downstream
@@ -116,6 +120,4 @@
       },
     },
   },
-  // Platform upstreams (ADR 0035): the MQTT broker of examples/demo/platforms.
-  uplink: { net: "127.0.0.1:1883" },
 }

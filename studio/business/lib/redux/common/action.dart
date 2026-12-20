@@ -10,6 +10,10 @@ import '../../wyrm/failures.dart';
 import '../app_state.dart';
 import '../problems/actions/add_problem_action.dart';
 
+/// Makes the action that follows another one when it is due: a read after
+/// a write, the step to another page after a log-out.
+typedef NextAction = ReduxAction<AppState> Function();
+
 abstract class Action extends ReduxAction<AppState> with Selectors {
   Action({this.quiet = false});
 

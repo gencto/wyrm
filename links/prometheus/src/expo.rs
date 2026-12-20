@@ -343,9 +343,8 @@ pub fn parse_value(s: &str) -> Option<f64> {
 fn sample(line: &str) -> Result<Series, Bad> {
     let line = line.trim_start();
     let name_end = line.find(['{', ' ', '\t']).unwrap_or(line.len());
-    let name = &line[..name_end];
+    let (name, mut rest) = line.split_at(name_end);
     check_metric_name(name)?;
-    let mut rest = &line[name_end..];
     let mut labels = Vec::new();
     if let Some(r) = rest.strip_prefix('{') {
         let (l, after) = label_set(r)?;
@@ -353,10 +352,7 @@ fn sample(line: &str) -> Result<Series, Bad> {
         rest = after;
     }
     // Value, optional timestamp, optional OpenMetrics exemplar.
-    let rest = match rest.find(" # ") {
-        Some(i) => &rest[..i],
-        None => rest,
-    };
+    let rest = rest.split_once(" # ").map_or(rest, |(before, _)| before);
     let mut parts = rest.split_ascii_whitespace();
     let value = parts
         .next()
@@ -395,8 +391,8 @@ fn label_set(mut r: &str) -> Result<(Labels, &str), Bad> {
         if let Some(after) = r.strip_prefix('}') {
             return Ok((labels, after));
         }
-        let eq = r.find('=').ok_or(Bad("label without ="))?;
-        let lname = r[..eq].trim();
+        let (lname, value) = r.split_once('=').ok_or(Bad("label without ="))?;
+        let lname = lname.trim();
         if lname.len() > MAX_NAME {
             return Err(Bad("label name too long"));
         }
@@ -406,7 +402,7 @@ fn label_set(mut r: &str) -> Result<(Labels, &str), Bad> {
         if labels.len() >= MAX_LABELS {
             return Err(Bad("too many labels"));
         }
-        let (value, after) = quoted(r[eq + 1..].trim_start())?;
+        let (value, after) = quoted(value.trim_start())?;
         labels.push((lname.to_owned(), value));
         r = after.trim_start();
         if let Some(a) = r.strip_prefix(',') {
@@ -422,21 +418,21 @@ fn label_set(mut r: &str) -> Result<(Labels, &str), Bad> {
 pub(crate) fn quoted(r: &str) -> Result<(String, &str), Bad> {
     let body = r.strip_prefix('"').ok_or(Bad("label value not quoted"))?;
     let mut out = String::new();
-    let mut chars = body.char_indices();
-    while let Some((i, c)) = chars.next() {
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
         if out.len() > MAX_LABEL_VALUE {
             return Err(Bad("label value too long"));
         }
         match c {
             '"' => {
                 out.shrink_to_fit();
-                return Ok((out, &body[i + 1..]));
+                return Ok((out, chars.as_str()));
             }
             '\\' => match chars.next() {
-                Some((_, '\\')) => out.push('\\'),
-                Some((_, '"')) => out.push('"'),
-                Some((_, 'n')) => out.push('\n'),
-                Some((_, other)) => {
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some('n') => out.push('\n'),
+                Some(other) => {
                     // 0.0.4 keeps unknown escapes as they are.
                     out.push('\\');
                     out.push(other);

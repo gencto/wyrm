@@ -1,6 +1,7 @@
 /// Storage library
 library;
 
+export 'src/answer_records.dart';
 export 'src/base_key_value_storage.dart';
 export 'src/device_records.dart';
 export 'src/in_memory_key_value_storage.dart';

@@ -24,6 +24,7 @@ import 'package:models/log_line.dart';
 import 'package:models/plain_value.dart';
 import 'package:models/self_update_state.dart';
 import 'package:models/send_link.dart';
+import 'package:models/sys_about.dart';
 import 'package:models/sys_value.dart';
 import 'package:models/traffic_sample.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -398,11 +399,11 @@ void main() {
           attr: {'description': const VStr('CPU of the broker')},
         ),
       ),
-      const Valid<SysAbout>((description: 'CPU of the broker', unit: '%')),
+      const Valid(SysAbout(description: 'CPU of the broker', unit: '%')),
     );
     expect(
       sysAboutOf(NodeMeta()),
-      const Valid<SysAbout>((description: null, unit: null)),
+      const Valid(SysAbout()),
     );
     expect(
       sysAboutOf(NodeMeta(attr: {'description': const VInt(1)})),
@@ -467,7 +468,7 @@ void main() {
       time: DateTime.utc(2026, 11, 12, 1, minute),
       value: plainValueOf(v),
     );
-    List<(String, LiveValue?)> rates(List<LiveValue?> v) => [
+    Map<String, LiveValue?> rates(List<LiveValue?> v) => {
       for (final (i, k) in const [
         'messages_in_per_second',
         'messages_out_per_second',
@@ -476,8 +477,8 @@ void main() {
         'data_in_per_second',
         'data_out_per_second',
       ].indexed)
-        (k, v[i]),
-    ];
+        k: v[i],
+    };
 
     test('six numbers at the newest of their times', () {
       expect(

@@ -66,7 +66,6 @@ ErrorDialogVm errorDialogVm(String kind, {bool details = false}) {
     secondary: secondary,
     primary: primary,
     countdown: countdown,
-    countdownLabel: (s) => 'Try again in $s s',
   );
   return switch (kind) {
     'reach' => broker(

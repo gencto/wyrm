@@ -2,6 +2,7 @@ import 'package:async_redux/async_redux.dart';
 
 import '../../app_state.dart';
 import '../../problems/actions/resolve_stream_action.dart';
+import '../../site/actions/save_answers_action.dart';
 import '../../site/actions/set_connected_action.dart';
 import 'wyrm_connection.dart';
 
@@ -20,6 +21,11 @@ class WyrmConnectionDispatcher implements WyrmConnectionServiceListener {
     final was = SelectSite(_store.state).connected;
     if (was == connected) {
       return;
+    }
+    if (!connected) {
+      // what is on screen is kept before anything of it goes stale
+      // (offline.md §3)
+      _store.dispatchSync(SaveAnswersAction());
     }
     _store.dispatchSync(SetConnectedAction(connected));
     if (connected) {

@@ -31,8 +31,8 @@ use super::backups::{BackupError, FileError};
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
-    decode_params, encode_params, install_detail, now_s, outcome, packages, rejected, secret,
-    Admin, BusyOwned, Control, INSTALL_TIMEOUT_MS,
+    encode_params, install_detail, now_s, outcome, packages, rejected, secret, Admin, BusyOwned,
+    Control, StoredParams, INSTALL_TIMEOUT_MS,
 };
 use crate::audit::AuditOp;
 use crate::registry::{
@@ -1522,16 +1522,13 @@ fn missing_rights(
         })
         .cloned()
         .collect();
-    let has: BTreeSet<String> = match decode_params(&link.params) {
-        Value::Map(m) => match m.get("net") {
-            Some(Value::Str(net)) => net
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect(),
-            _ => BTreeSet::new(),
-        },
-        _ => BTreeSet::new(),
+    // a `net` this broker cannot read grants nothing: every entry is asked for
+    let has: BTreeSet<String> = match StoredParams::read(&link.params) {
+        Ok(p) => p.net_list().into_iter().collect(),
+        Err(e) => {
+            warn!(link = %link.id, "params: {e}");
+            BTreeSet::new()
+        }
     };
     let net = app
         .map(|c| {
@@ -1661,18 +1658,16 @@ impl Admin {
                 warn!(link = %l.id, "net {}: the link is defined in wyrmd.json5; add it there", net.join(","));
                 continue;
             }
-            let Value::Map(mut params) = decode_params(&l.params) else {
-                continue;
+            let stored = match StoredParams::read(&l.params) {
+                Ok(p) => p,
+                Err(e) => {
+                    warn!(link = %l.id, "params: {e}; its net is left as it is");
+                    continue;
+                }
             };
-            let mut all: Vec<String> = match params.get("net") {
-                Some(Value::Str(s)) => s
-                    .split(',')
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let mut all = stored.net_list();
             all.extend(net.iter().cloned());
+            let mut params = stored.rest;
             params.insert("net".into(), Value::Str(all.join(",")));
             self.ctl
                 .apply(Op::Update {

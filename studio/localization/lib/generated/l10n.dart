@@ -2730,6 +2730,16 @@ class S {
     );
   }
 
+  /// `Config from its flows`
+  String get factAllowFlowConfig {
+    return Intl.message(
+      'Config from its flows',
+      name: 'factAllowFlowConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Below`
   String get factBelow {
     return Intl.message('Below', name: 'factBelow', desc: '', args: []);
@@ -4771,13 +4781,73 @@ class S {
     );
   }
 
-  /// `Select a point in the table to see its history.`
-  String get pickAPoint {
+  /// `Recorded points · {n}`
+  String recordedPoints(Object n) {
     return Intl.message(
-      'Select a point in the table to see its history.',
-      name: 'pickAPoint',
+      'Recorded points · $n',
+      name: 'recordedPoints',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `The values of this node that the historian records. Select one to see its trend and rows.`
+  String get recordedPointsNote {
+    return Intl.message(
+      'The values of this node that the historian records. Select one to see its trend and rows.',
+      name: 'recordedPointsNote',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `The historian records no value of this node.`
+  String get noRecordedPoints {
+    return Intl.message(
+      'The historian records no value of this node.',
+      name: 'noRecordedPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `To record a value, add it to a watch group on the History screen.`
+  String get noRecordedHow {
+    return Intl.message(
+      'To record a value, add it to a watch group on the History screen.',
+      name: 'noRecordedHow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `To record a value, ask an administrator to add it to a watch group on the History screen.`
+  String get noRecordedAsk {
+    return Intl.message(
+      'To record a value, ask an administrator to add it to a watch group on the History screen.',
+      name: 'noRecordedAsk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `All recorded points`
+  String get allRecordedPoints {
+    return Intl.message(
+      'All recorded points',
+      name: 'allRecordedPoints',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open the history of {name}`
+  String openHistoryOf(Object name) {
+    return Intl.message(
+      'Open the history of $name',
+      name: 'openHistoryOf',
+      desc: '',
+      args: [name],
     );
   }
 
@@ -18544,21 +18614,121 @@ class S {
     );
   }
 
-  /// `Platform upstreams`
-  String get linkTitleUplink {
+  /// `MQTT (UNS)`
+  String get linkTitleUplinkMqtt {
     return Intl.message(
-      'Platform upstreams',
-      name: 'linkTitleUplink',
+      'MQTT (UNS)',
+      name: 'linkTitleUplinkMqtt',
       desc: '',
       args: [],
     );
   }
 
-  /// `MQTT, Sparkplug, ThingsBoard, Azure, AWS`
-  String get linkSummaryUplink {
+  /// `Live values to an MQTT broker as a Unified Namespace`
+  String get linkSummaryUplinkMqtt {
     return Intl.message(
-      'MQTT, Sparkplug, ThingsBoard, Azure, AWS',
-      name: 'linkSummaryUplink',
+      'Live values to an MQTT broker as a Unified Namespace',
+      name: 'linkSummaryUplinkMqtt',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sparkplug B`
+  String get linkTitleUplinkSparkplug {
+    return Intl.message(
+      'Sparkplug B',
+      name: 'linkTitleUplinkSparkplug',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to a Sparkplug B host: births, data and rebirth`
+  String get linkSummaryUplinkSparkplug {
+    return Intl.message(
+      'Live values to a Sparkplug B host: births, data and rebirth',
+      name: 'linkSummaryUplinkSparkplug',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `ThingsBoard`
+  String get linkTitleUplinkThingsboard {
+    return Intl.message(
+      'ThingsBoard',
+      name: 'linkTitleUplinkThingsboard',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to ThingsBoard through its gateway API`
+  String get linkSummaryUplinkThingsboard {
+    return Intl.message(
+      'Live values to ThingsBoard through its gateway API',
+      name: 'linkSummaryUplinkThingsboard',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Azure IoT Hub`
+  String get linkTitleUplinkAzure {
+    return Intl.message(
+      'Azure IoT Hub',
+      name: 'linkTitleUplinkAzure',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to Azure IoT Hub as a device`
+  String get linkSummaryUplinkAzure {
+    return Intl.message(
+      'Live values to Azure IoT Hub as a device',
+      name: 'linkSummaryUplinkAzure',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `AWS IoT Core`
+  String get linkTitleUplinkAws {
+    return Intl.message(
+      'AWS IoT Core',
+      name: 'linkTitleUplinkAws',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to AWS IoT Core over HTTPS`
+  String get linkSummaryUplinkAws {
+    return Intl.message(
+      'Live values to AWS IoT Core over HTTPS',
+      name: 'linkSummaryUplinkAws',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Home Assistant`
+  String get linkTitleUplinkHomeassistant {
+    return Intl.message(
+      'Home Assistant',
+      name: 'linkTitleUplinkHomeassistant',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Live values to Home Assistant; commands back if asked`
+  String get linkSummaryUplinkHomeassistant {
+    return Intl.message(
+      'Live values to Home Assistant; commands back if asked',
+      name: 'linkSummaryUplinkHomeassistant',
       desc: '',
       args: [],
     );
@@ -18719,11 +18889,6 @@ class S {
     return Intl.message('Link', name: 'factLink', desc: '', args: []);
   }
 
-  /// `Target`
-  String get factTarget {
-    return Intl.message('Target', name: 'factTarget', desc: '', args: []);
-  }
-
   /// `Last sent`
   String get factLastSent {
     return Intl.message('Last sent', name: 'factLastSent', desc: '', args: []);
@@ -18759,23 +18924,143 @@ class S {
     );
   }
 
-  /// `Its settings, targets and counters are in its own tree.`
+  /// `Its settings and counters are in its own tree.`
   String get outputNote {
     return Intl.message(
-      'Its settings, targets and counters are in its own tree.',
+      'Its settings and counters are in its own tree.',
       name: 'outputNote',
       desc: '',
       args: [],
     );
   }
 
-  /// `built into the broker`
-  String get builtIntoBroker {
+  /// `Access`
+  String get factAccess {
+    return Intl.message('Access', name: 'factAccess', desc: '', args: []);
+  }
+
+  /// `none`
+  String get outputNoAccess {
+    return Intl.message('none', name: 'outputNoAccess', desc: '', args: []);
+  }
+
+  /// `{level} on {path}`
+  String outputAccessOn(String level, String path) {
     return Intl.message(
-      'built into the broker',
-      name: 'builtIntoBroker',
+      '$level on $path',
+      name: 'outputAccessOn',
+      desc: '',
+      args: [level, path],
+    );
+  }
+
+  /// `Upstreams`
+  String get outputUpstreams {
+    return Intl.message(
+      'Upstreams',
+      name: 'outputUpstreams',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Upstreams · {count}`
+  String outputUpstreamsCount(int count) {
+    return Intl.message(
+      'Upstreams · $count',
+      name: 'outputUpstreamsCount',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `No upstream yet. Add one to start sending.`
+  String get outputNoUpstreams {
+    return Intl.message(
+      'No upstream yet. Add one to start sending.',
+      name: 'outputNoUpstreams',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One more place this link sends to.`
+  String get outputAddUpstreamNote {
+    return Intl.message(
+      'One more place this link sends to.',
+      name: 'outputAddUpstreamNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The nodes whose values it may read. It reads nothing without a grant.`
+  String get outputGrantNote {
+    return Intl.message(
+      'The nodes whose values it may read. It reads nothing without a grant.',
+      name: 'outputGrantNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This link reads nothing yet. Grant it Read on the nodes whose values go up.`
+  String get outputReadsNothing {
+    return Intl.message(
+      'This link reads nothing yet. Grant it Read on the nodes whose values go up.',
+      name: 'outputReadsNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Commands from Home Assistant also need Write on the points they may set.`
+  String get outputCommandsNeedWrite {
+    return Intl.message(
+      'Commands from Home Assistant also need Write on the points they may set.',
+      name: 'outputCommandsNeedWrite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Run “{action}” on {name}?`
+  String outputRunConfirm(String action, String name) {
+    return Intl.message(
+      'Run “$action” on $name?',
+      name: 'outputRunConfirm',
+      desc: '',
+      args: [action, name],
+    );
+  }
+
+  /// `Done. The link said nothing more.`
+  String get outputNoAnswer {
+    return Intl.message(
+      'Done. The link said nothing more.',
+      name: 'outputNoAnswer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A node under wy/{site}/downstream, dataflows or storage. Write {site} as it is: the broker puts its own name in.`
+  String grantPathAbout(String site) {
+    return Intl.message(
+      'A node under wy/$site/downstream, dataflows or storage. Write $site as it is: the broker puts its own name in.',
+      name: 'grantPathAbout',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{name} reads nothing yet. Grant it Read on the nodes whose values go up.`
+  String installReadsNothing(String name) {
+    return Intl.message(
+      '$name reads nothing yet. Grant it Read on the nodes whose values go up.',
+      name: 'installReadsNothing',
+      desc: '',
+      args: [name],
     );
   }
 
@@ -20386,9 +20671,14 @@ class S {
     );
   }
 
-  /// `running`
-  String get viewsRunning {
-    return Intl.message('running', name: 'viewsRunning', desc: '', args: []);
+  /// `Running the action…`
+  String get viewsActionRunning {
+    return Intl.message(
+      'Running the action…',
+      name: 'viewsActionRunning',
+      desc: '',
+      args: [],
+    );
   }
 
   /// `Keep in focus`
@@ -20459,6 +20749,11 @@ class S {
       desc: '',
       args: [],
     );
+  }
+
+  /// `running`
+  String get viewsRunning {
+    return Intl.message('running', name: 'viewsRunning', desc: '', args: []);
   }
 
   /// `stopped`
@@ -25386,6 +25681,153 @@ class S {
     return Intl.message(
       'Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute.',
       name: 'viewsActOpenBrowserNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} does not answer. Shown: the last it answered, {ago}.`
+  String staleAway(Object site, Object ago) {
+    return Intl.message(
+      '$site does not answer. Shown: the last it answered, $ago.',
+      name: 'staleAway',
+      desc: '',
+      args: [site, ago],
+    );
+  }
+
+  /// `{site} does not answer. Shown: the last it answered.`
+  String staleAwayNoAge(Object site) {
+    return Intl.message(
+      '$site does not answer. Shown: the last it answered.',
+      name: 'staleAwayNoAge',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Shown: the answers of {site} kept {ago}. Reading them again…`
+  String staleCached(Object site, Object ago) {
+    return Intl.message(
+      'Shown: the answers of $site kept $ago. Reading them again…',
+      name: 'staleCached',
+      desc: '',
+      args: [site, ago],
+    );
+  }
+
+  /// `unknown`
+  String get stateUnknown {
+    return Intl.message('unknown', name: 'stateUnknown', desc: '', args: []);
+  }
+
+  /// `Progress`
+  String get colProgress {
+    return Intl.message('Progress', name: 'colProgress', desc: '', args: []);
+  }
+
+  /// `Pipeline`
+  String get flowPipeline {
+    return Intl.message('Pipeline', name: 'flowPipeline', desc: '', args: []);
+  }
+
+  /// `Pending`
+  String get flowStepPending {
+    return Intl.message('Pending', name: 'flowStepPending', desc: '', args: []);
+  }
+
+  /// `Running`
+  String get flowStepRunning {
+    return Intl.message('Running', name: 'flowStepRunning', desc: '', args: []);
+  }
+
+  /// `Done`
+  String get flowStepDone {
+    return Intl.message('Done', name: 'flowStepDone', desc: '', args: []);
+  }
+
+  /// `Failed`
+  String get flowStepFailed {
+    return Intl.message('Failed', name: 'flowStepFailed', desc: '', args: []);
+  }
+
+  /// `Cancelled`
+  String get flowStepCancelled {
+    return Intl.message(
+      'Cancelled',
+      name: 'flowStepCancelled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not run yet`
+  String get flowRunIdle {
+    return Intl.message('Not run yet', name: 'flowRunIdle', desc: '', args: []);
+  }
+
+  /// `Run {n}`
+  String flowRunNumber(Object n) {
+    return Intl.message('Run $n', name: 'flowRunNumber', desc: '', args: [n]);
+  }
+
+  /// `{done} of {total}`
+  String flowStepCount(Object done, Object total) {
+    return Intl.message(
+      '$done of $total',
+      name: 'flowStepCount',
+      desc: '',
+      args: [done, total],
+    );
+  }
+
+  /// `{n} failed`
+  String flowStepFailedCount(Object n) {
+    return Intl.message(
+      '$n failed',
+      name: 'flowStepFailedCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n, plural, =1{1 step} other{{n} steps}}`
+  String flowStepsCount(num n) {
+    return Intl.plural(
+      n,
+      one: '1 step',
+      other: '$n steps',
+      name: 'flowStepsCount',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Pipeline`
+  String get flowPipelineOpen {
+    return Intl.message(
+      'Pipeline',
+      name: 'flowPipelineOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This flow has no steps`
+  String get flowPipelineNone {
+    return Intl.message(
+      'This flow has no steps',
+      name: 'flowPipelineNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Click a step to select its block on the canvas · earlier runs are in the broker log`
+  String get flowPipelineHint {
+    return Intl.message(
+      'Click a step to select its block on the canvas · earlier runs are in the broker log',
+      name: 'flowPipelineHint',
       desc: '',
       args: [],
     );

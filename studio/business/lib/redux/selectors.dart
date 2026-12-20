@@ -30,6 +30,7 @@ import 'package:models/flow_frame.dart';
 import 'package:models/flow_problem.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/found_gateway.dart';
+import 'package:models/freshness.dart';
 import 'package:models/grant.dart';
 import 'package:models/grant_level.dart';
 import 'package:models/grant_source.dart';
@@ -48,6 +49,7 @@ import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
 import 'package:models/json_value.dart';
 import 'package:models/key_kind.dart';
+import 'package:models/known_link.dart';
 import 'package:models/library_off.dart';
 import 'package:models/link_direction.dart';
 import 'package:models/link_group.dart';
@@ -67,6 +69,7 @@ import 'package:models/login_failure.dart';
 import 'package:models/node_detail.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
+import 'package:models/output_tree.dart';
 import 'package:models/package_check.dart';
 import 'package:models/package_check_result.dart';
 import 'package:models/package_info.dart';
@@ -91,9 +94,12 @@ import 'package:models/sign_in_method.dart';
 import 'package:models/site_choice.dart';
 import 'package:models/site_output.dart';
 import 'package:models/site_pick.dart';
+import 'package:models/site_reach.dart';
 import 'package:models/site_relation.dart';
 import 'package:models/sso_step.dart';
 import 'package:models/staged_change.dart';
+import 'package:models/stale_note.dart';
+import 'package:models/stale_reason.dart';
 import 'package:models/standby_state.dart';
 import 'package:models/step_up_request.dart';
 import 'package:models/studio_error.dart';
@@ -109,6 +115,7 @@ import 'package:models/task_suggestion.dart';
 import 'package:models/traffic_measure.dart';
 import 'package:models/traffic_sample.dart';
 import 'package:models/trend_range.dart';
+import 'package:models/trend_span_view.dart';
 import 'package:models/trust_refusal.dart';
 import 'package:models/undo_tag.dart';
 import 'package:models/unlock_fallback.dart';
@@ -155,6 +162,7 @@ import 'package:wyrm_client/wyrm_client.dart'
         Status,
         StepUp;
 
+import '../common/memo.dart';
 import '../wyrm/approval.dart';
 import '../wyrm/assistant_view.dart';
 import '../wyrm/backup_plan.dart';
@@ -172,7 +180,9 @@ import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
 import '../wyrm/explorer.dart';
 import '../wyrm/features.dart';
+import '../wyrm/flow_run.dart';
 import '../wyrm/flow_view/flow_view.dart';
+import '../wyrm/freshness.dart';
 import '../wyrm/gateway_label.dart';
 import '../wyrm/historian_stats.dart';
 import '../wyrm/history_steps.dart';
@@ -1073,14 +1083,14 @@ extension AssistantView on Selectors {
 
   /// The range of the history read for the timeline's point in µs (as
   /// Explorer's): its span up to the last read or the newest row since.
-  ExplorerTrendSpan _timelineSpan(IList<HistPoint> rows) {
+  TrendSpanView _timelineSpan(IList<HistPoint> rows) {
     final span = nodes.historyRange.span;
     final re = trendRangeEnd(nodes.historyAt, [rows.lastOrNull?.time]);
     final rs = re - span.inMicroseconds;
     final w = nodes.historyWindow;
     final we = w?.end?.microsecondsSinceEpoch ?? re;
     final ws = w == null ? rs : we - w.span.inMicroseconds;
-    return (
+    return TrendSpanView(
       rangeStart: rs,
       rangeEnd: re,
       windowStart: ws.clamp(rs, re),
@@ -1100,7 +1110,7 @@ extension AssistantView on Selectors {
     final read = nodes.historyKey == point;
     final rows = read ? nodes.history : const IListConst<HistPoint>([]);
     final info = nodes.table[point];
-    return (
+    return ExplorerTrend(
       point: point,
       name: point.split('/').last,
       display: info?.display,
@@ -1356,6 +1366,25 @@ extension LinkInstallScreen on Selectors {
     _ => null,
   };
 
+  /// The link just installed, when it is one that reads only what an
+  /// operator grants it (a platform link, ADR 0074): the result says so
+  /// and leads to the grant. Null for any other install, and before it
+  /// is done.
+  KnownLink? get installedByGrant => switch (installItem) {
+    final item?
+        when linkInstall.path == InstallPath.official &&
+            linkInstall.phase == InstallPhase.done =>
+      switch (KnownLink.ofDriver(item.code)) {
+        final known? when known.readsByGrant => known,
+        _ => null,
+      },
+    _ => null,
+  };
+
+  /// The link just installed is on the site on screen: its grant can be
+  /// given from here (`sys/links/<id>` of the site viewed).
+  bool get installedHere => installBroker == site.viewed;
+
   /// The branch of the link just installed: `wy/<broker>/downstream/<name>`.
   String get installedLinkKey =>
       'wy/$installBroker/downstream/${linkInstall.name ?? ''}';
@@ -1558,8 +1587,12 @@ extension LinksTables on Selectors {
   );
 
   /// The state of [link]: its live `sys/links/<id>/state` when watched,
-  /// else what was read with the list.
-  LinkState stateOfLink(LinkInfo link) => _states[link.id] ?? link.state;
+  /// else what was read with the list; null (not known) while what the
+  /// site answered is not live (docs/design/specs/offline.md §2).
+  LinkState? stateOfLink(LinkInfo link) =>
+      site.freshnessOf(site.viewed ?? '') == Freshness.live
+      ? _states[link.id] ?? link.state
+      : null;
 
   /// The link [id] was connected when the list was read.
   bool linkListedConnected(String id) =>
@@ -1747,6 +1780,8 @@ extension SelectBrokerHealth on Selectors {
       if (links.table[id] case final l?)
         if (l.mode == LinkMode.external &&
             l.origin == LinkOrigin.runtime &&
+            // a state not known now offers nothing to clear
+            stateOfLink(l) != null &&
             stateOfLink(l) != LinkState.connected)
           l,
   ];
@@ -1959,7 +1994,7 @@ extension SelectBrokerHealth on Selectors {
   /// window on it (the stored one, else all of it, clamped to the range),
   /// whether the window follows now, and the narrowest window (ten
   /// samples at the ring's pace); null before two samples.
-  TrafficTrendView? get trafficTrend {
+  TrendSpanView? get trafficTrend {
     final samples = system.samples;
     if (samples.length < 2) {
       return null;
@@ -1969,7 +2004,7 @@ extension SelectBrokerHealth on Selectors {
     final w = system.trafficWindow;
     final we = w?.end?.microsecondsSinceEpoch ?? re;
     final ws = w == null ? rs : we - w.span.inMicroseconds;
-    return (
+    return TrendSpanView(
       rangeStart: rs,
       rangeEnd: re,
       windowStart: ws.clamp(rs, re),
@@ -1983,17 +2018,6 @@ extension SelectBrokerHealth on Selectors {
 final _sysStatus = LastResult<SysStatus>();
 final _backupRows = LastResult<List<BackupJob>>();
 final _selfUpdate = LastResult<BrokerSelfUpdate>();
-
-/// The range and window of System's traffic trend (µs), as
-/// [SelectBrokerHealth.trafficTrend] gives them.
-typedef TrafficTrendView = ({
-  int rangeStart,
-  int rangeEnd,
-  int windowStart,
-  int windowEnd,
-  int minWindow,
-  bool following,
-});
 
 extension type SelectConnectivity(AppState _state) {
   bool get isConnected => _state.connectivity.isAvailable;
@@ -2316,6 +2340,74 @@ extension type SelectSite(AppState _state) {
   /// Returns viewedVia
   List<String> get viewedVia => viewedViaOf(_state);
 
+  /// The sites of the switcher whose broker does not answer.
+  Set<String> get away => awaySitesOf(_state);
+
+  /// [site] is a broker below another one, reached through it (a node of
+  /// the switcher with its parent): the one kind of site whose reads may
+  /// fail for want of its broker while the gateway answers (case B of
+  /// docs/design/specs/offline.md). The site logged into is never one.
+  bool reachedThrough(String site) =>
+      site != _state.site.name &&
+      _state.site.choices.any(
+        (c) => c.site == site && c.parent != null && c.node != null,
+      );
+
+  /// Whether the broker of each site of the switcher answers.
+  Map<String, SiteReach> get siteReaches => {
+    for (final c in _state.site.choices) c.site: siteReachOf(_state, c.site),
+  };
+
+  /// Whether the broker of [site] answers, as far as Studio can tell now
+  /// (unknown while the socket is lost).
+  SiteReach reachOf(String site) => siteReachOf(_state, site);
+
+  /// How current the answers of [site] are (docs/design/specs/offline.md).
+  Freshness freshnessOf(String site) => siteFreshnessOf(_state, site);
+
+  /// Since when the answers of [site] are stale; null while live.
+  DateTime? staleSince(String site) => staleSinceOf(_state, site);
+
+  /// The broker of the site on screen answers: the gateway is up and the
+  /// site is not away (answers from the cache do not make it offline).
+  bool get viewedAnswers =>
+      _state.site.connected &&
+      siteReachOf(_state, _state.site.current ?? _state.site.name ?? '') !=
+          SiteReach.away;
+
+  /// How current the answers of the site on screen are.
+  Freshness get viewedFreshness =>
+      siteFreshnessOf(_state, _state.site.current ?? _state.site.name ?? '');
+
+  /// Why the answers of the site on screen are not live; null while they
+  /// are.
+  StaleReason? get viewedStale {
+    final viewed = _state.site.current ?? _state.site.name ?? '';
+    if (!_state.site.connected) {
+      return StaleReason.lost;
+    }
+    if (siteFreshnessOf(_state, viewed) == Freshness.live) {
+      return null;
+    }
+    return siteReachOf(_state, viewed) == SiteReach.away
+        ? StaleReason.away
+        : StaleReason.cached;
+  }
+
+  /// Since when the answers of the site on screen are stale.
+  DateTime? get viewedStaleSince =>
+      staleSinceOf(_state, _state.site.current ?? _state.site.name ?? '');
+
+  /// What the shell's banner tells; null while the site on screen is live.
+  StaleNote? get staleNote => switch (viewedStale) {
+    null => null,
+    final r => StaleNote(
+      reason: r,
+      since: viewedStaleSince,
+      now: _state.clock.now,
+    ),
+  };
+
   /// The user logged in, by name (`user:olena@plant` → `olena`), else the
   /// user of the log-in form.
   String get userName =>
@@ -2374,6 +2466,16 @@ extension type SelectSite(AppState _state) {
 
   /// What the shell keeps live for the switcher (`FollowSitesAction`).
   LiveSet? get follow => _state.site.follow;
+
+  /// When the gateway socket was lost; null while it is up.
+  DateTime? get lostAt => _state.site.lostAt;
+
+  /// The sites whose broker did not answer a read, and since when.
+  IMap<String, DateTime> get unreached => _state.site.unreached;
+
+  /// The sites whose tables came from the answer cache, and when it took
+  /// them.
+  IMap<String, DateTime> get cachedAt => _state.site.cachedAt;
 }
 
 extension type SelectNodes(AppState _state) {
@@ -2492,6 +2594,12 @@ extension type SelectLive(AppState _state) {
 
   /// Returns lists
   IMap<String, int> get lists => _state.live.lists;
+
+  /// The values from the answer cache that no sample has confirmed yet.
+  ISet<String> get restored => _state.live.restored;
+
+  /// How current the value of [key] is (docs/design/specs/offline.md §2).
+  Freshness freshnessOf(String key) => freshnessOfKey(_state, key);
 }
 
 extension type SelectLinks(AppState _state) {
@@ -2661,6 +2769,12 @@ extension type SelectPeers(AppState _state) {
 
   /// Returns outputs
   IList<SiteOutput>? get outputs => _state.peers.outputs;
+
+  /// Returns outputTree
+  OutputTree? get outputTree => _state.peers.outputTree;
+
+  /// Returns watching
+  IList<String>? get watching => _state.peers.watching;
 }
 
 extension type SelectFlows(AppState _state) {
@@ -2708,7 +2822,35 @@ extension type SelectFlows(AppState _state) {
     final id? => shownTable[id],
     null => null,
   };
+
+  /// The last run of flow [id]'s steps (ADR 0076): its definition's steps
+  /// under the live `progress/<pipeline>` value of the pipeline shown;
+  /// null when the flow has no steps.
+  FlowRun? runOf(String id) {
+    final steps = _state.flows.table[id]?.steps;
+    final pipeline = steps == null ? null : shownPipelineOf(steps);
+    if (steps == null || pipeline == null) {
+      return null;
+    }
+    final key = '${SelectSite(_state).root}/dataflows/$id/progress/$pipeline';
+    final value = _state.live.values[key];
+    final fresh = SelectLive(_state).freshnessOf(key);
+    final now = _state.clock.now;
+    return (_runs[id] ??= Memo<FlowRun?>()).of(
+      [steps, value, fresh, now],
+      () => flowRunOf(steps, value: value, freshness: fresh, now: now),
+    );
+  }
+
+  /// A run on Flows is live and runs: its times move on every second.
+  bool get ticking => [
+    for (final id in _state.flows.view) ?runOf(id),
+  ].any((r) => r.ticking);
 }
+
+/// The last run of each flow, by id, kept while what it is made of is the
+/// same.
+final _runs = <String, Memo<FlowRun?>>{};
 
 extension type SelectFlowEditor(AppState _state) {
   /// Returns flowId
@@ -2810,6 +2952,19 @@ extension type SelectFlowEditor(AppState _state) {
   /// The blocks, fields and types of the editor's flow as the screen
   /// shows them (what an intent reads to act on a field).
   FlowBase get base => flowBaseOf(_state, route ?? newFlowId);
+
+  /// Returns pipelineOpen
+  bool get pipelineOpen => _state.flowEditor.pipelineOpen;
+
+  /// Returns pipelineRow
+  String? get pipelineRow => _state.flowEditor.pipelineRow;
+
+  /// The last run of the deployed flow's steps (ADR 0076), its durations
+  /// at the screen's clock; null when the flow has no steps.
+  FlowRun? get run => editorRunOf(_state);
+
+  /// The step whose block is selected: its pill is marked in the popup.
+  String? get pipelineSelected => pickedStepOf(_state);
 }
 
 extension type SelectTasks(AppState _state) {

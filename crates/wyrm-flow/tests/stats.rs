@@ -498,3 +498,133 @@ async fn a_refused_draft_stays_shown_while_the_counters_move() {
     }
     env.stop().await;
 }
+
+/// ADR 0076 §1: the instances of a `repeat` count against the flow's bound of nodes (spec 06
+/// step 8, 1000), less what its other nodes take. A block of 400 nodes fits twice beside the
+/// flow's 2 nodes: rows 0 and 1 run, rows 2, 3 and 4 are refused and counted in
+/// `stats.rows_refused`, whatever their cells (a row is an instance by its number, owner
+/// 2026-12-20: a null or repeated `id` refuses nothing).
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_past_the_bound_are_refused_and_counted() {
+    let env = Env::start("repeat-bound", Duration::from_millis(100)).await;
+    let inner: Vec<(String, Value)> = (0..400)
+        .map(|i| (format!("k{i}"), map(&[("type", s("constant"))])))
+        .collect();
+    let inner: Vec<(&str, Value)> = inner.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let row = |id: Value| Value::Map(std::collections::BTreeMap::from([("id".to_owned(), id)]));
+    let rows = Value::Array(vec![
+        row(s("a")),
+        row(s("b")),
+        row(s("c")),
+        row(Value::Null),
+        row(s("a")),
+    ]);
+    let def = map(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", map(&[("many", map(&[("nodes", map(&inner))]))])),
+        (
+            "nodes",
+            map(&[
+                ("rows", map(&[("type", s("const")), ("value", rows)])),
+                ("r", map(&[("type", s("repeat")), ("block", s("many"))])),
+            ]),
+        ),
+        ("edges", arr(&[edge("rows.out", "r.in")])),
+    ]);
+    let vals = env.vals("rep").await;
+    env.deploy(def).await;
+    let v = first(&vals, "rows refused", |v| {
+        at(v, &["stats", "rows_refused"]).is_some_and(|n| *n == Value::UInt(3))
+    })
+    .await;
+    // the model is in the compiled size once
+    assert_eq!(count(&v, &["stats", "nodes"]), 402);
+    env.stop().await;
+}
+
+/// ADR 0076 §1 (owner 2026-12-20): `repeat` is a loop. The same table twice (at once and
+/// through a `delay`) runs every row twice, the two equal rows too: three rows, six commands,
+/// and no more. The action's input is read-only and fed by the `map` block inside.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_row_runs_on_every_table() {
+    let env = Env::start("repeat-loop", Duration::from_millis(100)).await;
+    let row = |n: u64| {
+        Value::Map(std::collections::BTreeMap::from([(
+            "n".to_owned(),
+            Value::UInt(n),
+        )]))
+    };
+    let block = map(&[
+        (
+            "nodes",
+            map(&[
+                (
+                    "call",
+                    map(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("count")),
+                        ("args", map(&[("n", s("$in"))])),
+                    ]),
+                ),
+                (
+                    "row",
+                    map(&[("type", s("map")), ("columns", arr(&[s("n")]))]),
+                ),
+            ]),
+        ),
+        ("edges", arr(&[edge("row.column.n", "call.in")])),
+        // a read-only input fed only from inside, by the map block
+        (
+            "inputs",
+            arr(&[map(&[
+                ("name", s("n")),
+                ("to", s("call.in")),
+                ("read_only", Value::Bool(true)),
+            ])]),
+        ),
+    ]);
+    let def = map(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", map(&[("job", block)])),
+        (
+            "nodes",
+            map(&[
+                (
+                    "rows",
+                    map(&[
+                        ("type", s("const")),
+                        ("value", Value::Array(vec![row(1), row(1), row(2)])),
+                    ]),
+                ),
+                (
+                    "again",
+                    map(&[("type", s("delay")), ("ms", Value::UInt(300))]),
+                ),
+                ("r", map(&[("type", s("repeat")), ("block", s("job"))])),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("rows.out", "r.in"),
+                edge("rows.out", "again.in"),
+                edge("again.out", "r.in"),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    let vals = env.vals("rep").await;
+    env.deploy(def).await;
+    first(&vals, "six commands ok", |v| {
+        at(v, &["stats", "commands", "ok"]).is_some_and(|n| *n == Value::UInt(6))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let last = vals.lock().unwrap().last().map(|(_, v)| v.clone()).unwrap();
+    assert_eq!(count(&last, &["stats", "commands", "ok"]), 6, "{last:?}");
+    assert_eq!(count(&last, &["stats", "rows_refused"]), 0);
+    env.stop().await;
+}

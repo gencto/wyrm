@@ -19,6 +19,8 @@ use wyrm_core::clock::now_us;
 use wyrm_filestore::sim::{serve, SimRequest, SimResponse};
 use wyrm_filestore::util::rfc3339;
 
+use crate::decode::{self, Claims, Meta, TokenForm};
+
 pub const ROOT: &str = "root";
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -198,12 +200,16 @@ fn jsonr(status: u16, j: Json) -> SimResponse {
 }
 
 fn meta(id: &str, f: &File) -> Json {
-    let mut j =
-        json!({"id": id, "name": f.name, "mimeType": f.mime, "modifiedTime": rfc3339(f.modified)});
+    let mut j = serde_json::Map::from_iter([
+        ("id".to_owned(), Json::from(id)),
+        ("name".to_owned(), Json::from(f.name.as_str())),
+        ("mimeType".to_owned(), Json::from(f.mime.as_str())),
+        ("modifiedTime".to_owned(), Json::from(rfc3339(f.modified))),
+    ]);
     if f.mime != crate::FOLDER_MIME {
-        j["size"] = Json::String(f.data.len().to_string());
+        j.insert("size".to_owned(), Json::from(f.data.len().to_string()));
     }
-    j
+    Json::Object(j)
 }
 
 fn form(body: &[u8]) -> BTreeMap<String, String> {
@@ -220,10 +226,10 @@ fn form(body: &[u8]) -> BTreeMap<String, String> {
 }
 
 fn token(s: &mut State, r: &SimRequest) -> SimResponse {
-    let f = form(&r.body);
-    let ok = match f.get("grant_type").map(String::as_str) {
-        Some("urn:ietf:params:oauth:grant-type:jwt-bearer") => {
-            let jwt = f.get("assertion").cloned().unwrap_or_default();
+    let f = TokenForm::of(form(&r.body)).unwrap_or_default();
+    let ok = match f.grant_type.as_str() {
+        "urn:ietf:params:oauth:grant-type:jwt-bearer" => {
+            let jwt = f.assertion;
             let parts: Vec<&str> = jwt.split('.').collect();
             if parts.len() != 3 {
                 return jsonr(
@@ -237,22 +243,18 @@ fn token(s: &mut State, r: &SimRequest) -> SimResponse {
                 &s.public_key,
             );
             let signed = format!("{}.{}", parts[0], parts[1]);
-            let claims: Json = URL_SAFE_NO_PAD
+            let claims: Claims = URL_SAFE_NO_PAD
                 .decode(parts[1])
                 .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or(Json::Null);
+                .and_then(|b| decode::body(&b))
+                .unwrap_or_default();
             key.verify(signed.as_bytes(), &sig).is_ok()
-                && claims["iss"].as_str() == Some(s.email.as_str())
-                && claims["scope"].as_str() == Some(crate::auth::SCOPE)
-                && claims["aud"]
-                    .as_str()
-                    .is_some_and(|a| a.ends_with("/token"))
+                && claims.iss == s.email
+                && claims.scope == crate::auth::SCOPE
+                && claims.aud.ends_with("/token")
         }
-        Some("refresh_token") => s.refresh.as_ref().is_some_and(|(id, secret, rt)| {
-            f.get("client_id") == Some(id)
-                && f.get("client_secret") == Some(secret)
-                && f.get("refresh_token") == Some(rt)
+        "refresh_token" => s.refresh.as_ref().is_some_and(|(id, secret, rt)| {
+            f.client_id == *id && f.client_secret == *secret && f.refresh_token == *rt
         }),
         _ => false,
     };
@@ -277,7 +279,7 @@ fn parent_of_query(q: &str) -> Option<String> {
     tail.starts_with(" in parents").then(|| id.to_owned())
 }
 
-fn multipart(r: &SimRequest) -> Option<(Json, Bytes, String)> {
+fn multipart(r: &SimRequest) -> Option<(Meta, Bytes, String)> {
     let ct = r.header("content-type")?;
     let boundary = ct.split("boundary=").nth(1)?.trim();
     let body = &r.body[..];
@@ -314,7 +316,7 @@ fn multipart(r: &SimRequest) -> Option<(Json, Bytes, String)> {
         .find_map(|l| l.strip_prefix("Content-Type: "))
         .unwrap_or("application/octet-stream")
         .to_owned();
-    Some((serde_json::from_slice(&m).ok()?, data, ctype))
+    Some((decode::body(&m)?, data, ctype))
 }
 
 fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
@@ -361,20 +363,22 @@ fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
                 .map(|(id, f)| meta(id, f))
                 .collect();
             let page: Vec<Json> = all.iter().skip(from).take(size).cloned().collect();
-            let mut j = json!({"files": page});
+            let mut j = serde_json::Map::from_iter([("files".to_owned(), Json::Array(page))]);
             if from + size < all.len() {
-                j["nextPageToken"] = Json::String((from + size).to_string());
+                j.insert(
+                    "nextPageToken".to_owned(),
+                    Json::from((from + size).to_string()),
+                );
             }
-            jsonr(200, j)
+            jsonr(200, Json::Object(j))
         }
         ("POST", "/drive/v3/files") => {
-            let j: Json = serde_json::from_slice(&r.body).unwrap_or(Json::Null);
-            let parent = j["parents"][0].as_str().unwrap_or(ROOT).to_owned();
-            let name = j["name"].as_str().unwrap_or("").to_owned();
-            let mime = j["mimeType"]
-                .as_str()
-                .unwrap_or("application/octet-stream")
-                .to_owned();
+            let j: Meta = decode::body(&r.body).unwrap_or_default();
+            let parent = j.parent(ROOT);
+            let name = j.name.unwrap_or_default();
+            let mime = j
+                .mime_type
+                .unwrap_or_else(|| "application/octet-stream".to_owned());
             if !s.files.contains_key(&parent) {
                 return Some(err(404, "parent not found"));
             }
@@ -386,8 +390,8 @@ fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
             let Some((m, data, ctype)) = multipart(&r) else {
                 return Some(err(400, "bad multipart body"));
             };
-            let parent = m["parents"][0].as_str().unwrap_or(ROOT).to_owned();
-            let name = m["name"].as_str().unwrap_or("").to_owned();
+            let parent = m.parent(ROOT);
+            let name = m.name.unwrap_or_default();
             if !s.files.contains_key(&parent) {
                 return Some(err(404, "parent not found"));
             }
@@ -447,8 +451,8 @@ fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
                     jsonr(200, meta(&id, &f))
                 }
                 ("PATCH", false) => {
-                    let j: Json = serde_json::from_slice(&r.body).unwrap_or(Json::Null);
-                    if j["trashed"].as_bool() == Some(true) {
+                    let j: Meta = decode::body(&r.body).unwrap_or_default();
+                    if j.trashed == Some(true) {
                         s.trash_tree(&id);
                     }
                     jsonr(200, json!({"id": id}))
@@ -469,7 +473,7 @@ fn handle(st: &Shared, r: SimRequest) -> Option<SimResponse> {
 fn resumable(s: &mut State, r: &SimRequest) -> Option<SimResponse> {
     let host = r.header("host").unwrap_or("localhost").to_owned();
     if r.param("uploadType").as_deref() == Some("resumable") && r.param("upload_id").is_none() {
-        let j: Json = serde_json::from_slice(&r.body).unwrap_or(Json::Null);
+        let j: Meta = decode::body(&r.body).unwrap_or_default();
         let size = r.header("x-upload-content-length")?.parse().ok()?;
         let mime = r
             .header("x-upload-content-type")
@@ -480,8 +484,8 @@ fn resumable(s: &mut State, r: &SimRequest) -> Option<SimResponse> {
             r.path.strip_prefix("/upload/drive/v3/files/"),
         ) {
             ("POST", None) => Session {
-                parent: j["parents"][0].as_str().unwrap_or(ROOT).to_owned(),
-                name: j["name"].as_str().unwrap_or("").to_owned(),
+                parent: j.parent(ROOT),
+                name: j.name.clone().unwrap_or_default(),
                 mime,
                 replace: None,
                 size,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter/services.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
@@ -18,13 +19,21 @@ import '../theme/typography.dart';
 /// The tone of an error surface (docs/design/specs/errors.md §1): the
 /// colour of its mark and the ground under it. `neutral` is the grey of
 /// *busy* and *gone* (`text3` on `ground4`).
-(Color, Color) errorTone(AppColors c, Tone tone) => switch (tone) {
-  .warn => (c.warn, c.warnTint),
-  .ember => (c.emberSoft, c.emberTint),
-  .bad => (c.bad, c.badTint),
-  .good => (c.good, c.goodTint),
-  .neutral => (c.text3, c.ground4),
+ToneColors errorTone(AppColors c, Tone tone) => switch (tone) {
+  .warn => ToneColors(c.warn, c.warnTint),
+  .ember => ToneColors(c.emberSoft, c.emberTint),
+  .bad => ToneColors(c.bad, c.badTint),
+  .good => ToneColors(c.good, c.goodTint),
+  .neutral => ToneColors(c.text3, c.ground4),
 };
+
+/// The two colours of a tone: its [mark] and the [ground] under it.
+final class ToneColors {
+  const ToneColors(this.mark, this.ground);
+
+  final Color mark;
+  final Color ground;
+}
 
 /// One row of Details: `Status` · `permission_denied (0x21)`.
 final class ErrorRowVm extends Equatable {
@@ -61,7 +70,6 @@ final class ErrorDialogVm extends Equatable {
     this.copy = 'Copy details',
     this.secondary,
     this.countdown,
-    this.countdownLabel,
     this.close = 'Close',
   });
 
@@ -110,12 +118,9 @@ final class ErrorDialogVm extends Equatable {
   final String primary;
 
   /// Seconds the main button waits, disabled, before it presses itself
-  /// (`busy`); null for a button that is enabled at once.
+  /// (`busy`), saying `Try again in 4 s` meanwhile; null for a button that
+  /// is enabled at once.
   final int? countdown;
-
-  /// The main button's label while it counts (`Try again in 4 s`).
-  /// Behaviour of the text, so out of [props].
-  final String Function(int seconds)? countdownLabel;
 
   /// The close button's name for a screen reader.
   final String close;
@@ -225,7 +230,7 @@ class _ErrorDialogState extends State<ErrorDialog> {
   Widget build(BuildContext context) {
     final vm = widget.vm;
     final c = context.colors;
-    final (fg, bg) = errorTone(c, vm.tone);
+    final ToneColors(mark: fg, ground: bg) = errorTone(c, vm.tone);
     final counting = _left > 0;
     return CallbackShortcuts(
       bindings: {
@@ -639,7 +644,7 @@ class _ErrorDialogState extends State<ErrorDialog> {
                   ),
                   alignment: .center,
                   child: Text(
-                    vm.countdownLabel?.call(_left) ?? vm.primary,
+                    S.current.errTryAgainIn(_left),
                     style: boardText(weight: .w600, color: c.text4),
                   ),
                 ),

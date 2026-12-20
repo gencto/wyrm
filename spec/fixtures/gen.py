@@ -33,6 +33,28 @@ def fixtures():
     add("val_enum_idx", "~val: enum як індекс", {0: 2, 1: 0, 2: TS})
     add("val_binary", "~val: сирі байти", {0: b"\x01\x02\x03\x04", 1: 0, 2: TS})
     add("val_uncertain", "~val: uncertain/stale після рестарту", {0: 21.4, 1: 1, 2: TS})
+    # 0.2.42 (ADR 0076): dataflows/<id>/progress/<pipeline>
+    add("val_flow_progress", "~val вузла progress/<pipeline>: останній запуск і його кроки",
+        {0: {"pipeline": "main", "run": 3, "state": "running", "start": TS,
+             "steps": {"backup": {"state": "done", "start": TS, "end": TS + 400000},
+                       "j1/copy": {"state": "running", "message": "file 2 of 5", "start": TS + 400000,
+                                   "count": 1, "total": 5},
+                       "notify": {"state": "pending"}}},
+         1: 0, 2: TS + 900000})
+    # 0.2.43 (ADR 0076 §1): the steps of a repeat's instances and their aggregate; 0.2.44: an
+    # instance is its row number, `rows` in row order with the label of the `key` column
+    add("val_flow_progress_repeat", "~val вузла progress/<pipeline> з repeat: кроки екземплярів (за номером рядка) і поле repeated",
+        {0: {"pipeline": "main", "run": 1, "state": "running", "start": TS,
+             "steps": {"r/0/work": {"state": "done", "start": TS, "end": TS + 200000},
+                       "r/1/work": {"state": "failed", "message": "timeout", "start": TS,
+                                    "end": TS + 300000},
+                       "r/2/work": {"state": "running", "start": TS + 100000}},
+             "repeated": {"r/work": {"state": "running", "instances": 3, "done": 1, "failed": 1,
+                                     "running": 1,
+                                     "rows": [{"row": 0, "step": "r/0/work", "label": "a"},
+                                              {"row": 1, "step": "r/1/work", "label": "a"},
+                                              {"row": 2, "step": "r/2/work"}]}}},
+         1: 0, 2: TS + 400000})
 
     # ~val?history=
     add("hist_raw", "~val?history=: рядки [t, v, q]", [[TS, 21.4, 0], [TS + 500000, 21.5, 1], [TS + 1000000, None, 2]])

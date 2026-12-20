@@ -12,14 +12,12 @@ import '../theme/typography.dart';
 /// What [CommandCard] draws: shell commands the user runs on a host.
 final class CommandCardVm extends Equatable {
   const CommandCardVm({
-    required this.id,
     required this.title,
     required this.code,
     required this.note,
     required this.copyLabel,
   });
 
-  final String id;
   final String title;
 
   /// The commands, one per line, exactly as they are copied.
@@ -31,7 +29,7 @@ final class CommandCardVm extends Equatable {
   final String copyLabel;
 
   @override
-  List<Object?> get props => [id, title, code, note, copyLabel];
+  List<Object?> get props => [title, code, note, copyLabel];
 }
 
 /// A step done outside Studio, ready to copy: a title, the commands in a

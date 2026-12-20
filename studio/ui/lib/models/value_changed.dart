@@ -52,6 +52,16 @@ final class TrendWindow {
 
   final int start;
   final int end;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrendWindow && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+
+  @override
+  String toString() => 'TrendWindow($start, $end)';
 }
 
 /// An action on [row] of [owner]: a row of a flow block (`onRowAction(block,
@@ -61,6 +71,10 @@ typedef RowAction<O, R> = void Function(O owner, R row);
 /// [item] asks for its menu at [at] (global): a tree row's `⋯`, a right
 /// click.
 typedef ItemAt<T> = void Function(T item, Offset at);
+
+/// [value] as a person reads it: a time as a trend writes it (`14:25`), a
+/// count of seconds as a button says it (`Try again in 4 s`).
+typedef Worded<T> = String Function(T value);
 
 /// Why [value] is refused, or null when it is taken: a check a widget runs
 /// as the user types. [FormFieldValidator] is the same for a form field,
