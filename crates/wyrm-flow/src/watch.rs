@@ -802,6 +802,10 @@ pub async fn ports(probe: &Arc<Probe>, only: Option<&Only>) -> Value {
     probe.snapshot(only).0
 }
 
+/// How long a watch waits after the first change before it collects a row: the time one pass
+/// through a chain of blocks takes, so the values of one pass go in one row (ADR 0077 §6).
+pub const SETTLE: Duration = Duration::from_millis(8);
+
 /// Run one watch: send rows through `send` (`false`: the caller is gone) until it ends after
 /// `ttl` ([`TTL`] for a watch), and return its last row. `cancel` ends it at once (a newer
 /// watch of the same caller took its place).
@@ -853,8 +857,12 @@ where
                 if r.is_err() {
                     return None;
                 }
-                // one row per period: what changes meanwhile goes with it, the latest winning
-                if Instant::now() < next {
+                // one row per period: what changes meanwhile goes with it, the latest winning.
+                // And never at once: the first node of a pass woke the watch, the nodes
+                // after it send within the next milliseconds, and one pass is one row
+                // (ADR 0077 §6).
+                let due = next.max(Instant::now() + SETTLE);
+                {
                     tokio::select! {
                         r = end.changed() => {
                             return match r {
@@ -863,7 +871,7 @@ where
                             };
                         }
                         _ = cancel.changed() => return None,
-                        _ = tokio::time::sleep_until(next) => {}
+                        _ = tokio::time::sleep_until(due) => {}
                     }
                 }
                 let (changes, s) = probe.changes(seen, only.as_ref());
@@ -1170,6 +1178,47 @@ mod tests {
         let last = task.await.unwrap().unwrap();
         assert_eq!(get(&last, &["redeployed"]), Some(&Value::UInt(7)));
         assert!(!p.on(), "the watch let go of the probe");
+    }
+
+    /// ADR 0077 §6: the values of one pass through a chain go in one row, though the second
+    /// node sends a little after the first one woke the watch.
+    #[tokio::test(start_paused = true)]
+    async fn one_pass_of_a_chain_is_one_row() {
+        let p = Probe::new(&def());
+        let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+        let (_cancel_tx, cancel) = watch::channel(false);
+        let task = tokio::spawn(run(
+            p.clone(),
+            None,
+            Duration::from_millis(50),
+            TTL,
+            cancel,
+            move |v| {
+                let tx = tx.clone();
+                async move { tx.send(v).is_ok() }
+            },
+        ));
+        rx.recv().await.unwrap();
+        for pass in [1.0, 2.0] {
+            let t0 = Instant::now();
+            // the first node of the chain, then the next one 2 ms later
+            p.record("t", None, &[("out".into(), m(pass))], None);
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            p.record("r", None, &[("out".into(), m(pass * 10.0))], None);
+            let row = rx.recv().await.unwrap();
+            assert!(t0.elapsed() >= SETTLE, "{:?}", t0.elapsed());
+            assert_eq!(get(&row, &["nodes", "t", "out", "out"]), Some(&pair(pass)));
+            assert_eq!(
+                get(&row, &["nodes", "r", "out", "out"]),
+                Some(&pair(pass * 10.0)),
+                "both values of pass {pass} in one row: {row:?}"
+            );
+            // and nothing more comes for the pass
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(rx.try_recv().is_err());
+        }
+        p.end(End::Redeployed(2));
+        task.await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]
