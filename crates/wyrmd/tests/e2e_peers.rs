@@ -1201,6 +1201,7 @@ async fn runtime_peers_over_quic() {
         shown,
         [
             "allow_config",
+            "allow_flow_config",
             "ca",
             "certificate",
             "enabled",
