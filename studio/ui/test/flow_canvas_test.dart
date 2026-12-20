@@ -329,6 +329,34 @@ void main() {
     expect(resized, [('b', true)]);
   });
 
+  testWidgets("two clicks are a double click within 400 ms of the app's "
+      'clock, not of the wall clock', (tester) async {
+    screen(tester);
+    await tester.pumpWidget(canvas());
+
+    // 500 ms apart: two clicks.
+    await tester.tap(find.text('Input max'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Input max'));
+    await tester.pump();
+    expect(unbound, isEmpty);
+
+    // That second click and one 390 ms later: a double click, however
+    // long the machine took between them.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 600)),
+    );
+    await tester.pump(const Duration(milliseconds: 390));
+    await tester.tap(find.text('Input max'));
+    await tester.pumpAndSettle();
+    expect(unbound, [('b', 'p:input_max')]);
+
+    // A third click right after is the first of a new pair.
+    await tester.tap(find.text('Input max'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(unbound, hasLength(1));
+  });
+
   testWidgets('a block stays under the pointer at zoom 1.5, scrolled', (
     tester,
   ) async {

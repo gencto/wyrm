@@ -39,6 +39,7 @@ import 'package:models/quality.dart' as m;
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/block_types.dart';
+import 'support/fake_clock.dart';
 import 'support/fake_wyrm.dart';
 import 'support/field_tags.dart';
 
@@ -878,6 +879,9 @@ void main() {
   });
 
   group('the watch service', () {
+    // Every test of the service runs on a clock the test owns
+    // (`onFakeClock`): its waits are timers, and a busy machine made the
+    // ones counted on the real clock fail.
     late FakeWyrmApi api;
     late _Listener heard;
     late FlowWatchService svc;
@@ -899,194 +903,221 @@ void main() {
     Future<void> settle([int ms = 20]) =>
         Future<void>.delayed(Duration(milliseconds: ms));
 
-    test('a snapshot, then a change, batched', () async {
-      svc.follow('wy/central/dataflows/tank');
-      await settle();
-      heard.batches.clear();
-      api.opened[id]!.single
-        ..add(
-          Value.from({
-            't': 1700000000000000,
-            'snapshot': true,
-            'nodes': {
-              'scale1': {
-                'in': {
-                  'in': [3790, 0],
-                },
-                'out': {
-                  'out': [92.6, 'good'],
-                },
-                'params': {'input_max': 4095},
-              },
-            },
-          }),
-        )
-        ..add(
-          Value.from({
-            't': 1700000000100000,
-            'snapshot': false,
-            'nodes': {
-              'scale1': {
-                'in': {
-                  'in': [3800, 2],
+    test(
+      'a snapshot, then a change, batched',
+      onFakeClock(() async {
+        svc.follow('wy/central/dataflows/tank');
+        await settle();
+        heard.batches.clear();
+        api.opened[id]!.single
+          ..add(
+            Value.from({
+              't': 1700000000000000,
+              'snapshot': true,
+              'nodes': {
+                'scale1': {
+                  'in': {
+                    'in': [3790, 0],
+                  },
+                  'out': {
+                    'out': [92.6, 'good'],
+                  },
+                  'params': {'input_max': 4095},
                 },
               },
-            },
+            }),
+          )
+          ..add(
+            Value.from({
+              't': 1700000000100000,
+              'snapshot': false,
+              'nodes': {
+                'scale1': {
+                  'in': {
+                    'in': [3800, 2],
+                  },
+                },
+              },
+            }),
+          );
+        await settle();
+        expect(heard.batches, hasLength(1), reason: 'one flush for both rows');
+        final (changed, reset) = heard.batches.single;
+        expect(reset, isTrue);
+        expect(changed['in:scale1.in']!.value.raw, 3800);
+        expect(changed['in:scale1.in']!.quality, m.Quality.bad);
+        expect(changed['out:scale1.out']!.value.raw, 92.6);
+        expect(changed['param:scale1.input_max']!.value.raw, 4095);
+      }),
+    );
+
+    test(
+      'an end opens it again; a heartbeat changes nothing',
+      onFakeClock(() async {
+        svc.follow('wy/central/dataflows/tank');
+        await settle(2);
+        final first = api.opened[id]!.single
+          ..add(Value.from({'t': 1, 'nodes': <String, Object>{}}));
+        await first.close();
+        await settle(30);
+        expect(api.opened[id], hasLength(2));
+        expect(heard.batches.where((b) => b.$1.isNotEmpty), isEmpty);
+      }),
+    );
+
+    test(
+      'a redeploy drops the values and opens it again',
+      onFakeClock(() async {
+        svc.follow('wy/central/dataflows/tank');
+        await settle(2);
+        heard.batches.clear();
+        final first = api.opened[id]!.single
+          ..add(Value.from({'t': 1, 'redeployed': 3}));
+        await first.close();
+        await settle(30);
+        expect(heard.batches.any((b) => b.$2), isTrue);
+        expect(heard.redeployed, [3]);
+        expect(api.opened[id], hasLength(2));
+      }),
+    );
+
+    test(
+      'a broker without the action is not asked again, quietly',
+      onFakeClock(() async {
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(
+          Status.notSupported,
+          'wy/central/dataflows/tank/~act/watch',
+        );
+        svc.follow('wy/central/dataflows/tank');
+        await settle(40);
+        expect(api.calls.where((c) => c.action == 'watch'), hasLength(1));
+        expect(svc.refused, isTrue);
+        expect(heard.refused, [Status.notSupported]);
+      }),
+    );
+
+    test(
+      'a refusal of rights is told, and not asked again',
+      onFakeClock(() async {
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(Status.permissionDenied, '');
+        svc.follow('wy/central/dataflows/tank');
+        await settle(40);
+        expect(api.calls.where((c) => c.action == 'watch'), hasLength(1));
+        expect(heard.refused, [Status.permissionDenied]);
+      }),
+    );
+
+    test(
+      'busy is tried again',
+      onFakeClock(() async {
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(Status.busy, '');
+        svc.follow('wy/central/dataflows/tank');
+        await settle(40);
+        expect(
+          api.calls.where((c) => c.action == 'watch').length,
+          greaterThan(1),
+        );
+        expect(heard.refused, isEmpty);
+      }),
+    );
+
+    test(
+      'only(nodes): opened again with them; the values stay until its '
+      'snapshot (spec 06 0.2.44)',
+      onFakeClock(() async {
+        svc.follow('wy/central/dataflows/tank');
+        await settle();
+        heard.batches.clear();
+        expect(svc.only(['r/3', 'r'].lock), isTrue);
+        expect(svc.only(['r/3', 'r'].lock), isFalse, reason: 'the same ones');
+        await settle();
+        expect(
+          api.calls.where((c) => c.action == 'watch').last.args,
+          Value.from({
+            'max_hz': 10,
+            'nodes': ['r/3', 'r'],
           }),
         );
-      await settle();
-      expect(heard.batches, hasLength(1), reason: 'one flush for both rows');
-      final (changed, reset) = heard.batches.single;
-      expect(reset, isTrue);
-      expect(changed['in:scale1.in']!.value.raw, 3800);
-      expect(changed['in:scale1.in']!.quality, m.Quality.bad);
-      expect(changed['out:scale1.out']!.value.raw, 92.6);
-      expect(changed['param:scale1.input_max']!.value.raw, 4095);
-    });
-
-    test('an end opens it again; a heartbeat changes nothing', () async {
-      svc.follow('wy/central/dataflows/tank');
-      await settle(2);
-      final first = api.opened[id]!.single
-        ..add(Value.from({'t': 1, 'nodes': <String, Object>{}}));
-      await first.close();
-      await settle(30);
-      expect(api.opened[id], hasLength(2));
-      expect(heard.batches.where((b) => b.$1.isNotEmpty), isEmpty);
-    });
-
-    test('a redeploy drops the values and opens it again', () async {
-      svc.follow('wy/central/dataflows/tank');
-      await settle(2);
-      heard.batches.clear();
-      final first = api.opened[id]!.single
-        ..add(Value.from({'t': 1, 'redeployed': 3}));
-      await first.close();
-      await settle(30);
-      expect(heard.batches.any((b) => b.$2), isTrue);
-      expect(heard.redeployed, [3]);
-      expect(api.opened[id], hasLength(2));
-    });
-
-    test('a broker without the action is not asked again, quietly', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(
-        Status.notSupported,
-        'wy/central/dataflows/tank/~act/watch',
-      );
-      svc.follow('wy/central/dataflows/tank');
-      await settle(40);
-      expect(api.calls.where((c) => c.action == 'watch'), hasLength(1));
-      expect(svc.refused, isTrue);
-      expect(heard.refused, [Status.notSupported]);
-    });
-
-    test('a refusal of rights is told, and not asked again', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(Status.permissionDenied, '');
-      svc.follow('wy/central/dataflows/tank');
-      await settle(40);
-      expect(api.calls.where((c) => c.action == 'watch'), hasLength(1));
-      expect(heard.refused, [Status.permissionDenied]);
-    });
-
-    test('busy is tried again', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(Status.busy, '');
-      svc.follow('wy/central/dataflows/tank');
-      await settle(40);
-      expect(
-        api.calls.where((c) => c.action == 'watch').length,
-        greaterThan(1),
-      );
-      expect(heard.refused, isEmpty);
-    });
-
-    test('only(nodes): opened again with them; the values stay until its '
-        'snapshot (spec 06 0.2.44)', () async {
-      svc.follow('wy/central/dataflows/tank');
-      await settle();
-      heard.batches.clear();
-      expect(svc.only(['r/3', 'r'].lock), isTrue);
-      expect(svc.only(['r/3', 'r'].lock), isFalse, reason: 'the same ones');
-      await settle();
-      expect(
-        api.calls.where((c) => c.action == 'watch').last.args,
-        Value.from({
-          'max_hz': 10,
-          'nodes': ['r/3', 'r'],
-        }),
-      );
-      expect(heard.batches, isEmpty, reason: 'the values held stay');
-      api.opened[id]!.last.add(
-        Value.from({
-          't': 1,
-          'snapshot': true,
-          'nodes': {
-            'r/3/call': {
-              'out': {'ok': 1},
-            },
-          },
-        }),
-      );
-      await settle();
-      expect(heard.batches.single.$2, isTrue, reason: 'its snapshot resets');
-      svc.follow('wy/central/dataflows/tank');
-      expect(svc.nodes, isEmpty, reason: 'follow shows every node again');
-    });
-
-    test("gone drops the nodes' values, before a value of this row", () async {
-      svc.follow('wy/central/dataflows/tank');
-      await settle();
-      heard
-        ..batches.clear()
-        ..gone.clear();
-      api.opened[id]!.single
-        ..add(
+        expect(heard.batches, isEmpty, reason: 'the values held stay');
+        api.opened[id]!.last.add(
           Value.from({
             't': 1,
+            'snapshot': true,
             'nodes': {
               'r/3/call': {
                 'out': {'ok': 1},
               },
-              'r/4/call': {
-                'out': {'ok': 2},
-              },
             },
           }),
-        )
-        ..add(
-          Value.from({
-            't': 2,
-            'gone': ['r/3/call'],
-          }),
         );
-      await settle();
-      final (changed, reset) = heard.batches.single;
-      expect(reset, isFalse);
-      expect(changed.keys, ['out:r/4/call.ok']);
-      expect(heard.gone.single, {'r/3/call'});
-    });
+        await settle();
+        expect(heard.batches.single.$2, isTrue, reason: 'its snapshot resets');
+        svc.follow('wy/central/dataflows/tank');
+        expect(svc.nodes, isEmpty, reason: 'follow shows every node again');
+      }),
+    );
 
-    test('a broker that refuses one row drops the values and says so; all '
-        'of the flow is followed again after', () async {
-      svc.follow('wy/central/dataflows/tank');
-      await settle();
-      heard.batches.clear();
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(Status.invalidParameter, '');
-      svc.only(['r/3', 'r'].lock);
-      await settle();
-      expect(heard.refused, [Status.invalidParameter]);
-      expect(heard.batches.single.$2, isTrue, reason: 'nothing stale stays');
-      api
-        ..errors.remove(id)
-        ..streamed.add(id);
-      svc.only(const IListConst([]));
-      await settle();
-      expect(heard.refused, [Status.invalidParameter, null]);
-      expect(svc.refused, isFalse);
-    });
+    test(
+      "gone drops the nodes' values, before a value of this row",
+      onFakeClock(() async {
+        svc.follow('wy/central/dataflows/tank');
+        await settle();
+        heard
+          ..batches.clear()
+          ..gone.clear();
+        api.opened[id]!.single
+          ..add(
+            Value.from({
+              't': 1,
+              'nodes': {
+                'r/3/call': {
+                  'out': {'ok': 1},
+                },
+                'r/4/call': {
+                  'out': {'ok': 2},
+                },
+              },
+            }),
+          )
+          ..add(
+            Value.from({
+              't': 2,
+              'gone': ['r/3/call'],
+            }),
+          );
+        await settle();
+        final (changed, reset) = heard.batches.single;
+        expect(reset, isFalse);
+        expect(changed.keys, ['out:r/4/call.ok']);
+        expect(heard.gone.single, {'r/3/call'});
+      }),
+    );
+
+    test(
+      'a broker that refuses one row drops the values and says so; all '
+      'of the flow is followed again after',
+      onFakeClock(() async {
+        svc.follow('wy/central/dataflows/tank');
+        await settle();
+        heard.batches.clear();
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(Status.invalidParameter, '');
+        svc.only(['r/3', 'r'].lock);
+        await settle();
+        expect(heard.refused, [Status.invalidParameter]);
+        expect(heard.batches.single.$2, isTrue, reason: 'nothing stale stays');
+        api
+          ..errors.remove(id)
+          ..streamed.add(id);
+        svc.only(const IListConst([]));
+        await settle();
+        expect(heard.refused, [Status.invalidParameter, null]);
+        expect(svc.refused, isFalse);
+      }),
+    );
 
     test('a redeploy opens the stream again at once: no wait, and not '
         'again when the old stream ends', () {

@@ -372,9 +372,12 @@ class _FlowCanvasState extends State<FlowCanvas> {
   _Press? _press;
   ModalRoute<Object?>? _route;
 
-  /// The last click on a row, for a double click: the row, and when.
+  /// The last click on a row, for a double click: the row, while
+  /// [_clickWait] runs. A timer, not the wall clock: the 400 ms are those
+  /// of the app's own clock, so a busy machine (or a test's clock) does not
+  /// stretch the time between two clicks.
   _Spot? _lastClick;
-  Duration _lastClickAt = Duration.zero;
+  Timer? _clickWait;
 
   /// The bound field under the pointer.
   _Spot? _hover;
@@ -457,6 +460,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _clickWait?.cancel();
     _own?.dispose();
     super.dispose();
   }
@@ -1214,15 +1218,18 @@ class _FlowCanvasState extends State<FlowCanvas> {
   /// A click on row [spot]; the second within 400 ms on a bound input
   /// unbinds it.
   void _click(_Spot spot) {
-    final now = Duration(microseconds: DateTime.now().microsecondsSinceEpoch);
     final last = _lastClick;
-    final lastAt = _lastClickAt;
-    _lastClick = spot;
-    _lastClickAt = now;
-    if (last != spot || now - lastAt > Motion.flowDoubleClick) {
+    _clickWait?.cancel();
+    if (last != spot) {
+      _lastClick = spot;
+      _clickWait = Timer(Motion.flowDoubleClick, () {
+        _lastClick = null;
+        _clickWait = null;
+      });
       return;
     }
     _lastClick = null;
+    _clickWait = null;
     final r = widget.blocks
         .where((b) => b.id == spot.block)
         .firstOrNull

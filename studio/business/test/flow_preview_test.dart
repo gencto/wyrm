@@ -28,6 +28,7 @@ import 'package:models/node_type.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/block_types.dart';
+import 'support/fake_clock.dart';
 import 'support/fake_wyrm.dart';
 import 'support/field_tags.dart';
 
@@ -256,6 +257,9 @@ void main() {
   });
 
   group('the preview service', () {
+    // Every test of the service runs on a clock the test owns
+    // (`onFakeClock`): its waits are timers, and a busy machine made the
+    // ones counted on the real clock fail.
     late FakeWyrmApi api;
     late _Heard heard;
     late FlowPreviewService svc;
@@ -289,18 +293,21 @@ void main() {
 
     Iterable<Call> previews() => api.calls.where((c) => c.action == 'preview');
 
-    test('edits are debounced: one preview, with the last draft', () async {
-      svc
-        ..show(at, def(1))
-        ..show(at, def(2))
-        ..show(at, def(3));
-      await settle();
-      expect(previews(), hasLength(1));
-      expect(
-        toDart(previews().single.args),
-        {'def': toDart(def(3)), 'max_hz': 10},
-      );
-    });
+    test(
+      'edits are debounced: one preview, with the last draft',
+      onFakeClock(() async {
+        svc
+          ..show(at, def(1))
+          ..show(at, def(2))
+          ..show(at, def(3));
+        await settle();
+        expect(previews(), hasLength(1));
+        expect(
+          toDart(previews().single.args),
+          {'def': toDart(def(3)), 'max_hz': 10},
+        );
+      }),
+    );
 
     test('an edit that is one step runs after 100 ms; a typed one after '
         '300 ms from the last key', () {
@@ -384,17 +391,20 @@ void main() {
       expect(svc.flushEvery, const Duration(milliseconds: 16));
     });
 
-    test('the same draft again (a block moved) does not reopen', () async {
-      svc.show(at, def(1));
-      await settle();
-      svc.show(at, Value.from(toDart(def(1))));
-      await settle();
-      expect(previews(), hasLength(1));
-    });
+    test(
+      'the same draft again (a block moved) does not reopen',
+      onFakeClock(() async {
+        svc.show(at, def(1));
+        await settle();
+        svc.show(at, Value.from(toDart(def(1))));
+        await settle();
+        expect(previews(), hasLength(1));
+      }),
+    );
 
     test(
       'an edit ends the preview before and opens one of the new draft',
-      () async {
+      onFakeClock(() async {
         svc.show(at, def(1));
         await settle();
         // ignore: close_sinks, the service ends it.
@@ -408,183 +418,204 @@ void main() {
           toDart(previews().last.args),
           containsPair('def', toDart(def(2))),
         );
-      },
+      }),
     );
 
-    test('rows and sinks (full keys; a row of sinks alone) reach the '
-        'listener', () async {
-      svc.show(at, def(70));
-      await settle();
-      heard.values.clear();
-      api.opened[id]!.single.add(
-        Value.from({
-          't': 1700000000000000,
-          'snapshot': true,
-          'nodes': {
-            'limit': {
-              'in': <String, Object>{},
-              'out': {
-                'out': [70, 0],
+    test(
+      'rows and sinks (full keys; a row of sinks alone) reach the '
+      'listener',
+      onFakeClock(() async {
+        svc.show(at, def(70));
+        await settle();
+        heard.values.clear();
+        api.opened[id]!.single.add(
+          Value.from({
+            't': 1700000000000000,
+            'snapshot': true,
+            'nodes': {
+              'limit': {
+                'in': <String, Object>{},
+                'out': {
+                  'out': [70, 0],
+                },
+                'params': {'value': 70},
               },
-              'params': {'value': 70},
             },
-          },
-          'sinks': [
-            {
-              'node': 'knob',
-              'op': 'set',
-              // The full key it would write (ADR 0038 §5).
-              'key': 'wy/central/downstream/mockdev/bench/rig1/knob/~set',
-              'value': 70.7,
-            },
-          ],
-        }),
-      );
-      await settle();
-      final (ports, sinks, reset) = heard.values.single;
-      expect(reset, isTrue);
-      expect(ports['out:limit.out']!.value.raw, 70);
-      expect(sinks['knob']!.value.raw, 70.7);
-
-      // A row of sinks alone: a change row with `nodes: {}`.
-      heard.values.clear();
-      api.opened[id]!.single.add(
-        Value.from({
-          't': 1700000001000000,
-          'snapshot': false,
-          'nodes': <String, Object>{},
-          'sinks': [
-            {
-              'node': 'knob',
-              'op': 'set',
-              'key': 'wy/central/downstream/mockdev/bench/rig1/knob/~set',
-              'value': 71,
-            },
-          ],
-        }),
-      );
-      await settle();
-      final (p2, s2, r2) = heard.values.single;
-      expect(p2, isEmpty);
-      expect(r2, isFalse, reason: 'the ports stay');
-      expect(s2['knob']!.value.raw, 71);
-    });
-
-    test('an end at its ttl opens again soon', () async {
-      final svc = FlowPreviewService(
-        listener: heard,
-        debounce: const Duration(milliseconds: 10),
-        flushEvery: const Duration(milliseconds: 1),
-        retryFirst: const Duration(milliseconds: 5),
-        ttl: Duration.zero,
-      )..attach(api);
-      addTearDown(svc.dispose);
-      svc.show(at, def(1));
-      await settle();
-      final before = api.opened[id]!.length;
-      api.opened[id]!.last.add(
-        Value.from({'t': 1, 'snapshot': true, 'nodes': <String, Object>{}}),
-      );
-      await api.opened[id]!.last.close();
-      await settle();
-      expect(api.opened[id], hasLength(before + 1), reason: 'opened again');
-    });
-
-    test('ended early by a newer preview of the same user: no error, the '
-        'values stay, opened again later', () async {
-      // The broker keeps 2 previews per subject; a third ends the oldest.
-      final svc = FlowPreviewService(
-        listener: heard,
-        debounce: const Duration(milliseconds: 10),
-        flushEvery: const Duration(milliseconds: 1),
-        retryFirst: const Duration(milliseconds: 5),
-        retryMax: const Duration(milliseconds: 80),
-      )..attach(api);
-      addTearDown(svc.dispose);
-      svc.show(at, def(1));
-      await settle();
-      final before = api.opened[id]!.length;
-      api.opened[id]!.last.add(
-        Value.from({
-          't': 1,
-          'snapshot': true,
-          'nodes': {
-            'limit': {
-              'in': <String, Object>{},
-              'out': {
-                'out': [1, 0],
+            'sinks': [
+              {
+                'node': 'knob',
+                'op': 'set',
+                // The full key it would write (ADR 0038 §5).
+                'key': 'wy/central/downstream/mockdev/bench/rig1/knob/~set',
+                'value': 70.7,
               },
-              'params': {'value': 1},
+            ],
+          }),
+        );
+        await settle();
+        final (ports, sinks, reset) = heard.values.single;
+        expect(reset, isTrue);
+        expect(ports['out:limit.out']!.value.raw, 70);
+        expect(sinks['knob']!.value.raw, 70.7);
+
+        // A row of sinks alone: a change row with `nodes: {}`.
+        heard.values.clear();
+        api.opened[id]!.single.add(
+          Value.from({
+            't': 1700000001000000,
+            'snapshot': false,
+            'nodes': <String, Object>{},
+            'sinks': [
+              {
+                'node': 'knob',
+                'op': 'set',
+                'key': 'wy/central/downstream/mockdev/bench/rig1/knob/~set',
+                'value': 71,
+              },
+            ],
+          }),
+        );
+        await settle();
+        final (p2, s2, r2) = heard.values.single;
+        expect(p2, isEmpty);
+        expect(r2, isFalse, reason: 'the ports stay');
+        expect(s2['knob']!.value.raw, 71);
+      }),
+    );
+
+    test(
+      'an end at its ttl opens again soon',
+      onFakeClock(() async {
+        final svc = FlowPreviewService(
+          listener: heard,
+          debounce: const Duration(milliseconds: 10),
+          flushEvery: const Duration(milliseconds: 1),
+          retryFirst: const Duration(milliseconds: 5),
+          ttl: Duration.zero,
+        )..attach(api);
+        addTearDown(svc.dispose);
+        svc.show(at, def(1));
+        await settle();
+        final before = api.opened[id]!.length;
+        api.opened[id]!.last.add(
+          Value.from({'t': 1, 'snapshot': true, 'nodes': <String, Object>{}}),
+        );
+        await api.opened[id]!.last.close();
+        await settle();
+        expect(api.opened[id], hasLength(before + 1), reason: 'opened again');
+      }),
+    );
+
+    test(
+      'ended early by a newer preview of the same user: no error, the '
+      'values stay, opened again later',
+      onFakeClock(() async {
+        // The broker keeps 2 previews per subject; a third ends the oldest.
+        final svc = FlowPreviewService(
+          listener: heard,
+          debounce: const Duration(milliseconds: 10),
+          flushEvery: const Duration(milliseconds: 1),
+          retryFirst: const Duration(milliseconds: 5),
+          retryMax: const Duration(milliseconds: 80),
+        )..attach(api);
+        addTearDown(svc.dispose);
+        svc.show(at, def(1));
+        await settle();
+        final before = api.opened[id]!.length;
+        api.opened[id]!.last.add(
+          Value.from({
+            't': 1,
+            'snapshot': true,
+            'nodes': {
+              'limit': {
+                'in': <String, Object>{},
+                'out': {
+                  'out': [1, 0],
+                },
+                'params': {'value': 1},
+              },
             },
-          },
-        }),
-      );
-      await settle();
-      heard.values.clear();
-      await api.opened[id]!.last.close();
-      await settle();
-      expect(api.opened[id], hasLength(before), reason: 'not at once');
-      expect(heard.values, isEmpty, reason: 'its values stay');
-      expect(heard.invalid, isEmpty);
-      expect(heard.off, isEmpty);
-      await settle(100);
-      expect(api.opened[id], hasLength(before + 1), reason: 'opened later');
-    });
+          }),
+        );
+        await settle();
+        heard.values.clear();
+        await api.opened[id]!.last.close();
+        await settle();
+        expect(api.opened[id], hasLength(before), reason: 'not at once');
+        expect(heard.values, isEmpty, reason: 'its values stay');
+        expect(heard.invalid, isEmpty);
+        expect(heard.off, isEmpty);
+        await settle(100);
+        expect(api.opened[id], hasLength(before + 1), reason: 'opened later');
+      }),
+    );
 
-    test('an invalid draft is told with the compiler message; its values '
-        'stay until a draft runs again', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(
-        Status.invalidParameter,
-        'edge limit.out → x.in: no node x',
-      );
-      svc.show(at, def(1));
-      await settle();
-      expect(heard.invalid, ['edge limit.out → x.in: no node x']);
-      expect(previews(), hasLength(1), reason: 'not asked again');
-      expect(heard.values.where((v) => v.$3), isEmpty, reason: 'no reset');
+    test(
+      'an invalid draft is told with the compiler message; its values '
+      'stay until a draft runs again',
+      onFakeClock(() async {
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(
+          Status.invalidParameter,
+          'edge limit.out → x.in: no node x',
+        );
+        svc.show(at, def(1));
+        await settle();
+        expect(heard.invalid, ['edge limit.out → x.in: no node x']);
+        expect(previews(), hasLength(1), reason: 'not asked again');
+        expect(heard.values.where((v) => v.$3), isEmpty, reason: 'no reset');
 
-      api.errors.remove(id);
-      api.streamed.add(id);
-      svc.show(at, def(2));
-      await settle();
-      api.opened[id]!.single.add(
-        Value.from({'t': 1, 'snapshot': true, 'nodes': <String, Object>{}}),
-      );
-      await settle();
-      expect(heard.invalid.last, isNull, reason: 'it runs again');
-    });
+        api.errors.remove(id);
+        api.streamed.add(id);
+        svc.show(at, def(2));
+        await settle();
+        api.opened[id]!.single.add(
+          Value.from({'t': 1, 'snapshot': true, 'nodes': <String, Object>{}}),
+        );
+        await settle();
+        expect(heard.invalid.last, isNull, reason: 'it runs again');
+      }),
+    );
 
-    test('a broker without the action: not asked again, quietly', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(Status.notFound, 'action preview');
-      svc.show(at, def(1));
-      await settle();
-      svc.show(at, def(2));
-      await settle();
-      expect(previews(), hasLength(1));
-      expect(svc.off, isTrue);
-      expect(heard.off, [Status.notFound]);
-    });
+    test(
+      'a broker without the action: not asked again, quietly',
+      onFakeClock(() async {
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(Status.notFound, 'action preview');
+        svc.show(at, def(1));
+        await settle();
+        svc.show(at, def(2));
+        await settle();
+        expect(previews(), hasLength(1));
+        expect(svc.off, isTrue);
+        expect(heard.off, [Status.notFound]);
+      }),
+    );
 
-    test('busy is tried again later', () async {
-      api.streamed.remove(id);
-      api.errors[id] = WyrmException.of(Status.busy, '');
-      svc.show(at, def(1));
-      await settle(60);
-      expect(previews().length, greaterThan(1));
-      expect(heard.off, isEmpty);
-    });
+    test(
+      'busy is tried again later',
+      onFakeClock(() async {
+        api.streamed.remove(id);
+        api.errors[id] = WyrmException.of(Status.busy, '');
+        svc.show(at, def(1));
+        await settle(60);
+        expect(previews().length, greaterThan(1));
+        expect(heard.off, isEmpty);
+      }),
+    );
 
-    test('stopping drops the values', () async {
-      svc.show(at, def(1));
-      await settle();
-      heard.values.clear();
-      svc.show(null, null);
-      await settle();
-      expect(heard.values.single.$3, isTrue);
-      expect(api.opened[id]!.single.hasListener, isFalse);
-    });
+    test(
+      'stopping drops the values',
+      onFakeClock(() async {
+        svc.show(at, def(1));
+        await settle();
+        heard.values.clear();
+        svc.show(null, null);
+        await settle();
+        expect(heard.values.single.$3, isTrue);
+        expect(api.opened[id]!.single.hasListener, isFalse);
+      }),
+    );
   });
 
   group('the editor switches between preview and watch', () {
