@@ -69,11 +69,10 @@ impl ArgValue for FormUint {
                 v.to_int().map(|n| Self(Some(n))).map_err(Fault::Int)
             }
             Value::Str(s) if s.trim().is_empty() => Ok(Self(None)),
-            Value::Str(s) => s
-                .trim()
-                .parse::<u64>()
-                .map(|n| Self(Some(n)))
-                .map_err(|_| Fault::Type("a whole number")),
+            Value::Str(s) => match s.trim().parse::<u64>() {
+                Ok(n) => Ok(Self(Some(n))),
+                Err(_) => Err(Fault::Type("a whole number")),
+            },
             _ => Err(Fault::Type("a whole number")),
         }
     }
