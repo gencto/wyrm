@@ -93,7 +93,7 @@
     "crates/wyrm-dql/src/engine.rs": 5,
     "crates/wyrm-ffi/src/lib.rs": 1,
     "crates/wyrm-filestore/src/persist.rs": 5,
-    "crates/wyrm-filestore/src/store.rs": 48,
+    "crates/wyrm-filestore/src/store.rs": 18,
     "crates/wyrm-filestore/src/testkit.rs": 15,
     "crates/wyrm-flow/src/blocks.rs": 20,
     "crates/wyrm-flow/src/blocks/table.rs": 7,

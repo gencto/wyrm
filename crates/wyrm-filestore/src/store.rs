@@ -42,6 +42,7 @@ use wyrm_core::meta::{ActionResult, ParamMeta, GROUP_EDIT, GROUP_NEW};
 use wyrm_core::{keyspace, ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{normalize, ParamSpec};
 use wyrm_link_sdk::driver::{backoff, NodeState, Params};
+use wyrm_link_sdk::Args;
 use wyrm_link_sdk::{
     now_us, Caller, FromParams, Link, LinkCtx, LinkError, Params, ReplySink, Result,
 };
@@ -292,6 +293,110 @@ fn act(display: &str, level: Perm) -> ActionMeta {
     ActionMeta::new().level(level).display(display)
 }
 
+/// An action that declares the parameters of `A`.
+fn act_of<A: Args>(display: &str, level: Perm) -> ActionMeta {
+    A::action().level(level).display(display)
+}
+
+/// `create_folder {name}`.
+#[derive(Args)]
+struct CreateFolder {
+    #[param(display = "Name")]
+    name: String,
+}
+
+/// `upload {name, file | text, content_type?, overwrite?}`.
+#[derive(Args)]
+struct Upload {
+    #[param(display = "Name", placeholder = "report.csv")]
+    name: String,
+    #[param(editor = "file", display = "File")]
+    file: Option<Vec<u8>>,
+    #[param(
+        editor = "textarea",
+        display = "Text",
+        desc = "the content as text, instead of file"
+    )]
+    text: Option<String>,
+    #[param(display = "Content type", desc = "empty: by the name's extension")]
+    content_type: Option<String>,
+    #[param(display = "Overwrite", desc = "replace a file of that name")]
+    overwrite: Option<bool>,
+}
+
+/// `delete {recursive?}` (a file declares no parameter; `recursive` means
+/// nothing there).
+#[derive(Args)]
+struct Delete {
+    #[param(
+        display = "Recursive",
+        desc = "required for a folder that is not empty"
+    )]
+    recursive: Option<bool>,
+}
+
+/// `upload_begin {name, size, part_size?, content_type?, overwrite?, sha256?}`.
+#[derive(Args)]
+struct UploadBegin {
+    #[param(display = "Name")]
+    name: String,
+    #[param(display = "Size (bytes)")]
+    size: u64,
+    #[param(
+        display = "Part size (bytes)",
+        desc = "64 KiB to 16 MiB; default 4 MiB"
+    )]
+    part_size: Option<u64>,
+    #[param(display = "Content type", desc = "empty: by the name's extension")]
+    content_type: Option<String>,
+    #[param(display = "Overwrite")]
+    overwrite: Option<bool>,
+    #[param(
+        display = "SHA-256",
+        desc = "hex; checked before the file goes to the store"
+    )]
+    sha256: Option<String>,
+}
+
+/// `upload_part {upload, index, data}`: a part is at least 64 KiB, over a
+/// gateway's WebSocket frame: `editor: file` lets it go by `POST /api/invoke`
+/// (ADR 0028).
+#[derive(Args)]
+struct UploadPart {
+    #[param(display = "Upload")]
+    upload: String,
+    #[param(display = "Index", desc = "from 0")]
+    index: u64,
+    #[param(editor = "file", display = "Data")]
+    data: Vec<u8>,
+}
+
+/// `upload_status`, `upload_commit`, `upload_abort {upload}`.
+#[derive(Args)]
+struct UploadId {
+    #[param(display = "Upload")]
+    upload: String,
+}
+
+/// `download_part {offset, length?}`.
+#[derive(Args)]
+struct DownloadPart {
+    #[param(display = "Offset (bytes)")]
+    offset: u64,
+    #[param(display = "Length (bytes)", desc = "default 4 MiB, at most 16 MiB")]
+    length: Option<u64>,
+}
+
+/// `download {text?}`.
+#[derive(Args)]
+struct Download {
+    #[param(
+        display = "As text",
+        desc = "the content as UTF-8 text instead of bytes"
+    )]
+    text: Option<bool>,
+}
+
 fn text(required: bool) -> ParamMeta {
     ParamMeta::of(TypeCode::String).required(required)
 }
@@ -308,42 +413,15 @@ fn folder_actions(root: bool) -> BTreeMap<String, ActionMeta> {
     m.insert("upload_begin".into(), upload_begin_action());
     m.insert(
         "create_folder".into(),
-        act("Create folder", Perm::Write)
+        act_of::<CreateFolder>("Create folder", Perm::Write)
             .group(GROUP_NEW)
-            .param("name", text(true).display("Name"))
             .result(ActionResult::Type(TypeCode::Map)),
     );
     m.insert(
         "upload".into(),
-        act("Upload file", Perm::Write)
+        act_of::<Upload>("Upload file", Perm::Write)
             .group(GROUP_NEW)
             .timeout_ms(TRANSFER_MS)
-            .param("name", text(true).display("Name").placeholder("report.csv"))
-            .param(
-                "file",
-                ParamMeta::of(TypeCode::Binary)
-                    .editor(wyrm_core::meta::Editor::File)
-                    .display("File"),
-            )
-            .param(
-                "text",
-                ParamMeta::of(TypeCode::String)
-                    .editor(wyrm_core::meta::Editor::Textarea)
-                    .display("Text")
-                    .description("the content as text, instead of file"),
-            )
-            .param(
-                "content_type",
-                text(false)
-                    .display("Content type")
-                    .description("empty: by the name's extension"),
-            )
-            .param(
-                "overwrite",
-                ParamMeta::of(TypeCode::Bool)
-                    .display("Overwrite")
-                    .description("replace a file of that name"),
-            )
             .result(ActionResult::Type(TypeCode::Map)),
     );
     if !root {
@@ -353,87 +431,37 @@ fn folder_actions(root: bool) -> BTreeMap<String, ActionMeta> {
 }
 
 fn delete_action(dir: bool) -> ActionMeta {
-    let a = act("Delete", Perm::Write)
-        .group(GROUP_EDIT)
-        .timeout_ms(REFRESH_MS);
-    if dir {
-        a.param(
-            "recursive",
-            ParamMeta::of(TypeCode::Bool)
-                .display("Recursive")
-                .description("required for a folder that is not empty"),
-        )
+    let a = if dir {
+        act_of::<Delete>("Delete", Perm::Write)
     } else {
-        a
-    }
-}
-
-fn num(display: &str) -> ParamMeta {
-    ParamMeta::of(TypeCode::Number).display(display)
+        act("Delete", Perm::Write)
+    };
+    a.group(GROUP_EDIT).timeout_ms(REFRESH_MS)
 }
 
 fn upload_begin_action() -> ActionMeta {
-    act("Upload in parts", Perm::Write)
-        .param("name", text(true).display("Name"))
-        .param("size", num("Size (bytes)").required(true))
-        .param(
-            "part_size",
-            num("Part size (bytes)").description("64 KiB to 16 MiB; default 4 MiB"),
-        )
-        .param(
-            "content_type",
-            text(false)
-                .display("Content type")
-                .description("empty: by the name's extension"),
-        )
-        .param(
-            "overwrite",
-            ParamMeta::of(TypeCode::Bool).display("Overwrite"),
-        )
-        .param(
-            "sha256",
-            text(false)
-                .display("SHA-256")
-                .description("hex; checked before the file goes to the store"),
-        )
-        .result(ActionResult::Type(TypeCode::Map))
+    act_of::<UploadBegin>("Upload in parts", Perm::Write).result(ActionResult::Type(TypeCode::Map))
 }
 
 /// The actions of a connection on its uploads in parts.
 fn upload_actions(m: &mut BTreeMap<String, ActionMeta>) {
-    let id = || text(true).display("Upload");
     m.insert(
         "upload_part".into(),
-        act("Upload part", Perm::Write)
+        act_of::<UploadPart>("Upload part", Perm::Write)
             .timeout_ms(TRANSFER_MS)
-            .param("upload", id())
-            .param("index", num("Index").required(true).description("from 0"))
-            // a part is at least 64 KiB, over a gateway's WebSocket frame:
-            // `editor: file` lets it go by `POST /api/invoke` (ADR 0028)
-            .param(
-                "data",
-                ParamMeta::of(TypeCode::Binary)
-                    .required(true)
-                    .editor(wyrm_core::meta::Editor::File)
-                    .display("Data"),
-            )
             .result(ActionResult::Type(TypeCode::Map)),
     );
     m.insert(
         "upload_status".into(),
-        act("Upload status", Perm::Write)
-            .param("upload", id())
-            .result(ActionResult::Type(TypeCode::Map)),
+        act_of::<UploadId>("Upload status", Perm::Write).result(ActionResult::Type(TypeCode::Map)),
     );
     m.insert(
         "upload_commit".into(),
-        act("Commit upload", Perm::Write)
-            .param("upload", id())
-            .result(ActionResult::Type(TypeCode::Map)),
+        act_of::<UploadId>("Commit upload", Perm::Write).result(ActionResult::Type(TypeCode::Map)),
     );
     m.insert(
         "upload_abort".into(),
-        act("Abort upload", Perm::Write).param("upload", id()),
+        act_of::<UploadId>("Abort upload", Perm::Write),
     );
 }
 
@@ -441,25 +469,14 @@ fn file_actions() -> BTreeMap<String, ActionMeta> {
     let mut m = BTreeMap::new();
     m.insert(
         "download_part".into(),
-        act("Download part", Perm::Read)
+        act_of::<DownloadPart>("Download part", Perm::Read)
             .timeout_ms(TRANSFER_MS)
-            .param("offset", num("Offset (bytes)").required(true))
-            .param(
-                "length",
-                num("Length (bytes)").description("default 4 MiB, at most 16 MiB"),
-            )
             .result(ActionResult::Type(TypeCode::Map)),
     );
     m.insert(
         "download".into(),
-        act("Download", Perm::Read)
+        act_of::<Download>("Download", Perm::Read)
             .timeout_ms(TRANSFER_MS)
-            .param(
-                "text",
-                ParamMeta::of(TypeCode::Bool)
-                    .display("As text")
-                    .description("the content as UTF-8 text instead of bytes"),
-            )
             .result(ActionResult::Type(TypeCode::Dynamic)),
     );
     m.insert("delete".into(), delete_action(false));
@@ -890,8 +907,8 @@ impl<B: Backend> Session<B> {
         Ok(Value::Map(m))
     }
 
-    async fn mkdir(&self, node: &str, args: &Map) -> Result<Value> {
-        let name = arg_str(args, "name")?.unwrap_or_default();
+    async fn mkdir(&self, node: &str, args: CreateFolder) -> Result<Value> {
+        let name = args.name;
         util::check_name(&name).map_err(|e| bad(format!("name: {e}")))?;
         let parent = {
             let view = self.view.lock().await;
@@ -912,22 +929,27 @@ impl<B: Backend> Session<B> {
         self.added(e).await
     }
 
-    async fn upload(&self, node: &str, mut args: Map) -> Result<Value> {
+    async fn upload(&self, node: &str, args: Upload) -> Result<Value> {
         let Ok(_slot) = self.transfers.try_acquire() else {
             return Err(busy(&format!(
                 "{TRANSFERS} uploads or downloads are running"
             )));
         };
-        let name = arg_str(&args, "name")?.unwrap_or_default();
+        let Upload {
+            name,
+            file,
+            text,
+            content_type,
+            overwrite,
+        } = args;
         util::check_name(&name).map_err(|e| bad(format!("name: {e}")))?;
-        // taken out of the args, not copied: an upload may be 64 MiB
-        let data = match (args.remove("file"), args.remove("text")) {
-            (Some(Value::Bytes(b)), None | Some(Value::Null)) => Bytes::from(b),
-            (None | Some(Value::Null), Some(Value::Str(s))) => Bytes::from(s.into_bytes()),
-            (Some(Value::Bytes(_)), Some(_)) => return Err(bad("give file or text, not both")),
-            _ => return Err(bad("file or text: required")),
+        // moved out of the args, not copied: an upload may be 64 MiB
+        let data = match (file, text) {
+            (Some(b), None) => Bytes::from(b),
+            (None, Some(s)) => Bytes::from(s.into_bytes()),
+            (Some(_), Some(_)) => return Err(bad("give file or text, not both")),
+            (None, None) => return Err(bad("file or text: required")),
         };
-        let args = &args;
         let max = self.common.max_upload_mib as usize * 1024 * 1024;
         if data.len() > max {
             return Err(LinkError::new(
@@ -935,13 +957,13 @@ impl<B: Backend> Session<B> {
                 format!("{} bytes, at most {max} (max_upload_mib)", data.len()),
             ));
         }
-        let ctype = arg_str(args, "content_type")?
+        let ctype = content_type
             .filter(|c| !c.trim().is_empty())
             .unwrap_or_else(|| util::guess_content_type(&name).to_owned());
         if ctype.len() > 255 || hyper::header::HeaderValue::from_str(&ctype).is_err() {
             return Err(bad("content_type: not a valid content type"));
         }
-        let overwrite = matches!(args.get("overwrite"), Some(Value::Bool(true)));
+        let overwrite = overwrite == Some(true);
         let (parent, existing) = {
             let view = self.view.lock().await;
             let parent = self.resolve(&view, node)?;
@@ -967,7 +989,7 @@ impl<B: Backend> Session<B> {
         self.added(e).await
     }
 
-    async fn download(&self, node: &str, args: &Map) -> Result<Value> {
+    async fn download(&self, node: &str, args: Download) -> Result<Value> {
         let Ok(_slot) = self.transfers.try_acquire() else {
             return Err(busy(&format!(
                 "{TRANSFERS} uploads or downloads are running"
@@ -995,7 +1017,7 @@ impl<B: Backend> Session<B> {
             .get(&file, max)
             .await
             .map_err(|e| self.seen(e))?;
-        if matches!(args.get("text"), Some(Value::Bool(true))) {
+        if args.text == Some(true) {
             String::from_utf8(data.into())
                 .map(Value::Str)
                 .map_err(|_| bad("not UTF-8 text: download without text"))
@@ -1004,7 +1026,7 @@ impl<B: Backend> Session<B> {
         }
     }
 
-    async fn delete(&self, node: &str, args: &Map) -> Result<Value> {
+    async fn delete(&self, node: &str, args: Delete) -> Result<Value> {
         let (e, below) = {
             let view = self.view.lock().await;
             let e = self.resolve(&view, node)?;
@@ -1019,7 +1041,7 @@ impl<B: Backend> Session<B> {
                 .collect();
             (e, below)
         };
-        let recursive = matches!(args.get("recursive"), Some(Value::Bool(true)));
+        let recursive = args.recursive == Some(true);
         if e.dir && !below.is_empty() && !recursive {
             return Err(bad("the folder is not empty: set recursive"));
         }
@@ -1037,18 +1059,24 @@ impl<B: Backend> Session<B> {
         Ok(Value::Null)
     }
 
-    async fn upload_begin(&self, node: &str, args: &Map, owner: String) -> Result<Value> {
-        let name = arg_str(args, "name")?.unwrap_or_default();
+    async fn upload_begin(&self, node: &str, args: UploadBegin, owner: String) -> Result<Value> {
+        let UploadBegin {
+            name,
+            size,
+            part_size,
+            content_type,
+            overwrite,
+            sha256,
+        } = args;
         util::check_name(&name).map_err(|e| bad(format!("name: {e}")))?;
-        let size = arg_u64(args, "size")?.ok_or_else(|| bad("size: required"))?;
-        let content_type = arg_str(args, "content_type")?
+        let content_type = content_type
             .filter(|c| !c.trim().is_empty())
             .unwrap_or_else(|| util::guess_content_type(&name).to_owned());
         if content_type.len() > 255 || hyper::header::HeaderValue::from_str(&content_type).is_err()
         {
             return Err(bad("content_type: not a valid content type"));
         }
-        let overwrite = matches!(args.get("overwrite"), Some(Value::Bool(true)));
+        let overwrite = overwrite == Some(true);
         let parent = {
             let view = self.view.lock().await;
             let parent = self.resolve(&view, node)?;
@@ -1074,42 +1102,39 @@ impl<B: Backend> Session<B> {
                     content_type,
                     overwrite,
                     size,
-                    part: arg_u64(args, "part_size")?,
-                    sha256: arg_str(args, "sha256")?,
+                    part: part_size,
+                    sha256,
                 },
                 max,
             )
             .await
     }
 
-    async fn upload_part(&self, mut args: Map, owner: &str) -> Result<Value> {
+    async fn upload_part(&self, args: UploadPart, owner: &str) -> Result<Value> {
         let Ok(_slot) = self.transfers.try_acquire() else {
             return Err(busy(&format!("{TRANSFERS} transfers are running")));
         };
-        let id = arg_str(&args, "upload")?.ok_or_else(|| bad("upload: required"))?;
-        let index = arg_u64(&args, "index")?.ok_or_else(|| bad("index: required"))?;
-        let data = match args.remove("data") {
-            Some(Value::Bytes(b)) => b,
-            _ => return Err(bad("data: required (bytes)")),
-        };
-        self.uploads.part(&id, owner, index, data).await
+        let UploadPart {
+            upload,
+            index,
+            data,
+        } = args;
+        self.uploads.part(&upload, owner, index, data).await
     }
 
-    fn upload_status(&self, args: &Map, owner: &str) -> Result<Value> {
-        let id = arg_str(args, "upload")?.ok_or_else(|| bad("upload: required"))?;
-        self.uploads.status(&id, owner)
+    fn upload_status(&self, args: UploadId, owner: &str) -> Result<Value> {
+        self.uploads.status(&args.upload, owner)
     }
 
-    fn upload_abort(&self, args: &Map, owner: &str) -> Result<Value> {
-        let id = arg_str(args, "upload")?.ok_or_else(|| bad("upload: required"))?;
-        self.uploads.abort(&id, owner)?;
+    fn upload_abort(&self, args: UploadId, owner: &str) -> Result<Value> {
+        self.uploads.abort(&args.upload, owner)?;
         Ok(Value::Null)
     }
 
     /// Start the commit: it runs in the background (a large file takes
     /// longer than a request may wait); `upload_status` says how it ends.
-    fn upload_commit(self: &Arc<Self>, args: &Map, owner: &str) -> Result<Value> {
-        let id = arg_str(args, "upload")?.ok_or_else(|| bad("upload: required"))?;
+    fn upload_commit(self: &Arc<Self>, args: UploadId, owner: &str) -> Result<Value> {
+        let id = args.upload;
         let (c, sha) = self.uploads.commit(&id, owner)?;
         let s = self.clone();
         let task = tokio::spawn(async move {
@@ -1182,7 +1207,7 @@ impl<B: Backend> Session<B> {
         self.added(e).await
     }
 
-    async fn download_part(&self, node: &str, args: &Map) -> Result<Value> {
+    async fn download_part(&self, node: &str, args: DownloadPart) -> Result<Value> {
         let Ok(_slot) = self.transfers.try_acquire() else {
             return Err(busy(&format!("{TRANSFERS} transfers are running")));
         };
@@ -1194,14 +1219,14 @@ impl<B: Backend> Session<B> {
             return Err(bad("a folder"));
         }
         let size = file.size.unwrap_or(0);
-        let offset = arg_u64(args, "offset")?.ok_or_else(|| bad("offset: required"))?;
+        let offset = args.offset;
         if offset > size {
             return Err(LinkError::new(
                 Status::OutOfRange,
                 format!("offset {offset}: the file has {size} bytes"),
             ));
         }
-        let length = arg_u64(args, "length")?.unwrap_or(crate::parts::DEFAULT_PART);
+        let length = args.length.unwrap_or(crate::parts::DEFAULT_PART);
         if length == 0 || length > crate::parts::MAX_PART {
             return Err(bad(format!(
                 "length: 1 to {} bytes",
@@ -1248,14 +1273,6 @@ fn shown(path: &str) -> &str {
         "/"
     } else {
         path
-    }
-}
-
-fn arg_str(args: &Map, name: &str) -> Result<Option<String>> {
-    match args.get(name) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(bad(format!("{name}: expected text"))),
     }
 }
 
@@ -1673,16 +1690,6 @@ fn owner_of(who: &Caller) -> String {
         .unwrap_or_default()
 }
 
-fn arg_u64(args: &Map, name: &str) -> Result<Option<u64>> {
-    match args.get(name) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .to_int()
-            .map(Some)
-            .map_err(|e| bad(format!("{name}: a whole number of 0 or more ({e})"))),
-    }
-}
-
 /// Run `work` on a task of its own and answer through `out`; the work is
 /// cut when the connection stops (stop, remove, edit, the link's stop), so
 /// nothing of it runs on a connection that is gone. A blocking file system
@@ -1801,6 +1808,7 @@ impl<B: Backend> Link for FileStore<B> {
                     Ok(())
                 }
                 "upload_part" => {
+                    let args = UploadPart::decode(Value::Map(args))?;
                     let s = self.session(conn)?;
                     spawn_reply(
                         out,
@@ -1810,16 +1818,25 @@ impl<B: Backend> Link for FileStore<B> {
                     Ok(())
                 }
                 "upload_status" => {
-                    out.reply(self.session(conn)?.upload_status(&args, &owner)?)
-                        .await
+                    out.reply(
+                        self.session(conn)?
+                            .upload_status(UploadId::decode(Value::Map(args))?, &owner)?,
+                    )
+                    .await
                 }
                 "upload_commit" => {
-                    out.reply(self.session(conn)?.upload_commit(&args, &owner)?)
-                        .await
+                    out.reply(
+                        self.session(conn)?
+                            .upload_commit(UploadId::decode(Value::Map(args))?, &owner)?,
+                    )
+                    .await
                 }
                 "upload_abort" => {
-                    out.reply(self.session(conn)?.upload_abort(&args, &owner)?)
-                        .await
+                    out.reply(
+                        self.session(conn)?
+                            .upload_abort(UploadId::decode(Value::Map(args))?, &owner)?,
+                    )
+                    .await
                 }
                 _ => Err(LinkError::not_supported(action.to_owned())),
             };
@@ -1841,16 +1858,34 @@ impl<B: Backend> Link for FileStore<B> {
                 }
                 s.refresh_now(&dir).await
             }),
-            "create_folder" => spawn_reply(out, cut, async move { s.mkdir(&node, &args).await }),
-            "upload" => spawn_reply(out, cut, async move { s.upload(&node, args).await }),
-            "download" => spawn_reply(out, cut, async move { s.download(&node, &args).await }),
-            "upload_begin" => spawn_reply(out, cut, async move {
-                s.upload_begin(&node, &args, owner).await
-            }),
-            "download_part" => {
-                spawn_reply(out, cut, async move { s.download_part(&node, &args).await })
+            "create_folder" => {
+                let args = CreateFolder::decode(Value::Map(args))?;
+                spawn_reply(out, cut, async move { s.mkdir(&node, args).await })
             }
-            "delete" => spawn_reply(out, cut, async move { s.delete(&node, &args).await }),
+            "upload" => {
+                let args = Upload::decode(Value::Map(args))?;
+                spawn_reply(out, cut, async move { s.upload(&node, args).await })
+            }
+            "download" => {
+                let args = Download::decode(Value::Map(args))?;
+                spawn_reply(out, cut, async move { s.download(&node, args).await })
+            }
+            "upload_begin" => {
+                let args = UploadBegin::decode(Value::Map(args))?;
+                spawn_reply(
+                    out,
+                    cut,
+                    async move { s.upload_begin(&node, args, owner).await },
+                )
+            }
+            "download_part" => {
+                let args = DownloadPart::decode(Value::Map(args))?;
+                spawn_reply(out, cut, async move { s.download_part(&node, args).await })
+            }
+            "delete" => {
+                let args = Delete::decode(Value::Map(args))?;
+                spawn_reply(out, cut, async move { s.delete(&node, args).await })
+            }
             _ => return Err(LinkError::not_supported(action.to_owned())),
         }
         Ok(())
