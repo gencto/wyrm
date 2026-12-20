@@ -21,6 +21,7 @@ macro_rules! out {
 
 mod admin;
 mod bench;
+mod decode;
 mod dev;
 mod flow;
 mod image;

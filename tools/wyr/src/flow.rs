@@ -1,6 +1,6 @@
 //! `wyr flow …`: the data-flow engine under `wy/<site>/dataflows` (spec 06).
 
-use crate::{admin::last_value, fmt_value, Error};
+use crate::{admin::last_value, decode, fmt_value, Error};
 use clap::Subcommand;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -111,26 +111,30 @@ pub fn deploy_args(
 }
 
 /// Engine state code (`~val.state`) → name.
-fn state_name(v: Option<&Value>) -> String {
-    match v {
-        Some(Value::UInt(0)) => "running".into(),
-        Some(Value::UInt(1)) => "stopped".into(),
-        Some(Value::UInt(2)) => "error".into(),
-        Some(v) => fmt_value(v),
+fn state_name(code: Option<u64>) -> String {
+    match code {
+        Some(0) => "running".into(),
+        Some(1) => "stopped".into(),
+        Some(2) => "error".into(),
+        Some(n) => n.to_string(),
         None => "?".into(),
     }
 }
 
 /// `state version [error]` of a flow from its `~val`.
 async fn state_line(c: &WyrmClient, node: &str) -> String {
-    let Some(Value::Map(m)) = last_value(c, node).await else {
+    let Some(v) = last_value(c, node).await else {
         return "?".into();
     };
-    let mut s = state_name(m.get("state"));
-    if let Some(v) = m.get("version") {
-        s.push_str(&format!(" v{}", fmt_value(v)));
+    let v = match decode::flow_val(v) {
+        Ok(v) => v,
+        Err(e) => return format!("? ({e})"),
+    };
+    let mut s = state_name(v.state);
+    if let Some(version) = &v.version {
+        s.push_str(&format!(" v{}", fmt_value(version)));
     }
-    if let Some(Value::Str(e)) = m.get("error") {
+    if let Some(e) = &v.error {
         s.push_str(&format!("  {e}"));
     }
     s
@@ -140,24 +144,15 @@ async fn state_line(c: &WyrmClient, node: &str) -> String {
 pub(crate) async fn validate(c: &WyrmClient, site: &str, def: Value) -> Result<(), Error> {
     let mut args = BTreeMap::new();
     args.insert("def".to_owned(), def);
-    match c
+    let reply = c
         .invoke_one(&root(site), "validate", Value::Map(args))
         .await?
-    {
-        Some(Value::Map(m)) if m.get("ok") == Some(&Value::Bool(true)) => Ok(()),
-        Some(Value::Map(m)) => {
-            let e = match m.get("error") {
-                Some(Value::Str(s)) => s.clone(),
-                Some(v) => fmt_value(v),
-                None => "invalid".into(),
-            };
-            Err(format!("invalid: {e}").into())
-        }
-        other => Err(format!(
-            "validate: unexpected reply {}",
-            other.map(|v| fmt_value(&v)).unwrap_or_default()
-        )
-        .into()),
+        .unwrap_or(Value::Null);
+    let shown = fmt_value(&reply);
+    match decode::validated(reply) {
+        Ok(v) if v.ok => Ok(()),
+        Ok(v) => Err(format!("invalid: {}", v.error.as_deref().unwrap_or("invalid")).into()),
+        Err(e) => Err(format!("validate: unexpected reply {shown} ({e})").into()),
     }
 }
 
@@ -195,9 +190,8 @@ pub(crate) async fn get_def(c: &WyrmClient, node: &str) -> Result<Value, Error> 
 
 async fn invoke(c: &WyrmClient, node: &str, action: &str, args: Value) -> Result<(), Error> {
     match c.invoke_one(node, action, args).await? {
-        Some(Value::Map(m)) if m.is_empty() => out!("ok"),
-        None => out!("ok"),
-        Some(v) => out!("{}", fmt_value(&v)),
+        Some(v) if v != no_args() => out!("{}", fmt_value(&v)),
+        _ => out!("ok"),
     }
     Ok(())
 }

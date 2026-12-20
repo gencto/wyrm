@@ -126,7 +126,6 @@
     "links/snmp/src/lib.rs": 3,
     "tools/wyr/src/admin.rs": 5,
     "tools/wyr/src/dev.rs": 8,
-    "tools/wyr/src/flow.rs": 18,
     "tools/wyr/src/pack.rs": 8,
     "tools/wyr/src/query.rs": 1,
     "tools/wyr/src/replay.rs": 8,
