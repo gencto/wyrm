@@ -7,13 +7,15 @@
 //! instants with the zone's rules.
 
 mod convert;
+mod decode;
 pub mod dsa;
 mod eval;
 mod model;
 mod occur;
 mod rrule;
 
-pub use convert::{schedule_from_value, schedule_to_value, value_from_json, value_to_json};
+pub use convert::{schedule_to_value, value_from_json, value_to_json};
+pub use decode::schedule_from_value;
 pub use eval::{
     next_transition, occurrences, state_at, Compiled, Occurrence, Source, State, HORIZON_DAYS,
 };

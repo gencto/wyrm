@@ -1,10 +1,10 @@
-//! `Value` <-> model (own export map) and `Value` <-> JSON.
+//! Model -> `Value` (own export map) and `Value` <-> JSON; the readers are in `decode`.
 
 use std::collections::BTreeMap;
 
 use wyrm_core::Value;
 
-use crate::model::{format_local, parse_local, validate, Event, Invalid, Rule, Schedule, FORMAT};
+use crate::model::{format_local, Schedule, FORMAT};
 
 fn text(s: &str) -> Value {
     Value::Str(s.to_string())
@@ -51,127 +51,6 @@ pub fn schedule_to_value(s: &Schedule) -> Value {
         ("events", Value::Array(events)),
         ("targets", Value::Array(Vec::new())),
     ])
-}
-
-fn get<'a>(m: &'a BTreeMap<String, Value>, field: &str, key: &str) -> Result<&'a Value, Invalid> {
-    m.get(key)
-        .ok_or_else(|| Invalid::new(field.to_string(), "required"))
-}
-
-fn get_str<'a>(m: &'a BTreeMap<String, Value>, field: &str, key: &str) -> Result<&'a str, Invalid> {
-    match get(m, field, key)? {
-        Value::Str(s) => Ok(s),
-        _ => Err(Invalid::new(field.to_string(), "must be text")),
-    }
-}
-
-fn as_u32(v: &Value) -> Option<u32> {
-    match v {
-        Value::UInt(n) => u32::try_from(*n).ok(),
-        Value::Int(n) => u32::try_from(*n).ok(),
-        _ => None,
-    }
-}
-
-fn get_bool(
-    m: &BTreeMap<String, Value>,
-    field: &str,
-    key: &str,
-    default: bool,
-) -> Result<bool, Invalid> {
-    match m.get(key) {
-        None => Ok(default),
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(Invalid::new(field.to_string(), "must be true or false")),
-    }
-}
-
-/// Read an export map. Returns the schedule (validated) and its `targets` array
-/// (`Value::Null` when absent; the link models targets).
-pub fn schedule_from_value(v: &Value) -> Result<(Schedule, Value), Invalid> {
-    let Value::Map(m) = v else {
-        return Err(Invalid::new("schedule", "must be a map"));
-    };
-    let format = get_str(m, "format", "format")?;
-    if format != FORMAT {
-        return Err(Invalid::new(
-            "format",
-            format!("unsupported {format:?}, expected {FORMAT:?}"),
-        ));
-    }
-    let id = get_str(m, "id", "id")?.to_string();
-    let tz = get_str(m, "tz", "tz")?.to_string();
-    let display = match m.get("display") {
-        None => id.clone(),
-        Some(Value::Str(s)) => s.clone(),
-        Some(_) => return Err(Invalid::new("display", "must be text")),
-    };
-    let mut events = Vec::new();
-    match m.get("events") {
-        None => {}
-        Some(Value::Array(items)) => {
-            for (i, item) in items.iter().enumerate() {
-                events.push(event_from_value(i, item)?);
-            }
-        }
-        Some(_) => return Err(Invalid::new("events", "must be an array")),
-    }
-    let next_event = match m.get("next_event") {
-        Some(n) => as_u32(n).ok_or_else(|| Invalid::new("next_event", "must be a whole number"))?,
-        None => events
-            .iter()
-            .filter_map(|e| e.id.strip_prefix('e').and_then(|n| n.parse::<u32>().ok()))
-            .max()
-            .map_or(1, |n| n.saturating_add(1)),
-    };
-    let s = Schedule {
-        id,
-        display,
-        tz,
-        default: m.get("default").cloned().unwrap_or(Value::Null),
-        enabled: get_bool(m, "enabled", "enabled", true)?,
-        events,
-        next_event,
-    };
-    validate(&s)?;
-    let targets = match m.get("targets") {
-        None => Value::Null,
-        Some(t @ Value::Array(_)) => t.clone(),
-        Some(_) => return Err(Invalid::new("targets", "must be an array")),
-    };
-    Ok((s, targets))
-}
-
-fn event_from_value(i: usize, v: &Value) -> Result<Event, Invalid> {
-    let f = |name: &str| format!("events[{i}].{name}");
-    let Value::Map(m) = v else {
-        return Err(Invalid::new(format!("events[{i}]"), "must be a map"));
-    };
-    let priority = match m.get("priority") {
-        None => 0,
-        Some(p) => as_u32(p)
-            .and_then(|n| u8::try_from(n).ok())
-            .ok_or_else(|| Invalid::new(f("priority"), "must be 0 to 9"))?,
-    };
-    let recurrence = match m.get("recurrence") {
-        None | Some(Value::Null) => None,
-        Some(Value::Str(r)) => Some(r.parse::<Rule>().map_err(|e| e.within(&f("recurrence")))?),
-        Some(_) => return Err(Invalid::new(f("recurrence"), "must be RRULE text")),
-    };
-    Ok(Event {
-        id: get_str(m, &f("id"), "id")?.to_string(),
-        display: match m.get("display") {
-            None => String::new(),
-            Some(Value::Str(s)) => s.clone(),
-            Some(_) => return Err(Invalid::new(f("display"), "must be text")),
-        },
-        value: m.get("value").cloned().unwrap_or(Value::Null),
-        priority,
-        special: get_bool(m, &f("special"), "special", false)?,
-        start: parse_local(&f("start"), get_str(m, &f("start"), "start")?)?,
-        end: parse_local(&f("end"), get_str(m, &f("end"), "end")?)?,
-        recurrence,
-    })
 }
 
 /// `Value` to JSON. Bytes become an array of numbers; a NaN or infinite float becomes null.
