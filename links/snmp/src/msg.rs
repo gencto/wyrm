@@ -282,7 +282,7 @@ pub enum Message<'a> {
 }
 
 fn int_u32(v: i64, what: &'static str) -> Result<u32> {
-    u32::try_from(v).map_err(|_| BerError(what))
+    u32::try_from(v).map_err(|std::num::TryFromIntError { .. }| BerError(what))
 }
 
 pub fn decode(buf: &[u8]) -> Result<Message<'_>> {

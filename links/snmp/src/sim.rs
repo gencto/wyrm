@@ -794,7 +794,9 @@ pub async fn spawn_with(
                 (std::mem::take(&mut a.pre), reply, late.map(|(d, _)| d))
             };
             for d in pre {
-                let _ = sock.send_to(&d, peer).await;
+                if let Err(e) = sock.send_to(&d, peer).await {
+                    tracing::debug!("snmp sim: send to {peer}: {e}");
+                }
             }
             let Some(reply) = reply else {
                 continue;
@@ -804,11 +806,15 @@ pub async fn spawn_with(
                     let sock = sock.clone();
                     tokio::spawn(async move {
                         tokio::time::sleep(delay).await;
-                        let _ = sock.send_to(&reply, peer).await;
+                        if let Err(e) = sock.send_to(&reply, peer).await {
+                            tracing::debug!("snmp sim: send to {peer}: {e}");
+                        }
                     });
                 }
                 None => {
-                    let _ = sock.send_to(&reply, peer).await;
+                    if let Err(e) = sock.send_to(&reply, peer).await {
+                        tracing::debug!("snmp sim: send to {peer}: {e}");
+                    }
                 }
             }
         }

@@ -426,7 +426,7 @@ fn parse_index(s: &str) -> Result<Vec<u32>, String> {
                 return Err(format!("index: {s:?} is not dotted numbers"));
             }
             a.parse::<u32>()
-                .map_err(|_| format!("index: arc {a} is above 4294967295"))
+                .map_err(|e| format!("index: arc {a} is above 4294967295 ({e})"))
         })
         .collect()
 }
@@ -998,7 +998,9 @@ impl Driver for SnmpDriver {
         let target = format!("{}:{}", conn.host(), conn.port());
         let addrs = tokio::time::timeout(timeout, tokio::net::lookup_host(&target))
             .await
-            .map_err(|_| DriverError::Transport(format!("resolve {target}: timeout")))?
+            .map_err(|tokio::time::error::Elapsed { .. }| {
+                DriverError::Transport(format!("resolve {target}: timeout"))
+            })?
             .map_err(|e| DriverError::Transport(format!("resolve {target}: {e}")))?;
         let addrs = ipv4_first(addrs);
         if addrs.is_empty() {

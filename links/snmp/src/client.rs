@@ -284,10 +284,10 @@ impl Session {
         retries: u8,
         sec: Security,
     ) -> Result<Session, DriverError> {
-        let local: SocketAddr = if addr.is_ipv4() {
-            "0.0.0.0:0".parse().map_err(|_| transport("bind"))?
+        let local = if addr.is_ipv4() {
+            SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 0))
         } else {
-            "[::]:0".parse().map_err(|_| transport("bind"))?
+            SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0))
         };
         let sock = UdpSocket::bind(local)
             .await
@@ -875,10 +875,6 @@ impl Session {
         });
         Ok(())
     }
-}
-
-fn transport(what: &str) -> DriverError {
-    DriverError::Transport(what.to_owned())
 }
 
 /// `open` fails as a whole: whatever went wrong is the connection's.
