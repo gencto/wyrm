@@ -312,6 +312,7 @@ fn stats_value(def: &FlowDef, s: &StatsSnapshot) -> Value {
                 ("refused".to_owned(), u(s.commands_refused)),
             ])),
         ),
+        ("rows_refused".to_owned(), u(s.rows_refused)),
     ]);
     if s.last_sample_t > 0 {
         m.insert("last_sample_t".into(), u(s.last_sample_t));
@@ -725,14 +726,14 @@ impl State {
             &f.def,
             &f.ports,
             &restored,
-            |_node, inject| Io {
+            Arc::new(move |_node, inject| Io {
                 client: client.clone(),
                 ctx: ctx.clone(),
                 site: site.clone(),
                 flow: flow.clone(),
                 guard: guard.clone(),
                 inject,
-            },
+            }),
             ptx,
             Some(&self.host.artifacts),
             f.probe.clone(),
@@ -1365,8 +1366,20 @@ fn trigger_rights(def: &FlowDef, id: &str, who: &Caller, site: &str) -> Result<(
     let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::from([id]);
     let mut todo: Vec<&str> = vec![id];
     while let Some(at) = todo.pop() {
-        for e in def.edges.iter().filter(|e| e.from.node == at) {
-            let next = e.to.node.as_str();
+        // a repeat runs its block's nodes for every row (ADR 0076 §1): its model is downstream
+        let model = def
+            .repeats
+            .get(at)
+            .into_iter()
+            .flat_map(|r| r.nodes.iter())
+            .filter_map(|n| def.nodes.get_key_value(&format!("{at}/{n}")))
+            .map(|(k, _)| k.as_str());
+        let wired = def
+            .edges
+            .iter()
+            .filter(|e| e.from.node == at)
+            .map(|e| e.to.node.as_str());
+        for next in wired.chain(model).collect::<Vec<_>>() {
             if !seen.insert(next) {
                 continue;
             }
@@ -1889,6 +1902,11 @@ impl State {
             },
             _ => return Err(LinkError::invalid_parameter("node: required string")),
         };
+        if let Some(r) = f.def.repeat_of(&node) {
+            return Err(LinkError::invalid_parameter(format!(
+                "node: {node} is inside the block that {r} repeats (each row runs its own copy)"
+            )));
+        }
         let n = f
             .def
             .nodes

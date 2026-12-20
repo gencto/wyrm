@@ -112,18 +112,17 @@ pub struct Probe {
 
 impl Probe {
     pub fn new(def: &FlowDef) -> Arc<Self> {
+        // the models of the repeats never run (ADR 0076 §1): they have no record
         let statics = def
-            .nodes
-            .iter()
+            .running()
             .map(|(id, n)| (id.clone(), crate::catalog::effective_params(&n.ty, &n.cfg)))
             .collect();
         Arc::new(Self {
             open: AtomicUsize::new(0),
             seq: AtomicU64::new(0),
             nodes: def
-                .nodes
-                .keys()
-                .map(|id| (id.clone(), Mutex::new(NodeRec::default())))
+                .running()
+                .map(|(id, _)| (id.clone(), Mutex::new(NodeRec::default())))
                 .collect(),
             data: Mutex::new(Data::default()),
             wake: watch::channel(0).0,

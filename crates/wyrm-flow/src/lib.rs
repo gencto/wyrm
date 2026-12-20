@@ -21,6 +21,7 @@ pub mod payload;
 pub mod preview;
 pub mod progress;
 mod readers;
+pub mod repeat;
 pub mod runtime;
 pub mod scope;
 pub mod script;

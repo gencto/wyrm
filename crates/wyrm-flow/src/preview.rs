@@ -75,18 +75,19 @@ pub fn start(
     // reads only: no tokens, so not even a stray command could prove a right
     let client = WyrmClient::new(ctx.client().clone());
     let (ptx, prx) = mpsc::unbounded_channel();
+    let (io_ctx, io_site, io_flow) = (ctx.clone(), site.to_owned(), format!("~preview/{}", def.id));
     let run = runtime::start(
         def,
         ports,
         &BTreeMap::new(),
-        |_node, inject| Io {
+        Arc::new(move |_node, inject| Io {
             client: client.clone(),
-            ctx: ctx.clone(),
-            site: site.to_owned(),
-            flow: format!("~preview/{}", def.id),
+            ctx: io_ctx.clone(),
+            site: io_site.clone(),
+            flow: io_flow.clone(),
             guard: None,
             inject,
-        },
+        }),
         ptx,
         Some(artifacts),
         probe.clone(),
@@ -102,7 +103,7 @@ pub fn start(
         probe,
         hold,
         panics: prx,
-        nodes: def.nodes.len(),
+        nodes: def.running().count(),
     })
 }
 

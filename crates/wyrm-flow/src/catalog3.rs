@@ -7,6 +7,7 @@ use crate::catalog::{
 };
 use crate::modes::ParamTy;
 use crate::progress::{RunOutput, StepInput, StepOutput, DEFAULT_PIPELINE};
+use crate::repeat::RepeatOutput;
 use wyrm_core::meta::Editor;
 
 /// A block with the input `in`, its parameters and `out`.
@@ -572,6 +573,22 @@ pub const TYPES: &[NodeType] = &[
         dyn_outputs: None,
         params: &[
             ds(p("pipeline", ParamTy::String, "The pipeline it runs: letters, digits and _ (default main); one run block per pipeline."), DEFAULT_PIPELINE),
+        ],
+    },
+    // repeat (ADR 0076 §1): one copy of an own block per row, keyed by a column
+    NodeType {
+        ty: crate::repeat::TYPE,
+        category: "Progress",
+        description: "Runs one copy of an own block for each row of the table on in, keyed by a column: a new key starts a copy, a changed row updates its copy (only the changed cells go in), a gone key stops it. out is a table of the copies' outputs, count how many run; each step inside the block is one step per row (<repeat>/<key>/<id>). With a large or fast-changing table this makes a large pipeline that is hard to read: use it to follow the main stages of a pipeline, not for endless columns of data.",
+        inputs: &["in"],
+        outputs: RepeatOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            dp(req(p("block", ParamTy::String, "The own block (of this flow's blocks) each row runs.")), "Symbol"),
+            dp(ds(p("key", ParamTy::String, "The column whose cell keys a row: a text of up to 128 bytes or a whole number (default id)."), crate::repeat::DEFAULT_KEY), "Key column"),
+            dp(p("columns", ParamTy::Map, "Row binding: {<block input>: <column>}. Every other input of the block is shared by all rows: the input shared.<name> on this block, or a constant in values."), "Row binding"),
+            p("values", ParamTy::Map, "Constants of the block's inputs: {<input>: <value>}, as an instance of an own block takes them."),
         ],
     },
 ];

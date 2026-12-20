@@ -559,10 +559,13 @@ async fn a_refused_command_fails_its_step() {
         &d,
         &ports,
         &BTreeMap::new(),
-        |_node, inject| Io {
-            guard: Some(refuse.clone()),
-            inject,
-            ..e.io.clone()
+        {
+            let io = e.io.clone();
+            Arc::new(move |_node, inject| Io {
+                guard: Some(refuse.clone()),
+                inject,
+                ..io.clone()
+            })
         },
         ptx,
         None,

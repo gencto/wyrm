@@ -2086,3 +2086,199 @@ async fn progress_steps_follow_the_flows_blocks() {
     }
     env.stop().await;
 }
+
+/// The flow `src`: a `const` table published as `dataflows/src/nodes/rows`.
+fn rows_source(version: u64, rows: &[(&str, u64)]) -> Value {
+    let rows = Value::Array(
+        rows.iter()
+            .map(|(id, n)| map(&[("id", s(id)), ("n", Value::UInt(*n))]))
+            .collect(),
+    );
+    map(&[
+        ("id", s("src")),
+        ("version", Value::UInt(version)),
+        (
+            "nodes",
+            map(&[
+                ("t", map(&[("type", s("const")), ("value", rows)])),
+                ("rows", map(&[("type", s("publish")), ("node", s("rows"))])),
+            ]),
+        ),
+        ("edges", arr(&[edge("t.out", "rows.in")])),
+    ])
+}
+
+/// ADR 0076 §1 through the engine: a `repeat` over the rows of another flow runs one copy of
+/// its block per key. Each copy's action block commands the block's static target with the
+/// value of its row and reports into its own step `r/<key>/work`; `out` has a row per copy
+/// with its output, `count` the copies; the run ends when every instance step is done. A row
+/// that changes updates its copy, a key that goes stops its copy and its step leaves the map.
+#[tokio::test(flavor = "multi_thread")]
+async fn repeat_runs_one_copy_per_row() {
+    let env = Env::start("repeat").await;
+    let block = map(&[
+        (
+            "nodes",
+            map(&[
+                ("work", map(&[("type", s("step")), ("id", s("work"))])),
+                (
+                    "call",
+                    map(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("count")),
+                        ("args", map(&[("n", Value::UInt(1))])),
+                        ("step", s("work")),
+                    ]),
+                ),
+                (
+                    "twice",
+                    map(&[
+                        ("type", s("expression")),
+                        ("inputs", arr(&[s("a")])),
+                        ("expr", s("a.v * 2")),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "inputs",
+            arr(&[map(&[
+                ("name", s("n")),
+                ("to", arr(&[s("call.in"), s("twice.in.a")])),
+            ])]),
+        ),
+        (
+            "outputs",
+            arr(&[map(&[("name", s("twice")), ("from", s("twice.out"))])]),
+        ),
+    ]);
+    let def = map(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", map(&[("job", block)])),
+        (
+            "nodes",
+            map(&[
+                (
+                    "rows",
+                    map(&[
+                        ("type", s("subscribe")),
+                        ("key", s("dataflows/src/nodes/rows")),
+                    ]),
+                ),
+                (
+                    "r",
+                    map(&[
+                        ("type", s("repeat")),
+                        ("block", s("job")),
+                        ("columns", map(&[("n", s("n"))])),
+                    ]),
+                ),
+                ("o", map(&[("type", s("publish")), ("node", s("o"))])),
+                ("c", map(&[("type", s("publish")), ("node", s("c"))])),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("rows.out", "r.in"),
+                edge("r.out", "o.in"),
+                edge("r.count", "c.in"),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    // the proofs name the block's one target, whatever the rows will be
+    assert_eq!(
+        wyrm_flow::command_targets(&def, SITE).unwrap(),
+        [format!("wy/{SITE}/downstream/mock/~act/count")]
+    );
+    env.deploy(def).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    env.deploy(rows_source(1, &[("a", 1), ("b", 2), ("c", 3)]))
+        .await
+        .unwrap();
+    let field = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(m) => m.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let progress = |env: &Env| env.last("rep/progress/main").map(|s| s.v);
+    let done = wait("three instance steps done", || {
+        progress(&env).filter(|v| field(v, &["state"]) == Some(s("done")))
+    })
+    .await;
+    for k in ["a", "b", "c"] {
+        assert_eq!(
+            field(&done, &["steps", &format!("r/{k}/work"), "state"]),
+            Some(s("done")),
+            "{done:?}"
+        );
+    }
+    assert_eq!(
+        field(&done, &["repeated", "r/work", "done"]),
+        Some(Value::UInt(3))
+    );
+    assert_eq!(
+        field(&done, &["repeated", "r/work", "keys", "b"]),
+        Some(s("r/b/work"))
+    );
+    let out = wait("out with every output", || {
+        env.last("rep/nodes/o").filter(|o| {
+            field(&o.v, &["rows"]).is_some_and(|r| {
+                matches!(r, Value::Array(a) if a.len() == 3
+                    && a.iter().all(|x| field(x, &["twice"]).is_some_and(|t| t != Value::Null)))
+            })
+        })
+    })
+    .await;
+    let twice: Vec<(Value, f64)> = match field(&out.v, &["rows"]) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| {
+                (
+                    field(x, &["id"]).unwrap(),
+                    field(x, &["twice"]).and_then(|t| t.as_f64()).unwrap(),
+                )
+            })
+            .collect(),
+        other => panic!("rows: {other:?}"),
+    };
+    assert_eq!(
+        twice,
+        [(s("a"), 2.0), (s("b"), 4.0), (s("c"), 6.0)],
+        "{out:?}"
+    );
+    assert_eq!(env.last("rep/nodes/c").map(|c| num(&c)), Some(3.0));
+    // `c` goes, `b` changes: c's copy stops and its step leaves, b's copy is updated
+    env.deploy(rows_source(2, &[("a", 1), ("b", 5)]))
+        .await
+        .unwrap();
+    let after = wait("c's step gone", || {
+        progress(&env).filter(|v| field(v, &["steps", "r/c/work"]).is_none())
+    })
+    .await;
+    assert_eq!(
+        field(&after, &["repeated", "r/work", "instances"]),
+        Some(Value::UInt(2))
+    );
+    wait("count 2", || {
+        env.last("rep/nodes/c").filter(|c| num(c) == 2.0)
+    })
+    .await;
+    wait("b updated", || {
+        env.last("rep/nodes/o")
+            .filter(|o| match field(&o.v, &["rows"]) {
+                Some(Value::Array(a)) => {
+                    a.len() == 2
+                        && a.iter()
+                            .any(|x| field(x, &["twice"]).and_then(|t| t.as_f64()) == Some(10.0))
+                }
+                _ => false,
+            })
+    })
+    .await;
+    env.stop().await;
+}

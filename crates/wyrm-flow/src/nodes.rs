@@ -197,6 +197,10 @@ pub enum ConfigError {
     // ----- the node types of this module -----
     #[error("inputs: names must be [A-Za-z0-9_]+")]
     InputNames,
+    #[error("columns: a map {{<block input>: <column>}} of non-empty texts")]
+    RepeatColumns,
+    #[error("values: a map {{<block input>: <constant>}}")]
+    RepeatValues,
     #[error("inputs: required non-empty array")]
     NoInputs,
     #[error("max_samples: integer 1..=100000")]
@@ -478,9 +482,16 @@ pub fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     Ok(p)
 }
 
+/// The ports of a type that its own module declares (blocks, progress steps, `repeat`).
+fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
+    crate::blocks::ports(ty, cfg)
+        .or_else(|| crate::progress::ports_of(ty, cfg))
+        .or_else(|| crate::repeat::ports_of(ty, cfg))
+}
+
 fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     use PortType::*;
-    if let Some(r) = crate::blocks::ports(ty, cfg).or_else(|| crate::progress::ports_of(ty, cfg)) {
+    if let Some(r) = module_ports(ty, cfg) {
         return r;
     }
     Ok(match ty {
@@ -763,6 +774,9 @@ pub trait Node: Send {
     /// Called before [`Node::start`] with the flow's progress (ADR 0076): the progress blocks
     /// (`step`, `step_report`, `run`) keep it; every other node ignores it.
     fn progress(&mut self, _progress: &Arc<crate::progress::Progress>) {}
+    /// Called before [`Node::start`] on a `repeat` with its block and the way to start its
+    /// instances (ADR 0076 §1); every other node is never given one.
+    fn instances(&mut self, _host: crate::runtime::RepeatHost) {}
 }
 
 /// `map[key] = v`; the key is copied only when the map does not have it yet.
@@ -1640,6 +1654,7 @@ pub fn build_with(
             crate::readers::build(ty, cfg)?
         }
         "step" | "step_report" | "run" => crate::progress::build(ty, id, cfg)?,
+        crate::repeat::TYPE => crate::repeat::build(id, cfg)?,
         "wasm" => {
             let store = artifacts.ok_or(ConfigError::NoArtifactStore)?;
             Box::new(Wasm::new(WasmCfg::parse(cfg)?, store)?)

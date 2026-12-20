@@ -173,6 +173,28 @@ pub enum DefError {
     #[error("{at}: custom blocks nest too deep")]
     Walk { at: String },
 
+    // ----- a `repeat` (ADR 0076 §1); `node` is its id -----
+    #[error("nodes.{node}.block: required, the name of a custom block in blocks")]
+    RepeatBlock { node: String },
+    #[error("nodes.{node}.columns.{input}: {block} has no input {input}")]
+    RepeatColumn {
+        node: String,
+        block: String,
+        input: String,
+    },
+    /// A node that cannot run once per row inside a repeated block: a `run` (one per pipeline),
+    /// a `publish` (one name per flow), a `wasm` (its artifact is loaded at deploy) or another
+    /// `repeat`.
+    #[error(
+        "nodes.{inner}: a {ty} cannot be inside the block that {node} repeats \
+         (no run, publish, wasm or repeat runs once per row)"
+    )]
+    InRepeat {
+        node: String,
+        inner: String,
+        ty: String,
+    },
+
     // ----- the fields of `~def` -----
     #[error("id: {error}")]
     Id { error: KeyError },
@@ -423,11 +445,57 @@ pub struct FlowDef {
     pub edge_at: Vec<String>,
     /// The instances of custom blocks: instance id (`a1`, `a1/inner`) → block name.
     pub instances: BTreeMap<String, String>,
+    /// The `repeat` nodes (ADR 0076 §1): each one's inner block, placed once in `nodes` and
+    /// `edges` as a model under `<repeat>/`, so every check of the compiler (and the deploy
+    /// proofs) covers it. The model never runs: the runtime starts one copy per row.
+    pub repeats: BTreeMap<String, RepeatDef>,
     pub policy: Policy,
     pub maxperm: Perm,
     /// As received (CBOR map), for `~def` and storage.
     pub raw: Value,
 }
+
+/// The inner block of a `repeat` node, as its model sits in [`FlowDef::nodes`] (ADR 0076 §1).
+/// Ids and endpoints are relative to the repeat (`<inner>`, `b1/<inner>`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RepeatDef {
+    /// The custom block it repeats.
+    pub block: String,
+    /// The model's nodes.
+    pub nodes: Vec<String>,
+    /// The model's edges.
+    pub edges: Vec<Edge>,
+    /// Each input of the block: the plain inner inputs it feeds.
+    pub inputs: BTreeMap<String, Vec<Endpoint>>,
+    /// Each output of the block: the plain inner output it repeats, in the block's order.
+    pub outputs: Vec<(String, Endpoint)>,
+    /// The inputs a column of the row gives: input → column. Every other input is shared by
+    /// all instances (`shared.<input>` on the repeat).
+    pub columns: BTreeMap<String, String>,
+}
+
+impl FlowDef {
+    /// The repeat whose model holds `node` (a node id or a step's full name), if any.
+    pub fn repeat_of(&self, node: &str) -> Option<&str> {
+        self.repeats
+            .keys()
+            .find(|r| {
+                node.strip_prefix(r.as_str())
+                    .is_some_and(|x| x.starts_with('/'))
+            })
+            .map(String::as_str)
+    }
+
+    /// The nodes a run starts at once: every node but the models of the repeats.
+    pub fn running(&self) -> impl Iterator<Item = (&String, &NodeDef)> {
+        self.nodes
+            .iter()
+            .filter(|(id, _)| self.repeat_of(id).is_none())
+    }
+}
+
+/// The node type that runs one copy of a custom block per row of a table (ADR 0076 §1).
+pub const REPEAT: &str = crate::repeat::TYPE;
 
 /// The type prefix of an instance of a custom block: `block:<name>`.
 pub const BLOCK_PREFIX: &str = "block:";
@@ -825,6 +893,8 @@ struct Instance {
 struct Expander<'a> {
     blocks: &'a BTreeMap<String, BlockDef>,
     nodes: BTreeMap<String, RawNode>,
+    /// The `repeat` nodes met, with full ids: their endpoints resolved after the expansion.
+    repeats: Vec<(String, RepeatDef)>,
     /// Every edge as written, with full node ids, and where it was written.
     edges: Vec<(Edge, String)>,
     instances: BTreeMap<String, Instance>,
@@ -882,6 +952,7 @@ impl<'a> Expander<'a> {
         Self {
             blocks,
             nodes: BTreeMap::new(),
+            repeats: Vec::new(),
             edges: Vec::new(),
             instances: BTreeMap::new(),
             steps: std::cell::Cell::new(0),
@@ -914,7 +985,34 @@ impl<'a> Expander<'a> {
                 edge_at.push(at.clone());
             }
         }
+        self.resolve_repeats()?;
         Ok((edges, edge_at))
+    }
+
+    /// The endpoints of each repeat's inputs and outputs as plain inner ones, relative to the
+    /// repeat (a custom block inside the repeated block is inlined like any other).
+    fn resolve_repeats(&mut self) -> Result<()> {
+        let mut repeats = std::mem::take(&mut self.repeats);
+        for (path, r) in &mut repeats {
+            let at = format!("nodes.{path}");
+            let inside = format!("{path}/");
+            let rel = |e: Endpoint| Endpoint {
+                node: e.node.strip_prefix(&inside).unwrap_or(&e.node).to_owned(),
+                port: e.port,
+            };
+            for to in r.inputs.values_mut() {
+                let mut plain = Vec::new();
+                for t in std::mem::take(to) {
+                    self.targets(&t, &at, &mut plain, MAX_EDGES)?;
+                }
+                *to = plain.into_iter().map(rel).collect();
+            }
+            for (_, from) in &mut r.outputs {
+                *from = rel(self.source(from, &at)?);
+            }
+        }
+        self.repeats = repeats;
+        Ok(())
     }
 
     /// The nodes and edges of one level: the definition itself (`prefix` empty) or the
@@ -938,6 +1036,10 @@ impl<'a> Expander<'a> {
             // while the definition is expanded: a block that multiplies stops here
             if self.nodes.len() + self.instances.len() >= MAX_NODES {
                 return Err(DefError::ExpandedNodes);
+            }
+            if ty == REPEAT {
+                self.repeat(path, cfg, depth)?;
+                continue;
             }
             let Some(name) = ty.strip_prefix(BLOCK_PREFIX) else {
                 self.nodes.insert(path, (ty, cfg));
@@ -1039,6 +1141,100 @@ impl<'a> Expander<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// A `repeat` node at `path`: the node itself, and its block once as the model under
+    /// `<path>/`, with the constants of its `values` (ADR 0076 §1).
+    fn repeat(&mut self, path: String, cfg: Map, depth: usize) -> Result<()> {
+        use crate::repeat::decode;
+        let blocks = self.blocks;
+        let name = decode::block(&cfg)
+            .ok_or_else(|| DefError::RepeatBlock { node: path.clone() })?
+            .to_owned();
+        let def = blocks.get(&name).ok_or_else(|| DefError::UnknownBlock {
+            node: path.clone(),
+            block: name.clone(),
+        })?;
+        if depth >= MAX_BLOCK_DEPTH {
+            return Err(DefError::TooDeep {
+                node: path,
+                block: name,
+            });
+        }
+        // a field of the wrong type is refused at step 3 with the node's other fields
+        let columns = decode::columns(&cfg).unwrap_or_default();
+        if let Some(k) = columns
+            .keys()
+            .find(|k| def.inputs.iter().all(|i| i.name != **k))
+        {
+            return Err(DefError::RepeatColumn {
+                node: path,
+                block: name,
+                input: k.clone(),
+            });
+        }
+        let values = decode::values(&cfg)
+            .ok()
+            .flatten()
+            .cloned()
+            .unwrap_or_default();
+        if let Some(k) = values
+            .keys()
+            .find(|k| def.inputs.iter().all(|i| i.name != **k))
+        {
+            return Err(DefError::NoBlockInput {
+                node: path,
+                block: name,
+                input: k.clone(),
+            });
+        }
+        let mut inner = def.nodes.clone();
+        for input in &def.inputs {
+            let constant = values
+                .get(&input.name)
+                .filter(|v| **v != Value::Null)
+                .or(input.default.as_ref());
+            let Some(v) = constant else { continue };
+            for t in &input.to {
+                constant_into(&mut inner, t, v).map_err(|error| DefError::Constant {
+                    node: path.clone(),
+                    input: input.name.clone(),
+                    error,
+                })?;
+            }
+        }
+        let inside = format!("{path}/");
+        let full = |e: &Endpoint| Endpoint {
+            node: format!("{inside}{}", e.node),
+            port: e.port.clone(),
+        };
+        self.repeats.push((
+            path.clone(),
+            RepeatDef {
+                block: name.clone(),
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                inputs: def
+                    .inputs
+                    .iter()
+                    .map(|i| (i.name.clone(), i.to.iter().map(full).collect()))
+                    .collect(),
+                outputs: def
+                    .outputs
+                    .iter()
+                    .map(|o| (o.name.clone(), full(&o.from)))
+                    .collect(),
+                columns,
+            },
+        ));
+        self.nodes.insert(path, (REPEAT.to_owned(), cfg));
+        self.graph(
+            &inside,
+            inner,
+            &def.edges,
+            &format!("blocks.{name}.edges"),
+            depth + 1,
+        )
     }
 
     /// The plain output an edge from `e` reads: an instance's output is the inner output
@@ -1216,6 +1412,7 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
     }
     let mut x = Expander::new(&blocks);
     let (edges, edge_at) = x.run(top, &top_edges)?;
+    let repeats = models(std::mem::take(&mut x.repeats), &x.nodes, &edges)?;
     let instances = x
         .instances
         .iter()
@@ -1242,10 +1439,54 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
         edges,
         edge_at,
         instances,
+        repeats,
         policy,
         maxperm,
         raw: v.clone(),
     })
+}
+
+/// Each repeat with its model's nodes and edges (relative to it); a node that cannot run once
+/// per row inside a model is refused.
+fn models(
+    found: Vec<(String, RepeatDef)>,
+    nodes: &BTreeMap<String, RawNode>,
+    edges: &[Edge],
+) -> Result<BTreeMap<String, RepeatDef>> {
+    let mut out = BTreeMap::new();
+    for (path, mut r) in found {
+        let inside = format!("{path}/");
+        for (id, (ty, _)) in nodes.range(inside.clone()..) {
+            let Some(rel) = id.strip_prefix(&inside) else {
+                break;
+            };
+            if crate::repeat::NotRepeated::from_name(ty).is_some() {
+                return Err(DefError::InRepeat {
+                    node: path.clone(),
+                    inner: id.clone(),
+                    ty: ty.clone(),
+                });
+            }
+            r.nodes.push(rel.to_owned());
+        }
+        r.edges = edges
+            .iter()
+            .filter_map(|e| {
+                Some(Edge {
+                    from: Endpoint {
+                        node: e.from.node.strip_prefix(&inside)?.to_owned(),
+                        port: e.from.port.clone(),
+                    },
+                    to: Endpoint {
+                        node: e.to.node.strip_prefix(&inside)?.to_owned(),
+                        port: e.to.port.clone(),
+                    },
+                })
+            })
+            .collect();
+        out.insert(path, r);
+    }
+    Ok(out)
 }
 
 /// `policy` (spec 06): how a flow queues samples, flushes its state and restarts.
@@ -1319,10 +1560,13 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
     // 3. types and configs
     let mut ports = BTreeMap::new();
     for (id, n) in &def.nodes {
-        let p = nodes::ports(&n.ty, &n.cfg).map_err(|error| DefError::Node {
+        let mut p = nodes::ports(&n.ty, &n.cfg).map_err(|error| DefError::Node {
             node: id.clone(),
             error,
         })?;
+        if let Some(r) = def.repeats.get(id) {
+            p.inputs.extend(crate::repeat::shared_inputs(r));
+        }
         ports.insert(id.clone(), p);
     }
     // 4. edges → existing ports, compatible types

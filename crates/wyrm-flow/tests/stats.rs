@@ -498,3 +498,46 @@ async fn a_refused_draft_stays_shown_while_the_counters_move() {
     }
     env.stop().await;
 }
+
+/// ADR 0076 §1: the instances of a `repeat` count against the flow's bound of nodes (spec 06
+/// step 8, 1000), less what its other nodes take. A block of 400 nodes fits twice beside the
+/// flow's 2 nodes; the third row, a row with no key and a row whose key came already are
+/// refused and counted in `stats.rows_refused`; `count` says 2.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_past_the_bound_are_refused_and_counted() {
+    let env = Env::start("repeat-bound", Duration::from_millis(100)).await;
+    let inner: Vec<(String, Value)> = (0..400)
+        .map(|i| (format!("k{i}"), map(&[("type", s("constant"))])))
+        .collect();
+    let inner: Vec<(&str, Value)> = inner.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let row = |id: Value| Value::Map(std::collections::BTreeMap::from([("id".to_owned(), id)]));
+    let rows = Value::Array(vec![
+        row(s("a")),
+        row(s("b")),
+        row(s("c")),
+        row(Value::Null),
+        row(s("a")),
+    ]);
+    let def = map(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", map(&[("many", map(&[("nodes", map(&inner))]))])),
+        (
+            "nodes",
+            map(&[
+                ("rows", map(&[("type", s("const")), ("value", rows)])),
+                ("r", map(&[("type", s("repeat")), ("block", s("many"))])),
+            ]),
+        ),
+        ("edges", arr(&[edge("rows.out", "r.in")])),
+    ]);
+    let vals = env.vals("rep").await;
+    env.deploy(def).await;
+    let v = first(&vals, "rows refused", |v| {
+        at(v, &["stats", "rows_refused"]).is_some_and(|n| *n == Value::UInt(3))
+    })
+    .await;
+    // the model is in the compiled size once
+    assert_eq!(count(&v, &["stats", "nodes"]), 402);
+    env.stop().await;
+}

@@ -648,6 +648,171 @@ async fn flow_progress_steps_follow_action_blocks() {
     env.stop().await;
 }
 
+/// ADR 0076 §1: `repeat` through wyrmd. A flow `src` publishes a 3-row table; the flow `rep`
+/// repeats a block whose action block reports into its step `work` and commands the mock with
+/// its row's `n`. `progress/main` shows three instance steps go done and `repeated` counts 3
+/// of 3; when `src` drops a row, that row's step leaves the map.
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_repeat_steps_follow_rows() {
+    let env = Env::start("flow-repeat", MOCK).await;
+    let c = env.client().await;
+    let m = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let s = |x: &str| Value::from(x);
+    let arr = |xs: Vec<Value>| Value::Array(xs);
+    let at = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(mm) => mm.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let flows = format!("wy/{SITE}/dataflows");
+    let deploy = |def: Value| {
+        let c = c.clone();
+        let flows = flows.clone();
+        async move {
+            let proofs = wyrm_flow::command_targets(&def, SITE)
+                .unwrap()
+                .into_iter()
+                .map(|t| {
+                    let p = c.proof(&t).unwrap();
+                    (t, Value::Bytes(p))
+                })
+                .collect();
+            c.invoke_one(
+                &flows,
+                "deploy",
+                Value::Map(
+                    [
+                        ("def".to_owned(), def),
+                        ("proofs".to_owned(), Value::Map(proofs)),
+                    ]
+                    .into(),
+                ),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let source = |version: u64, keys: &[&str]| {
+        let rows = keys
+            .iter()
+            .map(|k| m(&[("id", s(k)), ("n", Value::UInt(1))]))
+            .collect();
+        m(&[
+            ("id", s("src")),
+            ("version", Value::UInt(version)),
+            (
+                "nodes",
+                m(&[
+                    ("t", m(&[("type", s("const")), ("value", arr(rows))])),
+                    ("rows", m(&[("type", s("publish")), ("node", s("rows"))])),
+                ]),
+            ),
+            ("edges", arr(vec![arr(vec![s("t.out"), s("rows.in")])])),
+        ])
+    };
+    let block = m(&[
+        (
+            "nodes",
+            m(&[
+                ("work", m(&[("type", s("step")), ("id", s("work"))])),
+                (
+                    "call",
+                    m(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("count")),
+                        ("args", m(&[("n", Value::UInt(1))])),
+                        ("step", s("work")),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "inputs",
+            arr(vec![m(&[("name", s("n")), ("to", s("call.in"))])]),
+        ),
+    ]);
+    let rep = m(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", m(&[("job", block)])),
+        (
+            "nodes",
+            m(&[
+                (
+                    "rows",
+                    m(&[
+                        ("type", s("subscribe")),
+                        ("key", s("dataflows/src/nodes/rows")),
+                    ]),
+                ),
+                (
+                    "r",
+                    m(&[
+                        ("type", s("repeat")),
+                        ("block", s("job")),
+                        ("columns", m(&[("n", s("n"))])),
+                    ]),
+                ),
+            ]),
+        ),
+        ("edges", arr(vec![arr(vec![s("rows.out"), s("r.in")])])),
+        ("permissions", m(&[("maxperm", s("write"))])),
+    ]);
+    // the block's one target, whatever the rows will be
+    assert_eq!(
+        wyrm_flow::command_targets(&rep, SITE).unwrap(),
+        [format!("wy/{SITE}/downstream/mock/~act/count")]
+    );
+    deploy(rep).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    deploy(source(1, &["a", "b", "c/d"])).await;
+    let progress = format!("{flows}/rep/progress/main");
+    let done = eventually("three instance steps done", 15, || async {
+        last_val(&c, &progress)
+            .await
+            .filter(|v| at(v, &["repeated", "r/work", "done"]) == Some(Value::UInt(3)))
+    })
+    .await;
+    for name in ["r/a/work", "r/b/work", "r/c%2Fd/work"] {
+        assert_eq!(
+            at(&done, &["steps", name, "state"]),
+            Some(s("done")),
+            "{done:?}"
+        );
+    }
+    assert_eq!(at(&done, &["state"]), Some(s("done")));
+    assert_eq!(
+        at(&done, &["repeated", "r/work", "instances"]),
+        Some(Value::UInt(3))
+    );
+    assert_eq!(
+        at(&done, &["repeated", "r/work", "keys", "c/d"]),
+        Some(s("r/c%2Fd/work"))
+    );
+    // a row goes: its step leaves the map
+    deploy(source(2, &["a", "c/d"])).await;
+    let after = eventually("b's step gone", 15, || async {
+        last_val(&c, &progress)
+            .await
+            .filter(|v| at(v, &["steps", "r/b/work"]).is_none())
+    })
+    .await;
+    assert_eq!(
+        at(&after, &["repeated", "r/work", "instances"]),
+        Some(Value::UInt(2))
+    );
+    assert_eq!(at(&after, &["steps", "r/a/work", "state"]), Some(s("done")));
+    env.stop().await;
+}
+
 /// ADR 0040 §3: a flow with a custom block through wyrmd. The block comes from the site's
 /// library (`put_block`, `get_block`) and is copied into the definition; its inner nodes run
 /// and show under `<instance>/<inner>`.

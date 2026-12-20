@@ -4100,6 +4100,10 @@ fn edges() -> Vec<Case> {
 /// the test and names the type.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "repeat",
+        "tests/flow.rs::repeat_runs_one_copy_per_row covers it",
+    ),
+    (
         "step",
         "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
     ),

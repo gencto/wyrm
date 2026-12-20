@@ -196,6 +196,17 @@ pub enum StepError {
     },
     #[error("nodes.{node}.step: no step {step} in this flow")]
     NoStep { node: String, step: String },
+    /// A reference from outside a repeated block to a step inside it: each row has its own
+    /// copy of that step, so the reference names none (ADR 0076 §1).
+    #[error(
+        "nodes.{node}.step: {step} is a step of every row of {repeat}; only a node inside \
+         that repeated block reports into it"
+    )]
+    IntoRepeat {
+        node: String,
+        step: String,
+        repeat: String,
+    },
     #[error("nodes.{node}: pipeline {pipeline} has the run block {other} too (one per pipeline)")]
     RunTwice {
         node: String,
@@ -286,11 +297,20 @@ pub fn check(def: &FlowDef) -> Result<(), StepError> {
         let Some(step) = decode::step_ref(&n.cfg) else {
             continue;
         };
-        if resolve_in(|f| steps.contains_key(f), node, step).is_none() {
+        let Some(full) = resolve_in(|f| steps.contains_key(f), node, step) else {
             return Err(StepError::NoStep {
                 node: node.clone(),
                 step: step.to_owned(),
             });
+        };
+        if let Some(r) = def.repeat_of(&full) {
+            if def.repeat_of(node) != Some(r) {
+                return Err(StepError::IntoRepeat {
+                    node: node.clone(),
+                    step: full,
+                    repeat: r.to_owned(),
+                });
+            }
         }
     }
     Ok(())
@@ -299,10 +319,15 @@ pub fn check(def: &FlowDef) -> Result<(), StepError> {
 /// The suffix of the second node a `step` or `run` block is in the cycle check: what its
 /// progress tells it (`~` is in no node id).
 const TOLD_HALF: &str = "~told";
+/// The suffix of the second node a `repeat` is in the cycle check: what its instances send
+/// back (its outputs).
+const OUT_HALF: &str = "~out";
 
-/// A node of the cycle check as the error shows it: a block's told half under its own id.
+/// A node of the cycle check as the error shows it: a block's half under its own id.
 pub fn shown(node: &str) -> &str {
-    node.strip_suffix(TOLD_HALF).unwrap_or(node)
+    node.strip_suffix(TOLD_HALF)
+        .or_else(|| node.strip_suffix(OUT_HALF))
+        .unwrap_or(node)
 }
 
 /// The links of the compiler's cycle check (step 5) with what step references add (ADR 0076).
@@ -314,6 +339,9 @@ pub fn shown(node: &str) -> &str {
 /// inputs) links to its step's and its pipeline's run's told node; a `run` (its `start`) links
 /// to its own and to every step of its pipeline. A reference that names no step makes no link
 /// (step 7c refuses it). Wired edges come first, as `(from, to)` node names.
+///
+/// A `repeat` is two nodes too (ADR 0076 §1): `<node>` takes its inputs and feeds the inputs of
+/// its model, `<node>~out` takes what the model's outputs send and sends the repeat's outputs.
 pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
     let told = |node: &str, port: &str| {
         let ty = def
@@ -321,6 +349,9 @@ pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
             .get(node)
             .map(|n| n.ty.as_str())
             .unwrap_or_default();
+        if ty == crate::def::REPEAT {
+            return format!("{node}{OUT_HALF}");
+        }
         let yes = match Block::from_name(ty) {
             Some(Block::Step) => StepOutput::from_name(port).is_some(),
             Some(Block::Run) => RunOutput::from_name(port).is_some(),
@@ -337,6 +368,18 @@ pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
         .iter()
         .map(|e| (told(&e.from.node, &e.from.port), e.to.node.clone()))
         .collect();
+    for (r, rd) in &def.repeats {
+        links.push((r.clone(), format!("{r}{OUT_HALF}")));
+        for t in rd.inputs.values().flatten() {
+            links.push((r.clone(), format!("{r}/{}", t.node)));
+        }
+        for (_, from) in &rd.outputs {
+            links.push((
+                told(&format!("{r}/{}", from.node), &from.port),
+                format!("{r}{OUT_HALF}"),
+            ));
+        }
+    }
     let mut steps: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     let mut runs: BTreeMap<&str, &str> = BTreeMap::new();
     for (node, n) in &def.nodes {
@@ -719,6 +762,10 @@ struct Pipeline {
     start: Option<u64>,
     end: Option<u64>,
     steps: BTreeMap<String, Step>,
+    /// The steps inside a repeated block (ADR 0076 §1), by their model's name
+    /// (`<repeat>/<id>`): each instance's row key and its step's full name
+    /// (`<repeat>/<segment>/<id>`), which is also in `steps`.
+    repeated: BTreeMap<String, BTreeMap<String, String>>,
     /// The `run` block of this pipeline, told every change of the run's state.
     block: Option<Inject>,
 }
@@ -742,6 +789,47 @@ impl Pipeline {
         }
     }
 
+    /// The aggregate of one repeated step over its instances: `{state, instances, done, failed,
+    /// running, keys}`. Its state is `running` while one runs, `failed` when one failed, `done`
+    /// when every one is done or cancelled, else `pending` (none yet, or none reached).
+    fn aggregate(&self, keys: &BTreeMap<String, String>) -> Value {
+        let states: Vec<StepState> = keys
+            .values()
+            .filter_map(|f| self.steps.get(f).map(|s| s.state))
+            .collect();
+        let count = |s: StepState| states.iter().filter(|x| **x == s).count() as u64;
+        let finished = states
+            .iter()
+            .filter(|x| matches!(x, StepState::Done | StepState::Cancelled))
+            .count();
+        let state = if count(StepState::Running) > 0 {
+            StepState::Running
+        } else if count(StepState::Failed) > 0 {
+            StepState::Failed
+        } else if !states.is_empty() && finished == states.len() {
+            StepState::Done
+        } else if finished > 0 {
+            StepState::Running
+        } else {
+            StepState::Pending
+        };
+        Value::Map(Map::from([
+            ("state".to_owned(), Value::from(state.name())),
+            ("instances".to_owned(), Value::UInt(states.len() as u64)),
+            ("done".to_owned(), Value::UInt(count(StepState::Done))),
+            ("failed".to_owned(), Value::UInt(count(StepState::Failed))),
+            ("running".to_owned(), Value::UInt(count(StepState::Running))),
+            (
+                "keys".to_owned(),
+                Value::Map(
+                    keys.iter()
+                        .map(|(k, f)| (k.clone(), Value::from(f.as_str())))
+                        .collect(),
+                ),
+            ),
+        ]))
+    }
+
     fn value(&self, name: &str) -> Value {
         let mut m = Map::from([
             ("pipeline".to_owned(), Value::from(name)),
@@ -763,8 +851,25 @@ impl Pipeline {
         if let Some(t) = self.end {
             m.insert("end".into(), Value::UInt(t));
         }
+        if !self.repeated.is_empty() {
+            let r = self
+                .repeated
+                .iter()
+                .map(|(model, keys)| (model.clone(), self.aggregate(keys)))
+                .collect();
+            m.insert("repeated".into(), Value::Map(r));
+        }
         Value::Map(m)
     }
+}
+
+/// A step inside a repeated block: its name below the repeat (`<id>`, `b1/<id>`), its
+/// pipeline and its `total`; each instance gets one.
+#[derive(Clone)]
+struct ModelStep {
+    rest: String,
+    pipeline: String,
+    total: Option<u64>,
 }
 
 /// One report into a step ([`Progress::report`]) at `now`.
@@ -786,6 +891,8 @@ struct Inner {
     pipelines: BTreeMap<String, Pipeline>,
     /// Each step's pipeline.
     owner: BTreeMap<String, String>,
+    /// The steps of each repeat's model (ADR 0076 §1).
+    models: BTreeMap<String, Vec<ModelStep>>,
     /// The pipelines changed since the last publication.
     dirty: BTreeSet<String>,
 }
@@ -832,9 +939,11 @@ impl Progress {
                     start: None,
                     end: None,
                     steps: BTreeMap::new(),
+                    repeated: BTreeMap::new(),
                     block: None,
                 });
         };
+        let mut models: BTreeMap<String, Vec<ModelStep>> = BTreeMap::new();
         for (node, n) in &def.nodes {
             let name = decode::pipeline(&n.cfg);
             match Block::from_name(&n.ty) {
@@ -844,8 +953,21 @@ impl Progress {
                     };
                     let full = full_name(node, id);
                     pipeline(&mut pipelines, name);
+                    let total = decode::total(&n.cfg).ok().flatten();
+                    // a step of a repeat's model is a step of each instance, none of its own
+                    if let Some(r) = def.repeat_of(&full) {
+                        let rest = full.get(r.len() + 1..).unwrap_or_default().to_owned();
+                        if let Some(p) = pipelines.get_mut(name) {
+                            p.repeated.insert(full.clone(), BTreeMap::new());
+                        }
+                        models.entry(r.to_owned()).or_default().push(ModelStep {
+                            rest,
+                            pipeline: name.to_owned(),
+                            total,
+                        });
+                        continue;
+                    }
                     if let Some(p) = pipelines.get_mut(name) {
-                        let total = decode::total(&n.cfg).ok().flatten();
                         p.steps.insert(full.clone(), Step::new(total));
                         owner.insert(full, name.to_owned());
                     }
@@ -867,6 +989,7 @@ impl Progress {
                 epoch: 0,
                 pipelines,
                 owner,
+                models,
                 dirty,
             }),
             changed: Notify::new(),
@@ -1102,19 +1225,107 @@ impl Progress {
         if let (true, Some(b)) = (s.state != before.0, &s.block) {
             tell.push((b.clone(), told(s.state.name(), run, run_epoch, false)));
         }
-        let derived = p.derived();
-        if p.state != derived {
-            p.state = derived;
-            p.end = (derived != RunState::Running).then_some(now);
-            if let Some(b) = &p.block {
-                tell.push((b.clone(), told(derived.name(), run, run_epoch, false)));
-            }
-            if self.log {
-                info!(target: LOG, flow = %self.flow, pipeline = %name, run, state = derived.name(), "run");
-            }
-        }
+        self.rederive(&name, p, now, tell);
         inner.dirty.insert(name);
         self.changed.notify_one();
+    }
+
+    /// The run's state from its steps again, told and logged when it changed.
+    fn rederive(&self, name: &str, p: &mut Pipeline, now: u64, tell: &mut Tell) {
+        let derived = p.derived();
+        if p.state == derived {
+            return;
+        }
+        let run = p.run;
+        p.state = derived;
+        p.end = (derived != RunState::Running).then_some(now);
+        if let Some(b) = &p.block {
+            tell.push((b.clone(), told(derived.name(), run, p.epoch, false)));
+        }
+        if self.log {
+            info!(target: LOG, flow = %self.flow, pipeline = %name, run, state = derived.name(), "run");
+        }
+    }
+
+    /// The steps of a new instance of `repeat`, keyed `key` and named by its `segment`
+    /// (ADR 0076 §1): one `pending` step per step of the model, `<repeat>/<segment>/<id>`. An
+    /// open run stays open; a finished one is not opened again (the rules of a report hold).
+    /// Called before the instance's nodes are built, so they find their steps.
+    pub fn add_instance(&self, repeat: &str, segment: &str, key: &str) {
+        let mut inner = self.lock();
+        let Some(model) = inner.models.get(repeat).cloned() else {
+            return;
+        };
+        for m in model {
+            let full = format!("{repeat}/{segment}/{}", m.rest);
+            let Some(p) = inner.pipelines.get_mut(&m.pipeline) else {
+                continue;
+            };
+            p.steps
+                .entry(full.clone())
+                .or_insert_with(|| Step::new(m.total));
+            p.repeated
+                .entry(format!("{repeat}/{}", m.rest))
+                .or_default()
+                .insert(key.to_owned(), full.clone());
+            inner.owner.insert(full, m.pipeline.clone());
+            inner.dirty.insert(m.pipeline);
+        }
+        drop(inner);
+        self.changed.notify_one();
+    }
+
+    /// An instance of `repeat` stopped (its key left the table): its steps leave the map. An
+    /// open run may end by it: the rest decides.
+    pub fn remove_instance(&self, repeat: &str, segment: &str) {
+        let mut tell = Tell::new();
+        {
+            let mut inner = self.lock();
+            let Some(model) = inner.models.get(repeat).cloned() else {
+                return;
+            };
+            let now = now_us();
+            let mut touched = BTreeSet::new();
+            for m in model {
+                let full = format!("{repeat}/{segment}/{}", m.rest);
+                inner.owner.remove(&full);
+                let Some(p) = inner.pipelines.get_mut(&m.pipeline) else {
+                    continue;
+                };
+                if p.steps.remove(&full).is_none() {
+                    continue;
+                }
+                if let Some(keys) = p.repeated.get_mut(&format!("{repeat}/{}", m.rest)) {
+                    keys.retain(|_, f| *f != full);
+                }
+                touched.insert(m.pipeline);
+            }
+            for name in &touched {
+                if let Some(p) = inner.pipelines.get_mut(name) {
+                    if p.state == RunState::Running {
+                        self.rederive(name, p, now, &mut tell);
+                    }
+                }
+            }
+            if touched.is_empty() {
+                return;
+            }
+            inner.dirty.extend(touched);
+        }
+        self.changed.notify_one();
+        self.send(tell);
+    }
+
+    /// The segments of the instances of `repeat` the progress holds now.
+    pub fn instances(&self, repeat: &str) -> BTreeSet<String> {
+        let inner = self.lock();
+        let below = format!("{repeat}/");
+        inner
+            .owner
+            .keys()
+            .filter_map(|f| f.strip_prefix(&below)?.split_once('/'))
+            .map(|(seg, _)| seg.to_owned())
+            .collect()
     }
 
     /// The map of `pipeline` as published (spec 06 0.2.41); `None`: no such pipeline.

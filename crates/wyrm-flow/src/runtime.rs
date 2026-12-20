@@ -4,7 +4,7 @@
 //! flow's [`FlowStats`] (ADR 0045), which the engine publishes in `~val.stats`.
 
 use crate::artifacts::Artifacts;
-use crate::def::{FlowDef, Overflow};
+use crate::def::{Endpoint, FlowDef, NodeDef, Overflow};
 use crate::nodes::{self, EchoOf, Io, Msg, Node, Out, Payload, Ports};
 use crate::progress::{CommandEvent, Progress};
 use crate::watch::Probe;
@@ -41,6 +41,9 @@ pub struct FlowStats {
     /// Config commands on a site below refused before they were sent: the deployer no longer
     /// holds `config` on the target (ADR 0075 §5). Each is an `error` event too.
     pub commands_refused: AtomicU64,
+    /// Rows a `repeat` gave no instance (ADR 0076 §1): a key that is none, too long or met
+    /// twice in one table, or the flow's bound of nodes reached. Counted per row of each table.
+    pub rows_refused: AtomicU64,
     /// Wall time (µs) when a node last took in a sample, 0 before the first one.
     pub last_sample_t: AtomicU64,
 }
@@ -56,6 +59,7 @@ pub struct StatsSnapshot {
     pub commands_ok: u64,
     pub commands_error: u64,
     pub commands_refused: u64,
+    pub rows_refused: u64,
     pub last_sample_t: u64,
 }
 
@@ -71,6 +75,7 @@ impl FlowStats {
             commands_ok: get(&self.commands_ok),
             commands_error: get(&self.commands_error),
             commands_refused: get(&self.commands_refused),
+            rows_refused: get(&self.rows_refused),
             last_sample_t: get(&self.last_sample_t),
         }
     }
@@ -254,6 +259,7 @@ pub struct Running {
     tasks: Vec<JoinHandle<()>>,
     pub states: States,
     pub inboxes: BTreeMap<String, Arc<Inbox>>,
+    ctx: Arc<RunCtx>,
 }
 
 /// Where an output's samples go: each edge's inbox and the input's name, shared with every
@@ -288,6 +294,15 @@ impl Running {
                 let _ = t.await;
             }
         }
+        // the instances of the repeats ended with their repeat's task: their tasks are aborted
+        let dying = std::mem::take(&mut *RunCtx::lock(&self.ctx.dying));
+        for t in dying {
+            if let Err(e) = t.await {
+                if !e.is_cancelled() {
+                    warn!(flow = %self.ctx.flow, "a node of a repeat's instance ended: {e}");
+                }
+            }
+        }
         self.states.clone()
     }
 }
@@ -299,15 +314,23 @@ impl Drop for Running {
         for t in &self.tasks {
             t.abort();
         }
+        for t in RunCtx::lock(&self.ctx.dying).iter() {
+            t.abort();
+        }
     }
 }
+
+/// How a run makes the I/O handle of a node, for the nodes it starts at once and for the
+/// instances of a `repeat` it starts later (ADR 0076 §1).
+pub type IoFor = Arc<dyn Fn(&str, nodes::Inject) -> Io + Send + Sync>;
 
 /// Start `def`. `restored`: states of unchanged nodes (same id and hash).
 /// `io_for(node)` builds each node's I/O handle. A node panic is reported
 /// on `panics` and stops this run. `wasm` nodes load from `artifacts`. The node
 /// tasks record into `probe` while a watch holds it open (ADR 0038 §3). `mode`: a deployed
 /// flow, or a preview whose sinks only report (ADR 0038 §5). The run counts into `stats`
-/// (ADR 0045) and reports its steps into `progress` (ADR 0076).
+/// (ADR 0045) and reports its steps into `progress` (ADR 0076). The models of the `repeat`
+/// nodes do not run: each repeat starts its instances itself.
 #[allow(
     clippy::too_many_arguments,
     reason = "one argument per part of a run (ADR 0038, 0045), each passed as is by its two callers (deploy and preview)"
@@ -316,7 +339,7 @@ pub fn start(
     def: &FlowDef,
     ports: &BTreeMap<String, Ports>,
     restored: &BTreeMap<String, (u32, Value)>,
-    io_for: impl Fn(&str, nodes::Inject) -> Io,
+    io_for: IoFor,
     panics: mpsc::UnboundedSender<String>,
     artifacts: Option<&Artifacts>,
     probe: Arc<Probe>,
@@ -324,24 +347,87 @@ pub fn start(
     stats: Arc<FlowStats>,
     progress: Arc<Progress>,
 ) -> Result<Running, nodes::ConfigError> {
-    let inboxes: BTreeMap<String, Arc<Inbox>> = def
-        .nodes
-        .keys()
-        .map(|id| {
-            (
-                id.clone(),
-                Inbox::new(def.policy.queue, def.policy.overflow, stats.clone()),
-            )
-        })
+    let (stop, stop_rx) = watch::channel(false);
+    let (flush, flush_rx) = watch::channel(0u64);
+    let running: Vec<(&String, &NodeDef)> = def.running().collect();
+    let ctx = Arc::new(RunCtx {
+        flow: def.id.clone(),
+        io_for,
+        panics,
+        probe,
+        mode: mode.clone(),
+        stats,
+        progress,
+        flush: flush_rx,
+        queue: def.policy.queue,
+        overflow: def.policy.overflow,
+        budget: Mutex::new(Budget::of(def, running.iter().map(|(_, n)| *n))),
+        dying: Mutex::new(Vec::new()),
+    });
+    let inboxes: BTreeMap<String, Arc<Inbox>> = running
+        .iter()
+        .map(|(id, _)| ((*id).clone(), ctx.inbox()))
         .collect();
-    let mut routes: HashMap<String, HashMap<String, Route>> = HashMap::new();
-    let mut echoes: HashMap<String, Echoes> = HashMap::new();
+    let mut wires = Wires::default();
     for e in &def.edges {
-        let from = &ports[&e.from.node];
-        let out = from.canon_output(&e.from.port);
-        if from.outputs.iter().all(|(n, _)| *n != out) {
-            if let Some(echo) = from.echo(&out) {
-                let mine = echoes.entry(e.from.node.clone()).or_default();
+        let (Some(from), Some(to)) = (ports.get(&e.from.node), inboxes.get(&e.to.node)) else {
+            continue; // an edge of a repeat's model
+        };
+        wires.add(&e.from, from, (to.clone(), Arc::from(e.to.port.as_str())));
+    }
+    let states: States = Arc::new(Mutex::new(BTreeMap::new()));
+    let wired: HashSet<&str> = def.edges.iter().map(|e| e.to.node.as_str()).collect();
+    let mut built: Vec<Built> = Vec::new();
+    for (id, n) in &running {
+        let restore = restored
+            .get(*id)
+            .filter(|(hash, _)| *hash == n.hash)
+            .map(|(_, st)| st);
+        let (mut node, counted) =
+            ctx.build(id, n, wired.contains(id.as_str()), restore, artifacts)?;
+        if let Some(r) = def.repeats.get(*id) {
+            node.instances(RepeatHost {
+                ctx: ctx.clone(),
+                template: Arc::new(Template::of(id, r, def, ports, inboxes[*id].clone())),
+            });
+        }
+        built.push(Built {
+            id: (*id).clone(),
+            hash: n.hash,
+            node,
+            counted,
+        });
+    }
+    let mut tasks = Vec::new();
+    for b in built {
+        let inbox = inboxes[&b.id].clone();
+        let wired = wires.take(&b.id);
+        tasks.push(ctx.spawn(b, inbox, wired, states.clone(), stop_rx.clone()));
+    }
+    Ok(Running {
+        stop,
+        flush,
+        tasks,
+        states,
+        inboxes,
+        ctx,
+    })
+}
+
+/// The routes and echoes of a set of node tasks, made from their edges.
+#[derive(Default)]
+struct Wires {
+    routes: HashMap<String, HashMap<String, Route>>,
+    echoes: HashMap<String, Echoes>,
+}
+
+impl Wires {
+    /// The output `from` (of a node with `ports`) sends to `to`; an echo output is built.
+    fn add(&mut self, from: &Endpoint, ports: &Ports, to: (Arc<Inbox>, Arc<str>)) {
+        let out = ports.canon_output(&from.port);
+        if ports.outputs.iter().all(|(n, _)| *n != out) {
+            if let Some(echo) = ports.echo(&out) {
+                let mine = self.echoes.entry(from.node.clone()).or_default();
                 match echo.of {
                     EchoOf::Input => {
                         mine.inputs.insert(out.clone());
@@ -351,70 +437,363 @@ pub fn start(
                 }
             }
         }
-        routes
-            .entry(e.from.node.clone())
+        self.routes
+            .entry(from.node.clone())
             .or_default()
             .entry(out)
             .or_default()
-            .push((inboxes[&e.to.node].clone(), Arc::from(e.to.port.as_str())));
+            .push(to);
     }
-    let states: States = Arc::new(Mutex::new(BTreeMap::new()));
-    let (stop, stop_rx) = watch::channel(false);
-    let (flush, flush_rx) = watch::channel(0u64);
-    let wired: std::collections::HashSet<&str> =
-        def.edges.iter().map(|e| e.to.node.as_str()).collect();
-    let mut built: Vec<(String, u32, Counted, Box<dyn Node>)> = Vec::new();
-    for (id, n) in &def.nodes {
-        let mut node = nodes::build_with(&n.ty, &def.id, id, &n.cfg, artifacts, mode)?;
+
+    fn take(&mut self, node: &str) -> (HashMap<String, Route>, Echoes) {
+        (
+            self.routes.remove(node).unwrap_or_default(),
+            self.echoes.remove(node).unwrap_or_default(),
+        )
+    }
+}
+
+/// What a run holds for the node tasks it starts, at once and later: the instances of a
+/// `repeat` (ADR 0076 §1) are started by the repeat while the run goes on.
+pub(crate) struct RunCtx {
+    flow: String,
+    io_for: IoFor,
+    panics: mpsc::UnboundedSender<String>,
+    probe: Arc<Probe>,
+    mode: nodes::Mode,
+    pub(crate) stats: Arc<FlowStats>,
+    pub(crate) progress: Arc<Progress>,
+    flush: watch::Receiver<u64>,
+    queue: usize,
+    overflow: Overflow,
+    /// What the instances may still take of the flow's bounds.
+    budget: Mutex<Budget>,
+    /// The tasks of stopped instances, aborted: [`Running::stop`] waits for them.
+    dying: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// The flow's bounds of spec 06 step 8 ([`crate::def::MAX_NODES`] nodes, each a task and a
+/// queue; [`crate::def::MAX_WINDOW_SAMPLES`] window samples), less what the nodes started at
+/// once take: what is left for the instances of the repeats, shared by all of them.
+struct Budget {
+    nodes: usize,
+    /// Routes: an instance's edges and outputs are routes like the flow's edges.
+    edges: usize,
+    samples: u64,
+}
+
+/// The window samples a set of nodes keeps at most.
+fn samples_of<'a>(nodes: impl Iterator<Item = &'a NodeDef>) -> u64 {
+    nodes
+        .filter(|n| n.ty == "window")
+        .map(|n| nodes::max_samples(&n.cfg).unwrap_or(u64::MAX))
+        .fold(0u64, u64::saturating_add)
+}
+
+impl Budget {
+    fn of<'a>(def: &FlowDef, running: impl Iterator<Item = &'a NodeDef> + Clone) -> Self {
+        let model = |n: &str| def.repeat_of(n).is_some();
+        let edges = def
+            .edges
+            .iter()
+            .filter(|e| !model(&e.from.node) && !model(&e.to.node))
+            .count();
+        Self {
+            nodes: crate::def::MAX_NODES.saturating_sub(running.clone().count()),
+            edges: crate::def::MAX_EDGES.saturating_sub(edges),
+            samples: crate::def::MAX_WINDOW_SAMPLES.saturating_sub(samples_of(running)),
+        }
+    }
+}
+
+impl RunCtx {
+    fn inbox(&self) -> Arc<Inbox> {
+        Inbox::new(self.queue, self.overflow, self.stats.clone())
+    }
+
+    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The node `id` of config `n`, ready to run, and where its task counts.
+    fn build(
+        &self,
+        id: &str,
+        n: &NodeDef,
+        wired: bool,
+        restored: Option<&Value>,
+        artifacts: Option<&Artifacts>,
+    ) -> Result<(Box<dyn Node>, Counted), nodes::ConfigError> {
+        let mut node = nodes::build_with(&n.ty, &self.flow, id, &n.cfg, artifacts, &self.mode)?;
         // no edge into it: a pure block calculates once at the start (spec 06 0.2.30)
-        if !wired.contains(id.as_str()) {
+        if !wired {
             node.unwired();
         }
-        if let Some((hash, st)) = restored.get(id) {
-            if *hash == n.hash {
-                node.restore(st);
-            }
+        if let Some(st) = restored {
+            node.restore(st);
         }
-        node.progress(&progress);
+        node.progress(&self.progress);
         let command = matches!(n.ty.as_str(), "invoke" | "set");
         // the action block's `step` field: its events report into that step (ADR 0076)
-        let step = command.then(|| progress.command_step(id, &n.cfg)).flatten();
+        let step = command
+            .then(|| self.progress.command_step(id, &n.cfg))
+            .flatten();
         let counted = Counted {
-            stats: stats.clone(),
+            stats: self.stats.clone(),
             command,
-            step: step.map(|s| (progress.clone(), s)),
+            step: step.map(|s| (self.progress.clone(), s)),
         };
-        built.push((id.clone(), n.hash, counted, node));
+        Ok((node, counted))
     }
-    let mut tasks = Vec::new();
-    for (id, hash, counted, node) in built {
-        let inbox = inboxes[&id].clone();
+
+    /// The task of one node.
+    fn spawn(
+        &self,
+        Built {
+            id,
+            hash,
+            node,
+            counted,
+        }: Built,
+        inbox: Arc<Inbox>,
+        (routes, echoes): (HashMap<String, Route>, Echoes),
+        states: States,
+        stop: watch::Receiver<bool>,
+    ) -> JoinHandle<()> {
         let inj_box = inbox.clone();
         let inject: nodes::Inject = Arc::new(move |port: &str, m: Msg| inj_box.push_now(port, m));
-        let io = io_for(&id, inject);
-        tasks.push(tokio::spawn(run_node(
-            id.clone(),
+        let io = (self.io_for)(&id, inject);
+        tokio::spawn(run_node(
+            id,
             hash,
             node,
             inbox,
-            routes.remove(&id).unwrap_or_default(),
-            echoes.remove(&id).unwrap_or_default(),
+            routes,
+            echoes,
             io,
-            states.clone(),
-            stop_rx.clone(),
-            flush_rx.clone(),
-            panics.clone(),
-            probe.clone(),
+            states,
+            stop,
+            self.flush.clone(),
+            self.panics.clone(),
+            self.probe.clone(),
             counted,
-        )));
+        ))
     }
-    Ok(Running {
-        stop,
-        flush,
-        tasks,
-        states,
-        inboxes,
-    })
+
+    /// Starts an instance of `t`'s block for the row key `key` (named `segment` in node ids
+    /// and step names) as its slot `slot` (ADR 0076 §1): its steps first, then its nodes.
+    fn instance(
+        self: &Arc<Self>,
+        t: &Template,
+        segment: &str,
+        key: &str,
+        slot: u64,
+    ) -> Result<Instance, Refused> {
+        {
+            let mut b = Self::lock(&self.budget);
+            let edges = t.edges.len() + t.outputs.len();
+            if b.nodes < t.nodes.len() || b.edges < edges || b.samples < t.samples {
+                return Err(Refused::Bound);
+            }
+            b.nodes -= t.nodes.len();
+            b.edges -= edges;
+            b.samples -= t.samples;
+        }
+        let mut inst = Instance {
+            ctx: self.clone(),
+            inboxes: HashMap::new(),
+            tasks: Vec::new(),
+            stop: watch::channel(false).0,
+            nodes: t.nodes.len(),
+            edges: t.edges.len() + t.outputs.len(),
+            samples: t.samples,
+        };
+        // the steps before the nodes: a reporter finds its step when it is built
+        self.progress.add_instance(&t.repeat, segment, key);
+        let prefix = format!("{}/{segment}/", t.repeat);
+        let mut wires = Wires::default();
+        for (rel, _) in &t.nodes {
+            inst.inboxes.insert(rel.clone(), self.inbox());
+        }
+        for e in &t.edges {
+            let (Some(from), Some(to)) = (t.ports.get(&e.from.node), inst.inboxes.get(&e.to.node))
+            else {
+                continue;
+            };
+            wires.add(&e.from, from, (to.clone(), Arc::from(e.to.port.as_str())));
+        }
+        for (name, from) in &t.outputs {
+            if let Some(ports) = t.ports.get(&from.node) {
+                let port = Arc::from(format!("{}{slot}.{name}", crate::repeat::OUT_PORT));
+                wires.add(from, ports, (t.back.clone(), port));
+            }
+        }
+        // an instance keeps its inner state while its key stays; none is persisted
+        let states: States = Arc::new(Mutex::new(BTreeMap::new()));
+        let mut built = Vec::new();
+        for (rel, n) in &t.nodes {
+            let id = format!("{prefix}{rel}");
+            match self.build(&id, n, t.wired.contains(rel), None, None) {
+                Ok((node, counted)) => built.push((
+                    rel,
+                    Built {
+                        id,
+                        hash: n.hash,
+                        node,
+                        counted,
+                    },
+                )),
+                Err(e) => {
+                    self.progress.remove_instance(&t.repeat, segment);
+                    return Err(Refused::Config(e));
+                }
+            }
+        }
+        let stop = inst.stop.subscribe();
+        for (rel, b) in built {
+            let Some(inbox) = inst.inboxes.get(rel).cloned() else {
+                continue;
+            };
+            let task = self.spawn(b, inbox, wires.take(rel), states.clone(), stop.clone());
+            inst.tasks.push(task);
+        }
+        Ok(inst)
+    }
+}
+
+/// A node built for its task.
+struct Built {
+    id: String,
+    hash: u32,
+    node: Box<dyn Node>,
+    counted: Counted,
+}
+
+/// Why a row got no instance.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    /// The flow's bound of nodes or window samples is reached ([`Budget`]).
+    Bound,
+    /// A node of the block is refused (the compiler checked the model: not expected).
+    Config(nodes::ConfigError),
+}
+
+/// The block a `repeat` runs per row, ready to start (ADR 0076 §1).
+pub(crate) struct Template {
+    /// The repeat's node id.
+    pub(crate) repeat: String,
+    /// The model's nodes by their id below the repeat.
+    nodes: Vec<(String, NodeDef)>,
+    ports: BTreeMap<String, Ports>,
+    edges: Vec<crate::def::Edge>,
+    /// Each input of the block: the inner inputs it feeds.
+    pub(crate) inputs: BTreeMap<String, Vec<Endpoint>>,
+    /// Each output of the block, in order, and the inner output it repeats.
+    pub(crate) outputs: Vec<(String, Endpoint)>,
+    /// The inner nodes an edge leads into.
+    wired: HashSet<String>,
+    /// The window samples one instance keeps at most.
+    samples: u64,
+    /// The repeat's own inbox: the instances' outputs come back there.
+    back: Arc<Inbox>,
+}
+
+impl Template {
+    fn of(
+        repeat: &str,
+        r: &crate::def::RepeatDef,
+        def: &FlowDef,
+        ports: &BTreeMap<String, Ports>,
+        back: Arc<Inbox>,
+    ) -> Self {
+        let full = |rel: &str| format!("{repeat}/{rel}");
+        let nodes: Vec<(String, NodeDef)> = r
+            .nodes
+            .iter()
+            .filter_map(|rel| Some((rel.clone(), def.nodes.get(&full(rel))?.clone())))
+            .collect();
+        let ports = r
+            .nodes
+            .iter()
+            .filter_map(|rel| Some((rel.clone(), ports.get(&full(rel))?.clone())))
+            .collect();
+        let mut wired: HashSet<String> = r.edges.iter().map(|e| e.to.node.clone()).collect();
+        wired.extend(r.inputs.values().flatten().map(|t| t.node.clone()));
+        Self {
+            repeat: repeat.to_owned(),
+            samples: samples_of(nodes.iter().map(|(_, n)| n)),
+            nodes,
+            ports,
+            edges: r.edges.clone(),
+            inputs: r.inputs.clone(),
+            outputs: r.outputs.clone(),
+            wired,
+            back,
+        }
+    }
+}
+
+/// One running instance of a repeated block: its node tasks end when it is dropped.
+pub(crate) struct Instance {
+    ctx: Arc<RunCtx>,
+    inboxes: HashMap<String, Arc<Inbox>>,
+    tasks: Vec<JoinHandle<()>>,
+    /// Never sent: its receivers are the tasks' stop (the tasks end by abort).
+    stop: watch::Sender<bool>,
+    nodes: usize,
+    edges: usize,
+    samples: u64,
+}
+
+impl Instance {
+    /// A sample into the inner inputs `to`.
+    pub(crate) fn feed(&self, to: &[Endpoint], m: &Msg) {
+        for t in to {
+            if let Some(i) = self.inboxes.get(&t.node) {
+                i.push_now(&t.port, m.clone());
+            }
+        }
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let mut dying = RunCtx::lock(&self.ctx.dying);
+        dying.retain(|t| !t.is_finished());
+        for t in self.tasks.drain(..) {
+            t.abort();
+            dying.push(t);
+        }
+        drop(dying);
+        let mut b = RunCtx::lock(&self.ctx.budget);
+        b.nodes += self.nodes;
+        b.edges += self.edges;
+        b.samples += self.samples;
+    }
+}
+
+/// What a `repeat` node gets from its run (ADR 0076 §1): its block, and how to start an
+/// instance of it.
+pub struct RepeatHost {
+    ctx: Arc<RunCtx>,
+    pub(crate) template: Arc<Template>,
+}
+
+impl RepeatHost {
+    pub(crate) fn start(&self, segment: &str, key: &str, slot: u64) -> Result<Instance, Refused> {
+        self.ctx.instance(&self.template, segment, key, slot)
+    }
+
+    pub(crate) fn progress(&self) -> &Arc<Progress> {
+        &self.ctx.progress
+    }
+
+    /// A row refused (a bad or repeated key, or the bound reached): counted in `~val.stats`.
+    pub(crate) fn refused(&self, n: u64) {
+        if n > 0 {
+            self.ctx.stats.rows_refused.fetch_add(n, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Where a node task counts (ADR 0045): the flow's stats, and whether its node is a
