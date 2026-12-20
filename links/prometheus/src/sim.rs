@@ -18,7 +18,6 @@
 //! auth ([`Exporter::require_auth`]); gzip when the client accepts it and
 //! [`Exporter::gzip`] is on.
 
-use std::fmt::Write as _;
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -92,6 +91,12 @@ impl Default for Exporter {
     }
 }
 
+/// One line of the exposition.
+fn line(b: &mut String, args: std::fmt::Arguments<'_>) {
+    b.push_str(&std::fmt::format(args));
+    b.push('\n');
+}
+
 impl Exporter {
     /// The exposition at the current state.
     pub fn body(&self) -> String {
@@ -102,58 +107,75 @@ impl Exporter {
         } else {
             "sim_requests_total"
         };
-        let _ = writeln!(b, "# HELP {total} Requests served.");
-        let _ = writeln!(b, "# TYPE {total} counter");
-        let _ = writeln!(
-            b,
-            "sim_requests_total{{path=\"/a\"}} {}",
-            fmt(self.counter_a)
+        line(&mut b, format_args!("# HELP {total} Requests served."));
+        line(&mut b, format_args!("# TYPE {total} counter"));
+        line(
+            &mut b,
+            format_args!("sim_requests_total{{path=\"/a\"}} {}", fmt(self.counter_a)),
         );
-        let _ = writeln!(
-            b,
-            "sim_requests_total{{path=\"/b\"}} {}",
-            fmt(self.counter_b)
+        line(
+            &mut b,
+            format_args!("sim_requests_total{{path=\"/b\"}} {}", fmt(self.counter_b)),
         );
-        let _ = writeln!(b, "# TYPE sim_temperature_celsius gauge");
+        line(&mut b, format_args!("# TYPE sim_temperature_celsius gauge"));
         if om {
-            let _ = writeln!(b, "# UNIT sim_temperature_celsius celsius");
+            line(
+                &mut b,
+                format_args!("# UNIT sim_temperature_celsius celsius"),
+            );
         }
-        let _ = writeln!(
-            b,
-            "sim_temperature_celsius{{instance=\"a\",sensor=\"t1\"}} {}",
-            fmt(self.temp_a)
+        line(
+            &mut b,
+            format_args!(
+                "sim_temperature_celsius{{instance=\"a\",sensor=\"t1\"}} {}",
+                fmt(self.temp_a)
+            ),
         );
-        let _ = writeln!(
-            b,
-            "sim_temperature_celsius{{sensor=\"t1\",instance=\"b\"}} {} 1700000000000",
-            fmt(self.temp_b)
+        line(
+            &mut b,
+            format_args!(
+                "sim_temperature_celsius{{sensor=\"t1\",instance=\"b\"}} {} 1700000000000",
+                fmt(self.temp_b)
+            ),
         );
-        let _ = writeln!(b, "# TYPE sim_latency_seconds histogram");
+        line(&mut b, format_args!("# TYPE sim_latency_seconds histogram"));
         for (le, c) in ["0.1", "0.5", "1", "+Inf"].iter().zip(self.buckets) {
-            let _ = writeln!(b, "sim_latency_seconds_bucket{{le=\"{le}\"}} {}", fmt(c));
+            line(
+                &mut b,
+                format_args!("sim_latency_seconds_bucket{{le=\"{le}\"}} {}", fmt(c)),
+            );
         }
-        let _ = writeln!(b, "sim_latency_seconds_sum 4.5");
-        let _ = writeln!(b, "sim_latency_seconds_count {}", fmt(self.buckets[3]));
-        let _ = writeln!(b, "# TYPE sim_rpc_seconds summary");
-        let _ = writeln!(b, "sim_rpc_seconds{{quantile=\"0.5\"}} 0.05");
-        let _ = writeln!(b, "sim_rpc_seconds{{quantile=\"0.9\"}} 0.2");
-        let _ = writeln!(b, "sim_rpc_seconds_sum 12.5");
-        let _ = writeln!(b, "sim_rpc_seconds_count 100");
-        let _ = writeln!(
-            b,
-            "sim_escaped{{text=\"a \\\"quoted\\\" \\\\ value\\nnext\"}} 1"
+        line(&mut b, format_args!("sim_latency_seconds_sum 4.5"));
+        line(
+            &mut b,
+            format_args!("sim_latency_seconds_count {}", fmt(self.buckets[3])),
         );
-        let _ = writeln!(b, "sim_nan NaN");
+        line(&mut b, format_args!("# TYPE sim_rpc_seconds summary"));
+        line(
+            &mut b,
+            format_args!("sim_rpc_seconds{{quantile=\"0.5\"}} 0.05"),
+        );
+        line(
+            &mut b,
+            format_args!("sim_rpc_seconds{{quantile=\"0.9\"}} 0.2"),
+        );
+        line(&mut b, format_args!("sim_rpc_seconds_sum 12.5"));
+        line(&mut b, format_args!("sim_rpc_seconds_count 100"));
+        line(
+            &mut b,
+            format_args!("sim_escaped{{text=\"a \\\"quoted\\\" \\\\ value\\nnext\"}} 1"),
+        );
+        line(&mut b, format_args!("sim_nan NaN"));
         if self.fail == Fail::Malformed {
-            let _ = writeln!(b, "9broken 1");
-            let _ = writeln!(b, "sim_broken{{l=\"x}} 1");
-            let _ = writeln!(b, "sim_broken_value abc");
+            line(&mut b, format_args!("9broken 1"));
+            line(&mut b, format_args!("sim_broken{{l=\"x}} 1"));
+            line(&mut b, format_args!("sim_broken_value abc"));
         }
         for l in &self.extra {
-            let _ = writeln!(b, "{l}");
+            line(&mut b, format_args!("{l}"));
         }
         if om {
-            let _ = writeln!(b, "# EOF");
+            line(&mut b, format_args!("# EOF"));
         }
         b
     }
@@ -266,7 +288,9 @@ async fn serve(mut s: TcpStream, st: Shared) {
         Fail::Disconnect => return,
         Fail::Silent => {
             // Hold the connection until the client drops it.
-            let _ = s.read(&mut buf).await;
+            if let Err(e) = s.read(&mut buf).await {
+                tracing::debug!("prometheus sim: read: {e}");
+            }
             return;
         }
         Fail::Error500 => {
@@ -349,5 +373,7 @@ async fn serve(mut s: TcpStream, st: Shared) {
             }
         }
     }
-    let _ = s.shutdown().await;
+    if let Err(e) = s.shutdown().await {
+        tracing::debug!("prometheus sim: shutdown: {e}");
+    }
 }
