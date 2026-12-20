@@ -25,7 +25,34 @@ enum _Kind { text, number, flag, nil, nested }
 /// A cell as the grid shows it: the `text` on its one line, how many `more`
 /// lines a text has, and the whole value as a `tip` when the line does not
 /// say it all.
-typedef _Shown = ({String text, _Kind kind, int more, String? tip});
+final class _Shown {
+  const _Shown({
+    required this.text,
+    required this.kind,
+    required this.more,
+    required this.tip,
+  });
+
+  final String text;
+  final _Kind kind;
+  final int more;
+  final String? tip;
+}
+
+/// A cell of the grid: row [r] of the table, column [c].
+final class _At {
+  const _At(this.r, this.c);
+
+  final int r;
+  final int c;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _At && other.r == r && other.c == c;
+
+  @override
+  int get hashCode => Object.hash(r, c);
+}
 
 /// A table in a grid (docs/studio.md §6.8): a sticky header of the column
 /// names, a row number in the gutter, cells by type (a number right-aligned,
@@ -106,7 +133,7 @@ class TableGridState extends State<TableGrid> {
 
   /// The selected cell: its row (an index of the table, not of the
   /// filtered rows) and column.
-  (int, int)? _sel;
+  _At? _sel;
   var _editing = false;
 
   /// The column whose name is edited.
@@ -133,10 +160,10 @@ class TableGridState extends State<TableGrid> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.table, widget.table)) {
       _refilter();
-      if (_sel case (final r, final c)) {
+      if (_sel case _At(:final r, :final c)) {
         _sel = _t.rows.isEmpty || _t.columns.isEmpty
             ? null
-            : (
+            : _At(
                 r.clamp(0, _t.rows.length - 1),
                 c.clamp(0, _t.columns.length - 1),
               );
@@ -162,21 +189,26 @@ class TableGridState extends State<TableGrid> {
 
   _Shown _show(int c, CellVm v) {
     if (widget.cellText?.call(_t.columns[c], v) case final own?) {
-      return (text: own, kind: .number, more: 0, tip: '${v.raw}');
+      return _Shown(text: own, kind: .number, more: 0, tip: '${v.raw}');
     }
     switch (v) {
       case NullCell():
-        return (text: 'null', kind: .nil, more: 0, tip: null);
+        return const _Shown(text: 'null', kind: .nil, more: 0, tip: null);
       case FlagCell(:final value):
-        return (text: '$value', kind: .flag, more: 0, tip: null);
+        return _Shown(text: '$value', kind: .flag, more: 0, tip: null);
       case NumberCell(:final value):
-        return (text: '$value', kind: .number, more: 0, tip: null);
+        return _Shown(text: '$value', kind: .number, more: 0, tip: null);
       case TextCell(text: final s):
         final nl = s.indexOf('\n');
         if (nl < 0) {
-          return (text: s, kind: .text, more: 0, tip: s.length > 40 ? s : null);
+          return _Shown(
+            text: s,
+            kind: .text,
+            more: 0,
+            tip: s.length > 40 ? s : null,
+          );
         }
-        return (
+        return _Shown(
           text: s.substring(0, nl),
           kind: .text,
           more: '\n'.allMatches(s).length,
@@ -186,21 +218,21 @@ class TableGridState extends State<TableGrid> {
         final hex = [
           for (final x in b.take(16)) x.toRadixString(16).padLeft(2, '0'),
         ].join(' ');
-        return (
+        return _Shown(
           text: b.length > 16 ? '$hex …' : hex,
           kind: .nested,
           more: 0,
           tip: S.current.sizeBytes(b.length),
         );
       case MapCell() || ListCell():
-        return (
+        return _Shown(
           text: cellEditText(v),
           kind: .nested,
           more: 0,
           tip: clipTip(_pretty(v)),
         );
       case OtherCell(:final text):
-        return (text: text, kind: .text, more: 0, tip: null);
+        return _Shown(text: text, kind: .text, more: 0, tip: null);
     }
   }
 
@@ -316,7 +348,7 @@ class TableGridState extends State<TableGrid> {
     if (!_editable || sel == null) {
       return;
     }
-    final (r, c) = sel;
+    final _At(:r, :c) = sel;
     _text.text = typed ?? cellEditText(_t.cell(r, c));
     _text.selection = .collapsed(offset: _text.text.length);
     setState(() {
@@ -382,7 +414,7 @@ class TableGridState extends State<TableGrid> {
     if (!_editing || sel == null) {
       return true;
     }
-    final (r, c) = sel;
+    final _At(:r, :c) = sel;
     final was = _t.cell(r, c);
     final v = typedCell(
       _text.text,
@@ -412,7 +444,7 @@ class TableGridState extends State<TableGrid> {
   }
 
   void _clear() {
-    if (_sel case (final r, final c) when _editable) {
+    if (_sel case _At(:final r, :final c) when _editable) {
       _apply(
         setCell(
           _t,
@@ -426,12 +458,12 @@ class TableGridState extends State<TableGrid> {
 
   void _addRow() {
     final at = switch (_sel) {
-      (final r, _) => r + 1,
+      _At(:final r) => r + 1,
       null => _t.rows.length,
     };
     _apply(
       addRow(_t, at: at),
-      then: () => _sel = (at, _sel?.$2 ?? 0),
+      then: () => _sel = _At(at, _sel?.c ?? 0),
     );
     if (_filter.text.isNotEmpty) {
       // A new row matches no filter: show it.
@@ -440,14 +472,14 @@ class TableGridState extends State<TableGrid> {
   }
 
   void _removeRow() {
-    if (_sel case (final r, _)) {
+    if (_sel case _At(:final r)) {
       _apply(removeRow(_t, r));
     }
   }
 
   void _addColumn() {
     final at = switch (_sel) {
-      (_, final c) => c + 1,
+      _At(:final c) => c + 1,
       null => _t.columns.length,
     };
     final e = addColumn(_t, newColumnName(_t), at: at);
@@ -463,7 +495,7 @@ class TableGridState extends State<TableGrid> {
   }
 
   void _removeColumn() {
-    if (_sel case (_, final c)) {
+    if (_sel case _At(:final c)) {
       _apply(removeColumn(_t, c));
     }
   }
@@ -471,14 +503,14 @@ class TableGridState extends State<TableGrid> {
   // ---------- moving ----------
 
   void _select(int r, int c) {
-    if (_editing && _sel == (r, c)) {
+    if (_editing && _sel == _At(r, c)) {
       // A click in the cell being edited moves the caret.
       return;
     }
     if (_editing || _naming != null) {
       commit();
     }
-    setState(() => _sel = (r, c));
+    setState(() => _sel = _At(r, c));
     _focus.requestFocus();
   }
 
@@ -488,15 +520,15 @@ class TableGridState extends State<TableGrid> {
     }
     final sel = _sel;
     if (sel == null) {
-      setState(() => _sel = (_shown.first, 0));
+      setState(() => _sel = _At(_shown.first, 0));
       _reveal();
       return;
     }
-    final (r, c) = sel;
+    final _At(:r, :c) = sel;
     final at = _shown.indexOf(r);
     final pos = ((at < 0 ? 0 : at) + dr).clamp(0, _shown.length - 1);
     setState(
-      () => _sel = (_shown[pos], (c + dc).clamp(0, _t.columns.length - 1)),
+      () => _sel = _At(_shown[pos], (c + dc).clamp(0, _t.columns.length - 1)),
     );
     _reveal();
   }
@@ -507,7 +539,7 @@ class TableGridState extends State<TableGrid> {
     if (sel == null) {
       return;
     }
-    final (r, c) = sel;
+    final _At(:r, :c) = sel;
     if (_v.hasClients) {
       final top = _shown.indexOf(r) * _rowH;
       final view = _v.position.viewportDimension;
@@ -764,7 +796,7 @@ class TableGridState extends State<TableGrid> {
         if (widget.renamable)
           PopupMenuItem(
             enabled: sel != null,
-            value: () => _beginName(sel!.$2),
+            value: () => _beginName(sel!.c),
             child: Text(
               s.tableRenameColumn,
               style: const TextStyle(fontSize: FontSizes.md),
@@ -804,7 +836,7 @@ class TableGridState extends State<TableGrid> {
 
   Widget _header(BuildContext context) {
     final c = context.colors;
-    final selCol = _sel?.$2;
+    final selCol = _sel?.c;
     return Container(
       height: _headH,
       decoration: BoxDecoration(
@@ -881,7 +913,7 @@ class TableGridState extends State<TableGrid> {
   Widget _row(BuildContext context, int r) {
     final c = context.colors;
     final sel = _sel;
-    final lit = sel?.$1 == r;
+    final lit = sel?.r == r;
     return DecoratedBox(
       key: ValueKey('table-row-$r'),
       decoration: BoxDecoration(
@@ -902,7 +934,7 @@ class TableGridState extends State<TableGrid> {
             ),
           ),
           for (var i = 0; i < _t.columns.length; i++)
-            _cell(context, r, i, selected: lit && sel?.$2 == i),
+            _cell(context, r, i, selected: lit && sel?.c == i),
         ],
       ),
     );

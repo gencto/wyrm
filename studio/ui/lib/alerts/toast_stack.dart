@@ -4,7 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../dialogs/error_dialog.dart' show errorTone;
+import '../dialogs/error_dialog.dart' show ToneColors, errorTone;
 import '../dialogs/error_said.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
@@ -312,7 +312,7 @@ class _ToastState extends State<_Toast> {
   Widget build(BuildContext context) {
     final vm = widget.vm;
     final c = context.colors;
-    final (fg, bg) = errorTone(c, vm.tone);
+    final ToneColors(mark: fg, ground: bg) = errorTone(c, vm.tone);
     final line = switch (vm.tone) {
       .warn => c.warnLine,
       .bad => c.badLine,

@@ -133,10 +133,18 @@ class _Mark extends CustomPainter {
             );
       final scale = phase == null
           ? 1.0
-          : keyframes(phase, const [(0, 1), (.5, 1.18), (1, 1)]);
+          : keyframes(phase, const [
+              Keyframe(0, 1),
+              Keyframe(.5, 1.18),
+              Keyframe(1, 1),
+            ]);
       final opacity = phase == null
           ? 1.0
-          : keyframes(phase, const [(0, .9), (.5, 1), (1, .9)]);
+          : keyframes(phase, const [
+              Keyframe(0, .9),
+              Keyframe(.5, 1),
+              Keyframe(1, .9),
+            ]);
       // The board fades the circle as one element: fill and ring together.
       canvas
         ..saveLayer(

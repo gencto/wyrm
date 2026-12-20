@@ -46,6 +46,16 @@ final class TrendWindow {
 
   final int start;
   final int end;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrendWindow && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+
+  @override
+  String toString() => 'TrendWindow($start, $end)';
 }
 
 /// An action on [row] of [owner]: a row of a flow block (`onRowAction(block,

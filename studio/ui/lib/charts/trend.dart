@@ -321,9 +321,56 @@ class Trend extends StatefulWidget {
 
 enum _Part { left, right, window, fresh }
 
+/// The band a drag on the plot spans: fractions of its width.
+final class _Band {
+  const _Band(this.left, this.right);
+
+  final double left;
+  final double right;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Band && other.left == left && other.right == right;
+
+  @override
+  int get hashCode => Object.hash(left, right);
+}
+
+/// The last click on the plot: when, and where (px).
+final class _Click {
+  const _Click(this.at, this.x);
+
+  final DateTime at;
+  final double x;
+}
+
+/// A drag on the brush: the [part] it took, where it started ([t0]) and
+/// the window then ([a0]…[b0]).
+final class _Drag {
+  const _Drag(
+    this.part, {
+    required this.t0,
+    required this.a0,
+    required this.b0,
+  });
+
+  final _Part part;
+  final int t0;
+  final int a0;
+  final int b0;
+}
+
+/// A label under the plot or the brush, [at] a fraction of its width.
+final class _Tick {
+  const _Tick(this.at, this.label);
+
+  final double at;
+  final String label;
+}
+
 class _TrendState extends State<Trend> {
   late final _hover = ValueNotifier<int?>(widget.initialHover);
-  final _band = ValueNotifier<(double, double)?>(null);
+  final _band = ValueNotifier<_Band?>(null);
   late int? _marker = widget.initialMarker;
   final _plotFocus = FocusNode(debugLabel: 'trend plot');
   final _leftFocus = FocusNode(debugLabel: 'trend window start');
@@ -331,9 +378,9 @@ class _TrendState extends State<Trend> {
   late var _geo = _Geo(widget.vm);
 
   double? _downX;
-  (DateTime, double)? _lastClick;
+  _Click? _lastClick;
   double? _pinch;
-  ({_Part part, int t0, int a0, int b0})? _drag;
+  _Drag? _drag;
   MouseCursor _brushCursor = SystemMouseCursors.precise;
 
   TrendVm get vm => widget.vm;
@@ -382,7 +429,7 @@ class _TrendState extends State<Trend> {
   ).clamp(vm.windowStart, vm.windowEnd);
 
   void _window(int a, int b) {
-    final (x, y) = clampWindow(
+    final TrendWindow(start: x, end: y) = clampWindow(
       a,
       b,
       vm.rangeStart,
@@ -724,7 +771,7 @@ class _TrendState extends State<Trend> {
 
   /// Five labels under the plot; the first and a midnight one carry the
   /// weekday.
-  List<(double, String)> _plotTicks() {
+  List<_Tick> _plotTicks() {
     if (vm.loading) {
       return const [];
     }
@@ -735,7 +782,7 @@ class _TrendState extends State<Trend> {
           final t = _snap(vm.windowStart + (_span * k / 4).round());
           final d = _dt(t);
           final hm = f.clock(d);
-          return (
+          return _Tick(
             k / 4,
             // a compact chart (no brush) is too narrow for the day at
             // its start: the header names it
@@ -745,9 +792,9 @@ class _TrendState extends State<Trend> {
     ];
   }
 
-  List<(double, String)> _brushTicks(S s) => [
+  List<_Tick> _brushTicks(S s) => [
     for (var k = 0; k < 5; k++)
-      (
+      _Tick(
         k / 4,
         k == 4 && vm.endsNow
             ? s.trendNow
@@ -762,11 +809,11 @@ class _TrendState extends State<Trend> {
       ),
   ];
 
-  Widget _ticks(List<(double, String)> ticks, TextStyle style) => LayoutBuilder(
+  Widget _ticks(List<_Tick> ticks, TextStyle style) => LayoutBuilder(
     builder: (context, box) => Stack(
       clipBehavior: .none,
       children: [
-        for (final (i, (f, label)) in ticks.indexed)
+        for (final (i, _Tick(at: f, :label)) in ticks.indexed)
           Positioned(
             left: f * box.maxWidth,
             top: 0,
@@ -927,7 +974,7 @@ class _TrendState extends State<Trend> {
     final x = e.localPosition.dx.clamp(0.0, w);
     final l = math.min(d, x) / w;
     final r = math.max(d, x) / w;
-    _band.value = r - l > 0.005 ? (l, r) : null;
+    _band.value = r - l > 0.005 ? _Band(l, r) : null;
   }
 
   void _plotUp(PointerUpEvent e, double w) {
@@ -940,7 +987,7 @@ class _TrendState extends State<Trend> {
     }
     final x = e.localPosition.dx.clamp(0.0, w);
     if ((x - d).abs() / w > 0.01 && band != null) {
-      _window(_tAt(band.$1 * w, w), _tAt(band.$2 * w, w));
+      _window(_tAt(band.left * w, w), _tAt(band.right * w, w));
       return;
     }
     if (_geo.shown.isEmpty) {
@@ -955,12 +1002,12 @@ class _TrendState extends State<Trend> {
     final now = DateTime.now();
     final last = _lastClick;
     if (last != null &&
-        now.difference(last.$1) < kDoubleTapTimeout &&
-        (last.$2 - x).abs() < 4) {
+        now.difference(last.at) < kDoubleTapTimeout &&
+        (last.x - x).abs() < 4) {
       _lastClick = null;
       widget.onReset?.call();
     } else {
-      _lastClick = (now, x);
+      _lastClick = _Click(now, x);
     }
   }
 
@@ -969,7 +1016,7 @@ class _TrendState extends State<Trend> {
       return;
     }
     final at = _tAt(e.localPosition.dx, w);
-    final (a, b) = zoomWindow(
+    final TrendWindow(start: a, end: b) = zoomWindow(
       vm.windowStart,
       vm.windowEnd,
       at,
@@ -985,8 +1032,8 @@ class _TrendState extends State<Trend> {
     }
     _pinch = e.scale;
     final at = _tAt(e.localPosition.dx, w);
-    final (a, b) = zoomWindow(vm.windowStart, vm.windowEnd, at, last / e.scale);
-    _window(a, b);
+    final z = zoomWindow(vm.windowStart, vm.windowEnd, at, last / e.scale);
+    _window(z.start, z.end);
   }
 
   KeyEventResult _plotKey(KeyEvent e) {
@@ -1044,8 +1091,8 @@ class _TrendState extends State<Trend> {
                       ),
                   if (band != null)
                     Positioned(
-                      left: band.$1 * w,
-                      width: (band.$2 - band.$1) * w,
+                      left: band.left * w,
+                      width: (band.right - band.left) * w,
                       top: 0,
                       bottom: 0,
                       child: DecoratedBox(
@@ -1517,7 +1564,7 @@ class _TrendState extends State<Trend> {
     final x = e.localPosition.dx;
     final t = _tRange(x, w);
     final part = _partAt(x, l, r);
-    _drag = (part: part, t0: t, a0: vm.windowStart, b0: vm.windowEnd);
+    _drag = _Drag(part, t0: t, a0: vm.windowStart, b0: vm.windowEnd);
     switch (part) {
       case .left:
         _leftFocus.requestFocus();

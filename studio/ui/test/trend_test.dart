@@ -4,6 +4,7 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/charts/trend_scale.dart';
+import 'package:ui/models/value_changed.dart';
 
 import 'frames/harness.dart';
 import 'frames/trend.dart';
@@ -100,10 +101,10 @@ void main() {
   });
 
   test('the window stays in the range and keeps its minimum', () {
-    expect(clampWindow(-10, 20, 0, 100, 10), (0, 30));
-    expect(clampWindow(90, 120, 0, 100, 10), (70, 100));
-    expect(clampWindow(50, 52, 0, 100, 10), (46, 56));
-    expect(zoomWindow(0, 100, 50, 0.5), (25, 75));
+    expect(clampWindow(-10, 20, 0, 100, 10), const TrendWindow(0, 30));
+    expect(clampWindow(90, 120, 0, 100, 10), const TrendWindow(70, 100));
+    expect(clampWindow(50, 52, 0, 100, 10), const TrendWindow(46, 56));
+    expect(zoomWindow(0, 100, 50, 0.5), const TrendWindow(25, 75));
   });
 
   group('gestures', () {

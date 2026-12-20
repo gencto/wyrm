@@ -19,13 +19,21 @@ import '../theme/typography.dart';
 /// The tone of an error surface (docs/design/specs/errors.md §1): the
 /// colour of its mark and the ground under it. `neutral` is the grey of
 /// *busy* and *gone* (`text3` on `ground4`).
-(Color, Color) errorTone(AppColors c, Tone tone) => switch (tone) {
-  .warn => (c.warn, c.warnTint),
-  .ember => (c.emberSoft, c.emberTint),
-  .bad => (c.bad, c.badTint),
-  .good => (c.good, c.goodTint),
-  .neutral => (c.text3, c.ground4),
+ToneColors errorTone(AppColors c, Tone tone) => switch (tone) {
+  .warn => ToneColors(c.warn, c.warnTint),
+  .ember => ToneColors(c.emberSoft, c.emberTint),
+  .bad => ToneColors(c.bad, c.badTint),
+  .good => ToneColors(c.good, c.goodTint),
+  .neutral => ToneColors(c.text3, c.ground4),
 };
+
+/// The two colours of a tone: its [mark] and the [ground] under it.
+final class ToneColors {
+  const ToneColors(this.mark, this.ground);
+
+  final Color mark;
+  final Color ground;
+}
 
 /// One row of Details: `Status` · `permission_denied (0x21)`.
 final class ErrorRowVm extends Equatable {
@@ -222,7 +230,7 @@ class _ErrorDialogState extends State<ErrorDialog> {
   Widget build(BuildContext context) {
     final vm = widget.vm;
     final c = context.colors;
-    final (fg, bg) = errorTone(c, vm.tone);
+    final ToneColors(mark: fg, ground: bg) = errorTone(c, vm.tone);
     final counting = _left > 0;
     return CallbackShortcuts(
       bindings: {

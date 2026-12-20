@@ -120,13 +120,28 @@ class _WyrmLoaderState extends State<WyrmLoader>
   }) {
     final y = phase == null
         ? 0.0
-        : keyframes(phase, const [(0, 0), (.35, -6), (.7, 0), (1, 0)]);
+        : keyframes(phase, const [
+            Keyframe(0, 0),
+            Keyframe(.35, -6),
+            Keyframe(.7, 0),
+            Keyframe(1, 0),
+          ]);
     final scale = phase == null
         ? 1.0
-        : keyframes(phase, const [(0, 1), (.35, 1.28), (.7, 1), (1, 1)]);
+        : keyframes(phase, const [
+            Keyframe(0, 1),
+            Keyframe(.35, 1.28),
+            Keyframe(.7, 1),
+            Keyframe(1, 1),
+          ]);
     final opacity = phase == null
         ? 1.0
-        : keyframes(phase, const [(0, .4), (.35, 1), (.7, .7), (1, .4)]);
+        : keyframes(phase, const [
+            Keyframe(0, .4),
+            Keyframe(.35, 1),
+            Keyframe(.7, .7),
+            Keyframe(1, .4),
+          ]);
     return Transform.translate(
       offset: Offset(0, y),
       child: Transform.scale(

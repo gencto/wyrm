@@ -72,20 +72,28 @@ double loopPhase(double value, Duration period, [Duration delay = .zero]) {
   return x - x.floorToDouble();
 }
 
-/// The value of a CSS keyframe track at [phase] (0–1): [frames] are
-/// `(offset, value)` pairs from 0 to 1, each segment eased by [curve].
+/// One keyframe of a CSS track: the [value] at [offset] (0–1).
+final class Keyframe {
+  const Keyframe(this.offset, this.value);
+
+  final double offset;
+  final double value;
+}
+
+/// The value of a CSS keyframe track at [phase] (0–1): [frames] run from
+/// offset 0 to 1, each segment eased by [curve].
 double keyframes(
   double phase,
-  List<(double, double)> frames, [
+  List<Keyframe> frames, [
   Curve curve = Curves.easeInOut,
 ]) {
   for (var i = 1; i < frames.length; i++) {
-    final (a, va) = frames[i - 1];
-    final (b, vb) = frames[i];
+    final Keyframe(offset: a, value: va) = frames[i - 1];
+    final Keyframe(offset: b, value: vb) = frames[i];
     if (phase <= b) {
       final t = b == a ? 1.0 : ((phase - a) / (b - a)).clamp(0.0, 1.0);
       return va + (vb - va) * curve.transform(t);
     }
   }
-  return frames.last.$2;
+  return frames.last.value;
 }
