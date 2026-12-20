@@ -79,7 +79,9 @@ class FlowStepBar extends StatelessWidget {
 
   Widget _segment(AppColors c, FlowStepVm s) {
     final state = s.state;
-    final pending = state == FlowStepStateVm.pending;
+    // a step that waits, or whose state is not known, is an outline
+    final pending =
+        state == FlowStepStateVm.pending || state == FlowStepStateVm.unknown;
     final parts = s.repeats
         ? [
             (s.doneOf, FlowStepStateVm.done.ink(c)),

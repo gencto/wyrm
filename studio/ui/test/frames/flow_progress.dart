@@ -268,7 +268,7 @@ _S _of(FlowRunVm run, String id) =>
 
 /// What the events of a step's action show at a moment of the run.
 ({String sent, String ok, String error}) _events(_S state) => switch (state) {
-  _S.pending => (sent: '', ok: '', error: ''),
+  _S.pending || _S.unknown => (sent: '', ok: '', error: ''),
   _S.running => (sent: '14:02:10', ok: '', error: ''),
   _S.done => (sent: '14:02:10', ok: '14:03:22', error: ''),
   _S.failed => (sent: '14:02:10', ok: '', error: '14:03:01 · not found'),
@@ -607,11 +607,13 @@ FlowEditorPage rolloutEditor(
     summary: selected == null
         ? const FlowSummaryVm(name: 'rollout', facts: [FactVersion(3)])
         : null,
-    pipeline: pipeline,
-    pipelineOpen: open,
-    onPipeline: () {},
-    onPipelineClose: () {},
-    onStep: _none,
+    pipeline: FlowPipelineHostVm(
+      pipeline: pipeline,
+      open: open,
+      onOpen: () {},
+      onClose: () {},
+      onStep: _none,
+    ),
   );
 }
 
@@ -1012,3 +1014,66 @@ FlowsPage flowsSteps(int moment) {
     onEdit: _none,
   );
 }
+
+// --- Offline: what is not live is not shown as live ---
+
+/// `rollout` while its site is away (offline.md §2): the steps hold what
+/// the broker last sent, the run's state is the stale mark.
+FlowRunVm rolloutStale() {
+  final r = rolloutRunning();
+  return FlowRunVm(
+    number: r.number,
+    state: FlowRunStateVm.stale,
+    elapsed: r.elapsed,
+    steps: r.steps,
+  );
+}
+
+/// A flow with steps whose progress is not read yet, or not of its shape:
+/// every state not known.
+FlowRunVm unknownRun() => FlowRunVm(
+  steps: [
+    for (final s in shortRun().steps)
+      FlowStepVm(
+        id: s.id,
+        title: s.title,
+        state: _S.unknown,
+        stage: s.stage,
+      ),
+  ],
+  state: FlowRunStateVm.unknown,
+);
+
+/// Flows with the site away: `rollout` stale, `nightly-backup` not known.
+FlowsPage flowsOffline() => FlowsPage(
+  vm: FlowsVm(
+    site: 'plant',
+    picked: 'rollout',
+    pickedKey: 'wy/plant/dataflows/rollout',
+    flows: [
+      FlowRowVm(
+        id: 'rollout',
+        state: FlowStateTag.deployed,
+        version: 3,
+        blocks: 31,
+        reads: const ['wy/plant/storage/rollout/go'],
+        writes: const ['wy/plant/storage/rollout/report'],
+        deployedBy: 'olena',
+        run: rolloutStale(),
+      ),
+      FlowRowVm(
+        id: 'nightly-backup',
+        state: FlowStateTag.deployed,
+        version: 2,
+        blocks: 9,
+        reads: const ['wy/plant/downstream/scheduler/night'],
+        writes: const ['wy/plant/sys/backups'],
+        deployedBy: 'admin',
+        run: unknownRun(),
+      ),
+    ],
+  ),
+  onNew: () {},
+  onRow: _none,
+  onEdit: _none,
+);

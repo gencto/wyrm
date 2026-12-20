@@ -7,15 +7,17 @@ import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 
 /// Where one step of a flow stands (ADR 0076): not reached yet in this
-/// run, running, done, failed, or cancelled (by Cancel, or because the run
-/// failed before it). Each state is a word, a colour and a mark of its own
-/// shape, so it reads without colour (board *Design system* §05).
+/// run, running, done, failed, or cancelled (by the flow's own logic); or
+/// not known (no progress read: offline.md §2). Each state is a word, a
+/// colour and a mark of its own shape, so it reads without colour (board
+/// *Design system* §05).
 enum FlowStepStateVm {
   pending(Tone.neutral, Mark.ring),
   running(Tone.ember, Mark.none),
   done(Tone.good, Mark.check),
   failed(Tone.bad, Mark.cross),
-  cancelled(Tone.neutral, Mark.slashed);
+  cancelled(Tone.neutral, Mark.slashed),
+  unknown(Tone.neutral, Mark.dashed);
 
   const FlowStepStateVm(this.tone, this.mark);
 
@@ -30,11 +32,12 @@ enum FlowStepStateVm {
     done => S.current.flowStepDone,
     failed => S.current.flowStepFailed,
     cancelled => S.current.flowStepCancelled,
+    unknown => S.current.stateUnknown,
   };
 
   /// The colour of its mark, its segment and the line of its pill.
   Color ink(AppColors c) => switch (this) {
-    pending => c.muted,
+    pending || unknown => c.muted,
     running => c.ember,
     done => c.good,
     failed => c.bad,
@@ -43,32 +46,37 @@ enum FlowStepStateVm {
 
   /// The fill of its pill and of its block's header.
   Color tint(AppColors c) => switch (this) {
-    pending => c.ground2,
+    pending || unknown => c.ground2,
     cancelled => c.ground3,
     running || done || failed => toneTint(c, tone),
   };
 
   /// The border of its pill and of its block.
   Color line(AppColors c) => switch (this) {
-    pending || cancelled => c.line2,
+    pending || cancelled || unknown => c.line2,
     running || done || failed => toneLine(c, tone),
   };
 
   /// Its title: dim while it waits or after it was cancelled.
   Color text(AppColors c) => switch (this) {
-    pending || cancelled => c.text3,
+    pending || cancelled || unknown => c.text3,
     running || done || failed => c.text1,
   };
 }
 
 /// Where a run of a pipeline stands: never started, or as a step does.
 /// A run is never cancelled (ADR 0076: a flow cannot stop work it sent);
-/// it ends when no step runs and every step is done, or one failed.
+/// it ends when no step runs and every step is done, or one failed. Its
+/// state is not taken from a value held from before ([stale]: the steps
+/// show what was last sent) nor made up without one ([unknown])
+/// (offline.md §2).
 enum FlowRunStateVm {
   idle,
   running,
   done,
-  failed;
+  failed,
+  stale,
+  unknown;
 
   /// The step state it is drawn as (its word, colour and mark).
   FlowStepStateVm get look => switch (this) {
@@ -76,11 +84,13 @@ enum FlowRunStateVm {
     running => FlowStepStateVm.running,
     done => FlowStepStateVm.done,
     failed => FlowStepStateVm.failed,
+    stale || unknown => FlowStepStateVm.unknown,
   };
 
   String get label => switch (this) {
     idle => S.current.flowRunIdle,
-    running || done || failed => look.label,
+    stale => S.current.stale,
+    running || done || failed || unknown => look.label,
   };
 }
 

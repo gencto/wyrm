@@ -114,6 +114,21 @@ void main() {
     }
   });
 
+  group('offline', () {
+    testWidgets(
+      'the site away: a stale run, and a run not known',
+      (t) => shoot(t, 'flow_progress_list_offline', flowsOffline()),
+    );
+    testWidgets(
+      'the popup of a stale run',
+      (t) => shoot(
+        t,
+        'flow_progress_popup_stale',
+        rolloutEditor(FlowPipelineVm(run: rolloutStale()), open: true),
+      ),
+    );
+  });
+
   group('the flow editor', () {
     testWidgets(
       'the pipeline button beside Validate, with its tooltip',

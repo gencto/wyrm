@@ -122,29 +122,14 @@ class FlowEditorPage extends StatelessWidget {
     this.onForm,
     this.onOpenInside,
     this.pipeline,
-    this.pipelineOpen = false,
-    this.onPipeline,
-    this.onPipelineClose,
-    this.onStep,
     super.key,
   });
 
   /// The pipeline of the flow (ADR 0076, spec flow-progress.md §3): its
-  /// last run and its steps. Given, the top bar has the pipeline button
-  /// beside Validate, off while the run has no step; null: no button.
-  final FlowPipelineVm? pipeline;
-
-  /// The pipeline popup shows over the editor.
-  final bool pipelineOpen;
-
-  /// The pipeline button pressed: the popup opens.
-  final VoidCallback? onPipeline;
-
-  /// The popup's ×, Escape or a click beside it: the popup closes.
-  final VoidCallback? onPipelineClose;
-
-  /// A pill of the popup picked, by its step's id.
-  final ValueChanged<String>? onStep;
+  /// last run and its steps, whether the popup shows and what it does.
+  /// Given, the top bar has the pipeline button beside Validate, off while
+  /// the run has no step; null: no button.
+  final FlowPipelineHostVm? pipeline;
 
   /// The custom blocks the canvas is inside of, outermost first (spec
   /// §20): the path reads `Flows › <flow> › <block> …`, each part a link
@@ -485,7 +470,9 @@ class FlowEditorPage extends StatelessWidget {
                         ),
                         if (pipeline case final p?)
                           FlowPipelineButton(
-                            onPressed: p.run.steps.isEmpty ? null : onPipeline,
+                            onPressed: p.pipeline.run.steps.isEmpty
+                                ? null
+                                : p.onOpen,
                           ),
                         Button.secondary(
                           label: S.current.validate,
@@ -520,7 +507,7 @@ class FlowEditorPage extends StatelessWidget {
               child: Stack(
                 children: [
                   Positioned.fill(child: _panels(context, deployOn)),
-                  if (pipeline case final p? when pipelineOpen) ..._pipeline(p),
+                  if (pipeline case final p? when p.open) ..._pipeline(p),
                   if (viewer case final v?)
                     Positioned.fill(
                       child: ValueViewer(
@@ -558,8 +545,8 @@ class FlowEditorPage extends StatelessWidget {
   /// bounds of [AppSizes.flowPipelineWidth] and
   /// [AppSizes.flowPipelineHeightShare], [AppSizes.flowPipelineMargin]
   /// from the body's edges.
-  List<Widget> _pipeline(FlowPipelineVm p) {
-    final close = onPipelineClose ?? () {};
+  List<Widget> _pipeline(FlowPipelineHostVm p) {
+    final close = p.onClose ?? () {};
     return [
       Positioned.fill(
         child: GestureDetector(
@@ -594,9 +581,9 @@ class FlowEditorPage extends StatelessWidget {
                       ),
                     ),
                     child: FlowPipelineView(
-                      vm: p,
+                      vm: p.pipeline,
                       onClose: close,
-                      onStep: onStep,
+                      onStep: p.onStep,
                     ),
                   ),
                 );

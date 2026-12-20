@@ -34,6 +34,36 @@ final class FlowPipelineVm extends Equatable {
   List<Object?> get props => [run, selected, open];
 }
 
+/// What the flow editor page needs of its pipeline (ADR 0076, spec
+/// flow-progress.md §3): the popup's content, whether it shows, and what
+/// the button, the popup's close and its pills do.
+final class FlowPipelineHostVm extends Equatable {
+  const FlowPipelineHostVm({
+    required this.pipeline,
+    this.open = false,
+    this.onOpen,
+    this.onClose,
+    this.onStep,
+  });
+
+  final FlowPipelineVm pipeline;
+
+  /// The popup shows over the editor.
+  final bool open;
+
+  /// The pipeline button pressed: the popup opens.
+  final VoidCallback? onOpen;
+
+  /// The popup's ×, Escape or a click beside it: the popup closes.
+  final VoidCallback? onClose;
+
+  /// A pill of the popup picked, by its step's id.
+  final ValueChanged<String>? onStep;
+
+  @override
+  List<Object?> get props => [pipeline, open, onOpen != null];
+}
+
 /// The pipeline popup of the flow editor (ADR 0076, spec flow-progress.md
 /// §3): a header with the pipeline, the run number, its state and time;
 /// the steps as pills, one column per stage (titled when the stage has a
