@@ -15,6 +15,7 @@
 //! target's secret (a password or a token) is never a param: ▸ Set password keeps it in the
 //! link's sealed store.
 
+mod decode;
 pub mod http;
 pub mod scram;
 pub mod sigv4;
@@ -22,9 +23,10 @@ pub mod sigv4;
 pub mod testkit;
 
 use std::collections::BTreeMap;
-use wyrm_core::meta::ParamMeta;
+use wyrm_core::decode::DecodeError;
+use wyrm_core::secret::Secret;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
-use wyrm_link_api::{App, AppError, Host, Level, ReqId, TimerId, Who};
+use wyrm_link_api::{App, AppError, Args, Host, Level, ReqId, TimerId, Who};
 
 pub type Map = BTreeMap<String, Value>;
 
@@ -125,6 +127,17 @@ const FIRST_RETRY_MS: u64 = 1_000;
 const SECRET: &str = "secret";
 const PAUSED: &str = "paused";
 
+/// `set_password {password?}`: empty or absent removes it.
+#[derive(Args)]
+struct SetPassword {
+    #[param(
+        secret,
+        display = "Password",
+        desc = "The database's password or token, kept in the link's sealed store; empty removes it."
+    )]
+    password: Option<Secret>,
+}
+
 /// The app's own params, out of the link's params.
 #[derive(Debug, Clone, PartialEq)]
 struct Own {
@@ -138,54 +151,47 @@ fn bad(msg: impl Into<String>) -> AppError {
     AppError::new(Status::InvalidParameter, msg)
 }
 
-fn seconds(v: &Value, key: &str) -> Result<u64, AppError> {
-    // seconds may have a fraction; the milliseconds are whole
-    v.as_f64()
-        .filter(|s| (1.0..=3600.0).contains(s))
-        .and_then(|s| wyrm_core::value::whole((s * 1000.0).round()).ok())
-        .and_then(|ms| u64::try_from(ms).ok())
-        .ok_or_else(|| bad(format!("params.{key}: 1 to 3600 seconds")))
+/// Seconds (1 to 3600, a fraction allowed) as whole milliseconds.
+fn seconds(
+    s: Result<Option<f64>, DecodeError>,
+    key: &str,
+    default_s: u64,
+) -> Result<u64, AppError> {
+    let refused = || bad(format!("params.{key}: 1 to 3600 seconds"));
+    match s.map_err(|_e| refused())? {
+        None => Ok(default_s * 1000),
+        // seconds may have a fraction; the milliseconds are whole
+        Some(s) => Some(s)
+            .filter(|s| (1.0..=3600.0).contains(s))
+            .and_then(|s| wyrm_core::value::whole((s * 1000.0).round()).ok())
+            .and_then(|ms| u64::try_from(ms).ok())
+            .ok_or_else(refused),
+    }
 }
 
 /// Split the link's params into the app's and the target's.
 fn split(config: Value) -> Result<(Own, Map), AppError> {
-    let mut m = match config {
-        Value::Map(m) => m,
-        _ => return Err(bad("params: a map with sink")),
-    };
-    let sink = match m.remove("sink") {
-        Some(Value::Str(s)) if sink_key(&s) => s,
-        _ => {
-            return Err(bad(
-                "params.sink: the sink's key, wy/<site>/sys/history/sinks/<name> or \
-                 wy/<site>/downstream/<link>/sinks/<name>",
-            ))
-        }
-    };
-    let batch = match m.remove("batch") {
+    let p = decode::own_params(config).ok_or_else(|| bad("params: a map with sink"))?;
+    let sink = p.sink.filter(|s| sink_key(s)).ok_or_else(|| {
+        bad(
+            "params.sink: the sink's key, wy/<site>/sys/history/sinks/<name> or \
+             wy/<site>/downstream/<link>/sinks/<name>",
+        )
+    })?;
+    let batch_bad = || bad(format!("params.batch: 1 to {MAX_BATCH}"));
+    let batch = match p.batch.map_err(|_e| batch_bad())? {
         None => DEFAULT_BATCH,
-        Some(v) => v
-            .to_int::<usize>()
-            .ok()
-            .filter(|b| (1..=MAX_BATCH).contains(b))
-            .ok_or_else(|| bad(format!("params.batch: 1 to {MAX_BATCH}")))?,
-    };
-    let idle_ms = match m.remove("idle_s") {
-        None => DEFAULT_IDLE_S * 1000,
-        Some(v) => seconds(&v, "idle_s")?,
-    };
-    let retry_ms = match m.remove("retry_s") {
-        None => DEFAULT_RETRY_S * 1000,
-        Some(v) => seconds(&v, "retry_s")?,
+        Some(b) if (1..=MAX_BATCH).contains(&b) => b,
+        Some(_) => return Err(batch_bad()),
     };
     Ok((
         Own {
             sink,
             batch,
-            idle_ms,
-            retry_ms,
+            idle_ms: seconds(p.idle_s, "idle_s", DEFAULT_IDLE_S)?,
+            retry_ms: seconds(p.retry_s, "retry_s", DEFAULT_RETRY_S)?,
         },
-        m,
+        p.target,
     ))
 }
 
@@ -206,51 +212,8 @@ fn sink_key(s: &str) -> bool {
 /// A sink's answer: its rows, `next`, and `last` (the journal's last entry when it
 /// was read; a sink before ADR 0056 sends none).
 fn parse_batch(v: Value) -> Result<(Vec<Row>, u64, Option<u64>), String> {
-    let Value::Map(m) = v else {
-        return Err("batch: not a map".into());
-    };
-    // one pass over the answer's fields; others (a newer sink's) are left
-    let (mut next, mut last, mut rows) = (None, None, None);
-    for (k, v) in m {
-        match (k.as_str(), v) {
-            ("next", Value::UInt(n)) => next = Some(n),
-            ("last", Value::UInt(n)) => last = Some(n),
-            ("rows", Value::Array(a)) => rows = Some(a),
-            _ => {}
-        }
-    }
-    let next = next.ok_or("batch: no next")?;
-    let rows = rows.ok_or("batch: no rows")?;
-    let rows = rows
-        .into_iter()
-        .map(|r| {
-            let Value::Map(mut r) = r else {
-                return Err("row: not a map".to_owned());
-            };
-            let (Some(Value::UInt(seq)), Some(Value::Str(key)), Some(Value::UInt(t))) =
-                (r.remove("seq"), r.remove("key"), r.remove("t"))
-            else {
-                return Err("row: seq, key, t".to_owned());
-            };
-            let q = match r.remove("q") {
-                Some(Value::UInt(q)) => u8::try_from(q)
-                    .ok()
-                    .and_then(|q| Quality::try_from(q).ok())
-                    .ok_or("row: q")?,
-                _ => return Err("row: q".to_owned()),
-            };
-            let site = key.split('/').nth(1).unwrap_or_default().to_owned();
-            Ok(Row {
-                seq,
-                site,
-                key,
-                t,
-                v: r.remove("v").unwrap_or(Value::Null),
-                q,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok((rows, next, last))
+    let b = decode::batch(v).map_err(|e| e.to_string())?;
+    Ok((b.rows, b.next, b.last))
 }
 
 /// What the app is doing, shown in `status`.
@@ -534,19 +497,9 @@ impl<T: Target> App for SyncApp<T> {
         host.declare_action(
             "",
             "set_password",
-            ActionMeta::new()
+            SetPassword::action()
                 .display("Set password")
-                .level(Perm::Config)
-                .param(
-                    "password",
-                    ParamMeta::of(TypeCode::String)
-                        .display("Password")
-                        .editor(wyrm_core::meta::Editor::Password)
-                        .description(
-                            "The database's password or token, kept in the link's sealed store; \
-                             empty removes it.",
-                        ),
-                ),
+                .level(Perm::Config),
         );
         host.declare_action(
             "",
@@ -612,18 +565,9 @@ impl<T: Target> App for SyncApp<T> {
     ) -> Result<Value, AppError> {
         match (path, action) {
             ("", "set_password") => {
-                let pw = match &args {
-                    Value::Map(m) => match m.get("password") {
-                        Some(Value::Str(s)) => s.clone(),
-                        None | Some(Value::Null) => String::new(),
-                        Some(_) => return Err(bad("password: text")),
-                    },
-                    _ => String::new(),
-                };
-                if pw.is_empty() {
-                    host.store_delete(SECRET);
-                } else {
-                    host.store_put(SECRET, pw.as_bytes())?;
+                match SetPassword::decode(args)?.password {
+                    Some(pw) if !pw.expose().is_empty() => host.store_put(SECRET, pw.expose())?,
+                    _ => host.store_delete(SECRET),
                 }
                 if self.state != State::Paused {
                     self.restart(host);
