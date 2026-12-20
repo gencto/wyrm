@@ -3,6 +3,7 @@
 //! validates an operation and appends it to the task plan. Nothing here
 //! sends a `~set` or `~act`.
 
+use crate::decode::ReadIn;
 use serde_json::{json, Map, Value as Json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,7 +11,7 @@ use wyrm_client::WyrmClient;
 use wyrm_core::profile::ProfileDef;
 use wyrm_core::{Attachment, Perm, Sample, StatusGroup, Value};
 use wyrm_mcp::check;
-use wyrm_mcp::json::{json_to_value, meta_to_json, profile_to_json, sample_to_json};
+use wyrm_mcp::json::{meta_to_json, profile_to_json, sample_to_json};
 use zenoh::query::ConsolidationMode;
 
 const LIST_LIMIT_MAX: usize = 1000;
@@ -265,22 +266,6 @@ impl StepResult {
             ("time".to_owned(), Value::UInt(self.time)),
         ]))
     }
-
-    pub fn from_value(v: &Value) -> Option<Self> {
-        let Value::Map(m) = v else { return None };
-        let s = |k: &str| match m.get(k) {
-            Some(Value::Str(s)) => Some(s.clone()),
-            _ => None,
-        };
-        Some(Self {
-            status: StepStatus::from_name(&s("status")?)?,
-            message: s("message").unwrap_or_default(),
-            time: match m.get("time") {
-                Some(Value::UInt(t)) => *t,
-                _ => 0,
-            },
-        })
-    }
 }
 
 /// The keys of a step in `~state` that are not part of what it does: left out of
@@ -469,13 +454,6 @@ pub struct Suggestion {
     pub rows: Vec<Row>,
 }
 
-fn text_of(m: &BTreeMap<String, Value>, k: &str) -> String {
-    match m.get(k) {
-        Some(Value::Str(s)) => s.clone(),
-        _ => String::new(),
-    }
-}
-
 impl Suggestion {
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::new();
@@ -497,37 +475,6 @@ impl Suggestion {
             m.insert("rows".to_owned(), Value::Array(rows.collect()));
         }
         Value::Map(m)
-    }
-
-    pub fn from_value(v: &Value) -> Option<Self> {
-        let Value::Map(m) = v else { return None };
-        let number = |k: &str| match m.get(k) {
-            Some(Value::UInt(n)) => Some(*n),
-            _ => None,
-        };
-        Some(Self {
-            id: text_of(m, "id"),
-            label: text_of(m, "label"),
-            detail: text_of(m, "detail"),
-            changes: number("changes")
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(0),
-            step: number("step").and_then(|n| usize::try_from(n).ok()),
-            rows: match m.get("rows") {
-                Some(Value::Array(a)) => a
-                    .iter()
-                    .filter_map(|r| match r {
-                        Value::Map(r) => Some(Row {
-                            key: text_of(r, "key"),
-                            label: text_of(r, "label"),
-                            detail: text_of(r, "detail"),
-                        }),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            },
-        })
     }
 }
 
@@ -555,61 +502,55 @@ pub fn suggestion_of(
     steps: usize,
     asker_reads: impl Fn(&str) -> bool,
 ) -> Result<Suggestion, String> {
-    let label = cut(input["label"].as_str().unwrap_or(""), MAX_LABEL);
+    let input = crate::decode::suggest(input).map_err(|e| e.to_string())?;
+    let label = cut(&input.label, MAX_LABEL);
     if label.is_empty() {
         return Err("`label` (text) is required".into());
     }
-    let changes = match input.get("changes") {
-        None | Some(Json::Null) => 0,
-        Some(v) => v
-            .as_u64()
-            .filter(|n| *n <= 50)
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or("`changes` must be a number of changes, 0 to 50")?,
+    let changes = match input.changes {
+        None => 0,
+        Some(n) if n <= 50 => n,
+        Some(_) => return Err("`changes` must be a number of changes, 0 to 50".into()),
     };
-    let step = match input.get("step") {
-        None | Some(Json::Null) => None,
-        Some(v) => Some(
-            v.as_u64()
-                .map(|n| n as usize)
-                .filter(|n| (1..=steps).contains(n))
-                .ok_or_else(|| format!("`step` must be the number of a plan step (1..{steps})"))?,
-        ),
-    };
-    let mut rows: Vec<Row> = Vec::new();
-    match input.get("rows") {
-        None | Some(Json::Null) => {}
-        Some(Json::Array(items)) if items.len() <= MAX_ROWS => {
-            for r in items {
-                let key = policy.node_key(str_field(r, "path")?)?;
-                policy.may_read(&key)?;
-                if !asker_reads(&key) {
-                    return Err(format!("{key}: the asker of this task may not read it"));
-                }
-                if rows.iter().any(|x| x.key == key) {
-                    return Err(format!("{key} is in two rows"));
-                }
-                let label = cut(r["label"].as_str().unwrap_or(""), MAX_LABEL);
-                if label.is_empty() {
-                    return Err("every row needs `path` and `label`".into());
-                }
-                rows.push(Row {
-                    key,
-                    label,
-                    detail: cut(r["detail"].as_str().unwrap_or(""), MAX_DETAIL),
-                });
-            }
-        }
+    let step = match input.step {
+        None => None,
+        Some(n) if (1..=steps).contains(&n) => Some(n),
         Some(_) => {
             return Err(format!(
-                "`rows` must be an array of at most {MAX_ROWS} rows"
+                "`step` must be the number of a plan step (1..{steps})"
             ))
         }
+    };
+    let mut rows: Vec<Row> = Vec::new();
+    let given = input.rows.unwrap_or_default();
+    if given.len() > MAX_ROWS {
+        return Err(format!(
+            "`rows` must be an array of at most {MAX_ROWS} rows"
+        ));
+    }
+    for r in given {
+        let key = policy.node_key(&r.path)?;
+        policy.may_read(&key)?;
+        if !asker_reads(&key) {
+            return Err(format!("{key}: the asker of this task may not read it"));
+        }
+        if rows.iter().any(|x| x.key == key) {
+            return Err(format!("{key} is in two rows"));
+        }
+        let label = cut(&r.label, MAX_LABEL);
+        if label.is_empty() {
+            return Err("every row needs `path` and `label`".into());
+        }
+        rows.push(Row {
+            key,
+            label,
+            detail: cut(&r.detail, MAX_DETAIL),
+        });
     }
     Ok(Suggestion {
         id: String::new(),
         label,
-        detail: cut(input["detail"].as_str().unwrap_or(""), MAX_DETAIL),
+        detail: cut(&input.detail, MAX_DETAIL),
         changes,
         step,
         rows,
@@ -638,19 +579,6 @@ impl Finding {
             ("label".to_owned(), Value::from(self.label.as_str())),
             ("detail".to_owned(), Value::from(self.detail.as_str())),
         ]))
-    }
-
-    pub fn from_value(v: &Value) -> Option<Self> {
-        let Value::Map(m) = v else { return None };
-        let key = text_of(m, "key");
-        if key.is_empty() {
-            return None;
-        }
-        Some(Self {
-            key,
-            label: text_of(m, "label"),
-            detail: text_of(m, "detail"),
-        })
     }
 }
 
@@ -683,9 +611,8 @@ pub fn finding_of(
     asker_reads: impl Fn(&str) -> bool,
 ) -> Result<Finding, (Refused, String)> {
     let invalid = |e: String| (Refused::Invalid, e);
-    let key = policy
-        .node_key(str_field(input, "path").map_err(invalid)?)
-        .map_err(invalid)?;
+    let input = crate::decode::found(input).map_err(|e| invalid(e.to_string()))?;
+    let key = policy.node_key(&input.path).map_err(invalid)?;
     policy
         .may_read(&key)
         .map_err(|e| (Refused::OutsideRights, e))?;
@@ -695,50 +622,41 @@ pub fn finding_of(
             format!("{key}: the asker of this task may not read it"),
         ));
     }
-    let label = cut(input["label"].as_str().unwrap_or(""), MAX_LABEL);
+    let label = cut(&input.label, MAX_LABEL);
     if label.is_empty() {
         return Err(invalid("`label` (text) is required".into()));
     }
     Ok(Finding {
         key,
         label,
-        detail: cut(input["detail"].as_str().unwrap_or(""), MAX_DETAIL),
+        detail: cut(&input.detail, MAX_DETAIL),
     })
-}
-
-fn str_field<'a>(input: &'a Json, k: &str) -> Result<&'a str, String> {
-    input[k]
-        .as_str()
-        .ok_or_else(|| format!("`{k}` (string) is required"))
 }
 
 /// The `after` of a new step: what the model named, else the latest earlier step that
 /// changes something on the step's node or on a node above it (it makes or prepares what
 /// this step needs). `sleep` depends on the step before it.
-fn after_of(input: &Json, plan: &[PlanOp], op: OpKind, node: &str) -> Result<Vec<usize>, String> {
-    match input.get("after") {
-        None | Some(Json::Null) => {}
-        Some(Json::Array(a)) => {
-            let mut out = Vec::new();
-            for v in a {
-                let n = v
-                    .as_u64()
-                    .map(|n| n as usize)
-                    .filter(|n| (1..=plan.len()).contains(n))
-                    .ok_or_else(|| {
-                        format!(
-                            "`after`: numbers of earlier steps (1..{}) are expected",
-                            plan.len()
-                        )
-                    })?;
-                if !out.contains(&n) {
-                    out.push(n);
-                }
+fn after_of(
+    given: Option<&[usize]>,
+    plan: &[PlanOp],
+    op: OpKind,
+    node: &str,
+) -> Result<Vec<usize>, String> {
+    if let Some(given) = given {
+        let mut out = Vec::new();
+        for &n in given {
+            if !(1..=plan.len()).contains(&n) {
+                return Err(format!(
+                    "`after`: numbers of earlier steps (1..{}) are expected",
+                    plan.len()
+                ));
             }
-            out.sort_unstable();
-            return Ok(out);
+            if !out.contains(&n) {
+                out.push(n);
+            }
         }
-        Some(_) => return Err("`after` must be an array of step numbers".into()),
+        out.sort_unstable();
+        return Ok(out);
     }
     if op == OpKind::Sleep {
         return Ok(if plan.is_empty() {
@@ -756,37 +674,31 @@ fn after_of(input: &Json, plan: &[PlanOp], op: OpKind, node: &str) -> Result<Vec
         .unwrap_or_default())
 }
 
-fn seconds(input: &Json, k: &str, default: f64) -> Result<f64, String> {
-    match input.get(k) {
-        None | Some(Json::Null) => Ok(default),
-        Some(v) => v
-            .as_f64()
-            .filter(|s| s.is_finite() && *s >= 0.0)
-            .map(|s| s.min(MAX_STEP_WAIT_S))
-            .ok_or_else(|| format!("`{k}` must be a number of seconds")),
+/// A number of seconds the model gave as `k`, `default` when it gave none.
+fn seconds(given: Option<f64>, k: &str, default: f64) -> Result<f64, String> {
+    match given {
+        None => Ok(default),
+        Some(s) if s >= 0.0 => Ok(s.min(MAX_STEP_WAIT_S)),
+        Some(_) => Err(format!("`{k}` must be a number of seconds")),
     }
 }
 
 /// The test of an `expect` step as a map: one of `equals`, `min`/`max`, `changes`; empty:
 /// any value.
-fn expect_test(input: &Json) -> Result<Value, String> {
+fn expect_test(input: &crate::decode::Propose) -> Value {
     let mut m = BTreeMap::new();
-    if let Some(v) = input.get("equals").filter(|v| !v.is_null()) {
-        m.insert("equals".to_owned(), json_to_value(v)?);
-    } else if input["changes"].as_bool() == Some(true) {
+    if let Some(v) = &input.equals {
+        m.insert("equals".to_owned(), v.clone());
+    } else if input.changes {
         m.insert("changes".to_owned(), Value::Bool(true));
     } else {
-        for k in ["min", "max"] {
-            if let Some(v) = input.get(k).filter(|v| !v.is_null()) {
-                let x = v
-                    .as_f64()
-                    .filter(|x| x.is_finite())
-                    .ok_or_else(|| format!("`{k}` must be a number"))?;
+        for (k, x) in [("min", input.min), ("max", input.max)] {
+            if let Some(x) = x {
                 m.insert(k.to_owned(), Value::Float(x));
             }
         }
     }
-    Ok(Value::Map(m))
+    Value::Map(m)
 }
 
 /// A value at a limit of its point: the person should see it before approving.
@@ -808,7 +720,8 @@ pub async fn check_proposal(
     plan: &[PlanOp],
     input: &Json,
 ) -> Result<PlanOp, String> {
-    let op = match str_field(input, "op")? {
+    let input = crate::decode::propose(input).map_err(|e| e.to_string())?;
+    let op = match input.op.as_str() {
         "flow_apply" => {
             return Err("flow_apply is not supported by this agent yet".into());
         }
@@ -816,12 +729,14 @@ pub async fn check_proposal(
             format!("unknown op {other:?}; use set, invoke, wait, expect or sleep")
         })?,
     };
-    let reason = input["reason"]
-        .as_str()
+    let reason = input
+        .reason
+        .as_deref()
         .map(|s| s.chars().take(500).collect());
     // What the model says the person must know (an address in use): shown on the step.
-    let told = input["warn"]
-        .as_str()
+    let told = input
+        .warn
+        .as_deref()
         .map(|w| cut(w, MAX_WARN))
         .filter(|w| !w.is_empty());
     let blank = PlanOp {
@@ -842,23 +757,24 @@ pub async fn check_proposal(
     };
     if op == OpKind::Sleep {
         return Ok(PlanOp {
-            seconds: Some(seconds(input, "seconds", 1.0)?),
-            after: after_of(input, plan, op, "")?,
+            seconds: Some(seconds(input.seconds, "seconds", 1.0)?),
+            after: after_of(input.after.as_deref(), plan, op, "")?,
             ..blank
         });
     }
-    let node = policy.node_key(str_field(input, "path")?)?;
-    let after = after_of(input, plan, op, &node)?;
+    let path = input.path.as_deref().ok_or("`path` (string) is required")?;
+    let node = policy.node_key(path)?;
+    let after = after_of(input.after.as_deref(), plan, op, &node)?;
     if !op.changes() {
         // a proof step reads: inside what the model may read, no approval
         policy.may_read(&node)?;
         return Ok(PlanOp {
             key: node.clone(),
             payload: match op {
-                OpKind::Expect => expect_test(input)?,
+                OpKind::Expect => expect_test(&input),
                 _ => Value::Null,
             },
-            seconds: Some(seconds(input, "timeout_s", 10.0)?),
+            seconds: Some(seconds(input.timeout_s, "timeout_s", 10.0)?),
             node,
             after,
             ..blank
@@ -867,7 +783,10 @@ pub async fn check_proposal(
     policy.may_touch(&node)?;
     let action = match op {
         OpKind::Invoke => {
-            let a = str_field(input, "action")?.to_owned();
+            let a = input
+                .action
+                .clone()
+                .ok_or("`action` (string) is required")?;
             wyrm_core::keyspace::validate_segment(&a).map_err(|e| e.to_string())?;
             Some(a)
         }
@@ -886,7 +805,7 @@ pub async fn check_proposal(
     let (payload, mut level, warn) = match (&meta, &action) {
         (Some(meta), None) => {
             let level = check::set_level(meta)?;
-            let v = json_to_value(input.get("value").ok_or("`value` is required for set")?)?;
+            let v = input.value.clone().ok_or("`value` is required for set")?;
             let v = check::coerce_enum(meta.ty, meta.enum_values.as_deref(), v);
             check::validate_value(meta, &v)?;
             let warn = limit_warning(meta, &v);
@@ -900,17 +819,17 @@ pub async fn check_proposal(
                 .and_then(|a| a.get(action))
                 .cloned()
                 .unwrap_or_default();
-            let args = check::prepare_args(&act.params, given_args(input)?)?;
+            let args = check::prepare_args(&act.params, input.args.clone())?;
             (Value::Map(args), level, None)
         }
         // Unknown until the node exists: sent as given, at `write`. A node that then asks
         // for more refuses the step; the token never gives more than was approved.
         (None, None) => (
-            json_to_value(input.get("value").ok_or("`value` is required for set")?)?,
+            input.value.clone().ok_or("`value` is required for set")?,
             Perm::Write,
             None,
         ),
-        (None, Some(_)) => (Value::Map(given_args(input)?), Perm::Write, None),
+        (None, Some(_)) => (Value::Map(input.args.clone()), Perm::Write, None),
     };
     if check::is_control_plane(&policy.site, &node) {
         level = Perm::Config;
@@ -944,17 +863,6 @@ pub async fn check_proposal(
         after,
         ..blank
     })
-}
-
-fn given_args(input: &Json) -> Result<BTreeMap<String, Value>, String> {
-    match input.get("args") {
-        None | Some(Json::Null) => Ok(BTreeMap::new()),
-        Some(Json::Object(o)) => o
-            .iter()
-            .map(|(k, v)| json_to_value(v).map(|v| (k.clone(), v)))
-            .collect(),
-        Some(_) => Err("`args` must be an object".into()),
-    }
 }
 
 /// Tool definitions for the Messages API (`tools`).
@@ -1046,6 +954,11 @@ pub struct Reader<'a> {
 
 type Out = Result<Json, String>;
 
+/// The input of a read tool, typed.
+fn read_in(input: &Json) -> Result<ReadIn, String> {
+    crate::decode::read_in(input).map_err(|e| e.to_string())
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -1061,24 +974,28 @@ impl Reader<'_> {
             "profiles" => self.profiles(input).await,
             "flow_get" => self.flow_get(input).await,
             "flow_validate" => self.flow_validate(input).await,
-            "spec" => Ok(spec(input)),
+            "spec" => read_in(input).map(|i| spec(&i)),
             _ => return None,
         })
     }
 
     /// The `path` argument as a node key the model may read.
-    fn node(&self, input: &Json) -> Result<String, String> {
-        let node = node_key(self.site, str_field(input, "path")?)?;
+    fn node(&self, input: &ReadIn) -> Result<String, String> {
+        let path = input.path.as_deref().ok_or("`path` (string) is required")?;
+        let node = node_key(self.site, path)?;
         self.policy.may_read(&node)?;
         Ok(node)
     }
 
     async fn tree_list(&self, input: &Json) -> Out {
+        let input = &read_in(input)?;
         let node = self.node(input)?;
         let kids = self.client.children(&node).await.map_err(err)?;
         let total = kids.len();
-        let from = (input["from"].as_u64().unwrap_or(0) as usize).min(total);
-        let limit = (input["limit"].as_u64().unwrap_or(LIST_LIMIT_DEFAULT as u64) as usize)
+        let from = input.from.unwrap_or(0).min(total);
+        let limit = input
+            .limit
+            .unwrap_or(LIST_LIMIT_DEFAULT)
             .clamp(1, LIST_LIMIT_MAX);
         let items: Vec<Json> = kids
             .into_iter()
@@ -1098,22 +1015,20 @@ impl Reader<'_> {
     }
 
     async fn tree_resolve(&self, input: &Json) -> Out {
+        let input = &read_in(input)?;
         let node = self.node(input)?;
         let keys = self
             .client
-            .resolve(
-                &node,
-                input["match"].as_str(),
-                input["depth"].as_u64().map(|d| d as usize),
-            )
+            .resolve(&node, input.matching.as_deref(), input.depth)
             .await
             .map_err(err)?;
         Ok(json!({ "path": node, "count": keys.len(), "keys": keys }))
     }
 
     async fn node_meta(&self, input: &Json) -> Out {
+        let input = &read_in(input)?;
         let node = self.node(input)?;
-        let m = if input["expand"].as_bool().unwrap_or(false) {
+        let m = if input.expand {
             self.client.meta_expanded(&node).await
         } else {
             self.client.meta(&node).await
@@ -1165,15 +1080,16 @@ impl Reader<'_> {
     }
 
     async fn value_get(&self, input: &Json) -> Out {
-        let paths = input["paths"]
-            .as_array()
+        let input = &read_in(input)?;
+        let paths = input
+            .paths
+            .as_deref()
             .ok_or("`paths` (array of strings) is required")?;
         if paths.len() > VALUE_GET_MAX {
             return Err(format!("at most {VALUE_GET_MAX} paths per call"));
         }
         let mut out = Map::new();
-        for p in paths {
-            let Some(path) = p.as_str() else { continue };
+        for path in paths {
             let r =
                 match node_key(self.site, path).and_then(|n| self.policy.may_read(&n).map(|_| n)) {
                     Ok(node) => match self.read_val(&node).await {
@@ -1200,6 +1116,7 @@ impl Reader<'_> {
     }
 
     async fn profiles(&self, input: &Json) -> Out {
+        let input = &read_in(input)?;
         let prefix = format!("wy/{}/pub/", self.site);
         let rx = self
             .client
@@ -1209,7 +1126,7 @@ impl Reader<'_> {
             .timeout(self.timeout)
             .await
             .map_err(err)?;
-        let filter = input["filter"].as_str().map(str::to_lowercase);
+        let filter = input.filter.as_deref().map(str::to_lowercase);
         let mut found = BTreeMap::new();
         while let Ok(r) = rx.recv_async().await {
             let Ok(s) = r.result() else { continue };
@@ -1235,7 +1152,8 @@ impl Reader<'_> {
     }
 
     async fn flow_get(&self, input: &Json) -> Out {
-        let id = str_field(input, "id")?;
+        let input = &read_in(input)?;
+        let id = input.id.as_deref().ok_or("`id` (string) is required")?;
         wyrm_core::keyspace::validate_segment(id).map_err(err)?;
         let node = format!("wy/{}/dataflows/{id}", self.site);
         // Before any proof is minted or a definition is read.
@@ -1252,9 +1170,10 @@ impl Reader<'_> {
     }
 
     async fn flow_validate(&self, input: &Json) -> Out {
+        let input = &read_in(input)?;
         self.policy
             .may_read(&format!("wy/{}/dataflows", self.site))?;
-        let def = json_to_value(input.get("def").ok_or("`def` is required")?)?;
+        let def = input.def.clone().ok_or("`def` is required")?;
         let mut args = BTreeMap::new();
         args.insert("def".to_owned(), def);
         let r = self
@@ -1271,9 +1190,9 @@ impl Reader<'_> {
     }
 }
 
-fn spec(input: &Json) -> Json {
+fn spec(input: &ReadIn) -> Json {
     use wyrm_mcp::spec;
-    match input["section"].as_str().filter(|s| !s.trim().is_empty()) {
+    match input.section.as_deref().filter(|s| !s.trim().is_empty()) {
         None => Json::Array(
             spec::FILES
                 .iter()

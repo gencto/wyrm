@@ -14,7 +14,7 @@
 //! [`COMPACT_AT`] records (at start and while running, see [`compact`]):
 //! removed tasks then also leave the disk.
 
-use crate::tools::{Check, Finding, OpKind, PlanOp, Refused, StepResult, Suggestion};
+use crate::tools::{Check, Finding, PlanOp, Refused, Suggestion};
 use crate::{Question, TaskState};
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use wyrm_core::{Perm, Value};
+use wyrm_core::Value;
 use wyrm_state::Store;
 use zeroize::Zeroizing;
 
@@ -350,69 +350,7 @@ pub fn decode_plan(b: &[u8]) -> Result<(Vec<PlanOp>, Extras), String> {
         return Ok((Vec::new(), Extras::default()));
     }
     let v: Value = wyrm_core::codec::from_slice(b).map_err(|e| format!("plan: {e}"))?;
-    let steps = |items: &[Value]| {
-        items
-            .iter()
-            .map(plan_op_from)
-            .collect::<Result<Vec<_>, _>>()
-    };
-    match v {
-        // a record written before ADR 0049
-        Value::Array(items) => Ok((steps(&items)?, Extras::default())),
-        Value::Map(m) => {
-            let plan = match m.get("steps") {
-                Some(Value::Array(items)) => steps(items)?,
-                _ => return Err("plan: no steps".into()),
-            };
-            let texts = |k: &str| match m.get(k) {
-                Some(Value::Array(a)) => a
-                    .iter()
-                    .filter_map(|v| match v {
-                        Value::Str(s) => Some(s.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let text = |k: &str| match m.get(k) {
-                Some(Value::Str(p)) => Some(p.clone()),
-                _ => None,
-            };
-            let extras = Extras {
-                questions: match m.get("questions") {
-                    Some(Value::Array(a)) => a.iter().filter_map(Question::from_value).collect(),
-                    _ => Vec::new(),
-                },
-                parent: text("parent"),
-                context: texts("context"),
-                suggestions: match m.get("suggestions") {
-                    Some(Value::Array(a)) => a.iter().filter_map(Suggestion::from_value).collect(),
-                    _ => Vec::new(),
-                },
-                replaced_by: text("replaced_by"),
-                review: text("review"),
-                findings: match m.get("findings") {
-                    Some(Value::Array(a)) => a.iter().filter_map(Finding::from_value).collect(),
-                    _ => Vec::new(),
-                },
-                findings_refused: match m.get("findings_refused") {
-                    Some(Value::Map(r)) => r
-                        .iter()
-                        .filter_map(|(k, v)| {
-                            let n = match v {
-                                Value::UInt(n) => u32::try_from(*n).ok()?,
-                                _ => return None,
-                            };
-                            Some((Refused::from_name(k)?, n))
-                        })
-                        .collect(),
-                    _ => BTreeMap::new(),
-                },
-            };
-            Ok((plan, extras))
-        }
-        _ => Err("plan: not an array".into()),
-    }
+    crate::decode::plan(v).map_err(|e| e.to_string())
 }
 
 /// `{<why>: <count>}` of the findings not noted (`~state.findings_refused`).
@@ -424,53 +362,11 @@ pub fn refused_value(r: &BTreeMap<Refused, u32>) -> Value {
     )
 }
 
-fn plan_op_from(v: &Value) -> Result<PlanOp, String> {
-    let Value::Map(m) = v else {
-        return Err("plan step: not a map".into());
-    };
-    let s = |k: &str| match m.get(k) {
-        Some(Value::Str(s)) => Ok(s.clone()),
-        _ => Err(format!("plan step: {k} missing")),
-    };
-    let op = s("op")?;
-    let op = OpKind::from_name(&op).ok_or_else(|| format!("plan step: op {op:?}"))?;
-    let level = match m.get("level") {
-        Some(Value::UInt(c)) => u8::try_from(*c)
-            .ok()
-            .and_then(|c| Perm::try_from(c).ok())
-            .ok_or("plan step: bad level")?,
-        _ => return Err("plan step: level missing".into()),
-    };
-    Ok(PlanOp {
-        op,
-        node: s("node")?,
-        key: s("key")?,
-        action: s("action").ok(),
-        payload: m.get("payload").cloned().unwrap_or(Value::Null),
-        level,
-        needs_approval: matches!(m.get("approval"), Some(Value::Bool(true))),
-        reason: s("reason").ok(),
-        result: m.get("result").and_then(StepResult::from_value),
-        seconds: m.get("seconds").and_then(Value::as_f64),
-        check: Check::from_name(&s("check").unwrap_or_default()),
-        warn: s("warn").ok(),
-        model_warn: s("model_warn").ok(),
-        after: match m.get("after") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .filter_map(|n| match n {
-                    Value::UInt(n) => usize::try_from(*n).ok(),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::{OpKind, StepResult};
+    use wyrm_core::Perm;
 
     /// Review T5: `TaskRec.state` was the state's name as a `String`, turned back with
     /// `state_from_name` at every load. Typed, it keeps the name on disk: a snapshot

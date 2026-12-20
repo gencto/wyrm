@@ -177,12 +177,10 @@ impl AnthropicClient {
         let json: Json = serde_json::from_slice(&body)
             .map_err(|_| format!("HTTP {status}: response is not JSON"))?;
         if !status.is_success() {
-            let e = &json["error"];
             return Err(format!(
-                "HTTP {}: {} {}",
+                "HTTP {}: {}",
                 status.as_u16(),
-                e["type"].as_str().unwrap_or("error"),
-                e["message"].as_str().unwrap_or("")
+                crate::decode::ApiError::of(&json)
             ));
         }
         Ok(json)
@@ -197,20 +195,6 @@ impl LlmClient for AnthropicClient {
                 .map_err(|_| format!("LLM request timed out after {:?}", self.timeout))?
         })
     }
-}
-
-/// Tokens billed for one response: input + output + cache reads/writes.
-pub fn usage_tokens(resp: &Json) -> u64 {
-    let u = &resp["usage"];
-    [
-        "input_tokens",
-        "output_tokens",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-    ]
-    .iter()
-    .filter_map(|k| u[*k].as_u64())
-    .sum()
 }
 
 #[cfg(test)]
@@ -307,11 +291,5 @@ mod tests {
         );
         let (_, _, beta) = auth_headers("sk-ant-oat01-xyz", false);
         assert_eq!(beta.as_deref(), Some(OAUTH_BETA));
-    }
-
-    #[test]
-    fn usage_sum() {
-        let r = serde_json::json!({"usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 2}});
-        assert_eq!(usage_tokens(&r), 17);
     }
 }

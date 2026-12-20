@@ -42,11 +42,12 @@
 
 #[cfg(feature = "cli")]
 pub mod cli;
+mod decode;
 pub mod llm;
 pub mod store;
 pub mod tools;
 
-use crate::llm::{usage_tokens, AnthropicClient, LlmClient};
+use crate::llm::{AnthropicClient, LlmClient};
 use crate::store::{AgentStore, TaskRec};
 use crate::tools::{
     check_proposal, ApprovalMode, Finding, PlanOp, Policy, Reader, Refused, StepResult, StepStatus,
@@ -60,12 +61,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{debug, warn};
 use wyrm_client::{SigningTokens, TokenSource, WyrmClient};
+use wyrm_core::args::{ArgValue, Fault};
 use wyrm_core::clock::now_s;
-use wyrm_core::meta::{ActionResult, ParamMeta};
+use wyrm_core::meta::ActionResult;
 use wyrm_core::ptok::Grant;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_link_sdk::{
-    now_us, Caller, Fields, FromParams, Link, LinkCtx, LinkError, ReplySink, Result,
+    now_us, Args, Caller, Fields, FromParams, Link, LinkCtx, LinkError, ReplySink, Result,
 };
 use wyrm_mcp::json::{meta_to_json, sample_to_json};
 use zeroize::Zeroizing;
@@ -197,23 +199,7 @@ impl AgentParams {
                 .map(str::to_owned)
                 .unwrap_or_else(|| d.to_owned()))
         };
-        let allowed_prefixes = match f.get("allowed_prefixes") {
-            None => Vec::new(),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|i| match i {
-                    Value::Str(s) => Ok(s.clone()),
-                    _ => Err(LinkError::invalid_parameter(
-                        "params.allowed_prefixes: expected strings",
-                    )),
-                })
-                .collect::<Result<_>>()?,
-            Some(_) => {
-                return Err(LinkError::invalid_parameter(
-                    "params.allowed_prefixes: expected an array of strings",
-                ))
-            }
-        };
+        let allowed_prefixes = f.strs("allowed_prefixes")?;
         let mode = s("require_approval", d.require_approval.name())?;
         let require_approval = ApprovalMode::from_name(&mode).ok_or_else(|| {
             LinkError::invalid_parameter(format!(
@@ -375,36 +361,6 @@ impl Question {
             m.insert("answer".to_owned(), a.clone());
         }
         Value::Map(m)
-    }
-
-    pub fn from_value(v: &Value) -> Option<Self> {
-        let Value::Map(m) = v else { return None };
-        let s = |m: &BTreeMap<String, Value>, k: &str| match m.get(k) {
-            Some(Value::Str(s)) => s.clone(),
-            _ => String::new(),
-        };
-        let options = match m.get("options") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .filter_map(|o| match o {
-                    Value::Map(o) => Some(Choice {
-                        id: s(o, "id"),
-                        label: s(o, "label"),
-                        detail: s(o, "detail"),
-                    }),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        Some(Self {
-            id: s(m, "id"),
-            text: s(m, "text"),
-            options,
-            multiple: matches!(m.get("multiple"), Some(Value::Bool(true))),
-            free_text: matches!(m.get("free_text"), Some(Value::Bool(true))),
-            answer: m.get("answer").cloned(),
-        })
     }
 }
 
@@ -1133,30 +1089,17 @@ fn task_meta() -> NodeMeta {
             "approve".to_owned(),
             // `write` on the task: what a person may approve is decided by the tokens, one
             // per step at the level the step needs (ADR 0049 §3)
-            ActionMeta::new()
-                // Two forms: `approvals` from a caller with its own key, or `steps` from a
-                // user of the gateway, which signs them and sends `approvals` (ADR 0049 §2)
-                .param("approvals", ParamMeta::of(TypeCode::Map))
-                .param("steps", ParamMeta::of(TypeCode::Array))
-                .param("plan", ParamMeta::of(TypeCode::String))
-                .level(Perm::Write),
+            Approve::action().level(Perm::Write),
         ),
         (
             "answer".to_owned(),
-            ActionMeta::new()
-                .param("answers", ParamMeta::of(TypeCode::Map))
-                .param("text", ParamMeta::of(TypeCode::String))
+            Answer::action()
                 .result(ActionResult::Stream)
                 .stream(true)
                 .level(Perm::Write)
                 .timeout_ms(ASK_TIMEOUT_MS),
         ),
-        (
-            "reject".to_owned(),
-            ActionMeta::new()
-                .param("reason", ParamMeta::of(TypeCode::String))
-                .level(Perm::Write),
-        ),
+        ("reject".to_owned(), Reject::action().level(Perm::Write)),
         ("cancel".to_owned(), ActionMeta::new().level(Perm::Write)),
     ]));
     m
@@ -1316,10 +1259,7 @@ impl Link for Agent {
         ctx.declare_action(
             "",
             "ask",
-            ActionMeta::new()
-                .param("task", ParamMeta::of(TypeCode::String).required(true))
-                .param("parent", ParamMeta::of(TypeCode::String))
-                .param("context", ParamMeta::of(TypeCode::Array))
+            Ask::action()
                 .result(ActionResult::Stream)
                 .stream(true)
                 .level(Perm::Write)
@@ -1434,11 +1374,50 @@ impl Drop for Agent {
     }
 }
 
-fn arg<'a>(args: &'a Value, k: &str) -> Option<&'a Value> {
-    match args {
-        Value::Map(m) => m.get(k),
-        _ => None,
+/// `ask {task, parent?, context?}`: what to do, the task it follows, the keys the person
+/// attached (ADR 0049 §9).
+#[derive(Args)]
+struct Ask {
+    #[param(trim, nonempty)]
+    task: String,
+    parent: Option<String>,
+    context: Option<Vec<String>>,
+}
+
+/// `approve {approvals | steps, plan?}` (ADR 0049 §2): `approvals` from a caller with its
+/// own key, or `steps` from a user of the gateway, which signs them and sends `approvals`.
+#[derive(Args)]
+struct Approve {
+    approvals: Option<BTreeMap<String, Value>>,
+    steps: Option<Steps>,
+    plan: Option<String>,
+}
+
+/// The `steps` of `approve`: only a gateway reads them; here it is enough that they came.
+struct Steps;
+
+impl ArgValue for Steps {
+    const TYPE: TypeCode = TypeCode::Array;
+    fn from_value(v: &mut Value) -> std::result::Result<Self, Fault> {
+        match v {
+            Value::Array(_) => Ok(Steps),
+            _ => Err(Fault::Type("a list")),
+        }
     }
+}
+
+/// `answer {answers?, text?}` (ADR 0049 §5).
+#[derive(Args)]
+struct Answer {
+    answers: Option<BTreeMap<String, Value>>,
+    #[param(trim, nonempty)]
+    text: Option<String>,
+}
+
+/// `reject {reason?}`.
+#[derive(Args)]
+struct Reject {
+    reason: Option<String>,
 }
 
 impl Agent {
@@ -1450,14 +1429,8 @@ impl Agent {
                 "no LLM configured (missing API key secret)",
             ));
         };
-        let text = match arg(&args, "task") {
-            Some(Value::Str(s)) if !s.trim().is_empty() => s.trim().to_owned(),
-            _ => {
-                return Err(LinkError::invalid_parameter(
-                    "task: non-empty text required",
-                ))
-            }
-        };
+        let a = Ask::decode(args)?;
+        let text = a.task.trim().to_owned();
         if text.chars().count() > MAX_ASK_CHARS {
             return Err(LinkError::invalid_parameter(format!(
                 "task: at most {MAX_ASK_CHARS} characters"
@@ -1469,19 +1442,16 @@ impl Agent {
         // Keys the person attached (ADR 0049 §9): inside what the agent may read, and inside
         // what the asker may read: the model must not read for them what they may not.
         let mut context: Vec<String> = Vec::new();
-        match arg(&args, "context") {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(items)) if !items.is_empty() && asker_rights(who).is_none() => {
+        match a.context {
+            None => {}
+            Some(items) if !items.is_empty() && asker_rights(who).is_none() => {
                 return Err(LinkError::new(
                     Status::PermissionDenied,
                     "context: needs the rights of the asker, a token with `auth` (spec 04)",
                 ));
             }
-            Some(Value::Array(items)) if items.len() <= MAX_CONTEXT => {
-                for i in items {
-                    let Value::Str(k) = i else {
-                        return Err(LinkError::invalid_parameter("context: node keys"));
-                    };
+            Some(items) if items.len() <= MAX_CONTEXT => {
+                for k in &items {
                     let node = policy
                         .node_key(k)
                         .and_then(|n| policy.may_read(&n).map(|()| n))
@@ -1503,11 +1473,7 @@ impl Agent {
                 )))
             }
         }
-        let parent = match arg(&args, "parent") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(p)) => Some(p.clone()),
-            Some(_) => return Err(LinkError::invalid_parameter("parent: a task id")),
-        };
+        let parent = a.parent;
         let (id, evict, first, earlier) = {
             let mut st = sh.lock();
             // The task this one follows: the asker of it, or a config caller (as for cancel).
@@ -1649,16 +1615,9 @@ impl Agent {
     async fn answer(&mut self, id: &str, args: Value, who: &Caller, out: ReplySink) -> Result<()> {
         let sh = self.shared.clone();
         let sub = caller_sub(who);
-        let given = match arg(&args, "answers") {
-            None | Some(Value::Null) => BTreeMap::new(),
-            Some(Value::Map(m)) => m.clone(),
-            Some(_) => return Err(LinkError::invalid_parameter("answers: map required")),
-        };
-        let words = match arg(&args, "text") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(s)) if !s.trim().is_empty() => Some(truncate(s.trim(), MAX_ANSWER)),
-            Some(_) => return Err(LinkError::invalid_parameter("text: non-empty text")),
-        };
+        let a = Answer::decode(args)?;
+        let given = a.answers.unwrap_or_default();
+        let words = a.text.map(|s| truncate(s.trim(), MAX_ANSWER));
         if given.is_empty() && words.is_none() {
             return Err(LinkError::invalid_parameter("answers or text required"));
         }
@@ -1731,23 +1690,22 @@ impl Agent {
                 "approve needs a human operator",
             ));
         }
-        let Some(Value::Map(given)) = arg(&args, "approvals") else {
+        let a = Approve::decode(args)?;
+        let Some(given) = a.approvals else {
             // `steps` alone is the form of a gateway user: the gateway makes `approvals`
             // of it. Here it came from a caller no gateway signs for.
-            return Err(LinkError::invalid_parameter(
-                if arg(&args, "steps").is_some() {
-                    "steps: only a gateway signs the steps of its user; a caller with its \
+            return Err(LinkError::invalid_parameter(if a.steps.is_some() {
+                "steps: only a gateway signs the steps of its user; a caller with its \
                      own key sends approvals {<step>: <ptok>}"
-                } else {
-                    "approvals: map required"
-                },
-            ));
+            } else {
+                "approvals: map required"
+            }));
         };
         let mut toks: Vec<(String, Vec<u8>)> = Vec::new();
         for (k, v) in given {
             let tok = match v {
-                Value::Bytes(b) => b.clone(),
-                Value::Str(s) => wyrm_mcp::check::decode_token(s)
+                Value::Bytes(b) => b,
+                Value::Str(s) => wyrm_mcp::check::decode_token(&s)
                     .map_err(|e| LinkError::invalid_parameter(format!("approvals[{k}]: {e}")))?,
                 _ => {
                     return Err(LinkError::invalid_parameter(format!(
@@ -1755,7 +1713,7 @@ impl Agent {
                     )))
                 }
             };
-            toks.push((k.clone(), tok));
+            toks.push((k, tok));
         }
         if toks.is_empty() {
             return Err(LinkError::invalid_parameter(
@@ -1763,11 +1721,7 @@ impl Agent {
             ));
         }
         // The plan the approver read (`~state.plan_hash`); checked under the lock below.
-        let seen = match arg(&args, "plan") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(h)) => Some(h.clone()),
-            Some(_) => return Err(LinkError::invalid_parameter("plan: text required")),
-        };
+        let seen = a.plan;
         let site = sh.ctx.site().to_owned();
         let policy = sh.policy();
         // Check everything before anything changes; a failure keeps the task
@@ -1931,9 +1885,9 @@ impl Agent {
 
     async fn reject(&mut self, id: &str, args: Value, who: &Caller) -> Result<Value> {
         let sub = caller_sub(who);
-        let reason = match arg(&args, "reason") {
-            Some(Value::Str(r)) => format!(": {}", truncate(r, 300)),
-            _ => String::new(),
+        let reason = match Reject::decode(args)?.reason {
+            Some(r) => format!(": {}", truncate(&r, 300)),
+            None => String::new(),
         };
         let r = self
             .shared
@@ -2145,18 +2099,15 @@ fn answer_text(q: &Question) -> String {
 
 /// A question of the model (`ask_user`) as a [`Question`] without its id.
 fn question_of(input: &Json) -> std::result::Result<Question, String> {
-    let text = input["question"].as_str().unwrap_or("").trim();
+    let input = decode::ask_user(input).map_err(|e| e.to_string())?;
+    let text = input.question.trim();
     if text.is_empty() {
         return Err("`question` (text) is required".into());
     }
     let mut options: Vec<Choice> = Vec::new();
-    for o in input["options"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-    {
-        let id = o["id"].as_str().unwrap_or("").trim();
-        let label = o["label"].as_str().unwrap_or("").trim();
+    for o in &input.options {
+        let id = o.id.trim();
+        let label = o.label.trim();
         if id.is_empty() || label.is_empty() {
             return Err("every option needs `id` and `label`".into());
         }
@@ -2166,7 +2117,7 @@ fn question_of(input: &Json) -> std::result::Result<Question, String> {
         options.push(Choice {
             id: truncate(id, 64),
             label: truncate(label, 200),
-            detail: truncate(o["detail"].as_str().unwrap_or("").trim(), 300),
+            detail: truncate(o.detail.trim(), 300),
         });
     }
     if options.len() > MAX_OPTIONS {
@@ -2176,8 +2127,8 @@ fn question_of(input: &Json) -> std::result::Result<Question, String> {
         id: String::new(),
         text: truncate(text, 500),
         // with nothing to pick, the person can only write
-        free_text: input["free_text"].as_bool().unwrap_or(false) || options.is_empty(),
-        multiple: input["multiple"].as_bool().unwrap_or(false),
+        free_text: input.free_text || options.is_empty(),
+        multiple: input.multiple,
         options,
         answer: None,
     })
@@ -2258,7 +2209,7 @@ async fn model_turn(
     mut body: Json,
     mut reserved: Reserved,
     sink: &mut Option<ReplySink>,
-) -> std::result::Result<Json, String> {
+) -> std::result::Result<decode::Reply, String> {
     // The input is held as well, and the call asks for no more output
     // than is left: it overruns the budget only by the estimate's error.
     let Some(out) = reserved.fit(
@@ -2268,7 +2219,10 @@ async fn model_turn(
     ) else {
         return Err("daily token budget exhausted (the next request does not fit)".into());
     };
-    body["max_tokens"] = out.into();
+    // the request's own field (the answer is read typed, [`decode::Reply`])
+    if let Some(o) = body.as_object_mut() {
+        o.insert("max_tokens".to_owned(), out.into());
+    }
     // Keep the ask stream alive while the model thinks: requesters drop a
     // stream after their idle timeout (wyrm-client default 10 s).
     let call = llm.messages(body);
@@ -2289,13 +2243,16 @@ async fn model_turn(
             return Err(format!("LLM: {e}"));
         }
     };
-    let used = usage_tokens(&resp);
+    let reply = decode::Reply::of(&resp);
+    // what the API billed is charged even when the rest of the answer does not read
+    let used = reply.as_ref().map_or(0, |r| r.usage.total());
     reserved.settle(used);
     sh.publish_budget().await;
     sh.with_task(id, |t| t.tokens += used).await;
-    for b in resp["content"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        if b["type"] == "text" {
-            let s = b["text"].as_str().unwrap_or("").trim();
+    let reply = reply?;
+    for b in reply.blocks()? {
+        if let decode::Block::Text { text } = b {
+            let s = text.trim();
             if !s.is_empty() {
                 let line = truncate(s, 600);
                 sh.with_task(id, |t| t.push_log(format!("model: {line}")))
@@ -2304,7 +2261,7 @@ async fn model_turn(
             }
         }
     }
-    Ok(resp)
+    Ok(reply)
 }
 
 async fn plan_loop(
@@ -2346,25 +2303,35 @@ async fn plan_loop(
             "tools": tools,
             "messages": messages,
         });
-        let resp = model_turn(sh, llm, id, &params, body, reserved, sink).await?;
-        let content = resp["content"].clone();
-        let blocks = content.as_array().cloned().unwrap_or_default();
+        let reply = model_turn(sh, llm, id, &params, body, reserved, sink).await?;
+        let blocks = reply.blocks()?;
+        let stop = reply.stop();
         // Append-only history: the assistant content goes back verbatim.
-        messages.push(json!({ "role": "assistant", "content": content }));
-        match resp["stop_reason"].as_str().unwrap_or("") {
-            "tool_use" => {}
-            "end_turn" | "stop_sequence" => return Ok(()),
-            "refusal" => return Err("the model declined the task".into()),
-            "max_tokens" => return Err("the model ran out of output tokens".into()),
-            other => return Err(format!("unexpected stop_reason {other:?}")),
+        messages.push(json!({ "role": "assistant", "content": reply.content }));
+        match stop {
+            Ok(decode::StopReason::ToolUse) => {}
+            Ok(decode::StopReason::EndTurn | decode::StopReason::StopSequence) => return Ok(()),
+            Ok(decode::StopReason::Refusal) => return Err("the model declined the task".into()),
+            Ok(decode::StopReason::MaxTokens) => {
+                return Err("the model ran out of output tokens".into())
+            }
+            Err(decode::UnknownStop(other)) => {
+                return Err(format!("unexpected stop_reason {other:?}"))
+            }
         }
         let mut results = Vec::new();
         // the questions of this turn: (tool call, question id)
-        let mut asked: Vec<(Json, String)> = Vec::new();
-        for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
-            let name = b["name"].as_str().unwrap_or("");
-            let input = &b["input"];
-            let tool_id = b["id"].clone();
+        let mut asked: Vec<(String, String)> = Vec::new();
+        for b in blocks {
+            let decode::Block::ToolUse {
+                id: tool_id,
+                name,
+                input,
+            } = b
+            else {
+                continue;
+            };
+            let (name, input) = (name.as_str(), &input);
             let r = if name == "propose" {
                 propose(sh, &policy, id, input).await
             } else if name == "suggest" {
@@ -2513,8 +2480,8 @@ async fn propose(
         "requires_approval": op.requires_approval(policy),
         "after": op.after,
     });
-    if let Some(w) = &op.warn {
-        answer["warn"] = w.as_str().into();
+    if let (Some(w), Some(o)) = (&op.warn, answer.as_object_mut()) {
+        o.insert("warn".to_owned(), w.as_str().into());
     }
     let line = format!("proposed {}", op.describe());
     sh.with_task(id, |t| {
@@ -2537,7 +2504,7 @@ async fn suggest(
         Some(t) => (t.plan.len(), t.live_rights()),
         None => return Err("the task is gone".into()),
     };
-    let has_rows = matches!(input.get("rows"), Some(Json::Array(a)) if !a.is_empty());
+    let has_rows = decode::suggest(input).is_ok_and(|s| s.rows.is_some_and(|r| !r.is_empty()));
     if has_rows && live.is_none() {
         return Err(
             "`rows` need the rights of the task's asker, and they are not known now \
@@ -2704,36 +2671,53 @@ async fn review_loop(
             "tools": tools,
             "messages": messages,
         });
-        let resp = model_turn(sh, llm, id, params, body, reserved, &mut sink).await?;
-        let content = resp["content"].clone();
-        let blocks = content.as_array().cloned().unwrap_or_default();
+        let reply = model_turn(sh, llm, id, params, body, reserved, &mut sink).await?;
+        let blocks = reply.blocks()?;
         let said: Vec<&str> = blocks
             .iter()
-            .filter(|b| b["type"] == "text")
-            .filter_map(|b| b["text"].as_str())
-            .map(str::trim)
+            .filter_map(|b| match b {
+                decode::Block::Text { text } => Some(text.trim()),
+                _ => None,
+            })
             .filter(|s| !s.is_empty())
             .collect();
         if !said.is_empty() {
             words = Some(said.join(" "));
         }
-        messages.push(json!({ "role": "assistant", "content": content }));
-        match resp["stop_reason"].as_str().unwrap_or("") {
-            "tool_use" => {}
-            "end_turn" | "stop_sequence" => return Ok(words),
-            other => return Err(format!("the model stopped with {other:?}")),
+        let stop = reply.stop();
+        messages.push(json!({ "role": "assistant", "content": reply.content }));
+        match stop {
+            Ok(decode::StopReason::ToolUse) => {}
+            Ok(decode::StopReason::EndTurn | decode::StopReason::StopSequence) => return Ok(words),
+            Ok(decode::StopReason::Refusal) => {
+                return Err("the model stopped with \"refusal\"".into())
+            }
+            Ok(decode::StopReason::MaxTokens) => {
+                return Err("the model stopped with \"max_tokens\"".into())
+            }
+            Err(decode::UnknownStop(other)) => {
+                return Err(format!("the model stopped with {other:?}"))
+            }
         }
         let mut results = Vec::new();
-        for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
-            let name = b["name"].as_str().unwrap_or("");
+        for b in &blocks {
+            let decode::Block::ToolUse {
+                id: tool_id,
+                name,
+                input,
+            } = b
+            else {
+                continue;
+            };
+            let name = name.as_str();
             let r = if name == "suggest" {
-                suggest(sh, &policy, id, &b["input"]).await
+                suggest(sh, &policy, id, input).await
             } else if name == "found" {
-                found(sh, &policy, id, &b["input"]).await
+                found(sh, &policy, id, input).await
             } else if name == "propose" || name == "ask_user" {
                 Err(format!("{name} is not available after a run"))
             } else {
-                match reader.call(name, &b["input"]).await {
+                match reader.call(name, input).await {
                     Some(r) => r,
                     None => Err(format!("unknown tool {name:?}")),
                 }
@@ -2745,7 +2729,7 @@ async fn review_loop(
             };
             results.push(json!({
                 "type": "tool_result",
-                "tool_use_id": b["id"],
+                "tool_use_id": tool_id,
                 "content": truncate(&text, MAX_TOOL_RESULT),
                 "is_error": is_error,
             }));
@@ -2941,21 +2925,18 @@ async fn check_at_run(
 }
 
 /// Does `v` pass the test of an `expect` step? `first` is the first value seen (`changes`).
-fn passes(test: &Value, v: &Value, first: &Value) -> bool {
-    let Value::Map(t) = test else { return true };
-    if let Some(want) = t.get("equals") {
-        return v == want || (v.as_f64().is_some() && v.as_f64() == want.as_f64());
+fn passes(test: &decode::ExpectTest, v: &Value, first: &Value) -> bool {
+    use decode::ExpectTest;
+    match test {
+        ExpectTest::Any => true,
+        ExpectTest::Equals(want) => {
+            v == want || (v.as_f64().is_some() && v.as_f64() == want.as_f64())
+        }
+        ExpectTest::Changes => v != first,
+        ExpectTest::Range { min, max } => v
+            .as_f64()
+            .is_some_and(|x| min.is_none_or(|lo| x >= lo) && max.is_none_or(|hi| x <= hi)),
     }
-    if t.contains_key("changes") {
-        return v != first;
-    }
-    if t.contains_key("min") || t.contains_key("max") {
-        let bound = |k: &str| t.get(k).and_then(Value::as_f64);
-        return v.as_f64().is_some_and(|x| {
-            bound("min").is_none_or(|lo| x >= lo) && bound("max").is_none_or(|hi| x <= hi)
-        });
-    }
-    true
 }
 
 /// A proof step (`wait`, `expect`, `sleep`): reads only, with the agent's reader, inside
@@ -2980,6 +2961,7 @@ async fn run_proof(
         return Ok(format!("slept {secs} s"));
     }
     policy.may_read(&op.node)?;
+    let test = decode::ExpectTest::of(&op.payload).map_err(|e| e.to_string())?;
     let site = sh.ctx.site().to_owned();
     let reader = Reader {
         client: &sh.reader,
@@ -3008,7 +2990,7 @@ async fn run_proof(
                 if let Ok(s) = reader.read_val(&op.node).await {
                     let seen = first.get_or_insert_with(|| s.v.clone());
                     last = truncate(&wyrm_mcp::json::value_to_json(&s.v).to_string(), 120);
-                    if passes(&op.payload, &s.v, seen) {
+                    if passes(&test, &s.v, seen) {
                         return Ok(format!("{} is {last}", op.node));
                     }
                 }
