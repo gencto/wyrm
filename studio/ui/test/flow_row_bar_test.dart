@@ -49,6 +49,32 @@ void main() {
     expect(find.text('3'), findsOneWidget);
   });
 
+  testWidgets('the field follows the row the store shows', (t) async {
+    const at3 = FlowRowBarVm(
+      repeat: 'brokers',
+      row: 3,
+      count: 16,
+      state: RowRunStateVm.running,
+    );
+    await bar(t, at3);
+    await t.pumpWidget(
+      frame(
+        const FlowRowBar(
+          vm: FlowRowBarVm(
+            repeat: 'brokers',
+            row: 4,
+            count: 16,
+            state: RowRunStateVm.waiting,
+          ),
+        ),
+      ),
+    );
+    final field = t.widget<TextField>(
+      find.byKey(const ValueKey('row-bar-number')),
+    );
+    expect(field.controller!.text, '4');
+  });
+
   testWidgets('row 0 has no previous; the last row no next', (t) async {
     final first = await bar(
       t,

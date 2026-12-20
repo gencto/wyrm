@@ -16,6 +16,7 @@ import 'package:models/port_end.dart';
 import 'package:models/port_side.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../decode/block_config.dart';
 import '../decode/block_def.dart';
 import '../decode/flow_rows.dart';
 import 'block_cfg.dart';
@@ -546,16 +547,30 @@ String? engineKeyOf(FlowDraft? d, FlowBlock b, String eid, String key) {
         );
 }
 
-/// How many instances of block [name] the flow [root] has: among its nodes
-/// and inside its other blocks.
+/// The custom block node [b] runs: the block it is an instance of, or the
+/// block a `repeat` runs per row (spec 06 0.2.44). Null for any other node.
+String? runsBlockOf(FlowBlock b) => switch (b.type) {
+  CustomType(:final name) => name,
+  _ when b.type.known == KnownBlock.repeat => b.cfgText(BlockCfgKey.block),
+  _ => null,
+};
+
+/// How many nodes of the flow [root] run block [name] ([runsBlockOf]): its
+/// instances and the repeats of it, among the flow's nodes and inside its
+/// other blocks. A block in use is not deleted.
 int instancesOf(FlowDraft root, String name) {
-  final type = CustomType(name);
-  var n = root.blocks.values.where((b) => b.type == type).length;
+  bool runs(FlowBlock b) => runsBlockOf(b) == name;
+  var n = root.blocks.values.where(runs).length;
   for (final def in root.defs.values) {
-    n += def.instances(type);
+    n += def.body.blocks.values.where(runs).length;
   }
   return n;
 }
+
+/// The custom blocks the nodes of [def] run ([runsBlockOf]), by name.
+Set<String> blocksRunBy(BlockDef def) => {
+  for (final b in def.body.blocks.values) ?runsBlockOf(b),
+};
 
 /// [names] and every block of [defs] they use, used blocks first: the
 /// order a library takes them in (`put_block` refuses a block that uses one
@@ -568,7 +583,7 @@ List<String> blockClosure(Map<String, BlockDef> defs, Iterable<String> names) {
     if (def == null || !seen.add(n)) {
       return;
     }
-    def.uses.forEach(visit);
+    blocksRunBy(def).forEach(visit);
     out.add(n);
   }
 
@@ -576,11 +591,9 @@ List<String> blockClosure(Map<String, BlockDef> defs, Iterable<String> names) {
   return out;
 }
 
-/// The blocks the nodes of [d] are instances of, with all they use.
+/// The blocks the nodes of [d] run ([runsBlockOf]), with all they use.
 List<String> blocksUsedBy(FlowDraft d, Map<String, BlockDef> defs) =>
-    blockClosure(defs, [
-      for (final b in d.blocks.values) ?blockNameOf(b.type),
-    ]);
+    blockClosure(defs, [for (final b in d.blocks.values) ?runsBlockOf(b)]);
 
 // ---------- create a custom block from a selection (§20) ----------
 
@@ -958,24 +971,27 @@ FlowDraft foldInside(FlowDraft outer, String name, FlowDraft inner) {
   final defs = {...blockDefsOf(inner), name: def};
   final ins = {for (final p in def.inputs) p.name};
   final outs = {for (final p in def.outputs) p.name};
+  final bindable = {
+    for (final p in def.inputs)
+      if (!p.readOnly) p.name,
+  };
   final type = CustomType(name);
   bool mine(String id) => outer.blocks[id]?.type == type;
   return withBlockDefs(
     outer.copyWith(
       blocks: outer.blocks.map(
-        (id, b) => MapEntry(
-          id,
-          b.type == type
-              ? b.copyWith(
-                  cfg: cfgWithoutOperands(
-                    b.cfg,
-                    operandValuesOf(
-                      b,
-                    ).keys.where((k) => !ins.contains(k)).toList(),
-                  ),
-                )
-              : b,
-        ),
+        (id, b) => MapEntry(id, switch (b) {
+          _ when b.type == type => b.copyWith(
+            cfg: cfgWithoutOperands(
+              b.cfg,
+              operandValuesOf(b).keys.where((k) => !ins.contains(k)).toList(),
+            ),
+          ),
+          _ when runsBlockOf(b) == name => b.copyWith(
+            cfg: repeatCfgKeeping(b.cfg, bindable),
+          ),
+          _ => b,
+        }),
       ),
       edges: outer.edges.removeWhere(
         (e) =>
@@ -987,6 +1003,26 @@ FlowDraft foldInside(FlowDraft outer, String name, FlowDraft inner) {
     ),
     defs,
   );
+}
+
+/// [cfg] of a `repeat` without the bindings (`columns`, `values`) of the
+/// inputs not in [keep]: an input its block no longer has, or one that is
+/// read-only now. The engine refuses a deploy that keeps one.
+IMap<String, Object?> repeatCfgKeeping(
+  IMap<String, Object?> cfg,
+  Set<String> keep,
+) {
+  var out = cfg;
+  for (final k in const [BlockCfgKey.columns, BlockCfgKey.operandValues]) {
+    if (blockConfigOf(out)[k.wire] case JsonMap(:final fields)
+        when fields.keys.any((i) => !keep.contains(i))) {
+      final left = fields.removeWhere((i, _) => !keep.contains(i));
+      out = left.isEmpty
+          ? out.remove(k.wire)
+          : out.add(k.wire, rawFields(left));
+    }
+  }
+  return out;
 }
 
 /// The flow's own draft: [draft] when the canvas shows the flow, else the
@@ -1137,19 +1173,24 @@ FlowDraft? renameBlock(FlowDraft root, String from, String to) {
   }
   final was = CustomType(from);
   final now = CustomType(to);
+  // an instance takes the new type; a repeat of it, the new `block`
+  FlowBlock renamed(FlowBlock b) => switch (b) {
+    _ when b.type == was => b.copyWith(type: now),
+    _ when runsBlockOf(b) == from => b.copyWith(
+      cfg: b.cfg.add(BlockCfgKey.block.wire, to),
+    ),
+    _ => b,
+  };
   return withBlockDefs(
     root.copyWith(
-      blocks: root.blocks.map(
-        (id, b) => MapEntry(id, b.type == was ? b.copyWith(type: now) : b),
-      ),
+      blocks: root.blocks.map((id, b) => MapEntry(id, renamed(b))),
     ),
     {
       for (final e in defs.entries)
         (e.key == from ? to : e.key): e.value.copyWith(
           body: e.value.body.copyWith(
             blocks: e.value.body.blocks.map(
-              (id, b) =>
-                  MapEntry(id, b.type == was ? b.copyWith(type: now) : b),
+              (id, b) => MapEntry(id, renamed(b)),
             ),
           ),
         ),

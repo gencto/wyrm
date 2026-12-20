@@ -1,11 +1,11 @@
 import 'package:business/wyrm/decode/block_library.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
+import 'package:business/wyrm/mappers/block_cfg.dart';
 import 'package:business/wyrm/mappers/flow_blocks.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/flow_draft.dart';
-import 'package:models/json_value.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 /// A `repeat` over the rows of a table (spec 06 0.2.44): its `columns`
@@ -112,8 +112,47 @@ void main() {
     ).orNull!;
     expect(b.readOnly.unlock, ['row']);
     final older = blockInfoOf(
-      Value.from({'name': 'x', 'inputs': ['a']}),
+      Value.from({
+        'name': 'x',
+        'inputs': ['a'],
+      }),
     ).orNull!;
     expect(older.readOnly, isEmpty);
+  });
+  test('a repeat uses its block: counted, kept from delete, renamed with '
+      'it, copied with it', () {
+    expect(instancesOf(flow, 'per_broker'), 1);
+    expect(removeBlock(flow, 'per_broker'), isNull, reason: 'r runs it');
+    expect(instancesOf(flow, 'missing'), 1);
+    final renamed = renameBlock(flow, 'per_broker', 'node_setup')!;
+    expect(renamed.blocks['r']!.cfgText(BlockCfgKey.block), 'node_setup');
+    expect(renamed.blocks['other']!.cfgText(BlockCfgKey.block), 'missing');
+    expect(blockDefsOf(renamed).keys, contains('node_setup'));
+    expect(
+      blocksUsedBy(flow, blockDefsOf(flow)),
+      ['per_broker'],
+      reason: 'a copied repeat carries its block',
+    );
+  });
+
+  test("Back from inside the block drops the repeat's bindings of an "
+      'input it no longer has, or one that is read-only', () {
+    final inner = resizeBoundary(
+      insideDraftOf(flow, 'per_broker')!,
+      input: true,
+      add: false,
+    )!;
+    final r = foldInside(flow, 'per_broker', inner).blocks['r']!;
+    expect(r.cfg['columns'], {'host': 'ip'}, reason: 'row gone');
+    expect(r.cfg['values'], {'profile': 'edge'});
+    expect(
+      repeatCfgKeeping(r.cfg, {'host'}).containsKey('values'),
+      isFalse,
+      reason: 'no binding left: the key goes',
+    );
+    expect(
+      identical(repeatCfgKeeping(r.cfg, {'host', 'profile'}), r.cfg),
+      isTrue,
+    );
   });
 }
