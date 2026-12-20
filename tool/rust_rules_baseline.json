@@ -197,7 +197,7 @@
     "tools/wyr/src/replay.rs": 8,
     "tools/wyrm-mcp/src/check.rs": 1,
     "tools/wyrm-mcp/src/gateway.rs": 8,
-    "tools/wyrm-mcp/src/gw.rs": 31,
+    "tools/wyrm-mcp/src/gw.rs": 2,
     "tools/wyrm-mcp/src/json.rs": 1,
     "tools/wyrm-mcp/src/main.rs": 3,
     "tools/wyrm-mcp/src/server.rs": 4
