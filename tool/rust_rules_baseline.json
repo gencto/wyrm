@@ -116,7 +116,6 @@
     "links/localfs/src/lib.rs": 2,
     "links/mock/src/lib.rs": 2,
     "links/modbus/src/codec.rs": 2,
-    "links/modbus/src/dsa.rs": 20,
     "links/modbus/src/lib.rs": 9,
     "links/opcua/src/conv.rs": 1,
     "links/opcua/src/lib.rs": 4,

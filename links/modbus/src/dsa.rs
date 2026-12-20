@@ -51,12 +51,12 @@ use crate::codec::DType;
 use crate::{serial_path_ok, Conn, Device, ModbusDriver, Point};
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
-use wyrm_core::meta::{ActionResult, Editor, ParamMeta};
+use wyrm_core::meta::ActionResult;
 use wyrm_core::{ActionMeta, Perm, TypeCode, Value};
 use wyrm_link_sdk::driver::branch::{self, Level, Node};
 use wyrm_link_sdk::driver::framework::{reserved_names, MAX_FOLDER_DEPTH};
 use wyrm_link_sdk::driver::{Converted, Params};
-use wyrm_link_sdk::LinkError;
+use wyrm_link_sdk::{Args, LinkError};
 
 /// The root action.
 pub const ACTION: &str = "import_dsa";
@@ -169,46 +169,36 @@ const DSA_FIELD: &[(&str, &str)] = &[
 /// A node's params.
 type ParamMap = BTreeMap<String, Value>;
 
+/// `import_dsa {json, name?}`: the arguments.
+#[derive(Args)]
+struct ImportDsa {
+    #[param(
+        display = "JSON",
+        editor = "textarea",
+        desc = "nodes.json of dslink-java-modbus, or the export of one connection"
+    )]
+    json: String,
+    #[param(
+        display = "Name",
+        desc = "Name of the connection (required for the export of one)"
+    )]
+    name: Option<String>,
+}
+
 /// `import_dsa {json, name?}` → `{created, dropped, disabled, renamed,
 /// reenter}`.
 pub fn form() -> ActionMeta {
-    ActionMeta::new()
+    ImportDsa::action()
         .level(Perm::Config)
         .display("Import from DSA")
-        .param(
-            "json",
-            ParamMeta::of(TypeCode::String)
-                .required(true)
-                .display("JSON")
-                .editor(Editor::Textarea)
-                .description("nodes.json of dslink-java-modbus, or the export of one connection"),
-        )
-        .param(
-            "name",
-            ParamMeta::of(TypeCode::String)
-                .required(false)
-                .display("Name")
-                .description("Name of the connection (required for the export of one)"),
-        )
         .timeout_ms(branch::ACTION_MS)
         .result(ActionResult::Type(TypeCode::Map))
 }
 
-/// The action's args (`json`, `name?`) through [`convert`].
+/// The action's args (`json`, `name?`; an empty name is none) through [`convert`].
 pub fn convert_args(args: &Value) -> Result<Converted, LinkError> {
-    let Value::Map(m) = args else {
-        return Err(LinkError::invalid_parameter("expected {json, name?}"));
-    };
-    let Some(Value::Str(text)) = m.get("json") else {
-        return Err(LinkError::invalid_parameter("json: required"));
-    };
-    let name = match m.get("name") {
-        None | Some(Value::Null) => None,
-        Some(Value::Str(s)) if s.is_empty() => None,
-        Some(Value::Str(s)) => Some(s.as_str()),
-        Some(_) => return Err(LinkError::invalid_parameter("name: expected a string")),
-    };
-    convert(text, name)
+    let a = ImportDsa::decode(args.clone())?;
+    convert(&a.json, a.name.as_deref().filter(|n| !n.is_empty()))
 }
 
 /// Convert DSA `text`; `name` names the connection (the export of one
@@ -281,6 +271,29 @@ impl<'a> Dsa<'a> {
 
     fn has(self, name: &str) -> bool {
         self.get(name).is_some()
+    }
+
+    /// An integer attribute (also as text, `Util.getIntValue`); `None` when absent or no
+    /// integer.
+    fn int(self, name: &str) -> Option<i64> {
+        self.get(name).and_then(integer)
+    }
+
+    /// A finite number attribute (also as text, `Util.getDoubleValue`); `None` when absent or
+    /// no number.
+    fn num(self, name: &str) -> Option<f64> {
+        self.get(name).and_then(number)
+    }
+
+    /// A boolean attribute (also `"true"`/`"false"` in any case); `None` when absent or no
+    /// boolean.
+    fn flag(self, name: &str) -> Option<bool> {
+        self.get(name).and_then(boolean)
+    }
+
+    /// An attribute as the file has it, for a report; `None` when absent.
+    fn shown(self, name: &str) -> Option<String> {
+        self.get(name).map(Json::to_string)
     }
 
     /// A string attribute (a number or boolean as its text).
@@ -688,11 +701,7 @@ impl Conv {
                 return None;
             }
         }
-        let Some(port) = n
-            .get(PORT)
-            .and_then(integer)
-            .and_then(|p| u64::try_from(p).ok())
-        else {
+        let Some(port) = n.int(PORT).and_then(|p| u64::try_from(p).ok()) else {
             self.drop(path, PORT, "not a port number");
             return None;
         };
@@ -756,10 +765,10 @@ impl Conv {
             }
         }
         // jssc: 1, 2, or 3 for 1.5 stop bits.
-        let stop = match n.get(STOP_BITS).map(integer) {
-            None | Some(Some(1)) => 1,
-            Some(Some(2)) => 2,
-            Some(_) => {
+        let stop = match (n.has(STOP_BITS), n.int(STOP_BITS)) {
+            (false, _) | (true, Some(1)) => 1,
+            (true, Some(2)) => 2,
+            (true, _) => {
                 self.drop(
                     path,
                     STOP_BITS,
@@ -809,23 +818,22 @@ impl Conv {
                 "auto"
             }
             // `ModbusLink.java:364-372`
-            None if n.get(MULTI_WRITE_ONLY).and_then(boolean) == Some(true) => "multiple",
+            None if n.flag(MULTI_WRITE_ONLY) == Some(true) => "multiple",
             None => "auto",
         };
         params.insert("write_mode".into(), Value::from(mode));
         let max_bits = self.int_in(n, path, MAX_BITS, 1, 2000, 2000);
         let max_regs = self.int_in(n, path, MAX_REGS, 1, 125, 125);
-        if let Some(j) = n.get(MAX_WRITE) {
+        if let Some(j) = n.shown(MAX_WRITE) {
             self.drop(
                 path,
                 MAX_WRITE,
                 format!("{j}: no equivalent; a write carries up to 123 registers in one request"),
             );
         }
-        match n.get(DISCARD) {
-            Some(j) if integer(j) == Some(0) => {}
-            Some(j) => self.drop(path, DISCARD, format!("{j}: no equivalent")),
-            None => {}
+        match (n.shown(DISCARD), n.int(DISCARD)) {
+            (Some(_), Some(0)) | (None, _) => {}
+            (Some(j), _) => self.drop(path, DISCARD, format!("{j}: no equivalent")),
         }
         (max_regs, max_bits)
     }
@@ -842,9 +850,8 @@ impl Conv {
 
     /// A device at DSA `path`, our `key` (`conn/id`).
     fn device(&mut self, d: Dsa, path: &str, key: &str, id: &str, c: &ConnCtx) -> Option<Node> {
-        let unit = d.get(SLAVE_ID).and_then(integer);
-        let Some(unit) = unit.filter(|u| (0..=255).contains(u)) else {
-            let j = d.get(SLAVE_ID).map(Json::to_string).unwrap_or_default();
+        let Some(unit) = d.int(SLAVE_ID).filter(|u| (0..=255).contains(u)) else {
+            let j = d.shown(SLAVE_ID).unwrap_or_default();
             self.drop(
                 path,
                 SLAVE_ID,
@@ -852,8 +859,7 @@ impl Conv {
             );
             return None;
         };
-        let interval = d.get(INTERVAL).and_then(number);
-        let Some(ms) = interval.filter(|ms| *ms > 0.0) else {
+        let Some(ms) = d.num(INTERVAL).filter(|ms| *ms > 0.0) else {
             self.drop(
                 path,
                 INTERVAL,
@@ -879,9 +885,9 @@ impl Conv {
         // Defaults as DSA restores them (`ModbusConnection.java:174-189`).
         let batch = self.bool_of(d, path, BATCH, true);
         let contiguous = self.bool_of(d, path, CONTIGUOUS, true);
-        let suppress_ms = match d.get(SUPPRESS) {
+        let suppress_ms = match d.shown(SUPPRESS) {
             None => 60_000.0,
-            Some(j) => number(j).filter(|x| *x >= 0.0).unwrap_or_else(|| {
+            Some(j) => d.num(SUPPRESS).filter(|x| *x >= 0.0).unwrap_or_else(|| {
                 self.drop(path, SUPPRESS, format!("not a duration: {j}; 60 s set"));
                 60_000.0
             }),
@@ -1036,12 +1042,11 @@ impl Conv {
             return None;
         }
         let bits = matches!(table.as_str(), "coil" | "discrete");
-        let int = |attr: &str| n.get(attr).and_then(integer);
-        let Some(addr) = int(OFFSET).and_then(|a| u64::try_from(a).ok()) else {
+        let Some(addr) = n.int(OFFSET).and_then(|a| u64::try_from(a).ok()) else {
             self.drop(path, OFFSET, "not an address 0…65535");
             return None;
         };
-        let bit = n.get(BIT).map_or(Some(-1), integer);
+        let bit = if n.has(BIT) { n.int(BIT) } else { Some(-1) };
         let Some(bit) = bit else {
             self.drop(path, BIT, "not an integer");
             return None;
@@ -1060,8 +1065,8 @@ impl Conv {
         );
         let (mut scale, mut offset) = (1.0, 0.0);
         if numeric {
-            let scaling = n.get(SCALING).and_then(number);
-            let add = n.get(SCALING_OFFSET).and_then(number);
+            let scaling = n.num(SCALING);
+            let add = n.num(SCALING_OFFSET);
             let (Some(scaling), Some(add)) = (scaling, add) else {
                 let attr = if scaling.is_none() {
                     SCALING
@@ -1092,7 +1097,7 @@ impl Conv {
             writable = false;
         }
         let regs = if matches!(dtype, DType::Char | DType::VarChar) {
-            match int(REGS).and_then(|r| u64::try_from(r).ok()) {
+            match n.int(REGS).and_then(|r| u64::try_from(r).ok()) {
                 Some(r) => r,
                 None => {
                     self.drop(path, REGS, "not a register count");
@@ -1186,5 +1191,75 @@ fn dtype(name: &str, bits: bool, bit: i64) -> Result<(DType, u64), (&'static str
         -1 => Ok((Bits16, 0)),
         0..=15 => Ok((Binary, u64::try_from(bit).unwrap_or(0))),
         _ => Err((BIT, format!("{bit}: a register has bits 0…15"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wyrm_core::meta::{Editor, ParamMeta};
+
+    /// The form as it was written out before the struct declared it.
+    #[test]
+    fn the_form_is_unchanged() {
+        let old = ActionMeta::new()
+            .level(Perm::Config)
+            .display("Import from DSA")
+            .param(
+                "json",
+                ParamMeta::of(TypeCode::String)
+                    .required(true)
+                    .display("JSON")
+                    .editor(Editor::Textarea)
+                    .description(
+                        "nodes.json of dslink-java-modbus, or the export of one connection",
+                    ),
+            )
+            .param(
+                "name",
+                // an optional parameter's `required: false` is no longer written out
+                ParamMeta::of(TypeCode::String)
+                    .display("Name")
+                    .description("Name of the connection (required for the export of one)"),
+            )
+            .timeout_ms(branch::ACTION_MS)
+            .result(ActionResult::Type(TypeCode::Map));
+        assert_eq!(form(), old);
+    }
+
+    #[test]
+    fn arguments_of_the_wrong_type_or_name_are_refused() {
+        let args = |items: &[(&str, Value)]| {
+            Value::Map(
+                items
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        let msg = |a: Value| {
+            convert_args(&a)
+                .err()
+                .map(|e| e.message)
+                .unwrap_or_default()
+        };
+        assert!(msg(args(&[])).contains("json"));
+        assert!(msg(args(&[("json", Value::UInt(1))])).contains("json"));
+        let name = msg(args(&[
+            ("json", Value::from("{}")),
+            ("name", Value::UInt(1)),
+        ]));
+        assert!(name.contains("name"), "{name}");
+        let other = msg(args(&[
+            ("json", Value::from("{}")),
+            ("nmae", Value::from("x")),
+        ]));
+        assert!(other.contains("nmae"), "{other}");
+        // an empty name is none
+        let empty = args(&[("json", Value::from("{}")), ("name", Value::from(""))]);
+        assert_eq!(
+            convert_args(&empty).err().map(|e| e.message),
+            convert("{}", None).err().map(|e| e.message)
+        );
     }
 }
