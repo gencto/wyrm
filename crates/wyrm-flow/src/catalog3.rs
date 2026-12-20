@@ -7,6 +7,7 @@ use crate::catalog::{
 };
 use crate::modes::ParamTy;
 use crate::progress::{RunOutput, StepInput, StepOutput, DEFAULT_PIPELINE};
+use crate::repeat::map::MapOutput;
 use crate::repeat::RepeatOutput;
 use wyrm_core::meta::Editor;
 
@@ -575,20 +576,38 @@ pub const TYPES: &[NodeType] = &[
             ds(p("pipeline", ParamTy::String, "The pipeline it runs: letters, digits and _ (default main); one run block per pipeline."), DEFAULT_PIPELINE),
         ],
     },
-    // repeat (ADR 0076 §1): one copy of an own block per row, keyed by a column
+    // repeat (ADR 0076 §1, owner 2026-12-20): a loop, one copy of an own block per row
     NodeType {
         ty: crate::repeat::TYPE,
         category: "Progress",
-        description: "Runs one copy of an own block for each row of the table on in, keyed by a column: a new key starts a copy, a changed row updates its copy (only the changed cells go in), a gone key stops it. out is a table of the copies' outputs, count how many run; each step inside the block is one step per row (<repeat>/<key>/<id>). With a large or fast-changing table this makes a large pipeline that is hard to read: use it to follow the main stages of a pipeline, not for endless columns of data.",
+        description: "A loop: runs one copy of an own block for each row of the table on in. A copy is the row's number (0-based): every table runs every row again, changed or not, equal rows too (drop repeats first with distinct or group_by); a table with fewer rows stops the copies past its end. The block gets its row from columns (a column bound to an input) or from a map block inside it. out is a table of the copies' outputs (index, the key column, each output), count how many run; each step inside the block is one step per row (<repeat>/<row>/<id>). With a large or fast-changing table this makes a large pipeline that is hard to read: use it to follow the main stages of a pipeline, not for endless columns of data.",
         inputs: &["in"],
         outputs: RepeatOutput::NAMES,
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
             dp(req(p("block", ParamTy::String, "The own block (of this flow's blocks) each row runs.")), "Symbol"),
-            dp(ds(p("key", ParamTy::String, "The column whose cell keys a row: a text of up to 128 bytes or a whole number (default id)."), crate::repeat::DEFAULT_KEY), "Key column"),
-            dp(p("columns", ParamTy::Map, "Row binding: {<block input>: <column>}. Every other input of the block is shared by all rows: the input shared.<name> on this block, or a constant in values."), "Row binding"),
+            dp(p("key", ParamTy::String, "A column whose cell labels each copy (Studio shows it); it is no identity: copies are rows."), "Label column"),
+            dp(p("columns", ParamTy::Map, "Row binding: {<block input>: <column>}. Every other input of the block, but a read-only one, is shared by all rows: the input shared.<name> on this block, or a constant in values."), "Row binding"),
             p("values", ParamTy::Map, "Constants of the block's inputs: {<input>: <value>}, as an instance of an own block takes them."),
+        ],
+    },
+    // map (ADR 0076 §1): inside an own block, the row of its copy in a repeat
+    NodeType {
+        ty: crate::repeat::map::TYPE,
+        category: "Progress",
+        description: "Inside an own block that a repeat runs: the row of this copy. row is the row as a map, index its number (0-based), label the cell of the repeat's key column, column.<name> the cell of each name in columns. Every table on the repeat sends them again. Outside a repeat every output is null (once, at the start).",
+        inputs: &[],
+        outputs: MapOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: Some(DynPorts {
+            param: "columns",
+            prefix: crate::repeat::map::COLUMN,
+            default: &[],
+            keys: false,
+        }),
+        params: &[
+            p("columns", ParamTy::Array, "Columns with an output of their own, column.<name>: names [A-Za-z0-9_]+."),
         ],
     },
 ];

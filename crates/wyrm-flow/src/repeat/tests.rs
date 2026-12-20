@@ -233,28 +233,40 @@ fn a_cycle_through_the_repeat_is_refused() {
 }
 
 #[test]
-fn a_key_becomes_one_segment() {
-    assert_eq!(segment("edge-01"), "edge-01");
-    assert_eq!(segment("tank_a.1"), "tank_a.1");
-    assert_eq!(segment("a/b"), "a%2Fb");
-    assert_eq!(segment("a%2Fb"), "a%252Fb");
-    assert_eq!(segment("ü"), "%C3%BC");
-    assert_eq!(decode::row_key(&Value::UInt(7)), Some("7".into()));
-    assert_eq!(decode::row_key(&s("")), None);
-    assert_eq!(decode::row_key(&Value::Null), None);
+fn rows_and_labels() {
+    assert_eq!(row_number("0"), Some(0));
+    assert_eq!(row_number("12"), Some(12));
+    assert_eq!(row_number("012"), None, "one row, one id");
+    assert_eq!(row_number(""), None);
+    assert_eq!(row_number("a"), None);
     assert_eq!(
-        decode::row_key(&s(&"k".repeat(MAX_KEY))).map(|k| k.len()),
-        Some(MAX_KEY)
+        instance_of(["r", "a1/q"], "r/3/call"),
+        Some(("r", 3, "call".to_owned()))
     );
-    assert_eq!(decode::row_key(&s(&"k".repeat(MAX_KEY + 1))), None);
+    assert_eq!(instance_of(["r"], "r/3"), Some(("r", 3, String::new())));
+    assert_eq!(
+        instance_of(["r", "a1/q"], "a1/q/0/b1/x"),
+        Some(("a1/q", 0, "b1/x".to_owned()))
+    );
+    assert_eq!(instance_of(["r"], "r/call"), None, "a node of the model");
+    assert_eq!(instance_of(["r"], "rx/1/call"), None);
+    assert_eq!(decode::label(&Value::UInt(7)), Some("7".into()));
+    assert_eq!(decode::label(&s("")), None);
+    assert_eq!(decode::label(&Value::Null), None);
+    let long = "ü".repeat(MAX_LABEL + 5);
+    assert_eq!(
+        decode::label(&s(&long)).map(|l| l.chars().count()),
+        Some(MAX_LABEL),
+        "a label is cut by characters"
+    );
     assert_eq!(decode::output_port("__o12.result"), Some((12, "result")));
     assert_eq!(decode::output_port("__o.result"), None);
 }
 
-/// Instance steps come and go with their key; the run ends by its instance steps; the map
-/// carries the aggregate of each repeated step.
+/// Instance steps come and go with their rows; the run ends by its instance steps; the map
+/// carries the aggregate of each repeated step, its rows in row order with their labels.
 #[test]
-fn instance_steps_follow_their_keys() {
+fn instance_steps_follow_their_rows() {
     let (d, _) = def::compile(&flow(
         job(&[], &[]),
         &[
@@ -272,25 +284,48 @@ fn instance_steps_follow_their_keys() {
         get(&snap(), &["repeated", "r/work", "instances"]),
         Some(&Value::UInt(0))
     );
-    for k in ["a", "b", "c/d"] {
-        p.add_instance("r", &segment(k), k);
+    // rows 0..=10 (10 sorts after 2 as a number), two with one label: labels are no identity
+    for row in 0..=10u64 {
+        let label = match row {
+            0 | 1 => Some("tank"),
+            2 => None,
+            _ => Some("other"),
+        };
+        p.add_instance("r", row, label);
     }
     assert_eq!(
-        get(&snap(), &["steps", "r/c%2Fd/work", "state"]),
+        get(&snap(), &["steps", "r/2/work", "state"]),
         Some(&s("pending"))
     );
+    let rows = match get(&snap(), &["repeated", "r/work", "rows"]) {
+        Some(Value::Array(a)) => a.clone(),
+        other => panic!("rows: {other:?}"),
+    };
+    assert_eq!(rows.len(), 11);
+    assert_eq!(get(&rows[2], &["row"]), Some(&Value::UInt(2)));
+    assert_eq!(get(&rows[2], &["step"]), Some(&s("r/2/work")));
+    assert_eq!(get(&rows[2], &["label"]), None);
+    assert_eq!(get(&rows[1], &["label"]), Some(&s("tank")));
+    assert_eq!(get(&rows[10], &["step"]), Some(&s("r/10/work")));
+    p.set_label("r", 2, Some("new"));
     assert_eq!(
-        get(&snap(), &["repeated", "r/work", "keys", "c/d"]),
-        Some(&s("r/c%2Fd/work"))
+        get(&snap(), &["repeated", "r/work", "rows"]).and_then(|r| match r {
+            Value::Array(a) => get(&a[2], &["label"]).cloned(),
+            _ => None,
+        }),
+        Some(s("new"))
     );
-    assert_eq!(p.resolve("r/a/call", "work").as_deref(), Some("r/a/work"));
+    for row in 3..=10u64 {
+        p.remove_instance("r", row);
+    }
+    assert_eq!(p.resolve("r/0/call", "work").as_deref(), Some("r/0/work"));
     p.report("last", Some(StepState::Running), None, 0);
     p.report("last", Some(StepState::Done), None, 0);
-    for k in ["a", "b"] {
-        p.report(&format!("r/{k}/work"), Some(StepState::Running), None, 0);
-        p.report(&format!("r/{k}/work"), Some(StepState::Done), None, 0);
+    for row in [0, 1] {
+        p.report(&format!("r/{row}/work"), Some(StepState::Running), None, 0);
+        p.report(&format!("r/{row}/work"), Some(StepState::Done), None, 0);
     }
-    p.report("r/c%2Fd/work", Some(StepState::Running), None, 0);
+    p.report("r/2/work", Some(StepState::Running), None, 0);
     let v = snap();
     assert_eq!(get(&v, &["state"]), Some(&s("running")));
     assert_eq!(
@@ -301,24 +336,20 @@ fn instance_steps_follow_their_keys() {
         get(&v, &["repeated", "r/work", "running"]),
         Some(&Value::UInt(1))
     );
-    assert_eq!(
-        get(&v, &["repeated", "r/work", "state"]),
-        Some(&s("running"))
-    );
-    // the running instance's key goes: its step leaves and the run ends done
-    p.remove_instance("r", "c%2Fd");
+    // the running instance's row goes (a shorter table): its step leaves, the run ends done
+    p.remove_instance("r", 2);
     let v = snap();
-    assert!(get(&v, &["steps", "r/c%2Fd/work"]).is_none());
+    assert!(get(&v, &["steps", "r/2/work"]).is_none());
     assert_eq!(get(&v, &["state"]), Some(&s("done")));
     assert_eq!(
         get(&v, &["repeated", "r/work", "instances"]),
         Some(&Value::UInt(2))
     );
     assert_eq!(get(&v, &["repeated", "r/work", "state"]), Some(&s("done")));
-    assert_eq!(p.instances("r").len(), 2);
+    assert_eq!(p.instances("r"), std::collections::BTreeSet::from([0, 1]));
     // a failed instance fails the run once none runs
-    p.report("r/a/work", Some(StepState::Running), None, 0);
-    p.report("r/a/work", Some(StepState::Failed), None, 0);
+    p.report("r/0/work", Some(StepState::Running), None, 0);
+    p.report("r/0/work", Some(StepState::Failed), None, 0);
     let v = snap();
     assert_eq!(get(&v, &["state"]), Some(&s("failed")));
     assert_eq!(
@@ -327,51 +358,237 @@ fn instance_steps_follow_their_keys() {
     );
 }
 
-/// After a run ended, one changed row opens a new run (no `run` block): every step is
-/// `pending` again, also the steps of rows that did not change, and the run waits for them.
-/// A table that is one run must change a cell of every row (say a batch column).
+/// A block `reader`: a `map` block whose `column.n` runs the action (on `in`), and whose row
+/// number is the block's output `at`.
+fn reader(read_only: bool) -> Value {
+    map(&[
+        (
+            "nodes",
+            map(&[
+                (
+                    "row",
+                    map(&[("type", s(map::TYPE)), ("columns", arr(&["n"]))]),
+                ),
+                (
+                    "call",
+                    map(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("count")),
+                    ]),
+                ),
+                ("hold", map(&[("type", s("sample_and_hold"))])),
+            ]),
+        ),
+        (
+            "edges",
+            Value::Array(vec![
+                edge("row.column.n", "call.in"),
+                edge("row.index", "hold.in"),
+            ]),
+        ),
+        (
+            "inputs",
+            Value::Array(vec![map(&[
+                ("name", s("n")),
+                ("to", s("call.in")),
+                ("read_only", Value::Bool(read_only)),
+            ])]),
+        ),
+        (
+            "outputs",
+            Value::Array(vec![map(&[("name", s("at")), ("from", s("hold.out"))])]),
+        ),
+    ])
+}
+
 #[test]
-fn a_new_run_waits_for_every_instance() {
-    let (d, _) = def::compile(&flow(
+fn a_map_block_in_the_model() {
+    let (d, ports) = def::compile(&flow(reader(true), &[("r", repeat(&[]))], &[])).unwrap();
+    // its ports: row, index, label and one per named column
+    let p = &ports["r/row"];
+    for o in ["row", "index", "label", "column.n"] {
+        assert!(p.output(o).is_some(), "{o}");
+    }
+    assert!(p.inputs.is_empty());
+    // a read-only input gives the repeat no shared input, and the model keeps no entry for it
+    assert_eq!(ports["r"].input("shared.n"), None);
+    assert!(!d.repeats["r"].inputs.contains_key("n"));
+    // the cycle check: the repeat feeds its map blocks (an outer loop into a shared input
+    // through the map's output is refused like one through any input)
+    let links = crate::progress::cycle_links(&d);
+    assert!(
+        links.contains(&("r".to_owned(), "r/row".to_owned())),
+        "{links:?}"
+    );
+    // its config
+    for bad in [arr(&["a-b"]), arr(&["a", "a"]), s("n")] {
+        let e = def::compile(&flow(
+            job(
+                &[(
+                    "m",
+                    map(&[("type", s(map::TYPE)), ("columns", bad.clone())]),
+                )],
+                &[],
+            ),
+            &[("r", repeat(&[]))],
+            &[],
+        ))
+        .unwrap_err();
+        assert!(e.to_string().contains("columns"), "{e}");
+    }
+    // outside a repeat it compiles too (its outputs are null there)
+    def::compile(&flow(
         job(&[], &[]),
+        &[(
+            "m",
+            map(&[("type", s(map::TYPE)), ("columns", arr(&["n"]))]),
+        )],
+        &[],
+    ))
+    .unwrap();
+}
+
+/// A read-only input (owner 2026-12-20): only the block itself gives it a value. From outside
+/// a repeat's column or constant, a wire into it and an instance's constant are refused; a
+/// wire inside the block (from its `map` block) is how it gets one.
+#[test]
+fn a_read_only_input_takes_nothing_from_outside() {
+    let ro = |e: &DefError| matches!(e, DefError::ReadOnlyInput { input, .. } if input == "n");
+    // a repeat's column
+    let e = def::compile(&flow(reader(true), &[("r", repeat(&[("n", s("n"))]))], &[])).unwrap_err();
+    assert!(ro(&e), "{e}");
+    assert!(
+        e.to_string()
+            .starts_with("nodes.r.columns.n: job.n is read-only"),
+        "{e}"
+    );
+    // a repeat's constant
+    let mut with_values = repeat(&[]);
+    if let Value::Map(m) = &mut with_values {
+        m.insert("values".into(), map(&[("n", Value::UInt(1))]));
+    }
+    let e = def::compile(&flow(reader(true), &[("r", with_values)], &[])).unwrap_err();
+    assert!(ro(&e), "{e}");
+    // the block placed directly: a wire from the flow into it, and a constant
+    let direct = |field: Option<Value>, edges: &[Value]| {
+        let mut b = map(&[("type", s("block:job"))]);
+        if let (Value::Map(m), Some(v)) = (&mut b, field) {
+            m.insert("values".into(), v);
+        }
+        def::compile(&flow(
+            reader(true),
+            &[
+                ("b", b),
+                ("c", map(&[("type", s("const")), ("value", Value::UInt(1))])),
+            ],
+            edges,
+        ))
+    };
+    let e = direct(None, &[edge("c.out", "b.n")]).unwrap_err();
+    assert!(ro(&e), "{e}");
+    assert!(
+        e.to_string().starts_with("edges[0]: job.n is read-only"),
+        "{e}"
+    );
+    let e = direct(Some(map(&[("n", Value::UInt(1))])), &[]).unwrap_err();
+    assert!(ro(&e), "{e}");
+    // placed directly, unwired: fine; reading it from outside (its echo) is fine too
+    direct(None, &[]).unwrap();
+    // the same block with the input not read-only takes a column
+    def::compile(&flow(
+        reader(false),
         &[("r", repeat(&[("n", s("n"))]))],
         &[],
     ))
     .unwrap();
-    let p = Progress::new(&d);
-    let snap = || p.snapshot(DEFAULT_PIPELINE).unwrap();
-    for k in ["a", "b"] {
-        p.add_instance("r", k, k);
+    // an outer block's input that forwards into it is a value from outside it
+    let outer = map(&[
+        ("nodes", map(&[("inner", map(&[("type", s("block:job"))]))])),
+        (
+            "inputs",
+            Value::Array(vec![map(&[("name", s("x")), ("to", s("inner.n"))])]),
+        ),
+    ]);
+    let e = def::compile(&map(&[
+        ("id", s("f")),
+        ("blocks", map(&[("job", reader(true)), ("outer", outer)])),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]))
+    .unwrap_err();
+    assert!(ro(&e), "{e}");
+    assert!(e.to_string().starts_with("blocks.outer.inputs.x.to"), "{e}");
+    // not a bool
+    let mut bad = reader(true);
+    if let Value::Map(m) = &mut bad {
+        m.insert(
+            "inputs".into(),
+            Value::Array(vec![map(&[
+                ("name", s("n")),
+                ("to", s("call.in")),
+                ("read_only", s("yes")),
+            ])]),
+        );
     }
-    for k in ["a", "b"] {
-        p.report(&format!("r/{k}/work"), Some(StepState::Running), None, 0);
-        p.report(&format!("r/{k}/work"), Some(StepState::Done), None, 0);
+    let e = def::compile(&flow(bad, &[], &[])).unwrap_err();
+    assert!(matches!(e, DefError::NotBool { .. }), "{e}");
+}
+
+/// `nodes` of `watch`/`ports` (ADR 0076 §1): an instance's nodes by the repeat and the row.
+#[test]
+fn watch_names_the_nodes_of_an_instance() {
+    use crate::watch::only;
+    let (d, _) = def::compile(&flow(reader(false), &[("r", repeat(&[]))], &[])).unwrap();
+    let nodes = |ids: &[&str]| map(&[("nodes", arr(ids))]);
+    let o = only(&nodes(&["r/3"]), &d).unwrap().unwrap();
+    assert!(o.has("r/3/call") && o.has("r/3/row"));
+    assert!(!o.has("r/30/call") && !o.has("r/2/call") && !o.has("r"));
+    let o = only(&nodes(&["r/3/call"]), &d).unwrap().unwrap();
+    assert!(o.has("r/3/call") && !o.has("r/3/row"));
+    // a node of the model: that node in every instance
+    let o = only(&nodes(&["r/call"]), &d).unwrap().unwrap();
+    assert!(o.has("r/0/call") && o.has("r/17/call") && !o.has("r/0/row"));
+    // the repeat itself is its own node
+    let o = only(&nodes(&["r"]), &d).unwrap().unwrap();
+    assert!(o.has("r") && !o.has("r/0/call"));
+    for bad in ["r/03", "r/3/nope", "r/x/call", "q/0/call"] {
+        assert!(only(&nodes(&[bad]), &d).is_err(), "{bad}");
     }
-    assert_eq!(get(&snap(), &["state"]), Some(&s("done")));
-    assert_eq!(get(&snap(), &["run"]), Some(&Value::UInt(1)));
-    // only a's row changed: its command reports again
-    p.report("r/a/work", Some(StepState::Running), None, 0);
-    p.report("r/a/work", Some(StepState::Done), None, 0);
-    let v = snap();
-    assert_eq!(get(&v, &["run"]), Some(&Value::UInt(2)));
+}
+
+/// The probe keeps a record per node of a running instance, with its model's parameters, and
+/// a row of changes names the nodes of a stopped one (`gone`).
+#[test]
+fn the_probe_records_the_nodes_of_an_instance() {
+    use crate::watch::Probe;
+    let (d, _) = def::compile(&flow(reader(false), &[("r", repeat(&[]))], &[])).unwrap();
+    let p = Probe::new(&d);
+    let sample = |v: u64| crate::nodes::Msg::new(Value::UInt(v), Quality::Good, 1);
+    // not running yet: nothing is recorded
+    p.record("r/0/hold", None, &[("out".into(), sample(1))], None);
+    p.add_instance("r/0/", "r", ["call", "hold", "row"].into_iter());
     assert_eq!(
-        get(&v, &["steps", "r/b/work", "state"]),
-        Some(&s("pending"))
+        p.statics("r/0/call").get("action"),
+        Some(&s("count")),
+        "the model's parameters"
     );
-    assert_eq!(get(&v, &["state"]), Some(&s("running")));
+    p.record("r/0/hold", None, &[("out".into(), sample(2))], None);
+    let row = crate::watch::snapshot_for_test(&p, &crate::watch::Only::just(&["r/0/hold"]));
     assert_eq!(
-        get(&v, &["repeated", "r/work", "done"]),
-        Some(&Value::UInt(1))
+        get(&row, &["nodes", "r/0/hold", "out", "out"]),
+        Some(&Value::Array(vec![Value::UInt(2), Value::UInt(0)]))
     );
-    // a new key in a finished run adds a pending step and leaves the run as it is
-    p.report("r/b/work", Some(StepState::Running), None, 0);
-    p.report("r/b/work", Some(StepState::Done), None, 0);
-    assert_eq!(get(&snap(), &["state"]), Some(&s("done")));
-    p.add_instance("r", "c", "c");
-    let v = snap();
-    assert_eq!(get(&v, &["state"]), Some(&s("done")));
+    assert!(get(&row, &["nodes", "r/0/call"]).is_none(), "filtered");
+    let (_, seen) = crate::watch::changes_for_test(&p, 0);
+    p.remove_instance("r/0/");
+    let (ch, _) = crate::watch::changes_for_test(&p, seen);
+    let ch = ch.expect("a row that names the gone nodes");
     assert_eq!(
-        get(&v, &["steps", "r/c/work", "state"]),
-        Some(&s("pending"))
+        get(&ch, &["gone"]),
+        Some(&arr(&["r/0/call", "r/0/hold", "r/0/row"]))
     );
+    // the same row again: its nodes are back, no longer gone
+    p.add_instance("r/0/", "r", ["call", "hold", "row"].into_iter());
+    let (ch, _) = crate::watch::changes_for_test(&p, seen);
+    assert!(ch.is_none_or(|c| get(&c, &["gone"]).is_none()));
 }

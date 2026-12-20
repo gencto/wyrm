@@ -4104,6 +4104,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/flow.rs::repeat_runs_one_copy_per_row covers it",
     ),
     (
+        "map",
+        "tests/flow.rs::repeat_runs_one_copy_per_row covers it",
+    ),
+    (
         "step",
         "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
     ),

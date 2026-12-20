@@ -341,7 +341,8 @@ pub fn shown(node: &str) -> &str {
 /// (step 7c refuses it). Wired edges come first, as `(from, to)` node names.
 ///
 /// A `repeat` is two nodes too (ADR 0076 §1): `<node>` takes its inputs and feeds the inputs of
-/// its model, `<node>~out` takes what the model's outputs send and sends the repeat's outputs.
+/// its model and its `map` blocks, `<node>~out` takes what the model's outputs send and sends
+/// the repeat's outputs.
 pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
     let told = |node: &str, port: &str| {
         let ty = def
@@ -372,6 +373,17 @@ pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
         links.push((r.clone(), format!("{r}{OUT_HALF}")));
         for t in rd.inputs.values().flatten() {
             links.push((r.clone(), format!("{r}/{}", t.node)));
+        }
+        // the row goes into the model's `map` blocks too
+        for n in &rd.nodes {
+            let id = format!("{r}/{n}");
+            if def
+                .nodes
+                .get(&id)
+                .is_some_and(|x| x.ty == crate::repeat::map::TYPE)
+            {
+                links.push((r.clone(), id));
+            }
         }
         for (_, from) in &rd.outputs {
             links.push((
@@ -763,9 +775,9 @@ struct Pipeline {
     end: Option<u64>,
     steps: BTreeMap<String, Step>,
     /// The steps inside a repeated block (ADR 0076 §1), by their model's name
-    /// (`<repeat>/<id>`): each instance's row key and its step's full name
-    /// (`<repeat>/<segment>/<id>`), which is also in `steps`.
-    repeated: BTreeMap<String, BTreeMap<String, String>>,
+    /// (`<repeat>/<id>`): each instance's row number, its step's full name
+    /// (`<repeat>/<row>/<id>`, also in `steps`) and its label.
+    repeated: BTreeMap<String, BTreeMap<u64, Instance>>,
     /// The `run` block of this pipeline, told every change of the run's state.
     block: Option<Inject>,
 }
@@ -790,12 +802,12 @@ impl Pipeline {
     }
 
     /// The aggregate of one repeated step over its instances: `{state, instances, done, failed,
-    /// running, keys}`. Its state is `running` while one runs, `failed` when one failed, `done`
+    /// running, rows}`, `rows` = `[{row, step, label?}]` in row order. Its state is `running` while one runs, `failed` when one failed, `done`
     /// when every one is done or cancelled, else `pending` (none yet, or none reached).
-    fn aggregate(&self, keys: &BTreeMap<String, String>) -> Value {
-        let states: Vec<StepState> = keys
+    fn aggregate(&self, rows: &BTreeMap<u64, Instance>) -> Value {
+        let states: Vec<StepState> = rows
             .values()
-            .filter_map(|f| self.steps.get(f).map(|s| s.state))
+            .filter_map(|i| self.steps.get(&i.step).map(|s| s.state))
             .collect();
         let count = |s: StepState| states.iter().filter(|x| **x == s).count() as u64;
         let finished = states
@@ -820,10 +832,19 @@ impl Pipeline {
             ("failed".to_owned(), Value::UInt(count(StepState::Failed))),
             ("running".to_owned(), Value::UInt(count(StepState::Running))),
             (
-                "keys".to_owned(),
-                Value::Map(
-                    keys.iter()
-                        .map(|(k, f)| (k.clone(), Value::from(f.as_str())))
+                "rows".to_owned(),
+                Value::Array(
+                    rows.iter()
+                        .map(|(row, i)| {
+                            let mut m = Map::from([
+                                ("row".to_owned(), Value::UInt(*row)),
+                                ("step".to_owned(), Value::from(i.step.as_str())),
+                            ]);
+                            if let Some(l) = &i.label {
+                                m.insert("label".into(), Value::from(l.as_str()));
+                            }
+                            Value::Map(m)
+                        })
                         .collect(),
                 ),
             ),
@@ -861,6 +882,13 @@ impl Pipeline {
         }
         Value::Map(m)
     }
+}
+
+/// One instance's step of a repeated step: its full name and the instance's label.
+#[derive(Clone)]
+struct Instance {
+    step: String,
+    label: Option<String>,
 }
 
 /// A step inside a repeated block: its name below the repeat (`<id>`, `b1/<id>`), its
@@ -1247,17 +1275,17 @@ impl Progress {
         }
     }
 
-    /// The steps of a new instance of `repeat`, keyed `key` and named by its `segment`
-    /// (ADR 0076 §1): one `pending` step per step of the model, `<repeat>/<segment>/<id>`. An
-    /// open run stays open; a finished one is not opened again (the rules of a report hold).
-    /// Called before the instance's nodes are built, so they find their steps.
-    pub fn add_instance(&self, repeat: &str, segment: &str, key: &str) {
+    /// The steps of a new instance of `repeat` at row `row`, labelled `label` (ADR 0076 §1):
+    /// one `pending` step per step of the model, `<repeat>/<row>/<id>`. An open run stays
+    /// open; a finished one is not opened again (the rules of a report hold). Called before the
+    /// instance's nodes are built, so they find their steps.
+    pub fn add_instance(&self, repeat: &str, row: u64, label: Option<&str>) {
         let mut inner = self.lock();
         let Some(model) = inner.models.get(repeat).cloned() else {
             return;
         };
         for m in model {
-            let full = format!("{repeat}/{segment}/{}", m.rest);
+            let full = format!("{repeat}/{row}/{}", m.rest);
             let Some(p) = inner.pipelines.get_mut(&m.pipeline) else {
                 continue;
             };
@@ -1267,7 +1295,13 @@ impl Progress {
             p.repeated
                 .entry(format!("{repeat}/{}", m.rest))
                 .or_default()
-                .insert(key.to_owned(), full.clone());
+                .insert(
+                    row,
+                    Instance {
+                        step: full.clone(),
+                        label: label.map(str::to_owned),
+                    },
+                );
             inner.owner.insert(full, m.pipeline.clone());
             inner.dirty.insert(m.pipeline);
         }
@@ -1275,9 +1309,32 @@ impl Progress {
         self.changed.notify_one();
     }
 
-    /// An instance of `repeat` stopped (its key left the table): its steps leave the map. An
-    /// open run may end by it: the rest decides.
-    pub fn remove_instance(&self, repeat: &str, segment: &str) {
+    /// The instance of `repeat` at row `row` has a new label (its `key` cell changed).
+    pub fn set_label(&self, repeat: &str, row: u64, label: Option<&str>) {
+        let mut inner = self.lock();
+        let Some(model) = inner.models.get(repeat).cloned() else {
+            return;
+        };
+        for m in model {
+            let Some(p) = inner.pipelines.get_mut(&m.pipeline) else {
+                continue;
+            };
+            if let Some(i) = p
+                .repeated
+                .get_mut(&format!("{repeat}/{}", m.rest))
+                .and_then(|rows| rows.get_mut(&row))
+            {
+                i.label = label.map(str::to_owned);
+                inner.dirty.insert(m.pipeline);
+            }
+        }
+        drop(inner);
+        self.changed.notify_one();
+    }
+
+    /// The instance of `repeat` at row `row` stopped (the table has fewer rows): its steps
+    /// leave the map. An open run may end by it: the rest decides.
+    pub fn remove_instance(&self, repeat: &str, row: u64) {
         let mut tell = Tell::new();
         {
             let mut inner = self.lock();
@@ -1287,7 +1344,7 @@ impl Progress {
             let now = now_us();
             let mut touched = BTreeSet::new();
             for m in model {
-                let full = format!("{repeat}/{segment}/{}", m.rest);
+                let full = format!("{repeat}/{row}/{}", m.rest);
                 inner.owner.remove(&full);
                 let Some(p) = inner.pipelines.get_mut(&m.pipeline) else {
                     continue;
@@ -1295,8 +1352,8 @@ impl Progress {
                 if p.steps.remove(&full).is_none() {
                     continue;
                 }
-                if let Some(keys) = p.repeated.get_mut(&format!("{repeat}/{}", m.rest)) {
-                    keys.retain(|_, f| *f != full);
+                if let Some(rows) = p.repeated.get_mut(&format!("{repeat}/{}", m.rest)) {
+                    rows.remove(&row);
                 }
                 touched.insert(m.pipeline);
             }
@@ -1316,15 +1373,15 @@ impl Progress {
         self.send(tell);
     }
 
-    /// The segments of the instances of `repeat` the progress holds now.
-    pub fn instances(&self, repeat: &str) -> BTreeSet<String> {
+    /// The rows of the instances of `repeat` the progress holds now.
+    pub fn instances(&self, repeat: &str) -> BTreeSet<u64> {
         let inner = self.lock();
         let below = format!("{repeat}/");
         inner
             .owner
             .keys()
             .filter_map(|f| f.strip_prefix(&below)?.split_once('/'))
-            .map(|(seg, _)| seg.to_owned())
+            .filter_map(|(row, _)| row.parse().ok())
             .collect()
     }
 

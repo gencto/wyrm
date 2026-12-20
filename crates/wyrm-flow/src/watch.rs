@@ -10,18 +10,24 @@
 //!
 //! Rows (CBOR maps, text keys; `[v, q]` with `q` the quality code):
 //! 1. `{t, snapshot: true, nodes: {<node>: {in: {<port>: [v, q]}, out: {…}, params: {<p>: v}}}}`;
-//! 2. `{t, snapshot: false, nodes: {…}}` with only what changed (empty `in`/`out`/`params` left
-//!    out), at most `max_hz` rows per second, the latest value winning inside a period;
+//! 2. `{t, snapshot: false, nodes: {…}, gone?: [<node>]}` with only what changed (empty
+//!    `in`/`out`/`params` left out), at most `max_hz` rows per second, the latest value winning
+//!    inside a period; `gone` names the nodes of a repeat's instances that stopped since the
+//!    last row;
 //! 3. `{t, nodes: {}}` after [`HEARTBEAT`] without a row;
 //! 4. the stream ends after [`TTL`], on a redeploy (last row `{t, redeployed: <version>}`), on
 //!    remove, or when the engine stops.
+//!
+//! The nodes of a repeat's instances (ADR 0076 §1) are `<repeat>/<row>/<inner>`: each has a
+//! record while its instance runs, with its model's (`<repeat>/<inner>`) parameters. `nodes`
+//! of the action names them as [`only`] says.
 
 use crate::def::FlowDef;
 use crate::nodes::{Msg, Payload, SinkOp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -91,7 +97,13 @@ struct Data {
     sinks: BTreeMap<String, SinkRec>,
     /// The node tasks that run, and the last request for parameters each answered.
     alive: BTreeMap<String, u64>,
+    /// The nodes of stopped instances of a repeat, and the change number of their stop: a row
+    /// of changes names them (`gone`) until an instance of that row starts again.
+    gone: BTreeMap<String, u64>,
 }
+
+/// The record of an instance's node: its model's id (for its parameters) and the record.
+type InstanceRec = (String, Arc<Mutex<NodeRec>>);
 
 /// The recorder of one flow's live values, shared by its node tasks and its watches.
 pub struct Probe {
@@ -100,6 +112,9 @@ pub struct Probe {
     seq: AtomicU64,
     /// One record per node of the flow, each behind its own lock.
     nodes: BTreeMap<String, Mutex<NodeRec>>,
+    /// One record per node of the repeats' running instances (ADR 0076 §1), by its id
+    /// `<repeat>/<row>/<inner>`.
+    instances: RwLock<BTreeMap<String, InstanceRec>>,
     data: Mutex<Data>,
     /// The record's `seq`, for the watches to wake on.
     wake: watch::Sender<u64>,
@@ -108,13 +123,22 @@ pub struct Probe {
     end: watch::Sender<Option<End>>,
     /// Each node's parameters from its config (`crate::catalog::effective_params`).
     statics: BTreeMap<String, BTreeMap<String, Value>>,
+    /// The parameters of the nodes of the repeats' models: their instances' parameters.
+    models: BTreeMap<String, BTreeMap<String, Value>>,
 }
 
 impl Probe {
     pub fn new(def: &FlowDef) -> Arc<Self> {
-        // the models of the repeats never run (ADR 0076 §1): they have no record
+        // the models of the repeats never run (ADR 0076 §1): they have no record, their
+        // instances have one each while they run
         let statics = def
             .running()
+            .map(|(id, n)| (id.clone(), crate::catalog::effective_params(&n.ty, &n.cfg)))
+            .collect();
+        let models = def
+            .nodes
+            .iter()
+            .filter(|(id, _)| def.repeat_of(id).is_some())
             .map(|(id, n)| (id.clone(), crate::catalog::effective_params(&n.ty, &n.cfg)))
             .collect();
         Arc::new(Self {
@@ -124,11 +148,13 @@ impl Probe {
                 .running()
                 .map(|(id, _)| (id.clone(), Mutex::new(NodeRec::default())))
                 .collect(),
+            instances: RwLock::new(BTreeMap::new()),
             data: Mutex::new(Data::default()),
             wake: watch::channel(0).0,
             ask: watch::channel(0).0,
             end: watch::channel(None).0,
             statics,
+            models,
         })
     }
 
@@ -141,6 +167,76 @@ impl Probe {
         self.nodes
             .get(id)
             .map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// `f` on the record of `id`: a node of the flow, or of a running instance of a repeat;
+    /// `None` when there is none.
+    fn with_node<R>(&self, id: &str, f: impl FnOnce(&mut NodeRec) -> R) -> Option<R> {
+        if let Some(mut n) = self.node(id) {
+            return Some(f(&mut n));
+        }
+        let all = self.instances.read().unwrap_or_else(|p| p.into_inner());
+        let (_, rec) = all.get(id)?;
+        let mut n = rec.lock().unwrap_or_else(|p| p.into_inner());
+        Some(f(&mut n))
+    }
+
+    /// The nodes of a new instance of `repeat`, `<prefix><inner>` for each inner node, get a
+    /// record (ADR 0076 §1) before their tasks start.
+    pub(crate) fn add_instance<'a>(
+        &self,
+        prefix: &str,
+        repeat: &str,
+        inner: impl Iterator<Item = &'a str>,
+    ) {
+        let ids: Vec<String> = {
+            let mut all = self.instances.write().unwrap_or_else(|p| p.into_inner());
+            inner
+                .map(|rel| {
+                    let id = format!("{prefix}{rel}");
+                    all.insert(
+                        id.clone(),
+                        (
+                            format!("{repeat}/{rel}"),
+                            Arc::new(Mutex::new(NodeRec::default())),
+                        ),
+                    );
+                    id
+                })
+                .collect()
+        };
+        let mut d = self.lock();
+        for id in &ids {
+            d.gone.remove(id);
+        }
+    }
+
+    /// An instance stopped: the records of its nodes (`<prefix>…`) go, and the next row of
+    /// changes names them in `gone`.
+    pub(crate) fn remove_instance(&self, prefix: &str) {
+        let ids: Vec<String> = {
+            let mut all = self.instances.write().unwrap_or_else(|p| p.into_inner());
+            let ids: Vec<String> = all
+                .range(prefix.to_owned()..)
+                .take_while(|(id, _)| id.starts_with(prefix))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                all.remove(id);
+            }
+            ids
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let seq = self.next_seq();
+        {
+            let mut d = self.lock();
+            for id in ids {
+                d.gone.insert(id, seq);
+            }
+        }
+        self.bump();
     }
 
     fn next_seq(&self) -> u64 {
@@ -158,9 +254,16 @@ impl Probe {
         self.open.load(Ordering::Relaxed)
     }
 
-    /// The parameters of `node` from its config.
+    /// The parameters of `node` from its config (an instance's node: its model's).
     pub fn statics(&self, node: &str) -> BTreeMap<String, Value> {
-        self.statics.get(node).cloned().unwrap_or_default()
+        if let Some(s) = self.statics.get(node) {
+            return s.clone();
+        }
+        let all = self.instances.read().unwrap_or_else(|p| p.into_inner());
+        all.get(node)
+            .and_then(|(model, _)| self.models.get(model))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// End every watch of this flow.
@@ -186,9 +289,11 @@ impl Probe {
     /// A node task answers request `gen` with its live parameters (`None`: its config).
     pub(crate) fn answer(&self, node: &str, gen: u64, params: Option<&BTreeMap<String, Value>>) {
         // the parameters first: an asker that sees the answer sees them too
-        let changed = match (params, self.node(node)) {
-            (Some(p), Some(mut n)) => self.record_params(&mut n, p),
-            _ => false,
+        let changed = match params {
+            Some(p) => self
+                .with_node(node, |n| self.record_params(n, p))
+                .unwrap_or(false),
+            None => false,
         };
         if let Some(g) = self.lock().alive.get_mut(node) {
             *g = gen;
@@ -207,21 +312,20 @@ impl Probe {
         outs: &[(crate::nodes::PortName, Msg)],
         params: Option<&BTreeMap<String, Value>>,
     ) {
-        let Some(mut n) = self.node(node) else {
-            return;
-        };
-        let mut changed = false;
-        if let Some((port, v, q)) = input {
-            changed |= self.record_port(&mut n, true, port, v, q);
-        }
-        for (port, m) in outs {
-            changed |= self.record_port(&mut n, false, port, &m.v, m.q);
-        }
-        if let Some(p) = params {
-            changed |= self.record_params(&mut n, p);
-        }
-        drop(n);
-        if changed {
+        let changed = self.with_node(node, |n| {
+            let mut changed = false;
+            if let Some((port, v, q)) = input {
+                changed |= self.record_port(n, true, port, v, q);
+            }
+            for (port, m) in outs {
+                changed |= self.record_port(n, false, port, &m.v, m.q);
+            }
+            if let Some(p) = params {
+                changed |= self.record_params(n, p);
+            }
+            changed
+        });
+        if changed == Some(true) {
             self.bump();
         }
     }
@@ -359,102 +463,145 @@ impl Probe {
 
     /// Row 1: every recorded port and every parameter of the nodes in `only` (all: `None`),
     /// and the record's `seq`.
-    fn snapshot(&self, only: Option<&BTreeSet<String>>) -> (Value, u64) {
+    fn snapshot(&self, only: Option<&Only>) -> (Value, u64) {
         // the number before the records are read: a change while they are read comes again
         // in the next row, never lost
         let seen = self.seq.load(Ordering::Relaxed);
         let mut nodes = BTreeMap::new();
         for (id, statics) in &self.statics {
-            if only.is_some_and(|o| !o.contains(id)) {
+            if only.is_some_and(|o| !o.has(id)) {
                 continue;
             }
             let rec = self.node(id);
-            let ports = |pick: fn(&NodeRec) -> &BTreeMap<String, PortRec>| {
-                Value::Map(
-                    rec.as_deref()
-                        .map(|r| {
-                            pick(r)
-                                .iter()
-                                .map(|(p, x)| (p.clone(), sample(&x.v, x.q)))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                )
-            };
-            let mut params = statics.clone();
-            if let Some(r) = rec.as_deref() {
-                for (p, x) in &r.params {
-                    params.insert(p.clone(), x.v.clone());
-                }
-            }
-            nodes.insert(
-                id.clone(),
-                Value::Map(BTreeMap::from([
-                    ("in".to_owned(), ports(|r| &r.ins)),
-                    ("out".to_owned(), ports(|r| &r.outs)),
-                    ("params".to_owned(), Value::Map(params)),
-                ])),
-            );
+            nodes.insert(id.clone(), whole(statics, rec.as_deref()));
         }
-        let mut r = row(Some(true), nodes);
+        {
+            let all = self.instances.read().unwrap_or_else(|p| p.into_inner());
+            let none = BTreeMap::new();
+            for (id, (model, rec)) in all.iter() {
+                if only.is_some_and(|o| !o.has(id)) {
+                    continue;
+                }
+                let rec = rec.lock().unwrap_or_else(|p| p.into_inner());
+                let statics = self.models.get(model).unwrap_or(&none);
+                nodes.insert(id.clone(), whole(statics, Some(&rec)));
+            }
+        }
+        let mut r = row(Some(true), nodes, None);
         add_sinks(&mut r, &self.lock(), 0, only);
         (r, seen)
     }
 
     /// Row 2: what changed after `since`, or `None` when nothing did (in `only`); and the
     /// record's `seq`.
-    fn changes(&self, since: u64, only: Option<&BTreeSet<String>>) -> (Option<Value>, u64) {
+    fn changes(&self, since: u64, only: Option<&Only>) -> (Option<Value>, u64) {
         let seen = self.seq.load(Ordering::Relaxed);
         let mut nodes = BTreeMap::new();
         for (id, r) in &self.nodes {
-            if only.is_some_and(|o| !o.contains(id)) {
+            if only.is_some_and(|o| !o.has(id)) {
                 continue;
             }
             let r = r.lock().unwrap_or_else(|p| p.into_inner());
-            if r.seq <= since {
-                continue;
+            if let Some(n) = changed(&r, since) {
+                nodes.insert(id.clone(), n);
             }
-            let ports = |m: &BTreeMap<String, PortRec>| -> BTreeMap<String, Value> {
-                m.iter()
-                    .filter(|(_, x)| x.seq > since)
-                    .map(|(p, x)| (p.clone(), sample(&x.v, x.q)))
-                    .collect()
-            };
-            let mut n = BTreeMap::new();
-            for (k, m) in [("in", ports(&r.ins)), ("out", ports(&r.outs))] {
-                if !m.is_empty() {
-                    n.insert(k.to_owned(), Value::Map(m));
+        }
+        {
+            let all = self.instances.read().unwrap_or_else(|p| p.into_inner());
+            for (id, (_, r)) in all.iter() {
+                if only.is_some_and(|o| !o.has(id)) {
+                    continue;
+                }
+                let r = r.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(n) = changed(&r, since) {
+                    nodes.insert(id.clone(), n);
                 }
             }
-            let params: BTreeMap<String, Value> = r
-                .params
-                .iter()
-                .filter(|(_, x)| x.seq > since)
-                .map(|(p, x)| (p.clone(), x.v.clone()))
-                .collect();
-            if !params.is_empty() {
-                n.insert("params".into(), Value::Map(params));
-            }
-            nodes.insert(id.clone(), Value::Map(n));
         }
-        let mut r = row(Some(false), nodes);
-        // a row of changes: nodes that changed, or sinks that acted
-        let out = (add_sinks(&mut r, &self.lock(), since, only) || has_nodes(&r)).then_some(r);
+        // a row of changes: nodes that changed, nodes that went, or sinks that acted
+        let d = self.lock();
+        let gone = gone_list(&d, since, only);
+        let some = !nodes.is_empty() || gone.is_some();
+        let mut r = row(Some(false), nodes, gone);
+        let out = (add_sinks(&mut r, &d, since, only) || some).then_some(r);
         (out, seen)
     }
 }
 
-fn has_nodes(row: &Value) -> bool {
-    matches!(row, Value::Map(m) if matches!(m.get("nodes"), Some(Value::Map(n)) if !n.is_empty()))
+/// A node of row 1: every recorded port, and its parameters (`statics` with the live ones).
+fn whole(statics: &BTreeMap<String, Value>, rec: Option<&NodeRec>) -> Value {
+    let ports = |pick: fn(&NodeRec) -> &BTreeMap<String, PortRec>| {
+        Value::Map(
+            rec.map(|r| {
+                pick(r)
+                    .iter()
+                    .map(|(p, x)| (p.clone(), sample(&x.v, x.q)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        )
+    };
+    let mut params = statics.clone();
+    if let Some(r) = rec {
+        for (p, x) in &r.params {
+            params.insert(p.clone(), x.v.clone());
+        }
+    }
+    Value::Map(BTreeMap::from([
+        ("in".to_owned(), ports(|r| &r.ins)),
+        ("out".to_owned(), ports(|r| &r.outs)),
+        ("params".to_owned(), Value::Map(params)),
+    ]))
+}
+
+/// A node of row 2: what changed after `since`; `None` when nothing did.
+fn changed(r: &NodeRec, since: u64) -> Option<Value> {
+    if r.seq <= since {
+        return None;
+    }
+    let ports = |m: &BTreeMap<String, PortRec>| -> BTreeMap<String, Value> {
+        m.iter()
+            .filter(|(_, x)| x.seq > since)
+            .map(|(p, x)| (p.clone(), sample(&x.v, x.q)))
+            .collect()
+    };
+    let mut n = BTreeMap::new();
+    for (k, m) in [("in", ports(&r.ins)), ("out", ports(&r.outs))] {
+        if !m.is_empty() {
+            n.insert(k.to_owned(), Value::Map(m));
+        }
+    }
+    let params: BTreeMap<String, Value> = r
+        .params
+        .iter()
+        .filter(|(_, x)| x.seq > since)
+        .map(|(p, x)| (p.clone(), x.v.clone()))
+        .collect();
+    if !params.is_empty() {
+        n.insert("params".into(), Value::Map(params));
+    }
+    Some(Value::Map(n))
+}
+
+/// `gone: [<node>]` of a row: the nodes of instances that stopped after `since`, in `only`;
+/// `None` when there is none.
+fn gone_list(d: &Data, since: u64, only: Option<&Only>) -> Option<Value> {
+    let list: Vec<Value> = d
+        .gone
+        .iter()
+        .filter(|(id, seq)| **seq > since && only.is_none_or(|o| o.has(id)))
+        .map(|(id, _)| Value::from(id.as_str()))
+        .collect();
+    (!list.is_empty()).then_some(Value::Array(list))
 }
 
 /// Adds `sinks: [{node, op, key, value}]` to `row`: each sink of a node in `only` (all: `None`)
 /// that acted after `since`, the latest per node. `false` when there is none (no key added).
-fn add_sinks(row: &mut Value, d: &Data, since: u64, only: Option<&BTreeSet<String>>) -> bool {
+fn add_sinks(row: &mut Value, d: &Data, since: u64, only: Option<&Only>) -> bool {
     let list: Vec<Value> = d
         .sinks
         .iter()
-        .filter(|(n, s)| s.seq > since && only.is_none_or(|o| o.contains(*n)))
+        .filter(|(n, s)| s.seq > since && only.is_none_or(|o| o.has(n)))
         .map(|(n, s)| {
             Value::Map(BTreeMap::from([
                 ("node".to_owned(), Value::from(n.as_str())),
@@ -487,13 +634,16 @@ fn sample(v: &Value, q: Quality) -> Value {
     Value::Array(vec![v.clone(), Value::UInt(u64::from(q.code()))])
 }
 
-fn row(snapshot: Option<bool>, nodes: BTreeMap<String, Value>) -> Value {
+fn row(snapshot: Option<bool>, nodes: BTreeMap<String, Value>, gone: Option<Value>) -> Value {
     let mut m = BTreeMap::from([
         ("t".to_owned(), Value::UInt(now_us())),
         ("nodes".to_owned(), Value::Map(nodes)),
     ]);
     if let Some(s) = snapshot {
         m.insert("snapshot".into(), Value::Bool(s));
+    }
+    if let Some(g) = gone {
+        m.insert("gone".into(), g);
     }
     Value::Map(m)
 }
@@ -528,8 +678,53 @@ pub fn period(args: &Value) -> Result<Duration, LinkError> {
     Ok(Duration::from_secs_f64(1.0 / hz))
 }
 
-/// `nodes` from the action's arguments: node ids of `def`; absent or empty: every node.
-pub fn only(args: &Value, def: &FlowDef) -> Result<Option<BTreeSet<String>>, LinkError> {
+/// The nodes a watch or a `ports` call shows (`nodes` of the action).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Only {
+    /// Node ids, those of instances (`<repeat>/<row>/<inner>`) too.
+    ids: BTreeSet<String>,
+    /// Whole instances, as `<repeat>/<row>/`: every node of the row's instance.
+    rows: BTreeSet<String>,
+    /// Nodes of a repeat's model (`<repeat>/<inner>`): that node in every instance.
+    every: BTreeSet<String>,
+    /// The flow's repeats.
+    repeats: Vec<String>,
+}
+
+impl Only {
+    /// The nodes `ids` alone (a test's filter).
+    #[cfg(test)]
+    pub(crate) fn just(ids: &[&str]) -> Self {
+        Self {
+            ids: ids.iter().map(|i| (*i).to_owned()).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the node `id` is shown.
+    pub fn has(&self, id: &str) -> bool {
+        if self.ids.contains(id) || self.rows.iter().any(|r| id.starts_with(r.as_str())) {
+            return true;
+        }
+        if self.every.is_empty() {
+            return false;
+        }
+        crate::repeat::instance_of(self.repeats.iter().map(String::as_str), id)
+            .is_some_and(|(r, _, inner)| self.every.contains(&format!("{r}/{inner}")))
+    }
+}
+
+/// `nodes` from the action's arguments; absent or empty: every node. Each item is
+/// - a node id of `def`;
+/// - an instance of a custom block: its inner nodes (ADR 0040 §3);
+/// - a node of a repeat's model (`<repeat>/<inner>`): that node in every instance;
+/// - `<repeat>/<row>`: every node of the instance at that row (ADR 0076 §1), running or not
+///   yet;
+/// - `<repeat>/<row>/<inner>`: one node of that instance (`<inner>` an instance of a custom
+///   block inside the model: its inner nodes).
+///
+/// A row is a decimal with no leading zero.
+pub fn only(args: &Value, def: &FlowDef) -> Result<Option<Only>, LinkError> {
     let list = match args {
         Value::Map(m) => match m.get("nodes") {
             None | Some(Value::Null) => return Ok(None),
@@ -538,31 +733,80 @@ pub fn only(args: &Value, def: &FlowDef) -> Result<Option<BTreeSet<String>>, Lin
         },
         _ => return Ok(None),
     };
-    let mut out = BTreeSet::new();
+    let mut out = Only {
+        repeats: def.repeats.keys().cloned().collect(),
+        ..Only::default()
+    };
+    let inner_of = |id: &str| -> Vec<String> {
+        let inside = format!("{id}/");
+        def.nodes
+            .keys()
+            .filter(|n| n.starts_with(&inside))
+            .cloned()
+            .collect()
+    };
     for v in list {
         let Value::Str(id) = v else {
             return Err(LinkError::invalid_parameter("nodes: a list of node ids"));
         };
-        // an instance of a custom block stands for its inner nodes (ADR 0040 §3)
-        if def.instances.contains_key(id) {
-            let inside = format!("{id}/");
-            out.extend(def.nodes.keys().filter(|n| n.starts_with(&inside)).cloned());
+        let plain: Vec<String> = if def.instances.contains_key(id) {
+            inner_of(id)
+        } else if def.nodes.contains_key(id) {
+            vec![id.clone()]
+        } else if let Some((r, row, inner)) =
+            crate::repeat::instance_of(def.repeats.keys().map(String::as_str), id)
+        {
+            let model = format!("{r}/{inner}");
+            if inner.is_empty() {
+                out.rows.insert(format!("{r}/{row}/"));
+            } else if def.instances.contains_key(&model) {
+                let below = format!("{r}/");
+                out.ids.extend(
+                    inner_of(&model)
+                        .iter()
+                        .filter_map(|n| Some(format!("{r}/{row}/{}", n.strip_prefix(&below)?))),
+                );
+            } else if def.nodes.contains_key(&model) {
+                out.ids.insert(id.clone());
+            } else {
+                return Err(LinkError::invalid_parameter(format!(
+                    "nodes: {id}: {r} repeats no node {inner}"
+                )));
+            }
             continue;
-        }
-        if !def.nodes.contains_key(id) {
+        } else {
             return Err(LinkError::invalid_parameter(format!(
                 "nodes: {id} is not a node of {}",
                 def.id
             )));
+        };
+        for n in plain {
+            if def.repeat_of(&n).is_some() {
+                out.every.insert(n);
+            } else {
+                out.ids.insert(n);
+            }
         }
-        out.insert(id.clone());
     }
-    Ok((!out.is_empty()).then_some(out))
+    let empty = out.ids.is_empty() && out.rows.is_empty() && out.every.is_empty();
+    Ok((!empty).then_some(out))
+}
+
+/// Row 1 of `probe` for the nodes in `only` (a test's look into the probe).
+#[cfg(test)]
+pub(crate) fn snapshot_for_test(probe: &Probe, only: &Only) -> Value {
+    probe.snapshot(Some(only)).0
+}
+
+/// Row 2 of `probe` after `since`, and its `seq` (a test's look into the probe).
+#[cfg(test)]
+pub(crate) fn changes_for_test(probe: &Probe, since: u64) -> (Option<Value>, u64) {
+    probe.changes(since, None)
 }
 
 /// `ports`: row 1, recorded while this call holds the probe (ports sampled before are there
 /// only while a watch is open).
-pub async fn ports(probe: &Arc<Probe>, only: Option<&BTreeSet<String>>) -> Value {
+pub async fn ports(probe: &Arc<Probe>, only: Option<&Only>) -> Value {
     let _hold = probe.hold();
     probe.ask_params().await;
     probe.snapshot(only).0
@@ -573,7 +817,7 @@ pub async fn ports(probe: &Arc<Probe>, only: Option<&BTreeSet<String>>) -> Value
 /// watch of the same caller took its place).
 pub async fn run<F, Fut>(
     probe: Arc<Probe>,
-    only: Option<BTreeSet<String>>,
+    only: Option<Only>,
     period: Duration,
     ttl: Duration,
     mut cancel: watch::Receiver<bool>,
@@ -610,7 +854,7 @@ where
             _ = cancel.changed() => return None,
             _ = tokio::time::sleep_until(ttl) => return None,
             _ = tokio::time::sleep_until(last + HEARTBEAT) => {
-                if !send(row(None, BTreeMap::new())).await {
+                if !send(row(None, BTreeMap::new(), None)).await {
                     return None;
                 }
                 last = Instant::now();
@@ -878,7 +1122,7 @@ mod tests {
         assert_eq!(get(&ch, &["nodes", "t"]), None);
         assert_eq!(p.changes(seq2, None).0, None);
         // a filter leaves the other nodes out
-        let only = BTreeSet::from(["t".to_owned()]);
+        let only = Only::just(&["t"]);
         assert_eq!(p.changes(seq, Some(&only)).0, None);
         let (snap, _) = p.snapshot(Some(&only));
         assert_eq!(get(&snap, &["nodes", "r"]), None);
@@ -1017,7 +1261,7 @@ mod tests {
         assert_eq!(p.changes(seq2, None).0, None);
         // the snapshot holds every sink's latest; `nodes` filters them
         assert!(get(&p.snapshot(None).0, &["sinks"]).is_some());
-        let only = BTreeSet::from(["t".to_owned()]);
+        let only = Only::just(&["t"]);
         assert_eq!(get(&p.snapshot(Some(&only)).0, &["sinks"]), None);
     }
 
@@ -1132,7 +1376,7 @@ mod tests {
             &d,
         )
         .unwrap();
-        assert_eq!(one, Some(BTreeSet::from(["r".to_owned()])));
+        assert_eq!(one, Some(Only::just(&["r"])));
         assert!(only(
             &args(&[("nodes", Value::Array(vec![Value::from("zz")]))]),
             &d

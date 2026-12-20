@@ -1,7 +1,7 @@
-//! The readers of the `repeat` block's config and of the row keys it takes (docs/rust-rules.md
+//! The readers of the `repeat` and `map` blocks' config and of the labels they take (docs/rust-rules.md
 //! rule 7: one typed decoder per `Value` shape, in a `decode.rs`).
 
-use super::{RepeatParam, DEFAULT_KEY, MAX_KEY};
+use super::{RepeatParam, MAX_LABEL};
 use crate::def::Map;
 use crate::nodes::ConfigError;
 use std::collections::BTreeMap;
@@ -15,11 +15,11 @@ pub(crate) fn block(cfg: &Map) -> Option<&str> {
     }
 }
 
-/// `key`: the column that keys the rows, [`DEFAULT_KEY`] when it is left out.
-pub(crate) fn key_column(cfg: &Map) -> &str {
+/// `key`: the column that labels the instances; `None` when it is left out (no label).
+pub(crate) fn key_column(cfg: &Map) -> Option<&str> {
     match cfg.get(RepeatParam::Key.name()) {
-        Some(Value::Str(s)) => s,
-        _ => DEFAULT_KEY,
+        Some(Value::Str(s)) if !s.is_empty() => Some(s),
+        _ => None,
     }
 }
 
@@ -48,20 +48,42 @@ pub(crate) fn values(cfg: &Map) -> Result<Option<&Map>, ConfigError> {
     }
 }
 
-/// A row's key as text: a non-empty text of at most [`MAX_KEY`] bytes, or a whole number
-/// (its decimal text). Anything else keys no row.
-pub(crate) fn row_key(v: &Value) -> Option<String> {
-    let k = match v {
-        Value::Str(s) => s.clone(),
-        Value::UInt(u) => u.to_string(),
-        Value::Int(i) => i.to_string(),
-        _ => return None,
-    };
-    (!k.is_empty() && k.len() <= MAX_KEY).then_some(k)
+/// A row's label: a non-empty text, cut to [`MAX_LABEL`] characters, or a whole number (its
+/// decimal text). Anything else is no label; the row runs all the same.
+pub(crate) fn label(v: &Value) -> Option<String> {
+    match v {
+        Value::Str(s) if !s.is_empty() => Some(s.chars().take(MAX_LABEL).collect()),
+        Value::UInt(u) => Some(u.to_string()),
+        Value::Int(i) => Some(i.to_string()),
+        _ => None,
+    }
 }
 
 /// An internal port of an instance's output, `__o<slot>.<output>`: the slot and the output.
 pub(super) fn output_port(port: &str) -> Option<(u64, &str)> {
     let (slot, name) = port.strip_prefix(super::OUT_PORT)?.split_once('.')?;
     Some((slot.parse().ok()?, name))
+}
+
+/// `columns` of the `map` block: unique names `[A-Za-z0-9_]+`, at most [`super::map::MAX_COLUMNS`]; absent is none.
+pub(crate) fn map_columns(cfg: &Map) -> Result<Vec<String>, ConfigError> {
+    let list = match cfg.get(super::map::MapParam::Columns.name()) {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) if a.len() <= super::map::MAX_COLUMNS => a,
+        Some(_) => return Err(ConfigError::MapColumns),
+    };
+    let mut out: Vec<String> = Vec::with_capacity(list.len());
+    for v in list {
+        match v {
+            Value::Str(n)
+                if !n.is_empty()
+                    && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !out.contains(n) =>
+            {
+                out.push(n.clone());
+            }
+            _ => return Err(ConfigError::MapColumns),
+        }
+    }
+    Ok(out)
 }

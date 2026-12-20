@@ -47,6 +47,8 @@ pub enum DefError {
     NotArray { at: String },
     #[error("{at}: expected a string")]
     NotText { at: String },
+    #[error("{at}: expected true or false")]
+    NotBool { at: String },
     /// A string that is not there or is something else (`id`, a node's `type`).
     #[error("{at}: required string")]
     RequiredText { at: String },
@@ -172,6 +174,18 @@ pub enum DefError {
     /// The walk from an instance's output to a plain one went past its bound.
     #[error("{at}: custom blocks nest too deep")]
     Walk { at: String },
+    /// A value from outside into a read-only input of a custom block (ADR 0076 §1): only the
+    /// block itself gives it one (an inner wire, a `map` block, its `default`). `at` is the
+    /// edge, the instance's or repeat's field, or the outer block input that forwards into it.
+    #[error(
+        "{at}: {block}.{input} is read-only: only the block itself gives it a value \
+         (from inside), never a wire, a column or a constant from outside"
+    )]
+    ReadOnlyInput {
+        at: String,
+        block: String,
+        input: String,
+    },
 
     // ----- a `repeat` (ADR 0076 §1); `node` is its id -----
     #[error("nodes.{node}.block: required, the name of a custom block in blocks")]
@@ -352,6 +366,10 @@ impl DefError {
         Self::NotText { at: at.into() }
     }
 
+    fn not_bool(at: impl Into<String>) -> Self {
+        Self::NotBool { at: at.into() }
+    }
+
     fn required_text(at: impl Into<String>) -> Self {
         Self::RequiredText { at: at.into() }
     }
@@ -465,7 +483,8 @@ pub struct RepeatDef {
     pub nodes: Vec<String>,
     /// The model's edges.
     pub edges: Vec<Edge>,
-    /// Each input of the block: the plain inner inputs it feeds.
+    /// Each input of the block a repeat may give (a read-only one is none): the plain inner
+    /// inputs it feeds.
     pub inputs: BTreeMap<String, Vec<Endpoint>>,
     /// Each output of the block: the plain inner output it repeats, in the block's order.
     pub outputs: Vec<(String, Endpoint)>,
@@ -526,6 +545,10 @@ pub struct BlockInput {
     pub to: Vec<Endpoint>,
     /// Its constant when an instance gives none.
     pub default: Option<Value>,
+    /// Read-only (`read_only: true`, ADR 0076 §1): only the block itself gives the inner
+    /// inputs it names a value (inner wires, a `map` block, `default`); a wire, a repeat's
+    /// column, a shared input or an instance's constant from outside is refused.
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -814,10 +837,9 @@ impl<'a> BlockShape<'a> {
     fn block_inputs(&self) -> Result<Vec<BlockInput>> {
         let mut inputs = Vec::new();
         for (pname, pm, path) in self.ports("inputs")? {
-            if let Some(k) = pm
-                .keys()
-                .find(|k| !["name", "to", "default", "description"].contains(&k.as_str()))
-            {
+            if let Some(k) = pm.keys().find(|k| {
+                !["name", "to", "default", "description", "read_only"].contains(&k.as_str())
+            }) {
                 return Err(DefError::unknown_field(format!("{path}.{k}")));
             }
             let to_at = format!("{path}.to");
@@ -835,10 +857,13 @@ impl<'a> BlockShape<'a> {
             for t in &to {
                 self.inner(t, &to_at)?;
             }
+            let read_only = crate::decode::read_only_of(pm)
+                .ok_or_else(|| DefError::not_bool(format!("{path}.read_only")))?;
             inputs.push(BlockInput {
                 name: pname,
                 to,
                 default: pm.get("default").filter(|v| **v != Value::Null).cloned(),
+                read_only,
             });
         }
         Ok(inputs)
@@ -872,6 +897,11 @@ impl<'a> BlockShape<'a> {
 }
 
 impl BlockDef {
+    /// Whether its input `input` is read-only (ADR 0076 §1).
+    pub fn read_only(&self, input: &str) -> bool {
+        self.inputs.iter().any(|i| i.read_only && i.name == input)
+    }
+
     /// The names of the custom blocks its inner nodes are instances of.
     pub fn uses(&self) -> BTreeSet<String> {
         self.nodes
@@ -887,6 +917,8 @@ struct Instance {
     block: String,
     inputs: BTreeMap<String, Vec<Endpoint>>,
     outputs: BTreeMap<String, Endpoint>,
+    /// Its block's read-only inputs: no edge from outside feeds them (ADR 0076 §1).
+    read_only: BTreeSet<String>,
 }
 
 /// Replaces the instances of custom blocks by their inner nodes.
@@ -943,6 +975,34 @@ fn check_no_recursion(blocks: &BTreeMap<String, BlockDef>) -> Result<()> {
     let mut done = BTreeSet::new();
     for name in blocks.keys() {
         visit(name, blocks, &mut Vec::new(), &mut done)?;
+    }
+    Ok(())
+}
+
+/// No input of a custom block forwards into a read-only input of a custom block inside it
+/// (ADR 0076 §1): that would give the inner block a value from outside it. Checked on the
+/// definitions, so a block that no flow places yet is refused too. An edge into one is refused
+/// where it is resolved ([`Expander::targets`]).
+fn check_read_only(blocks: &BTreeMap<String, BlockDef>) -> Result<()> {
+    for (name, b) in blocks {
+        for i in &b.inputs {
+            for t in &i.to {
+                let Some(inner) = b
+                    .nodes
+                    .get(&t.node)
+                    .and_then(|(ty, _)| ty.strip_prefix(BLOCK_PREFIX))
+                else {
+                    continue;
+                };
+                if blocks.get(inner).is_some_and(|d| d.read_only(&t.port)) {
+                    return Err(DefError::ReadOnlyInput {
+                        at: format!("blocks.{name}.inputs.{}.to", i.name),
+                        block: inner.to_owned(),
+                        input: t.port.clone(),
+                    });
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1077,6 +1137,13 @@ impl<'a> Expander<'a> {
                     input: k.clone(),
                 });
             }
+            if let Some(k) = values.keys().find(|k| def.read_only(k)) {
+                return Err(DefError::ReadOnlyInput {
+                    at: format!("nodes.{path}.values.{k}"),
+                    block: name.to_owned(),
+                    input: k.clone(),
+                });
+            }
             // an input's constant becomes the constant of every inner input it feeds
             let mut inner = def.nodes.clone();
             for input in &def.inputs {
@@ -1111,6 +1178,12 @@ impl<'a> Expander<'a> {
                         .outputs
                         .iter()
                         .map(|o| (o.name.clone(), full(&o.from)))
+                        .collect(),
+                    read_only: def
+                        .inputs
+                        .iter()
+                        .filter(|i| i.read_only)
+                        .map(|i| i.name.clone())
                         .collect(),
                 },
             );
@@ -1173,6 +1246,13 @@ impl<'a> Expander<'a> {
                 input: k.clone(),
             });
         }
+        if let Some(k) = columns.keys().find(|k| def.read_only(k)) {
+            return Err(DefError::ReadOnlyInput {
+                at: format!("nodes.{path}.columns.{k}"),
+                block: name,
+                input: k.clone(),
+            });
+        }
         let values = decode::values(&cfg)
             .ok()
             .flatten()
@@ -1184,6 +1264,13 @@ impl<'a> Expander<'a> {
         {
             return Err(DefError::NoBlockInput {
                 node: path,
+                block: name,
+                input: k.clone(),
+            });
+        }
+        if let Some(k) = values.keys().find(|k| def.read_only(k)) {
+            return Err(DefError::ReadOnlyInput {
+                at: format!("nodes.{path}.values.{k}"),
                 block: name,
                 input: k.clone(),
             });
@@ -1214,9 +1301,11 @@ impl<'a> Expander<'a> {
                 block: name.clone(),
                 nodes: Vec::new(),
                 edges: Vec::new(),
+                // a read-only input takes nothing from the repeat: no column, no shared input
                 inputs: def
                     .inputs
                     .iter()
+                    .filter(|i| !i.read_only)
                     .map(|i| (i.name.clone(), i.to.iter().map(full).collect()))
                     .collect(),
                 outputs: def
@@ -1291,6 +1380,14 @@ impl<'a> Expander<'a> {
                 block: inst.block.clone(),
                 port: e.port.clone(),
             })?;
+        // an edge into an instance's input is written outside the instance
+        if inst.read_only.contains(&e.port) {
+            return Err(DefError::ReadOnlyInput {
+                at: at.into(),
+                block: inst.block.clone(),
+                input: e.port.clone(),
+            });
+        }
         for t in to {
             self.targets(t, at, out, room)?;
         }
@@ -1401,6 +1498,7 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
         }
     }
     check_no_recursion(&blocks)?;
+    check_read_only(&blocks)?;
     let top = parse_nodes(m.get("nodes"), "nodes")?;
     // step 8's limits, taken here already: nothing is expanded beyond them
     if top.len() > MAX_NODES {
@@ -1920,6 +2018,7 @@ mod tests {
                 block: "b".into(),
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::from([("o".to_owned(), a.clone())]),
+                read_only: BTreeSet::new(),
             },
         )]);
         let e = x.source(&a, "edges[0]").map_err(|e| e.to_string());

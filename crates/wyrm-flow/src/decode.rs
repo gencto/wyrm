@@ -54,6 +54,16 @@ pub fn seq_in(v: &Value) -> Option<u64> {
     }
 }
 
+/// The `read_only` flag of a custom block's input (`~def.blocks.<b>.inputs[]`): absent or
+/// `null` is `false`; `None` when it is no bool.
+pub fn read_only_of(m: &crate::def::Map) -> Option<bool> {
+    match m.get("read_only") {
+        None | Some(Value::Null) => Some(false),
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -23,7 +23,7 @@ use crate::def::FlowDef;
 use crate::nodes::{Io, Mode, Ports, Sandbox};
 use crate::runtime::{self, Running};
 use crate::watch::{self as live, Probe, Ticket, Watches};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -111,7 +111,7 @@ impl Preview {
     /// Stream its rows through `out` until it ends; `ticket` holds its place in the registry.
     pub fn spawn(
         self,
-        only: Option<BTreeSet<String>>,
+        only: Option<live::Only>,
         period: Duration,
         ticket: Ticket,
         out: ReplySink,

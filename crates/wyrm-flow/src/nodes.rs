@@ -201,6 +201,8 @@ pub enum ConfigError {
     RepeatColumns,
     #[error("values: a map {{<block input>: <constant>}}")]
     RepeatValues,
+    #[error("columns: a list of at most 64 unique names [A-Za-z0-9_]+")]
+    MapColumns,
     #[error("inputs: required non-empty array")]
     NoInputs,
     #[error("max_samples: integer 1..=100000")]
@@ -487,6 +489,7 @@ fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
     crate::blocks::ports(ty, cfg)
         .or_else(|| crate::progress::ports_of(ty, cfg))
         .or_else(|| crate::repeat::ports_of(ty, cfg))
+        .or_else(|| crate::repeat::map::ports_of(ty, cfg))
 }
 
 fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
@@ -777,6 +780,9 @@ pub trait Node: Send {
     /// Called before [`Node::start`] on a `repeat` with its block and the way to start its
     /// instances (ADR 0076 §1); every other node is never given one.
     fn instances(&mut self, _host: crate::runtime::RepeatHost) {}
+    /// Called before [`Node::start`] on each node of an instance of a repeated block (ADR 0076
+    /// §1): a `map` block then takes its row from the repeat; every other node ignores it.
+    fn in_repeat(&mut self) {}
 }
 
 /// `map[key] = v`; the key is copied only when the map does not have it yet.
@@ -1655,6 +1661,7 @@ pub fn build_with(
         }
         "step" | "step_report" | "run" => crate::progress::build(ty, id, cfg)?,
         crate::repeat::TYPE => crate::repeat::build(id, cfg)?,
+        crate::repeat::map::TYPE => crate::repeat::map::build(cfg)?,
         "wasm" => {
             let store = artifacts.ok_or(ConfigError::NoArtifactStore)?;
             Box::new(Wasm::new(WasmCfg::parse(cfg)?, store)?)

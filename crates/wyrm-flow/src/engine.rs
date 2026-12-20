@@ -1687,7 +1687,8 @@ fn put_block(host: &FlowHost, args: &Value) -> Result<(String, u64), LinkError> 
     Ok((name, version))
 }
 
-/// `list_blocks`: one row per block of the library, with its inputs, outputs and description.
+/// `list_blocks`: one row per block of the library, with its inputs, outputs, read-only inputs
+/// and description.
 fn block_rows(host: &FlowHost) -> Vec<Value> {
     let names: Vec<String> = host.store().state().blocks.keys().cloned().collect();
     let mut rows = Vec::new();
@@ -1709,6 +1710,16 @@ fn block_rows(host: &FlowHost) -> Vec<Value> {
                 "outputs".into(),
                 names(b.outputs.iter().map(|o| o.name.clone()).collect()),
             );
+            // inputs only the block itself gives (ADR 0076 §1): not bindable from outside
+            let read_only: Vec<String> = b
+                .inputs
+                .iter()
+                .filter(|i| i.read_only)
+                .map(|i| i.name.clone())
+                .collect();
+            if !read_only.is_empty() {
+                row.insert("read_only".into(), names(read_only));
+            }
             if let Some(d) = b.description {
                 row.insert("description".into(), Value::Str(d));
             }

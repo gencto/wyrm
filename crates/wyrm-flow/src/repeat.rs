@@ -1,41 +1,47 @@
-//! The `repeat` block (ADR 0076 §1, spec 06 0.2.43): one copy of a custom block of the flow
-//! per row of a table, keyed by a column. A new key starts an instance, a row of a key that
-//! is there updates it (only the cells that changed go in: its inner state is kept), a key
-//! that is gone stops it.
+//! The `repeat` block (ADR 0076 §1, spec 06 0.2.44): a loop that runs one copy (an instance)
+//! of a custom block of the flow per row of a table.
 //!
+//! - An instance is the row's number (0-based, as `index` in the per-row table blocks). On
+//!   every table each row runs: the instance of its number gets every cell again, whether the
+//!   row changed or not, so a command inside runs once per row per table. A table with fewer
+//!   rows stops the instances past its end. Two equal rows are two instances: a flow that wants
+//!   no repeats drops them first (`distinct`, `group_by`).
+//! - The block gets its row in two ways, both at once if wanted: `columns` binds a column to
+//!   an input of the block, and a [`map`] block inside the block gives the row, its number, its
+//!   label and named columns. A read-only input of the block takes neither a column nor a
+//!   shared input.
+//! - `key` names a column whose cell labels the instance (Studio shows it); it is no identity.
 //! - The compiler places the block once as a model under `<repeat>/` ([`crate::def`]): every
 //!   check, the cycle check and the deploy proofs cover it, and it never runs. Command targets
 //!   stay static (ADR 0008): every instance commands the keys of the block, with values from
 //!   its row.
-//! - An instance's nodes are `<repeat>/<segment>/<inner>`, its steps
-//!   `<repeat>/<segment>/<id>` ([`segment`] of the row key). The steps are added to the
-//!   progress before the nodes are built and leave it when the key goes.
+//! - An instance's nodes are `<repeat>/<row>/<inner>`, its steps `<repeat>/<row>/<id>`. The
+//!   steps are added to the progress before the nodes are built and leave it when the row
+//!   goes; the nodes show in `~act/watch` and `~act/ports` while they run.
 //! - What instances take counts against the flow's bounds of nodes (spec 06 step 8: each node
 //!   is a task and a queue), edges (routes) and window samples, less what the flow's other
-//!   nodes take; a row
-//!   past it is refused and counted in `~val.stats.rows_refused`, as is a row whose key is
-//!   none, too long ([`MAX_KEY`]) or met twice in one table.
+//!   nodes take; a row past it is refused and counted in `~val.stats.rows_refused`.
 //! - With a large or fast-changing input this block makes a large pipeline that is hard to
 //!   read (one step per instance): it is for following the main stages of a pipeline, not for
 //!   endless columns of data. How many rows it gets is the flow author's choice.
 
 pub(crate) mod decode;
+pub mod map;
 
 use crate::blocks::table::Table;
 use crate::def::Map;
 use crate::nodes::{only, req_s, s, ConfigError, Io, Msg, Node, Out, PortType, Ports};
 use crate::runtime::{Instance, Refused, RepeatHost};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use tracing::{debug, warn};
 use wyrm_core::{Quality, Value};
 
 /// The node type.
 pub const TYPE: &str = "repeat";
-/// The key column when `key` is left out.
-pub const DEFAULT_KEY: &str = "id";
-/// The longest row key, in bytes of its text: a longer key is refused (never cut: two cut keys
-/// could be one).
-pub const MAX_KEY: usize = 128;
+/// The longest label, in characters: a longer one is cut (a label is no identity).
+pub const MAX_LABEL: usize = 128;
+/// The column of `out` that holds an instance's row number.
+pub const INDEX: &str = "index";
 /// The prefix of an input of the block that every instance shares (no column gives it).
 pub const SHARED: &str = "shared.";
 /// The prefix of the internal port on which an instance's output comes back (`__o<slot>.<name>`).
@@ -46,7 +52,7 @@ wyrm_core::name_enum! {
     pub enum RepeatParam as "repeat parameter" {
         /// The custom block (of the flow's `blocks`) each row runs.
         Block => "block",
-        /// The column whose cell keys a row.
+        /// The column whose cell labels a row's instance (no identity).
         Key => "key",
         /// `{<block input>: <column>}`: the inputs a cell of the row gives.
         Columns => "columns",
@@ -58,8 +64,8 @@ wyrm_core::name_enum! {
 wyrm_core::name_enum! {
     /// The outputs of `repeat`.
     pub enum RepeatOutput as "repeat output" {
-        /// A table: one row per instance (in the input's order), the key column and each
-        /// output of the block (`null` until it sent one).
+        /// A table: one row per instance in row order: `index`, the `key` column (with one)
+        /// and each output of the block (`null` until it sent one).
         Out => "out",
         /// How many instances run.
         Count => "count",
@@ -83,20 +89,25 @@ pub fn shared_port(input: &str) -> String {
     format!("{SHARED}{input}")
 }
 
-/// A row key as one segment of node ids and step names: ASCII letters, digits, `_`, `-` and
-/// `.` stay, every other byte of its UTF-8 text is `%XX` (upper-case hex; `%` too, so two keys
-/// never give one segment). `edge-01` stays `edge-01`, `a/b` is `a%2Fb`.
-pub fn segment(key: &str) -> String {
-    let mut out = String::with_capacity(key.len());
-    for b in key.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.') {
-            out.push(char::from(b));
-        } else {
-            out.push('%');
-            out.push_str(&wyrm_core::hex::encode_upper([b]));
-        }
-    }
-    out
+/// The row number a node id spells: a decimal without a leading zero, so that one row has
+/// one id.
+pub fn row_number(n: &str) -> Option<u64> {
+    let canonical =
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'));
+    canonical.then(|| n.parse().ok()).flatten()
+}
+
+/// An instance's node `<repeat>/<row>/<inner>` split: the repeat, the row and `<inner>`
+/// (empty for `<repeat>/<row>` itself). `None` when `id` lies in no instance of `repeats`.
+pub fn instance_of<'a>(
+    repeats: impl IntoIterator<Item = &'a str>,
+    id: &str,
+) -> Option<(&'a str, u64, String)> {
+    repeats.into_iter().find_map(|r| {
+        let rest = id.strip_prefix(r)?.strip_prefix('/')?;
+        let (n, inner) = rest.split_once('/').unwrap_or((rest, ""));
+        Some((r, row_number(n)?, inner.to_owned()))
+    })
 }
 
 /// The inputs of a repeat that share its block's inputs no column gives (compiler step 3).
@@ -137,11 +148,10 @@ pub(crate) fn build(id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     ports(cfg)?;
     Ok(Box::new(Repeat {
         node: id.to_owned(),
-        key: decode::key_column(cfg).to_owned(),
+        key: decode::key_column(cfg).map(str::to_owned),
         columns: decode::columns(cfg)?,
         host: None,
         shared: BTreeMap::new(),
-        order: Vec::new(),
         live: BTreeMap::new(),
         slots: HashMap::new(),
         next: 0,
@@ -150,33 +160,32 @@ pub(crate) fn build(id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     }))
 }
 
-/// One running instance: its key's segment, its slot, the cells it was given, the outputs it
-/// sent.
+/// One running instance: its slot, its label, the outputs it sent.
 struct Live {
     slot: u64,
-    segment: String,
+    label: Option<String>,
     instance: Instance,
-    cells: BTreeMap<String, Value>,
     outs: BTreeMap<String, Value>,
 }
 
 struct Repeat {
     node: String,
-    key: String,
+    /// The column that labels an instance, if any.
+    key: Option<String>,
     columns: BTreeMap<String, String>,
     host: Option<RepeatHost>,
     /// The last sample of each shared input: a new instance gets it.
     shared: BTreeMap<String, Msg>,
-    /// The running keys in the order of the last table.
-    order: Vec<String>,
-    live: BTreeMap<String, Live>,
-    /// slot → key; a slot is never used twice, so a late sample of a stopped instance finds none.
-    slots: HashMap<u64, String>,
+    /// The running instances by row number.
+    live: BTreeMap<u64, Live>,
+    /// slot → row; a slot is never used twice, so a late sample of a stopped instance finds
+    /// none, even when a new instance has its row number.
+    slots: HashMap<u64, u64>,
     next: u64,
     /// The instance count last sent.
     count: Option<u64>,
     /// No table yet since the start: the first one also drops the steps of instances the
-    /// progress kept from before a restart whose keys are gone.
+    /// progress kept from before a restart whose rows are not running.
     first: bool,
 }
 
@@ -198,36 +207,24 @@ impl Repeat {
             debug!(node = %self.node, "repeat: in is no table, ignored");
             return;
         };
+        let n = table.rows.len() as u64;
+        let gone: Vec<u64> = self.live.range(n..).map(|(r, _)| *r).collect();
+        for r in gone {
+            self.stop(r);
+        }
         let mut refused = 0u64;
-        let mut seen = HashSet::new();
-        let mut rows: Vec<(String, &BTreeMap<String, Value>)> = Vec::new();
-        for row in &table.rows {
-            match row.get(&self.key).and_then(decode::row_key) {
-                Some(k) if seen.insert(k.clone()) => rows.push((k, row)),
-                _ => refused += 1,
-            }
-        }
-        let gone: Vec<String> = self
-            .live
-            .keys()
-            .filter(|k| !seen.contains(*k))
-            .cloned()
-            .collect();
-        for k in gone {
-            self.stop(&k);
-        }
-        let mut order = Vec::with_capacity(rows.len());
-        for (k, row) in rows {
-            if self.live.contains_key(&k) {
-                self.update(&k, row, m);
-                order.push(k);
-            } else if self.start(&k, row, m) {
-                order.push(k);
-            } else {
+        for (row, cells) in (0u64..).zip(&table.rows) {
+            let label = self
+                .key
+                .as_ref()
+                .and_then(|k| cells.get(k))
+                .and_then(decode::label);
+            if self.live.contains_key(&row) {
+                self.feed(row, cells, label, m);
+            } else if !self.start(row, cells, label, m) {
                 refused += 1;
             }
         }
-        self.order = order;
         if std::mem::take(&mut self.first) {
             self.drop_stale();
         }
@@ -235,39 +232,43 @@ impl Repeat {
             host.refused(refused);
         }
         self.send_out(m, out);
-        let n = self.live.len() as u64;
-        if self.count != Some(n) {
-            self.count = Some(n);
+        let count = self.live.len() as u64;
+        if self.count != Some(count) {
+            self.count = Some(count);
             out.emit(
                 RepeatOutput::Count.name(),
-                Msg::new(Value::UInt(n), Quality::Good, m.t),
+                Msg::new(Value::UInt(count), Quality::Good, m.t),
             );
         }
     }
 
-    /// The steps of instances from before a restart whose keys are not running now.
+    /// The steps of instances from before a restart whose rows are not running now.
     fn drop_stale(&self) {
         let Some(host) = &self.host else { return };
-        let running: BTreeSet<&str> = self.live.values().map(|l| l.segment.as_str()).collect();
         let repeat = &host.template.repeat;
-        for seg in host.progress().instances(repeat) {
-            if !running.contains(seg.as_str()) {
-                host.progress().remove_instance(repeat, &seg);
+        for row in host.progress().instances(repeat) {
+            if !self.live.contains_key(&row) {
+                host.progress().remove_instance(repeat, row);
             }
         }
     }
 
-    /// A new instance for `key`: the shared inputs' last samples, then the row's cells.
-    fn start(&mut self, key: &str, row: &BTreeMap<String, Value>, cause: &Msg) -> bool {
+    /// A new instance for row `row`: the shared inputs' last samples, then the row.
+    fn start(
+        &mut self,
+        row: u64,
+        cells: &BTreeMap<String, Value>,
+        label: Option<String>,
+        cause: &Msg,
+    ) -> bool {
         let Some(host) = &self.host else { return false };
-        let seg = segment(key);
         let slot = self.next;
         self.next += 1;
-        let instance = match host.start(&seg, key, slot) {
+        let instance = match host.start(row, label.as_deref(), slot) {
             Ok(i) => i,
             Err(Refused::Bound) => return false,
             Err(Refused::Config(e)) => {
-                warn!(node = %self.node, %key, "repeat: an instance not built: {e}");
+                warn!(node = %self.node, row, "repeat: an instance not built: {e}");
                 return false;
             }
         };
@@ -282,56 +283,60 @@ impl Repeat {
                 instance.feed(to, &s);
             }
         }
-        let mut cells = BTreeMap::new();
-        for (input, col) in &self.columns {
-            let v = row.get(col).cloned().unwrap_or(Value::Null);
-            if v != Value::Null {
-                if let Some(to) = inputs.get(input) {
-                    instance.feed(to, &caused(v.clone(), cause));
-                }
-            }
-            cells.insert(input.clone(), v);
-        }
-        self.slots.insert(slot, key.to_owned());
+        self.slots.insert(slot, row);
         self.live.insert(
-            key.to_owned(),
+            row,
             Live {
                 slot,
-                segment: seg,
+                label: label.clone(),
                 instance,
-                cells,
                 outs: BTreeMap::new(),
             },
         );
+        self.feed(row, cells, label, cause);
         true
     }
 
-    /// A row of a running key: only the cells that changed go in.
-    fn update(&mut self, key: &str, row: &BTreeMap<String, Value>, cause: &Msg) {
-        let (Some(host), Some(live)) = (&self.host, self.live.get_mut(key)) else {
+    /// The row `row` into its instance, every cell, changed or not: its `map` blocks get the
+    /// row, each bound input its cell (a cell that is `null` or missing is not fed).
+    fn feed(
+        &mut self,
+        row: u64,
+        cells: &BTreeMap<String, Value>,
+        label: Option<String>,
+        cause: &Msg,
+    ) {
+        let (Some(host), Some(live)) = (&self.host, self.live.get_mut(&row)) else {
             return;
         };
+        if live.label != label {
+            host.progress()
+                .set_label(&host.template.repeat, row, label.as_deref());
+            live.label = label;
+        }
+        let t = &host.template;
+        if !t.maps.is_empty() {
+            let v = map::row_value(cells, row, live.label.as_deref());
+            live.instance.feed(&t.maps, &caused(v, cause));
+        }
         for (input, col) in &self.columns {
-            let v = row.get(col).cloned().unwrap_or(Value::Null);
-            if live.cells.get(input) == Some(&v) {
+            let Some(v) = cells.get(col).filter(|v| **v != Value::Null) else {
                 continue;
-            }
-            if let Some(to) = host.template.inputs.get(input) {
+            };
+            if let Some(to) = t.inputs.get(input) {
                 live.instance.feed(to, &caused(v.clone(), cause));
             }
-            live.cells.insert(input.clone(), v);
         }
     }
 
-    /// The key is gone: its instance stops and its steps leave the progress.
-    fn stop(&mut self, key: &str) {
-        let Some(live) = self.live.remove(key) else {
+    /// The row is gone: its instance stops and its steps leave the progress.
+    fn stop(&mut self, row: u64) {
+        let Some(live) = self.live.remove(&row) else {
             return;
         };
         self.slots.remove(&live.slot);
         if let Some(host) = &self.host {
-            host.progress()
-                .remove_instance(&host.template.repeat, &live.segment);
+            host.progress().remove_instance(&host.template.repeat, row);
         }
         // dropping the instance ends its node tasks
         drop(live);
@@ -348,7 +353,7 @@ impl Repeat {
     }
 
     fn output(&mut self, slot: u64, name: &str, m: &Msg, out: &mut Out) {
-        let Some(live) = self.slots.get(&slot).and_then(|k| self.live.get_mut(k)) else {
+        let Some(live) = self.slots.get(&slot).and_then(|r| self.live.get_mut(r)) else {
             return;
         };
         if live.outs.get(name) == Some(m.v.get()) {
@@ -358,28 +363,35 @@ impl Repeat {
         self.send_out(m, out);
     }
 
-    /// `out`: one row per instance in the input's order, the key and the block's outputs.
+    /// `out`: one row per instance in row order: `index`, the label column and the block's
+    /// outputs (an output named as one of those two is left out).
     fn send_out(&self, cause: &Msg, out: &mut Out) {
         let Some(host) = &self.host else { return };
         let outputs = &host.template.outputs;
-        let mut columns = vec![self.key.clone()];
-        columns.extend(
-            outputs
-                .iter()
-                .map(|(n, _)| n.clone())
-                .filter(|n| *n != self.key),
-        );
-        let rows = self
-            .order
+        let mut columns = vec![INDEX.to_owned()];
+        columns.extend(self.key.iter().cloned());
+        let named: Vec<String> = outputs
             .iter()
-            .filter_map(|k| Some((k, self.live.get(k)?)))
-            .map(|(k, live)| {
-                let mut row: BTreeMap<String, Value> = outputs
+            .map(|(n, _)| n.clone())
+            .filter(|n| !columns.contains(n))
+            .collect();
+        columns.extend(named);
+        let rows = self
+            .live
+            .iter()
+            .map(|(row, live)| {
+                let mut r: BTreeMap<String, Value> = outputs
                     .iter()
                     .map(|(n, _)| (n.clone(), live.outs.get(n).cloned().unwrap_or(Value::Null)))
                     .collect();
-                row.insert(self.key.clone(), Value::from(k.as_str()));
-                row
+                r.insert(INDEX.to_owned(), Value::UInt(*row));
+                if let Some(k) = &self.key {
+                    r.insert(
+                        k.clone(),
+                        live.label.as_deref().map_or(Value::Null, Value::from),
+                    );
+                }
+                r
             })
             .collect();
         match (Table { columns, rows }).into_value() {

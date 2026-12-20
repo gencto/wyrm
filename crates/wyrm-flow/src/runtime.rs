@@ -41,8 +41,8 @@ pub struct FlowStats {
     /// Config commands on a site below refused before they were sent: the deployer no longer
     /// holds `config` on the target (ADR 0075 §5). Each is an `error` event too.
     pub commands_refused: AtomicU64,
-    /// Rows a `repeat` gave no instance (ADR 0076 §1): a key that is none, too long or met
-    /// twice in one table, or the flow's bound of nodes reached. Counted per row of each table.
+    /// Rows a `repeat` gave no instance (ADR 0076 §1): the flow's bound of nodes, edges or
+    /// window samples reached. Counted per row of each table.
     pub rows_refused: AtomicU64,
     /// Wall time (µs) when a node last took in a sample, 0 before the first one.
     pub last_sample_t: AtomicU64,
@@ -580,13 +580,14 @@ impl RunCtx {
         ))
     }
 
-    /// Starts an instance of `t`'s block for the row key `key` (named `segment` in node ids
-    /// and step names) as its slot `slot` (ADR 0076 §1): its steps first, then its nodes.
+    /// Starts an instance of `t`'s block for the row `row`, labelled `label`, as its slot
+    /// `slot` (ADR 0076 §1): its steps first, then its nodes (`<repeat>/<row>/<inner>`), each
+    /// known to the probe before its task runs.
     fn instance(
         self: &Arc<Self>,
         t: &Template,
-        segment: &str,
-        key: &str,
+        row: u64,
+        label: Option<&str>,
         slot: u64,
     ) -> Result<Instance, Refused> {
         {
@@ -599,8 +600,10 @@ impl RunCtx {
             b.edges -= edges;
             b.samples -= t.samples;
         }
+        let prefix = format!("{}/{row}/", t.repeat);
         let mut inst = Instance {
             ctx: self.clone(),
+            prefix: prefix.clone(),
             inboxes: HashMap::new(),
             tasks: Vec::new(),
             stop: watch::channel(false).0,
@@ -609,8 +612,7 @@ impl RunCtx {
             samples: t.samples,
         };
         // the steps before the nodes: a reporter finds its step when it is built
-        self.progress.add_instance(&t.repeat, segment, key);
-        let prefix = format!("{}/{segment}/", t.repeat);
+        self.progress.add_instance(&t.repeat, row, label);
         let mut wires = Wires::default();
         for (rel, _) in &t.nodes {
             inst.inboxes.insert(rel.clone(), self.inbox());
@@ -628,27 +630,36 @@ impl RunCtx {
                 wires.add(from, ports, (t.back.clone(), port));
             }
         }
-        // an instance keeps its inner state while its key stays; none is persisted
+        // an instance keeps its inner state while its row stays; none is persisted
         let states: States = Arc::new(Mutex::new(BTreeMap::new()));
         let mut built = Vec::new();
         for (rel, n) in &t.nodes {
             let id = format!("{prefix}{rel}");
             match self.build(&id, n, t.wired.contains(rel), None, None) {
-                Ok((node, counted)) => built.push((
-                    rel,
-                    Built {
-                        id,
-                        hash: n.hash,
-                        node,
-                        counted,
-                    },
-                )),
+                Ok((mut node, counted)) => {
+                    node.in_repeat();
+                    built.push((
+                        rel,
+                        Built {
+                            id,
+                            hash: n.hash,
+                            node,
+                            counted,
+                        },
+                    ));
+                }
                 Err(e) => {
-                    self.progress.remove_instance(&t.repeat, segment);
+                    self.progress.remove_instance(&t.repeat, row);
                     return Err(Refused::Config(e));
                 }
             }
         }
+        // the records before the tasks: a watch sees the nodes from their first sample
+        self.probe.add_instance(
+            &prefix,
+            &t.repeat,
+            t.nodes.iter().map(|(rel, _)| rel.as_str()),
+        );
         let stop = inst.stop.subscribe();
         for (rel, b) in built {
             let Some(inbox) = inst.inboxes.get(rel).cloned() else {
@@ -692,6 +703,8 @@ pub(crate) struct Template {
     pub(crate) outputs: Vec<(String, Endpoint)>,
     /// The inner nodes an edge leads into.
     wired: HashSet<String>,
+    /// The model's `map` blocks, at the port where an instance's row goes in.
+    pub(crate) maps: Vec<Endpoint>,
     /// The window samples one instance keeps at most.
     samples: u64,
     /// The repeat's own inbox: the instances' outputs come back there.
@@ -719,7 +732,16 @@ impl Template {
             .collect();
         let mut wired: HashSet<String> = r.edges.iter().map(|e| e.to.node.clone()).collect();
         wired.extend(r.inputs.values().flatten().map(|t| t.node.clone()));
+        let maps = nodes
+            .iter()
+            .filter(|(_, n)| n.ty == crate::repeat::map::TYPE)
+            .map(|(rel, _)| Endpoint {
+                node: rel.clone(),
+                port: crate::repeat::map::ROW_PORT.to_owned(),
+            })
+            .collect();
         Self {
+            maps,
             repeat: repeat.to_owned(),
             samples: samples_of(nodes.iter().map(|(_, n)| n)),
             nodes,
@@ -736,6 +758,8 @@ impl Template {
 /// One running instance of a repeated block: its node tasks end when it is dropped.
 pub(crate) struct Instance {
     ctx: Arc<RunCtx>,
+    /// `<repeat>/<row>/`: its nodes' ids begin with it.
+    prefix: String,
     inboxes: HashMap<String, Arc<Inbox>>,
     tasks: Vec<JoinHandle<()>>,
     /// Never sent: its receivers are the tasks' stop (the tasks end by abort).
@@ -765,6 +789,7 @@ impl Drop for Instance {
             dying.push(t);
         }
         drop(dying);
+        self.ctx.probe.remove_instance(&self.prefix);
         let mut b = RunCtx::lock(&self.ctx.budget);
         b.nodes += self.nodes;
         b.edges += self.edges;
@@ -780,15 +805,20 @@ pub struct RepeatHost {
 }
 
 impl RepeatHost {
-    pub(crate) fn start(&self, segment: &str, key: &str, slot: u64) -> Result<Instance, Refused> {
-        self.ctx.instance(&self.template, segment, key, slot)
+    pub(crate) fn start(
+        &self,
+        row: u64,
+        label: Option<&str>,
+        slot: u64,
+    ) -> Result<Instance, Refused> {
+        self.ctx.instance(&self.template, row, label, slot)
     }
 
     pub(crate) fn progress(&self) -> &Arc<Progress> {
         &self.ctx.progress
     }
 
-    /// A row refused (a bad or repeated key, or the bound reached): counted in `~val.stats`.
+    /// Rows refused (the bound reached): counted in `~val.stats`.
     pub(crate) fn refused(&self, n: u64) {
         if n > 0 {
             self.ctx.stats.rows_refused.fetch_add(n, Ordering::Relaxed);
