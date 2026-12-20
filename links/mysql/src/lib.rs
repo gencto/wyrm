@@ -18,6 +18,7 @@
 use sha1::Sha1;
 use sha2::Digest;
 use std::collections::HashMap;
+use wyrm_core::args::{ArgValue, Fault};
 use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
@@ -64,6 +65,13 @@ fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
     Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
+/// A number param; absent is `None`, `null` (no number) is refused.
+fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
+    r.present(key)
+        .map(|mut v| T::from_value(&mut v))
+        .transpose()
+}
+
 /// A true/false param; absent and `null` are `default`.
 fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
     r.or(key, default).map_err(|e| format!("params.{e}"))
@@ -84,8 +92,7 @@ fn ident(s: &str, what: &str) -> Result<String, String> {
 fn parse(cfg: &Map) -> Result<Cfg, String> {
     let mut r = Record::of(cfg.clone());
     let host = text(&mut r, "host")?.ok_or("params.host: the server")?;
-    let port = r
-        .opt::<u16>("port")
+    let port = number::<u16>(&mut r, "port")
         .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
         .map_or(Ok(3306), |v| {
             Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
@@ -103,8 +110,7 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
                 .into(),
         );
     }
-    let timeout_ms = r
-        .opt::<u32>("timeout_ms")
+    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
         .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
         .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
             Some(v)

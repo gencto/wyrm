@@ -40,6 +40,8 @@ fn params_are_checked() {
         c.insert(k.into(), v);
         Dynamo::check(&c).unwrap_err()
     };
+    // a null number is refused, not read as the default
+    assert!(with("ttl_days", Value::Null).contains("ttl_days"));
     assert!(with("oops", Value::UInt(1)).contains("oops"));
     assert!(with("endpoint", Value::from("http://10.1.1.1:8000")).contains("in the clear"));
     assert!(with("table", Value::from("a b")).contains("table"));

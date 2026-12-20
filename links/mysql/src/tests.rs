@@ -34,6 +34,8 @@ fn params_are_checked() {
         c.insert(k.into(), v);
         My::check(&c).unwrap_err()
     };
+    // a null number is refused, not read as the default
+    assert!(with("port", Value::Null).contains("port"));
     assert!(with("oops", Value::UInt(1)).contains("oops"));
     assert!(with("host", Value::from("db.example.com")).contains("in the clear"));
     assert!(with("table", Value::from("t`; DROP")).contains("table"));

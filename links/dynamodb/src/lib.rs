@@ -12,6 +12,7 @@
 //! AWS), `ca_pem`, `timeout_ms` (10 000). The secret access key goes in with ▸ Set password.
 
 use std::collections::HashMap;
+use wyrm_core::args::{ArgValue, Fault};
 use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::{json_string, loopback, parse_url, Client, Response};
@@ -47,6 +48,13 @@ struct Cfg {
 fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
     let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
     Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// A number param; absent is `None`, `null` (no number) is refused.
+fn number_param<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
+    r.present(key)
+        .map(|mut v| T::from_value(&mut v))
+        .transpose()
 }
 
 /// A true/false param; absent and `null` are `default`.
@@ -87,8 +95,7 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
              insecure_plaintext"
         ));
     }
-    let ttl_s = match r
-        .opt::<f64>("ttl_days")
+    let ttl_s = match number_param::<f64>(&mut r, "ttl_days")
         .map_err(|e| format!("params.ttl_days: 0 to 36500 ({e})"))?
     {
         None => None,
@@ -104,8 +111,7 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
             (d > 0.0).then_some(s)
         }
     };
-    let timeout_ms = r
-        .opt::<u32>("timeout_ms")
+    let timeout_ms = number_param::<u32>(&mut r, "timeout_ms")
         .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
         .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
             Some(v)

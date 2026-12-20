@@ -15,6 +15,7 @@
 //! token over `http://` to a host that is not loopback). The token goes in with ▸ Set password.
 //! A row whose value is not a number, a bool or text (or a number that is not finite) is skipped.
 
+use wyrm_core::args::{ArgValue, Fault};
 use wyrm_core::decode::Record;
 use wyrm_core::{Quality, Value};
 use wyrm_history_sync::http::{self, loopback, parse_url, Client};
@@ -45,6 +46,13 @@ fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
     Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
+/// A number param; absent is `None`, `null` (no number) is refused.
+fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
+    r.present(key)
+        .map(|mut v| T::from_value(&mut v))
+        .transpose()
+}
+
 /// A true/false param; absent and `null` are `default`.
 fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
     r.or(key, default).map_err(|e| format!("params.{e}"))
@@ -60,8 +68,7 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
             "params.url: {url} sends the token in the clear; use https://, or insecure_plaintext"
         ));
     }
-    let timeout_ms = r
-        .opt::<u32>("timeout_ms")
+    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
         .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
         .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
             Some(v)

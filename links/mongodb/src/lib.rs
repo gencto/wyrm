@@ -14,6 +14,7 @@ mod bson;
 
 use bson::{doc, get, num, Doc, B};
 use std::collections::HashMap;
+use wyrm_core::args::{ArgValue, Fault};
 use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
@@ -48,6 +49,13 @@ fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
     Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
+/// A number param; absent is `None`, `null` (no number) is refused.
+fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
+    r.present(key)
+        .map(|mut v| T::from_value(&mut v))
+        .transpose()
+}
+
 /// A true/false param; absent and `null` are `default`.
 fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
     r.or(key, default).map_err(|e| format!("params.{e}"))
@@ -69,8 +77,7 @@ fn name(s: &str, what: &str) -> Result<String, String> {
 fn parse(cfg: &Map) -> Result<Cfg, String> {
     let mut r = Record::of(cfg.clone());
     let host = text(&mut r, "host")?.ok_or("params.host: the primary or a mongos")?;
-    let port = r
-        .opt::<u16>("port")
+    let port = number::<u16>(&mut r, "port")
         .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
         .map_or(Ok(27017), |v| {
             Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
@@ -84,16 +91,14 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
                 .into(),
         );
     }
-    let timeout_ms = r
-        .opt::<u32>("timeout_ms")
+    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
         .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
         .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
             Some(v)
                 .filter(|t| (100..=60_000).contains(t))
                 .ok_or("params.timeout_ms: 100 to 60000")
         })?;
-    let ttl_s = match r
-        .opt::<f64>("ttl_days")
+    let ttl_s = match number::<f64>(&mut r, "ttl_days")
         .map_err(|e| format!("params.ttl_days: 0 to 36500 ({e})"))?
     {
         None => None,
