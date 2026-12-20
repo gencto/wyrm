@@ -983,6 +983,25 @@ abstract final class Insets {
   static const taskListLabel = EdgeInsets.fromLTRB(2, 10, 2, 6);
   static const taskListRow = EdgeInsets.symmetric(horizontal: 10, vertical: 9);
 
+  /// A suggestion the Assistant offers, as a tile.
+  static const suggestionTile = EdgeInsets.fromLTRB(12, 9, 12, 10);
+
+  /// The parts of the card of what the Assistant found: its head, its
+  /// rows, what is missing, the note under the rows, the timeline's head,
+  /// the trend and the foot.
+  static const foundHead = EdgeInsets.fromLTRB(12, 9, 12, 9);
+  static const foundRows = EdgeInsets.fromLTRB(12, 10, 12, AppSpacing.xs);
+  static const foundMissing = EdgeInsets.fromLTRB(12, 6, 12, AppSpacing.none);
+  static const foundNote = EdgeInsets.fromLTRB(12, 2, 12, 10);
+  static const foundTimelineHead = EdgeInsets.fromLTRB(12, 9, 12, 6);
+  static const foundTrend = EdgeInsets.fromLTRB(
+    AppSpacing.xs,
+    AppSpacing.none,
+    12,
+    AppSpacing.sm,
+  );
+  static const foundFoot = EdgeInsets.fromLTRB(12, AppSpacing.sm, 12, 10);
+
   // --- the table grid (a table value in the viewer and in the flow editor)
 
   /// The bar above the grid (its filter and its tools), the message under

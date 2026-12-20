@@ -248,7 +248,7 @@ class FoundCard extends StatelessWidget {
         children: [
           if (vm.rows.isNotEmpty || vm.missing.isNotEmpty) ...[
             Container(
-              padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+              padding: Insets.foundHead,
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: c.line1)),
               ),
@@ -275,12 +275,7 @@ class FoundCard extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                12,
-                10,
-                12,
-                AppSpacing.xs,
-              ),
+              padding: Insets.foundRows,
               child: Column(
                 crossAxisAlignment: .stretch,
                 spacing: 7,
@@ -289,12 +284,7 @@ class FoundCard extends StatelessWidget {
             ),
             if (vm.missing.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  12,
-                  6,
-                  12,
-                  AppSpacing.none,
-                ),
+                padding: Insets.foundMissing,
                 child: Column(
                   crossAxisAlignment: .stretch,
                   spacing: 2,
@@ -312,20 +302,15 @@ class FoundCard extends StatelessWidget {
               ),
             if (vm.rows.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  12,
-                  2,
-                  12,
-                  10,
-                ),
+                padding: Insets.foundNote,
                 child: Text(vm.note, style: small),
               )
             else
-              const SizedBox(height: 10),
+              SizedBox(height: Insets.foundNote.bottom),
           ],
           if (vm.timeline case final t?) ...[
             Container(
-              padding: const EdgeInsets.fromLTRB(12, 9, 12, 6),
+              padding: Insets.foundTimelineHead,
               decoration: BoxDecoration(
                 border: vm.rows.isEmpty && vm.missing.isEmpty
                     ? null
@@ -334,12 +319,7 @@ class FoundCard extends StatelessWidget {
               child: Text(vm.timelineLabel ?? '', style: small),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.xs,
-                AppSpacing.none,
-                12,
-                AppSpacing.sm,
-              ),
+              padding: Insets.foundTrend,
               child: Trend(
                 vm: _marked(t, vm.audit),
                 onWindow: onWindow,
@@ -347,12 +327,7 @@ class FoundCard extends StatelessWidget {
               ),
             ),
             Container(
-              padding: const EdgeInsets.fromLTRB(
-                12,
-                AppSpacing.sm,
-                12,
-                10,
-              ),
+              padding: Insets.foundFoot,
               decoration: BoxDecoration(
                 color: c.ground2,
                 border: Border(top: BorderSide(color: c.line1)),

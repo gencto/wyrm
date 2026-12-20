@@ -6,6 +6,7 @@ import '../indicators/tag_chip.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
+import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'blocked.dart';
 import 'task_badge.dart';
@@ -107,7 +108,7 @@ class SuggestionTile extends StatelessWidget {
       child: InkWell(
         onTap: can ? onTap : null,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+          padding: Insets.suggestionTile,
           child: Row(
             crossAxisAlignment: .start,
             spacing: 12,
