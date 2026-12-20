@@ -130,7 +130,7 @@
     "crates/wyrm-link-sdk/src/runtime.rs": 3,
     "crates/wyrm-link-sdk/src/tree.rs": 7,
     "crates/wyrm-messenger/src/lib.rs": 20,
-    "crates/wyrm-messenger/src/model.rs": 35,
+    "crates/wyrm-messenger/src/model.rs": 18,
     "crates/wyrm-messenger/src/store.rs": 1,
     "crates/wyrm-messenger/src/testkit.rs": 7,
     "crates/wyrm-messenger/src/tree.rs": 7,

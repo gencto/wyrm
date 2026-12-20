@@ -5,10 +5,12 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
+use wyrm_core::args::Fault;
 use wyrm_core::{Perm, Value};
 use wyrm_link_api::net::NetPolicy;
 
 use crate::api::Platform;
+use crate::decode;
 use crate::render;
 
 pub type Map = BTreeMap<String, Value>;
@@ -80,13 +82,9 @@ pub struct Form<'a>(pub &'a Map);
 impl Form<'_> {
     /// Text, `None` when absent, null or empty.
     pub fn text(&self, k: &str) -> Result<Option<String>, String> {
-        match self.0.get(k) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-            Some(Value::Str(s)) => Ok(Some(s.clone())),
-            Some(Value::Int(i)) => Ok(Some(i.to_string())),
-            Some(Value::UInt(u)) => Ok(Some(u.to_string())),
-            Some(_) => Err(format!("{k}: text")),
+        match decode::field::<decode::FormText>(self.0, k) {
+            Ok(t) => Ok(t.and_then(|t| t.0)),
+            Err(_) => Err(format!("{k}: text")),
         }
     }
 
@@ -104,17 +102,10 @@ impl Form<'_> {
     }
 
     pub fn uint(&self, k: &str, default: u64, lo: u64, hi: u64) -> Result<u64, String> {
-        let v = match self.0.get(k) {
-            None | Some(Value::Null) => return Ok(default),
-            Some(v @ (Value::UInt(_) | Value::Int(_) | Value::Float(_))) => v
-                .to_int()
-                .map_err(|e| format!("{k}: a whole number ({e})"))?,
-            Some(Value::Str(s)) if s.trim().is_empty() => return Ok(default),
-            Some(Value::Str(s)) => s
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| format!("{k}: a whole number"))?,
-            Some(_) => return Err(format!("{k}: a whole number")),
+        let v = match decode::field::<decode::FormUint>(self.0, k) {
+            Ok(n) => n.and_then(|n| n.0).unwrap_or(default),
+            Err(Fault::Int(e)) => return Err(format!("{k}: a whole number ({e})")),
+            Err(_) => return Err(format!("{k}: a whole number")),
         };
         if v < lo || v > hi {
             return Err(format!("{k}: {lo}…{hi}"));
@@ -123,57 +114,25 @@ impl Form<'_> {
     }
 
     pub fn flag(&self, k: &str, default: bool) -> Result<bool, String> {
-        match self.0.get(k) {
-            None | Some(Value::Null) => Ok(default),
-            Some(Value::Bool(b)) => Ok(*b),
-            Some(Value::Str(s)) => match s.trim() {
-                "" => Ok(default),
-                "true" => Ok(true),
-                "false" => Ok(false),
-                _ => Err(format!("{k}: true or false")),
-            },
-            Some(_) => Err(format!("{k}: true or false")),
+        match decode::field::<decode::Flag>(self.0, k) {
+            Ok(f) => Ok(f.and_then(|f| f.0).unwrap_or(default)),
+            Err(_) => Err(format!("{k}: true or false")),
         }
     }
 
     /// A list given as an array of text or as text with one item per line or comma.
     pub fn list(&self, k: &str) -> Result<Vec<String>, String> {
-        let raw: Vec<String> = match self.0.get(k) {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Str(s)) => s
-                .split(['\n', ','])
-                .map(|x| x.trim().to_owned())
-                .filter(|x| !x.is_empty())
-                .collect(),
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|v| match v {
-                    Value::Str(s) => Ok(s.trim().to_owned()),
-                    _ => Err(format!("{k}: a list of text")),
-                })
-                .collect::<Result<_, _>>()?,
-            Some(_) => return Err(format!("{k}: a list of text")),
-        };
-        Ok(raw)
+        match decode::field::<decode::TextList>(self.0, k) {
+            Ok(l) => Ok(l.map(|l| l.0).unwrap_or_default()),
+            Err(_) => Err(format!("{k}: a list of text")),
+        }
     }
 
     /// Lines of text (empty ones dropped), for buttons and value bindings.
     pub fn lines(&self, k: &str) -> Result<Vec<String>, String> {
-        match self.0.get(k) {
-            None | Some(Value::Null) => Ok(Vec::new()),
-            Some(Value::Str(s)) => Ok(s
-                .lines()
-                .map(|l| l.trim().to_owned())
-                .filter(|l| !l.is_empty())
-                .collect()),
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|v| match v {
-                    Value::Str(s) => Ok(s.trim().to_owned()),
-                    _ => Err(format!("{k}: lines of text")),
-                })
-                .collect(),
-            Some(_) => Err(format!("{k}: lines of text")),
+        match decode::field::<decode::Lines>(self.0, k) {
+            Ok(l) => Ok(l.map(|l| l.0).unwrap_or_default()),
+            Err(_) => Err(format!("{k}: lines of text")),
         }
     }
 
