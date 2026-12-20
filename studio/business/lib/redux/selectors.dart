@@ -1077,7 +1077,7 @@ extension AssistantView on Selectors {
     final read = nodes.historyKey == point;
     final rows = read ? nodes.history : const IListConst<HistPoint>([]);
     final info = nodes.table[point];
-    return (
+    return ExplorerTrend(
       point: point,
       name: point.split('/').last,
       display: info?.display,

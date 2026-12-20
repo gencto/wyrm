@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:device_key/device_key.dart';
+import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/foundation.dart' hide ErrorHint;
 import 'package:models/device_tag.dart';
@@ -97,16 +98,39 @@ extension GatewayDeviceWho on GatewayDevice {
 /// from it and the clock: whether it is this computer's (`own`), its
 /// `tag`, the days until its password is due, whether it was used within
 /// the last minute.
-typedef DeviceRow = ({
-  GatewayDevice device,
-  bool own,
-  DeviceTag? tag,
-  String removedBy,
-  int dueDays,
-  bool usedNow,
-  DateTime? lastUsed,
-  DateTime? added,
-});
+final class DeviceRow extends Equatable {
+  const DeviceRow({
+    required this.device,
+    required this.own,
+    required this.tag,
+    required this.removedBy,
+    required this.dueDays,
+    required this.usedNow,
+    required this.lastUsed,
+    required this.added,
+  });
+
+  final GatewayDevice device;
+  final bool own;
+  final DeviceTag? tag;
+  final String removedBy;
+  final int dueDays;
+  final bool usedNow;
+  final DateTime? lastUsed;
+  final DateTime? added;
+
+  @override
+  List<Object?> get props => [
+    device,
+    own,
+    tag,
+    removedBy,
+    dueDays,
+    usedNow,
+    lastUsed,
+    added,
+  ];
+}
 
 /// A use this recent is `used now` on this computer's own row.
 const _usedNowS = 60;
@@ -121,7 +145,7 @@ DeviceRow deviceRowOf(GatewayDevice d, String? thisDeviceId, DateTime now) {
   final dueDays = d.passwordDueAt == 0
       ? null
       : ((d.passwordDueAt - nowS) / Duration.secondsPerDay).ceil();
-  return (
+  return DeviceRow(
     device: d,
     own: own,
     tag: switch (d.state) {
@@ -303,9 +327,22 @@ Future<Uint8List> Function(Uint8List) signer(
 /// Seconds since the Unix epoch.
 int nowS() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
+/// The gateway a device key is for, its origin, and the user.
+final class DeviceAccount {
+  const DeviceAccount({
+    required this.gateway,
+    required this.origin,
+    required this.user,
+  });
+
+  final GatewayAddress gateway;
+  final String origin;
+  final String user;
+}
+
 /// The gateway (the first of the field) and the user a device key is for,
 /// or null while the form has none.
-({GatewayAddress gateway, String origin, String user})? accountOf(
+DeviceAccount? accountOf(
   String? gatewayField,
   String? userField,
 ) {
@@ -314,5 +351,9 @@ int nowS() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
   if (gateways.isEmpty || user.isEmpty) {
     return null;
   }
-  return (gateway: gateways.first, origin: gateways.first.origin, user: user);
+  return DeviceAccount(
+    gateway: gateways.first,
+    origin: gateways.first.origin,
+    user: user,
+  );
 }

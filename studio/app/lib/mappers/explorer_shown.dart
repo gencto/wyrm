@@ -239,7 +239,6 @@ ExplorerShown _shownOf(
   final sel = x.selected;
   final selection = x.selection;
   final answer = x.answer;
-  final cards = x.actionCards;
   final history = x.history;
   final point = nodes.point;
   final toolbar = sel == null
@@ -297,7 +296,10 @@ ExplorerShown _shownOf(
       LacksLevel() => const NotThere(.readFlow),
       _ => null,
     },
-    tabs: [for (final (t, n) in x.tabs) ExplorerTabVm(t.tag, count: n)].lock,
+    tabs: [
+      for (final ExplorerTabCount(:tab, :count) in x.tabs)
+        ExplorerTabVm(tab.tag, count: count),
+    ].lock,
     tab: x.tab.tag,
     toolbar: toolbar,
     selectionBar: switch (selection) {
@@ -327,7 +329,7 @@ ExplorerShown _shownOf(
     children: [for (final c in x.childRows) c.vm].lock,
     params: [for (final s in x.params) s.vm].lock,
     actionGroups: [
-      for (final (staged, cards) in [(true, cards.staged), (false, cards.now)])
+      for (final ExplorerActionGroup(:staged, :cards) in x.actionGroups)
         if (cards.isNotEmpty)
           ActionCardGroupVm(
             staged: staged,

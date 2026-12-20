@@ -446,13 +446,22 @@ bool atLeast(String have, String need) {
   return true;
 }
 
+/// Where a found gateway is reached: its [url], and the address to
+/// [connectTo] when the URL's name does not resolve here.
+final class GatewayReach {
+  const GatewayReach(this.url, {this.connectTo});
+
+  final Uri url;
+  final String? connectTo;
+}
+
 /// The URL a found row is reached at, from its address and the names of
 /// its certificate (ADR 0050 decision 10): the address itself when the
 /// certificate lists it, else the mDNS host name when listed, else the
 /// first DNS name. `connectTo` is the address when that name does not
 /// resolve here. Null when the certificate names neither: the person types
 /// the address instead.
-Future<({Uri url, String? connectTo})?> urlFromNames({
+Future<GatewayReach?> urlFromNames({
   required String address,
   required int port,
   required List<String> names,
@@ -465,7 +474,7 @@ Future<({Uri url, String? connectTo})?> urlFromNames({
     port: port,
   );
   if (names.contains(address)) {
-    return (url: at(address), connectTo: null);
+    return GatewayReach(at(address));
   }
   final mdns = hostname?.replaceFirst(RegExp(r'\.$'), '');
   final dns = [
@@ -477,8 +486,8 @@ Future<({Uri url, String? connectTo})?> urlFromNames({
     return null;
   }
   final name = dns.first;
-  return (
-    url: at(name),
+  return GatewayReach(
+    at(name),
     connectTo: await resolves(name) ? null : address,
   );
 }
@@ -749,10 +758,18 @@ Future<void> pooled<T>(
   ]);
 }
 
+/// A broker's gateway code read: the gateway [url] and the CA [code].
+final class GatewayCode {
+  const GatewayCode(this.url, this.code);
+
+  final Uri url;
+  final String code;
+}
+
 /// The code a broker's System › Gateway page shows as a QR:
 /// `wyrm://host:port?fp=<32 hex>` → the gateway URL and the CA code. Null
 /// when [text] is not one.
-({Uri url, String code})? parseGatewayCode(String text) {
+GatewayCode? parseGatewayCode(String text) {
   final u = Uri.tryParse(text.trim());
   if (u == null || u.scheme != 'wyrm' || u.host.isEmpty || !u.hasPort) {
     return null;
@@ -763,7 +780,7 @@ Future<void> pooled<T>(
   if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(fp)) {
     return null;
   }
-  return (url: Uri(scheme: 'https', host: u.host, port: u.port), code: fp);
+  return GatewayCode(Uri(scheme: 'https', host: u.host, port: u.port), fp);
 }
 
 /// The pins that trusting [row] adds: its origin (with the address to
