@@ -20,6 +20,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use tracing::warn;
+use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_link_api::buffer::{store_cost, MAX_STORE_KEYS, MAX_STORE_KEY_LEN};
 use wyrm_link_sdk::seal;
@@ -107,12 +108,10 @@ impl Store {
         let (_, key) = self.at.as_ref()?;
         let sealed = std::fs::read(path).ok()?;
         let plain = Zeroizing::new(seal::open(key, &sealed)?);
-        let Value::Map(mut m) = wyrm_core::codec::from_slice::<Value>(&plain).ok()? else {
-            return None;
-        };
-        let (Some(Value::Str(k)), Some(Value::Bytes(v))) = (m.remove("k"), m.remove("v")) else {
-            return None;
-        };
+        // a record `{k, v}`: anything else does not open
+        let mut r = Record::new(wyrm_core::codec::from_slice::<Value>(&plain).ok()?).ok()?;
+        let k: String = r.req("k").ok()?;
+        let v: Vec<u8> = r.req("v").ok()?;
         (file_name(&k) == name).then_some((k, v))
     }
 

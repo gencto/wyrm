@@ -27,6 +27,7 @@ pub use engine::{Engine, Event, Fault, MakeEngine};
 pub use native::NativeEngine;
 pub use runtime::Runtime;
 
+use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_link_api::net::NetPolicy;
 use wyrm_link_sdk::params::FromParams;
@@ -81,54 +82,51 @@ impl Default for PortableConfig {
     }
 }
 
-fn bounded(
-    m: &mut std::collections::BTreeMap<String, Value>,
-    key: &str,
-    default: u32,
-    max: u32,
-    min: u32,
-) -> Result<u32, LinkError> {
-    let Some(v) = m.remove(key) else {
-        return Ok(default);
+/// A param of the App by its name: a whole number within its bounds, the default when absent
+/// or null.
+fn bounded(r: &mut Record, key: &str, default: u32, max: u32, min: u32) -> Result<u32, LinkError> {
+    let bad = || {
+        LinkError::invalid_parameter(format!("params.{key}: a whole number from {min} to {max}"))
     };
-    match v {
-        Value::UInt(n) if n >= u64::from(min) && n <= u64::from(max) => Ok(n as u32),
-        Value::Int(n) if n >= i64::from(min) && n <= i64::from(max) => Ok(n as u32),
-        _ => Err(LinkError::invalid_parameter(format!(
-            "params.{key}: a whole number from {min} to {max}"
-        ))),
+    match r.opt::<u32>(key) {
+        Ok(None) => Ok(default),
+        Ok(Some(n)) if (min..=max).contains(&n) => Ok(n),
+        _ => Err(bad()),
     }
 }
 
 impl FromParams for PortableConfig {
     fn from_params(params: &Value) -> Result<Self, LinkError> {
-        let mut m = match params {
-            Value::Map(m) => m.clone(),
-            Value::Null => Default::default(),
-            _ => return Err(LinkError::invalid_parameter("params: expected a map")),
+        let params = match params {
+            Value::Null => Value::Map(Default::default()),
+            v => v.clone(),
         };
-        let net = match m.remove("net") {
-            None | Some(Value::Null) => NetPolicy::default(),
-            Some(Value::Str(s)) => NetPolicy::parse(&s)
+        let mut r = Record::new(params)
+            .map_err(|_not_a_map| LinkError::invalid_parameter("params: expected a map"))?;
+        let net = match r.opt::<String>("net") {
+            Ok(None) => NetPolicy::default(),
+            Ok(Some(s)) => NetPolicy::parse(&s)
                 .map_err(|e| LinkError::invalid_parameter(format!("params.net: {e}")))?,
-            Some(_) => {
+            Err(_not_text) => {
                 return Err(LinkError::invalid_parameter(
                     "params.net: a string of <ip>[/<prefix>]:<port> entries",
                 ))
             }
         };
-        let store_mb = bounded(&mut m, "store_mb", DEFAULT_STORE_MB, MAX_STORE_MB, 0)?;
-        let call_ms = bounded(&mut m, "call_ms", DEFAULT_CALL_MS, MAX_CALL_MS, 1)?;
-        let memory_mb = bounded(&mut m, "memory_mb", DEFAULT_MEMORY_MB, MAX_MEMORY_MB, 1)?;
-        let component = match m.remove("component") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(s)) if !s.is_empty() => Some(s),
-            Some(_) => {
+        let component = match r.opt::<String>("component") {
+            Ok(None) => None,
+            Ok(Some(c)) if !c.is_empty() => Some(c),
+            _ => {
                 return Err(LinkError::invalid_parameter(
                     "params.component: a package name",
                 ))
             }
         };
+        let store_mb = bounded(&mut r, "store_mb", DEFAULT_STORE_MB, MAX_STORE_MB, 0)?;
+        let call_ms = bounded(&mut r, "call_ms", DEFAULT_CALL_MS, MAX_CALL_MS, 1)?;
+        let memory_mb = bounded(&mut r, "memory_mb", DEFAULT_MEMORY_MB, MAX_MEMORY_MB, 1)?;
+        // the rest are the App's own params
+        let m = r.rest();
         Ok(Self {
             params: m,
             net,
