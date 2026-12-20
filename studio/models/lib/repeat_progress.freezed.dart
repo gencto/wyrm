@@ -15,9 +15,9 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$RepeatProgress {
 
- FlowStepState get state; int get instances; int get done; int get failed; int get running;/// The full name of each instance's step (in `steps`), by row key, in
-/// the order the map gives them.
- IMap<String, String> get keys;
+ FlowStepState get state; int get instances; int get done; int get failed; int get running;/// Each instance: its row, its step (in `steps`) and its label, in
+/// row order.
+ IList<RepeatRow> get rows;
 /// Create a copy of RepeatProgress
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -29,20 +29,20 @@ $RepeatProgressCopyWith<RepeatProgress> get copyWith => _$RepeatProgressCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as RepeatProgress;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is RepeatProgress&&(identical(other.state, _this.state) || other.state == _this.state)&&(identical(other.instances, _this.instances) || other.instances == _this.instances)&&(identical(other.done, _this.done) || other.done == _this.done)&&(identical(other.failed, _this.failed) || other.failed == _this.failed)&&(identical(other.running, _this.running) || other.running == _this.running)&&(identical(other.keys, _this.keys) || other.keys == _this.keys));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RepeatProgress&&(identical(other.state, _this.state) || other.state == _this.state)&&(identical(other.instances, _this.instances) || other.instances == _this.instances)&&(identical(other.done, _this.done) || other.done == _this.done)&&(identical(other.failed, _this.failed) || other.failed == _this.failed)&&(identical(other.running, _this.running) || other.running == _this.running)&&const DeepCollectionEquality().equals(other.rows, _this.rows));
 }
 
 
 @override
 int get hashCode {
   final _this = this as RepeatProgress;
-  return Object.hash(runtimeType,_this.state,_this.instances,_this.done,_this.failed,_this.running,_this.keys);
+  return Object.hash(runtimeType,_this.state,_this.instances,_this.done,_this.failed,_this.running,const DeepCollectionEquality().hash(_this.rows));
 }
 
 @override
 String toString() {
   final _this = this as RepeatProgress;
-  return 'RepeatProgress(state: ${_this.state}, instances: ${_this.instances}, done: ${_this.done}, failed: ${_this.failed}, running: ${_this.running}, keys: ${_this.keys})';
+  return 'RepeatProgress(state: ${_this.state}, instances: ${_this.instances}, done: ${_this.done}, failed: ${_this.failed}, running: ${_this.running}, rows: ${_this.rows})';
 }
 
 
@@ -53,7 +53,7 @@ abstract mixin class $RepeatProgressCopyWith<$Res>  {
   factory $RepeatProgressCopyWith(RepeatProgress value, $Res Function(RepeatProgress) _then) = _$RepeatProgressCopyWithImpl;
 @useResult
 $Res call({
- FlowStepState state, int instances, int done, int failed, int running, IMap<String, String> keys
+ FlowStepState state, int instances, int done, int failed, int running, IList<RepeatRow> rows
 });
 
 
@@ -70,15 +70,15 @@ class _$RepeatProgressCopyWithImpl<$Res>
 
 /// Create a copy of RepeatProgress
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? state = null,Object? instances = null,Object? done = null,Object? failed = null,Object? running = null,Object? keys = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? state = null,Object? instances = null,Object? done = null,Object? failed = null,Object? running = null,Object? rows = null,}) {
   return _then(RepeatProgress(
 state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
 as FlowStepState,instances: null == instances ? _self.instances : instances // ignore: cast_nullable_to_non_nullable
 as int,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
 as int,failed: null == failed ? _self.failed : failed // ignore: cast_nullable_to_non_nullable
 as int,running: null == running ? _self.running : running // ignore: cast_nullable_to_non_nullable
-as int,keys: null == keys ? _self.keys : keys // ignore: cast_nullable_to_non_nullable
-as IMap<String, String>,
+as int,rows: null == rows ? _self.rows : rows // ignore: cast_nullable_to_non_nullable
+as IList<RepeatRow>,
   ));
 }
 
@@ -90,7 +90,7 @@ as IMap<String, String>,
 
 
 class _RepeatProgress implements RepeatProgress {
-  const _RepeatProgress({required this.state, this.instances = 0, this.done = 0, this.failed = 0, this.running = 0, this.keys = const IMapConst({})});
+  const _RepeatProgress({required this.state, this.instances = 0, this.done = 0, this.failed = 0, this.running = 0, this.rows = const IListConst([])});
   
 
 @override final  FlowStepState state;
@@ -98,9 +98,9 @@ class _RepeatProgress implements RepeatProgress {
 @override@JsonKey() final  int done;
 @override@JsonKey() final  int failed;
 @override@JsonKey() final  int running;
-/// The full name of each instance's step (in `steps`), by row key, in
-/// the order the map gives them.
-@override@JsonKey() final  IMap<String, String> keys;
+/// Each instance: its row, its step (in `steps`) and its label, in
+/// row order.
+@override@JsonKey() final  IList<RepeatRow> rows;
 
 /// Create a copy of RepeatProgress
 /// with the given fields replaced by the non-null parameter values.
@@ -112,18 +112,18 @@ _$RepeatProgressCopyWith<_RepeatProgress> get copyWith => __$RepeatProgressCopyW
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RepeatProgress&&(identical(other.state, state) || other.state == state)&&(identical(other.instances, instances) || other.instances == instances)&&(identical(other.done, done) || other.done == done)&&(identical(other.failed, failed) || other.failed == failed)&&(identical(other.running, running) || other.running == running)&&(identical(other.keys, keys) || other.keys == keys));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RepeatProgress&&(identical(other.state, state) || other.state == state)&&(identical(other.instances, instances) || other.instances == instances)&&(identical(other.done, done) || other.done == done)&&(identical(other.failed, failed) || other.failed == failed)&&(identical(other.running, running) || other.running == running)&&const DeepCollectionEquality().equals(other.rows, rows));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,state,instances,done,failed,running,keys);
+    return Object.hash(runtimeType,state,instances,done,failed,running,const DeepCollectionEquality().hash(rows));
 }
 
 @override
 String toString() {
-    return 'RepeatProgress(state: $state, instances: $instances, done: $done, failed: $failed, running: $running, keys: $keys)';
+    return 'RepeatProgress(state: $state, instances: $instances, done: $done, failed: $failed, running: $running, rows: $rows)';
 }
 
 
@@ -134,7 +134,7 @@ abstract mixin class _$RepeatProgressCopyWith<$Res> implements $RepeatProgressCo
   factory _$RepeatProgressCopyWith(_RepeatProgress value, $Res Function(_RepeatProgress) _then) = __$RepeatProgressCopyWithImpl;
 @override @useResult
 $Res call({
- FlowStepState state, int instances, int done, int failed, int running, IMap<String, String> keys
+ FlowStepState state, int instances, int done, int failed, int running, IList<RepeatRow> rows
 });
 
 
@@ -151,15 +151,15 @@ class __$RepeatProgressCopyWithImpl<$Res>
 
 /// Create a copy of RepeatProgress
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? state = null,Object? instances = null,Object? done = null,Object? failed = null,Object? running = null,Object? keys = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? state = null,Object? instances = null,Object? done = null,Object? failed = null,Object? running = null,Object? rows = null,}) {
   return _then(_RepeatProgress(
 state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
 as FlowStepState,instances: null == instances ? _self.instances : instances // ignore: cast_nullable_to_non_nullable
 as int,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
 as int,failed: null == failed ? _self.failed : failed // ignore: cast_nullable_to_non_nullable
 as int,running: null == running ? _self.running : running // ignore: cast_nullable_to_non_nullable
-as int,keys: null == keys ? _self.keys : keys // ignore: cast_nullable_to_non_nullable
-as IMap<String, String>,
+as int,rows: null == rows ? _self.rows : rows // ignore: cast_nullable_to_non_nullable
+as IList<RepeatRow>,
   ));
 }
 

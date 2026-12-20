@@ -4,6 +4,7 @@ import 'package:models/flow_run_state.dart';
 import 'package:models/flow_step_state.dart';
 import 'package:models/plain_value.dart';
 import 'package:models/repeat_progress.dart';
+import 'package:models/repeat_row.dart';
 import 'package:models/step_progress.dart';
 
 import 'decoded.dart';
@@ -13,20 +14,21 @@ import 'live_fields.dart';
 /// The shape [flowProgressOf] reads, as an [Invalid] names it.
 const _shape = 'flow progress';
 
-/// The value of `dataflows/<id>/progress/<pipeline>` (spec 06 0.2.42 and
-/// 0.2.43), as a live sample hands it:
+/// The value of `dataflows/<id>/progress/<pipeline>` (spec 06 0.2.42 to
+/// 0.2.44), as a live sample hands it:
 ///
 /// ```
 /// {pipeline, run, state, start?, end?,
 ///  steps: {<name>: {state, message?, start?, end?, count?, total?}},
 ///  repeated?: {<repeat>/<id>: {state, instances, done, failed, running,
-///                              keys: {<key>: <name>}}}}
+///                              rows: [{row, step, label?}]}}}
 /// ```
 ///
 /// Times are µs since the epoch. A value that is no map, a field missing
 /// or of another type, and a state name the spec does not have are
 /// [Invalid] with the field (`steps.backup.state`); fields the spec does
-/// not name are passed over (an older reader of a newer map).
+/// not name are passed over (an older reader of a newer map). The rows of
+/// a repeated step are put in row order, whatever order they came in.
 Decoded<FlowProgress> flowProgressOf(PlainValue? value) {
   final f = liveFields(value);
   if (f == null) {
@@ -69,7 +71,29 @@ RepeatProgress _repeat(PlainValue v, String at) {
     done: _whole(f, 'done', at),
     failed: _whole(f, 'failed', at),
     running: _whole(f, 'running', at),
-    keys: _map(f['keys'], '$at.keys', _textOf),
+    rows: _rows(f['rows'], '$at.rows'),
+  );
+}
+
+/// The instances of a repeated step at [at], sorted by row.
+IList<RepeatRow> _rows(PlainValue? v, String at) {
+  final items = switch (v) {
+    null || PlainValueNothing() => throw BadField(at, 'missing'),
+    PlainValueList(:final items) => items,
+    _ => throw BadField(at, 'not a list'),
+  };
+  final rows = [
+    for (final (i, item) in items.indexed) _row(item, '$at[$i]'),
+  ]..sort((a, b) => a.row.compareTo(b.row));
+  return rows.lock;
+}
+
+RepeatRow _row(PlainValue v, String at) {
+  final f = _fields(v, at);
+  return RepeatRow(
+    row: _whole(f, 'row', at),
+    step: _text(f, 'step', at),
+    label: _textOr(f, 'label', at),
   );
 }
 
@@ -90,11 +114,6 @@ Map<String, PlainValue> _fields(PlainValue? v, String at) => switch (v) {
 };
 
 String _field(String at, String field) => at.isEmpty ? field : '$at.$field';
-
-String _textOf(PlainValue v, String at) => switch (v) {
-  PlainValueText(:final text) => text,
-  _ => throw BadField(at, 'not a text'),
-};
 
 String _text(Map<String, PlainValue> f, String field, String at) =>
     _textOr(f, field, at) ?? (throw BadField(_field(at, field), 'missing'));

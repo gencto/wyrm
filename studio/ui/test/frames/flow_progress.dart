@@ -25,12 +25,13 @@ Duration _s(int seconds) => Duration(seconds: seconds);
 // --- the flow `rollout`: one site's brokers configured in five stages ---
 
 /// The twelve instances of `Configure brokers` (a repeat over the rows of
-/// a broker list, keyed by the row id): seven done, one failed, two
+/// a broker list, rows 0 to 11 labelled by the broker's name): seven done, one failed, two
 /// running, two not started.
 List<FlowStepInstanceVm> _brokers() => [
   for (var i = 1; i <= 12; i++)
     FlowStepInstanceVm(
-      key: 'edge-${i.toString().padLeft(2, '0')}',
+      row: i - 1,
+      label: 'edge-${i.toString().padLeft(2, '0')}',
       state: switch (i) {
         7 => _S.failed,
         9 || 10 => _S.running,
@@ -137,7 +138,8 @@ List<FlowStepVm> _rollout({
 final List<FlowStepInstanceVm> _pendingBrokers = [
   for (var i = 1; i <= 12; i++)
     FlowStepInstanceVm(
-      key: 'edge-${i.toString().padLeft(2, '0')}',
+      row: i - 1,
+      label: 'edge-${i.toString().padLeft(2, '0')}',
       state: _S.pending,
     ),
 ];
@@ -712,7 +714,8 @@ FlowRunVm manySteps() {
         instances: [
           for (var i = 1; i <= 16; i++)
             FlowStepInstanceVm(
-              key: 'tank-${i.toString().padLeft(2, '0')}',
+              row: i - 1,
+              label: i == 16 ? null : 'tank-${i.toString().padLeft(2, '0')}',
               state: switch (i) {
                 10 => _S.failed,
                 11 || 12 => _S.running,
@@ -1042,7 +1045,8 @@ FlowRunVm rolloutStale() {
           instances: [
             for (final i in s.instances)
               FlowStepInstanceVm(
-                key: i.key,
+                row: i.row,
+                label: i.label,
                 state: _S.unknown,
                 duration: i.duration,
                 message: i.message,

@@ -22,6 +22,7 @@ import 'package:models/flow_step_state.dart';
 import 'package:models/freshness.dart';
 import 'package:models/live_value.dart';
 import 'package:models/repeat_progress.dart';
+import 'package:models/repeat_row.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -87,14 +88,40 @@ void main() {
           done: 1,
           failed: 1,
           running: 1,
-          keys: {
-            'a': 'r/a/work',
-            'b/1': 'r/b%2F1/work',
-            'c': 'r/c/work',
-          }.lock,
+          rows: const [
+            RepeatRow(row: 0, step: 'r/0/work', label: 'a'),
+            RepeatRow(row: 1, step: 'r/1/work', label: 'a'),
+            RepeatRow(row: 2, step: 'r/2/work'),
+          ].lock,
         ),
       );
-      expect(p.steps['r/b%2F1/work']!.message, 'timeout');
+      expect(p.steps['r/1/work']!.message, 'timeout');
+    });
+
+    test('rows come in row order, whatever order the map gives', () {
+      final p = flowProgressOf(
+        plainValueOf({
+          'pipeline': 'main',
+          'run': 1,
+          'state': 'running',
+          'steps': <String, Object?>{},
+          'repeated': {
+            'r/work': {
+              'state': 'running',
+              'instances': 3,
+              'done': 0,
+              'failed': 0,
+              'running': 0,
+              'rows': [
+                {'row': 10, 'step': 'r/10/work'},
+                {'row': 2, 'step': 'r/2/work', 'label': 'x'},
+                {'row': 0, 'step': 'r/0/work', 'label': 'x'},
+              ],
+            },
+          },
+        }),
+      ).orNull!;
+      expect([for (final r in p.repeated['r/work']!.rows) r.row], [0, 2, 10]);
     });
 
     test('a field of another type is refused with its name', () {
@@ -147,7 +174,7 @@ void main() {
                     'done': 0,
                     'failed': 0,
                     'running': 0,
-                    'keys': <String, Object?>{},
+                    'rows': <Object?>[],
                   },
                 },
               },
@@ -163,12 +190,48 @@ void main() {
                     'done': 0,
                     'failed': 0,
                     'running': 1,
-                    'keys': {'a': 1},
+                    'rows': [
+                      {'row': 0, 'step': 1},
+                    ],
                   },
                 },
               },
-              'repeated.r/work.keys.a',
+              'repeated.r/work.rows[0].step',
               'not a text',
+            ),
+            (
+              {
+                'repeated': {
+                  'r/work': {
+                    'state': 'running',
+                    'instances': 1,
+                    'done': 0,
+                    'failed': 0,
+                    'running': 1,
+                    'rows': [
+                      {'step': 'r/0/work'},
+                    ],
+                  },
+                },
+              },
+              'repeated.r/work.rows[0].row',
+              'missing',
+            ),
+            (
+              {
+                'repeated': {
+                  'r/work': {
+                    'state': 'running',
+                    'instances': 1,
+                    'done': 0,
+                    'failed': 0,
+                    'running': 1,
+                    'rows': {'a': 'r/a/work'},
+                  },
+                },
+              },
+              'repeated.r/work.rows',
+              'not a list',
             ),
           ]) {
         final value = {...good, ...change}..removeWhere((_, v) => v == null);
@@ -379,7 +442,7 @@ void main() {
         'start': ts,
         'steps': {
           'backup': {'state': 'done', 'start': ts, 'end': ts + 400000},
-          'r/a/work': {'state': 'running', 'start': ts + 400000},
+          'r/0/work': {'state': 'running', 'start': ts + 400000},
         },
         'repeated': {
           'r/work': {
@@ -388,7 +451,9 @@ void main() {
             'done': 0,
             'failed': 0,
             'running': 1,
-            'keys': {'a': 'r/a/work'},
+            'rows': [
+              {'row': 0, 'step': 'r/0/work', 'label': 'a'},
+            ],
           },
         },
       }),
@@ -412,7 +477,10 @@ void main() {
       expect(byName['later']!.state, FlowStepState.pending);
       final r = byName['r/work']!;
       expect(r.state, FlowStepState.running);
-      expect(r.instances.single.key, 'a');
+      expect(
+        (r.instances.single.row, r.instances.single.label),
+        (0, 'a'),
+      );
       expect(r.instances.single.duration, const Duration(milliseconds: 600));
     });
 
@@ -612,7 +680,7 @@ void main() {
                   'done': 0,
                   'failed': 0,
                   'running': 0,
-                  'keys': <String, Object?>{},
+                  'rows': <Object?>[],
                 },
               },
             }),

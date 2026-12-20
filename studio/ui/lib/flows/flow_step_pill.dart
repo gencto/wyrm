@@ -15,7 +15,8 @@ import 'flow_step_mark.dart';
 /// One step of the progress strip (ADR 0076, spec flow-progress.md §2): a
 /// pill in the step's colour with its mark, title and time. A failed step
 /// shows its message on a second line; a repeat step shows `7 of 12 ·
-/// 1 failed` there and, [open], its instances under it, one row per key.
+/// 1 failed` there and, [open], its instances under it, one line per row
+/// (its number and label), in row order.
 /// A hover shows the whole title, the state and the message.
 class FlowStepPill extends StatelessWidget {
   const FlowStepPill({
@@ -205,7 +206,7 @@ class FlowStepPill extends StatelessWidget {
 
   Widget _instance(AppColors c, FlowStepInstanceVm i) => Tooltip(
     message: [
-      i.key,
+      i.name,
       [
         i.state.label,
         if (i.duration case final d?) Formats.stepTime(d),
@@ -221,7 +222,7 @@ class FlowStepPill extends StatelessWidget {
           FlowStepMark(state: i.state),
           Expanded(
             child: Text(
-              i.key,
+              i.name,
               maxLines: 1,
               overflow: .ellipsis,
               style: mono(

@@ -94,17 +94,21 @@ enum FlowRunStateVm {
   };
 }
 
-/// One instance of a repeat step (a CI matrix row), keyed by the row id of
-/// the data it runs for (`edge-01`): its step `<repeat>/<key>/<id>`.
+/// One instance of a repeat step (a CI matrix row): the row number of the
+/// data it runs for (its step `<repeat>/<row>/<id>`) and the label of that
+/// row (`edge-01`), when the repeat has a label column.
 final class FlowStepInstanceVm extends Equatable {
   const FlowStepInstanceVm({
-    required this.key,
+    required this.row,
     required this.state,
+    this.label,
     this.duration,
     this.message,
   });
 
-  final String key;
+  /// From 0.
+  final int row;
+  final String? label;
   final FlowStepStateVm state;
 
   /// How long it took, or runs so far; null: it has not started.
@@ -113,8 +117,14 @@ final class FlowStepInstanceVm extends Equatable {
   /// The engine's or the block's words with its last event.
   final String? message;
 
+  /// What it is called: its row, and its label when it has one.
+  String get name => switch (label) {
+    final l? => S.current.flowRowLabelled(row, l),
+    null => S.current.flowRow(row),
+  };
+
   @override
-  List<Object?> get props => [key, state, duration, message];
+  List<Object?> get props => [row, label, state, duration, message];
 }
 
 /// One step of a flow (a `step` block, or a step of a repeated block),
@@ -157,8 +167,8 @@ final class FlowStepVm extends Equatable {
   /// failed step shows them in its pill.
   final String? message;
 
-  /// A repeat step: one per row key, each with its own state; empty: a
-  /// plain step.
+  /// A repeat step: one per row, in row order, each with its own state;
+  /// empty: a plain step.
   final List<FlowStepInstanceVm> instances;
 
   /// A step that counts `done` events up to its `total` (a loop in one

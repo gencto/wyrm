@@ -6,21 +6,28 @@ import 'package:models/flow_step.dart';
 import 'package:models/flow_step_state.dart';
 import 'package:models/freshness.dart';
 import 'package:models/live_value.dart';
+import 'package:models/repeat_row.dart';
 
 import 'decode/decoded.dart';
 import 'decode/flow_progress.dart';
 import 'flow_steps.dart';
 
-/// One instance of a repeated step: its row key and its own step.
+/// One instance of a repeated step: its row number, the label of its row
+/// and its own step.
 final class StepInstanceRun extends Equatable {
   const StepInstanceRun({
-    required this.key,
+    required this.row,
     required this.state,
+    this.label,
     this.duration,
     this.message,
   });
 
-  final String key;
+  /// The row of the repeat's table it runs for, from 0: what identifies it.
+  final int row;
+
+  /// The cell of the repeat's `key` column; it only names the row.
+  final String? label;
 
   /// Null: not known (the instance's step is not in the map).
   final FlowStepState? state;
@@ -28,7 +35,7 @@ final class StepInstanceRun extends Equatable {
   final String? message;
 
   @override
-  List<Object?> get props => [key, state, duration, message];
+  List<Object?> get props => [row, label, state, duration, message];
 }
 
 /// One step of a flow in the run shown: where it is drawn (its
@@ -57,7 +64,7 @@ final class StepRun extends Equatable {
   final int? count;
   final int? total;
 
-  /// A repeated step's instances, in the map's order; none for another.
+  /// A repeated step's instances, in row order; none for another.
   final IList<StepInstanceRun> instances;
 
   @override
@@ -232,11 +239,12 @@ StepRun _stepRun(
       step: s,
       state: shown(r?.state ?? FlowStepState.pending),
       instances: [
-        for (final MapEntry(:key, value: name)
-            in r?.keys.entries ?? const <MapEntry<String, String>>[])
-          switch (p.steps[name]) {
+        for (final RepeatRow(:row, :step, :label)
+            in r?.rows ?? const IListConst<RepeatRow>([]))
+          switch (p.steps[step]) {
             final i? => StepInstanceRun(
-              key: key,
+              row: row,
+              label: label,
               state: shown(i.state),
               duration: _span(
                 i.start,
@@ -246,7 +254,7 @@ StepRun _stepRun(
               ),
               message: i.message,
             ),
-            null => StepInstanceRun(key: key, state: null),
+            null => StepInstanceRun(row: row, label: label, state: null),
           },
       ].lock,
     );

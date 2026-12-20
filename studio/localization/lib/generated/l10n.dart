@@ -25771,6 +25771,21 @@ class S {
     return Intl.message('Run $n', name: 'flowRunNumber', desc: '', args: [n]);
   }
 
+  /// `Row {row}`
+  String flowRow(int row) {
+    return Intl.message('Row $row', name: 'flowRow', desc: '', args: [row]);
+  }
+
+  /// `Row {row} · {label}`
+  String flowRowLabelled(int row, String label) {
+    return Intl.message(
+      'Row $row · $label',
+      name: 'flowRowLabelled',
+      desc: '',
+      args: [row, label],
+    );
+  }
+
   /// `{done} of {total}`
   String flowStepCount(Object done, Object total) {
     return Intl.message(

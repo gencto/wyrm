@@ -55,7 +55,8 @@ extension StepRunLook on StepRun {
     instances: [
       for (final i in instances)
         FlowStepInstanceVm(
-          key: i.key,
+          row: i.row,
+          label: i.label,
           state: i.state.vm,
           duration: i.duration,
           message: i.message,
