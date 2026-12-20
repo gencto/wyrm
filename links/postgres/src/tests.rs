@@ -91,7 +91,7 @@ fn upsert_escapes_and_dedups() {
 
 /// One backend message.
 fn msg(kind: u8, body: &[u8]) -> Vec<u8> {
-    frame(kind, body)
+    frame(kind, body).unwrap()
 }
 
 fn read_exact(s: &mut TcpStream, n: usize) -> Option<Vec<u8>> {

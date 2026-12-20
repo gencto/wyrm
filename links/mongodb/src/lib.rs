@@ -212,10 +212,19 @@ fn class(code: i64, msg: String) -> TargetError {
     }
 }
 
+/// The `code` of an answer or a write error; none (or one that is no
+/// whole number) is 0, a code no class names.
+fn code_of(d: &Doc) -> i64 {
+    match num(d, "code").map(wyrm_core::value::whole) {
+        Some(Ok(code)) => code,
+        Some(Err(_)) | None => 0,
+    }
+}
+
 /// An answer's failure: `ok: 0`, or the first write error.
 fn judge(d: &Doc, what: &str) -> Result<(), TargetError> {
     if num(d, "ok") != Some(1.0) {
-        let code = num(d, "code").unwrap_or(0.0) as i64;
+        let code = code_of(d);
         let msg = match get(d, "errmsg") {
             Some(B::Str(s)) => s.clone(),
             _ => String::new(),
@@ -224,7 +233,7 @@ fn judge(d: &Doc, what: &str) -> Result<(), TargetError> {
     }
     if let Some(B::Arr(errs)) = get(d, "writeErrors") {
         if let Some(B::Doc(e)) = errs.first() {
-            let code = num(e, "code").unwrap_or(0.0) as i64;
+            let code = code_of(e);
             let msg = match get(e, "errmsg") {
                 Some(B::Str(s)) => s.clone(),
                 _ => String::new(),
@@ -256,16 +265,18 @@ pub struct Mongo {
 impl Mongo {
     /// One command (OP_MSG, one body section) and its answer.
     fn command(&mut self, net: &mut dyn Host, cmd: &Doc) -> Result<Doc, TargetError> {
-        let body = bson::write(cmd);
+        let too_long = || TargetError::Fatal("mongodb: a command over 16 MiB: lower batch".into());
+        let body = bson::write(cmd)
+            .map_err(|e| TargetError::Fatal(format!("mongodb: {e}: lower batch")))?;
         self.request = self.request.wrapping_add(1);
         let len = 16 + 4 + 1 + body.len();
         if len > MAX_MESSAGE {
-            return Err(TargetError::Fatal(
-                "mongodb: a command over 16 MiB: lower batch".into(),
-            ));
+            return Err(too_long());
         }
+        // at most 16 MiB: the four low bytes are the whole int32
+        let [a, b, c, d, ..] = len.to_le_bytes();
         let mut msg = Vec::with_capacity(len);
-        msg.extend_from_slice(&(len as i32).to_le_bytes());
+        msg.extend_from_slice(&[a, b, c, d]);
         msg.extend_from_slice(&self.request.to_le_bytes());
         msg.extend_from_slice(&0i32.to_le_bytes());
         msg.extend_from_slice(&OP_MSG.to_le_bytes());

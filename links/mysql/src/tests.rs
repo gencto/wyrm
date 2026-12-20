@@ -314,3 +314,8 @@ fn nothing_in_the_clear_passes_for_tls() {
     let e = My::connect(&mut h, &c, Some("s3cret")).err().unwrap();
     assert!(e.message().contains("before TLS"), "{e}");
 }
+
+#[test]
+fn max_packet_field_is_max_packet() {
+    assert_eq!(u32::from_le_bytes(MAX_PACKET_LE) as usize, MAX_PACKET);
+}

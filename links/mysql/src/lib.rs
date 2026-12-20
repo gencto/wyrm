@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
 use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
-use wyrm_link_api::{ConnId, Host};
+use wyrm_link_api::{ConnId, Host, Level};
 
 /// The app: `Portable<MySync>` embedded or as a process, `export!(MySync)` in WASM.
 pub type MySync = SyncApp<My>;
@@ -43,6 +43,8 @@ const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 const MAX_KEY: usize = 700;
 /// The largest packet either side sends (one packet per statement, no splitting).
 const MAX_PACKET: usize = (1 << 24) - 1;
+/// [`MAX_PACKET`] as the handshake's 32-bit little-endian field.
+const MAX_PACKET_LE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0x00];
 /// utf8mb4_general_ci: MySQL and MariaDB both know it.
 const UTF8MB4: u8 = 45;
 
@@ -277,9 +279,9 @@ impl My {
                 "mysql: a statement over 16 MiB: lower batch".into(),
             ));
         }
-        let len = payload.len() as u32;
-        let mut out = len.to_le_bytes()[..3].to_vec();
-        out.push(self.seq);
+        // below 2^24: the three low bytes are the whole length
+        let [a, b, c, ..] = payload.len().to_le_bytes();
+        let mut out = vec![a, b, c, self.seq];
         self.seq = self.seq.wrapping_add(1);
         out.extend_from_slice(payload);
         for chunk in out.chunks(64 << 10) {
@@ -344,19 +346,10 @@ impl My {
         let mut i = ver_end + 1 + 4; // connection id
         let mut nonce = g.get(i..i + 8).ok_or_else(short)?.to_vec();
         i += 9;
-        let caps_lo = u16::from_le_bytes(
-            g.get(i..i + 2)
-                .ok_or_else(short)?
-                .try_into()
-                .map_err(|_| short())?,
-        );
+        let le16 = |i: usize| Some(u16::from_le_bytes([*g.get(i)?, *g.get(i + 1)?]));
+        let caps_lo = le16(i).ok_or_else(short)?;
         i += 2 + 1 + 2; // caps low, charset, status
-        let caps_hi = u16::from_le_bytes(
-            g.get(i..i + 2)
-                .ok_or_else(short)?
-                .try_into()
-                .map_err(|_| short())?,
-        );
+        let caps_hi = le16(i).ok_or_else(short)?;
         let server_caps = u32::from(caps_lo) | (u32::from(caps_hi) << 16);
         i += 2;
         let auth_len = usize::from(*g.get(i).ok_or_else(short)?);
@@ -380,7 +373,7 @@ impl My {
             | (server_caps & CLIENT_PLUGIN_AUTH_LENENC);
         let head = |caps: u32| {
             let mut h = caps.to_le_bytes().to_vec();
-            h.extend_from_slice(&(MAX_PACKET as u32).to_le_bytes());
+            h.extend_from_slice(&MAX_PACKET_LE);
             h.push(UTF8MB4);
             h.extend_from_slice(&[0u8; 23]);
             h
@@ -413,7 +406,7 @@ impl My {
         p.extend_from_slice(self.cfg.user.as_bytes());
         p.push(0);
         // 20 or 32 bytes: one length byte, plain or length-encoded alike
-        p.push(u8::try_from(answer.len()).map_err(|_| lost("auth answer too long"))?);
+        p.push(u8::try_from(answer.len()).map_err(|e| lost(format!("auth answer too long: {e}")))?);
         p.extend_from_slice(&answer);
         p.extend_from_slice(self.cfg.database.as_bytes());
         p.push(0);
@@ -514,7 +507,10 @@ impl Target for My {
 
     fn close(mut self, net: &mut dyn Host) {
         self.seq = 0;
-        let _ = self.send(net, &[0x01]);
+        // COM_QUIT; the connection is closed below either way
+        if let Err(e) = self.send(net, &[0x01]) {
+            net.log(Level::Debug, &format!("mysql: COM_QUIT not sent: {e}"));
+        }
         net.tcp_close(self.conn);
     }
 }

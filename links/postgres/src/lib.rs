@@ -18,7 +18,7 @@ use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
 use wyrm_history_sync::scram;
 use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
-use wyrm_link_api::{ConnId, Host};
+use wyrm_link_api::{ConnId, Host, Level};
 
 /// The app: `Portable<PgSync>` embedded or as a process, `export!(PgSync)` in WASM.
 pub type PgSync = SyncApp<Pg>;
@@ -228,13 +228,24 @@ fn parse_error(body: &[u8]) -> PgError {
     PgError { code, message }
 }
 
-/// One frontend message: type, length, body.
-fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
-    let mut out = vec![kind];
-    out.extend_from_slice(&((body.len() + 4) as u32).to_be_bytes());
-    out.extend_from_slice(body);
-    out
+/// A message length (itself included) for its 32-bit field; a longer
+/// message is refused (the batch is written again row by row).
+fn len32(n: usize) -> Result<[u8; 4], TargetError> {
+    u32::try_from(n + 4).map(u32::to_be_bytes).map_err(|e| {
+        TargetError::Refused(format!("postgres: a message of {n} bytes is too long: {e}"))
+    })
 }
+
+/// One frontend message: type, length, body.
+fn frame(kind: u8, body: &[u8]) -> Result<Vec<u8>, TargetError> {
+    let mut out = vec![kind];
+    out.extend_from_slice(&len32(body.len())?);
+    out.extend_from_slice(body);
+    Ok(out)
+}
+
+/// Terminate: type `X`, length 4, no body.
+const TERMINATE: [u8; 5] = [b'X', 0, 0, 0, 4];
 
 fn cstr(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
@@ -291,7 +302,7 @@ impl Pg {
     fn query(&mut self, net: &mut dyn Host, sql: &str) -> Result<(), TargetError> {
         let mut body = Vec::with_capacity(sql.len() + 1);
         cstr(&mut body, sql);
-        self.send(net, &frame(b'Q', &body))?;
+        self.send(net, &frame(b'Q', &body)?)?;
         let mut err = None;
         loop {
             let (kind, body) = self.read(net)?;
@@ -325,7 +336,7 @@ impl Pg {
             cstr(&mut body, v);
         }
         body.push(0);
-        let mut start = ((body.len() + 4) as u32).to_be_bytes().to_vec();
+        let mut start = len32(body.len())?.to_vec();
         start.extend_from_slice(&body);
         self.send(net, &start)?;
         let need =
@@ -353,7 +364,7 @@ impl Pg {
                             }
                             let mut b = Vec::new();
                             cstr(&mut b, password.ok_or_else(need)?);
-                            self.send(net, &frame(b'p', &b))?;
+                            self.send(net, &frame(b'p', &b)?)?;
                         }
                         10 => {
                             let mechs: Vec<&[u8]> =
@@ -369,9 +380,12 @@ impl Pg {
                             let (first, bare) = scram::client_first("", &nonce);
                             let mut b = Vec::new();
                             cstr(&mut b, "SCRAM-SHA-256");
-                            b.extend_from_slice(&(first.len() as u32).to_be_bytes());
+                            // the length of the data that follows, without itself
+                            let first_len = u32::try_from(first.len())
+                                .map_err(|e| TargetError::Fatal(format!("postgres: SCRAM: {e}")))?;
+                            b.extend_from_slice(&first_len.to_be_bytes());
                             b.extend_from_slice(first.as_bytes());
-                            self.send(net, &frame(b'p', &b))?;
+                            self.send(net, &frame(b'p', &b)?)?;
                             scram = Some((nonce, bare, None));
                         }
                         11 => {
@@ -384,7 +398,7 @@ impl Pg {
                                 scram::client_final(pw, nonce, bare, &server_first)
                                     .map_err(TargetError::Fatal)?;
                             *sig = Some(expected);
-                            self.send(net, &frame(b'p', fin.as_bytes()))?;
+                            self.send(net, &frame(b'p', fin.as_bytes())?)?;
                         }
                         12 => {
                             let expected = scram
@@ -495,7 +509,10 @@ impl Target for Pg {
     }
 
     fn close(mut self, net: &mut dyn Host) {
-        let _ = self.send(net, &frame(b'X', &[]));
+        if let Err(e) = self.send(net, &TERMINATE) {
+            // the connection is closed below either way
+            net.log(Level::Debug, &format!("postgres: Terminate not sent: {e}"));
+        }
         net.tcp_close(self.conn);
     }
 }
