@@ -11,6 +11,18 @@ import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
+/// A level of a log record (the broker's own log, a link's log).
+enum SysLevel {
+  error,
+  warn,
+  info,
+  debug,
+  trace;
+
+  /// The level as the broker names it.
+  String get label => name;
+}
+
 /// One record of a log, as [LogTable] draws it.
 final class LogRowVm extends Equatable {
   const LogRowVm({
@@ -23,8 +35,9 @@ final class LogRowVm extends Equatable {
   /// `02:01:44`.
   final String time;
 
+  /// The record's level (none when the record names none), drawn as
   /// `ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`.
-  final String level;
+  final SysLevel? level;
   final String target;
   final String message;
 
@@ -139,16 +152,16 @@ class _LogTableState extends State<LogTable> {
 
   Widget _row(AppColors c, bool dark, LogRowVm r) {
     final (Color level, Color? ground) = switch (r.level) {
-      'ERROR' => (
+      .error => (
         c.bad,
         dark ? FixedGrounds.logErrorLine : c.badTint,
       ),
-      'WARN' => (
+      .warn => (
         c.warn,
         dark ? FixedGrounds.logWarnLine : c.warnTint,
       ),
-      'INFO' => (c.text3, null),
-      _ => (SysTile.keyColor(c), null),
+      .info => (c.text3, null),
+      .debug || .trace || null => (SysTile.keyColor(c), null),
     };
     Text cell(String s, Color color, {FontWeight weight = .w400}) => Text(
       s,
@@ -167,7 +180,11 @@ class _LogTableState extends State<LogTable> {
           SizedBox(width: AppSizes.logTime, child: cell(r.time, c.text4)),
           SizedBox(
             width: AppSizes.logLevel,
-            child: cell(r.level, level, weight: .w600),
+            child: cell(
+              r.level?.label.toUpperCase() ?? '',
+              level,
+              weight: .w600,
+            ),
           ),
           SizedBox(width: AppSizes.logTarget, child: cell(r.target, c.text3)),
           Expanded(child: cell(r.message, c.text2)),

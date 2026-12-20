@@ -730,6 +730,11 @@ enum GatewayFieldError {
   };
 }
 
+/// A field that must hold a value (the user, the password): its words
+/// when it is empty or blank, else null.
+String? requiredFieldError(String? value) =>
+    (value ?? '').trim().isEmpty ? S.current.requiredField : null;
+
 /// Who may log in with a local account of the gateway (`/api/info`
 /// `local`, company-signin.md §1).
 enum LocalAccounts { everyone, adminsOnly, off }

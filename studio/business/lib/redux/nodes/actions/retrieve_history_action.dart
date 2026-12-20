@@ -17,17 +17,6 @@ class RetrieveHistoryAction extends Action with WaitingAction {
   final String key;
   final int limit;
 
-  /// History's ranges by name (`historian.range`): `1h` → one hour, `24h`,
-  /// `7d`, `15m`.
-  static Duration span(String range) {
-    final n = int.tryParse(range.substring(0, range.length - 1)) ?? 1;
-    return switch (range[range.length - 1]) {
-      'm' => Duration(minutes: n),
-      'd' => Duration(days: n),
-      _ => Duration(hours: n),
-    };
-  }
-
   @override
   Future<AppState?> reduce() async {
     final from = deps.clock().toUtc().subtract(nodes.historyRange.span);

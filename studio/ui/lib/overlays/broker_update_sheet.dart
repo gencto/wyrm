@@ -1,27 +1,59 @@
 import 'package:flutter/foundation.dart';
 import 'package:localization/localization.dart';
-import 'package:models/broker_self_update.dart';
-import 'package:models/self_update_state.dart';
-import 'package:ui/containers/fact_grid.dart';
-import 'package:ui/models/disabled.dart';
-import 'package:ui/overlays/task_sheet.dart';
+
+import '../containers/fact_grid.dart';
+import '../models/disabled.dart';
+import 'task_sheet.dart';
 
 /// Which screen of a broker update the dialog shows.
 enum BrokerUpdateStage { review, restarting, confirmed, rolledBack, external }
 
+/// The facts of the broker's last update (`sys/update_last`, ADR 0048
+/// §2.4), as the broker wrote them.
+final class BrokerUpdateFacts {
+  const BrokerUpdateFacts({
+    this.from,
+    this.to,
+    this.reason,
+    this.downS,
+    this.linksBack,
+    this.links,
+    this.backS,
+    this.rollbackUntil,
+  });
+
+  /// The version updated from and to.
+  final String? from;
+  final String? to;
+
+  /// Why it rolled back.
+  final String? reason;
+
+  /// Seconds the broker was down.
+  final String? downS;
+
+  /// Links back after the restart, of [links], in [backS] seconds.
+  final String? linksBack;
+  final String? links;
+  final String? backS;
+
+  /// Until when a roll back is offered.
+  final String? rollbackUntil;
+}
+
 /// What the broker update dialog is built from (boards `BrokerUpdate*`,
-/// spec `docs/design/specs/updates-backups.md` §3). The broker side is
-/// ADR 0048 §2, which is not built: the names here are the ADR's.
+/// spec `docs/design/specs/updates-backups.md` §3), as typed values: the
+/// stage is decided where the broker's own words are mapped (`app`), the
+/// sheet words it here (studio-rules §3, §5).
 final class BrokerUpdateData {
   const BrokerUpdateData({
     required this.site,
     required this.version,
     required this.latest,
-    this.follow = false,
-    this.mode = SelfUpdateMode.self,
-    this.updateState = SelfUpdateState.none,
-    this.last = const UpdateLast(),
+    this.stage = BrokerUpdateStage.review,
+    this.last = const BrokerUpdateFacts(),
     this.connected = true,
+    this.trial = false,
     this.lostSeconds = 0,
     this.confirm = '',
     this.busy = false,
@@ -36,21 +68,17 @@ final class BrokerUpdateData {
   /// `sys/latest`: the release the channel offers.
   final String latest;
 
-  /// The dialog follows `update_state`, else it is the review.
-  final bool follow;
-
-  /// `updates.mode`: by itself, or from outside (a container, a
-  /// distribution package): the broker cannot replace itself then.
-  final SelfUpdateMode mode;
-
-  /// `sys/update_state`.
-  final SelfUpdateState updateState;
+  /// The screen the dialog shows.
+  final BrokerUpdateStage stage;
 
   /// `sys/update_last`: the last update's facts.
-  final UpdateLast last;
+  final BrokerUpdateFacts last;
 
   /// The gateway socket is up.
   final bool connected;
+
+  /// `sys/update_state` says the new version runs on trial.
+  final bool trial;
 
   /// How long the gateway has been lost.
   final int lostSeconds;
@@ -59,24 +87,6 @@ final class BrokerUpdateData {
   final String confirm;
   final bool busy;
   final Disabled? reason;
-
-  BrokerUpdateStage get stage {
-    if (mode == SelfUpdateMode.external) {
-      return .external;
-    }
-    if (!follow) {
-      return .review;
-    }
-    return switch (updateState) {
-      SelfUpdateState.confirmed when connected => .confirmed,
-      SelfUpdateState.rolledBack when connected => .rolledBack,
-      SelfUpdateState.none ||
-      SelfUpdateState.staged ||
-      SelfUpdateState.trial ||
-      SelfUpdateState.confirmed ||
-      SelfUpdateState.rolledBack => .restarting,
-    };
-  }
 
   String get from => last.from ?? version;
   String get to => last.to ?? latest;
@@ -156,7 +166,7 @@ TaskSheetVm _restarting(BrokerUpdateData d) {
   final l = S.current;
   // Before the restart the steps are the action's; after it, what
   // `update_state` says once the socket is back.
-  final back = d.connected && d.updateState == SelfUpdateState.trial;
+  final back = d.connected && d.trial;
   SheetStepState after(bool done, bool now) =>
       done ? .done : (now ? .now : .todo);
   return TaskSheetVm(

@@ -234,11 +234,19 @@ class LogInScreen extends StatelessWidget {
     return LogInPage(
       window: vm.window,
       gateway: vm.gateway,
-      user: vm.user,
+      // The user and the password must be there: the screen asks for them
+      // itself.
+      user: FieldVm(
+        value: vm.user.value,
+        onChanged: vm.user.onChanged,
+        validator: requiredFieldError,
+        error: vm.user.error,
+        enabled: vm.user.enabled,
+      ),
       password: FieldVm(
         value: p.value,
         onChanged: p.onChanged,
-        validator: p.validator,
+        validator: requiredFieldError,
         // Beside the user field there is no room under the password: the
         // sign-in form says it under both.
         error: vm.wrong && signIn == null ? s.wrongPassword : null,

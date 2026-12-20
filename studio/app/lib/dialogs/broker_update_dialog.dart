@@ -8,14 +8,16 @@ import 'package:business/redux/broker_update/actions/rollback_broker_update_acti
 import 'package:business/redux/broker_update/actions/set_confirm_action.dart';
 import 'package:business/redux/broker_update/actions/update_broker_action.dart';
 import 'package:business/redux/system/actions/set_tab_action.dart';
+import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/system_tab.dart';
+import 'package:ui/overlays/broker_update_sheet.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/overlays/task_sheet.dart';
 
 import '../common/app_store.dart';
-import '../common/broker_update_sheets.dart';
+import '../mappers/broker_update_mappers.dart';
 import '../mappers/rights_mappers.dart';
 import 'backup_dialogs.dart';
 
@@ -40,7 +42,7 @@ BrokerUpdateData brokerUpdateIn(
 }) {
   final s = _Sel(state);
   final u = s.selfUpdate;
-  return BrokerUpdateData(
+  return brokerUpdateDataOf(
     site: s.site.viewed ?? '',
     version: u.version,
     latest: u.latest,
@@ -154,19 +156,31 @@ class _BrokerUpdateDialogState extends State<_BrokerUpdateDialog> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      StoreConnector<AppState, (AppState, bool)>(
-        converter: (s) => (s.state, brokerUpdateBusy(Waiting(s.isWaiting))),
-        builder: (context, seen) => TaskSheet(
-          vm: brokerUpdateSheet(
-            _data(seen.$1, busy: seen.$2),
-            onConfirm: (text) => _store.dispatchSync(SetConfirmAction(text)),
-          ),
-          dialog: true,
-          width: 640,
-          maxHeight: 840,
-          onPrimary: () => unawaited(_primary()),
-          onSecondary: _close,
-        ),
-      );
+  Widget build(BuildContext context) => StoreConnector<AppState, _Seen>(
+    converter: (s) =>
+        _Seen(s.state, busy: brokerUpdateBusy(Waiting(s.isWaiting))),
+    builder: (context, seen) => TaskSheet(
+      vm: brokerUpdateSheet(
+        _data(seen.state, busy: seen.busy),
+        onConfirm: (text) => _store.dispatchSync(SetConfirmAction(text)),
+      ),
+      dialog: true,
+      width: 640,
+      maxHeight: 840,
+      onPrimary: () => unawaited(_primary()),
+      onSecondary: _close,
+    ),
+  );
+}
+
+/// What the dialog is built again for: the state, and whether an update or
+/// a rollback is in flight (the state does not change when one starts).
+final class _Seen extends Equatable {
+  const _Seen(this.state, {required this.busy});
+
+  final AppState state;
+  final bool busy;
+
+  @override
+  List<Object?> get props => [state, busy];
 }

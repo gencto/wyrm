@@ -31,7 +31,6 @@ dependencies:
   models:
     path: ../models
   pro_pretty_logging: ^2.0.0
-  pro_validator: ^3.0.0
   screen_retriever: ^0.4.2
   ui:
     path: ../ui

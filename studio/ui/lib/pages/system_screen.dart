@@ -621,7 +621,7 @@ class SystemScreen extends StatelessWidget {
                   final t? => Formats.utcClockSeconds(t),
                   null => line.time,
                 },
-                level: line.level?.label.toUpperCase() ?? '',
+                level: line.level,
                 target: line.target,
                 message: line.message,
               ),
