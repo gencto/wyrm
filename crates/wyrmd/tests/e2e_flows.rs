@@ -650,8 +650,9 @@ async fn flow_progress_steps_follow_action_blocks() {
 
 /// ADR 0076 §1: `repeat` through wyrmd. A flow `src` publishes a 3-row table; the flow `rep`
 /// repeats a block whose action block reports into its step `work` and commands the mock with
-/// its row's `n`. `progress/main` shows three instance steps go done and `repeated` counts 3
-/// of 3; when `src` drops a row, that row's step leaves the map.
+/// its row's `n`. An instance is its row number (owner 2026-12-20): `progress/main` shows the
+/// steps `r/0/work`…`r/2/work` go done, `repeated` counts 3 of 3 with the label column `id`
+/// (two rows share the label `a`: labels are no identity); a shorter table stops row 2.
 #[tokio::test(flavor = "multi_thread")]
 async fn flow_repeat_steps_follow_rows() {
     let env = Env::start("flow-repeat", MOCK).await;
@@ -758,6 +759,7 @@ async fn flow_repeat_steps_follow_rows() {
                     m(&[
                         ("type", s("repeat")),
                         ("block", s("job")),
+                        ("key", s("id")),
                         ("columns", m(&[("n", s("n"))])),
                     ]),
                 ),
@@ -773,7 +775,7 @@ async fn flow_repeat_steps_follow_rows() {
     );
     deploy(rep).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    deploy(source(1, &["a", "b", "c/d"])).await;
+    deploy(source(1, &["a", "b", "a"])).await;
     let progress = format!("{flows}/rep/progress/main");
     let done = eventually("three instance steps done", 15, || async {
         last_val(&c, &progress)
@@ -781,7 +783,7 @@ async fn flow_repeat_steps_follow_rows() {
             .filter(|v| at(v, &["repeated", "r/work", "done"]) == Some(Value::UInt(3)))
     })
     .await;
-    for name in ["r/a/work", "r/b/work", "r/c%2Fd/work"] {
+    for name in ["r/0/work", "r/1/work", "r/2/work"] {
         assert_eq!(
             at(&done, &["steps", name, "state"]),
             Some(s("done")),
@@ -793,23 +795,183 @@ async fn flow_repeat_steps_follow_rows() {
         at(&done, &["repeated", "r/work", "instances"]),
         Some(Value::UInt(3))
     );
+    let row = |n: u64| {
+        m(&[
+            ("row", Value::UInt(n)),
+            ("step", s(&format!("r/{n}/work"))),
+            ("label", s(if n == 1 { "b" } else { "a" })),
+        ])
+    };
     assert_eq!(
-        at(&done, &["repeated", "r/work", "keys", "c/d"]),
-        Some(s("r/c%2Fd/work"))
+        at(&done, &["repeated", "r/work", "rows"]),
+        Some(arr(vec![row(0), row(1), row(2)]))
     );
-    // a row goes: its step leaves the map
-    deploy(source(2, &["a", "c/d"])).await;
-    let after = eventually("b's step gone", 15, || async {
+    // a shorter table: the instance of row 2 stops and its step leaves the map
+    deploy(source(2, &["a", "c"])).await;
+    let after = eventually("row 2's step gone", 15, || async {
         last_val(&c, &progress)
             .await
-            .filter(|v| at(v, &["steps", "r/b/work"]).is_none())
+            .filter(|v| at(v, &["steps", "r/2/work"]).is_none())
     })
     .await;
     assert_eq!(
         at(&after, &["repeated", "r/work", "instances"]),
         Some(Value::UInt(2))
     );
-    assert_eq!(at(&after, &["steps", "r/a/work", "state"]), Some(s("done")));
+    assert_eq!(at(&after, &["steps", "r/0/work", "state"]), Some(s("done")));
+    // the label of row 1 follows its new cell
+    let relabeled = eventually("row 1 labelled c", 15, || async {
+        last_val(&c, &progress).await.filter(|v| {
+            matches!(at(v, &["repeated", "r/work", "rows"]), Some(Value::Array(a))
+                if a.get(1).and_then(|r| at(r, &["label"])) == Some(s("c")))
+        })
+    })
+    .await;
+    assert!(at(&relabeled, &["steps", "r/1/work"]).is_some());
+    env.stop().await;
+}
+
+/// ADR 0076 §1 (owner 2026-12-20): a symbol reads its row through a `map` block and commands
+/// the mock with it. The table `[{v: 7001}, {v: 7002}]` goes in twice (at once and through a
+/// `delay`): each instance writes its row's `v` to a mock point (both values reach the point),
+/// and the action fed by the map's `index` runs on every row of every table: 2 rows × 2 tables
+/// = 4 invokes in the mock's audit, no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_repeat_map_commands_per_row() {
+    let env = Env::start("flow-repeat-map", MOCK).await;
+    let c = env.client().await;
+    let m = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let s = |x: &str| Value::from(x);
+    let edge = |a: &str, b: &str| Value::Array(vec![s(a), s(b)]);
+    let target = "downstream/mock/g1/p1";
+    let block = m(&[
+        (
+            "nodes",
+            m(&[
+                (
+                    "row",
+                    m(&[("type", s("map")), ("columns", Value::Array(vec![s("v")]))]),
+                ),
+                ("w", m(&[("type", s("set")), ("path", s(target))])),
+                (
+                    "go",
+                    m(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("reset")),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "edges",
+            Value::Array(vec![
+                edge("row.column.v", "w.in"),
+                edge("row.index", "go.in"),
+            ]),
+        ),
+    ]);
+    let rows = Value::Array(vec![
+        m(&[("v", Value::UInt(7001))]),
+        m(&[("v", Value::UInt(7002))]),
+    ]);
+    let def = m(&[
+        ("id", s("rep")),
+        ("version", Value::UInt(1)),
+        ("blocks", m(&[("job", block)])),
+        (
+            "nodes",
+            m(&[
+                ("t", m(&[("type", s("const")), ("value", rows)])),
+                (
+                    "again",
+                    m(&[("type", s("delay")), ("ms", Value::UInt(500))]),
+                ),
+                ("r", m(&[("type", s("repeat")), ("block", s("job"))])),
+            ]),
+        ),
+        (
+            "edges",
+            Value::Array(vec![
+                edge("t.out", "r.in"),
+                edge("t.out", "again.in"),
+                edge("again.out", "r.in"),
+            ]),
+        ),
+        ("permissions", m(&[("maxperm", s("write"))])),
+    ]);
+    // what reaches the mock: its audit records and the point's values
+    let audit = c
+        .session()
+        .declare_subscriber(format!("wy/{SITE}/sys/audit/mock"))
+        .await
+        .unwrap();
+    let invokes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<f64>::new()));
+    let point = format!("wy/{SITE}/{target}");
+    let (i2, s2, c2, p2) = (invokes.clone(), seen.clone(), c.clone(), point.clone());
+    let spy = tokio::spawn(async move {
+        let mut vals = c2.subscribe(&p2).await.unwrap();
+        loop {
+            tokio::select! {
+                smp = audit.recv_async() => match smp {
+                    Ok(smp) => {
+                        let rec = wyrm_core::codec::from_slice::<Value>(&smp.payload().to_bytes());
+                        if let Ok(Value::Map(r)) = rec {
+                            if r.get("op") == Some(&Value::from("invoke")) {
+                                i2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    Err(_) => return,
+                },
+                ev = vals.next() => match ev {
+                    Some(wyrm_client::ValEvent::Sample { sample, .. }) => {
+                        if let Some(v) = sample.v.as_f64() {
+                            s2.lock().unwrap().push(v);
+                        }
+                    }
+                    Some(_) => {}
+                    None => return,
+                },
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let proofs = wyrm_flow::command_targets(&def, SITE)
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            let p = c.proof(&t).unwrap();
+            (t, Value::Bytes(p))
+        })
+        .collect();
+    c.invoke_one(
+        &format!("wy/{SITE}/dataflows"),
+        "deploy",
+        m(&[("def", def), ("proofs", Value::Map(proofs))]),
+    )
+    .await
+    .unwrap();
+    eventually("4 invokes and both values at the point", 15, || async {
+        let n = invokes.load(std::sync::atomic::Ordering::SeqCst);
+        let vals = seen.lock().unwrap().clone();
+        (n >= 4 && vals.contains(&7001.0) && vals.contains(&7002.0)).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(
+        invokes.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "two tables run every row twice, and no more"
+    );
+    spy.abort();
     env.stop().await;
 }
 
