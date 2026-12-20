@@ -2,9 +2,7 @@
   "unawaited-dispatch": {},
   "string-case": {},
   "string-id": {
-    "app/lib/dialogs/profile_dialog.dart": 1,
-    "business/lib/redux/nodes/actions/stage_invoke_action.dart": 1,
-    "ui/lib/pages/gallery_page.dart": 10
+    "business/lib/redux/nodes/actions/stage_invoke_action.dart": 1
   },
   "record-type": {
     "business/lib/redux/flow_editor/actions/move_blocks_action.dart": 1,

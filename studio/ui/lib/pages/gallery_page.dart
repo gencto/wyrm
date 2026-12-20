@@ -538,14 +538,14 @@ class ComponentKit extends StatelessWidget {
               columns: 2,
               fields: [
                 ParamFieldVm(
-                  id: 'text',
+                  id: _DemoField.text.name,
                   label: 'Text',
                   kind: .text,
                   value: const TextValue('Return temp'),
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'num',
+                  id: _DemoField.num.name,
                   label: 'Number with unit',
                   kind: .number,
                   value: const NumberValue(1500),
@@ -553,7 +553,7 @@ class ComponentKit extends StatelessWidget {
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'choice',
+                  id: _DemoField.choice.name,
                   label: 'Choice',
                   kind: .choice,
                   value: const TextValue('float32'),
@@ -561,21 +561,21 @@ class ComponentKit extends StatelessWidget {
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'addr',
+                  id: _DemoField.addr.name,
                   label: 'Address',
                   kind: .number,
                   error: 'out of range',
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'secret',
+                  id: _DemoField.secret.name,
                   label: 'Secret',
                   kind: .secret,
                   description: 'sealed, never shown again',
                   onChanged: none,
                 ),
                 ParamFieldVm(
-                  id: 'zip',
+                  id: _DemoField.zip.name,
                   label: 'Package',
                   kind: .file,
                   hint: 'Choose a .zip',
@@ -624,9 +624,9 @@ class ComponentKit extends StatelessWidget {
             child: Column(
               spacing: 6,
               children: [
-                const TreeRow(
+                TreeRow(
                   vm: TreeRowVm(
-                    id: 'a',
+                    id: _DemoNode.modbus.name,
                     name: 'modbus',
                     depth: 0,
                     icon: AppIcon.nodeLink,
@@ -636,9 +636,9 @@ class ComponentKit extends StatelessWidget {
                     state: .connected,
                   ),
                 ),
-                const TreeRow(
+                TreeRow(
                   vm: TreeRowVm(
-                    id: 'b',
+                    id: _DemoNode.plc1.name,
                     name: 'plc1',
                     depth: 1,
                     icon: AppIcon.nodeDevice,
@@ -647,9 +647,9 @@ class ComponentKit extends StatelessWidget {
                     count: 9,
                   ),
                 ),
-                const TreeRow(
+                TreeRow(
                   vm: TreeRowVm(
-                    id: 'c',
+                    id: _DemoNode.plc2.name,
                     name: 'plc2',
                     depth: 1,
                     icon: AppIcon.nodeDevice,
@@ -659,8 +659,8 @@ class ComponentKit extends StatelessWidget {
                   ),
                 ),
                 TreeRow(
-                  vm: const TreeRowVm(
-                    id: 'd',
+                  vm: TreeRowVm(
+                    id: _DemoNode.boilerGuard.name,
                     name: 'boiler-guard',
                     depth: 0,
                     icon: AppIcon.nodeFlow,
@@ -834,6 +834,12 @@ class IconGrid extends StatelessWidget {
 
 /// The tabs of the gallery's tab bar.
 enum _DemoTab { points, params, history }
+
+/// The fields of the gallery's form.
+enum _DemoField { text, num, choice, addr, secret, zip }
+
+/// The nodes of the gallery's tree rows.
+enum _DemoNode { modbus, plc1, plc2, boilerGuard }
 
 /// The actions of the gallery's action rows.
 enum _DemoAct { start, remove, upgrade }
