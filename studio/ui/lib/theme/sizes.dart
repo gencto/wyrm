@@ -361,13 +361,16 @@ abstract final class AppSizes {
   /// The line between a repeat step's pill and its instances.
   static const double flowStepRule = 1;
 
-  /// The pipeline popup of the flow editor: its header row, the narrowest
-  /// it is drawn, and the widest and tallest it grows before its steps
-  /// scroll.
+  /// The pipeline popup of the flow editor (spec flow-progress.md §3): its
+  /// header row; as wide as its steps, from [flowPipelineMin] to
+  /// [flowPipelineWidth]; at most [flowPipelineHeightShare] of the editor's
+  /// body high; never closer than [flowPipelineMargin] to the body's edges.
+  /// What does not fit scrolls inside it.
   static const double flowPipelineHeader = 52;
-  static const double flowPipelineMin = 640;
-  static const double flowPipelineWidth = 1360;
-  static const double flowPipelineHeight = 720;
+  static const double flowPipelineMin = 480;
+  static const double flowPipelineWidth = 960;
+  static const flowPipelineHeightShare = 0.7;
+  static const double flowPipelineMargin = 32;
 
   /// How far the pipeline popup's shadow spreads.
   static const double flowPipelineShadow = 64;

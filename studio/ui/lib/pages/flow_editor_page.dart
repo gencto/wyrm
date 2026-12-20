@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:localization/localization.dart';
@@ -553,7 +554,10 @@ class FlowEditorPage extends StatelessWidget {
   }
 
   /// The pipeline popup over the editor: a barrier that closes it, and
-  /// the popup in the middle, as wide as its steps up to its widest.
+  /// the popup in the middle of the body, as big as its steps within the
+  /// bounds of [AppSizes.flowPipelineWidth] and
+  /// [AppSizes.flowPipelineHeightShare], [AppSizes.flowPipelineMargin]
+  /// from the body's edges.
   List<Widget> _pipeline(FlowPipelineVm p) {
     final close = onPipelineClose ?? () {};
     return [
@@ -568,21 +572,35 @@ class FlowEditorPage extends StatelessWidget {
           bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
           child: Focus(
             autofocus: true,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: AppSizes.flowPipelineWidth,
-                    maxHeight: AppSizes.flowPipelineHeight,
+            child: LayoutBuilder(
+              builder: (context, body) {
+                const margins = 2 * AppSizes.flowPipelineMargin;
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(
+                        0,
+                        math.min(
+                          AppSizes.flowPipelineWidth,
+                          body.maxWidth - margins,
+                        ),
+                      ),
+                      maxHeight: math.max(
+                        0,
+                        math.min(
+                          body.maxHeight * AppSizes.flowPipelineHeightShare,
+                          body.maxHeight - margins,
+                        ),
+                      ),
+                    ),
+                    child: FlowPipelineView(
+                      vm: p,
+                      onClose: close,
+                      onStep: onStep,
+                    ),
                   ),
-                  child: FlowPipelineView(
-                    vm: p,
-                    onClose: close,
-                    onStep: onStep,
-                  ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         ),

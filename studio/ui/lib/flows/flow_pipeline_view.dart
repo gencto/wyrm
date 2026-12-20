@@ -256,18 +256,21 @@ class _FlowPipelineViewState extends State<FlowPipelineView> {
         ],
       ),
     );
-    // A scrollbar shows, and stays, only where the steps do not fit.
+    // A scrollbar shows, and stays, only where the steps do not fit. Both
+    // sit on the edges of the popup's view: the sideways one listens to
+    // the inner scroll view (depth 1), so it is not scrolled away.
     return LayoutBuilder(
       builder: (context, box) => Scrollbar(
-        controller: _down,
+        controller: _across,
         thumbVisibility:
-            g.height + Insets.flowPipeline.vertical > box.maxHeight,
-        child: SingleChildScrollView(
+            g.width + Insets.flowPipeline.horizontal > box.maxWidth,
+        notificationPredicate: (n) => n.depth == 1,
+        child: Scrollbar(
           controller: _down,
-          child: Scrollbar(
-            controller: _across,
-            thumbVisibility:
-                g.width + Insets.flowPipeline.horizontal > box.maxWidth,
+          thumbVisibility:
+              g.height + Insets.flowPipeline.vertical > box.maxHeight,
+          child: SingleChildScrollView(
+            controller: _down,
             child: SingleChildScrollView(
               controller: _across,
               scrollDirection: .horizontal,

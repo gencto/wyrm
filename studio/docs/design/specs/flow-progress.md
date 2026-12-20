@@ -54,8 +54,20 @@ The editor shows no strip: the pipeline is for checking a run, not for building 
 - In the app the button is always there. The prototype draws it only when the page gets `pipeline`, so the older goldens stay the same.
 
 ### Popup (`FlowPipelineView`)
-- **Place:** over the editor's body (the top bar stays). A `Shades.barrier` covers the body behind it.
-- **Size:** centred, with `AppSpacing.lg` all round. It is as wide as its steps, at least 640 px and at most 1360 px, and at most 720 px high.
+- **Place:** centred in the editor's body (the top bar stays). A `Shades.barrier` covers the body behind it.
+- **Size:** the popup is as big as its content, within these bounds (tokens in `AppSizes`):
+
+  | Bound | Value | Token |
+  |---|---|---|
+  | least width | 480 px | `flowPipelineMin` |
+  | most width | 960 px, and never more than the body's width less 2 × 32 px | `flowPipelineWidth`, `flowPipelineMargin` |
+  | most height | 70 % of the body's height, and never more than the body's height less 2 × 32 px | `flowPipelineHeightShare`, `flowPipelineMargin` |
+
+  - A short pipeline gives a narrow popup: three steps make it 810 px wide (`flow_progress_popup_short`), not a wide one with empty space.
+  - At 1440 × 1000 the most is 960 × 658 px. At 1024 × 800 it is 960 × 518 px.
+- **Scroll:** what does not fit scrolls inside the popup, between the header and the footer, which stay fixed.
+  - Many columns scroll sideways. Many lanes, or an open repeat step with many rows, scroll down.
+  - A scrollbar shows only while its direction overflows. Both bars sit on the edges of the popup's view (`flow_progress_popup_long`).
 - **Close:** the header ×, Escape, or a click on the barrier.
 - **Header** (52 px): `Pipeline` in `text4` with the pipeline name in mono 600 (a long name is cut with an ellipsis), then `Run 12`, the run mark with the run state in its colour, the total time in mono, and the × at the right.
 - **Steps:**
@@ -63,7 +75,6 @@ The editor shows no strip: the pipeline is for checking a run, not for building 
   - **Stage names:** when a step has a `stage` name, the steps with the same name share a column, and the column has a small title (xs, 600, `text3`) 8 px above its first step (`flow_progress_popup_stages`).
   - Without names, the columns come from the graph (depth from the `run` block) and have no title (`flow_progress_popup`).
   - **Connectors:** CI-style lines, 1.5 px, `line3`. A bus line runs halfway between two stages, and each pill joins it at the middle of its head.
-  - The steps scroll sideways and down. Both scrollbars are always visible.
 - **Footer** (`text4`): `Click a step to select its block on the canvas · earlier runs are in the broker log`.
 - **Pill:**
   - 36 px high on one line, 52 px on two lines. Radius `Radii.control`. Fill and border come from §1. The title is `text1`, or `text3` while pending or cancelled.
@@ -128,7 +139,8 @@ The colours of a step stay on the canvas: a `step` block and a `step_report` blo
 | `flow_progress_popup_matrix` | *Configure brokers · 7 of 12 · 1 failed*, opened to its instances |
 | `flow_progress_popup_selected` | the pill of the selected block marked |
 | `flow_progress_popup_hover` | the tooltip of the failed pill |
-| `flow_progress_popup_many`, `_many_1024` | 14 steps in 6 stages, long titles, a long pipeline name, scrolling |
+| `flow_progress_popup_short`, `_short_1024` | a pipeline of three steps: a narrow popup |
+| `flow_progress_popup_long`, `_long_1024` | 14 steps in 6 stages, long titles, a long pipeline name, a repeat of 16 tank controllers open: it scrolls both ways |
 | `flow_progress_run_1` … `_5` | one run in the popup: all pending → first stage running → lanes running, one done → one failed while one still runs → failed, the later steps pending |
 
 A spinner is shot 600 ms into its turn, so every frame is the same each time.

@@ -618,16 +618,23 @@ FlowEditorPage rolloutEditor(
 // --- a flow of 14 steps in 6 stages, with long titles ---
 
 /// A step id as Studio makes it from the title when the block is added
-/// (ADR 0076): lower case, words joined by `_`, at most 32 characters.
+/// (ADR 0076): lower case, words joined by `_`, at most 32 characters,
+/// cut after a whole word.
 String _idOf(String title) {
   final id = title
       .toLowerCase()
       .replaceAll(RegExp('[^a-z0-9]+'), '_')
       .replaceAll(RegExp(r'^_+|_+$'), '');
-  return id.length > 32
-      ? id.substring(0, 32).replaceAll(RegExp(r'_+$'), '')
-      : id;
+  if (id.length <= 32) {
+    return id;
+  }
+  final cut = id.substring(0, 32);
+  return id[32] == '_' ? cut : cut.substring(0, cut.lastIndexOf('_'));
 }
+
+/// The repeat step of [manySteps] (one instance per tank controller),
+/// with 16 instances: open it to scroll the popup down.
+const manyRepeat = 'load_setpoints_into_every_tank';
 
 FlowRunVm manySteps() {
   FlowStepVm s(
@@ -637,8 +644,10 @@ FlowRunVm manySteps() {
     int lane = 0,
     int? seconds,
     String? message,
+    List<FlowStepInstanceVm> instances = const [],
   }) => FlowStepVm(
     id: _idOf(title),
+    instances: instances,
     title: title,
     state: state,
     stage: stage,
@@ -698,6 +707,22 @@ FlowRunVm manySteps() {
         3,
         lane: 1,
         seconds: 845,
+        instances: [
+          for (var i = 1; i <= 16; i++)
+            FlowStepInstanceVm(
+              key: 'tank-${i.toString().padLeft(2, '0')}',
+              state: switch (i) {
+                10 => _S.failed,
+                11 || 12 => _S.running,
+                > 12 => _S.pending,
+                _ => _S.done,
+              },
+              duration: i > 12 ? null : _s(40 + i * 7),
+              message: i == 10
+                  ? 'tank-10 refused setpoint 82.5 °C: above its limit'
+                  : null,
+            ),
+        ],
       ),
       s(
         'Calibrate the flow meters of line 2',
@@ -720,6 +745,37 @@ FlowRunVm manySteps() {
     ],
   );
 }
+
+/// A short pipeline: the three steps of `nightly-backup`, done.
+FlowRunVm shortRun() => FlowRunVm(
+  pipeline: 'nightly',
+  number: 41,
+  state: FlowRunStateVm.done,
+  elapsed: _s(48),
+  steps: [
+    FlowStepVm(
+      id: 'estimate',
+      title: 'Estimate',
+      state: _S.done,
+      duration: _s(2),
+    ),
+    FlowStepVm(
+      id: 'create_backup',
+      title: 'Create backup',
+      state: _S.done,
+      stage: 1,
+      duration: _s(39),
+    ),
+    FlowStepVm(
+      id: 'send_to_s3',
+      title: 'Send to S3',
+      state: _S.done,
+      stage: 2,
+      duration: _s(7),
+      message: 'sent as plant-2026-12-20.wyrm-backup',
+    ),
+  ],
+);
 
 // --- Flows: one flow of each kind of run ---
 

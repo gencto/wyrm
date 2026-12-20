@@ -199,19 +199,42 @@ void main() {
       ),
     );
     testWidgets(
-      '14 steps in 6 stages, long titles, a long pipeline name',
+      'a short pipeline: a narrow popup',
       (t) => shoot(
         t,
-        'flow_progress_popup_many',
-        rolloutEditor(FlowPipelineVm(run: manySteps()), open: true),
+        'flow_progress_popup_short',
+        rolloutEditor(FlowPipelineVm(run: shortRun()), open: true),
       ),
     );
     testWidgets(
-      '14 steps at 1024 px',
+      'a short pipeline at 1024 px',
       (t) => shoot(
         t,
-        'flow_progress_popup_many_1024',
-        rolloutEditor(FlowPipelineVm(run: manySteps()), open: true),
+        'flow_progress_popup_short_1024',
+        rolloutEditor(FlowPipelineVm(run: shortRun()), open: true),
+        size: narrow,
+      ),
+    );
+    testWidgets(
+      'a long pipeline, a repeat of 16 open: it scrolls both ways',
+      (t) => shoot(
+        t,
+        'flow_progress_popup_long',
+        rolloutEditor(
+          FlowPipelineVm(run: manySteps(), open: manyRepeat),
+          open: true,
+        ),
+      ),
+    );
+    testWidgets(
+      'a long pipeline at 1024 px',
+      (t) => shoot(
+        t,
+        'flow_progress_popup_long_1024',
+        rolloutEditor(
+          FlowPipelineVm(run: manySteps(), open: manyRepeat),
+          open: true,
+        ),
         size: narrow,
       ),
     );
