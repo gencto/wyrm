@@ -200,8 +200,6 @@ wyrm-link-uplink-azure = { path = "links/uplink-azure" }
 wyrm-link-uplink-aws = { path = "links/uplink-aws" }
 wyrm-link-uplink-homeassistant = { path = "links/uplink-homeassistant" }
 wyrm-messenger = { path = "crates/wyrm-messenger" }
-wyrm-link-telegram = { path = "links/telegram" }
-wyrm-link-slack = { path = "links/slack" }
 # Label matchers of links/prometheus: linear-time regexes, no backreferences.
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
 # Math of the flow blocks in pure Rust: the same result to the last digit on every target the
