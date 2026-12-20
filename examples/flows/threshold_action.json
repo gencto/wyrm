@@ -1,10 +1,10 @@
 {
-  "id": "alarm_action",
+  "id": "threshold_action",
   "version": 1,
-  "description": "Run an action when an alarm is raised: the action block (invoke) on the rising edge of a high alarm; its errors and the time of the last run are published.",
+  "description": "Run an action when a value goes above a limit: the action block (invoke) on the rising edge of the comparison; its errors and the time of the last run are published.",
   "nodes": {
     "temp": { "type": "subscribe", "key": "downstream/mock/p0" },
-    "high": { "type": "alarm", "high": 28, "hysteresis": 1, "delay_s": 5 },
+    "high": { "type": "if", "op": ">", "values": { "in.1": 28 } },
     "raised": { "type": "rising_edge" },
     "act": {
       "type": "invoke",
@@ -18,7 +18,7 @@
     "last_error": { "type": "publish", "node": "last_error", "meta": { "type": "string" } }
   },
   "edges": [
-    ["temp.out", "high.in"],
+    ["temp.out", "high.in.0"],
     ["high.out", "raised.in"],
     ["raised.on_edge", "act.trigger"],
     ["act.error", "errors.in.act"],

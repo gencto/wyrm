@@ -16,7 +16,7 @@ use std::time::Duration;
 use wyrm_core::Value;
 
 /// The flow engine runs in wyrmd, and links trust its key: a flow command
-/// (alarm → `reset` on the mock) succeeds. A bare `put` on `~def` deploys
+/// (a comparison → `reset` on the mock) succeeds. A bare `put` on `~def` deploys
 /// nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn flow_commands_a_link_through_wyrmd() {
@@ -45,7 +45,11 @@ async fn flow_commands_a_link_through_wyrmd() {
                 ),
                 (
                     "al",
-                    m(&[("type", s("alarm")), ("high", Value::Float(-1e9))]),
+                    m(&[
+                        ("type", s("if")),
+                        ("op", s(">")),
+                        ("values", m(&[("in.1", Value::Float(-1e9))])),
+                    ]),
                 ),
                 (
                     "cmd",
@@ -67,7 +71,7 @@ async fn flow_commands_a_link_through_wyrmd() {
         (
             "edges",
             Value::Array(vec![
-                edge("a.out", "al.in"),
+                edge("a.out", "al.in.0"),
                 edge("al.out", "cmd.in"),
                 edge("cmd.out", "res.in"),
                 edge("a.out", "keep.in"),

@@ -317,18 +317,6 @@ fn nodes_of(def: &mut Value) -> &mut std::collections::BTreeMap<String, Value> {
     }
 }
 
-/// A test copy with a shorter delay: `nodes.<node>.<key> = v`, the logic unchanged.
-fn with_cfg(mut def: Value, node: &str, key: &str, v: Value) -> Value {
-    match nodes_of(&mut def).get_mut(node) {
-        Some(Value::Map(n)) => {
-            assert!(n.contains_key(key), "nodes.{node}.{key}");
-            n.insert(key.into(), v);
-        }
-        _ => panic!("nodes.{node}"),
-    }
-    def
-}
-
 /// A test copy with one more `publish` that shows an inner port (an observer only).
 fn observe(mut def: Value, port: &str, name: &str) -> Value {
     nodes_of(&mut def).insert(
@@ -351,53 +339,6 @@ fn observe(mut def: Value, port: &str, name: &str) -> Value {
 
 fn is_bool(b: bool) -> impl Fn(&Value) -> bool {
     move |v| *v == Value::Bool(b)
-}
-
-fn edge_is(edge: &'static str) -> impl Fn(&Value) -> bool {
-    move |v| get(v, "edge").and_then(text) == Some(edge)
-}
-
-/// threshold_alarm: raised only after the delay above 28, kept inside the hysteresis band
-/// (27…28), cleared below 27 after the return delay.
-#[tokio::test(flavor = "multi_thread")]
-async fn threshold_alarm_raises_and_clears() {
-    let env = Env::start("threshold").await;
-    env.set_point("p0", 25.0).await;
-    let d = recipe("threshold_alarm");
-    let d = with_cfg(d, "high", "delay_s", Value::Float(0.5));
-    let d = with_cfg(d, "high", "return_delay_s", Value::Float(0.5));
-    env.deploy(d).await;
-    let active = "threshold_alarm/nodes/active";
-    let event = "threshold_alarm/nodes/last_event";
-    // below the threshold: no alarm, and it stays so
-    hold("no alarm at 25", Duration::from_millis(800), || {
-        env.last(active).is_none()
-    })
-    .await;
-    // above: raised once the delay is over, not before
-    let t0 = tokio::time::Instant::now();
-    env.set_point("p0", 29.0).await;
-    wait_for(&env, active, is_bool(true)).await;
-    assert!(
-        t0.elapsed() >= Duration::from_millis(450),
-        "raised before the delay: {:?}",
-        t0.elapsed()
-    );
-    let ev = wait_for(&env, event, edge_is("rising")).await;
-    assert_eq!(get(&ev, "value").and_then(Value::as_f64), Some(29.0));
-    // 27.5 is below 28 but inside the hysteresis: still raised past the return delay
-    env.set_point("p0", 27.5).await;
-    hold(
-        "raised inside the hysteresis",
-        Duration::from_millis(1000),
-        || env.last(active).is_some_and(|s| s.v == Value::Bool(true)),
-    )
-    .await;
-    // below 28 − 1: cleared after the return delay
-    env.set_point("p0", 26.5).await;
-    wait_for(&env, active, is_bool(false)).await;
-    wait_for(&env, event, edge_is("falling")).await;
-    env.stop().await;
 }
 
 /// edge_counter: three rising edges of the input count 3, in all and today; a fall counts
@@ -436,12 +377,7 @@ async fn condition_setpoint_writes_on_the_edges_only() {
     let env = Env::start("condition").await;
     env.set_point("p0", 25.0).await;
     env.set_point("p3", 5.0).await;
-    let d = with_cfg(
-        recipe("condition_setpoint"),
-        "hot",
-        "delay_s",
-        Value::Float(0.3),
-    );
+    let d = recipe("condition_setpoint");
     env.deploy(d).await;
     // the variables 1 and 0 sit on `in` of both `set`s: a deploy writes neither, also past
     // `run_on_start`'s settle time (250 ms)
@@ -463,22 +399,21 @@ async fn condition_setpoint_writes_on_the_edges_only() {
     env.stop().await;
 }
 
-/// alarm_action: nothing at deploy; `downstream/mock ▸ reset` runs when the alarm is raised.
+/// threshold_action: nothing at deploy; `downstream/mock ▸ reset` runs when p0 goes above 28.
 /// The mock's `reset` drops every value written to it, so a written p1 going back to the
 /// mock's own wave shows that the action reached the link.
 #[tokio::test(flavor = "multi_thread")]
-async fn alarm_action_invokes_on_the_rising_edge() {
+async fn threshold_action_invokes_on_the_rising_edge() {
     let env = Env::start("action").await;
     env.set_point("p0", 25.0).await;
     env.set_point("p1", 99.0).await;
-    let d = with_cfg(recipe("alarm_action"), "high", "delay_s", Value::Float(0.3));
-    env.deploy(d).await;
+    env.deploy(recipe("threshold_action")).await;
     hold("no action at deploy", Duration::from_secs(1), || {
-        env.point("p1") == Some(99.0) && env.last("alarm_action/nodes/last_run").is_none()
+        env.point("p1") == Some(99.0) && env.last("threshold_action/nodes/last_run").is_none()
     })
     .await;
     env.set_point("p0", 35.0).await;
-    wait_for(&env, "alarm_action/nodes/last_run", |v| {
+    wait_for(&env, "threshold_action/nodes/last_run", |v| {
         v.as_f64().is_some_and(|x| x > 0.0)
     })
     .await;
@@ -486,7 +421,7 @@ async fn alarm_action_invokes_on_the_rising_edge() {
         env.point("p1").is_some_and(|x| x != 99.0)
     })
     .await;
-    assert!(env.last("alarm_action/nodes/last_error").is_none());
+    assert!(env.last("threshold_action/nodes/last_error").is_none());
     env.stop().await;
 }
 
@@ -548,7 +483,7 @@ async fn recipes_validate_deploy_and_run_on_the_mock() {
         text(v) == Some("Tank 1: 25.0 °C, OK")
     })
     .await;
-    // threshold_alarm, edge_counter, condition_setpoint, alarm_action: tests of their own below
+    // edge_counter, condition_setpoint, threshold_action: tests of their own below
     // running_hours: 25 > 20, so the pump runs and the stopwatch counts
     wait_for(&env, "running_hours/nodes/running", |v| {
         *v == Value::Bool(true)

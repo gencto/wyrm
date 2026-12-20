@@ -30,11 +30,6 @@ ports window {"max_samples": UInt(0), "size_s": UInt(1)} => max_samples: integer
 ports window {"max_samples": Str("x"), "size_s": UInt(1)} => max_samples: integer 1..=100000
 ports window {} => size_s: required
 ports window {"size_s": UInt(0)} => size_s: must be > 0
-ports alarm {} => high or low: required
-ports alarm {"high": UInt(1), "hysteresis": Str("x")} => hysteresis: expected a finite number
-ports alarm {"delay_s": Str("x"), "high": UInt(1)} => delay_s: expected a finite number
-ports alarm {"high": UInt(1), "return_delay_s": Str("x")} => return_delay_s: expected a finite number
-ports alarm {"high": UInt(1), "on_bad": Str("x")} => on_bad: one of ["hold", "clear", "raise"]
 ports latch {"reset": Str("x")} => reset: one of ["manual", "auto"]
 ports delay {} => ms: required
 ports filter {"expr": UInt(1)} => expr: expected a string
@@ -197,8 +192,6 @@ build window {"kind": Str("x")} => kind: one of ["tumbling", "sliding"]
 build window {"fn": Str("x")} => fn: one of ["avg", "min", "max", "sum", "count", "rate"]
 build window {"max_samples": UInt(0)} => max_samples: integer 1..=100000
 build window {"size_s": Str("x")} => size_s: expected a finite number
-build alarm {"on_bad": Str("x")} => on_bad: one of ["hold", "clear", "raise"]
-build alarm {"high": Str("x")} => high: expected a finite number
 build latch {"reset": Str("x")} => reset: one of ["manual", "auto"]
 build delay {"ms": Str("x")} => ms: expected a finite number
 build publish {} => node: required

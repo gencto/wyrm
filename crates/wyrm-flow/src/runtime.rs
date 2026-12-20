@@ -1018,7 +1018,7 @@ async fn run_node(
         }
         route(&routes, &mut out, stats).await;
         // a parameter on its port may change the clock (`timer.period_ms`, `delay.ms`,
-        // `window.size_s`, `alarm.delay_s`): the new one starts one period from now
+        // `window.size_s`): the new one starts one period from now
         let Ok((now_every, _)) = clock_of(node.as_ref()) else {
             warn!(node = %id, "flow node panicked");
             let _ = panics.send(format!("nodes.{id}: panic in tick_every"));

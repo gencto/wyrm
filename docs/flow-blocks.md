@@ -66,7 +66,7 @@ events, keep time or route: `counter`, `toggle`, `changed`, `rising_edge`,
 `stopwatch`, `hub`, `trace`, `catch_error`, `router`, `table_recorder`,
 `table_page`, and `now` (rule 4). Node types that are not logic blocks
 (sources, readers, `expression`, `filter`, `scale`, `deadband`, `latch`,
-`delay`, `window`, `alarm`, `publish`, `set`, `invoke`, `wasm`) take no
+`delay`, `window`, `publish`, `set`, `invoke`, `wasm`) take no
 operand constants and keep their own rules.
 
 `date_range` with a relative range (`today`) reads the clock, as it does on
@@ -449,7 +449,7 @@ quote words (`'at'`). A pattern is at most 128 bytes. Names are English.
 ```json5
 { type: "router", inputs: ["high", "low"], op: ">=",
   values: { "in.high": 90, "in.low": 0 } }
-// edges: ["level.out", "r.condition"], ["alarm.event", "r.in"],
+// edges: ["level.out", "r.condition"], ["text.out", "r.in"],
 //        ["r.out.high", "notify.trigger"], ["r.out.low", "log.trigger"]
 ```
 
@@ -629,7 +629,6 @@ value (or the default) at start, then the last good sample.
 | Type | Parameter ports |
 |---|---|
 | `scale` | `in.k`, `in.b` (and the range ports `in.input_min` … `in.output_max`) |
-| `alarm` | `in.high`, `in.low`, `in.hysteresis`, `in.delay_s`, `in.return_delay_s` |
 | `delay` | `in.ms` |
 | `window` | `in.size_s` |
 | `deadband` | `in.abs`, `in.pct` |
@@ -637,13 +636,35 @@ value (or the default) at start, then the last good sample.
 
 - Every one of these ports takes a number. A sample that is not a finite
   number, or that is outside the parameter's bounds (`period_ms` at least 10,
-  `size_s` above 0, `ms`, `delay_s` and `return_delay_s` at least 0), is
+  `size_s` above 0, `ms` at least 0), is
   ignored: the last good value stays.
-- The config rules stay: `alarm` still needs `high` or `low` in its config,
-  `deadband` `abs` or `pct`. The config gives the start value.
-- A new `period_ms`, `ms`, `size_s` or alarm delay takes effect at once. The
+- The config rules stay: `deadband` still needs `abs` or `pct` in its
+  config. The config gives the start value.
+- A new `period_ms`, `ms` or `size_s` takes effect at once. The
   node's clock starts again one period after the change. A sample that a
   `delay` already holds keeps its time.
+
+## Alarms: the alarm link, not a block
+
+There is no `alarm` block since spec 06 0.2.45 (owner decision 2026-12-20):
+alarms are the work of the alarm link (`docs/alarm.md`, ADR 0034). It keeps
+the records, the acknowledgements and the notes; a block could only give a
+bool.
+
+- For a limit on a point, add a watch `out_of_range` to a class of the alarm
+  link: `min`/`max`, `deadband` (the hysteresis), `to_alarm_s` and
+  `to_normal_s` (the delays). The watch reads flow values too
+  (`dataflows/<id>/nodes/<node>`).
+- For a condition that only a flow can calculate, call the alarm link's
+  `raise` from an action block: the condition through a `rising_edge` into
+  `trigger` of an `invoke` with `path: "downstream/alarm"`, `action: "raise"`
+  and `args: {class, source, type?, message?}`. The flow needs
+  `maxperm: "write"`.
+- For a plain bool above or below a limit, use `if` with `op: ">"` or `"<"`.
+
+A stored flow with an `alarm` node does not compile any more (`unknown node
+type`) and does not start. There is no migration: remove the node and deploy
+the flow again.
 
 ## Quality and status codes from a value
 
@@ -1043,7 +1064,7 @@ totals over a longer time, record `dataflows/<id>` with a historian watch.
 
 ## Example
 
-A tank level in percent, on a flow value, and a high alarm at 90 %:
+A tank level in percent, on a flow value, and a state text that says `high` above 90 %:
 
 ```json5
 {
@@ -1112,7 +1133,7 @@ Rules:
    what it writes before the value.
 4. A parameter is a row of the block when it has a port, belongs to the form
    in use, is set, has a default, is required, or is one of a pair the engine
-   needs one of (`deadband` `abs`/`pct`, `alarm` `high`/`low`). Maps, lists
+   needs one of (`deadband` `abs`/`pct`). Maps, lists
    and the list of variable inputs (`inputs`) are edited in the inspector
    only.
 5. In the inspector a parameter with `choices` is a dropdown, a `bool` a
@@ -1202,7 +1223,6 @@ Rules:
 | `scale`, form `Range` | Input ⇄ · Input min ⇄ · Input max ⇄ · Output min ⇄ · Output max ⇄ · Output → · Input out of range → | `in.input_min` → `input_min`, … | Form | Form dropdown |
 | `deadband` | Input ⇄ · Absolute change ⇄ · Percent change ⇄ · Output → | `in`; `in.abs` → `abs`, `in.pct` → `pct` | — | — |
 | `window` | Input ⇄ · Size (s) ⇄ · Kind → · Function → · Max samples → · Output → | `in`; `in.size_s` → `size_s`; the others config only | — | Kind, Function dropdowns |
-| `alarm` | Input ⇄ · High ⇄ · Low ⇄ · Hysteresis ⇄ · Delay (s) ⇄ · Return delay (s) ⇄ · On bad quality → · Active → · Event → | `in`; `in.high` → `high`, `in.low`, `in.hysteresis`, `in.delay_s`, `in.return_delay_s`; `on_bad` config only | — | On bad quality dropdown |
 | `publish` | Value name · Value ← | `in` | Meta | — |
 | `set` | `<point>` ⇄ (a behaviour that is set shows too) | `in` → its echo `in` | Target: Point (`path`) · Behaviour: Trigger (unbound: `Run`) · Auto run · Every · Enabled · Run on start · Write on · Deadband · Allow bad quality · Events: Sent, Ok, Error · State: Running, Last run | Run button (`~act/trigger`); toggles; Every: a number and its unit; Run on start asks first with the catalog's warning |
 | `invoke` | header `<node> · <action>` · `<required argument>` ⇄ … · Trigger ⇄ · Ok → · Error → (a behaviour that is set shows too) | `arg.<name>` ⇄ (constant in `args`); `trigger`; `ok`, `error` | Target: Node (`path`), Action · Arguments: the action's other parameters · Behaviour: Run when (`in`), Auto run, Every, Enabled, Run on start, Run on, Allow bad quality · Events: Sent · State: Output (`out`), Result, Running, Last run | an argument as its action types it (choices, toggle, number, text); Run button; Every: a number and its unit; Run on start asks first |
@@ -1278,7 +1298,7 @@ port the engine adds shows without an editor change. Parameters the engine
 has no input for show no left port, and a wire dragged onto them is refused
 with `<field> takes no input: type its value`. Today these are `expression`
 `expr`, `trigger`, `quality`; `filter` `expr`; `latch` its
-parameter `reset`; `window` `kind`, `fn`, `max_samples`; `alarm` `on_bad`;
+parameter `reset`; `window` `kind`, `fn`, `max_samples`;
 a scope (`key_scope`, `path_scope`); the command targets (`set.path`,
 `invoke.path`, `invoke.action`, ADR 0040 §1a) and `run_on_start`
 (`crates/wyrm-flow/src/catalog.rs`).

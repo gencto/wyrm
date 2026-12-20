@@ -1,6 +1,6 @@
 //! Node types of the first iteration (wiki "Типи нод"): sources `subscribe`,
 //! `timer`, `const`, `liveliness`; operators `expression`, `scale`,
-//! `deadband`, `window`, `alarm`, `latch`, `delay`, `filter`; sinks
+//! `deadband`, `window`, `latch`, `delay`, `filter`; sinks
 //! `publish`, `invoke`, `set`; `wasm` (a `wyrm:flow/node` component from
 //! the artifact store, iteration 8). The logic blocks (`add`, `if`, `hub`,
 //! `stopwatch`, …) are in [`crate::blocks`].
@@ -12,7 +12,7 @@
 
 use crate::artifacts::Artifacts;
 use crate::def::Map;
-use crate::modes::{OnBad, QualityMode, Reset, Trigger, WindowFn, WindowKind};
+use crate::modes::{QualityMode, Reset, Trigger, WindowFn, WindowKind};
 pub use crate::payload::Payload;
 use crate::script;
 use std::collections::{BTreeMap, VecDeque};
@@ -218,8 +218,6 @@ pub enum ConfigError {
     NoAbsOrPct,
     #[error("size_s: must be > 0")]
     NoSize,
-    #[error("high or low: required")]
-    NoHighOrLow,
     /// `publish.node` is no key segment.
     #[error("node: {0}")]
     PublishNode(#[source] wyrm_core::keyspace::KeyError),
@@ -528,9 +526,6 @@ pub(crate) fn read_field(cfg: &Map, field: &str, scope: &str) -> Result<(), Conf
 /// `k × · + b`.
 const SCALE_RANGE: &[&str] = &["input_min", "input_max", "output_min", "output_max"];
 
-/// `alarm`'s parameters with a port `in.<p>` (spec 06 0.2.17).
-const ALARM_PORTS: &[&str] = &["high", "low", "hysteresis", "delay_s", "return_delay_s"];
-
 /// A sample on a parameter's port `in.<p>` (spec 06 0.2.17, ADR 0032 §2 style: the config
 /// gives the start, the last good sample wins): a finite number that `ok` accepts, else
 /// `None` (ignored, the last good value stays).
@@ -660,33 +655,6 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
                 return Err(ConfigError::NoSize);
             }
             Ports::new(&[("in", Number), ("in.size_s", Number)], &[("out", Number)])
-        }
-        "alarm" => {
-            only(
-                cfg,
-                &[
-                    "high",
-                    "low",
-                    "hysteresis",
-                    "delay_s",
-                    "return_delay_s",
-                    "on_bad",
-                ],
-            )?;
-            if f(cfg, "high")?.is_none() && f(cfg, "low")?.is_none() {
-                return Err(ConfigError::NoHighOrLow);
-            }
-            f(cfg, "hysteresis")?;
-            f(cfg, "delay_s")?;
-            f(cfg, "return_delay_s")?;
-            pick_of(cfg, "on_bad", OnBad::Hold)?;
-            let mut ins = vec![("in".to_owned(), Number)];
-            ins.extend(ALARM_PORTS.iter().map(|p| (format!("in.{p}"), Number)));
-            Ports {
-                inputs: ins,
-                outputs: vec![("out".into(), Bool), ("event".into(), Map)],
-                echoes: Vec::new(),
-            }
         }
         "latch" => {
             only(cfg, &["reset"])?;
@@ -1313,109 +1281,6 @@ impl Node for Window {
     }
 }
 
-struct Alarm {
-    high: Option<f64>,
-    low: Option<f64>,
-    hyst: f64,
-    delay_us: u64,
-    ret_us: u64,
-    on_bad: OnBad,
-    active: bool,
-    pending: Option<(bool, u64, f64)>,
-    live: Live,
-}
-
-impl Alarm {
-    fn set(&mut self, on: bool, v: f64, t: u64, out: &mut Out) {
-        if self.active == on {
-            return;
-        }
-        self.active = on;
-        out.emit("out", Msg::new(Value::Bool(on), Quality::Good, t));
-        let mut ev = BTreeMap::new();
-        ev.insert(
-            "edge".into(),
-            Value::Str(if on { "rising" } else { "falling" }.into()),
-        );
-        ev.insert("value".into(), Value::Float(v));
-        ev.insert("t".into(), Value::UInt(t));
-        out.emit("event", Msg::new(Value::Map(ev), Quality::Good, t));
-    }
-}
-
-impl Node for Alarm {
-    fn input(&mut self, p: &str, m: Msg, _io: &Io, out: &mut Out) {
-        if let Some(name) = p
-            .strip_prefix("in.")
-            .and_then(|n| ALARM_PORTS.iter().find(|x| **x == n))
-        {
-            let delay = name.ends_with("delay_s");
-            if let Some(x) = param_sample(&m, |x| !delay || x >= 0.0) {
-                match *name {
-                    "high" => self.high = Some(x),
-                    "low" => self.low = Some(x),
-                    "hysteresis" => self.hyst = x,
-                    "delay_s" => self.delay_us = (x * 1e6) as u64,
-                    _ => self.ret_us = (x * 1e6) as u64,
-                }
-                self.live.set(name, x);
-            }
-            return;
-        }
-        if m.q == Quality::Bad {
-            // Lost data must not raise false alarms or clear real ones.
-            match self.on_bad {
-                OnBad::Clear => self.set(false, f64::NAN, m.t, out),
-                OnBad::Raise => self.set(true, f64::NAN, m.t, out),
-                OnBad::Hold => {}
-            }
-            self.pending = None;
-            return;
-        }
-        let Some(x) = m.v.as_f64() else { return };
-        let on = self.high.is_some_and(|h| x > h) || self.low.is_some_and(|l| x < l);
-        let off = self.high.is_none_or(|h| x < h - self.hyst)
-            && self.low.is_none_or(|l| x > l + self.hyst);
-        if !self.active && on {
-            if self.delay_us == 0 {
-                self.set(true, x, m.t, out);
-            } else if !matches!(self.pending, Some((true, _, _))) {
-                self.pending = Some((true, m.t + self.delay_us, x));
-            }
-        } else if self.active && off {
-            if self.ret_us == 0 {
-                self.set(false, x, m.t, out);
-            } else if !matches!(self.pending, Some((false, _, _))) {
-                self.pending = Some((false, m.t + self.ret_us, x));
-            }
-        } else if !self.active && !on || self.active && !off {
-            self.pending = None;
-        }
-    }
-    fn tick_every(&self) -> Option<Duration> {
-        (self.delay_us > 0 || self.ret_us > 0).then(|| Duration::from_millis(50))
-    }
-    fn tick(&mut self, now: u64, out: &mut Out) {
-        if let Some((target, due, x)) = self.pending {
-            if now >= due {
-                self.pending = None;
-                self.set(target, x, now, out);
-            }
-        }
-    }
-    fn state(&self) -> Option<Value> {
-        Some(Value::Bool(self.active))
-    }
-    fn restore(&mut self, st: &Value) {
-        if let Ok(b) = item::<bool>("state", st.clone()) {
-            self.active = b;
-        }
-    }
-    fn live_params(&self) -> Option<(u64, &BTreeMap<String, Value>)> {
-        self.live.get()
-    }
-}
-
 struct Latch {
     auto: bool,
     on: bool,
@@ -1716,17 +1581,6 @@ pub fn build_with(
             buf: VecDeque::new(),
             start: None,
             live: Live::new("window", cfg),
-        }),
-        "alarm" => Box::new(Alarm {
-            high: f(cfg, "high")?,
-            low: f(cfg, "low")?,
-            hyst: num("hysteresis", 0.0)?,
-            delay_us: (num("delay_s", 0.0)? * 1e6) as u64,
-            ret_us: (num("return_delay_s", 0.0)? * 1e6) as u64,
-            on_bad: pick_of(cfg, "on_bad", OnBad::Hold)?,
-            active: false,
-            pending: None,
-            live: Live::new("alarm", cfg),
         }),
         "latch" => Box::new(Latch {
             auto: pick_of(cfg, "reset", Reset::Manual)? == Reset::Auto,

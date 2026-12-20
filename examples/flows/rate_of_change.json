@@ -7,7 +7,7 @@
     "rate": { "type": "window", "kind": "sliding", "size_s": 60, "fn": "rate" },
     "per_min": { "type": "scale", "k": 60 },
     "rate_r": { "type": "round", "precision": 3 },
-    "fast": { "type": "alarm", "high": 2, "hysteresis": 0.5 },
+    "fast": { "type": "if", "op": ">", "values": { "in.1": 2 } },
     "rate_per_min": {
       "type": "publish",
       "node": "rate_per_min",
@@ -20,7 +20,7 @@
     ["rate.out", "per_min.in"],
     ["per_min.out", "rate_r.in"],
     ["rate_r.out", "rate_per_min.in"],
-    ["per_min.out", "fast.in"],
+    ["per_min.out", "fast.in.0"],
     ["fast.out", "rising_fast.in"]
   ]
 }

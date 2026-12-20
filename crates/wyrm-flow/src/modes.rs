@@ -60,16 +60,6 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// `alarm.on_bad`: what a bad sample does.
-    pub enum OnBad as "on_bad" {
-        /// Nothing changes.
-        Hold => "hold",
-        Clear => "clear",
-        Raise => "raise",
-    }
-}
-
-wyrm_core::name_enum! {
     /// `latch.reset`.
     pub enum Reset as "reset" {
         /// Only the reset input clears it.
@@ -120,7 +110,6 @@ mod tests {
             WindowFn::NAMES,
             ["avg", "min", "max", "sum", "count", "rate"]
         );
-        assert_eq!(OnBad::NAMES, ["hold", "clear", "raise"]);
         assert_eq!(Reset::NAMES, ["manual", "auto"]);
         assert_eq!(InvokeOn::NAMES, ["any", "rising", "falling", "change"]);
         // the check listed `["any", "change"]`, the catalog `["change", "any"]`: one order now

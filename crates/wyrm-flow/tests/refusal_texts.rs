@@ -181,11 +181,6 @@ fn node_configs(l: &mut Lines) {
     l.ports("window", &[("size_s", u(1)), ("max_samples", s("x"))]);
     l.ports("window", &[]);
     l.ports("window", &[("size_s", u(0))]);
-    l.ports("alarm", &[]);
-    l.ports("alarm", &[("high", u(1)), ("hysteresis", s("x"))]);
-    l.ports("alarm", &[("high", u(1)), ("delay_s", s("x"))]);
-    l.ports("alarm", &[("high", u(1)), ("return_delay_s", s("x"))]);
-    l.ports("alarm", &[("high", u(1)), ("on_bad", s("x"))]);
     l.ports("latch", &[("reset", s("x"))]);
     l.ports("delay", &[]);
     l.ports("filter", &[("expr", u(1))]);
@@ -417,8 +412,6 @@ fn builds(l: &mut Lines) {
     l.build("window", &[("fn", s("x"))]);
     l.build("window", &[("max_samples", u(0))]);
     l.build("window", &[("size_s", s("x"))]);
-    l.build("alarm", &[("on_bad", s("x"))]);
-    l.build("alarm", &[("high", s("x"))]);
     l.build("latch", &[("reset", s("x"))]);
     l.build("delay", &[("ms", s("x"))]);
     l.build("publish", &[]);

@@ -1,10 +1,14 @@
 {
   "id": "condition_setpoint",
   "version": 1,
-  "description": "Write on a condition: when the temperature stays above 28 for 10 s, write 1 to a command point; when it is back below 26, write 0. Only the edges write: a deploy writes nothing.",
+  "description": "Write on a condition: when the temperature goes above 28, write 1 to a command point; when it is back below 26, write 0. Only the edges write: a deploy writes nothing.",
   "nodes": {
     "temp": { "type": "subscribe", "key": "downstream/mock/p0" },
-    "hot": { "type": "alarm", "high": 28, "hysteresis": 2, "delay_s": 10 },
+    "hot": {
+      "type": "expression",
+      "inputs": ["t"],
+      "expr": "if t.v > 28.0 { state.hot = true } else if t.v < 26.0 { state.hot = false } state.hot ?? false"
+    },
     "went_hot": { "type": "rising_edge" },
     "went_ok": { "type": "falling_edge" },
     "on_value": { "type": "number", "value": 1 },
@@ -26,7 +30,7 @@
     "last_error": { "type": "publish", "node": "last_error", "meta": { "type": "string" } }
   },
   "edges": [
-    ["temp.out", "hot.in"],
+    ["temp.out", "hot.in.t"],
     ["hot.out", "went_hot.in"],
     ["hot.out", "went_ok.in"],
     ["hot.out", "hot_now.in"],

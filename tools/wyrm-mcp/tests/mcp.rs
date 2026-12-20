@@ -629,10 +629,10 @@ fn flow_def() -> Json {
         "version": 1,
         "nodes": {
             "a": { "type": "subscribe", "key": "downstream/mock/p0" },
-            "alarm": { "type": "alarm", "high": 1000.0 },
+            "over": { "type": "if", "op": ">", "values": { "in.1": 1000.0 } },
             "shed": { "type": "invoke", "path": "downstream/mock", "action": "reset", "on": "rising" }
         },
-        "edges": [["a.out", "alarm.in"], ["alarm.out", "shed.in"]],
+        "edges": [["a.out", "over.in.0"], ["over.out", "shed.in"]],
         "permissions": { "maxperm": "write" }
     })
 }

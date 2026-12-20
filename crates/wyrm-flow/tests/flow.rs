@@ -51,7 +51,7 @@ fn temp(name: &str) -> PathBuf {
     d
 }
 
-/// Peak shaving (wiki example): two meters → sum → alarm → shed command.
+/// Peak shaving (wiki example): two meters → sum → over the limit → shed command.
 fn peak(version: u64, expr: &str) -> Value {
     map(&[
         ("id", s("peak")),
@@ -84,8 +84,12 @@ fn peak(version: u64, expr: &str) -> Value {
                     ]),
                 ),
                 (
-                    "alarm",
-                    map(&[("type", s("alarm")), ("high", Value::Float(30.0))]),
+                    "over",
+                    map(&[
+                        ("type", s("if")),
+                        ("op", s(">")),
+                        ("values", map(&[("in.1", Value::Float(30.0))])),
+                    ]),
                 ),
                 (
                     "total",
@@ -119,11 +123,11 @@ fn peak(version: u64, expr: &str) -> Value {
                 edge("b.out", "sum.in.b"),
                 edge("a.out", "count.in.a"),
                 edge("count.out", "n.in"),
-                edge("sum.out", "alarm.in"),
+                edge("sum.out", "over.in.0"),
                 edge("sum.out", "total.in"),
-                edge("alarm.out", "shed.in"),
+                edge("over.out", "shed.in"),
                 edge("shed.out", "shed_result.in"),
-                edge("alarm.out", "al.in"),
+                edge("over.out", "al.in"),
             ]),
         ),
         ("policy", map(&[("state_flush_s", Value::UInt(1))])),
@@ -354,7 +358,7 @@ fn compiler_checks() {
 #[tokio::test(flavor = "multi_thread")]
 async fn peak_shaving_hot_swap_and_restart() {
     let mut env = Env::start("peak").await;
-    // fixed meter values (the mock holds written values): sum 35 > alarm 30
+    // fixed meter values (the mock holds written values): sum 35 > the limit 30
     env.client
         .set(&format!("wy/{SITE}/downstream/mock/p0"), 20.0)
         .await
@@ -368,7 +372,7 @@ async fn peak_shaving_hot_swap_and_restart() {
     // total = p0 + p1 (≈ 20..60), published as a flow node
     let total = wait("total", || env.last("peak/nodes/total")).await;
     assert!(num(&total) > 0.0);
-    // alarm (high 30) fires on the rising edge → `reset` on the mock → result published
+    // `over` (limit 30) goes true: the rising edge → `reset` on the mock → result published
     let mut vals = env
         .client
         .subscribe(&format!("wy/{SITE}/dataflows/peak/nodes/shed"))
@@ -382,7 +386,7 @@ async fn peak_shaving_hot_swap_and_restart() {
         }
     })
     .await;
-    // the invoke result appears once the alarm has risen; with p0+p1 ≈ 40 it does
+    // the invoke result appears once `over` went true; with p0+p1 ≈ 40 it does
     wait("shed invoked", || env.last("peak/nodes/shed")).await;
 
     // hot swap: a new expression without restart; `count` keeps its state

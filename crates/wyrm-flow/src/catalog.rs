@@ -7,9 +7,7 @@
 //! sample it gets). A declared output keeps its name; an input's echo comes before a
 //! parameter's (`latch`: input `reset` and parameter `reset`), so that parameter has none.
 
-use crate::modes::{
-    InvokeOn, OnBad, ParamTy, QualityMode, Reset, SetOn, Trigger, WindowFn, WindowKind,
-};
+use crate::modes::{InvokeOn, ParamTy, QualityMode, Reset, SetOn, Trigger, WindowFn, WindowKind};
 use crate::nodes::{Echo, EchoOf, PortType, Ports};
 use std::collections::BTreeMap;
 use wyrm_core::meta::Editor;
@@ -319,23 +317,6 @@ pub const TYPES: &[NodeType] = &[
             pick(p("kind", ParamTy::String, "tumbling: back to back; sliding: the last size_s at each sample."), WindowKind::NAMES, WindowKind::Tumbling.name()),
             pick(p("fn", ParamTy::String, "What the window gives."), WindowFn::NAMES, WindowFn::Avg.name()),
             di(p("max_samples", ParamTy::Number, "Most samples kept, 1..100 000 (default 10 000)."), 10_000),
-        ],
-    },
-    NodeType {
-        ty: "alarm",
-        category: "Alarms",
-        description: "true while in is above high or below low (with hysteresis and delays); an event on each change.",
-        inputs: &["in", "in.high", "in.low", "in.hysteresis", "in.delay_s", "in.return_delay_s"],
-        outputs: &["out", "event"],
-        dyn_inputs: None,
-        dyn_outputs: None,
-        params: &[
-            p("high", ParamTy::Number, "Raised above (high or low required)."),
-            p("low", ParamTy::Number, "Raised below."),
-            di(p("hysteresis", ParamTy::Number, "Back inside by this much before it clears."), 0),
-            di(ed(p("delay_s", ParamTy::Number, "Seconds outside before it is raised."), Editor::Duration), 0),
-            di(ed(p("return_delay_s", ParamTy::Number, "Seconds inside before it clears."), Editor::Duration), 0),
-            pick(p("on_bad", ParamTy::String, "What a bad sample does."), OnBad::NAMES, OnBad::Hold.name()),
         ],
     },
     NodeType {
@@ -1133,9 +1114,6 @@ fn sample_cfg(t: &NodeType) -> BTreeMap<String, Value> {
     if t.ty == "deadband" {
         cfg.insert("abs".into(), Value::UInt(1));
     }
-    if t.ty == "alarm" {
-        cfg.insert("high".into(), Value::UInt(10));
-    }
     cfg
 }
 
@@ -1195,9 +1173,6 @@ mod tests {
         if t.ty == "deadband" {
             cfg.insert("abs".into(), Value::UInt(1));
         }
-        if t.ty == "alarm" {
-            cfg.insert("high".into(), Value::UInt(10));
-        }
         cfg
     }
 
@@ -1249,8 +1224,8 @@ mod tests {
             ports(t.ty, &all).unwrap_or_else(|e| panic!("{} with every param: {e}", t.ty));
         }
         assert!(ports("nope", &BTreeMap::new()).is_err());
-        assert_eq!(TYPES.len(), 55);
-        assert_eq!(types().count(), 55 + crate::catalog3::TYPES.len());
+        assert_eq!(TYPES.len(), 54);
+        assert_eq!(types().count(), 54 + crate::catalog3::TYPES.len());
         // every logic block is in the palette, once
         for b in crate::blocks::TYPES {
             assert_eq!(
@@ -1332,11 +1307,6 @@ mod tests {
         for (ty, p) in [
             ("scale", "k"),
             ("scale", "b"),
-            ("alarm", "high"),
-            ("alarm", "low"),
-            ("alarm", "hysteresis"),
-            ("alarm", "delay_s"),
-            ("alarm", "return_delay_s"),
             ("delay", "ms"),
             ("window", "size_s"),
             ("deadband", "abs"),
@@ -1355,7 +1325,6 @@ mod tests {
             );
         }
         assert_eq!(param("window", "kind").get("port"), None);
-        assert_eq!(param("alarm", "on_bad").get("port"), None);
         assert_eq!(
             param("stopwatch", "interval").get("default"),
             Some(&Value::Float(0.5))

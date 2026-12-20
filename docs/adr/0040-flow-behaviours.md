@@ -163,7 +163,7 @@ Added: what a flow on a broker needs and the engine could not do with its blocks
 
 **Data:** `make_object` (a map of its named inputs: a map argument for an action), `make_array`, `get` (`path` `a.b.0` into maps and lists), `stats` (a list's `min`, `max`, `avg`, `sum`, `count`).
 
-**Events and state:** `changed` (`on_change`), `rising_edge`, `falling_edge` (`on_edge`), `counter` (`step`, `initial`, `reset`), `toggle` (`initial`, `reset`), `sample_and_hold` (`in`, `trigger`), `select` (`index`). These are what feeds `trigger` of §2. They follow the start rule: a sample born at the start gives the block its value and fires nothing, so `variable → rising_edge → trigger` does nothing at deploy while `alarm.out → rising_edge → trigger` fires on the first real alarm (for `rising_edge` nothing before counts as false). `counter` and `toggle` keep their state across a hot swap.
+**Events and state:** `changed` (`on_change`), `rising_edge`, `falling_edge` (`on_edge`), `counter` (`step`, `initial`, `reset`), `toggle` (`initial`, `reset`), `sample_and_hold` (`in`, `trigger`), `select` (`index`). These are what feeds `trigger` of §2. They follow the start rule: a sample born at the start gives the block its value and fires nothing, so `variable → rising_edge → trigger` does nothing at deploy while `if.out → rising_edge → trigger` fires the first time the condition is true (for `rising_edge` nothing before counts as false). `counter` and `toggle` keep their state across a hot swap.
 
 **Time:** `debounce` (the last value after `ms` without another) and `throttle` (the first at once, then the latest at the end of each `ms`). They have a clock only while a value waits (a quarter of `ms`, 5 to 50 ms), so the value goes out at most that much late.
 

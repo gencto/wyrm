@@ -94,109 +94,6 @@ fn num(o: &(String, Msg)) -> f64 {
 const S: u64 = 1_000_000;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn alarm_high_low_hysteresis_and_event() {
-    let e = env().await;
-    let mut a = build(
-        "alarm",
-        &[
-            ("high", Value::Float(100.0)),
-            ("low", Value::Float(10.0)),
-            ("hysteresis", Value::Float(5.0)),
-        ],
-    );
-    assert!(feed(a.as_mut(), &e.io, "in", g(50.0, 1)).is_empty());
-    let out = feed(a.as_mut(), &e.io, "in", g(101.0, 2));
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0].0, "out");
-    assert_eq!(out[0].1.v, Value::Bool(true));
-    assert_eq!(out[1].0, "event");
-    let Value::Map(ev) = &*out[1].1.v else {
-        panic!()
-    };
-    assert_eq!(ev["edge"], Value::from("rising"));
-    assert_eq!(ev["value"], Value::Float(101.0));
-    assert_eq!(ev["t"], Value::UInt(2));
-    // inside hysteresis band: still active
-    assert!(feed(a.as_mut(), &e.io, "in", g(97.0, 3)).is_empty());
-    let out = feed(a.as_mut(), &e.io, "in", g(94.0, 4));
-    assert_eq!(out[0].1.v, Value::Bool(false));
-    let Value::Map(ev) = &*out[1].1.v else {
-        panic!()
-    };
-    assert_eq!(ev["edge"], Value::from("falling"));
-    // low side
-    assert_eq!(
-        feed(a.as_mut(), &e.io, "in", g(5.0, 5))[0].1.v,
-        Value::Bool(true)
-    );
-    assert!(feed(a.as_mut(), &e.io, "in", g(14.0, 6)).is_empty());
-    assert_eq!(
-        feed(a.as_mut(), &e.io, "in", g(16.0, 7))[0].1.v,
-        Value::Bool(false)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn alarm_delays() {
-    let e = env().await;
-    let mut a = build(
-        "alarm",
-        &[
-            ("high", Value::Float(100.0)),
-            ("delay_s", Value::Float(2.0)),
-            ("return_delay_s", Value::Float(1.0)),
-        ],
-    );
-    assert!(a.tick_every().is_some());
-    assert!(
-        feed(a.as_mut(), &e.io, "in", g(150.0, 10 * S)).is_empty(),
-        "pending"
-    );
-    assert!(tick(a.as_mut(), 11 * S).is_empty());
-    let out = tick(a.as_mut(), 12 * S);
-    assert_eq!(out[0].1.v, Value::Bool(true));
-    assert_eq!(out[0].1.t, 12 * S);
-    // return delay; a relapse cancels the pending clear
-    assert!(feed(a.as_mut(), &e.io, "in", g(50.0, 20 * S)).is_empty());
-    assert!(feed(a.as_mut(), &e.io, "in", g(150.0, 20 * S + 1)).is_empty());
-    assert!(
-        tick(a.as_mut(), 22 * S).is_empty(),
-        "pending clear cancelled"
-    );
-    assert!(feed(a.as_mut(), &e.io, "in", g(50.0, 30 * S)).is_empty());
-    assert_eq!(tick(a.as_mut(), 31 * S)[0].1.v, Value::Bool(false));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn alarm_on_bad() {
-    let e = env().await;
-    let bad = m(0.0, Quality::Bad, 5);
-    let mut hold = build("alarm", &[("high", Value::Float(1.0))]);
-    feed(hold.as_mut(), &e.io, "in", g(5.0, 1));
-    assert!(
-        feed(hold.as_mut(), &e.io, "in", bad.clone()).is_empty(),
-        "hold"
-    );
-    let mut clear = build(
-        "alarm",
-        &[("high", Value::Float(1.0)), ("on_bad", "clear".into())],
-    );
-    feed(clear.as_mut(), &e.io, "in", g(5.0, 1));
-    assert_eq!(
-        feed(clear.as_mut(), &e.io, "in", bad.clone())[0].1.v,
-        Value::Bool(false)
-    );
-    let mut raise = build(
-        "alarm",
-        &[("high", Value::Float(1.0)), ("on_bad", "raise".into())],
-    );
-    assert_eq!(
-        feed(raise.as_mut(), &e.io, "in", bad)[0].1.v,
-        Value::Bool(true)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn latch_manual_and_auto() {
     let e = env().await;
     let mut man = build("latch", &[]);
@@ -424,15 +321,6 @@ async fn expression_state_persists_and_restores() {
 #[tokio::test(flavor = "multi_thread")]
 async fn state_round_trips() {
     let e = env().await;
-    // alarm
-    let mut a = build("alarm", &[("high", Value::Float(1.0))]);
-    feed(a.as_mut(), &e.io, "in", g(5.0, 1));
-    let mut a2 = build("alarm", &[("high", Value::Float(1.0))]);
-    a2.restore(&a.state().unwrap());
-    assert!(
-        feed(a2.as_mut(), &e.io, "in", g(5.0, 2)).is_empty(),
-        "already active"
-    );
     // latch
     let mut l = build("latch", &[]);
     feed(l.as_mut(), &e.io, "in", m(true, Quality::Good, 1));
@@ -489,24 +377,6 @@ async fn parameter_ports_of_the_older_types() {
     assert_eq!(feed(d.as_mut(), &e.io, "in", g(16.0, 3)).len(), 1);
     feed(d.as_mut(), &e.io, "in.pct", g(50.0, 1));
     assert_eq!(param(d.as_ref(), "pct"), Some(Value::Float(50.0)));
-    // alarm: high, and a delay that needs the clock it had none of
-    let mut a = build("alarm", &[("high", Value::UInt(10))]);
-    assert_eq!(a.tick_every(), None);
-    feed(a.as_mut(), &e.io, "in.high", g(20.0, 1));
-    assert!(feed(a.as_mut(), &e.io, "in", g(15.0, 1)).is_empty());
-    feed(a.as_mut(), &e.io, "in.delay_s", g(1.0, 1));
-    assert_eq!(a.tick_every(), Some(Duration::from_millis(50)));
-    feed(a.as_mut(), &e.io, "in.delay_s", g(-1.0, 1));
-    assert_eq!(param(a.as_ref(), "delay_s"), Some(Value::Float(1.0)));
-    assert!(
-        feed(a.as_mut(), &e.io, "in", g(25.0, S)).is_empty(),
-        "delayed"
-    );
-    assert_eq!(tick(a.as_mut(), 2 * S + 1)[0].1.v, Value::Bool(true));
-    for p in ["low", "hysteresis", "return_delay_s"] {
-        feed(a.as_mut(), &e.io, &format!("in.{p}"), g(2.0, 1));
-        assert_eq!(param(a.as_ref(), p), Some(Value::Float(2.0)), "{p}");
-    }
     // delay: ms
     let mut dl = build("delay", &[("ms", Value::UInt(50))]);
     feed(dl.as_mut(), &e.io, "in.ms", g(5.0, 1));

@@ -3,7 +3,7 @@
 //!
 //! The expected values come from the documents, not from the code: `docs/flow-blocks.md`
 //! (the logic blocks) and `spec/06-flow-def.md`. The older node types (`expression`, `filter`,
-//! `latch`, `delay`, `scale`, `deadband`, `window`, `alarm`, `timer`, `const`) are described
+//! `latch`, `delay`, `scale`, `deadband`, `window`, `timer`, `const`) are described
 //! there only by name; their cases follow the catalog's descriptions (`src/catalog.rs`).
 //!
 //! A case is one row of [`cases`]: a type, its config and a list of steps (samples, clock
@@ -3438,43 +3438,6 @@ fn older() -> Vec<Case> {
                 feed_m("in", msg(n(1), Quality::Good, 1_400_000)),
                 Tick(2_000_000),
                 Sent("out", num(3.0)),
-            ],
-        ),
-        // alarm: true while above high or below low, with hysteresis and delays; an event
-        sq(
-            "alarm",
-            vec![("high", n(10)), ("hysteresis", n(2))],
-            vec![
-                feed_m("in", msg(n(11), Quality::Good, 5)),
-                Sent("out", val(b(true))),
-                Sent(
-                    "event",
-                    pred("a rising edge at 11", |v| {
-                        get(v, "edge") == Some(&s("rising"))
-                            && get(v, "value").and_then(as_num) == Some(11.0)
-                    }),
-                ),
-                feed("in", n(9)),
-                Quiet("out"),
-                feed("in", n(7)),
-                Sent("out", val(b(false))),
-            ],
-        ),
-        sq(
-            "alarm",
-            vec![("low", n(0))],
-            vec![feed("in", n(-1)), Sent("out", val(b(true)))],
-        ),
-        sq(
-            "alarm",
-            vec![("high", n(10)), ("delay_s", n(1))],
-            vec![
-                feed_m("in", msg(n(11), Quality::Good, 1_000_000)),
-                Quiet("out"),
-                Tick(1_500_000),
-                Quiet("out"),
-                Tick(2_000_000),
-                Sent("out", val(b(true))),
             ],
         ),
     ]
