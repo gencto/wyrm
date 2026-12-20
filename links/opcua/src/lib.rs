@@ -255,10 +255,12 @@ impl Params for Client {
                         "identity certificate needs user_cert_pem and user_key_pem",
                     ));
                 }
-                let cert = opcua::crypto::X509::from_pem(p.user_cert_pem.as_bytes())
-                    .map_err(|_| bad("user_cert_pem", "not a PEM certificate"))?;
+                let cert = opcua::crypto::X509::from_pem(p.user_cert_pem.as_bytes()).map_err(
+                    |opcua::crypto::X509Error| bad("user_cert_pem", "not a PEM certificate"),
+                )?;
+                // the library's error is a bare name (`PKeyError`), never the key
                 let key = opcua::crypto::PrivateKey::from_pem(p.user_key_pem.as_bytes())
-                    .map_err(|_| bad("user_key_pem", "not a PEM RSA private key"))?;
+                    .map_err(|e| bad("user_key_pem", format!("not a PEM RSA private key ({e})")))?;
                 if !pki::key_matches(&cert, &key) {
                     return Err(bad("user_key_pem", "does not belong to user_cert_pem"));
                 }
@@ -271,16 +273,18 @@ impl Params for Client {
         }
         if !p.cert_pem.is_empty() {
             let cert = opcua::crypto::X509::from_pem(p.cert_pem.as_bytes())
-                .map_err(|_| bad("cert_pem", "not a PEM certificate"))?;
+                .map_err(|opcua::crypto::X509Error| bad("cert_pem", "not a PEM certificate"))?;
+            // the library's error is a bare name (`PKeyError`), never the key
             let key = opcua::crypto::PrivateKey::from_pem(p.key_pem.as_bytes())
-                .map_err(|_| bad("key_pem", "not a PEM RSA private key"))?;
+                .map_err(|e| bad("key_pem", format!("not a PEM RSA private key ({e})")))?;
             if !pki::key_matches(&cert, &key) {
                 return Err(bad("key_pem", "does not belong to cert_pem"));
             }
         }
         if !p.server_cert_pem.is_empty() {
-            opcua::crypto::X509::from_pem(p.server_cert_pem.as_bytes())
-                .map_err(|_| bad("server_cert_pem", "not a PEM certificate"))?;
+            opcua::crypto::X509::from_pem(p.server_cert_pem.as_bytes()).map_err(
+                |opcua::crypto::X509Error| bad("server_cert_pem", "not a PEM certificate"),
+            )?;
         }
         if !p.application_uri.contains(':') {
             return Err(bad("application_uri", "expected a URI (urn:…)"));
@@ -1188,7 +1192,9 @@ impl Link for Opcua {
         if let Some(root) = &pki {
             // supplied keys a stopped process left on disk
             let root = root.clone();
-            let _ = tokio::task::spawn_blocking(move || pki::sweep(&root)).await;
+            if let Err(e) = tokio::task::spawn_blocking(move || pki::sweep(&root)).await {
+                tracing::warn!("opc ua: the key sweep did not finish: {e}");
+            }
         }
         let env = mirror::Env::of(&ctx);
         let kept = ctx.clone();

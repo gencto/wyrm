@@ -90,8 +90,11 @@ impl Drop for ClientSession {
             Ok(rt) if alive => {
                 let session = self.session.clone();
                 rt.spawn(async move {
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(2), session.disconnect()).await;
+                    match tokio::time::timeout(Duration::from_secs(2), session.disconnect()).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => debug!("opc ua: disconnect: {e}"),
+                        Err(e) => debug!("opc ua: disconnect: {e}"),
+                    }
                     task.abort();
                 });
             }
@@ -335,10 +338,12 @@ fn identity(conn: &Conn) -> Result<IdentityToken, DriverError> {
         Identity::Anonymous => IdentityToken::Anonymous,
         Identity::Username => IdentityToken::new_user_name(p.username.clone(), p.password.clone()),
         Identity::Certificate => {
-            let cert = X509::from_pem(p.user_cert_pem.as_bytes())
-                .map_err(|_| transport("user_cert_pem: not a PEM certificate"))?;
+            let cert = X509::from_pem(p.user_cert_pem.as_bytes()).map_err(
+                |opcua::crypto::X509Error| transport("user_cert_pem: not a PEM certificate"),
+            )?;
+            // the library's error is a bare name (`PKeyError`), never the key
             let key = PrivateKey::from_pem(p.user_key_pem.as_bytes())
-                .map_err(|_| transport("user_key_pem: not a PEM RSA private key"))?;
+                .map_err(|e| transport(format!("user_key_pem: not a PEM RSA private key ({e})")))?;
             IdentityToken::new_x509(cert, key)
         }
     })
@@ -467,7 +472,9 @@ impl ClientSession {
                 match events.next().await {
                     Some(Ok(SessionPollResult::Reconnected(_))) => {
                         if let Some(tx) = up.take() {
-                            let _ = tx.send(Ok(()));
+                            if tx.send(Ok(())).is_err() {
+                                debug!("opc ua: connected, but the opener has gone");
+                            }
                         }
                     }
                     Some(Ok(SessionPollResult::ConnectionLost(code))) => break code,
@@ -482,9 +489,13 @@ impl ClientSession {
             };
             debug!("opc ua session ended: {end}");
             if let Some(tx) = up.take() {
-                let _ = tx.send(Err(end));
+                if tx.send(Err(end)).is_err() {
+                    debug!("opc ua: the opener has gone");
+                }
             }
-            let _ = dead_tx.send(Some(end));
+            if dead_tx.send(Some(end)).is_err() {
+                debug!("opc ua: the session has gone");
+            }
         });
         let mut guard = AbortOnDrop(Some(task));
         match up_rx.await {
@@ -866,10 +877,14 @@ impl ClientSession {
                 for rd in r.references.unwrap_or_default() {
                     if found.len() >= limit {
                         if !r.continuation_point.is_null() {
-                            let _ = self
+                            // release the server's continuation point
+                            if let Err(e) = self
                                 .session
                                 .browse_next(true, &[r.continuation_point])
-                                .await;
+                                .await
+                            {
+                                debug!("opc ua: browse: continuation point not released: {e}");
+                            }
                         }
                         break 'outer;
                     }
@@ -965,7 +980,7 @@ impl ClientSession {
             self.client.get_server_endpoints_from_url(self.url.as_str()),
         )
         .await
-        .map_err(|_| LinkError::timeout("get_endpoints"))?
+        .map_err(|tokio::time::error::Elapsed { .. }| LinkError::timeout("get_endpoints"))?
         .map_err(|e| {
             LinkError::new(
                 Status::InvalidParameter,

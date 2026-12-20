@@ -334,7 +334,9 @@ pub async fn spawn(opts: Options) -> std::io::Result<Sim> {
             loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 n += 1.0;
-                let _ = nm.set_value(&subs, &dbl, None, DataValue::new_now(n));
+                if let Err(e) = nm.set_value(&subs, &dbl, None, DataValue::new_now(n)) {
+                    tracing::warn!("opc ua sim: Double not set: {e}");
+                }
             }
         })
     };
@@ -380,12 +382,14 @@ impl Sim {
 
     /// Set variable `name` on the server.
     pub fn set(&self, name: &str, v: impl Into<Variant>) {
-        let _ = self.nm.set_value(
+        if let Err(e) = self.nm.set_value(
             self.handle.subscriptions(),
             &self.node(name),
             None,
             DataValue::new_now(v.into()),
-        );
+        ) {
+            tracing::warn!("opc ua sim: {name} not set: {e}");
+        }
     }
 
     /// Make every read of `Slow` wait `d` before it answers (a slow
@@ -437,7 +441,10 @@ impl Sim {
         self.handle.cancel();
         for t in self.tasks.drain(..) {
             t.abort();
-            let _ = t.await;
+            match t.await {
+                Err(e) if !e.is_cancelled() => tracing::warn!("opc ua sim: a task failed: {e}"),
+                Ok(()) | Err(_) => {}
+            }
         }
     }
 }

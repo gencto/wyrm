@@ -37,7 +37,7 @@
 //! the next `prepare` would otherwise forget the certificate and trust any
 //! server, with a full session (and the user's credentials) each time.
 
-use opcua::crypto::{CertificateStore, PrivateKey, X509Data, X509};
+use opcua::crypto::{CertificateStore, PrivateKey, X509Data, X509Error, X509};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -240,7 +240,7 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
     let trust_unknown = match r.trust {
         Trust::Pin(pem) => {
             let pin = X509::from_pem(pem.as_bytes())
-                .map_err(|_| "server_cert_pem: not a PEM certificate".to_owned())?;
+                .map_err(|X509Error| "server_cert_pem: not a PEM certificate".to_owned())?;
             let name = CertificateStore::cert_file_name(&pin);
             // Only the pin is trusted; the rejected list is checked first,
             // so the pin leaves it.
@@ -443,9 +443,10 @@ pub fn key_matches(cert: &X509, key: &PrivateKey) -> bool {
 /// certificate's is refused. The key's content never enters an error.
 fn own_from_pem(root: &Path, cert_pem: &str, key_pem: &str) -> Result<KeyLease, String> {
     let cert = X509::from_pem(cert_pem.as_bytes())
-        .map_err(|_| "cert_pem: not a PEM certificate".to_owned())?;
+        .map_err(|X509Error| "cert_pem: not a PEM certificate".to_owned())?;
+    // the library's error is a bare name (`PKeyError`), never the key
     let key = PrivateKey::from_pem(key_pem.as_bytes())
-        .map_err(|_| "key_pem: not a PEM RSA private key".to_owned())?;
+        .map_err(|e| format!("key_pem: not a PEM RSA private key ({e})"))?;
     if !key_matches(&cert, &key) {
         return Err("key_pem does not belong to cert_pem (another public key)".to_owned());
     }
