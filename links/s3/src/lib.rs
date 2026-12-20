@@ -332,7 +332,9 @@ async fn read_part(src: &std::path::Path, offset: u64, len: u64) -> Result<Bytes
     tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
         let mut f = std::fs::File::open(&p)?;
         f.seek(SeekFrom::Start(offset))?;
-        let mut buf = vec![0u8; len as usize];
+        let len = usize::try_from(len)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let mut buf = vec![0u8; len];
         f.read_exact(&mut buf)?;
         Ok(buf)
     })
@@ -593,7 +595,9 @@ impl Backend for S3Store {
                     } else {
                         dir.path.len() + 1
                     };
-                    let shown: Vec<&str> = path[rel_start..]
+                    let shown: Vec<&str> = path
+                        .get(rel_start..)
+                        .unwrap_or_default()
                         .split('/')
                         .take(limits.max_depth)
                         .collect();
@@ -740,9 +744,16 @@ impl Backend for S3Store {
             Err(err) => {
                 // the parts sent must not stay (they cost storage)
                 let q = [("uploadId".to_owned(), upload.clone())];
-                let _ = self
+                match self
                     .send(Method::DELETE, &key, &q, &[], Bytes::new(), MAX_LISTING)
-                    .await;
+                    .await
+                {
+                    Ok(r) if r.ok() || r.status == 404 => {}
+                    Ok(r) => {
+                        tracing::info!(key = %key, "abort of a failed upload: HTTP {}", r.status)
+                    }
+                    Err(e) => tracing::info!(key = %key, "abort of a failed upload: {e}"),
+                }
                 Err(err)
             }
         };
