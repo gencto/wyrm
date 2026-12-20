@@ -640,7 +640,7 @@ async fn flow_progress_steps_follow_action_blocks() {
     );
     spy.abort();
     // a removed flow takes its progress node with it
-    c.invoke_one(&flow, "remove", Value::Null).await.unwrap();
+    c.invoke_one(&flow, "remove", m(&[])).await.unwrap();
     eventually("the progress node gone", 10, || async {
         last_val(&c, &progress).await.is_none().then_some(())
     })
