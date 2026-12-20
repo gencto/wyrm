@@ -500,6 +500,154 @@ async fn flow_action_block_runs_on_trigger_and_reports_events() {
     env.stop().await;
 }
 
+/// ADR 0076: progress steps through wyrmd. Two steps fed by two action blocks' `step` field
+/// against the mock; `dataflows/<id>/progress/main` shows the run `running` while one step is
+/// done and the other pending, then `done`.
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_progress_steps_follow_action_blocks() {
+    let env = Env::start("flow-progress", MOCK).await;
+    let c = env.client().await;
+    let m = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let s = |x: &str| Value::from(x);
+    let at = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(mm) => mm.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let call = |step: &str| {
+        m(&[
+            ("type", s("invoke")),
+            ("path", s("downstream/mock")),
+            ("action", s("count")),
+            ("args", m(&[("n", Value::UInt(2))])),
+            ("step", s(step)),
+        ])
+    };
+    let step =
+        |id: &str, title: &str| m(&[("type", s("step")), ("id", s(id)), ("title", s(title))]);
+    let def = m(&[
+        ("id", s("prog")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            m(&[
+                ("fetch", step("fetch", "Fetch the count")),
+                ("check", step("check", "Check it")),
+                ("call1", call("fetch")),
+                ("call2", call("check")),
+            ]),
+        ),
+        ("permissions", m(&[("maxperm", s("write"))])),
+    ]);
+    let flows = format!("wy/{SITE}/dataflows");
+    let proofs = wyrm_flow::command_targets(&def, SITE)
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            let p = c.proof(&t).unwrap();
+            (t, Value::Bytes(p))
+        })
+        .collect();
+    c.invoke_one(
+        &flows,
+        "deploy",
+        m(&[("def", def), ("proofs", Value::Map(proofs))]),
+    )
+    .await
+    .unwrap();
+    let flow = format!("{flows}/prog");
+    let progress = format!("{flow}/progress/main");
+    // before the first run: idle, every step pending
+    let idle = eventually("the idle progress", 10, || async {
+        last_val(&c, &progress).await
+    })
+    .await;
+    assert_eq!(at(&idle, &["state"]), Some(s("idle")));
+    assert_eq!(at(&idle, &["run"]), Some(Value::UInt(0)));
+    assert_eq!(at(&idle, &["steps", "fetch", "state"]), Some(s("pending")));
+    // `~def` carries the step blocks' params as written (Studio draws the steps from it)
+    let reply = c
+        .session()
+        .get(format!("{flow}/~def"))
+        .await
+        .unwrap()
+        .recv_async()
+        .await
+        .unwrap();
+    let def_back: Value =
+        wyrm_core::codec::from_slice(&reply.result().unwrap().payload().to_bytes()).unwrap();
+    assert_eq!(
+        at(&def_back, &["nodes", "fetch"]),
+        Some(step("fetch", "Fetch the count"))
+    );
+    assert_eq!(at(&def_back, &["nodes", "call2", "step"]), Some(s("check")));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let (seen2, c2, p2) = (seen.clone(), c.clone(), progress.clone());
+    let spy = tokio::spawn(async move {
+        let mut vals = c2.subscribe(&p2).await.unwrap();
+        while let Some(ev) = vals.next().await {
+            if let wyrm_client::ValEvent::Sample { sample, .. } = ev {
+                seen2.lock().unwrap().push(sample.v);
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    c.invoke_one(&flow, "trigger", m(&[("node", s("call1"))]))
+        .await
+        .unwrap();
+    let half = eventually("fetch done, the run running", 10, || async {
+        last_val(&c, &progress)
+            .await
+            .filter(|v| at(v, &["steps", "fetch", "state"]) == Some(s("done")))
+    })
+    .await;
+    assert_eq!(at(&half, &["state"]), Some(s("running")));
+    assert_eq!(at(&half, &["run"]), Some(Value::UInt(1)));
+    assert_eq!(at(&half, &["steps", "check", "state"]), Some(s("pending")));
+    assert!(at(&half, &["steps", "fetch", "start"]).is_some());
+    assert!(at(&half, &["steps", "fetch", "end"]).is_some());
+    c.invoke_one(&flow, "trigger", m(&[("node", s("call2"))]))
+        .await
+        .unwrap();
+    let done = eventually("the run done", 10, || async {
+        last_val(&c, &progress)
+            .await
+            .filter(|v| at(v, &["state"]) == Some(s("done")))
+    })
+    .await;
+    assert_eq!(at(&done, &["steps", "check", "state"]), Some(s("done")));
+    assert!(at(&done, &["end"]).is_some());
+    // the subscription saw the run running, then done
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let states: Vec<Value> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|v| at(v, &["state"]))
+        .collect();
+    let running = states.iter().position(|x| *x == s("running"));
+    let ended = states.iter().rposition(|x| *x == s("done"));
+    assert!(
+        matches!((running, ended), (Some(r), Some(d)) if r < d),
+        "states seen: {states:?}"
+    );
+    spy.abort();
+    // a removed flow takes its progress node with it
+    c.invoke_one(&flow, "remove", Value::Null).await.unwrap();
+    eventually("the progress node gone", 10, || async {
+        last_val(&c, &progress).await.is_none().then_some(())
+    })
+    .await;
+    env.stop().await;
+}
+
 /// ADR 0040 §3: a flow with a custom block through wyrmd. The block comes from the site's
 /// library (`put_block`, `get_block`) and is copied into the definition; its inner nodes run
 /// and show under `<instance>/<inner>`.
