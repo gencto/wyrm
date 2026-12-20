@@ -21,13 +21,14 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+mod decode;
 #[cfg(feature = "sim")]
 pub mod sim;
 
 use auth::{Grant, Tokens};
 use bytes::Bytes;
 use hyper::Method;
-use serde_json::{json, Value as Json};
+use serde_json::json;
 use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 use wyrm_filestore::backend::{join, not_empty, status_error};
@@ -190,18 +191,18 @@ fn segment(name: &str) -> String {
 }
 
 /// An entry of a Drive file below `parent`.
-fn entry(parent: &str, seg: &str, f: &Json) -> Entry {
-    let mime = f["mimeType"].as_str().unwrap_or("");
+fn entry(parent: &str, seg: &str, f: &decode::File) -> Entry {
+    let mime = f.mime_type.as_str();
     let dir = mime == FOLDER_MIME;
     Entry {
         path: join(parent, seg),
-        name: f["name"].as_str().unwrap_or("").to_owned(),
+        name: f.name.clone(),
         dir,
-        size: (!dir).then(|| f["size"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)),
-        modified: f["modifiedTime"].as_str().and_then(parse_rfc3339),
-        etag: f["md5Checksum"].as_str().map(str::to_owned),
+        size: (!dir).then(|| f.size.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0)),
+        modified: f.modified_time.as_deref().and_then(parse_rfc3339),
+        etag: f.md5_checksum.clone(),
         content_type: (!dir && !mime.is_empty()).then(|| mime.to_owned()),
-        id: f["id"].as_str().map(str::to_owned),
+        id: f.id.clone(),
     }
 }
 
@@ -253,9 +254,8 @@ impl GDriveStore {
     }
 
     fn fail(r: &Response, what: &str) -> Error {
-        let j: Json = serde_json::from_slice(&r.body).unwrap_or(Json::Null);
-        let msg = j["error"]["message"].as_str().unwrap_or("");
-        let reason = j["error"]["errors"][0]["reason"].as_str().unwrap_or("");
+        let j: decode::ApiError = decode::body(&r.body).unwrap_or_default();
+        let (msg, reason) = (j.error.message.as_str(), j.reason());
         match (r.status, reason) {
             (401, _) => Error::Auth(format!("{what}: HTTP 401 {msg}")),
             (403 | 429, "rateLimitExceeded" | "userRateLimitExceeded") | (429, _) => {
@@ -265,8 +265,10 @@ impl GDriveStore {
         }
     }
 
-    fn json(r: &Response, what: &str) -> Result<Json, Error> {
-        serde_json::from_slice(&r.body).map_err(|_| Error::Refused(format!("{what}: not JSON")))
+    /// The answer as `T`; another shape is refused, naming what was asked.
+    fn json<T: for<'de> serde::Deserialize<'de>>(r: &Response, what: &str) -> Result<T, Error> {
+        decode::body(&r.body)
+            .ok_or_else(|| Error::Refused(format!("{what}: not the expected JSON")))
     }
 
     /// One page of a folder's children.
@@ -274,7 +276,7 @@ impl GDriveStore {
         &self,
         id: &str,
         page: Option<&str>,
-    ) -> Result<(Vec<Json>, Option<String>), Error> {
+    ) -> Result<(Vec<decode::File>, Option<String>), Error> {
         if !valid_id(id) {
             return Err(Error::Refused(format!("bad folder id {id:?}")));
         }
@@ -295,9 +297,8 @@ impl GDriveStore {
         if !r.ok() {
             return Err(Self::fail(&r, "list"));
         }
-        let j = Self::json(&r, "list")?;
-        let files = j["files"].as_array().cloned().unwrap_or_default();
-        Ok((files, j["nextPageToken"].as_str().map(str::to_owned)))
+        let j: decode::FileList = Self::json(&r, "list")?;
+        Ok((j.files, j.next_page_token))
     }
 
     fn need_id(e: &Entry) -> Result<&str, Error> {
@@ -368,19 +369,20 @@ impl Backend for GDriveStore {
                     ));
                 }
                 // Never echo the key file in an error.
-                let j: Json = serde_json::from_str(&p.service_account_json)
-                    .map_err(|_| bad("service_account_json", "not JSON"))?;
-                let email = j["client_email"]
-                    .as_str()
+                let j: decode::ServiceAccount = serde_json::from_str(&p.service_account_json)
+                    .map_err(|_| bad("service_account_json", "not a service account key (JSON)"))?;
+                let email = j
+                    .client_email
                     .filter(|e| e.contains('@'))
                     .ok_or_else(|| bad("service_account_json", "no client_email"))?;
-                let pem = j["private_key"]
-                    .as_str()
-                    .ok_or_else(|| bad("service_account_json", "no private_key"))?;
-                let key = auth::rsa_key(pem).map_err(|e| bad("service_account_json", e))?;
+                let pem = zeroize::Zeroizing::new(
+                    j.private_key
+                        .ok_or_else(|| bad("service_account_json", "no private_key"))?,
+                );
+                let key = auth::rsa_key(&pem).map_err(|e| bad("service_account_json", e))?;
                 let subject = p.subject.trim();
                 Grant::ServiceAccount {
-                    email: email.to_owned(),
+                    email,
                     key: Box::new(key),
                     subject: (!subject.is_empty()).then(|| subject.to_owned()),
                 }
@@ -447,8 +449,8 @@ impl Backend for GDriveStore {
                 other => other,
             });
         }
-        let j = Self::json(&r, "folder")?;
-        if j["mimeType"].as_str() != Some(FOLDER_MIME) {
+        let j: decode::File = Self::json(&r, "folder")?;
+        if j.mime_type != FOLDER_MIME {
             return Err(Error::Auth(format!("{} is not a folder", self.root_id)));
         }
         Ok(())
@@ -472,8 +474,8 @@ impl Backend for GDriveStore {
                         scan.truncated = true;
                         return Ok(scan);
                     }
-                    let name = f["name"].as_str().unwrap_or("");
-                    let fid = f["id"].as_str().unwrap_or("");
+                    let name = f.name.as_str();
+                    let fid = f.id.as_deref().unwrap_or("");
                     if name.is_empty() || !valid_id(fid) {
                         continue;
                     }
@@ -532,7 +534,7 @@ impl Backend for GDriveStore {
         Ok(entry(
             &parent.path,
             &segment(name),
-            &Self::json(&r, "create folder")?,
+            &Self::json::<decode::File>(&r, "create folder")?,
         ))
     }
 
@@ -591,7 +593,11 @@ impl Backend for GDriveStore {
         let path_seg = existing
             .and_then(|e| e.path.rsplit('/').next().map(str::to_owned))
             .unwrap_or_else(|| segment(name));
-        Ok(entry(&parent.path, &path_seg, &Self::json(&r, "upload")?))
+        Ok(entry(
+            &parent.path,
+            &path_seg,
+            &Self::json::<decode::File>(&r, "upload")?,
+        ))
     }
 
     async fn put_file(
@@ -649,7 +655,11 @@ impl Backend for GDriveStore {
                     let path_seg = existing
                         .and_then(|e| e.path.rsplit('/').next().map(str::to_owned))
                         .unwrap_or_else(|| segment(name));
-                    return Ok(entry(&parent.path, &path_seg, &Self::json(&r, "upload")?));
+                    return Ok(entry(
+                        &parent.path,
+                        &path_seg,
+                        &Self::json::<decode::File>(&r, "upload")?,
+                    ));
                 }
                 // more to send: from where Drive says it has the bytes
                 308 => {
@@ -768,7 +778,8 @@ mod tests {
         assert!(!valid_id(""));
         let f = json!({"id": "f1", "name": "a/b.txt", "mimeType": "text/plain", "size": "12",
                        "modifiedTime": "2024-01-02T03:04:05.000Z"});
-        let e = entry("x", &segment("a/b.txt"), &f);
+        let file = |j| serde_json::from_value::<decode::File>(j).unwrap();
+        let e = entry("x", &segment("a/b.txt"), &file(f));
         assert_eq!(e.path, "x/a_b.txt");
         assert_eq!(e.name, "a/b.txt");
         assert_eq!(e.size, Some(12));
@@ -776,9 +787,12 @@ mod tests {
         let d = entry(
             "",
             "d",
-            &json!({"id": "d1", "name": "d", "mimeType": FOLDER_MIME}),
+            &file(json!({"id": "d1", "name": "d", "mimeType": FOLDER_MIME})),
         );
         assert!(d.dir);
         assert_eq!(d.size, None);
+        // a field of another type fails the file, never reads as empty
+        assert!(serde_json::from_value::<decode::File>(json!({"id": 7})).is_err());
+        assert!(decode::body::<decode::FileList>(br#"{"files": {}}"#).is_none());
     }
 }

@@ -7315,6 +7315,7 @@ dependencies = [
  "rand 0.10.3",
  "ring",
  "rsa 0.10.0",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

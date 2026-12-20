@@ -79,16 +79,17 @@ impl Tokens {
         subject: Option<&str>,
     ) -> Result<String, Error> {
         let iat = now_s();
-        let mut claims = serde_json::json!({
-            "iss": email,
-            "scope": SCOPE,
-            "aud": self.url,
-            "iat": iat,
-            "exp": iat + 3600,
-        });
+        let mut claims = serde_json::Map::from_iter([
+            ("iss".to_owned(), Json::from(email)),
+            ("scope".to_owned(), Json::from(SCOPE)),
+            ("aud".to_owned(), Json::from(self.url.as_str())),
+            ("iat".to_owned(), Json::from(iat)),
+            ("exp".to_owned(), Json::from(iat + 3600)),
+        ]);
         if let Some(s) = subject {
-            claims["sub"] = Json::String(s.to_owned());
+            claims.insert("sub".to_owned(), Json::from(s));
         }
+        let claims = Json::Object(claims);
         let head = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
         let body = URL_SAFE_NO_PAD.encode(claims.to_string());
         let signing = format!("{head}.{body}");
@@ -142,24 +143,24 @@ impl Tokens {
             .header("accept", "application/json")
             .body(form.into_bytes());
         let r = self.http.send(&req, self.timeout, 64 * 1024).await?;
-        let j: Json = serde_json::from_slice(&r.body).unwrap_or(Json::Null);
+        let j: crate::decode::Token = crate::decode::body(&r.body).unwrap_or_default();
         if !r.ok() {
             // `error` and `error_description` name the problem, never a secret
-            let e = j["error"].as_str().unwrap_or("");
-            let d = j["error_description"].as_str().unwrap_or("");
+            let (e, d) = (&j.error, &j.error_description);
             return Err(match r.status {
                 400 | 401 | 403 => Error::Auth(format!("token: HTTP {} {e} {d}", r.status)),
                 _ => Error::Unreachable(format!("token: HTTP {} {e}", r.status)),
             });
         }
-        let token = j["access_token"]
-            .as_str()
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| Error::Auth("token: no access_token in the reply".into()))?;
-        let life = j["expires_in"].as_u64().unwrap_or(3600).clamp(1, 86_400);
+        let token = zeroize::Zeroizing::new(
+            j.access_token
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| Error::Auth("token: no access_token in the reply".into()))?,
+        );
+        let life = j.expires_in.unwrap_or(3600).clamp(1, 86_400);
         // renew a minute early, or halfway through a short life
         let keep = life - (life / 2).min(60);
-        let t = zeroize::Zeroizing::new(token.to_owned());
+        let t = token;
         *c = Some((t.clone(), Instant::now() + Duration::from_secs(keep)));
         Ok(t)
     }
