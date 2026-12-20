@@ -1397,3 +1397,234 @@ async fn flow_preview_streams_a_draft_and_writes_nothing() {
     spy.abort();
     env.stop().await;
 }
+
+/// ADR 0077 through a real `wyrmd`: a table editor changes a table variable on a trigger and
+/// the edited table survives a restart of the broker; an editor of a live (wired) variable is
+/// refused; a filter takes its threshold from a wire; a join reads `left` and `right`.
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_table_editors_filter_and_join() {
+    let dir = temp_dir("flow-tables");
+    let env = Env::start_in(&dir, "").await;
+    let c = env.client().await;
+    let m = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let s = |x: &str| Value::from(x);
+    let edge = |a: &str, b: &str| Value::Array(vec![s(a), s(b)]);
+    let publish = |n: &str| m(&[("type", s("publish")), ("node", s(n))]);
+    let table = |columns: &[&str], rows: &[&[Value]]| {
+        m(&[
+            (
+                "columns",
+                Value::Array(columns.iter().map(|c| s(c)).collect()),
+            ),
+            (
+                "rows",
+                Value::Array(
+                    rows.iter()
+                        .map(|r| {
+                            Value::Map(
+                                columns
+                                    .iter()
+                                    .zip(r.iter())
+                                    .map(|(c, v)| ((*c).to_owned(), v.clone()))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    };
+    let variable = |v: Value| m(&[("type", s("table")), ("value", v)]);
+    let def = m(&[
+        ("id", s("tb")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            m(&[
+                // a table the flow edits
+                (
+                    "plan",
+                    variable(table(
+                        &["name", "kw"],
+                        &[&[s("pump"), Value::Int(3)], &[s("fan"), Value::Int(7)]],
+                    )),
+                ),
+                (
+                    "add",
+                    m(&[
+                        ("type", s("table_add_row")),
+                        ("table", s("plan")),
+                        ("row", m(&[("name", s("boiler")), ("kw", Value::Int(40))])),
+                    ]),
+                ),
+                // a live table: its `in` is wired
+                (
+                    "src",
+                    variable(table(&["name", "kw"], &[&[s("live"), Value::Int(1)]])),
+                ),
+                ("live", variable(table(&["name", "kw"], &[]))),
+                (
+                    "add_live",
+                    m(&[
+                        ("type", s("table_add_row")),
+                        ("table", s("live")),
+                        ("row", m(&[("name", s("x"))])),
+                    ]),
+                ),
+                // a filter whose threshold comes from a wire
+                (
+                    "limit",
+                    m(&[("type", s("number")), ("value", Value::Int(5))]),
+                ),
+                (
+                    "big",
+                    m(&[
+                        ("type", s("table_filter")),
+                        (
+                            "conditions",
+                            Value::Array(vec![m(&[
+                                ("column", s("kw")),
+                                ("op", s("gt")),
+                                ("value", Value::Int(1000)),
+                            ])]),
+                        ),
+                    ]),
+                ),
+                // a join of the edited table with a second one
+                (
+                    "zones",
+                    variable(table(
+                        &["device", "zone"],
+                        &[&[s("pump"), s("A")], &[s("boiler"), s("B")]],
+                    )),
+                ),
+                (
+                    "join",
+                    m(&[
+                        ("type", s("table_join")),
+                        ("left_column", s("name")),
+                        ("right_column", s("device")),
+                        ("join", s("inner")),
+                    ]),
+                ),
+                ("table", publish("table")),
+                ("ok", publish("ok")),
+                ("refused", publish("refused")),
+                ("over", publish("over")),
+                ("joined", publish("joined")),
+                ("live_out", publish("live_out")),
+            ]),
+        ),
+        (
+            "edges",
+            Value::Array(vec![
+                edge("plan.out", "table.in"),
+                edge("add.ok", "ok.in"),
+                edge("src.out", "live.in"),
+                edge("live.out", "live_out.in"),
+                edge("add_live.error", "refused.in"),
+                edge("plan.out", "big.in"),
+                edge("limit.out", "big.value.0"),
+                edge("big.out", "over.in"),
+                edge("plan.out", "join.left"),
+                edge("zones.out", "join.right"),
+                edge("join.out", "joined.in"),
+            ]),
+        ),
+    ]);
+    let flows = format!("wy/{SITE}/dataflows");
+    c.invoke_one(&flows, "deploy", m(&[("def", def)]))
+        .await
+        .unwrap();
+    let node = |n: &str| format!("{flows}/tb/nodes/{n}");
+    // the cells of `column` in the rows of a published table
+    let column = |v: Option<Value>, column: &str| -> Option<Vec<Value>> {
+        let Some(Value::Map(t)) = v else { return None };
+        let Some(Value::Array(rows)) = t.get("rows") else {
+            return None;
+        };
+        Some(
+            rows.iter()
+                .map(|r| match r {
+                    Value::Map(r) => r.get(column).cloned().unwrap_or(Value::Null),
+                    _ => Value::Null,
+                })
+                .collect(),
+        )
+    };
+    let names = |n: &'static str, want: &'static [&'static str], what: &'static str| {
+        let (c, key) = (c.clone(), node(n));
+        async move {
+            eventually(what, 10, || async {
+                let got = column(last_val(&c, &key).await, "name")?;
+                (got == want.iter().map(|w| Value::from(*w)).collect::<Vec<_>>()).then_some(())
+            })
+            .await;
+        }
+    };
+    names("table", &["pump", "fan"], "the table at start").await;
+    // the wired threshold (5), not the constant (1000)
+    names("over", &["fan"], "the rows over the wired limit").await;
+    names("joined", &["pump"], "the join at start").await;
+    assert!(
+        last_val(&c, &node("ok")).await.is_none(),
+        "no edit at start"
+    );
+
+    // a trigger adds a row; the filter and the join follow the variable
+    c.invoke_one(&format!("{flows}/tb"), "trigger", m(&[("node", s("add"))]))
+        .await
+        .unwrap();
+    names("table", &["pump", "fan", "boiler"], "a row added").await;
+    names("over", &["fan", "boiler"], "the filter after the edit").await;
+    names("joined", &["pump", "boiler"], "the join after the edit").await;
+    let zones = column(last_val(&c, &node("joined")).await, "zone").unwrap();
+    assert_eq!(zones, [s("A"), s("B")]);
+    let ok = eventually("add.ok", 10, || async { last_val(&c, &node("ok")).await }).await;
+    assert!(
+        matches!(&ok, Value::Map(e) if e.get("rows") == Some(&Value::UInt(1))),
+        "{ok:?}"
+    );
+
+    // the editor of the live variable is refused, and the variable keeps its table
+    names("live_out", &["live"], "the live table").await;
+    c.invoke_one(
+        &format!("{flows}/tb"),
+        "trigger",
+        m(&[("node", s("add_live"))]),
+    )
+    .await
+    .unwrap();
+    let refused = eventually("add_live.error", 10, || async {
+        last_val(&c, &node("refused")).await
+    })
+    .await;
+    let Value::Map(refused) = refused else {
+        panic!("an event")
+    };
+    assert_eq!(refused.get("event"), Some(&s("error")));
+    assert_eq!(
+        refused.get("code"),
+        Some(&Value::UInt(u64::from(
+            wyrm_core::Status::NotSupported.code()
+        )))
+    );
+    names("live_out", &["live"], "the live table after the refusal").await;
+
+    // the edited table survives a restart of the broker
+    env.stop().await;
+    let env = Env::start_in(&dir, "").await;
+    let c = env.client().await;
+    eventually("the edited table after a restart", 20, || async {
+        let got = column(last_val(&c, &node("table")).await, "name")?;
+        (got == [s("pump"), s("fan"), s("boiler")]).then_some(())
+    })
+    .await;
+    env.stop().await;
+}
