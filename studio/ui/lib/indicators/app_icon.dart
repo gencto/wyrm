@@ -32,7 +32,6 @@ enum AppIcon {
   blockAbs('block_abs'),
   blockAcos('block_acos'),
   blockAdd('block_add'),
-  blockAlarm('block_alarm'),
   blockAsin('block_asin'),
   blockAtan('block_atan'),
   blockAverage('block_average'),

@@ -10,7 +10,7 @@ import 'package:models/block_type.dart';
 import 'package:models/node_type.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
-import 'support/catalog_0244.dart';
+import 'support/catalog_0245.dart';
 
 /// The types of the catalog that are drawn with their section's sign on
 /// purpose. Empty: every type has a sign of its own. A new type of the
@@ -21,7 +21,7 @@ const _sectionSign = <String>{};
 
 void main() {
   final types = [
-    for (final m in catalog0244())
+    for (final m in catalog0245())
       switch (nodeTypeOf(Value.from(m))) {
         Valid(:final value) => value,
         final Invalid<NodeType> i => fail('$i'),

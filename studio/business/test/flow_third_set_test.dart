@@ -86,15 +86,21 @@ void main() {
       'Data',
       'Tables',
       'Date and time',
-      'Alarms',
       'Outputs',
       'WASM',
+      // an older broker's section (the `alarm` block left in spec 06 0.2.45)
+      'Alarms',
     ]);
     final more = inPaletteOrder([
       NodeType(type: bt('x'), category: 'Vision'),
       ...types.values,
     ]);
-    expect(more.last.type.wire, 'x', reason: 'an unknown section comes last');
+    final at = more.indexWhere((t) => t.type.wire == 'x');
+    expect(
+      more.skip(at).every((t) => t.knownCategory == null),
+      isTrue,
+      reason: 'an unknown section comes after the known ones',
+    );
     // Within a section the catalog's order stays.
     final sources = [
       for (final t in inPaletteOrder(types.values))

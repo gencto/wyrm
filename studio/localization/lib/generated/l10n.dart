@@ -19239,16 +19239,6 @@ class S {
     );
   }
 
-  /// `On bad quality`
-  String get fieldWordOnBadQuality {
-    return Intl.message(
-      'On bad quality',
-      name: 'fieldWordOnBadQuality',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Max samples`
   String get fieldWordMaxSamples {
     return Intl.message(
@@ -19387,11 +19377,6 @@ class S {
       desc: '',
       args: [],
     );
-  }
-
-  /// `Active`
-  String get fieldWordActive {
-    return Intl.message('Active', name: 'fieldWordActive', desc: '', args: []);
   }
 
   /// `Count`

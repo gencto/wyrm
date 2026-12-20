@@ -147,7 +147,6 @@ enum KnownBlock {
   stopwatch('stopwatch'),
   delay('delay'),
   deadband('deadband'),
-  alarm('alarm'),
   if_('if'),
   case_('case'),
   router('router'),

@@ -15,7 +15,6 @@ enum BlockCategory {
   data('Data'),
   tables('Tables'),
   dateAndTime('Date and time'),
-  alarms('Alarms'),
   outputs('Outputs'),
   wasm('WASM'),
   progress('Progress');

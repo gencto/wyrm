@@ -84,10 +84,6 @@ class $AssetsSvgIconsGen {
   SvgGenImage get blockAdd =>
       const SvgGenImage('assets/svg/icons/block_add.svg');
 
-  /// File path: assets/svg/icons/block_alarm.svg
-  SvgGenImage get blockAlarm =>
-      const SvgGenImage('assets/svg/icons/block_alarm.svg');
-
   /// File path: assets/svg/icons/block_asin.svg
   SvgGenImage get blockAsin =>
       const SvgGenImage('assets/svg/icons/block_asin.svg');
@@ -933,7 +929,6 @@ class $AssetsSvgIconsGen {
     blockAbs,
     blockAcos,
     blockAdd,
-    blockAlarm,
     blockAsin,
     blockAtan,
     blockAverage,

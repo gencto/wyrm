@@ -3027,7 +3027,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "fieldWordAbsoluteChange": MessageLookupByLibrary.simpleMessage(
       "Absolute change",
     ),
-    "fieldWordActive": MessageLookupByLibrary.simpleMessage("Active"),
     "fieldWordAlive": MessageLookupByLibrary.simpleMessage("Alive"),
     "fieldWordAllowBadQuality": MessageLookupByLibrary.simpleMessage(
       "Allow bad quality",
@@ -3053,9 +3052,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "fieldWordMeta": MessageLookupByLibrary.simpleMessage("Meta"),
     "fieldWordNode": MessageLookupByLibrary.simpleMessage("Node"),
     "fieldWordOffset": MessageLookupByLibrary.simpleMessage("Offset"),
-    "fieldWordOnBadQuality": MessageLookupByLibrary.simpleMessage(
-      "On bad quality",
-    ),
     "fieldWordOperation": MessageLookupByLibrary.simpleMessage("Operation"),
     "fieldWordOrder": MessageLookupByLibrary.simpleMessage("Word order"),
     "fieldWordOutput": MessageLookupByLibrary.simpleMessage("Output"),

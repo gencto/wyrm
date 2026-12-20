@@ -152,9 +152,6 @@ enum BlockGlyph {
   dateMath.type('date_math'),
   dateRange.type('date_range'),
 
-  // Alarms.
-  alarm.type('alarm'),
-
   // Outputs.
   publish.type('publish'),
   set.type('set'),
@@ -182,7 +179,6 @@ enum BlockGlyph {
   groupData.group(),
   groupTables.group(),
   groupDateAndTime.group(),
-  groupAlarms.group(),
   groupOutputs.group(),
   groupWasm.group(),
   groupProgress.group(),
@@ -222,7 +218,6 @@ enum BlockGlyph {
     BlockCategory.data => groupData,
     BlockCategory.tables => groupTables,
     BlockCategory.dateAndTime => groupDateAndTime,
-    BlockCategory.alarms => groupAlarms,
     BlockCategory.outputs => groupOutputs,
     BlockCategory.wasm => groupWasm,
     BlockCategory.progress => groupProgress,

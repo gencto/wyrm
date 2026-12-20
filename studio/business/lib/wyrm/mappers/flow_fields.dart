@@ -442,7 +442,6 @@ const paramLabels = <BlockCfgKey, FieldWord>{
   BlockCfgKey.node: FieldWord.valueName,
   BlockCfgKey.meta: FieldWord.meta,
   BlockCfgKey.allowBad: FieldWord.allowBadQuality,
-  BlockCfgKey.onBad: FieldWord.onBadQuality,
   BlockCfgKey.maxSamples: FieldWord.maxSamples,
   BlockCfgKey.memoryMb: FieldWord.memoryMb,
   // ADR 0040: behaviours, scopes, the second set of blocks.
@@ -929,7 +928,6 @@ const outputLabelOverrides = <KnownBlock, Map<EnginePort, FieldWord>>{
   KnownBlock.liveliness: {EnginePort.out: FieldWord.alive},
   KnownBlock.invoke: {EnginePort.out: FieldWord.result},
   KnownBlock.stats: {EnginePort.avg: FieldWord.average},
-  KnownBlock.alarm: {EnginePort.out: FieldWord.active},
   KnownBlock.timer: {EnginePort.out: FieldWord.count},
   KnownBlock.constant: {EnginePort.out: FieldWord.value},
 };
@@ -949,7 +947,6 @@ const inspectorOnly = <KnownBlock, Set<BlockCfgKey>>{
 /// of the block, though neither has a default.
 const _oneOf = <KnownBlock, Set<BlockCfgKey>>{
   KnownBlock.deadband: {BlockCfgKey.abs, BlockCfgKey.pct},
-  KnownBlock.alarm: {BlockCfgKey.high, BlockCfgKey.low},
 };
 
 /// What a field named [name] of a block of [type] reads in Studio: the

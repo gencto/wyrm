@@ -3056,7 +3056,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "fieldWordAbsoluteChange": MessageLookupByLibrary.simpleMessage(
       "Абсолютна зміна",
     ),
-    "fieldWordActive": MessageLookupByLibrary.simpleMessage("Активна"),
     "fieldWordAlive": MessageLookupByLibrary.simpleMessage("На зв’язку"),
     "fieldWordAllowBadQuality": MessageLookupByLibrary.simpleMessage(
       "Дозволити погану якість",
@@ -3084,9 +3083,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "fieldWordMeta": MessageLookupByLibrary.simpleMessage("Метадані"),
     "fieldWordNode": MessageLookupByLibrary.simpleMessage("Вузол"),
     "fieldWordOffset": MessageLookupByLibrary.simpleMessage("Зсув"),
-    "fieldWordOnBadQuality": MessageLookupByLibrary.simpleMessage(
-      "За поганої якості",
-    ),
     "fieldWordOperation": MessageLookupByLibrary.simpleMessage("Операція"),
     "fieldWordOrder": MessageLookupByLibrary.simpleMessage("Порядок слів"),
     "fieldWordOutput": MessageLookupByLibrary.simpleMessage("Вихід"),

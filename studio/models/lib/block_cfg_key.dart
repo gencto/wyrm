@@ -39,7 +39,6 @@ enum BlockCfgKey {
   msg('msg'),
   ms('ms'),
   meta('meta'),
-  onBad('on_bad'),
   maxSamples('max_samples'),
   memoryMb('memory_mb'),
   trigger('trigger'),
@@ -50,8 +49,6 @@ enum BlockCfgKey {
   // Parameters the editor places or orders itself (flow-editor.md §3, §19).
   deadband('deadband'),
   limit('limit'),
-  high('high'),
-  low('low'),
   then_('then'),
   else_('else'),
   strict('strict'),
