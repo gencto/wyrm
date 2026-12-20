@@ -106,7 +106,7 @@
     "crates/wyrm-flow/src/scope.rs": 4,
     "crates/wyrm-flow/src/sources.rs": 3,
     "crates/wyrm-flow/src/watch.rs": 10,
-    "crates/wyrm-gateway-client/src/lib.rs": 45,
+    "crates/wyrm-gateway-client/src/lib.rs": 1,
     "crates/wyrm-gateway/src/approve.rs": 17,
     "crates/wyrm-gateway/src/http.rs": 13,
     "crates/wyrm-gateway/src/oauth.rs": 8,
