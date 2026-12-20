@@ -382,6 +382,40 @@ a `Patch<T>`: the field of an `edit` that can take a value away (absent
 `Keep`, `null` `Clear`, a value `Set`; its param-meta says `"clears": true`;
 spec 02/05 0.2.38, `docs/links.md`).
 
+**Stored and replicated records** (decided 2026-12-20, owner's delegation:
+a replicated page, a store's record, a backup's secrets, a link's params as
+the broker reads them, another component's answer). Each shape has one reader
+function over `wyrm_core::decode::Record` (`parse_page`, `Rec::from_bytes`,
+`ClassDef::from_value`, `AgentRefs::read`, …): it takes the map once and
+gives the struct. It is named `parse_*`, `read` or `from_value`, never
+`decode` with a `Value` parameter (that name is the action's struct's, C12).
+A field is `r.req(…)` (required), `r.opt(…)` (absent or `null` is none) or
+`r.or(…, default)`; a list is `r.req_list`/`r.list`/`r.records`/`r.items`, a
+map of one type `decode::map_of`, a fixed row `decode::row` + `decode::slot`,
+a wire code `decode::code`. A name the reader does not know is left: a peer,
+a store or a backup of another version adds names, and an older one lacks the
+optional ones, so both must still read (a standby and its active, a backup
+restored on a newer broker). A known name of the wrong type is refused with
+its path (`records[0][1]: expected bytes of its length`, `watches[0].params:
+expected a map`): before, it read as the default with no word. The caller
+decides what a refused record costs: a page or a list drops that entry and
+says so (the alarm's store, the storage's records at open), a whole answer is
+an error (a replicated page, `secrets.bin`, a restore), and a claim of another
+process keeps every other field (a link's audit event, rule 10). A JSON
+document (rule 5: a user's file, the router ACL, the guard stamp) is a
+`#[derive(serde::Deserialize)]` struct instead, with the same tolerance of
+extra names.
+
+Why no derive: `#[derive(Args)]` refuses a name that is no field, which is
+right for an action (a caller's typo) and wrong for a record (another
+version's field would break replication and restores); a second derive that
+leaves unknown names would hold one shape per struct, as the reader does, and
+add a macro to keep in step with `Args` for no check the reader lacks. The
+readers need no exemption: `Record`'s calls match none of C4's or C12's
+patterns, so a hand read beside them still counts. A crate of C12 imports the
+reader's helpers from `wyrm_core::decode` (it re-exports `ArgValue`, `Fault`
+and `by_name`), since C12 counts the word `args`.
+
 **Why.** **T3**: ≈508 `Some(Value::…(` matches and ≈343 `.get("literal")`
 reads; the schema is declared twice (`ParamMeta`, which the SDK validates, and
 the hand reads, which can disagree with it). For stored maps no check runs
@@ -457,9 +491,13 @@ is `X::action()`); a change of an action's declared parameters
 (`a.params.insert(…)`, `.entry`, `.retain`, `.values_mut()`, `&mut a.params`,
 `a.params = …`); a decoder written by hand (`impl Args for`, `fn decode(v:
 Value)`). A file named `decode.rs` is no decoder module inside a crate of
-C12: C4 counts its reads. The readers of a stored map in such a crate have
-names of their own (`stored_str`, `stored_u64`, `stored_seconds`, `AlarmType::stored(m, "type")`, … in `links/alarm`: the store,
-an import, the link's params), which C4 counts like the argument helpers. (C4
+C12: C4 counts its reads. A stored map in such a crate is read by a reader
+over `wyrm_core::decode::Record` (above): no field is read by hand there, and
+the script's self-tests hold that such a reader counts 0 for C4 and C12 while
+a `fn decode(v: Value)` beside it still counts. The old readers of
+`links/alarm` (`stored_str`, `stored_u64`, `stored_seconds`,
+`AlarmType::stored(m, "type")`, removed 2026-12-20) are still counted like
+the argument helpers, so they do not come back. (C4
 does not count an arm `Value::Map(m) =>` nor a key
 that is a variable: measured on 2026-11-18, the arm alone would add 580 hits
 outside `wyrm-admin`, mostly codecs and flow blocks. `Value` has no `as_map`
