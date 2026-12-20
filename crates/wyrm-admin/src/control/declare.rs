@@ -44,12 +44,12 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
             .collect();
         node = node.attr("grants", Value::Array(rows));
     }
-    if let Value::Map(m) = decode_params(&def.params) {
-        if let Some(Value::Str(net)) = m.get("net").filter(|v| !matches!(v, Value::Null)) {
-            if !net.trim().is_empty() {
-                node = node.attr("net", net.as_str());
-            }
+    match StoredParams::read(&def.params) {
+        Ok(StoredParams { net: Some(net), .. }) if !net.trim().is_empty() => {
+            node = node.attr("net", net.as_str());
         }
+        Ok(_) => {}
+        Err(e) => warn!(link = %def.id, "params: {e}"),
     }
     node
 }

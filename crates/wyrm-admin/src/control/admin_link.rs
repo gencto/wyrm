@@ -199,19 +199,13 @@ impl Link for Admin {
             return self.set_link_log_level(id, level, &sub_of(who)).await;
         }
         if let ["upstream", site, "enabled"] = path.split('/').collect::<Vec<_>>().as_slice() {
-            let Value::Bool(on) = value else {
-                return Err(LinkError::invalid_parameter("enabled: true or false"));
-            };
+            let on = set_value("enabled", value)?;
             return self.enable_peer(site, on, &sub_of(who)).await;
         }
         if let ["upstream", site, field] = path.split('/').collect::<Vec<_>>().as_slice() {
             let flows = *field == "allow_flow_config";
             if flows || *field == "allow_config" {
-                let Value::Bool(on) = value else {
-                    return Err(LinkError::invalid_parameter(format!(
-                        "{field}: true or false"
-                    )));
-                };
+                let on = set_value(field, value)?;
                 if !flows {
                     return self.allow_config(site, on, &sub_of(who)).await;
                 }
@@ -229,11 +223,7 @@ impl Link for Admin {
         let Some(option) = OptionName::from_name(path) else {
             return Err(LinkError::not_supported(format!("{path}/~set")));
         };
-        let Value::Bool(on) = value else {
-            return Err(LinkError::invalid_parameter(format!(
-                "{path}: true or false"
-            )));
-        };
+        let on = set_value(path, value)?;
         self.ctl
             .apply(Op::SetOption { name: option, on })
             .map_err(rejected)?;

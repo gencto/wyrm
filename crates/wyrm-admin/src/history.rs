@@ -687,9 +687,7 @@ pub(crate) async fn set(
                 .await;
         }
         [group, id, "enabled"] => {
-            let Value::Bool(on) = value else {
-                return Err(LinkError::invalid_parameter("enabled: true or false"));
-            };
+            let on = crate::control::set_value("enabled", value)?;
             ctl.apply(Op::SetWatchEnabled {
                 group: (*group).to_owned(),
                 id: (*id).to_owned(),

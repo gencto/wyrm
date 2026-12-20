@@ -355,6 +355,47 @@ fn decode_params(b: &[u8]) -> Value {
     wyrm_core::codec::from_slice(b).unwrap_or(Value::Map(Default::default()))
 }
 
+/// The value a `~set` writes into the broker's own node `field`, as a `T`
+/// (a switch: `bool`); another type is refused with the field's name.
+pub(crate) fn set_value<T: wyrm_core::decode::ArgValue>(
+    field: &str,
+    value: Value,
+) -> Result<T, LinkError> {
+    wyrm_core::decode::item(field, value).map_err(|e| LinkError::invalid_parameter(e.to_string()))
+}
+
+/// A link's stored params (`LinkDef::params`) as the broker reads them: the
+/// network allowlist `net` (comma-separated text; absent or `null`: none) and
+/// every other name as the link keeps it; a link without params (`null`) has
+/// none. A `net` that is no text is refused with its name, never read as none.
+struct StoredParams {
+    net: Option<String>,
+    rest: BTreeMap<String, Value>,
+}
+
+impl StoredParams {
+    fn read(b: &[u8]) -> Result<Self, wyrm_core::decode::DecodeError> {
+        let mut r = match decode_params(b) {
+            Value::Null => wyrm_core::decode::Record::default(),
+            v => wyrm_core::decode::Record::new(v)?,
+        };
+        Ok(Self {
+            net: r.opt("net")?,
+            rest: r.rest(),
+        })
+    }
+
+    /// The entries of `net`, trimmed, without empty ones.
+    fn net_list(&self) -> Vec<String> {
+        self.net
+            .iter()
+            .flat_map(|n| n.split(','))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+}
+
 pub(crate) fn rejected(e: StateError) -> LinkError {
     match e {
         StateError::Rejected(why) => LinkError::invalid_parameter(why),

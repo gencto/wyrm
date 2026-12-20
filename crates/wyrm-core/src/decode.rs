@@ -9,7 +9,10 @@
 //! default. Unlike an action's arguments, a name that no field takes is left:
 //! a newer writer may add a field that an older reader does not know.
 
-use crate::args::{ArgValue, Fault};
+/// What a reader of records needs of the argument decoders, by this module's
+/// path: a crate whose `args` names an action's arguments only (rule 7, C12)
+/// imports them from here.
+pub use crate::args::{by_name, ArgValue, Fault};
 use crate::value::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -241,6 +244,81 @@ pub fn item<T: ArgValue>(path: &str, mut v: Value) -> Result<T, DecodeError> {
     T::from_value(&mut v).map_err(|fault| DecodeError::new(path, fault))
 }
 
+/// Fields that a record of one shape always holds, in every version that
+/// wrote it: absent and `null` are refused, as [`Record::req`] does for one
+/// value.
+impl Record {
+    /// The field `name` as a list, each element through `f`.
+    pub fn req_list<T>(
+        &mut self,
+        name: &str,
+        f: impl FnMut(String, Value) -> Result<T, DecodeError>,
+    ) -> Result<Vec<T>, DecodeError> {
+        self.opt_list(name, f)?
+            .ok_or_else(|| DecodeError::new(self.path_of(name), Fault::Missing))
+    }
+
+    /// The field `name` as a map of `T` by name.
+    pub fn req_entries<T: ArgValue>(
+        &mut self,
+        name: &str,
+    ) -> Result<BTreeMap<String, T>, DecodeError> {
+        if !self.has(name) {
+            return Err(DecodeError::new(self.path_of(name), Fault::Missing));
+        }
+        self.entries(name)
+    }
+}
+
+/// `v` as a positional record of exactly `N` values (`[lsn, mac, payload]`),
+/// each read by the caller with [`slot`]; `shape` names the row in a refusal.
+pub fn row<const N: usize>(
+    path: &str,
+    v: Value,
+    shape: &'static str,
+) -> Result<[Value; N], DecodeError> {
+    let items = list(path, v, |_, e| Ok(e))?;
+    <[Value; N]>::try_from(items).map_err(|_| DecodeError::new(path, Fault::Type(shape)))
+}
+
+/// The value at index `i` of a [`row`] at `path`, through `f`.
+pub fn slot<T>(
+    path: &str,
+    i: usize,
+    mut v: Value,
+    f: impl FnOnce(&mut Value) -> Result<T, Fault>,
+) -> Result<T, DecodeError> {
+    f(&mut v).map_err(|fault| DecodeError::new(format!("{path}[{i}]"), fault))
+}
+
+/// `v` as a map of `T` by name (`{link: bytes}`).
+pub fn map_of<T: ArgValue>(path: &str, v: Value) -> Result<BTreeMap<String, T>, DecodeError> {
+    item::<BTreeMap<String, Value>>(path, v)?
+        .into_iter()
+        .map(|(k, v)| {
+            let t = item(&join(path, &k), v)?;
+            Ok((k, t))
+        })
+        .collect()
+}
+
+/// Bytes of exactly `N` (a key, a digest, a MAC).
+pub fn byte_array<const N: usize>(v: &mut Value) -> Result<[u8; N], Fault> {
+    match v {
+        Value::Bytes(b) => {
+            <[u8; N]>::try_from(b.as_slice()).map_err(|_| Fault::Type("bytes of its length"))
+        }
+        _ => Err(Fault::Type("bytes")),
+    }
+}
+
+/// A wire code of a `wire_enum!` type (a quality): a whole number that is one
+/// of its codes.
+pub fn code<T: TryFrom<u8>>(v: &mut Value) -> Result<T, Fault> {
+    let c = u8::from_value(v)?;
+    T::try_from(c).map_err(|_| Fault::Type("a known code"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +356,32 @@ mod tests {
         assert!(r.items::<String>("c").unwrap().is_empty());
         assert!(Record::new(Value::from(1u64)).is_err());
         assert_eq!(r.rest().len(), 1);
+    }
+
+    #[test]
+    fn rows_and_required_lists() {
+        let v = Value::Array(vec![Value::UInt(1), Value::Bytes(vec![7; 4])]);
+        let [n, b] = row::<2>("rows[0]", v.clone(), "[n, b]").unwrap();
+        assert_eq!(slot("rows[0]", 0, n, u64::from_value).unwrap(), 1);
+        assert_eq!(slot("rows[0]", 1, b, byte_array::<4>).unwrap(), [7; 4]);
+        let e = row::<3>("rows[0]", v, "[n, b, c]").unwrap_err();
+        assert_eq!(e.to_string(), "rows[0]: expected [n, b, c]");
+        let e = slot("r", 1, Value::Bytes(vec![1]), byte_array::<4>).unwrap_err();
+        assert_eq!(e.to_string(), "r[1]: expected bytes of its length");
+        let mut r = Record::new(map(vec![("x", Value::Array(vec![]))])).unwrap();
+        assert!(r.req_list("x", |_, v| Ok(v)).unwrap().is_empty());
+        let e = r.req_list("y", |_, v| Ok(v)).unwrap_err();
+        assert_eq!(e.to_string(), "y: required");
+        assert_eq!(
+            r.req_entries::<u64>("z").unwrap_err().to_string(),
+            "z: required"
+        );
+        let m = map_of::<u64>("s", map(vec![("a", Value::UInt(1))])).unwrap();
+        assert_eq!(m.get("a"), Some(&1));
+        let e = map_of::<u64>("s", map(vec![("a", Value::Bool(true))])).unwrap_err();
+        assert_eq!(e.to_string(), "s.a: expected a number");
+        assert!(code::<crate::Quality>(&mut Value::UInt(0)).is_ok());
+        assert!(code::<crate::Quality>(&mut Value::UInt(250)).is_err());
     }
 
     #[test]

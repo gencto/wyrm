@@ -41,6 +41,7 @@ use tokio::time::Instant;
 use wyrm_admin::control::replication::{self, STORES};
 use wyrm_admin::secret::{self, CertFiles, Pki};
 use wyrm_core::clock::now_ms;
+use wyrm_core::decode::DecodeError;
 use wyrm_core::Value;
 use wyrm_state::replicate::Follower;
 use zenoh::Session;
@@ -407,8 +408,8 @@ enum SyncError {
     /// The active answered `busy` ([`AskError::Busy`]).
     #[error("busy")]
     Busy,
-    #[error("bad page")]
-    BadPage,
+    #[error("bad page: {0}")]
+    BadPage(#[source] DecodeError),
     /// A followed store was not moved aside after a fork.
     #[error(transparent)]
     Reset(wyrm_state::StateError),
@@ -419,20 +420,20 @@ enum SyncError {
         #[source]
         source: wyrm_state::StateError,
     },
-    #[error("bad changes")]
-    BadChanges,
+    #[error("bad changes: {0}")]
+    BadChanges(#[source] DecodeError),
     #[error(transparent)]
     Storage(#[from] wyrm_storage::Error),
-    #[error("bad history page")]
-    BadHistoryPage,
+    #[error("bad history page: {0}")]
+    BadHistoryPage(#[source] DecodeError),
     #[error(transparent)]
     History(#[from] wyrm_history::store::Error),
     #[error("no history cursor")]
     NoHistoryCursor,
     #[error("no file list")]
     NoFileList,
-    #[error("bad file list")]
-    BadFileList,
+    #[error("bad file list: {0}")]
+    BadFileList(#[source] DecodeError),
     /// One replicated file was not copied.
     #[error("{name}: {source}")]
     File {
@@ -474,8 +475,8 @@ enum FetchError {
     /// The active answered `busy` ([`AskError::Busy`]).
     #[error("busy")]
     Busy,
-    #[error("bad part")]
-    BadPart,
+    #[error("bad part: {0}")]
+    BadPart(#[source] DecodeError),
     #[error("changed while copied")]
     Changed,
     #[error("cannot open (another secrets.key?)")]
@@ -514,7 +515,7 @@ async fn sync_wals(
                     term.saw(t);
                 }
             }
-            let page = replication::parse_page(answer).ok_or(SyncError::BadPage)?;
+            let page = replication::parse_page(answer).map_err(SyncError::BadPage)?;
             if page.chain != s.follower.chain() {
                 // the active's history is not ours (ours has records of a
                 // former active that never reached it): start again
@@ -866,7 +867,7 @@ async fn fetch_file(
             AskError::NoAnswer => FetchError::NoAnswer,
             AskError::Busy => FetchError::Busy,
         })?;
-        let part = replication::parse_part(answer).ok_or(FetchError::BadPart)?;
+        let part = replication::parse_part(answer).map_err(FetchError::BadPart)?;
         if part.total != entry.len || part.name != entry.name {
             return Err(FetchError::Changed);
         }
@@ -920,7 +921,7 @@ async fn sync_files(
             AskError::Busy => SyncError::Busy,
         },
     )?)
-    .ok_or(SyncError::BadFileList)?;
+    .map_err(SyncError::BadFileList)?;
     let listed: std::collections::BTreeSet<&str> = list.iter().map(|f| f.name.as_str()).collect();
     for entry in &list {
         if entry.len > replication::MAX_FILE_LEN {
@@ -999,7 +1000,7 @@ async fn sync_storage(
             replication::MAX_STORAGE_PATHS
         );
         let c =
-            replication::parse_changes(ask(session, &key).await?).ok_or(SyncError::BadChanges)?;
+            replication::parse_changes(ask(session, &key).await?).map_err(SyncError::BadChanges)?;
         let paths = c.put.len() + c.delete.len();
         if let (true, Some(a)) = (c.full, aside.take()) {
             keep_storage(storage, &c.put, a);
@@ -1097,7 +1098,7 @@ async fn sync_history(
         let after = at.as_ref().map_or(0, |c| c.after);
         let key = format!("{prefix}/history/{after}/{}", replication::MAX_HISTORY_ROWS);
         let page = replication::parse_history(ask(session, &key).await?)
-            .ok_or(SyncError::BadHistoryPage)?;
+            .map_err(SyncError::BadHistoryPage)?;
         let sink = format!("{}{:016x}", replication::STANDBY_SINK, page.id);
         if at.as_ref().map(|c| c.id) != Some(page.id) {
             // another active store: its own cursor, from what we confirmed
@@ -2076,10 +2077,14 @@ mod tests {
     fn errors_read_as_before() {
         let state = || wyrm_state::StateError::Rejected("record 5 does not follow 0".into());
         let io = || std::io::Error::other("cause");
+        let shape = || DecodeError::new("last", wyrm_core::args::Fault::Missing);
         for (e, want) in [
             (SyncError::NoAnswer.to_string(), "no answer"),
             (SyncError::Busy.to_string(), "busy"),
-            (SyncError::BadPage.to_string(), "bad page"),
+            (
+                SyncError::BadPage(shape()).to_string(),
+                "bad page: last: required",
+            ),
             (
                 SyncError::Reset(state()).to_string(),
                 "operation rejected: record 5 does not follow 0",
@@ -2092,19 +2097,28 @@ mod tests {
                 .to_string(),
                 "state: operation rejected: record 5 does not follow 0",
             ),
-            (SyncError::BadChanges.to_string(), "bad changes"),
+            (
+                SyncError::BadChanges(shape()).to_string(),
+                "bad changes: last: required",
+            ),
             (
                 SyncError::Storage(wyrm_storage::Error::Io(io())).to_string(),
                 "storage: cause",
             ),
-            (SyncError::BadHistoryPage.to_string(), "bad history page"),
+            (
+                SyncError::BadHistoryPage(shape()).to_string(),
+                "bad history page: last: required",
+            ),
             (
                 SyncError::History(wyrm_history::store::Error::Db("cause".into())).to_string(),
                 "history store: cause",
             ),
             (SyncError::NoHistoryCursor.to_string(), "no history cursor"),
             (SyncError::NoFileList.to_string(), "no file list"),
-            (SyncError::BadFileList.to_string(), "bad file list"),
+            (
+                SyncError::BadFileList(shape()).to_string(),
+                "bad file list: last: required",
+            ),
             (
                 SyncError::File {
                     name: "links/a/token".into(),
@@ -2114,7 +2128,10 @@ mod tests {
                 "links/a/token: digest differs",
             ),
             (FetchError::NoAnswer.to_string(), "no answer"),
-            (FetchError::BadPart.to_string(), "bad part"),
+            (
+                FetchError::BadPart(shape()).to_string(),
+                "bad part: last: required",
+            ),
             (FetchError::Changed.to_string(), "changed while copied"),
             (
                 FetchError::Sealed.to_string(),

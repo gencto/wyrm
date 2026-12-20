@@ -283,15 +283,13 @@ pub enum PlanError {
 pub enum LinkSecretsError {
     #[error("link secrets: {0}")]
     Decode(#[source] wyrm_core::codec::CodecError),
-    #[error("link secrets: not a map")]
-    NotMap,
+    /// No map of links, each a map of bytes by name (`plc.password:
+    /// expected bytes`).
+    #[error("link secrets: {0}")]
+    Shape(#[source] wyrm_core::decode::DecodeError),
     /// A link id that is none (`registry::validate_link_id`, as it says it).
     #[error("{0}")]
     LinkId(#[source] crate::registry::LinkIdError),
-    #[error("link secrets: {link}: not a map")]
-    LinkNotMap { link: String },
-    #[error("link secrets: {link}/{name}: not bytes")]
-    NotBytes { link: String, name: String },
 }
 
 /// Why the storage of a backup was not built from its tree ([`build_storage`]).
@@ -302,9 +300,9 @@ pub enum StorageError {
     /// The tree is no CBOR.
     #[error("storage tree: unreadable")]
     TreeDecode(#[source] wyrm_core::codec::CodecError),
-    /// The tree is CBOR and no list of storage nodes.
-    #[error("storage tree: unreadable")]
-    TreeShape,
+    /// The tree is CBOR and no list of storage nodes; the field that is not.
+    #[error("storage tree: {0}")]
+    TreeShape(#[source] wyrm_core::decode::DecodeError),
     /// The new store did not open or did not take the nodes.
     #[error("{0}")]
     Store(#[source] wyrm_storage::Error),
@@ -469,6 +467,9 @@ pub enum BrokerRestoreError {
     StorageClosed,
     #[error("the backup has no storage tree")]
     NoStorageTree,
+    /// The storage tree of the backup is CBOR and no list of storage nodes.
+    #[error("storage tree: {0}")]
+    StorageTree(#[source] wyrm_core::decode::DecodeError),
     /// The storage did not take the new nodes.
     #[error("{0}")]
     StorageApply(#[source] wyrm_storage::Error),
@@ -547,6 +548,7 @@ impl BrokerRestoreError {
             | BrokerRestoreError::Plan(_)
             | BrokerRestoreError::StorageClosed
             | BrokerRestoreError::NoStorageTree
+            | BrokerRestoreError::StorageTree(_)
             | BrokerRestoreError::StorageApply(_) => Status::InvalidParameter,
         }
     }
@@ -1002,27 +1004,18 @@ type LinkSecrets = BTreeMap<String, BTreeMap<String, Zeroizing<Vec<u8>>>>;
 /// The link secrets a restore staged: `{link: {name: bytes}}`, without the
 /// ones a broker makes for a link's identity (never taken from a backup).
 fn parse_link_secrets(bytes: &[u8]) -> Result<LinkSecrets, LinkSecretsError> {
-    let Value::Map(links) =
-        wyrm_core::codec::from_slice::<Value>(bytes).map_err(LinkSecretsError::Decode)?
-    else {
-        return Err(LinkSecretsError::NotMap);
-    };
+    let all = wyrm_core::codec::from_slice::<Value>(bytes).map_err(LinkSecretsError::Decode)?;
+    let links = wyrm_core::decode::map_of::<BTreeMap<String, Value>>("", all)
+        .map_err(LinkSecretsError::Shape)?;
     let mut out = BTreeMap::new();
-    for (link, v) in links {
+    for (link, m) in links {
         crate::registry::validate_link_id(&link).map_err(LinkSecretsError::LinkId)?;
-        let Value::Map(m) = v else {
-            return Err(LinkSecretsError::LinkNotMap { link });
-        };
-        let mut of_link = BTreeMap::new();
-        for (name, v) in m {
-            if broker_made_secret(&name) {
-                continue;
-            }
-            let Value::Bytes(b) = v else {
-                return Err(LinkSecretsError::NotBytes { link, name });
-            };
-            of_link.insert(name, Zeroizing::new(b));
-        }
+        let of_link = wyrm_core::decode::map_of::<Vec<u8>>(&link, Value::Map(m))
+            .map_err(LinkSecretsError::Shape)?
+            .into_iter()
+            .filter(|(name, _)| !broker_made_secret(name))
+            .map(|(name, b)| (name, Zeroizing::new(b)))
+            .collect();
         out.insert(link, of_link);
     }
     Ok(out)
@@ -1032,7 +1025,7 @@ fn parse_link_secrets(bytes: &[u8]) -> Result<LinkSecrets, LinkSecretsError> {
 fn build_storage(tree: &Path, dir: &Path) -> Result<(), StorageError> {
     let bytes = std::fs::read(tree).map_err(|e| FileError::new(tree, e))?;
     let value = wyrm_core::codec::from_slice(&bytes).map_err(StorageError::TreeDecode)?;
-    let changes = replication::parse_changes(value).ok_or(StorageError::TreeShape)?;
+    let changes = replication::parse_changes(value).map_err(StorageError::TreeShape)?;
     let store = wyrm_storage::Store::open(dir).map_err(StorageError::Store)?;
     store
         .apply(changes.put, Vec::new())
@@ -1791,17 +1784,18 @@ impl Staging<'_> {
             // store, and a broker-made one is never taken from a file.
             if !keys {
                 let plain = self.r.read_plain(&format!("links/{id}/secrets"), key)?;
-                let Value::Map(m) = wyrm_core::codec::from_slice::<Value>(&plain)
-                    .map_err(RestoreError::SecretsDecode)?
-                else {
-                    return Err(RestoreError::SecretsNotMap {
+                let all = wyrm_core::codec::from_slice::<Value>(&plain)
+                    .map_err(RestoreError::SecretsDecode)?;
+                let all = wyrm_core::decode::map_of::<Vec<u8>>("", all).map_err(|source| {
+                    RestoreError::SecretsShape {
                         path: format!("links/{id}/secrets"),
+                        source,
                     }
-                    .into());
-                };
-                let kept: BTreeMap<String, Value> = m
+                })?;
+                let kept: BTreeMap<String, Value> = all
                     .into_iter()
                     .filter(|(name, _)| !broker_made_secret(name))
+                    .map(|(name, b)| (name, Value::Bytes(b)))
                     .collect();
                 secrets.insert(id.clone(), Value::Map(kept));
             }
@@ -2186,10 +2180,11 @@ impl Admin {
         }
         if has(SectionName::Storage) {
             let store = ctl.storage().ok_or(BrokerRestoreError::StorageClosed)?;
-            let changes = tree
+            let tree = tree
                 .and_then(|b| wyrm_core::codec::from_slice(&b).ok())
-                .and_then(replication::parse_changes)
                 .ok_or(BrokerRestoreError::NoStorageTree)?;
+            let changes =
+                replication::parse_changes(tree).map_err(BrokerRestoreError::StorageTree)?;
             let put: Vec<_> = changes
                 .put
                 .into_iter()
@@ -3386,6 +3381,8 @@ mod tests {
         };
         let boxed = || -> secret::Error { "no".into() };
         let codec = || wyrm_core::codec::CodecError::Encode("no".into());
+        let shape =
+            || wyrm_core::decode::DecodeError::new("put", wyrm_core::decode::Fault::Missing);
         let json = || serde_json::from_str::<u8>("x").unwrap_err();
         let segment = || wyrm_core::keyspace::validate_segment("").unwrap_err();
         let busy = |m: &str| LinkError::new(Status::Busy, m);
@@ -3532,8 +3529,8 @@ mod tests {
                 B::History(wyrm_history::store::Error::Db("no".into())),
                 Invalid,
             ),
-            (B::Storage(StorageError::TreeShape), Invalid),
-            (B::LinkSecrets(LinkSecretsError::NotMap), Invalid),
+            (B::Storage(StorageError::TreeShape(shape())), Invalid),
+            (B::LinkSecrets(LinkSecretsError::Shape(shape())), Invalid),
             (B::SecretsEncode(codec()), Invalid),
             (
                 B::PackageInvalid {
@@ -3569,6 +3566,7 @@ mod tests {
             ),
             (B::StorageClosed, Invalid),
             (B::NoStorageTree, Invalid),
+            (B::StorageTree(shape()), Invalid),
             (B::StorageApply(wyrm_storage::Error::Io(io())), Invalid),
         ]
     }
@@ -3689,6 +3687,8 @@ mod tests {
         let file = || FileError::new(Path::new("/d/f"), io());
         let boxed = || -> secret::Error { "no".into() };
         let codec = || wyrm_core::codec::CodecError::Decode("no".into());
+        let shape =
+            || wyrm_core::decode::DecodeError::new("put", wyrm_core::decode::Fault::Missing);
         let json = || serde_json::from_str::<u8>("x").unwrap_err();
         let json_text = "expected value at line 1 column 1";
         let segment = || wyrm_core::keyspace::validate_segment("").unwrap_err();
@@ -3790,27 +3790,16 @@ mod tests {
 
         use LinkSecretsError as L;
         said(&L::Decode(codec()), "link secrets: cbor decode: no");
-        said(&L::NotMap, "link secrets: not a map");
+        said(&L::Shape(shape()), "link secrets: put: required");
         said(
             &L::LinkId(crate::registry::LinkIdError::Dot(".x".into())),
             "link id \".x\" may not start with '.'",
-        );
-        said(
-            &L::LinkNotMap { link: "plc".into() },
-            "link secrets: plc: not a map",
-        );
-        said(
-            &L::NotBytes {
-                link: "plc".into(),
-                name: "password".into(),
-            },
-            "link secrets: plc/password: not bytes",
         );
 
         use StorageError as S;
         said(&S::File(file()), "/d/f: no");
         said(&S::TreeDecode(codec()), "storage tree: unreadable");
-        said(&S::TreeShape, "storage tree: unreadable");
+        said(&S::TreeShape(shape()), "storage tree: put: required");
         said(&S::Store(wyrm_storage::Error::Io(io())), "storage: no");
 
         use PendingError as N;
@@ -3825,8 +3814,14 @@ mod tests {
         said(&N::File(file()), "/d/f: no");
         said(&N::Before(json()), &format!("before.json: {json_text}"));
         said(&N::BeforeEncode(json()), json_text);
-        said(&N::Storage(S::TreeShape), "storage tree: unreadable");
-        said(&N::LinkSecrets(L::NotMap), "link secrets: not a map");
+        said(
+            &N::Storage(S::TreeShape(shape())),
+            "storage tree: put: required",
+        );
+        said(
+            &N::LinkSecrets(L::Shape(shape())),
+            "link secrets: put: required",
+        );
         said(&N::SecretStore(boxed()), "no");
         // the names of the files in the texts are the constants the code uses
         assert_eq!(
@@ -3929,8 +3924,14 @@ mod tests {
             &B::History(wyrm_history::store::Error::Db("no".into())),
             "the history of the backup does not open: history store: no",
         );
-        said(&B::Storage(S::TreeShape), "storage tree: unreadable");
-        said(&B::LinkSecrets(L::NotMap), "link secrets: not a map");
+        said(
+            &B::Storage(S::TreeShape(shape())),
+            "storage tree: put: required",
+        );
+        said(
+            &B::LinkSecrets(L::Shape(shape())),
+            "link secrets: put: required",
+        );
         said(&B::SecretsEncode(codec()), "cbor decode: no");
         said(
             &B::PackageInvalid {
@@ -4133,5 +4134,27 @@ mod tests {
         assert_eq!(job.status, super::super::backups::JobStatus::Failed);
         assert!(job.error.contains("a.wasm"), "{}", job.error);
         h.stop().await;
+    }
+
+    /// The link secrets of a backup: a broker-made one is never taken, and a
+    /// secret of the wrong type is refused with its link and name.
+    #[test]
+    fn link_secrets_read_bytes_by_name() {
+        let file = |secret: Value| {
+            let m = BTreeMap::from([(
+                "plc".to_owned(),
+                Value::Map(BTreeMap::from([
+                    ("password".to_owned(), secret),
+                    (".token".to_owned(), Value::Bytes(vec![1])),
+                ])),
+            )]);
+            wyrm_core::codec::to_vec(&Value::Map(m)).unwrap()
+        };
+        let got = parse_link_secrets(&file(Value::Bytes(vec![7]))).unwrap();
+        let plc = &got["plc"];
+        assert_eq!(plc.get("password").map(|b| b.to_vec()), Some(vec![7]));
+        assert_eq!(plc.len(), usize::from(!broker_made_secret(".token")) + 1);
+        let e = parse_link_secrets(&file(Value::from("x"))).unwrap_err();
+        assert_eq!(e.to_string(), "link secrets: plc.password: expected bytes");
     }
 }

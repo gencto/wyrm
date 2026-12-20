@@ -20,6 +20,7 @@ use super::backups::{
 };
 use super::*;
 use crate::backup::{self as format, Kind, Manifest, SectionName};
+use wyrm_core::decode::{self, ArgValue, DecodeError, Fault};
 use zeroize::Zeroizing;
 
 /// Largest file taken in parts.
@@ -105,14 +106,10 @@ pub enum HistoryError {
     File(#[from] FileError),
     #[error("{0}")]
     Page(#[source] wyrm_core::codec::CodecError),
-    #[error("history: a page is not a list")]
-    PageNotList,
-    #[error("history: a row is not a list")]
-    RowNotList,
-    #[error("history: a row of 4 fields")]
-    RowLength,
-    #[error("history: a row is [key, t, v, q]")]
-    RowShape,
+    /// A page that is no list of rows `[key, t, v, q]`, or a field of a row
+    /// of the wrong type (a quality code that is none among them).
+    #[error("history: {0}")]
+    Row(#[source] DecodeError),
     /// A row's key is no path under its link.
     #[error("history: key {key:?}: {source}")]
     Key {
@@ -120,9 +117,6 @@ pub enum HistoryError {
         #[source]
         source: wyrm_core::keyspace::KeyError,
     },
-    /// A quality code that is none (the code).
-    #[error("history: quality")]
-    Quality(u64),
     #[error("{0}")]
     Store(#[source] wyrm_history::store::Error),
     #[error("history: no series")]
@@ -184,8 +178,13 @@ pub enum RestoreError {
     /// The link's secrets do not decode.
     #[error("{0}")]
     SecretsDecode(#[source] wyrm_core::codec::CodecError),
-    #[error("{path}: not a map")]
-    SecretsNotMap { path: String },
+    /// The link's secrets are no map of bytes by name.
+    #[error("{path}: {source}")]
+    SecretsShape {
+        path: String,
+        #[source]
+        source: DecodeError,
+    },
     /// The package files of the backup were not packed again
     /// (`packages::repack`, as it says it).
     #[error("{0}")]
@@ -774,13 +773,16 @@ impl Control {
             out.has_data = true;
             let secrets = format!("{base}/secrets");
             let plain = r.read_plain(&secrets, key)?;
-            let Value::Map(m) = wyrm_core::codec::from_slice::<Value>(&plain)
-                .map_err(RestoreError::SecretsDecode)?
-            else {
-                return Err(RestoreError::SecretsNotMap { path: secrets });
-            };
-            for (name, v) in m {
-                if let (Value::Bytes(b), false) = (v, broker_made_secret(&name)) {
+            let all = wyrm_core::codec::from_slice::<Value>(&plain)
+                .map_err(RestoreError::SecretsDecode)?;
+            let all = decode::map_of::<Vec<u8>>("", all).map_err(|source| {
+                RestoreError::SecretsShape {
+                    path: secrets.clone(),
+                    source,
+                }
+            })?;
+            for (name, b) in all {
+                if !broker_made_secret(&name) {
                     out.secrets.insert(name, Zeroizing::new(b));
                 }
             }
@@ -1032,32 +1034,14 @@ impl Control {
         let mut total = 0u64;
         for page in &r.history {
             let bytes = std::fs::read(page).map_err(|e| FileError::new(page, e))?;
-            let Value::Array(rows) =
-                wyrm_core::codec::from_slice::<Value>(&bytes).map_err(HistoryError::Page)?
-            else {
-                return Err(HistoryError::PageNotList);
-            };
+            let page = wyrm_core::codec::from_slice::<Value>(&bytes).map_err(HistoryError::Page)?;
+            let rows = decode::list("", page, history_row).map_err(HistoryError::Row)?;
             let mut batch = Vec::with_capacity(rows.len());
-            for row in rows {
-                let Value::Array(mut f) = row else {
-                    return Err(HistoryError::RowNotList);
-                };
-                if f.len() != 4 {
-                    return Err(HistoryError::RowLength);
-                }
-                let (Some(Value::UInt(q)), Some(v), Some(Value::UInt(t)), Some(Value::Str(rel))) =
-                    (f.pop(), f.pop(), f.pop(), f.pop())
-                else {
-                    return Err(HistoryError::RowShape);
-                };
+            for (rel, t, v, q) in rows {
                 wyrm_core::keyspace::validate_path(&rel).map_err(|source| HistoryError::Key {
                     key: rel.clone(),
                     source,
                 })?;
-                let q = u8::try_from(q)
-                    .ok()
-                    .and_then(|q| Quality::try_from(q).ok())
-                    .ok_or(HistoryError::Quality(q))?;
                 let series = store
                     .series_id(&format!("{prefix}{rel}"), true)
                     .map_err(HistoryError::Store)?
@@ -1111,19 +1095,32 @@ pub(super) fn package_asks(p: &packages::Unpacked) -> Vec<String> {
     asks
 }
 
+/// One row of a link backup's history page: `[key, t, v, q]`, the key below
+/// the link.
+fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), DecodeError> {
+    let [rel, t, v, q] = decode::row(&path, v, "[key, t, v, q]")?;
+    Ok((
+        decode::slot(&path, 0, rel, String::from_value)?,
+        decode::slot(&path, 1, t, u64::from_value)?,
+        v,
+        decode::slot(&path, 3, q, decode::code::<Quality>)?,
+    ))
+}
+
 /// What a link backup asks for that an installer must have seen: the
 /// link's requester grants and network allowlist and, for a package this
 /// install brings (`package`), the grants and the network its manifest
 /// asks for, as `install_*` shows them.
 fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
-    if let Value::Map(m) = decode_params(&def.params) {
-        if let Some(Value::Str(net)) = m
-            .get("net")
-            .filter(|v| matches!(v, Value::Str(s) if !s.is_empty()))
-        {
+    match StoredParams::read(&def.params) {
+        Ok(StoredParams { net: Some(net), .. }) if !net.is_empty() => {
             asks.push(format!("network {net}"));
         }
+        Ok(_) => {}
+        // shown, so the installer does not accept a link whose network it
+        // could not read
+        Err(e) => asks.push(format!("network: {e}")),
     }
     for g in &def.grants {
         asks.push(format!("{} on {}", g.perm.name(), g.path));
@@ -1482,11 +1479,13 @@ impl Admin {
             )
             .await
             .map_err(RestoreError::Install)?;
-        if let Some(Value::Map(m)) = reply {
-            // an external link: its token is shown once, here
-            if let Some(Value::Str(t)) = m.get("token") {
-                message.push_str(&format!("token {t}; "));
-            }
+        // an external link: its token is shown once, here
+        let token =
+            reply.map(|v| decode::Record::new(v).and_then(|mut r| r.opt::<String>("token")));
+        match token {
+            Some(Ok(Some(t))) => message.push_str(&format!("token {t}; ")),
+            Some(Err(e)) => tracing::error!(link = id, "install answer: {e}"),
+            Some(Ok(None)) | None => {}
         }
         if r.def.mode != Mode::External && r.has_data {
             if let Err(e) = self.stop_link(id, sub).await {
@@ -2410,10 +2409,10 @@ mod tests {
         use HistoryError as H;
         said(&H::File(file()), "/d/f: no");
         said(&H::Page(codec()), "cbor decode: no");
-        said(&H::PageNotList, "history: a page is not a list");
-        said(&H::RowNotList, "history: a row is not a list");
-        said(&H::RowLength, "history: a row of 4 fields");
-        said(&H::RowShape, "history: a row is [key, t, v, q]");
+        said(
+            &H::Row(DecodeError::new("[0]", Fault::Type("[key, t, v, q]"))),
+            "history: [0]: expected [key, t, v, q]",
+        );
         said(
             &H::Key {
                 key: "a//b".into(),
@@ -2421,7 +2420,6 @@ mod tests {
             },
             "history: key \"a//b\": empty segment",
         );
-        said(&H::Quality(250), "history: quality");
         said(
             &H::Store(wyrm_history::store::Error::Db("no".into())),
             "history store: no",
@@ -2481,10 +2479,11 @@ mod tests {
         );
         said(&R::SecretsDecode(codec()), "cbor decode: no");
         said(
-            &R::SecretsNotMap {
+            &R::SecretsShape {
                 path: "data/secrets".into(),
+                source: DecodeError::new("token", Fault::Type("bytes")),
             },
-            "data/secrets: not a map",
+            "data/secrets: token: expected bytes",
         );
         said(&R::Repack("no".into()), "no");
         said(
