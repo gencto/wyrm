@@ -416,17 +416,35 @@ void main() {
       expect(r.instances.single.duration, const Duration(milliseconds: 600));
     });
 
-    test('stale: the last states kept, the run not known, times at the '
-        'value', () {
+    test('stale: the number, times and messages kept, every state not '
+        'known (offline.md §2 rule 1), times at the value', () {
       final run = flowRunOf(
         steps.steps,
         value: value,
         freshness: Freshness.stale,
         now: at(ts + 9000000),
       )!;
-      expect((run.state, run.stale, run.ticking), (null, true, false));
+      expect(
+        (run.number, run.state, run.stale, run.ticking),
+        (2, null, true, false),
+      );
       expect(run.elapsed, const Duration(milliseconds: 900));
-      expect(run.steps.first.state, FlowStepState.done);
+      expect({for (final s in run.steps) s.state}, {null});
+      expect(run.steps.first.duration, const Duration(milliseconds: 400));
+      final r = run.steps.firstWhere((s) => s.step.repeated);
+      expect(r.instances.single.state, isNull);
+      expect(stepMarksOf(steps, run)['backup'], const StepMark(null));
+    });
+
+    test('unknown freshness: not drawn as stale, every state not known', () {
+      final run = flowRunOf(
+        steps.steps,
+        value: value,
+        freshness: Freshness.unknown,
+        now: at(ts),
+      )!;
+      expect((run.number, run.state, run.stale), (null, null, false));
+      expect({for (final s in run.steps) s.state}, {null});
     });
 
     test('no value, or one Studio cannot read: every state not known', () {
@@ -516,18 +534,27 @@ void main() {
       deployed: deployed,
     );
 
-    test('it follows its progress while open; a new flow follows none', () {
+    test('it follows its progress while open; a new flow from its first '
+        'deploy', () {
       final s = opened(AppState.initial()).copyWith.site(name: 'p');
       expect(
         followOf(s, flowBaseOf(s, 'f')).watch,
         contains('wy/p/dataflows/f/progress/*'),
       );
+      final fresh = s.copyWith.flowEditor(route: newFlowId, deployed: null);
       expect(
         followOf(
-          s.copyWith.flowEditor(route: newFlowId),
-          flowBaseOf(s, newFlowId),
+          fresh,
+          flowBaseOf(fresh, newFlowId),
         ).watch.where((k) => k.contains('/progress/')),
         isEmpty,
+      );
+      final deployedNew = fresh.copyWith.flowEditor(
+        deployed: deployed.copyWith(id: 'night'),
+      );
+      expect(
+        followOf(deployedNew, flowBaseOf(deployedNew, newFlowId)).watch,
+        contains('wy/p/dataflows/night/progress/*'),
       );
     });
 
@@ -559,6 +586,61 @@ void main() {
       final before = store.state;
       store.dispatchSync(PickStepAction('gone'));
       expect(identical(store.state, before), isTrue);
+    });
+
+    test('step blocks take their step state on the canvas; stale leaves '
+        'them not known', () {
+      final base = opened(
+        AppState.initial(),
+      ).copyWith.site(name: 'p', connected: true);
+      AppState withRun(AppState s, {bool restored = false}) => s.copyWith.live(
+        values: s.live.values.add(
+          'wy/p/dataflows/f/progress/main',
+          LiveValue(
+            time: at(ts),
+            value: plainValueOf({
+              'pipeline': 'main',
+              'run': 1,
+              'state': 'running',
+              'steps': {
+                'backup': {'state': 'done'},
+              },
+              'repeated': {
+                'r/work': {
+                  'state': 'running',
+                  'instances': 0,
+                  'done': 0,
+                  'failed': 0,
+                  'running': 0,
+                  'keys': <String, Object?>{},
+                },
+              },
+            }),
+          ),
+        ),
+        restored: restored
+            ? s.live.restored.add('wy/p/dataflows/f/progress/main')
+            : s.live.restored,
+      );
+      StepMark? markOf(AppState s, String block) {
+        final store = fakeStore(initial: s);
+        return flowViewOf(
+          store.state,
+          Waiting(store.isWaiting),
+          'f',
+        ).blocks.firstWhere((b) => b.id == block).step;
+      }
+
+      // no progress read yet: not known, drawn as such
+      expect(markOf(base, 'backup'), const StepMark(null));
+      expect(
+        markOf(withRun(base), 'backup'),
+        const StepMark(FlowStepState.done),
+      );
+      expect(
+        markOf(withRun(base, restored: true), 'backup'),
+        const StepMark(null),
+      );
     });
 
     test('a flow never deployed has no steps: the button is off', () {

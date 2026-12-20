@@ -1017,15 +1017,39 @@ FlowsPage flowsSteps(int moment) {
 
 // --- Offline: what is not live is not shown as live ---
 
-/// `rollout` while its site is away (offline.md §2): the steps hold what
-/// the broker last sent, the run's state is the stale mark.
+/// `rollout` while its site is away (offline.md §2): the run's number,
+/// times and messages as the broker last sent them, with the stale mark;
+/// no state is taken from a stale value, so every step's is not known.
 FlowRunVm rolloutStale() {
   final r = rolloutRunning();
   return FlowRunVm(
     number: r.number,
     state: FlowRunStateVm.stale,
     elapsed: r.elapsed,
-    steps: r.steps,
+    steps: [
+      for (final s in r.steps)
+        FlowStepVm(
+          id: s.id,
+          title: s.title,
+          state: _S.unknown,
+          stage: s.stage,
+          lane: s.lane,
+          stageName: s.stageName,
+          duration: s.duration,
+          message: s.message,
+          count: s.count,
+          total: s.total,
+          instances: [
+            for (final i in s.instances)
+              FlowStepInstanceVm(
+                key: i.key,
+                state: _S.unknown,
+                duration: i.duration,
+                message: i.message,
+              ),
+          ],
+        ),
+    ],
   );
 }
 

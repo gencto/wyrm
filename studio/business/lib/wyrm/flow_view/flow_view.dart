@@ -896,8 +896,10 @@ FlowFollow followOf(AppState s, FlowBase base) {
         if (isPoint(b.type))
           if (pointOf(b) case final k?) fullKey(root, k),
       if (id != newFlowId) '$root/dataflows/$id',
-      // The progress of its pipelines' runs (ADR 0076).
-      if (id != newFlowId) flowProgressPattern('$root/dataflows', id),
+      // The progress of the deployed flow's runs (ADR 0076); a new flow's
+      // from its first deploy, under the name it was deployed as.
+      if (base.deployed?.id case final f? when f.isNotEmpty)
+        flowProgressPattern('$root/dataflows', f),
       // What the deployed publish blocks last published: their inputs.
       if (id != newFlowId)
         for (final b in base.deployed?.blocks.values ?? const <FlowBlock>[])

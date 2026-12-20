@@ -150,10 +150,12 @@ class FlowStepPill extends StatelessWidget {
               TextSpan(
                 children: [
                   TextSpan(
-                    text: S.current.flowStepCount(vm.doneOf, vm.outOf),
+                    text: vm.counted
+                        ? S.current.flowStepCount(vm.doneOf, vm.outOf)
+                        : S.current.stateUnknown,
                     style: TextStyle(color: c.text3),
                   ),
-                  if (vm.failedOf > 0)
+                  if (vm.failedOf > 0 && vm.counted)
                     TextSpan(
                       text: ' · ${S.current.flowStepFailedCount(vm.failedOf)}',
                       style: TextStyle(color: c.badText),

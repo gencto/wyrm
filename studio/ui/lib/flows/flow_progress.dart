@@ -174,6 +174,10 @@ final class FlowStepVm extends Equatable {
       : count ?? 0;
   int get outOf => repeats ? instances.length : total ?? 0;
 
+  /// Its counts can be told: a repeat whose state is not known does not
+  /// know how many of its instances are done either.
+  bool get counted => !(repeats && state == FlowStepStateVm.unknown);
+
   /// How many instances failed.
   int get failedOf =>
       instances.where((i) => i.state == FlowStepStateVm.failed).length;
@@ -190,8 +194,8 @@ final class FlowStepVm extends Equatable {
   String get hint => [
     title,
     [state.label, if (duration case final d?) Formats.stepTime(d)].join(' · '),
-    if (outOf > 0) S.current.flowStepCount(doneOf, outOf),
-    if (failedOf > 0) S.current.flowStepFailedCount(failedOf),
+    if (outOf > 0 && counted) S.current.flowStepCount(doneOf, outOf),
+    if (failedOf > 0 && counted) S.current.flowStepFailedCount(failedOf),
     ?message,
   ].join('\n');
 

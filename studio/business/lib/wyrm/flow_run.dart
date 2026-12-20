@@ -173,6 +173,12 @@ Decoded<FlowProgress> progressOf(LiveValue value) =>
 /// `progress/<pipeline>` [value] (null: none read yet) of [freshness],
 /// its running times at [now] (the screen's clock; a stale value's at the
 /// time it was last sent); null when [steps] has none.
+///
+/// offline.md §2: a state is a status, so it is taken from a live value
+/// only. A stale value keeps its run number, times and messages (values,
+/// shown with the stale mark) and leaves every state not known; an
+/// unknown freshness, no value, or one that cannot be read leaves all of
+/// it not known.
 FlowRun? flowRunOf(
   IList<FlowStep> steps, {
   required LiveValue? value,
@@ -187,7 +193,9 @@ FlowRun? flowRunOf(
     for (final s in steps)
       if (s.pipeline == pipeline) s,
   ];
-  final p = value == null ? null : progressOf(value).orNull;
+  final p = value == null || freshness == Freshness.unknown
+      ? null
+      : progressOf(value).orNull;
   if (p == null) {
     return FlowRun(
       pipeline: pipeline,
@@ -207,23 +215,29 @@ FlowRun? flowRunOf(
       at,
       running: p.state == FlowRunState.running,
     ),
-    steps: [for (final s in mine) _stepRun(s, p, at)].lock,
+    steps: [for (final s in mine) _stepRun(s, p, at, live: !stale)].lock,
   );
 }
 
-StepRun _stepRun(FlowStep s, FlowProgress p, DateTime? at) {
+StepRun _stepRun(
+  FlowStep s,
+  FlowProgress p,
+  DateTime? at, {
+  required bool live,
+}) {
+  FlowStepState? shown(FlowStepState state) => live ? state : null;
   if (s.repeated) {
     final r = p.repeated[s.name];
     return StepRun(
       step: s,
-      state: r?.state ?? FlowStepState.pending,
+      state: shown(r?.state ?? FlowStepState.pending),
       instances: [
         for (final MapEntry(:key, value: name)
             in r?.keys.entries ?? const <MapEntry<String, String>>[])
           switch (p.steps[name]) {
             final i? => StepInstanceRun(
               key: key,
-              state: i.state,
+              state: shown(i.state),
               duration: _span(
                 i.start,
                 i.end,
@@ -241,11 +255,11 @@ StepRun _stepRun(FlowStep s, FlowProgress p, DateTime? at) {
   if (x == null) {
     // A step the map does not name yet (a definition newer than the run)
     // waits.
-    return StepRun(step: s, state: FlowStepState.pending);
+    return StepRun(step: s, state: shown(FlowStepState.pending));
   }
   return StepRun(
     step: s,
-    state: x.state,
+    state: shown(x.state),
     duration: _span(
       x.start,
       x.end,
