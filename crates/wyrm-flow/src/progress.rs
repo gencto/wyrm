@@ -384,6 +384,11 @@ pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
     links
 }
 
+/// [`ports`] of a progress block type; `None` for any other type.
+pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
+    Block::from_name(ty).map(|_| ports(ty, cfg))
+}
+
 /// Ports and config check of `step`, `step_report` and `run` (compiler step 3). The names are
 /// checked at step 7b ([`check`]).
 pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {

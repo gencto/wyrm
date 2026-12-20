@@ -480,7 +480,7 @@ pub fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
 
 fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     use PortType::*;
-    if let Some(r) = crate::blocks::ports(ty, cfg) {
+    if let Some(r) = crate::blocks::ports(ty, cfg).or_else(|| crate::progress::ports_of(ty, cfg)) {
         return r;
     }
     Ok(match ty {
@@ -619,7 +619,6 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         "load_value" | "list_children" | "load_history" | "get_node" => {
             crate::readers::ports(ty, cfg)?
         }
-        "step" | "step_report" | "run" => crate::progress::ports(ty, cfg)?,
         "wasm" => {
             let w = WasmCfg::parse(cfg)?;
             Ports {

@@ -426,6 +426,25 @@ struct Counted {
     step: Option<(Arc<Progress>, String)>,
 }
 
+/// After a node handled a sample of the progress run `epoch` (ADR 0076): what it sends goes
+/// on in that run, and a command block's events report into its `step`.
+fn carry_progress(epoch: u64, out: &mut Out, counted: &Counted) {
+    if epoch != 0 {
+        for (_, m) in &mut out.0 {
+            if m.epoch == 0 {
+                m.epoch = epoch;
+            }
+        }
+    }
+    if let Some((progress, step)) = &counted.step {
+        for (port, m) in &out.0 {
+            if let Some(ev) = CommandEvent::from_name(port) {
+                progress.command(step, ev, m);
+            }
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "a node task takes what it owns by value: one argument per channel and handle"
@@ -520,14 +539,11 @@ async fn run_node(
     let mut start_tick = at_once;
     let mut out = Out::default(); // one buffer for every call: `route` leaves it empty
     loop {
-        let mut born_at_start = false;
-        let mut of_constants = false;
-        let mut epoch = 0;
+        // the marks of the sample handled (none for a tick), and its progress run (ADR 0076)
+        let (mut born_at_start, mut of_constants, mut epoch) = (false, false, 0);
         let ok = tokio::select! {
             (port, m) = inbox.pop() => {
-                born_at_start = m.start;
-                of_constants = m.constant;
-                epoch = m.epoch;
+                (born_at_start, of_constants, epoch) = (m.start, m.constant, m.epoch);
                 if counts_in(&port) {
                     stats.took_in();
                 }
@@ -566,21 +582,7 @@ async fn run_node(
                 m.constant |= of_constants;
             }
         }
-        // the run a sample belongs to goes on with what the node sends for it (ADR 0076)
-        if epoch != 0 {
-            for (_, m) in &mut out.0 {
-                if m.epoch == 0 {
-                    m.epoch = epoch;
-                }
-            }
-        }
-        if let Some((progress, step)) = &counted.step {
-            for (port, m) in &out.0 {
-                if let Some(ev) = CommandEvent::from_name(port) {
-                    progress.command(step, ev, m);
-                }
-            }
-        }
+        carry_progress(epoch, &mut out, &counted);
         if !echoes.params.is_empty() {
             if let Some((rev, live)) = node.live_params() {
                 if Some(rev) != echo_rev {

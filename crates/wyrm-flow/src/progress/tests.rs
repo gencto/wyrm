@@ -400,6 +400,33 @@ fn steps_inside_custom_blocks_have_the_instance_in_their_name() {
         def::compile(&raw).unwrap_err().to_string(),
         "nodes.j1/up.step: no step nowhere in this flow"
     );
+    // the exposed `step` is a constant: a wire into it is refused
+    let mut wired = raw.clone();
+    if let Value::Map(m) = &mut wired {
+        m.insert(
+            "nodes".into(),
+            map(&[
+                ("all", step("all")),
+                (
+                    "k",
+                    map(&[
+                        ("type", Value::from("string")),
+                        ("value", Value::from("all")),
+                    ]),
+                ),
+                ("j1", instance("all")),
+            ]),
+        );
+        m.insert(
+            "edges".into(),
+            Value::Array(vec![Value::Array(vec![
+                Value::from("k.out"),
+                Value::from("j1.outer"),
+            ])]),
+        );
+    }
+    let e = def::compile(&wired).unwrap_err().to_string();
+    assert!(e.contains("up.step") || e.contains("j1/up"), "{e}");
 }
 
 #[test]
