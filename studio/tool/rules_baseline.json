@@ -13,7 +13,6 @@
     "business/lib/wyrm/decode/block_def.dart": 1,
     "business/lib/wyrm/decode/flow_def.dart": 1,
     "business/lib/wyrm/decode/flow_rows.dart": 1,
-    "business/lib/wyrm/decode/table_value.dart": 2,
     "business/lib/wyrm/mappers/flow_blocks.dart": 6,
     "business/lib/wyrm/mappers/flow_canvas.dart": 2,
     "business/lib/wyrm/mappers/flow_layout.dart": 15,
