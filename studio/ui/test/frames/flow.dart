@@ -63,6 +63,9 @@ InspectorHeadVm? _head(
   String title,
   String note, {
   bool opensRow = false,
+  List<FlowBlockVm> blocks = const [],
+  String? selected,
+  AppIcon? icon,
 }) {
   if (kind.isEmpty) {
     return null;
@@ -84,6 +87,8 @@ InspectorHeadVm? _head(
   return InspectorHeadVm(
     kind: kinds[kind]!,
     id: title,
+    // The selected block's own sign, as the app's mapper gives it.
+    icon: icon ?? blocks.where((b) => b.id == selected).firstOrNull?.icon,
     boundary: switch (title) {
       'Inputs' => BoundaryVm.inputs,
       'Outputs' => BoundaryVm.outputs,
@@ -106,73 +111,86 @@ void _command(CanvasCommand _) {}
 List<PaletteEntryVm> _blocks() => const [
   PaletteEntryVm(
     title: 'Subscribe',
+    icon: AppIcon.blockSubscribe,
     kind: PaletteKindVm.input,
     category: 'Sources',
   ),
   PaletteEntryVm(
     title: 'If',
+    icon: AppIcon.blockIf,
     category: 'Logic',
     description: 'then when the inputs pass op, else otherwise.',
   ),
   PaletteEntryVm(
     title: 'Case',
+    icon: AppIcon.blockCase,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Router',
+    icon: AppIcon.blockRouter,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Hub',
+    icon: AppIcon.blockHub,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Script · rhai',
+    icon: AppIcon.blockExpression,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Delay',
+    icon: AppIcon.blockDelay,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'State',
+    icon: AppIcon.blockLatch,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Stopwatch',
+    icon: AppIcon.blockStopwatch,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Trace',
+    icon: AppIcon.blockTrace,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Catch error',
+    icon: AppIcon.blockCatchError,
     category: 'Logic',
   ),
   PaletteEntryVm(
     title: 'Repeat',
-    glyph: 'RPT',
+    icon: AppIcon.blockRepeat,
     category: 'Data',
   ),
-  PaletteEntryVm(title: 'Table', glyph: 'TBL', category: 'Data'),
+  PaletteEntryVm(title: 'Table', icon: AppIcon.blockTable, category: 'Data'),
   PaletteEntryVm(
     title: 'Make object',
-    glyph: '{}',
+    icon: AppIcon.blockMakeObject,
     category: 'Data',
   ),
   PaletteEntryVm(
     title: 'DQL query',
-    glyph: 'DQL',
+    icon: AppIcon.blockGeneric,
     category: 'Data',
   ),
   PaletteEntryVm(
     title: 'Publish',
+    icon: AppIcon.blockPublish,
     kind: PaletteKindVm.output,
     category: 'Sinks',
   ),
   PaletteEntryVm(
     title: 'WASM',
+    icon: AppIcon.modeWasm,
     category: 'Code · WASM',
   ),
 ];
@@ -247,6 +265,7 @@ FieldRowVm _r(
 List<FlowBlockVm> _bindBlocks(String selected, {int cases = 2}) => [
   FlowBlockVm(
     id: 'plcL',
+    icon: AppIcon.blockSubscribe,
     title: 'plc1',
     caption: const ['tcp-boiler'],
     kind: BlockKindVm.node,
@@ -263,6 +282,7 @@ List<FlowBlockVm> _bindBlocks(String selected, {int cases = 2}) => [
   ),
   FlowBlockVm(
     id: 'tank',
+    icon: AppIcon.blockCustom,
     title: 'tankInfo',
     caption: const ['v3'],
     kind: BlockKindVm.my,
@@ -279,6 +299,7 @@ List<FlowBlockVm> _bindBlocks(String selected, {int cases = 2}) => [
   ),
   FlowBlockVm(
     id: 'case',
+    icon: AppIcon.blockCase,
     title: 'case',
     x: 320 + _m,
     y: 60 + _m,
@@ -302,6 +323,7 @@ List<FlowBlockVm> _bindBlocks(String selected, {int cases = 2}) => [
   ),
   FlowBlockVm(
     id: 'script',
+    icon: AppIcon.blockExpression,
     title: 'script',
     caption: const ['rhai'],
     x: 320 + _m,
@@ -316,6 +338,7 @@ List<FlowBlockVm> _bindBlocks(String selected, {int cases = 2}) => [
   ),
   FlowBlockVm(
     id: 'plcR',
+    icon: AppIcon.blockSet,
     title: 'plc1',
     caption: const ['writes'],
     kind: BlockKindVm.node,
@@ -330,6 +353,7 @@ List<FlowBlockVm> _bindBlocks(String selected, {int cases = 2}) => [
   ),
   FlowBlockVm(
     id: 'pub',
+    icon: AppIcon.blockPublish,
     title: 'publish',
     caption: const ['storage'],
     kind: BlockKindVm.sink,
@@ -393,7 +417,13 @@ FlowEditorPage _bind({
   refusal: _refusal,
   onClear: () {},
   onMove: _moved,
-  inspector: _head(kind, title, note),
+  inspector: _head(
+    kind,
+    title,
+    note,
+    blocks: blocks ?? _bindBlocks(selected ?? '', cases: cases),
+    selected: selected,
+  ),
   inspectorRows: rows,
   summary: summary,
   onFieldChanged: _typed,
@@ -512,6 +542,7 @@ FlowEditorPage flowPins() {
         if (b.id == 'case')
           FlowBlockVm(
             id: b.id,
+            icon: b.icon,
             title: b.title,
             x: b.x,
             y: b.y,
@@ -798,6 +829,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
   blocks: [
     FlowBlockVm(
       id: 'tank',
+      icon: AppIcon.blockSubscribe,
       title: 'tank',
       caption: const ['modbus/tcp-tank'],
       kind: BlockKindVm.node,
@@ -812,6 +844,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
     ),
     FlowBlockVm(
       id: 'scale',
+      icon: AppIcon.blockScale,
       title: 'scale',
       caption: const ['scale'],
       x: 320 + _m,
@@ -825,6 +858,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
     ),
     FlowBlockVm(
       id: 'if',
+      icon: AppIcon.blockIf,
       title: 'if',
       caption: const ['op >'],
       x: 320 + _m,
@@ -838,6 +872,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
     ),
     FlowBlockVm(
       id: 'pub',
+      icon: AppIcon.blockPublish,
       title: 'publish',
       caption: const ['storage'],
       kind: BlockKindVm.sink,
@@ -851,6 +886,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
     ),
     FlowBlockVm(
       id: 'act',
+      icon: AppIcon.blockInvoke,
       title: 'stop_pump',
       caption: const ['modbus/tcp-tank'],
       kind: BlockKindVm.action,
@@ -885,6 +921,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
     'Action',
     'stop_pump',
     'Dragged from the tree. Runs when run when turns true; ok, code and message come back.',
+    icon: AppIcon.blockInvoke,
   ),
   inspectorRows: const [
     InspectorRowVm(
@@ -967,6 +1004,7 @@ FlowEditorPage flowScale({required bool range}) {
     blocks: [
       FlowBlockVm(
         id: 'raw',
+        icon: AppIcon.blockSubscribe,
         title: 'raw',
         caption: const ['plc/tank'],
         kind: BlockKindVm.node,
@@ -977,6 +1015,7 @@ FlowEditorPage flowScale({required bool range}) {
       ),
       FlowBlockVm(
         id: 'pct',
+        icon: AppIcon.blockScale,
         title: 'pct',
         caption: const ['scale'],
         x: 320 + _m,
@@ -986,6 +1025,7 @@ FlowEditorPage flowScale({required bool range}) {
       ),
       FlowBlockVm(
         id: 'show',
+        icon: AppIcon.blockPublish,
         title: 'show',
         caption: const ['publish'],
         kind: BlockKindVm.sink,
@@ -1071,6 +1111,7 @@ FlowEditorPage flowScale({required bool range}) {
 List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   FlowBlockVm(
     id: 'greeting',
+    icon: AppIcon.blockString,
     title: 'greeting',
     caption: const ['string'],
     x: 40 + _m,
@@ -1082,6 +1123,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'who',
+    icon: AppIcon.blockString,
     title: 'who',
     caption: const ['string'],
     x: 40 + _m,
@@ -1091,6 +1133,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'limit',
+    icon: AppIcon.blockNumber,
     title: 'limit',
     caption: const ['number'],
     x: 40 + _m,
@@ -1100,6 +1143,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'armed',
+    icon: AppIcon.blockBool,
     title: 'armed',
     caption: const ['bool'],
     x: 40 + _m,
@@ -1109,6 +1153,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'text',
+    icon: AppIcon.blockConcat,
     title: 'text',
     caption: const ['concat'],
     x: 340 + _m,
@@ -1136,6 +1181,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'cmd',
+    icon: AppIcon.blockScale,
     title: 'cmd',
     caption: const ['scale'],
     x: 340 + _m,
@@ -1150,6 +1196,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'show',
+    icon: AppIcon.blockPublish,
     title: 'show',
     caption: const ['publish'],
     kind: BlockKindVm.sink,
@@ -1172,6 +1219,7 @@ List<FlowBlockVm> _textBlocks(String selected, {bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'knob',
+    icon: AppIcon.blockSubscribe,
     title: 'knob',
     caption: const ['mockdev/bench/rig1'],
     kind: BlockKindVm.node,
@@ -1311,6 +1359,7 @@ FlowEditorPage flowCase() => _bind(
   blocks: [
     FlowBlockVm(
       id: 'level',
+      icon: AppIcon.blockSubscribe,
       title: 'level',
       caption: const ['plc/tank'],
       kind: BlockKindVm.node,
@@ -1321,6 +1370,7 @@ FlowEditorPage flowCase() => _bind(
     ),
     FlowBlockVm(
       id: 'tier',
+      icon: AppIcon.blockCase,
       title: 'tier',
       caption: const ['case'],
       x: 320 + _m,
@@ -1340,6 +1390,7 @@ FlowEditorPage flowCase() => _bind(
     ),
     FlowBlockVm(
       id: 'show',
+      icon: AppIcon.blockPublish,
       title: 'show',
       caption: const ['publish'],
       kind: BlockKindVm.sink,
@@ -1456,6 +1507,7 @@ FlowEditorPage flowOperand() => _bind(
   blocks: [
     FlowBlockVm(
       id: 'unit',
+      icon: AppIcon.blockNumber,
       title: 'unit',
       caption: const ['number'],
       x: 40 + _m,
@@ -1464,6 +1516,7 @@ FlowEditorPage flowOperand() => _bind(
     ),
     FlowBlockVm(
       id: 'tag',
+      icon: AppIcon.blockConcat,
       title: 'tag',
       caption: const ['concat'],
       x: 320 + _m,
@@ -1485,6 +1538,7 @@ FlowEditorPage flowOperand() => _bind(
     ),
     FlowBlockVm(
       id: 'show',
+      icon: AppIcon.blockPublish,
       title: 'show',
       caption: const ['publish'],
       kind: BlockKindVm.sink,
@@ -1758,6 +1812,8 @@ FlowEditorPage _wave2({
     title.isEmpty ? (selected ?? '') : title,
     note,
     opensRow: opensRow,
+    blocks: blocks,
+    selected: selected,
   ),
   inspectorRows: rows,
   summary: summary,
@@ -1801,9 +1857,16 @@ FlowEditorPage _wave2({
   onCreateBlock: (_) {},
 );
 
+/// The sign of the engine type [type], as the app's mapper gives it: the
+/// drawing `block_<type>` of the set, else the sign of any block.
+AppIcon _signOf(String type) =>
+    AppIcon.canvas.where((i) => i.asset == 'block_$type').firstOrNull ??
+    AppIcon.blockGeneric;
+
 FlowBlockVm _var(String id, String type, String value, double x, double y) =>
     FlowBlockVm(
       id: id,
+      icon: _signOf(type),
       title: id,
       caption: [type],
       x: x + _m,
@@ -1822,6 +1885,7 @@ FlowEditorPage flowKeyScope({bool asking = false}) => _wave2(
     _var('name', 'string', 'pump1', 30, 60),
     FlowBlockVm(
       id: 'path',
+      icon: AppIcon.blockConcat,
       title: 'path',
       caption: const ['concat'],
       x: 300 + _m,
@@ -1842,6 +1906,7 @@ FlowEditorPage flowKeyScope({bool asking = false}) => _wave2(
     ),
     FlowBlockVm(
       id: 'level',
+      icon: AppIcon.blockSubscribe,
       title: 'level',
       caption: const ['modbus/line1'],
       kind: BlockKindVm.node,
@@ -1870,6 +1935,7 @@ FlowEditorPage flowKeyScope({bool asking = false}) => _wave2(
     ),
     FlowBlockVm(
       id: 'pub',
+      icon: AppIcon.blockPublish,
       title: 'publish',
       caption: const ['publish'],
       kind: BlockKindVm.sink,
@@ -1944,6 +2010,7 @@ List<FlowBlockVm> _actionBlocks({bool preview = false}) => [
   _var('target', 'number', '40', 30, 80),
   FlowBlockVm(
     id: 'alarm',
+    icon: AppIcon.blockRisingEdge,
     title: 'alarm',
     caption: const ['rising_edge'],
     x: 30 + _m,
@@ -1955,6 +2022,7 @@ List<FlowBlockVm> _actionBlocks({bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'ramp1',
+    icon: AppIcon.blockInvoke,
     title: 'ramp1',
     caption: const ['pump', 'ramp'],
     kind: BlockKindVm.action,
@@ -1979,6 +2047,7 @@ List<FlowBlockVm> _actionBlocks({bool preview = false}) => [
   ),
   FlowBlockVm(
     id: 'pub',
+    icon: AppIcon.blockPublish,
     title: 'publish',
     caption: const ['publish'],
     kind: BlockKindVm.sink,
@@ -2327,6 +2396,7 @@ FlowEditorPage flowTreeTab() => _wave2(
 List<FlowBlockVm> _customBlocks({bool selected = true}) => [
   FlowBlockVm(
     id: 'a',
+    icon: AppIcon.blockSubscribe,
     title: 'a',
     caption: const ['modbus/line1'],
     kind: BlockKindVm.node,
@@ -2337,6 +2407,7 @@ List<FlowBlockVm> _customBlocks({bool selected = true}) => [
   ),
   FlowBlockVm(
     id: 'b',
+    icon: AppIcon.blockSubscribe,
     title: 'b',
     caption: const ['modbus/line1'],
     kind: BlockKindVm.node,
@@ -2347,6 +2418,7 @@ List<FlowBlockVm> _customBlocks({bool selected = true}) => [
   ),
   FlowBlockVm(
     id: 'mean21',
+    icon: AppIcon.blockCustom,
     title: 'mean21',
     caption: const ['mean2'],
     kind: BlockKindVm.my,
@@ -2365,6 +2437,7 @@ List<FlowBlockVm> _customBlocks({bool selected = true}) => [
   ),
   FlowBlockVm(
     id: 'pub',
+    icon: AppIcon.blockPublish,
     title: 'publish',
     caption: const ['publish'],
     kind: BlockKindVm.sink,
@@ -2387,6 +2460,7 @@ const _customWires = [
 List<PaletteEntryVm> _myBlocks() => const [
   PaletteEntryVm(
     title: 'mean2',
+    icon: AppIcon.blockCustom,
     kind: PaletteKindVm.my,
     description: 'The mean of two values',
     instances: 1,
@@ -2403,21 +2477,25 @@ List<PaletteEntryVm> _myBlocks() => const [
   ),
   PaletteEntryVm(
     title: 'clamp',
+    icon: AppIcon.blockCustom,
     kind: PaletteKindVm.my,
     updateTo: 4,
   ),
   PaletteEntryVm(
     title: 'clamp',
+    icon: AppIcon.blockCustom,
     kind: PaletteKindVm.library,
     version: 4,
   ),
   PaletteEntryVm(
     title: 'deadtime',
+    icon: AppIcon.blockCustom,
     kind: PaletteKindVm.library,
     version: 1,
   ),
   PaletteEntryVm(
     title: 'mean',
+    icon: AppIcon.blockCustom,
     kind: PaletteKindVm.library,
     version: 2,
   ),
@@ -2505,6 +2583,7 @@ FlowEditorPage flowCustomInside({FlowRowBar? banner}) => _wave2(
       if (e.kind == PaletteKindVm.my && e.title == 'mean2')
         const PaletteEntryVm(
           title: 'mean2',
+          icon: AppIcon.blockCustom,
           kind: PaletteKindVm.my,
           instances: 1,
           insideItself: true,
@@ -2515,6 +2594,7 @@ FlowEditorPage flowCustomInside({FlowRowBar? banner}) => _wave2(
   blocks: [
     FlowBlockVm(
       id: '~in',
+      icon: AppIcon.blockCustom,
       boundary: BoundaryVm.inputs,
       kind: BlockKindVm.my,
       x: 20 + _m,
@@ -2530,6 +2610,7 @@ FlowEditorPage flowCustomInside({FlowRowBar? banner}) => _wave2(
     ),
     FlowBlockVm(
       id: 'sum',
+      icon: AppIcon.blockAdd,
       title: 'sum',
       caption: const ['add'],
       x: 220 + _m,
@@ -2555,6 +2636,7 @@ FlowEditorPage flowCustomInside({FlowRowBar? banner}) => _wave2(
     ),
     FlowBlockVm(
       id: 'half',
+      icon: AppIcon.blockDivide,
       title: 'half',
       caption: const ['divide'],
       x: 480 + _m,
@@ -2568,6 +2650,7 @@ FlowEditorPage flowCustomInside({FlowRowBar? banner}) => _wave2(
     ),
     FlowBlockVm(
       id: '~out',
+      icon: AppIcon.blockCustom,
       boundary: BoundaryVm.outputs,
       kind: BlockKindVm.my,
       x: 730 + _m,
@@ -2646,6 +2729,7 @@ FlowEditorPage flowRepeatBlock() => _wave2(
   blocks: [
     FlowBlockVm(
       id: 'list',
+      icon: AppIcon.blockLoadValue,
       title: 'list',
       caption: const ['load_value'],
       kind: BlockKindVm.node,
@@ -2656,6 +2740,7 @@ FlowEditorPage flowRepeatBlock() => _wave2(
     ),
     FlowBlockVm(
       id: 'brokers',
+      icon: AppIcon.blockRepeat,
       title: 'brokers',
       caption: const ['repeat'],
       x: 300 + _m,
@@ -2765,6 +2850,7 @@ FlowEditorPage flowCsvLines() => _bind(
   blocks: [
     FlowBlockVm(
       id: 'csv1',
+      icon: AppIcon.blockTableFromCsv,
       title: 'csv1',
       caption: const ['table_from_csv'],
       x: 340 + _m,
@@ -2873,6 +2959,12 @@ FlowEditorPage flowLarge() {
       })
         FlowBlockVm(
           id: id,
+          icon: switch (role) {
+            'node' => AppIcon.blockSubscribe,
+            'action' => AppIcon.blockInvoke,
+            'sink' => AppIcon.blockPublish,
+            _ => _signOf(type),
+          },
           title: id,
           caption: [type],
           kind: switch (role) {

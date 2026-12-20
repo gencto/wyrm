@@ -8,6 +8,7 @@ import 'package:ui/flows/flow_canvas.dart';
 import 'package:ui/flows/flow_pipeline_view.dart';
 import 'package:ui/flows/flow_progress.dart';
 import 'package:ui/flows/flow_status.dart';
+import 'package:ui/indicators/app_icon.dart';
 import 'package:ui/indicators/flow_state_tag.dart';
 import 'package:ui/pages/flow_editor_page.dart';
 import 'package:ui/pages/flows_page.dart';
@@ -290,6 +291,7 @@ List<FlowBlockVm> _canvas(
   return [
     FlowBlockVm(
       id: 'go',
+      icon: AppIcon.blockSubscribe,
       title: 'go',
       caption: const ['storage/rollout'],
       kind: BlockKindVm.node,
@@ -301,6 +303,7 @@ List<FlowBlockVm> _canvas(
     if (steps)
       FlowBlockVm(
         id: 'run',
+        icon: AppIcon.blockRun,
         title: 'run',
         caption: const ['run'],
         x: 280 + _m,
@@ -323,6 +326,7 @@ List<FlowBlockVm> _canvas(
       ),
     FlowBlockVm(
       id: 'backup',
+      icon: AppIcon.blockInvoke,
       title: 'backup',
       caption: const ['config', 'backup'],
       kind: BlockKindVm.action,
@@ -344,6 +348,7 @@ List<FlowBlockVm> _canvas(
     if (steps)
       FlowBlockVm(
         id: 'backup_step',
+        icon: AppIcon.blockStep,
         title: 'backup_step',
         caption: const ['step'],
         step: backup,
@@ -363,6 +368,7 @@ List<FlowBlockVm> _canvas(
       ),
     FlowBlockVm(
       id: 'firmware',
+      icon: AppIcon.blockInvoke,
       title: 'firmware',
       caption: const ['mirror', 'fetch'],
       kind: BlockKindVm.action,
@@ -384,6 +390,7 @@ List<FlowBlockVm> _canvas(
     if (steps)
       FlowBlockVm(
         id: 'fw_report',
+        icon: AppIcon.blockStepReport,
         title: 'fw_report',
         caption: const ['step_report'],
         step: firmware,
@@ -428,35 +435,45 @@ const _stepWires = [
 const _palette = [
   PaletteEntryVm(
     title: 'Subscribe',
+    icon: AppIcon.blockSubscribe,
     kind: PaletteKindVm.input,
     category: 'Sources',
   ),
-  PaletteEntryVm(title: 'If', category: 'Logic'),
-  PaletteEntryVm(title: 'Event gate', category: 'Logic'),
+  PaletteEntryVm(title: 'If', icon: AppIcon.blockIf, category: 'Logic'),
+  PaletteEntryVm(
+    title: 'Event gate',
+    icon: AppIcon.blockEventGate,
+    category: 'Logic',
+  ),
   PaletteEntryVm(
     title: 'Run',
+    icon: AppIcon.blockRun,
     category: 'Progress',
     description:
         'Starts a run of the pipeline; every step goes back to pending.',
   ),
   PaletteEntryVm(
     title: 'Step',
+    icon: AppIcon.blockStep,
     category: 'Progress',
     description:
         'One step: running, done, failed or cancelled, with a message.',
   ),
   PaletteEntryVm(
     title: 'Step report',
+    icon: AppIcon.blockStepReport,
     category: 'Progress',
     description: 'Reports into a step of this flow, picked by its id.',
   ),
   PaletteEntryVm(
     title: 'Action',
+    icon: AppIcon.blockInvoke,
     kind: PaletteKindVm.output,
     category: 'Sinks',
   ),
   PaletteEntryVm(
     title: 'Publish',
+    icon: AppIcon.blockPublish,
     kind: PaletteKindVm.output,
     category: 'Sinks',
   ),
@@ -505,6 +522,7 @@ FlowEditorPage rolloutEditor(
         : const InspectorHeadVm(
             kind: InspectorKindVm.logic,
             id: 'backup_step',
+            icon: AppIcon.blockStep,
             description: "One step of the flow's progress. Wire an action's sent, ok and error into running, done and failed.",
           ),
     inspectorRows: selected == null

@@ -144,6 +144,7 @@ final class InspectorHeadVm extends Equatable {
   const InspectorHeadVm({
     required this.kind,
     required this.id,
+    this.icon,
     this.boundary,
     this.note = InspectorNoteVm.catalog,
     this.description = '',
@@ -152,6 +153,9 @@ final class InspectorHeadVm extends Equatable {
 
   final InspectorKindVm kind;
   final String id;
+
+  /// The block's sign, before its kind (flow-editor.md §26).
+  final AppIcon? icon;
   final BoundaryVm? boundary;
   final InspectorNoteVm note;
 
@@ -176,7 +180,15 @@ final class InspectorHeadVm extends Equatable {
   };
 
   @override
-  List<Object?> get props => [kind, id, boundary, note, description, opensRow];
+  List<Object?> get props => [
+    kind,
+    id,
+    icon,
+    boundary,
+    note,
+    description,
+    opensRow,
+  ];
 }
 
 /// An input an output feeds: its block and what the input reads
@@ -642,15 +654,27 @@ class FieldInspector extends StatelessWidget {
               crossAxisAlignment: .start,
               spacing: AppSpacing.xs,
               children: [
-                Text(
-                  (s != null ? S.current.kindFlow : head?.kind.label ?? '')
-                      .toUpperCase(),
-                  style: TextStyle(
-                    fontSize: FontSizes.sm,
-                    fontWeight: .w600,
-                    letterSpacing: Trackings.label,
-                    color: c.text4,
-                  ),
+                Row(
+                  spacing: AppSpacing.xs,
+                  children: [
+                    if (s == null)
+                      if (head?.icon case final icon?)
+                        AppIconView(
+                          icon,
+                          size: AppSizes.flowInspectorHeadIcon,
+                          color: c.text4,
+                        ),
+                    Text(
+                      (s != null ? S.current.kindFlow : head?.kind.label ?? '')
+                          .toUpperCase(),
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        fontWeight: .w600,
+                        letterSpacing: Trackings.label,
+                        color: c.text4,
+                      ),
+                    ),
+                  ],
                 ),
                 Text(
                   s?.title ?? head?.title ?? '',

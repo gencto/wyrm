@@ -290,6 +290,16 @@ abstract final class AppSizes {
   /// The tag chip before a block type's name in the palette.
   static const flowPaletteTag = Size(24, 16);
 
+  /// The box of a block's sign in the palette, tinted by the block's
+  /// class, and the sign in it (flow-editor.md §26).
+  static const double flowPaletteMark = 20;
+  static const flowPaletteIcon = IconSize._(14);
+
+  /// A block's sign in its header on the canvas, and in the inspector's
+  /// head beside the block's kind.
+  static const flowBlockIcon = IconSize._(16);
+  static const flowInspectorHeadIcon = IconSize._(14);
+
   /// The tag before a point's name in the palette's Tree tab.
   static const double flowPaletteTreeTag = 22;
 

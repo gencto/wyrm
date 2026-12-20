@@ -242,6 +242,7 @@ final class FlowBlockVm extends Equatable {
     this.boundary,
     this.caption = const [],
     this.kind = BlockKindVm.logic,
+    this.icon = AppIcon.blockGeneric,
     this.width = AppSizes.flowBlockWidth,
     this.rows = const [],
     this.variadic,
@@ -290,6 +291,10 @@ final class FlowBlockVm extends Equatable {
   /// On the right of the header: [caption] read as one.
   String get type => caption.join(' · ');
   final BlockKindVm kind;
+
+  /// Its sign in the header (flow-editor.md §26), in the kind's ink: what
+  /// its type does. The kind itself is the header's colours.
+  final AppIcon icon;
   final double x;
   final double y;
 
@@ -312,6 +317,7 @@ final class FlowBlockVm extends Equatable {
     y: y ?? this.y,
     caption: caption,
     kind: kind,
+    icon: icon,
     width: width,
     rows: rows,
     variadic: variadic,
@@ -386,6 +392,7 @@ final class FlowBlockVm extends Equatable {
     boundary,
     caption,
     kind,
+    icon,
     x,
     y,
     width,
@@ -403,7 +410,7 @@ final class FlowBlockVm extends Equatable {
 /// as the source of the bound field under the pointer (source).
 enum RowLight { none, takes, refuses, source }
 
-/// A block of the flow editor (spec §3): a header with its kind chip, mono
+/// A block of the flow editor (spec §3): a header with its sign, mono
 /// title and type, then one row per field with its value and ports. The
 /// canvas moves it and draws wires from and into its rows; a row with an
 /// input takes a point dropped from the Tree tab. [lit] is the row a
@@ -484,22 +491,10 @@ class FlowBlockView extends StatelessWidget {
               child: Row(
                 spacing: AppSpacing.sm,
                 children: [
-                  Container(
-                    padding: Insets.flowBlockChip,
-                    decoration: BoxDecoration(
-                      border: .all(color: ink),
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(AppRadii.mark),
-                      ),
-                    ),
-                    child: Text(
-                      vm.kind.chip,
-                      style: mono(
-                        size: FontSizes.flowTag,
-                        weight: .w600,
-                        color: ink,
-                      ).copyWith(height: LineHeights.pageTitle),
-                    ),
+                  AppIconView(
+                    vm.icon,
+                    size: AppSizes.flowBlockIcon,
+                    color: ink,
                   ),
                   if (step != null) FlowStepMark(state: step),
                   ConstrainedBox(

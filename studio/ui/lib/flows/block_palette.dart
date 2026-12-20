@@ -95,6 +95,7 @@ final class PaletteEntryVm extends Equatable {
     required this.title,
     this.kind = PaletteKindVm.logic,
     this.glyph,
+    this.icon,
     this.category = '',
     this.wire,
     this.description,
@@ -117,6 +118,12 @@ final class PaletteEntryVm extends Equatable {
   /// A chip of its own in place of the kind's: a point's type tag (`.0`,
   /// `01`, `Aa`, [ValueType.tag]) or a category's own letters.
   final String? glyph;
+
+  /// The sign of a block type or of a custom block (flow-editor.md §26):
+  /// drawn in place of the chip's letters, in the kind's colours; the
+  /// letters stay in the tooltip. Null: a point or an action of the tree,
+  /// which keeps its letters.
+  final AppIcon? icon;
 
   /// The catalogue's category it is listed under (a point: the path of
   /// its parent); a custom block is listed under its own group.
@@ -178,6 +185,14 @@ final class PaletteEntryVm extends Equatable {
     (null, final d) => d,
   };
 
+  /// The tooltip of its row: the chip's letters its [icon] stands in place
+  /// of, then [detail].
+  String? get tip => switch ((icon, detail)) {
+    (null, final d) => d,
+    (_, final d?) when d.isNotEmpty => '$tag · $d',
+    _ => tag,
+  };
+
   /// What the right of its row says.
   String? get valueText => switch (this) {
     PaletteEntryVm(inputs: final n?) => S.current.actionInputs(n),
@@ -205,6 +220,7 @@ final class PaletteEntryVm extends Equatable {
     title,
     kind,
     glyph,
+    icon,
     category,
     wire,
     description,
@@ -865,8 +881,9 @@ class _Group extends StatelessWidget {
   }
 }
 
-/// A block type: one line, 32 high, its tag chip and its name; the
-/// description is the tooltip.
+/// A block type: one line, 32 high, its sign in its kind's colours (the
+/// chip's letters where it has no sign) and its name; the kind's letters
+/// and the description are the tooltip.
 class _BlockRow extends StatelessWidget {
   const _BlockRow(this.e);
 
@@ -894,28 +911,46 @@ class _BlockRow extends StatelessWidget {
         child: Row(
           spacing: AppSpacing.flowPaletteRow,
           children: [
-            Container(
-              width: AppSizes.flowPaletteTag.width,
-              height: AppSizes.flowPaletteTag.height,
-              alignment: .center,
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: const BorderRadius.all(
-                  Radius.circular(AppRadii.mark),
+            if (e.icon case final icon?)
+              Container(
+                width: AppSizes.flowPaletteMark,
+                height: AppSizes.flowPaletteMark,
+                alignment: .center,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(AppRadii.mark),
+                  ),
+                ),
+                child: AppIconView(
+                  icon,
+                  size: AppSizes.flowPaletteIcon,
+                  color: ink,
+                ),
+              )
+            else
+              Container(
+                width: AppSizes.flowPaletteTag.width,
+                height: AppSizes.flowPaletteTag.height,
+                alignment: .center,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(AppRadii.mark),
+                  ),
+                ),
+                child: Text(
+                  e.tag,
+                  style:
+                      mono(
+                        size: FontSizes.flowTag,
+                        weight: .w600,
+                        color: ink,
+                      ).copyWith(
+                        height: LineHeights.glyph,
+                      ),
                 ),
               ),
-              child: Text(
-                e.tag,
-                style:
-                    mono(
-                      size: FontSizes.flowTag,
-                      weight: .w600,
-                      color: ink,
-                    ).copyWith(
-                      height: LineHeights.glyph,
-                    ),
-              ),
-            ),
             Expanded(
               child: Text(
                 e.title,
@@ -943,7 +978,7 @@ class _BlockRow extends StatelessWidget {
         ),
       ),
     );
-    return switch (e.disabledReason ?? e.detail) {
+    return switch (e.disabledReason ?? e.tip) {
       final d? when d.isNotEmpty => Tooltip(
         message: d,
         waitDuration: Motion.flowTipWait,
