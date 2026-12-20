@@ -12,6 +12,7 @@
 //! AWS), `ca_pem`, `timeout_ms` (10 000). The secret access key goes in with ▸ Set password.
 
 use std::collections::HashMap;
+use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::{json_string, loopback, parse_url, Client, Response};
 use wyrm_history_sync::sigv4::{amz_date, authorization, Signing};
@@ -21,17 +22,6 @@ use wyrm_link_api::Host;
 /// The app: `Portable<DynamoSync>` embedded or as a process, `export!(DynamoSync)` in WASM.
 pub type DynamoSync = SyncApp<Dynamo>;
 
-const KEYS: [&str; 9] = [
-    "region",
-    "table",
-    "access_key_id",
-    "endpoint",
-    "ttl_days",
-    "create_table",
-    "ca_pem",
-    "timeout_ms",
-    "insecure_plaintext",
-];
 const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 /// Puts per BatchWriteItem (the API's bound).
 const PER_REQUEST: usize = 25;
@@ -53,27 +43,27 @@ struct Cfg {
     timeout_ms: u32,
 }
 
-fn text(cfg: &Map, key: &str) -> Result<Option<String>, String> {
-    match cfg.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.trim().to_owned())),
-        Some(_) => Err(format!("params.{key}: text")),
-    }
+/// A text param, trimmed; absent, `null` and blank are `None`.
+fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
+    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
+    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// A true/false param; absent and `null` are `default`.
+fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
+    r.or(key, default).map_err(|e| format!("params.{e}"))
 }
 
 fn parse(cfg: &Map) -> Result<Cfg, String> {
-    if let Some(k) = cfg.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(format!("params.{k}: unknown"));
-    }
-    let region = text(cfg, "region")?.ok_or("params.region: e.g. eu-central-1")?;
+    let mut r = Record::of(cfg.clone());
+    let region = text(&mut r, "region")?.ok_or("params.region: e.g. eu-central-1")?;
     if !region
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
         return Err(format!("params.region: {region:?}"));
     }
-    let table = text(cfg, "table")?.ok_or("params.table: the table")?;
+    let table = text(&mut r, "table")?.ok_or("params.table: the table")?;
     if !(3..=255).contains(&table.len())
         || !table
             .chars()
@@ -83,25 +73,27 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
             "params.table: {table:?}: 3 to 255 of letters, digits, _ - ."
         ));
     }
-    let access_key = text(cfg, "access_key_id")?.ok_or("params.access_key_id: the key id")?;
+    let access_key = text(&mut r, "access_key_id")?.ok_or("params.access_key_id: the key id")?;
     if !access_key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("params.access_key_id: letters and digits".into());
     }
-    let endpoint = text(cfg, "endpoint")?
+    let endpoint = text(&mut r, "endpoint")?
         .unwrap_or_else(|| format!("https://dynamodb.{region}.amazonaws.com"));
     let (tls, host, port, base) = parse_url(&endpoint)?;
-    let insecure = matches!(cfg.get("insecure_plaintext"), Some(Value::Bool(true)));
+    let insecure = flag(&mut r, "insecure_plaintext", false)?;
     if !tls && !loopback(&host) && !insecure {
         return Err(format!(
             "params.endpoint: {endpoint} sends the requests in the clear; use https://, or \
              insecure_plaintext"
         ));
     }
-    let ttl_s = match cfg.get("ttl_days") {
+    let ttl_s = match r
+        .opt::<f64>("ttl_days")
+        .map_err(|e| format!("params.ttl_days: 0 to 36500 ({e})"))?
+    {
         None => None,
-        Some(v) => {
-            let d = v
-                .as_f64()
+        Some(d) => {
+            let d = Some(d)
                 .filter(|d| (0.0..=36_500.0).contains(d))
                 .ok_or("params.ttl_days: 0 to 36500")?;
             // whole seconds (d ≤ 36 500 days is far below 2^53); 0 days: no expiration
@@ -112,15 +104,15 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
             (d > 0.0).then_some(s)
         }
     };
-    let timeout_ms = match cfg.get("timeout_ms") {
-        None => DEFAULT_TIMEOUT_MS,
-        Some(v) => v
-            .to_int::<u32>()
-            .ok()
-            .filter(|t| (100..=60_000).contains(t))
-            .ok_or("params.timeout_ms: 100 to 60000")?,
-    };
-    Ok(Cfg {
+    let timeout_ms = r
+        .opt::<u32>("timeout_ms")
+        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
+        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
+            Some(v)
+                .filter(|t| (100..=60_000).contains(t))
+                .ok_or("params.timeout_ms: 100 to 60000")
+        })?;
+    let out = Cfg {
         region,
         table,
         access_key,
@@ -129,10 +121,15 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
         port,
         base: if base.is_empty() { "/".into() } else { base },
         ttl_s,
-        create_table: matches!(cfg.get("create_table"), Some(Value::Bool(true))),
-        ca_pem: text(cfg, "ca_pem")?,
+        create_table: flag(&mut r, "create_table", false)?,
+        ca_pem: text(&mut r, "ca_pem")?,
         timeout_ms,
-    })
+    };
+    // every param is taken above: what is left is no param of the link
+    match r.rest().into_keys().next() {
+        Some(k) => Err(format!("params.{k}: unknown")),
+        None => Ok(out),
+    }
 }
 
 /// A number DynamoDB takes: finite, within its range (±1E-130 to ±9.99E+125).

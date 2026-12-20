@@ -14,6 +14,7 @@ mod bson;
 
 use bson::{doc, get, num, Doc, B};
 use std::collections::HashMap;
+use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
 use wyrm_history_sync::{scram, Map, Row, SyncApp, Target, TargetError};
@@ -22,19 +23,6 @@ use wyrm_link_api::{ConnId, Host};
 /// The app: `Portable<MongoSync>` embedded or as a process, `export!(MongoSync)` in WASM.
 pub type MongoSync = SyncApp<Mongo>;
 
-const KEYS: [&str; 11] = [
-    "host",
-    "port",
-    "database",
-    "collection",
-    "user",
-    "auth_source",
-    "tls",
-    "ca_pem",
-    "timeout_ms",
-    "ttl_days",
-    "insecure_plaintext",
-];
 const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 /// The largest server message it reads (MongoDB's own bound is 48 MB).
 const MAX_MESSAGE: usize = 16 << 20;
@@ -54,13 +42,15 @@ struct Cfg {
     ttl_s: Option<i64>,
 }
 
-fn text(cfg: &Map, key: &str) -> Result<Option<String>, String> {
-    match cfg.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.trim().to_owned())),
-        Some(_) => Err(format!("params.{key}: text")),
-    }
+/// A text param, trimmed; absent, `null` and blank are `None`.
+fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
+    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
+    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// A true/false param; absent and `null` are `default`.
+fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
+    r.or(key, default).map_err(|e| format!("params.{e}"))
 }
 
 /// A database or collection name MongoDB takes, without `$`, `.`-tricks or NUL.
@@ -77,20 +67,16 @@ fn name(s: &str, what: &str) -> Result<String, String> {
 }
 
 fn parse(cfg: &Map) -> Result<Cfg, String> {
-    if let Some(k) = cfg.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(format!("params.{k}: unknown"));
-    }
-    let host = text(cfg, "host")?.ok_or("params.host: the primary or a mongos")?;
-    let port = match cfg.get("port") {
-        None => 27017,
-        Some(v) => v
-            .to_int::<u16>()
-            .ok()
-            .filter(|p| *p >= 1)
-            .ok_or("params.port: 1 to 65535")?,
-    };
-    let tls = !matches!(cfg.get("tls"), Some(Value::Bool(false)));
-    let insecure = matches!(cfg.get("insecure_plaintext"), Some(Value::Bool(true)));
+    let mut r = Record::of(cfg.clone());
+    let host = text(&mut r, "host")?.ok_or("params.host: the primary or a mongos")?;
+    let port = r
+        .opt::<u16>("port")
+        .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
+        .map_or(Ok(27017), |v| {
+            Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
+        })?;
+    let tls = flag(&mut r, "tls", true)?;
+    let insecure = flag(&mut r, "insecure_plaintext", false)?;
     if !tls && !loopback(&host) && !insecure {
         return Err(
             "params.tls: false sends the password and the data in the clear; only to \
@@ -98,19 +84,21 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
                 .into(),
         );
     }
-    let timeout_ms = match cfg.get("timeout_ms") {
-        None => DEFAULT_TIMEOUT_MS,
-        Some(v) => v
-            .to_int::<u32>()
-            .ok()
-            .filter(|t| (100..=60_000).contains(t))
-            .ok_or("params.timeout_ms: 100 to 60000")?,
-    };
-    let ttl_s = match cfg.get("ttl_days") {
+    let timeout_ms = r
+        .opt::<u32>("timeout_ms")
+        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
+        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
+            Some(v)
+                .filter(|t| (100..=60_000).contains(t))
+                .ok_or("params.timeout_ms: 100 to 60000")
+        })?;
+    let ttl_s = match r
+        .opt::<f64>("ttl_days")
+        .map_err(|e| format!("params.ttl_days: 0 to 36500 ({e})"))?
+    {
         None => None,
-        Some(v) => {
-            let d = v
-                .as_f64()
+        Some(d) => {
+            let d = Some(d)
                 .filter(|d| (0.0..=36_500.0).contains(d))
                 .ok_or("params.ttl_days: 0 to 36500")?;
             // whole seconds (d ≤ 36 500 days is far below 2^53); 0 days: no expiration
@@ -119,27 +107,32 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
             (d > 0.0).then_some(s)
         }
     };
-    Ok(Cfg {
+    let out = Cfg {
         host,
         port,
         database: name(
-            &text(cfg, "database")?.ok_or("params.database: the database")?,
+            &text(&mut r, "database")?.ok_or("params.database: the database")?,
             "database",
         )?,
         collection: name(
-            &text(cfg, "collection")?.unwrap_or_else(|| "wyrm_history".into()),
+            &text(&mut r, "collection")?.unwrap_or_else(|| "wyrm_history".into()),
             "collection",
         )?,
-        user: text(cfg, "user")?,
+        user: text(&mut r, "user")?,
         auth_source: name(
-            &text(cfg, "auth_source")?.unwrap_or_else(|| "admin".into()),
+            &text(&mut r, "auth_source")?.unwrap_or_else(|| "admin".into()),
             "auth_source",
         )?,
         tls,
-        ca_pem: text(cfg, "ca_pem")?,
+        ca_pem: text(&mut r, "ca_pem")?,
         timeout_ms,
         ttl_s,
-    })
+    };
+    // every param is taken above: what is left is no param of the link
+    match r.rest().into_keys().next() {
+        Some(k) => Err(format!("params.{k}: unknown")),
+        None => Ok(out),
+    }
 }
 
 /// A row's value as BSON, or `None` for one a document cannot hold here.

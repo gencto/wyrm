@@ -15,6 +15,7 @@
 //! token over `http://` to a host that is not loopback). The token goes in with ▸ Set password.
 //! A row whose value is not a number, a bool or text (or a number that is not finite) is skipped.
 
+use wyrm_core::decode::Record;
 use wyrm_core::{Quality, Value};
 use wyrm_history_sync::http::{self, loopback, parse_url, Client};
 use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
@@ -23,15 +24,6 @@ use wyrm_link_api::Host;
 /// The app: `Portable<InfluxSync>` embedded or as a process, `export!(InfluxSync)` in WASM.
 pub type InfluxSync = SyncApp<Influx>;
 
-const KEYS: [&str; 7] = [
-    "url",
-    "org",
-    "bucket",
-    "measurement",
-    "ca_pem",
-    "timeout_ms",
-    "insecure_plaintext",
-];
 const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,43 +39,43 @@ struct Cfg {
     timeout_ms: u32,
 }
 
-fn text(cfg: &Map, key: &str) -> Result<Option<String>, String> {
-    match cfg.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s.trim().to_owned())),
-        Some(_) => Err(format!("params.{key}: text")),
-    }
+/// A text param, trimmed; absent, `null` and blank are `None`.
+fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
+    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
+    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// A true/false param; absent and `null` are `default`.
+fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
+    r.or(key, default).map_err(|e| format!("params.{e}"))
 }
 
 fn parse(cfg: &Map) -> Result<Cfg, String> {
-    if let Some(k) = cfg.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(format!("params.{k}: unknown"));
-    }
-    let url = text(cfg, "url")?.ok_or("params.url: https://host[:port]")?;
+    let mut r = Record::of(cfg.clone());
+    let url = text(&mut r, "url")?.ok_or("params.url: https://host[:port]")?;
     let (tls, host, port, base) = parse_url(&url)?;
-    let insecure = matches!(cfg.get("insecure_plaintext"), Some(Value::Bool(true)));
+    let insecure = flag(&mut r, "insecure_plaintext", false)?;
     if !tls && !loopback(&host) && !insecure {
         return Err(format!(
             "params.url: {url} sends the token in the clear; use https://, or insecure_plaintext"
         ));
     }
-    let timeout_ms = match cfg.get("timeout_ms") {
-        None => DEFAULT_TIMEOUT_MS,
-        Some(v) => v
-            .to_int::<u32>()
-            .ok()
-            .filter(|t| (100..=60_000).contains(t))
-            .ok_or("params.timeout_ms: 100 to 60000")?,
-    };
-    Ok(Cfg {
+    let timeout_ms = r
+        .opt::<u32>("timeout_ms")
+        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
+        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
+            Some(v)
+                .filter(|t| (100..=60_000).contains(t))
+                .ok_or("params.timeout_ms: 100 to 60000")
+        })?;
+    let out = Cfg {
         tls,
         host,
         port,
         base,
-        org: text(cfg, "org")?.ok_or("params.org: the organization")?,
-        bucket: text(cfg, "bucket")?.ok_or("params.bucket: the bucket")?,
-        measurement: match text(cfg, "measurement")? {
+        org: text(&mut r, "org")?.ok_or("params.org: the organization")?,
+        bucket: text(&mut r, "bucket")?.ok_or("params.bucket: the bucket")?,
+        measurement: match text(&mut r, "measurement")? {
             None => "wyrm".into(),
             // `#` makes every line a comment (written as nothing, then purged); `_` is reserved
             Some(m) if m.is_empty() || m.starts_with(['#', '_']) => {
@@ -91,9 +83,14 @@ fn parse(cfg: &Map) -> Result<Cfg, String> {
             }
             Some(m) => m,
         },
-        ca_pem: text(cfg, "ca_pem")?,
+        ca_pem: text(&mut r, "ca_pem")?,
         timeout_ms,
-    })
+    };
+    // every param is taken above: what is left is no param of the link
+    match r.rest().into_keys().next() {
+        Some(k) => Err(format!("params.{k}: unknown")),
+        None => Ok(out),
+    }
 }
 
 /// Line protocol escapes: `,` and space in a measurement; also `=` in a tag.
