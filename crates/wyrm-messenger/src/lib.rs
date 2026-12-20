@@ -38,6 +38,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::marker::PhantomData;
 
 use serde_json::{json, Value as Json};
+use wyrm_core::args::ArgValue;
+use wyrm_core::decode::Record;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, Url};
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 use wyrm_history_sync::http::Client as HttpClient;
@@ -69,12 +71,6 @@ fn invalid(msg: impl Into<String>) -> AppError {
 
 fn denied(msg: impl Into<String>) -> AppError {
     AppError::new(Status::PermissionDenied, msg)
-}
-
-/// The argument `k` is given: there and not `null` (spec 05 0.2.38: a `null`
-/// of a parameter without `clears` is not given).
-fn given(m: &Map, k: &str) -> bool {
-    !matches!(m.get(k), None | Some(Value::Null))
 }
 
 fn args_of(args: Value) -> Result<Map, AppError> {
@@ -1605,18 +1601,12 @@ impl<C: Chat> Messenger<C> {
         Ok(Value::Null)
     }
 
-    /// `to` of a send: a list, or the default.
-    fn to_of(m: &Map, default: &[String]) -> Result<Vec<String>, AppError> {
-        let to = Form(m).list("to").map_err(invalid)?;
-        Ok(if to.is_empty() { default.to_vec() } else { to })
-    }
-
     fn send_template(
         &mut self,
         host: &mut dyn Host,
         bot: &str,
         name: &str,
-        mut args: Map,
+        args: Map,
         preview: bool,
     ) -> Result<Value, AppError> {
         let b = self.bot(bot)?;
@@ -1627,22 +1617,16 @@ impl<C: Chat> Messenger<C> {
         if rights.is_none() {
             return Err(denied("no author rights kept for this template: Edit it"));
         }
-        let to = Self::to_of(&args, &t.to)?;
-        args.remove("to");
-        let update = match args.remove("update") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(u)) if u.trim().is_empty() => None,
-            Some(Value::Str(u)) => {
-                render::check_var(u.trim()).map_err(|e| invalid(format!("update: {e}")))?;
-                Some(u.trim().to_owned())
+        let a = decode::template_send(args).map_err(|e| invalid(e.to_string()))?;
+        let to = if a.to.is_empty() { t.to.clone() } else { a.to };
+        let update = match a.update {
+            Some(u) => {
+                render::check_var(&u).map_err(|e| invalid(format!("update: {e}")))?;
+                Some(u)
             }
-            Some(_) => return Err(invalid("update: a name")),
+            None => None,
         };
-        if let Some(Value::Map(v)) = args.remove("vars") {
-            for (k, x) in v {
-                args.entry(k).or_insert(x);
-            }
-        }
+        let args = a.values;
         let rendered = self.render(host, b, t, rights.as_ref(), &args)?;
         if preview {
             let chat = to
@@ -1685,16 +1669,20 @@ impl<C: Chat> Messenger<C> {
         &mut self,
         host: &mut dyn Host,
         bot: &str,
-        mut args: Map,
+        args: Map,
         fixed_to: Option<&str>,
     ) -> Result<Value, AppError> {
         let kind = self.bot(bot)?.def.kind;
+        let mut r = Record::of(args);
+        let given = decode::to(&mut r).map_err(|e| invalid(e.to_string()))?;
         let to = match fixed_to {
             Some(r) => vec![r.to_owned()],
-            None => Self::to_of(&args, &[])?,
+            None => given,
         };
-        args.remove("to");
-        if !given(&args, "format") {
+        // a `null` of a parameter without `clears` is not given (spec 05 0.2.38)
+        let format_given = r.has("format");
+        let mut args = r.rest();
+        if !format_given {
             let f = self.bot(bot)?.def.format;
             args.insert("format".into(), Value::Str(f.name().into()));
         }
@@ -2116,10 +2104,8 @@ impl<C: Chat> Messenger<C> {
         };
         let kind = C::PLATFORM;
         let named = |m: &Map| -> Result<(String, Map), AppError> {
-            let name = Form(m).required("name").map_err(invalid)?.trim().to_owned();
-            let mut fields = m.clone();
-            fields.remove("name");
-            Ok((name, fields))
+            let (name, fields) = decode::named(m.clone()).map_err(|e| invalid(e.to_string()))?;
+            Ok((name.trim().to_owned(), fields))
         };
         let values_readable = |t: &Template| -> Result<(), AppError> {
             let rights = caller_rights(who, "a template")?;
@@ -2170,17 +2156,18 @@ impl<C: Chat> Messenger<C> {
             }
             ([bot], "send") => {
                 let b = self.bot(bot)?;
-                for r in Self::to_of(&m, &[])? {
-                    b.resolve(&r).map_err(invalid)?;
+                let mut r = Record::of(m.clone());
+                for to in decode::to(&mut r).map_err(|e| invalid(e.to_string()))? {
+                    b.resolve(&to).map_err(invalid)?;
                 }
-                let mut fields = m.clone();
-                fields.remove("to");
+                let format_given = r.has("format");
+                let mut fields = r.rest();
                 if kind.extra.attachments {
                     for k in model::FileArg::NAMES {
                         fields.remove(*k);
                     }
                 }
-                if !given(&fields, "format") {
+                if !format_given {
                     fields.insert("format".into(), Value::Str(b.def.format.name().into()));
                 }
                 Template::parse("send", kind, &fields).map_err(invalid)?;
@@ -2215,21 +2202,15 @@ impl<C: Chat> Messenger<C> {
                 if rights.is_none() {
                     return Err(denied("no author rights kept for this template: Edit it"));
                 }
-                let mut args = m.clone();
-                for r in Self::to_of(&args, &t.to)? {
+                let a = decode::template_send(m.clone()).map_err(|e| invalid(e.to_string()))?;
+                let to = if a.to.is_empty() { t.to.clone() } else { a.to };
+                for r in to {
                     b.resolve(&r).map_err(invalid)?;
                 }
-                args.remove("to");
-                if let Some(u) = args.remove("update") {
-                    match u {
-                        Value::Str(u) if u.trim().is_empty() => {}
-                        Value::Str(u) => render::check_var(u.trim())
-                            .map_err(|e| invalid(format!("update: {e}")))?,
-                        Value::Null => {}
-                        _ => return Err(invalid("update: a name")),
-                    }
+                if let Some(u) = &a.update {
+                    render::check_var(u).map_err(|e| invalid(format!("update: {e}")))?;
                 }
-                self.render(host, b, t, rights.as_ref(), &args)?;
+                self.render(host, b, t, rights.as_ref(), &a.values)?;
             }
             ([bot, "users", name], "edit") => {
                 if !self.bot(bot)?.users.contains_key(*name) {
@@ -2426,9 +2407,8 @@ impl<C: Chat> Messenger<C> {
                 Ok(Value::Null)
             }
             "add_recipient" => {
-                let name = Form(&m).required("name").map_err(invalid)?;
-                let mut fields = m.clone();
-                fields.remove("name");
+                let (name, fields) =
+                    decode::named(m.clone()).map_err(|e| invalid(e.to_string()))?;
                 let r = Recipient::parse(name.trim(), kind, &fields).map_err(invalid)?;
                 let b = self.bot(bot)?;
                 if b.recipients.contains_key(&r.name) {
@@ -2448,9 +2428,8 @@ impl<C: Chat> Messenger<C> {
                 Ok(Value::Null)
             }
             "add_template" => {
-                let name = Form(&m).required("name").map_err(invalid)?;
-                let mut fields = m.clone();
-                fields.remove("name");
+                let (name, fields) =
+                    decode::named(m.clone()).map_err(|e| invalid(e.to_string()))?;
                 let t = Template::parse(name.trim(), kind, &fields).map_err(invalid)?;
                 let rights = caller_rights(who, "a template")?;
                 if let Some((_, k)) = t.values.iter().find(|(_, k)| !rights.may(k, Perm::Read)) {
@@ -2480,14 +2459,10 @@ impl<C: Chat> Messenger<C> {
                 Ok(Value::Null)
             }
             "invite_user" if kind.inbound => {
-                let name = Form(&m)
-                    .required("name")
-                    .map_err(invalid)?
-                    .trim()
-                    .to_owned();
+                let (name, fields) =
+                    decode::named(m.clone()).map_err(|e| invalid(e.to_string()))?;
+                let name = name.trim().to_owned();
                 model::check_name(&name, "name").map_err(invalid)?;
-                let mut fields = m.clone();
-                fields.remove("name");
                 let (level, select) =
                     User::parse_rights(&fields, self.site.as_deref()).map_err(invalid)?;
                 let rights = caller_rights(who, "a chat user")?;
@@ -2759,9 +2734,9 @@ impl<C: Chat> App for Messenger<C> {
         let Some(name) = path.strip_suffix("/enabled").filter(|n| !n.contains('/')) else {
             return Err(AppError::new(Status::NotSupported, path.to_owned()));
         };
-        let Value::Bool(on) = value else {
-            return Err(invalid("enabled: true or false"));
-        };
+        let mut value = value;
+        let on = <bool as ArgValue>::from_value(&mut value)
+            .map_err(|_fault| invalid("enabled: true or false"))?;
         let b = self.bot_mut(name)?;
         b.def.enabled = on;
         let v = b.def.to_value();
@@ -2792,9 +2767,8 @@ impl<C: Chat> App for Messenger<C> {
                     return Err(AppError::new(Status::NotSupported, action.to_owned()));
                 }
                 let kind = C::PLATFORM;
-                let name = Form(&m).required("name").map_err(invalid)?;
-                let mut fields = m.clone();
-                fields.remove("name");
+                let (name, fields) =
+                    decode::named(m.clone()).map_err(|e| invalid(e.to_string()))?;
                 let def = BotDef::parse(name.trim(), kind, &fields, Some(&self.link_ctx()))
                     .map_err(invalid)?;
                 self.add_bot(host, def)?;

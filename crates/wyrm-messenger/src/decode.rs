@@ -2,6 +2,7 @@
 //! and the typed values a form's fields are (a field of another type is refused).
 
 use wyrm_core::args::{ArgValue, Fault};
+use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::{Status, TypeCode, Value};
 use wyrm_link_api::AppError;
 
@@ -32,6 +33,47 @@ pub fn file_arg(vars: &Map, kind: MsgKind) -> Result<Option<Attachment>, AppErro
         name,
         data,
     }))
+}
+
+/// An `add_*` form: its `name` (required text) taken out, the rest of its fields.
+pub(crate) fn named(m: Map) -> Result<(String, Map), DecodeError> {
+    let mut r = Record::of(m);
+    let name = r
+        .opt::<FormText>("name")?
+        .and_then(|t| t.0)
+        .ok_or_else(|| DecodeError::new("name", Fault::Missing))?;
+    Ok((name, r.rest()))
+}
+
+/// A send's `to` taken out: its recipients, empty when not given.
+pub(crate) fn to(r: &mut Record) -> Result<Vec<String>, DecodeError> {
+    Ok(r.opt::<TextList>("to")?.map(|l| l.0).unwrap_or_default())
+}
+
+/// A template send's own fields taken out: `to`, `update` (a message to edit, by the
+/// name it was kept under; blank is none) and `vars` (more values for the template,
+/// a name given at the top level wins); the rest are the template's values.
+#[derive(Debug)]
+pub(crate) struct TemplateSend {
+    pub to: Vec<String>,
+    pub update: Option<String>,
+    pub values: Map,
+}
+
+pub(crate) fn template_send(m: Map) -> Result<TemplateSend, DecodeError> {
+    let mut r = Record::of(m);
+    let to = to(&mut r)?;
+    let update = r
+        .opt::<String>("update")
+        .map_err(|_e| DecodeError::new("update", Fault::Type("a name")))?
+        .map(|u| u.trim().to_owned())
+        .filter(|u| !u.is_empty());
+    let vars: Option<Map> = r.opt("vars")?;
+    let mut values = r.rest();
+    for (k, x) in vars.unwrap_or_default() {
+        values.entry(k).or_insert(x);
+    }
+    Ok(TemplateSend { to, update, values })
 }
 
 /// The field `k` of a form as a `T`; absent and `null` are `None`.
@@ -145,4 +187,49 @@ fn trimmed(a: &[Value]) -> Result<Vec<String>, Fault> {
             _ => Err(Fault::Type("text")),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(kv: &[(&str, Value)]) -> Map {
+        kv.iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_send_takes_its_own_fields_and_refuses_them_of_another_type() {
+        let a = template_send(map(&[
+            ("to", "ops, night".into()),
+            ("update", Value::from("  last ")),
+            (
+                "vars",
+                Value::Map(map(&[("x", 1u64.into()), ("y", 2u64.into())])),
+            ),
+            ("x", 9u64.into()),
+        ]))
+        .unwrap();
+        assert_eq!(a.to, ["ops", "night"]);
+        assert_eq!(a.update.as_deref(), Some("last"));
+        assert_eq!(a.values, map(&[("x", 9u64.into()), ("y", 2u64.into())]));
+        for (k, v) in [
+            ("to", Value::UInt(1)),
+            ("update", Value::UInt(1)),
+            ("vars", Value::from("x=1")),
+        ] {
+            assert_eq!(template_send(map(&[(k, v)])).unwrap_err().path, k);
+        }
+        let (name, rest) = named(map(&[("name", " a ".into()), ("chat", "1".into())])).unwrap();
+        assert_eq!((name.as_str(), rest), (" a ", map(&[("chat", "1".into())])));
+        assert_eq!(
+            named(map(&[("name", "".into())])).unwrap_err().fault,
+            Fault::Missing
+        );
+        assert_eq!(
+            named(map(&[("name", Value::Bool(true))])).unwrap_err().path,
+            "name"
+        );
+    }
 }
