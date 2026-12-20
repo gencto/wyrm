@@ -171,6 +171,18 @@ pub mod objects {
 
 const LOG_MAX: usize = 1000;
 
+/// A reply frame with its address; one the codec could not frame is
+/// logged and not sent.
+fn framed(frame: codec::Result<Vec<u8>>, to: SocketAddrV4) -> Option<(Vec<u8>, SocketAddrV4)> {
+    match frame {
+        Ok(f) => Some((f, to)),
+        Err(e) => {
+            tracing::debug!("BACnet simulator: no reply to {to}: {e}");
+            None
+        }
+    }
+}
+
 impl Sim {
     pub fn new(instance: u32) -> Self {
         use objects::*;
@@ -551,9 +563,9 @@ impl Sim {
                 } else {
                     codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &iam)
                 };
-                let mut out = vec![(reply, from)];
+                let mut out: Vec<_> = framed(reply, from).into_iter().collect();
                 if let Some(origin) = self.spoof_i_am {
-                    out.push((codec::bvlc_forwarded(origin, &iam), from));
+                    out.extend(framed(codec::bvlc_forwarded(origin, &iam), from));
                 }
                 out
             }
@@ -571,7 +583,9 @@ impl Sim {
                 }
                 let apdu = self.confirmed(invoke_id, service, data);
                 let npdu = self.npdu(&apdu);
-                vec![(codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &npdu), from)]
+                framed(codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &npdu), from)
+                    .into_iter()
+                    .collect()
             }
             _ => Vec::new(),
         }
@@ -615,7 +629,9 @@ pub async fn spawn(
                 tokio::time::sleep(delay).await;
             }
             for (frame, to) in replies {
-                let _ = sock.send_to(&frame, to).await;
+                if let Err(e) = sock.send_to(&frame, to).await {
+                    tracing::debug!("BACnet simulator: reply to {to}: {e}");
+                }
             }
         }
     });

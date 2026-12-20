@@ -135,7 +135,7 @@ pub fn parse_addr(s: &str) -> Result<SocketAddrV4, String> {
     }
     s.parse::<Ipv4Addr>()
         .map(|ip| SocketAddrV4::new(ip, codec::DEFAULT_PORT))
-        .map_err(|_| format!("{s:?} is not an IPv4 address (a.b.c.d[:port])"))
+        .map_err(|e| format!("{s:?} is not an IPv4 address (a.b.c.d[:port]): {e}"))
 }
 
 fn parse_mac(s: &str) -> Result<Vec<u8>, String> {
@@ -908,13 +908,17 @@ fn encode_point(p: &Point, v: &Value) -> Result<AppValue, DriverError> {
         }
         .map(raw)
     };
-    let whole = |x: f64, min: f64, max: f64| -> Result<f64, DriverError> {
-        let r = x.round();
-        if !r.is_finite() || r < min || r > max {
-            return Err(point_err(format!("{x} is out of range {min}…{max}")));
-        }
-        Ok(r)
-    };
+    // rounded, then in the range of `T` (`min…max` names it)
+    fn whole<T: TryFrom<i64, Error = std::num::TryFromIntError>>(
+        x: f64,
+        (min, max): (i64, i64),
+    ) -> Result<T, DriverError> {
+        let out = |why: &dyn std::fmt::Display| {
+            point_err(format!("{x} is out of range {min}…{max} ({why})"))
+        };
+        let r = wyrm_core::value::whole(x.round()).map_err(|e| out(&e))?;
+        T::try_from(r).map_err(|e| out(&e))
+    }
     let real = |x: f64| -> Result<AppValue, DriverError> {
         if !x.is_finite() || x.abs() > f64::from(f32::MAX) {
             return Err(point_err(format!("{x} does not fit a REAL")));
@@ -930,11 +934,14 @@ fn encode_point(p: &Point, v: &Value) -> Result<AppValue, DriverError> {
             }
             AppValue::Double(x)
         }
-        Kind::Unsigned => AppValue::Unsigned(whole(num()?, 0.0, f64::from(u32::MAX))? as u64),
-        Kind::Enumerated => AppValue::Enumerated(whole(num()?, 0.0, f64::from(u32::MAX))? as u32),
-        Kind::Signed => {
-            AppValue::Signed(whole(num()?, f64::from(i32::MIN), f64::from(i32::MAX))? as i64)
+        Kind::Unsigned => {
+            AppValue::Unsigned(u64::from(whole::<u32>(num()?, (0, u32::MAX.into()))?))
         }
+        Kind::Enumerated => AppValue::Enumerated(whole::<u32>(num()?, (0, u32::MAX.into()))?),
+        Kind::Signed => AppValue::Signed(i64::from(whole::<i32>(
+            num()?,
+            (i32::MIN.into(), i32::MAX.into()),
+        )?)),
         Kind::Boolean => match v {
             Value::Bool(b) => AppValue::Boolean(*b),
             _ => return Err(point_err("expected true or false")),
@@ -1272,11 +1279,16 @@ fn transient(e: &std::io::Error) -> bool {
     )
 }
 
+/// A request this link cannot frame: nothing was sent.
+fn not_sent(e: codec::CodecError) -> DriverError {
+    DriverError::Point(format!("request not sent: {e}"))
+}
+
 impl Transport {
     async fn open(conn: &Conn) -> Result<Self, DriverError> {
-        let ip: Ipv4Addr = conn.bind_host.trim().parse().map_err(|_| {
+        let ip: Ipv4Addr = conn.bind_host.trim().parse().map_err(|e| {
             DriverError::Transport(format!(
-                "bind_host: {:?} is not an IPv4 address",
+                "bind_host: {:?} is not an IPv4 address: {e}",
                 conn.bind_host
             ))
         })?;
@@ -1397,7 +1409,7 @@ impl Transport {
         let mut npdu = Vec::with_capacity(apdu.len() + 8);
         codec::npdu_header(&mut npdu, peer.net.as_ref(), true);
         npdu.extend_from_slice(&apdu);
-        let frame = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &npdu);
+        let frame = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &npdu).map_err(not_sent)?;
         for attempt in 0..=self.conn.apdu_retries {
             let sent = Instant::now();
             self.send(&frame, peer.addr).await?;
@@ -1451,7 +1463,7 @@ impl Transport {
             Some(p) => {
                 codec::npdu_header(&mut npdu, p.net.as_ref(), false);
                 npdu.extend_from_slice(&apdu);
-                codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &npdu)
+                codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &npdu).map_err(not_sent)?
             }
             None => {
                 let global = NetAddr {
@@ -1465,7 +1477,7 @@ impl Transport {
                 } else {
                     codec::bvlc::ORIGINAL_BROADCAST
                 };
-                codec::bvlc_wrap(f, &npdu)
+                codec::bvlc_wrap(f, &npdu).map_err(not_sent)?
             }
         };
         let dest = match (to, self.bbmd) {
@@ -1937,12 +1949,17 @@ fn enum_param(display: &str, names: &[&str]) -> ParamMeta {
         .display(display)
 }
 
-fn arg_uint(
+/// A whole number argument in `min..=max`, as the type the caller uses.
+fn arg_uint<T>(
     args: &BTreeMap<String, Value>,
     name: &str,
-    default: Option<u64>,
+    default: Option<T>,
     (min, max): (u64, u64),
-) -> Result<Option<u64>, LinkError> {
+) -> Result<Option<T>, LinkError>
+where
+    T: TryFrom<u64>,
+    T::Error: std::fmt::Display,
+{
     let Some(v) = args.get(name).filter(|v| **v != Value::Null) else {
         return Ok(default);
     };
@@ -1954,10 +1971,12 @@ fn arg_uint(
             "{name}: {n} is not in {min}…{max}"
         )));
     }
-    Ok(Some(n))
+    T::try_from(n)
+        .map(Some)
+        .map_err(|e| LinkError::invalid_parameter(format!("{name}: {n}: {e}")))
 }
 
-fn required(v: Option<u64>, name: &str) -> Result<u64, LinkError> {
+fn required<T>(v: Option<T>, name: &str) -> Result<T, LinkError> {
     v.ok_or_else(|| LinkError::invalid_parameter(format!("missing {name}")))
 }
 
@@ -1967,7 +1986,9 @@ fn arg_object_type(args: &BTreeMap<String, Value>) -> Result<u16, LinkError> {
         Some(Value::Str(s)) => (0..1024u16)
             .find(|t| codec::object_type_name(*t) == Some(s.as_str()))
             .ok_or_else(|| LinkError::invalid_parameter(format!("object_type: unknown {s}"))),
-        Some(Value::UInt(u)) if *u < 1024 => Ok(*u as u16),
+        Some(Value::UInt(u)) if *u < 1024 => {
+            u16::try_from(*u).map_err(|e| LinkError::invalid_parameter(format!("object_type: {e}")))
+        }
         Some(_) => Err(LinkError::invalid_parameter(
             "object_type: expected a name or a number below 1024",
         )),
@@ -2017,7 +2038,7 @@ async fn who_is_action(
     )?;
     let range = match (low, high) {
         (None, None) => None,
-        (Some(l), Some(h)) if l <= h => Some((l as u32, h as u32)),
+        (Some(l), Some(h)) if l <= h => Some((l, h)),
         (Some(l), Some(h)) => {
             return Err(LinkError::invalid_parameter(format!(
                 "low: {l} is above high ({h})"
@@ -2091,7 +2112,7 @@ async fn list_objects(
     dev: &Dev,
     args: &BTreeMap<String, Value>,
 ) -> Result<Value, LinkError> {
-    let limit = required(arg_uint(args, "limit", Some(1000), (1, 10_000))?, "limit")? as usize;
+    let limit: usize = required(arg_uint(args, "limit", Some(1000), (1, 10_000))?, "limit")?;
     let deadline = Instant::now() + Duration::from_millis(LIST_BUDGET_MS);
     let mut tg = t.target(dev).await.map_err(action_err)?;
     let dev_obj = ObjectId::new(ObjectId::DEVICE, dev.instance);
@@ -2135,7 +2156,9 @@ async fn list_objects(
                 .map_err(fail_err)?
                 .as_slice()
             {
-                [AppValue::Unsigned(n)] => *n as usize,
+                // a count above what this host can address is more than
+                // `limit` anyway
+                [AppValue::Unsigned(n)] => usize::try_from(*n).unwrap_or(usize::MAX),
                 _ => {
                     return Err(LinkError::new(
                         Status::InvalidMessage,
@@ -2143,7 +2166,8 @@ async fn list_objects(
                     ))
                 }
             };
-            let entries: Vec<ReadItem> = (1..=len.min(limit) as u32)
+            let entries: Vec<ReadItem> = (1u32..)
+                .take(len.min(limit))
                 .map(|i| ReadItem {
                     prop: PropRef {
                         id: codec::prop::OBJECT_LIST,
@@ -2221,10 +2245,13 @@ async fn list_objects(
             if let Some(n) = got.get(&(*o, codec::prop::OBJECT_NAME)) {
                 m.insert("name".into(), n.clone());
             }
+            // an ENUMERATED is at most 32 bits: a larger number names no unit
             if let Some(Value::UInt(u)) = got.get(&(*o, codec::prop::UNITS)) {
-                let (name, sym) = codec::unit(*u as u32);
-                m.insert("units".into(), Value::Str(name));
-                m.insert("unit".into(), Value::Str(sym.into()));
+                if let Ok(u) = u32::try_from(*u) {
+                    let (name, sym) = codec::unit(u);
+                    m.insert("units".into(), Value::Str(name));
+                    m.insert("unit".into(), Value::Str(sym.into()));
+                }
             }
             Value::Map(m)
         })
@@ -2240,7 +2267,9 @@ async fn list_objects(
 fn arg_property(args: &BTreeMap<String, Value>) -> Result<u32, LinkError> {
     match args.get("property") {
         None | Some(Value::Null) => Ok(codec::prop::PRESENT_VALUE),
-        Some(Value::UInt(u)) if *u <= 4_194_303 => Ok(*u as u32),
+        Some(Value::UInt(u)) if *u <= 4_194_303 => {
+            u32::try_from(*u).map_err(|e| LinkError::invalid_parameter(format!("property: {e}")))
+        }
         Some(Value::Str(s)) => match s.as_str() {
             "object_list" => Ok(codec::prop::OBJECT_LIST),
             "object_identifier" => Ok(codec::prop::OBJECT_IDENTIFIER),
@@ -2286,10 +2315,9 @@ async fn read_property_action(
             (0, u64::from(codec::WILDCARD_INSTANCE)),
         )?,
         "instance",
-    )? as u32;
+    )?;
     let id = arg_property(args)?;
-    let index =
-        arg_uint(args, "array_index", None, (0, u64::from(u32::MAX - 1)))?.map(|i| i as u32);
+    let index = arg_uint::<u32>(args, "array_index", None, (0, u64::from(u32::MAX - 1)))?;
     let tg = t.target(dev).await.map_err(action_err)?;
     let item = ReadItem {
         obj: ObjectId::new(ty, instance),
@@ -2329,12 +2357,8 @@ async fn relinquish(
     let instance = required(
         arg_uint(args, "instance", None, (0, u64::from(codec::MAX_INSTANCE)))?,
         "instance",
-    )? as u32;
-    let priority = u8::try_from(required(
-        arg_uint(args, "priority", Some(16), (1, 16))?,
-        "priority",
-    )?)
-    .map_err(|_| LinkError::invalid_parameter("priority: 1…16"))?;
+    )?;
+    let priority: u8 = required(arg_uint(args, "priority", Some(16), (1, 16))?, "priority")?;
     let tg = t.target(dev).await.map_err(action_err)?;
     let data = codec::write_property(
         ObjectId::new(ty, instance),
@@ -3220,7 +3244,7 @@ mod tests {
         let mut n = Vec::new();
         codec::npdu_header(&mut n, None, false);
         n.extend_from_slice(apdu);
-        codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n)
+        codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n).unwrap()
     }
 
     fn dev_read() -> Vec<u8> {
@@ -3284,7 +3308,7 @@ mod tests {
                 segmentation: 3,
                 vendor_id: 7,
             }));
-            let f = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n);
+            let f = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n).unwrap();
             raw.send_to(&f, me).await.unwrap();
         }
         let deadline = Instant::now() + Duration::from_millis(300);
@@ -3345,7 +3369,7 @@ mod tests {
             },
         );
         n.extend(codec::simple_ack(3, 15));
-        let f = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n);
+        let f = codec::bvlc_wrap(codec::bvlc::ORIGINAL_UNICAST, &n).unwrap();
         let Incoming::Reply {
             peer,
             invoke_id: 3,
@@ -3373,7 +3397,7 @@ mod tests {
             vendor_id: 7,
         }));
         let origin: SocketAddrV4 = "10.0.1.20:47808".parse().unwrap();
-        let f = codec::bvlc_forwarded(origin, &n);
+        let f = codec::bvlc_forwarded(origin, &n).unwrap();
         let SocketAddr::V4(bbmd) = from else { panic!() };
         let Incoming::IAm(h) = incoming(&f, from, Some(bbmd)) else {
             panic!()

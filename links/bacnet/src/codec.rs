@@ -57,7 +57,11 @@ impl ObjectId {
 
     pub fn from_raw(v: u32) -> Self {
         Self {
-            ty: (v >> 22) as u16,
+            // the top 10 bits
+            ty: {
+                let [.., hi, lo] = (v >> 22).to_be_bytes();
+                u16::from_be_bytes([hi, lo])
+            },
             instance: v & 0x3F_FFFF,
         }
     }
@@ -514,7 +518,7 @@ impl<'a> Reader<'a> {
                 number: tag::ENUMERATED,
                 len,
             } => u32::try_from(be_unsigned(self.take(len)?)?)
-                .map_err(|_| CodecError("ENUMERATED above 32 bits".into())),
+                .map_err(|e| CodecError(format!("ENUMERATED above 32 bits: {e}"))),
             t => err(format!("expected ENUMERATED, got {t:?}")),
         }
     }
@@ -553,7 +557,7 @@ fn be_signed(b: &[u8]) -> Result<i64> {
 fn app_content(number: u8, len: usize, r: &mut Reader<'_>) -> Result<AppValue> {
     let four = |b: &[u8]| -> Result<[u8; 4]> {
         b.try_into()
-            .map_err(|_| CodecError(format!("expected 4 octets, got {}", b.len())))
+            .map_err(|e| CodecError(format!("expected 4 octets, got {}: {e}", b.len())))
     };
     Ok(match number {
         tag::NULL if len == 0 => AppValue::Null,
@@ -570,7 +574,7 @@ fn app_content(number: u8, len: usize, r: &mut Reader<'_>) -> Result<AppValue> {
             let b: [u8; 8] = r
                 .take(len)?
                 .try_into()
-                .map_err(|_| CodecError("DOUBLE of other than 8 octets".into()))?;
+                .map_err(|e| CodecError(format!("DOUBLE of other than 8 octets: {e}")))?;
             AppValue::Double(f64::from_be_bytes(b))
         }
         tag::OCTET_STRING => AppValue::OctetString(r.take(len)?.to_vec()),
@@ -593,7 +597,8 @@ fn app_content(number: u8, len: usize, r: &mut Reader<'_>) -> Result<AppValue> {
         tag::ENUMERATED => {
             let v = be_unsigned(r.take(len)?)?;
             AppValue::Enumerated(
-                u32::try_from(v).map_err(|_| CodecError("ENUMERATED above 32 bits".into()))?,
+                u32::try_from(v)
+                    .map_err(|e| CodecError(format!("ENUMERATED above 32 bits: {e}")))?,
             )
         }
         tag::DATE => {
@@ -677,17 +682,20 @@ pub enum Bvlc<'a> {
     Other(u8),
 }
 
-pub fn bvlc_wrap(function: u8, payload: &[u8]) -> Vec<u8> {
-    let len = (payload.len() + 4) as u16;
+/// A BVLC frame of `payload`; one longer than its 16-bit length field is
+/// refused.
+pub fn bvlc_wrap(function: u8, payload: &[u8]) -> Result<Vec<u8>> {
+    let len = u16::try_from(payload.len() + 4)
+        .map_err(|e| CodecError(format!("BVLC frame of {} octets: {e}", payload.len() + 4)))?;
     let mut out = Vec::with_capacity(payload.len() + 4);
     out.extend_from_slice(&[bvlc::TYPE, function]);
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(payload);
-    out
+    Ok(out)
 }
 
 /// A Forwarded-NPDU from `origin` (what a BBMD sends; the simulator too).
-pub fn bvlc_forwarded(origin: SocketAddrV4, npdu: &[u8]) -> Vec<u8> {
+pub fn bvlc_forwarded(origin: SocketAddrV4, npdu: &[u8]) -> Result<Vec<u8>> {
     let mut p = Vec::with_capacity(npdu.len() + 6);
     p.extend_from_slice(&origin.ip().octets());
     p.extend_from_slice(&origin.port().to_be_bytes());
@@ -695,12 +703,16 @@ pub fn bvlc_forwarded(origin: SocketAddrV4, npdu: &[u8]) -> Vec<u8> {
     bvlc_wrap(bvlc::FORWARDED_NPDU, &p)
 }
 
+/// Register-Foreign-Device: six octets, the length is fixed.
 pub fn bvlc_register(ttl_s: u16) -> Vec<u8> {
-    bvlc_wrap(bvlc::REGISTER_FOREIGN_DEVICE, &ttl_s.to_be_bytes())
+    let [h, l] = ttl_s.to_be_bytes();
+    vec![bvlc::TYPE, bvlc::REGISTER_FOREIGN_DEVICE, 0, 6, h, l]
 }
 
+/// BVLC-Result: six octets, the length is fixed.
 pub fn bvlc_result(code: u16) -> Vec<u8> {
-    bvlc_wrap(bvlc::RESULT, &code.to_be_bytes())
+    let [h, l] = code.to_be_bytes();
+    vec![bvlc::TYPE, bvlc::RESULT, 0, 6, h, l]
 }
 
 pub fn parse_bvlc(b: &[u8]) -> Result<Bvlc<'_>> {
@@ -1081,7 +1093,7 @@ pub fn parse_who_is(data: &[u8]) -> Result<Option<(u32, u32)>> {
     let mut r = Reader::new(data);
     let lo = r.ctx_unsigned(0)?;
     let hi = r.ctx_unsigned(1)?;
-    let fit = |v: u64| u32::try_from(v).map_err(|_| CodecError("Who-Is limit".into()));
+    let fit = |v: u64| u32::try_from(v).map_err(|e| CodecError(format!("Who-Is limit: {e}")));
     Ok(Some((fit(lo)?, fit(hi)?)))
 }
 
@@ -1140,7 +1152,7 @@ pub fn read_property(obj: ObjectId, prop: PropRef) -> Vec<u8> {
 }
 
 fn u32_of(v: u64, what: &str) -> Result<u32> {
-    u32::try_from(v).map_err(|_| CodecError(format!("{what} above 32 bits")))
+    u32::try_from(v).map_err(|e| CodecError(format!("{what} above 32 bits: {e}")))
 }
 
 /// A ReadProperty request (simulator side).
@@ -1327,7 +1339,7 @@ pub fn parse_write_property(data: &[u8]) -> Result<(ObjectId, PropRef, AppValue,
     }
     let priority = r
         .opt_ctx_unsigned(4)?
-        .map(|p| u8::try_from(p).map_err(|_| CodecError("priority".into())))
+        .map(|p| u8::try_from(p).map_err(|e| CodecError(format!("priority: {e}"))))
         .transpose()?;
     Ok((obj, PropRef { id, index }, values.remove(0), priority))
 }
@@ -2120,7 +2132,7 @@ mod tests {
         let mut npdu = Vec::new();
         npdu_header(&mut npdu, None, true);
         npdu.extend_from_slice(&hex("00 05 01 0C 0C 00 00 00 05 19 55"));
-        let frame = bvlc_wrap(bvlc::ORIGINAL_UNICAST, &npdu);
+        let frame = bvlc_wrap(bvlc::ORIGINAL_UNICAST, &npdu).unwrap();
         assert_eq!(&frame[..6], &hex("81 0A 00 11 01 04")[..]);
         let Bvlc::Npdu {
             function: bvlc::ORIGINAL_UNICAST,
@@ -2155,7 +2167,7 @@ mod tests {
         assert_eq!(n.apdu, &[0x20, 1, 15]);
         // Forwarded-NPDU from 192.168.1.10:47808
         let origin = SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 10), 47808);
-        let f = bvlc_forwarded(origin, &hex("01 00 10 08"));
+        let f = bvlc_forwarded(origin, &hex("01 00 10 08")).unwrap();
         assert_eq!(f, hex("81 04 00 0E C0 A8 01 0A BA C0 01 00 10 08"));
         assert!(matches!(
             parse_bvlc(&f).unwrap(),
