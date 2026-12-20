@@ -42,6 +42,7 @@
 use crate::artifacts::Artifacts;
 use crate::def::{self, FlowDef};
 use crate::nodes::{Io, Ports};
+use crate::progress::Progress;
 use crate::runtime::{self, FlowStats, Running, StatsSnapshot};
 use crate::store::{FlowStore, NodeStateRec, Op};
 use crate::watch::{self as live, Probe, Watches};
@@ -276,6 +277,11 @@ struct FlowRt {
     /// The error of a draft that did not compile while this version runs: shown in `~val`
     /// (state `error`) until the next state change (deploy, start, stop, reload, restart).
     refused: Option<String>,
+    /// The steps of each pipeline's last run (ADR 0076): new at each deploy, `start` and
+    /// `reload`, kept across a stop and a restart after a panic.
+    progress: Arc<Progress>,
+    /// The task that publishes `progress` at `<id>/progress/<pipeline>`.
+    publisher: Option<JoinHandle<()>>,
 }
 
 impl FlowRt {
@@ -562,8 +568,43 @@ impl State {
                 .declare_node(&format!("{nodes}/{name}"), publish_meta(cfg))
                 .await?;
         }
+        self.declare_progress(id).await?;
         let raw = wyrm_core::codec::value_to_vec(&f.def.raw);
         self.ctx.set_doc(id, "~def", Some(raw))?;
+        Ok(())
+    }
+
+    /// The nodes `<id>/progress/<pipeline>` (ADR 0076): one per pipeline of the definition, the
+    /// others removed; no `progress` folder when it has none.
+    async fn declare_progress(&self, id: &str) -> Result<(), LinkError> {
+        let f = &self.flows[id];
+        let pipelines = Progress::pipelines(&f.def);
+        let folder = format!("{id}/progress");
+        let existing = self.ctx.meta(&folder);
+        if pipelines.is_empty() {
+            if existing.is_some() {
+                self.ctx.remove_node(&folder).await?;
+            }
+            return Ok(());
+        }
+        let existing = match existing {
+            Some(m) => m.children.unwrap_or_default(),
+            None => {
+                self.ctx.declare_node(&folder, NodeMeta::folder()).await?;
+                Vec::new()
+            }
+        };
+        for name in existing {
+            if !pipelines.contains(&name) {
+                self.ctx.remove_node(&format!("{folder}/{name}")).await?;
+            }
+        }
+        for p in pipelines {
+            let meta = NodeMeta::leaf(TypeCode::Map).display(format!("Progress {p}"));
+            self.ctx
+                .declare_node(&format!("{folder}/{p}"), meta)
+                .await?;
+        }
         Ok(())
     }
 
@@ -604,6 +645,48 @@ impl State {
         }) {
             warn!(flow = %id, "state flush: {e}");
         }
+    }
+
+    /// Start the task that publishes the progress of `id` (its nodes declared), in place of none.
+    fn publish_progress(&mut self, id: &str) {
+        let Some(f) = self.flows.get_mut(id) else {
+            return;
+        };
+        let (ctx, flow) = (self.ctx.clone(), id.to_owned());
+        f.publisher = Some(tokio::spawn(crate::progress::publish(
+            f.progress.clone(),
+            move |pipeline, v| {
+                let (ctx, path) = (ctx.clone(), format!("{flow}/progress/{pipeline}"));
+                async move {
+                    if let Err(e) = ctx.update(&path, v, Quality::Good, now_us()).await {
+                        tracing::debug!(%path, "progress: {e}");
+                    }
+                }
+            },
+        )));
+    }
+
+    /// End the task that publishes the progress of `id`: when it returns, it puts nothing more.
+    async fn end_publisher(&mut self, id: &str) {
+        let Some(t) = self.flows.get_mut(id).and_then(|f| f.publisher.take()) else {
+            return;
+        };
+        t.abort();
+        if let Err(e) = t.await {
+            if e.is_panic() {
+                warn!(flow = %id, "progress publisher panicked");
+            }
+        }
+    }
+
+    /// A new progress of `id` (a `start`, a `reload`): every step pending, published at once.
+    async fn renew_progress(&mut self, id: &str) {
+        self.end_publisher(id).await;
+        let Some(f) = self.flows.get_mut(id) else {
+            return;
+        };
+        f.progress = Progress::new(&f.def);
+        self.publish_progress(id);
     }
 
     /// Stop the current run (state saved), if any.
@@ -655,6 +738,7 @@ impl State {
             f.probe.clone(),
             &crate::nodes::Mode::Live,
             f.stats.clone(),
+            f.progress.clone(),
         );
         let flush = f.def.policy.state_flush;
         let backoff = f.def.policy.backoff_max.min(Duration::from_secs(5));
@@ -760,6 +844,9 @@ impl State {
         if let Some(old) = self.flows.get(&id) {
             old.probe.end(live::End::Redeployed(def.version));
         }
+        // the old version's progress is no more published: the new one starts idle (ADR 0076)
+        self.end_publisher(&id).await;
+        let progress = Progress::new(&def);
         let probe = Probe::new(&def);
         self.flows.insert(
             id.clone(),
@@ -775,9 +862,12 @@ impl State {
                 stats: Arc::new(FlowStats::default()),
                 shown: Mutex::new(None),
                 refused: None,
+                progress,
+                publisher: None,
             },
         );
         self.declare(&id).await?;
+        self.publish_progress(&id);
         self.launch(&id, states, shared);
         self.publish_val(&id).await;
         info!(flow = %id, version = self.flows[&id].def.version, "flow deployed");
@@ -1701,6 +1791,8 @@ impl State {
             }
         }
         if on {
+            // and its progress starts idle; a stopped flow keeps its last run (ADR 0076)
+            self.renew_progress(id).await;
             self.launch(id, states, shared);
         }
         self.publish_val(id).await;
@@ -2062,6 +2154,7 @@ impl Link for Engine {
                     f.stats = Arc::new(FlowStats::default());
                     f.refused = None;
                 }
+                st.renew_progress(id).await;
                 st.launch(id, states, &shared);
                 st.publish_val(id).await;
             }
@@ -2086,6 +2179,8 @@ impl Link for Engine {
                     f.probe.end(live::End::Gone);
                 }
                 st.halt(id).await;
+                // no late put of its progress brings a removed node back
+                st.end_publisher(id).await;
                 st.host.apply(Op::RemoveDef(id.to_owned()))?;
                 st.host.mark_config_flow(id, false);
                 st.flows.remove(id);
@@ -2130,6 +2225,7 @@ impl Link for Engine {
         let ids: Vec<String> = st.flows.keys().cloned().collect();
         for id in ids {
             st.halt(&id).await;
+            st.end_publisher(&id).await;
         }
     }
 }

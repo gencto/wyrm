@@ -219,6 +219,7 @@ impl Source {
                             key: Some(key.into()),
                             start: std::mem::take(&mut first),
                             constant: false,
+                            epoch: 0,
                         },
                     );
                 }

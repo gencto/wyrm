@@ -19,6 +19,7 @@ pub mod modes;
 pub mod nodes;
 pub mod payload;
 pub mod preview;
+pub mod progress;
 mod readers;
 pub mod runtime;
 pub mod scope;

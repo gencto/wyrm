@@ -368,6 +368,7 @@ pub const TYPES: &[NodeType] = &[
             db(p("auto_run", ParamTy::Bool, "Write when in brings a value (default true); false: only on trigger and interval_ms."), true),
             ENABLED,
             RUN_ON_START,
+            STEP,
         ],
     },
     NodeType {
@@ -393,6 +394,7 @@ pub const TYPES: &[NodeType] = &[
             db(p("auto_run", ParamTy::Bool, "Run when an argument changes on its port (default false)."), false),
             ENABLED,
             RUN_ON_START,
+            STEP,
         ],
     },
     NodeType {
@@ -841,6 +843,17 @@ const RUN_ON_START: Param = db(
     false,
 );
 
+/// The step a command block reports into, with no wires (ADR 0076): `sent` → running, `ok` →
+/// done, `error` → failed.
+pub(crate) const STEP: Param = dp(
+    p(
+        "step",
+        ParamTy::String,
+        "A step of this flow (its id) that this block reports into: sent sets it running, ok done, error failed (default: none).",
+    ),
+    "Step",
+);
+
 pub(crate) const ENABLED: Param = db(
     p(
         "enabled",
@@ -1012,6 +1025,10 @@ pub(crate) fn const_at(ty: &str, port: &str) -> Option<ConstAt> {
     let t = find(ty)?;
     if let Some(x) = param_of_port(t, port) {
         return Some(ConstAt::Param(x.name));
+    }
+    // ADR 0076: a custom block's input may carry the step its reporters report into
+    if port == STEP.name && crate::progress::Reporter::from_name(ty).is_some() {
+        return Some(ConstAt::Param(STEP.name));
     }
     if ty == "invoke" {
         if let Some(a) = port.strip_prefix("arg.") {

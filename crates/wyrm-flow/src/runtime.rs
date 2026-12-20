@@ -6,6 +6,7 @@
 use crate::artifacts::Artifacts;
 use crate::def::{FlowDef, Overflow};
 use crate::nodes::{self, EchoOf, Io, Msg, Node, Out, Payload, Ports};
+use crate::progress::{CommandEvent, Progress};
 use crate::watch::Probe;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
@@ -306,7 +307,7 @@ impl Drop for Running {
 /// on `panics` and stops this run. `wasm` nodes load from `artifacts`. The node
 /// tasks record into `probe` while a watch holds it open (ADR 0038 §3). `mode`: a deployed
 /// flow, or a preview whose sinks only report (ADR 0038 §5). The run counts into `stats`
-/// (ADR 0045).
+/// (ADR 0045) and reports its steps into `progress` (ADR 0076).
 #[allow(
     clippy::too_many_arguments,
     reason = "one argument per part of a run (ADR 0038, 0045), each passed as is by its two callers (deploy and preview)"
@@ -321,6 +322,7 @@ pub fn start(
     probe: Arc<Probe>,
     mode: &nodes::Mode,
     stats: Arc<FlowStats>,
+    progress: Arc<Progress>,
 ) -> Result<Running, nodes::ConfigError> {
     let inboxes: BTreeMap<String, Arc<Inbox>> = def
         .nodes
@@ -361,7 +363,7 @@ pub fn start(
     let (flush, flush_rx) = watch::channel(0u64);
     let wired: std::collections::HashSet<&str> =
         def.edges.iter().map(|e| e.to.node.as_str()).collect();
-    let mut built: Vec<(String, u32, bool, Box<dyn Node>)> = Vec::new();
+    let mut built: Vec<(String, u32, bool, Option<String>, Box<dyn Node>)> = Vec::new();
     for (id, n) in &def.nodes {
         let mut node = nodes::build_with(&n.ty, &def.id, id, &n.cfg, artifacts, mode)?;
         // no edge into it: a pure block calculates once at the start (spec 06 0.2.30)
@@ -373,11 +375,14 @@ pub fn start(
                 node.restore(st);
             }
         }
+        node.progress(&progress);
         let command = matches!(n.ty.as_str(), "invoke" | "set");
-        built.push((id.clone(), n.hash, command, node));
+        // the action block's `step` field: its events report into that step (ADR 0076)
+        let step = command.then(|| progress.command_step(id, &n.cfg)).flatten();
+        built.push((id.clone(), n.hash, command, step, node));
     }
     let mut tasks = Vec::new();
-    for (id, hash, command, node) in built {
+    for (id, hash, command, step, node) in built {
         let inbox = inboxes[&id].clone();
         let inj_box = inbox.clone();
         let inject: nodes::Inject = Arc::new(move |port: &str, m: Msg| inj_box.push_now(port, m));
@@ -398,6 +403,7 @@ pub fn start(
             Counted {
                 stats: stats.clone(),
                 command,
+                step: step.map(|s| (progress.clone(), s)),
             },
         )));
     }
@@ -411,10 +417,12 @@ pub fn start(
 }
 
 /// Where a node task counts (ADR 0045): the flow's stats, and whether its node is a
-/// command block whose events count as commands.
+/// command block whose events count as commands; with the step its events report into
+/// (ADR 0076).
 struct Counted {
     stats: Arc<FlowStats>,
     command: bool,
+    step: Option<(Arc<Progress>, String)>,
 }
 
 #[allow(
@@ -513,10 +521,12 @@ async fn run_node(
     loop {
         let mut born_at_start = false;
         let mut of_constants = false;
+        let mut epoch = 0;
         let ok = tokio::select! {
             (port, m) = inbox.pop() => {
                 born_at_start = m.start;
                 of_constants = m.constant;
+                epoch = m.epoch;
                 if counts_in(&port) {
                     stats.took_in();
                 }
@@ -553,6 +563,21 @@ async fn run_node(
             for (_, m) in &mut out.0 {
                 m.start = true;
                 m.constant |= of_constants;
+            }
+        }
+        // the run a sample belongs to goes on with what the node sends for it (ADR 0076)
+        if epoch != 0 {
+            for (_, m) in &mut out.0 {
+                if m.epoch == 0 {
+                    m.epoch = epoch;
+                }
+            }
+        }
+        if let Some((progress, step)) = &counted.step {
+            for (port, m) in &out.0 {
+                if let Some(ev) = CommandEvent::from_name(port) {
+                    progress.command(step, ev, m);
+                }
             }
         }
         if !echoes.params.is_empty() {

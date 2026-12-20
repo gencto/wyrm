@@ -4100,6 +4100,18 @@ fn edges() -> Vec<Case> {
 /// the test and names the type.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "step",
+        "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
+    ),
+    (
+        "step_report",
+        "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
+    ),
+    (
+        "run",
+        "tests/flow.rs::progress_steps_follow_the_flows_blocks covers it",
+    ),
+    (
         "subscribe",
         "tests/behaviours.rs::a_subscribe_follows_the_key_on_its_port covers it",
     ),

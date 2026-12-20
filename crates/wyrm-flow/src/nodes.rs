@@ -44,6 +44,13 @@ pub struct Msg {
     /// mark on). Always also `start`. Unlike `start`, it holds on `in` of `set` and `invoke`
     /// too: such a sample gives the command its value and runs nothing.
     pub constant: bool,
+    /// The progress run it belongs to (ADR 0076): the flow-wide number a `run` block, or a
+    /// run that started by itself, began with; 0 for none. A `run` block's outputs and a
+    /// step's outputs carry it, the runtime carries it on to everything a node sends while it
+    /// handles such a sample, and a command block carries it from the sample that ran it to
+    /// its `sent`, `ok` and `error`. A step report with an older number than its pipeline's
+    /// open run is dropped; a sample with none belongs to the open run.
+    pub epoch: u64,
 }
 
 impl Msg {
@@ -55,6 +62,7 @@ impl Msg {
             key: None,
             start: false,
             constant: false,
+            epoch: 0,
         }
     }
 
@@ -285,6 +293,9 @@ pub enum ConfigError {
     Limit,
     #[error(transparent)]
     Query(#[from] crate::readers::QueryError),
+    // ----- progress steps (`crate::progress`) -----
+    #[error("total: a whole number 1..={}", crate::progress::MAX_TOTAL)]
+    Total,
 }
 
 impl ConfigError {
@@ -608,6 +619,7 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         "load_value" | "list_children" | "load_history" | "get_node" => {
             crate::readers::ports(ty, cfg)?
         }
+        "step" | "step_report" | "run" => crate::progress::ports(ty, cfg)?,
         "wasm" => {
             let w = WasmCfg::parse(cfg)?;
             Ports {
@@ -749,6 +761,9 @@ pub trait Node: Send {
     /// Called before [`Node::start`] when no edge leads into the node: a pure block then
     /// calculates once at the start from its constants (spec 06 0.2.30).
     fn unwired(&mut self) {}
+    /// Called before [`Node::start`] with the flow's progress (ADR 0076): the progress blocks
+    /// (`step`, `step_report`, `run`) keep it; every other node ignores it.
+    fn progress(&mut self, _progress: &Arc<crate::progress::Progress>) {}
 }
 
 /// `map[key] = v`; the key is copied only when the map does not have it yet.
@@ -1625,6 +1640,7 @@ pub fn build_with(
         "load_value" | "list_children" | "load_history" | "get_node" => {
             crate::readers::build(ty, cfg)?
         }
+        "step" | "step_report" | "run" => crate::progress::build(ty, id, cfg)?,
         "wasm" => {
             let store = artifacts.ok_or(ConfigError::NoArtifactStore)?;
             Box::new(Wasm::new(WasmCfg::parse(cfg)?, store)?)

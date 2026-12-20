@@ -189,6 +189,7 @@ async fn measure(env: &Env, c: &Case<'_>, rounds: usize) -> Vec<Round> {
         Probe::new(&def),
         &Mode::Live,
         stats.clone(),
+        wyrm_flow::progress::Progress::new(&def),
     )
     .unwrap();
     let inbox = run.inboxes[first].clone();
@@ -483,6 +484,7 @@ async fn a_table_on_two_edges_reaches_a_sort_and_a_hub_as_it_came() {
             probe.clone(),
             &Mode::Live,
             stats.clone(),
+            wyrm_flow::progress::Progress::new(&def),
         )
         .unwrap();
         let input = table(0);

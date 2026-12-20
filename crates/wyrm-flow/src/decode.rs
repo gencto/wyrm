@@ -46,6 +46,14 @@ pub fn seq_of(m: &crate::def::Map) -> Option<u64> {
     }
 }
 
+/// [`seq_of`] of a value that should be a worker task's map.
+pub fn seq_in(v: &Value) -> Option<u64> {
+    match v {
+        Value::Map(m) => seq_of(m),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

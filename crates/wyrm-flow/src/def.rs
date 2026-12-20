@@ -291,6 +291,11 @@ pub enum DefError {
         site: String,
         full: String,
     },
+
+    // ----- progress steps (ADR 0076) -----
+    /// A step's id or pipeline, a reference to a step, or a second `run` of a pipeline.
+    #[error(transparent)]
+    Steps(#[from] crate::progress::StepError),
 }
 
 /// Why a command target on another site is refused (spec 06 step 7, ADR 0075).
@@ -1440,6 +1445,8 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
             }
         }
     }
+    // 7b. progress steps: unique names, references to steps, one `run` per pipeline (ADR 0076)
+    crate::progress::check(def)?;
     // 8. memory limits
     if def.nodes.len() > MAX_NODES {
         return Err(DefError::too_many_nodes("nodes", def.nodes.len()));

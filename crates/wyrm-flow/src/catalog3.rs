@@ -6,6 +6,7 @@ use crate::catalog::{
     INTERVAL_MS, ITEMS, KEY, KEY_SCOPE,
 };
 use crate::modes::ParamTy;
+use crate::progress::{RunOutput, StepInput, StepOutput, DEFAULT_PIPELINE};
 use wyrm_core::meta::Editor;
 
 /// A block with the input `in`, its parameters and `out`.
@@ -532,6 +533,47 @@ pub const TYPES: &[NodeType] = &[
         ds(p("ignore_columns", ParamTy::String, "Columns to leave out: a,b."), ""),
     ]),
     table1("table_from_map", "A map as a one-row table; a table or a list of maps passes as a table.", &["in"], &["out"], &[]),
+    // progress steps (ADR 0076): a pipeline of steps Studio draws, filled by the flow's work
+    NodeType {
+        ty: "step",
+        category: "Progress",
+        description: "One step of the flow's progress: running, done, failed and cancelled set its state (wire them to an action block's sent, ok and error), message its text; state and changed follow the step, whoever reports into it.",
+        inputs: StepInput::NAMES,
+        outputs: StepOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            dp(req(p("id", ParamTy::String, "The step's name, unique in the flow: letters, digits and _ (made from the title, e.g. back_up_config).")), "Id"),
+            p("title", ParamTy::String, "The step's name as Studio shows it."),
+            p("stage", ParamTy::String, "A stage: steps of one stage share a column (default: from the graph)."),
+            p("total", ParamTy::Number, "A step that repeats: done after this many done events, running until then (default: the first done)."),
+            ds(p("pipeline", ParamTy::String, "The pipeline it belongs to: letters, digits and _ (default main)."), DEFAULT_PIPELINE),
+        ],
+    },
+    NodeType {
+        ty: "step_report",
+        category: "Progress",
+        description: "Reports into a step found by its id, from any place in the flow: running, done, failed, cancelled and message as on the step itself.",
+        inputs: StepInput::NAMES,
+        outputs: &[],
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            dp(req(p("step", ParamTy::String, "The step's id (inside a custom block: the nearest step of that id, its own first).")), "Step"),
+        ],
+    },
+    NodeType {
+        ty: "run",
+        category: "Progress",
+        description: "A run of a pipeline: start sets every step pending and opens a new run; state follows the run (idle, running, done, failed), done and failed are events when it ends. Wire the work from the echo of start so it belongs to the run.",
+        inputs: &["start"],
+        outputs: RunOutput::NAMES,
+        dyn_inputs: None,
+        dyn_outputs: None,
+        params: &[
+            ds(p("pipeline", ParamTy::String, "The pipeline it runs: letters, digits and _ (default main); one run block per pipeline."), DEFAULT_PIPELINE),
+        ],
+    },
 ];
 
 /// A table block.

@@ -84,6 +84,8 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     b(cfg, "auto_run", ty == "set")?;
     b(cfg, "enabled", true)?;
     b(cfg, "run_on_start", false)?;
+    // ADR 0076: the step it reports into (checked to name a step at compiler step 7b)
+    crate::nodes::s(cfg, "step")?;
     if !interval_ok(f(cfg, "interval_ms")?.unwrap_or(0.0)) {
         return Err(ConfigError::Interval);
     }
@@ -110,6 +112,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
                 "auto_run",
                 "enabled",
                 "run_on_start",
+                "step",
             ],
         )?;
         req_s(cfg, "action")?;
@@ -132,6 +135,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
                 "auto_run",
                 "enabled",
                 "run_on_start",
+                "step",
             ],
         )?;
         pick_of(cfg, "on", SetOn::Change)?;
@@ -229,6 +233,13 @@ pub(crate) struct Command {
     io: Option<Io>,
     /// `run_on_start`: the one run at the start is still to make.
     start_run: bool,
+    /// The progress run of the sample being handled (ADR 0076, [`Msg::epoch`]): a run made
+    /// for it carries it on to its `sent`, `ok` and `error`.
+    cause: u64,
+    /// The progress run of each run in flight, by its number (only those that carry one).
+    epochs: BTreeMap<u64, u64>,
+    /// The progress run of the answer being handled: its events carry it.
+    answer_epoch: u64,
 }
 
 /// An `invoke` or `set` node (config checked by [`ports`]), for a deployed flow or a preview.
@@ -286,6 +297,9 @@ pub(crate) fn build(
         sink,
         io: None,
         start_run: b(cfg, "run_on_start", false)?,
+        cause: 0,
+        epochs: BTreeMap::new(),
+        answer_epoch: 0,
     }))
 }
 
@@ -300,6 +314,7 @@ impl Command {
         m.extend(more.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         let mut msg = Msg::new(Value::Map(m), Quality::Good, now_us());
         msg.start = start;
+        msg.epoch = self.answer_epoch;
         out.emit(port, msg);
     }
 
@@ -350,6 +365,11 @@ impl Command {
         }
         let Some(job) = self.job() else { return };
         let seq = self.seq + 1;
+        if self.cause != 0 {
+            self.epochs.insert(seq, self.cause);
+        } else {
+            self.epochs.remove(&seq);
+        }
         match &mut self.sink {
             Sink::Capture { probe, node, key } => {
                 let (op, value) = match job {
@@ -453,6 +473,11 @@ impl Command {
         }
     }
 
+    /// The progress run (ADR 0076) of the run `seq` of this block; 0: none.
+    fn epoch_of(&self, seq: Option<u64>) -> u64 {
+        seq.and_then(|s| self.epochs.get(&s).copied()).unwrap_or(0)
+    }
+
     /// A sample on `trigger`: an event runs the command, and so does a value that differs
     /// from the last one there. `null` and (without `allow_bad`) a bad sample run nothing; a
     /// sample born at the start only gives the port its value.
@@ -506,13 +531,20 @@ impl Node for Command {
         if self.io.is_none() {
             self.io = Some(io.clone());
         }
+        // the progress run of a command is the one of what ran it (ADR 0076): a run notes the
+        // sample's (an answer runs nothing), the events of its answers carry it
+        self.cause = m.epoch;
+        self.answer_epoch = 0;
         match port {
             "__sent" => {
+                self.answer_epoch = self.epoch_of(crate::decode::seq_in(&m.v));
                 self.event("sent", &[], m.start, out);
                 out.emit("last_run", Msg::new(Value::UInt(m.t), Quality::Good, m.t));
             }
             "__result" => {
                 let Value::Map(r) = &*m.v else { return };
+                let seq = crate::decode::seq_of(r);
+                self.answer_epoch = self.epoch_of(seq);
                 if m.q == Quality::Bad {
                     // a failure never reads as a success: no valid error code is
                     // `internal_error`; a user-defined code travels as it is
@@ -529,6 +561,9 @@ impl Node for Command {
                 // the writer is idle once the last run it was given has answered
                 if crate::decode::seq_of(r) == Some(self.seq) {
                     self.set_running(false, out);
+                }
+                if let Some(seq) = seq {
+                    self.epochs.retain(|s, _| *s > seq);
                 }
             }
             // the engine's `trigger` action: a person or a tool asked for a run
@@ -625,6 +660,9 @@ impl Node for Command {
     }
 
     fn tick(&mut self, _now: u64, out: &mut Out) {
+        // a run of the clock belongs to no progress run (ADR 0076)
+        self.cause = 0;
+        self.answer_epoch = 0;
         // `run_on_start`: exactly one run, born at the start (its answers carry the mark, so
         // they run no other command through a trigger). A disabled block makes none.
         if std::mem::take(&mut self.start_run) {

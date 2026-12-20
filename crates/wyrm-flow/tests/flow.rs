@@ -1989,3 +1989,100 @@ async fn preview_caps() {
     assert_eq!(e.status, StatusCode::Known(Status::Busy), "{e}");
     env.stop().await;
 }
+
+/// ADR 0076 through the engine: a `run` block starts a run, an action block reports into its
+/// step by its `step` field, a `step_report` and a `step`'s `changed` report into other steps,
+/// and `dataflows/<id>/progress/main` follows; `run.done` fires when the run ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn progress_steps_follow_the_flows_blocks() {
+    let env = Env::start("progress").await;
+    let count = |n: u64| {
+        map(&[
+            ("type", s("invoke")),
+            ("path", s("downstream/mock")),
+            ("action", s("count")),
+            ("args", map(&[("n", Value::UInt(n))])),
+        ])
+    };
+    let mut call = count(2);
+    if let Value::Map(m) = &mut call {
+        m.insert("step".into(), s("fetch"));
+    }
+    let step = |id: &str| map(&[("type", s("step")), ("id", s(id))]);
+    let def = map(&[
+        ("id", s("prog")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            map(&[
+                ("kick", count(0)),
+                ("go", map(&[("type", s("run"))])),
+                ("fetch", step("fetch")),
+                ("check", step("check")),
+                ("skip", step("skip")),
+                ("call", call),
+                (
+                    "rep",
+                    map(&[("type", s("step_report")), ("step", s("check"))]),
+                ),
+                (
+                    "ended",
+                    map(&[("type", s("publish")), ("node", s("ended"))]),
+                ),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("kick.ok", "go.start"),
+                // the run's work is wired from the echo of `start`
+                edge("go.start", "call.trigger"),
+                edge("call.ok", "rep.done"),
+                edge("fetch.changed", "skip.cancelled"),
+                edge("go.done", "ended.in"),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    env.deploy(def).await.unwrap();
+    let field = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(m) => m.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let progress = |env: &Env| env.last("prog/progress/main").map(|s| s.v);
+    let idle = wait("the idle progress", || progress(&env)).await;
+    assert_eq!(field(&idle, &["state"]), Some(s("idle")));
+    assert_eq!(
+        field(&idle, &["steps", "skip", "state"]),
+        Some(s("pending"))
+    );
+    let flow = format!("wy/{SITE}/dataflows/prog");
+    for run in 1..=2u64 {
+        env.client
+            .invoke_one(&flow, "trigger", map(&[("node", s("kick"))]))
+            .await
+            .unwrap();
+        let done = wait("the run done", || {
+            progress(&env).filter(|v| {
+                field(v, &["run"]) == Some(Value::UInt(run))
+                    && field(v, &["state"]) == Some(s("done"))
+            })
+        })
+        .await;
+        assert_eq!(field(&done, &["steps", "fetch", "state"]), Some(s("done")));
+        assert_eq!(field(&done, &["steps", "check", "state"]), Some(s("done")));
+        assert_eq!(
+            field(&done, &["steps", "skip", "state"]),
+            Some(s("cancelled"))
+        );
+        let ended = wait("run.done", || {
+            env.last("prog/nodes/ended")
+                .filter(|e| field(&e.v, &["run"]) == Some(Value::UInt(run)))
+        })
+        .await;
+        assert_eq!(field(&ended.v, &["event"]), Some(s("done")));
+    }
+    env.stop().await;
+}

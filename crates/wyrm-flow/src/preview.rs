@@ -93,6 +93,8 @@ pub fn start(
         &mode,
         // a draft has no `~val`: its counters are never published
         Arc::new(runtime::FlowStats::default()),
+        // nor its progress (ADR 0076): its steps report for its own blocks only
+        crate::progress::Progress::quiet(def),
     )
     .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
     Ok(Preview {
