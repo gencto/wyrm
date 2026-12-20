@@ -2725,6 +2725,16 @@ class S {
     );
   }
 
+  /// `Config from its flows`
+  String get factAllowFlowConfig {
+    return Intl.message(
+      'Config from its flows',
+      name: 'factAllowFlowConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Below`
   String get factBelow {
     return Intl.message('Below', name: 'factBelow', desc: '', args: []);

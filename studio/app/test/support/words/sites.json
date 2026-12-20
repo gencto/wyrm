@@ -94,10 +94,12 @@
     "URL",
     "Status",
     "Config from it",
+    "Config from its flows",
     "An upstream configured in wyrmd.json5 is changed there; one added here is removed with sys/upstream/<name> ▸ Remove.",
     "selectable: quic://central.example:7447",
     "selectable: connected",
     "selectable: yes",
+    "selectable: no",
     "tip: wy/plant/sys/upstream/central"
   ],
   "downstream": [

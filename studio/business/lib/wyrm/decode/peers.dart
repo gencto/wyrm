@@ -50,8 +50,9 @@ Decoded<bool> upstreamConnectedOf(Value? value) => switch (value) {
 };
 
 /// The values of `sys/upstream/<name>` ([values], by leaf: `url`,
-/// `status`, `enabled`, `allow_config`, `val_hz`; a leaf with no value yet
-/// is read from the attribute of that name in [m]) as an upstream [Peer]
+/// `status`, `enabled`, `allow_config`, `allow_flow_config`, `val_hz`; a
+/// leaf with no value yet is read from the attribute of that name in [m])
+/// as an upstream [Peer]
 /// of [site]. `status` is the broker's own words. The peer is connected when
 /// the broker has an upstream connection ([anyConnected]) and this one is
 /// enabled. A leaf of another type is [Invalid] with its name.
@@ -71,6 +72,7 @@ Decoded<Peer> upstreamPeerOf(
     url: f.textOr('url'),
     status: f.textOr('status'),
     allowConfig: f.flagOr('allow_config'),
+    allowFlowConfig: f.flagOr('allow_flow_config'),
     valHz: f.numberOr('val_hz'),
   );
 });

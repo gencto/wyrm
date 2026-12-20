@@ -2838,6 +2838,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "factAccess": MessageLookupByLibrary.simpleMessage("Access"),
     "factAgent": MessageLookupByLibrary.simpleMessage("Agent"),
     "factAllowConfig": MessageLookupByLibrary.simpleMessage("Config from it"),
+    "factAllowFlowConfig": MessageLookupByLibrary.simpleMessage(
+      "Config from its flows",
+    ),
     "factAskedBy": MessageLookupByLibrary.simpleMessage("Asked by"),
     "factBacklog": MessageLookupByLibrary.simpleMessage("Waiting to be sent"),
     "factBelow": MessageLookupByLibrary.simpleMessage("Below"),

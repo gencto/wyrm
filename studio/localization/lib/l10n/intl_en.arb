@@ -339,6 +339,7 @@
     "decideInLinksNote": "A link in quarantine is approved or rejected in Links › Quarantine.",
     "downstreamBroker": "Downstream broker",
     "factAllowConfig": "Config from it",
+    "factAllowFlowConfig": "Config from its flows",
     "factBelow": "Below",
     "factStatus": "Status",
     "factThrough": "Through",

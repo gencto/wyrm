@@ -336,6 +336,7 @@
     "decideInLinksNote": "Лінк у карантині схвалюють або відхиляють у Лінках › Карантин.",
     "downstreamBroker": "Брокер нижче",
     "factAllowConfig": "Config від нього",
+    "factAllowFlowConfig": "Config від його потоків",
     "factBelow": "Нижче",
     "factStatus": "Стан",
     "factThrough": "Через",

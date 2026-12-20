@@ -339,15 +339,25 @@ final class UpstreamSiteVm extends SiteDetailVm {
     this.url,
     this.status,
     this.allowConfig,
+    this.allowFlowConfig,
   });
 
   final bool connected;
   final String? url;
   final String? status;
   final bool? allowConfig;
+  final bool? allowFlowConfig;
 
   @override
-  List<Object?> get props => [name, key, connected, url, status, allowConfig];
+  List<Object?> get props => [
+    name,
+    key,
+    connected,
+    url,
+    status,
+    allowConfig,
+    allowFlowConfig,
+  ];
 }
 
 /// A broker below.
@@ -703,6 +713,8 @@ class SitesPage extends StatelessWidget {
           if (d.status case final st?) FactVm(label: s.factStatus, value: st),
           if (d.allowConfig case final a?)
             FactVm(label: s.factAllowConfig, value: a ? s.yes : s.no),
+          if (d.allowFlowConfig case final a?)
+            FactVm(label: s.factAllowFlowConfig, value: a ? s.yes : s.no),
         ],
         footer: s.upstreamFooter,
       ),

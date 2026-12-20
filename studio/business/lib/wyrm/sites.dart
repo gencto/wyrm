@@ -240,12 +240,14 @@ final class UpstreamDetail extends SiteDetail {
     this.url,
     this.status,
     this.allowConfig,
+    this.allowFlowConfig,
   });
 
   final bool connected;
   final String? url;
   final String? status;
   final bool? allowConfig;
+  final bool? allowFlowConfig;
 }
 
 /// A broker below and the sites it relays.
@@ -587,6 +589,7 @@ final class _Sites with Selectors, StateAlone {
         url: _peer(PeerKind.upstream, name)?.url,
         status: _peer(PeerKind.upstream, name)?.status,
         allowConfig: _peer(PeerKind.upstream, name)?.allowConfig,
+        allowFlowConfig: _peer(PeerKind.upstream, name)?.allowFlowConfig,
       ),
       SiteNode.downstream => DownstreamDetail(
         name,

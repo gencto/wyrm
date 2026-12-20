@@ -132,6 +132,7 @@ extension SiteDetailVmOf on SiteDetail {
       url: d.url,
       status: d.status,
       allowConfig: d.allowConfig,
+      allowFlowConfig: d.allowFlowConfig,
     ),
     DownstreamDetail(:final name, :final key) && final d => DownstreamSiteVm(
       name,

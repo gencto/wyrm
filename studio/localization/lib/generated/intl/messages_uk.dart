@@ -2865,6 +2865,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "factAccess": MessageLookupByLibrary.simpleMessage("Доступ"),
     "factAgent": MessageLookupByLibrary.simpleMessage("Агент"),
     "factAllowConfig": MessageLookupByLibrary.simpleMessage("Config від нього"),
+    "factAllowFlowConfig": MessageLookupByLibrary.simpleMessage(
+      "Config від його потоків",
+    ),
     "factAskedBy": MessageLookupByLibrary.simpleMessage("Запитав"),
     "factBacklog": MessageLookupByLibrary.simpleMessage("Чекає надсилання"),
     "factBelow": MessageLookupByLibrary.simpleMessage("Нижче"),

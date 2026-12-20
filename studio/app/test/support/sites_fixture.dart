@@ -28,6 +28,7 @@ void sitesBroker(FakeWyrmApi api) {
             'url': const VStr('quic://central.example:7447'),
             'status': const VStr('connected'),
             'allow_config': const VBool(true),
+            'allow_flow_config': const VBool(false),
           },
         ),
       ),
