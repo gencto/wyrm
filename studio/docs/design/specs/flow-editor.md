@@ -21,11 +21,11 @@ Top bar: logo (to Explorer) · path `Flows › <flow id> › <selected block>` (
 - Tabs, three equal columns, 40 high: `Blocks` · `My blocks` (§20) · `Tree` (§18). `My blocks` is off, with the reason as its tooltip, only on a broker without custom blocks (§21).
 - `Find a block`: height 34, radius 6, fill `#1D2226`.
 - Categories (13/600 `#C5CBCE`, chevron) from `node_types` `category`, in a fixed order (`paletteCategories` in `flow_fields.dart`): Sources, Variables, Math, Trigonometry, Statistics, Logic, Text, Codecs, Data, Tables, Date and time, Alarms, Outputs, WASM. A category the engine adds later comes after them, in the catalog's order; within a category the catalog's order stays.
-- **Items are one line, 32 high**: indent 24, a tag chip (24 × 16, mono 9/600: `IN` teal on `#15302A`, `OUT` ember on `#2A1F16`, `FX` `#C5CBCE` on `#22282D`; `MY`, `LIB` on the My blocks tab), the name 13 `#C5CBCE`. **A block type reads in words** (`rising_edge` → `Rising edge`, `list_children` → `List children`; `blockLabel` in `flow_fields.dart`); the search also finds the engine's name, which is the tooltip's first word. **No description in the list**: it is the tooltip and the inspector note when the block is placed. Cursor `grab`; drag onto the canvas places a block.
+- **Items are one line, 32 high**: indent 24, the block's sign (§26: a 20 × 20 box, radius 3, with a 14 px icon, in the colours of the block's class: a source teal on `#15302A`, a sink ember on `#2A1F16`, any other block and a custom block `#C5CBCE` on `#22282D`), the name 13 `#C5CBCE`. The class letters (`IN`, `OUT`, `FX`; `MY`, `LIB` on the My blocks tab) are the first word of the tooltip. A point or an action of the Tree tab keeps its letters (§7). **A block type reads in words** (`rising_edge` → `Rising edge`, `list_children` → `List children`; `blockLabel` in `flow_fields.dart`); the search also finds the engine's name, which is the tooltip's first word. **No description in the list**: it is the tooltip and the inspector note when the block is placed. Cursor `grab`; drag onto the canvas places a block.
 
 ## 3. Blocks
 - Width **200–220** (210 for sinks). Radius 8, fill `#161A1D`, border `#2F373D` (selected: 1.5 ember + ring `rgba(232,137,58,0.14)` 4 px), shadow `0 8px 20px rgba(0,0,0,0.35)`.
-- Header 32: tag chip (mono 9/600 with a 1 px border in the kind colour: `NODE` teal, `FX` `#C5CBCE`, `OUT` ember, `MY` ember), title mono 13/600 (the node id), type on the right mono 11 `#8E979C` (`scale`, `if`, `publish`, or the connection for a tree node). Header fill per kind: node `#15302A`, logic `#22282D`, sink `#22282D`.
+- Header 32: the block's sign (§26: a 16 px icon in the kind colour: a tree node teal, logic `#C5CBCE`, a sink, an action and a custom block ember; no letters, the kind is the header's colours and the inspector's first line), title mono 13/600 (the node id), type on the right mono 11 `#8E979C` (`scale`, `if`, `publish`, or the connection for a tree node). Header fill per kind: node `#15302A`, logic `#22282D`, sink `#22282D`.
 - Body padding 6 × 12 × 8; **one row per pinned field** (§12), 28 high: label 12 `#A3ABAF` (no colon) · value mono 12 right-aligned (ellipsis) · ports. The row's tooltip is the engine name.
 
 ### Labels (owner decision 2026-11-08)
@@ -489,3 +489,26 @@ On the flow above: 2 190 × 1 730 instead of 3 × 4 300, 158 crossings instead o
 **The legend** keeps the board's size (§5: text 12, padding 8 × 12, one line 35 high on a canvas 900 wide, two lines below about 560; the zoom and `?` 34 high). It looked large because the blocks were drawn at 25 % beside it, and it covered the lowest blocks because the canvas could not pan them above it; the canvas now reaches 400 px past the last block and a fit leaves the legend's strip free.
 
 Tests: `business/test/flow_layout_test.dart` (the real flow as a fixture in `business/test/support/flows/`: the same layout in any order, the grid and no overlap, wires left to right, the layers wrapped, fewer crossings than the old columns, a saved layout wins, a partial one, a loop), `business/test/flow_canvas_test.dart` (Tidy up is one undo step; a flow without `layout` opens laid out and not dirty), `ui/test/flow_reach_test.dart` (the last block reached by the wheel at 100 % and 25 % and by two fingers; fit on open above the legend; a flow that shows whole stays at 100 %; too large: its top-left corner; Tidy up fits; the legend's size at 900 and 480). Golden: `flow_large` (the real flow as laid out, fitted). Live: `app/integration_test/flow_large_live_test.dart`.
+
+## 26. Block signs (owner request 2026-12-20)
+
+Every block type has a sign: a conventional mark for what the block does (`add` is a plus, `abs` is `|x|`, `timer` a clock, `subscribe` the feed mark, `rising_edge` a step with an arrow up, `table_join` two rings). The palette and the canvas showed the class letters only, so 130 types looked the same.
+
+**Where the signs come from.** A sign is an icon of the Studio set (`ui/assets/svg/icons/block_<type>.svg`, 24 × 24, stroke 1.8, round caps, `currentColor`), a case of `AppIcon` (`blockAdd`, `blockTableJoin`), drawn by `AppIconView`. No other icon package and no painter of its own: one style, one weight, tinted like every icon. A sign is drawn at 14 to 16 px, so it has at most two or three parts. Signs that share a meaning share a part: an arrow to the right under a mark is "to text" (`base64_encode`, `url_encode`, `json_stringify`, `date_format`), to the left "from text"; a frame of a table, rows or columns is a table block; a calendar is a date block.
+
+**The chain** (studio-rules 2, 3):
+1. `models/lib/block_glyph.dart`: `BlockGlyph`, one case per engine type with its wire name, one per palette section (`groupMath`…), `generic`, `custom`.
+2. `business/lib/wyrm/decode/block_glyph.dart`: `blockGlyphOf(type, category)` reads the wire name once.
+3. `app/lib/mappers/icon_mappers.dart`: `BlockGlyphIcon`, one exhaustive switch to `AppIcon`.
+
+**Fallback.** A type with no case takes the sign of its palette section (`BlockCategory`, which now has `progress`); a type in a section Studio does not know takes `blockGeneric` (a box with two ports). Today no type falls back: 130 of 130 have their own sign (`wasm` uses `mode_wasm`, the same mark as a WASM link). A custom block (`MY`, `LIB`, an instance, the inputs and outputs blocks of its inside) has one sign, `blockCustom`.
+
+**Where a sign shows.**
+- Palette, Blocks and My blocks tabs: the sign in a box tinted by the class (§2). The sign takes the place of the class letters: the class stays as the colour and as the first word of the tooltip (`FX · scale: out = k × in + b…`). On My blocks the two groups (`This flow`, `Site library`) say which is which.
+- Canvas: the sign in the header, in the kind's ink, in place of the bordered letters (§3). The kind stays as the header's colours.
+- Inspector: the sign before the kind line (`▢ LOGIC BLOCK`), 14 px, `#8E979C`.
+- Not in the Pipeline popup: a step's pill holds the step's state mark, and a second mark there would read as a state.
+
+**A new block type.** Regenerate `business/test/support/catalog_0244.dart` from the engine (its header says how). `business/test/block_glyph_test.dart` then fails with the type's name. Add: the drawing `block_<type>.svg`, the `AppIcon` case (in file order; `ui/test/app_icon_test.dart`), the `BlockGlyph` case, the line in `BlockGlyphIcon`. `app/test/block_icon_test.dart` fails when two types share a drawing or a drawing is unused. To leave a type on its section's sign on purpose, name it in `_sectionSign` of the test.
+
+Goldens: every `flow_*` board with a palette or a block, and `design_icons` (the set).

@@ -229,6 +229,7 @@ IBM Plex Sans 400/500/600 for text, IBM Plex Mono 400/500/600 for keys, values a
 | `node_` | tree node kinds: site, section, link, conn, device, point, action, flow, storage, profile, sys, watch |
 | `mode_` | link run modes: embedded, process, wasm, external |
 | `action_` | link actions: play, stop, edit, hist, key, grant, log, up, trash, block, lock |
+| `block_` | the signs of the flow editor's blocks, one per engine type (`block_add`, `block_table_join`), `block_group_<section>` for a type with no sign yet, `block_generic`, `block_custom` (`studio/docs/design/specs/flow-editor.md` §26) |
 | `ui_` | add, close, check, search, chevron_down, chevron_right, bind, view, pin, send, file, spinner; the window buttons minimize, maximize, restore (§7.1) |
 | `key_` | keys of the shortcut card that IBM Plex has no glyph for: cmd, alt, shift, left, right, up, down |
 
