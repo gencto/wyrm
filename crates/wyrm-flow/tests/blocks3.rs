@@ -628,7 +628,9 @@ async fn table_blocks_through_the_engine() {
     let sent = feed(&mut *p, io, "in", good(seven));
     assert_eq!(on(&sent, "total_pages"), Some(Value::UInt(3)));
     assert!(feed(&mut *p, io, "next", good(Value::Bool(true)).at_start()).is_empty());
-    let sent = feed(&mut *p, io, "next", good(Value::Bool(true)));
+    // ADR 0077 §2: the one rule of the trigger ports: the same value again moves nothing
+    assert!(feed(&mut *p, io, "next", good(Value::Bool(true))).is_empty());
+    let sent = feed(&mut *p, io, "next", good(Value::UInt(1)));
     assert_eq!(on(&sent, "current_page"), Some(Value::Int(1)));
     assert_eq!(
         rows_of(&on(&sent, "out").unwrap())[0],
@@ -640,7 +642,7 @@ async fn table_blocks_through_the_engine() {
         vec![row(&[("v", Value::Int(60))])]
     );
     // join with right
-    let mut j = build("table_join", &[("column", "name".into())]);
+    let mut j = build("table_join", &[("left_column", "name".into())]);
     feed(
         &mut *j,
         io,
@@ -650,7 +652,7 @@ async fn table_blocks_through_the_engine() {
             ("unit", "°C".into()),
         ])])),
     );
-    let out = value_on(&mut *j, io, "in", children, "out").unwrap();
+    let out = value_on(&mut *j, io, "left", children, "out").unwrap();
     assert_eq!(
         rows_of(&out)[1],
         row(&[
@@ -730,7 +732,7 @@ async fn pure_blocks_calculate_at_start_only_when_unwired() {
         assert!(!sent.is_empty(), "{} sent nothing at start", t.ty);
     }
     // the list in docs/flow-blocks.md ("What calculates at start")
-    assert_eq!(done, 83, "pure blocks");
+    assert_eq!(done, 81, "pure blocks");
     // 2 + 3 at start
     let mut add = build(
         "add",

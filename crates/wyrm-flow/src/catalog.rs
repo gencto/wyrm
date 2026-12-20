@@ -54,6 +54,134 @@ pub struct Param {
     /// The label an editor shows, where the one derived from the name would be wrong (ADR
     /// 0044: `x` of `atan`, `in` of a table block).
     pub display: Option<&'static str>,
+    /// What the field names, for an editor that offers the choices (ADR 0077 §5).
+    pub hint: Option<Hint>,
+    /// The fields of each item of a list parameter (`conditions`, `aggregates`, `rename`).
+    pub items: &'static [Item],
+    /// What the keys of a map parameter name (`cells`: columns).
+    pub keys: Option<Hint>,
+    /// What the values of a map parameter name (`repeat.columns`: columns).
+    pub cells: Option<Hint>,
+    /// Usual values an editor offers; any other value is taken too (`rollup.interval`).
+    pub suggestions: &'static [&'static str],
+}
+
+/// What a field names (ADR 0077 §5): a hint for an editor, never a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    /// One column of the table on `of`: an input port of the block, or its parameter that
+    /// names a table variable (the columns of that node's `out`).
+    Column { of: &'static str },
+    /// Several columns of the table on `of` (a list, or names with commas between).
+    Columns { of: &'static str },
+    /// A node of the same flow, of type `of_type`.
+    NodeRef { of_type: &'static str },
+}
+
+impl Hint {
+    /// The catalog's fields for the hint, put into `m`.
+    fn put(self, m: &mut BTreeMap<String, Value>) {
+        let (editor, field, v) = match self {
+            Hint::Column { of } => ("column", "of", of),
+            Hint::Columns { of } => ("columns", "of", of),
+            Hint::NodeRef { of_type } => ("node_ref", "of_type", of_type),
+        };
+        m.insert("editor".into(), Value::from(editor));
+        m.insert(field.into(), Value::from(v));
+    }
+
+    fn value(self) -> Value {
+        let mut m = BTreeMap::new();
+        self.put(&mut m);
+        Value::Map(m)
+    }
+}
+
+/// One field of an item of a list parameter.
+pub struct Item {
+    pub key: &'static str,
+    pub ty: ParamTy,
+    pub required: bool,
+    pub hint: Option<Hint>,
+    pub choices: &'static [&'static str],
+    /// The choices by the kind of value they suit (`op`: number, text, bool, any, time).
+    pub groups: &'static [(&'static str, &'static [&'static str])],
+    /// The choices that take no other field of the item (`op`: `is_empty` reads no `value`).
+    pub alone: &'static [&'static str],
+    pub description: &'static str,
+}
+
+pub(crate) const fn item(key: &'static str, ty: ParamTy, description: &'static str) -> Item {
+    Item {
+        key,
+        ty,
+        required: false,
+        hint: None,
+        choices: &[],
+        groups: &[],
+        alone: &[],
+        description,
+    }
+}
+
+impl Item {
+    pub(crate) const fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+
+    pub(crate) const fn hint(mut self, h: Hint) -> Self {
+        self.hint = Some(h);
+        self
+    }
+
+    pub(crate) const fn choices(mut self, c: &'static [&'static str]) -> Self {
+        self.choices = c;
+        self
+    }
+
+    pub(crate) const fn groups(
+        mut self,
+        g: &'static [(&'static str, &'static [&'static str])],
+    ) -> Self {
+        self.groups = g;
+        self
+    }
+
+    pub(crate) const fn alone(mut self, a: &'static [&'static str]) -> Self {
+        self.alone = a;
+        self
+    }
+
+    fn value(&self) -> Value {
+        let mut m = BTreeMap::from([
+            ("key".to_owned(), Value::from(self.key)),
+            ("type".to_owned(), Value::from(self.ty.name())),
+            ("required".to_owned(), Value::Bool(self.required)),
+            ("description".to_owned(), Value::from(self.description)),
+        ]);
+        if let Some(h) = self.hint {
+            h.put(&mut m);
+        }
+        if !self.choices.is_empty() {
+            m.insert("choices".into(), texts(self.choices));
+        }
+        if !self.alone.is_empty() {
+            m.insert("no_value".into(), texts(self.alone));
+        }
+        if !self.groups.is_empty() {
+            m.insert(
+                "groups".into(),
+                Value::Map(
+                    self.groups
+                        .iter()
+                        .map(|(g, c)| ((*g).to_owned(), texts(c)))
+                        .collect(),
+                ),
+            );
+        }
+        Value::Map(m)
+    }
 }
 
 /// Ports named by a parameter (`expression` inputs `in.<name>`, `wasm`
@@ -65,6 +193,9 @@ pub struct DynPorts {
     /// The parameter is a map and its keys name the ports (`invoke.args`: each argument is a
     /// key, its value the argument's constant); else it is a list of names.
     pub keys: bool,
+    /// The parameter is a list of conditions and each has the port `<prefix><n>`, `n` its
+    /// place from 0 counted through the list, a group's conditions in place (ADR 0077 §3).
+    pub index: bool,
 }
 
 pub struct NodeType {
@@ -78,6 +209,23 @@ pub struct NodeType {
     pub params: &'static [Param],
 }
 
+impl NodeType {
+    /// The ports of the type's conditions (`value.<n>`), where it has them beside
+    /// `dyn_inputs`: a table editor with `cells` (ADR 0077 §1).
+    pub fn more_inputs(&self) -> Option<DynPorts> {
+        (self.ty == "table_edit_rows").then_some(CONDITION_PORTS)
+    }
+}
+
+/// The ports of `conditions`: `value.<n>`.
+pub(crate) const CONDITION_PORTS: DynPorts = DynPorts {
+    param: "conditions",
+    prefix: crate::blocks::cond::VALUE_PORT,
+    default: &[],
+    keys: false,
+    index: true,
+};
+
 pub(crate) const fn p(name: &'static str, ty: ParamTy, description: &'static str) -> Param {
     Param {
         name,
@@ -89,7 +237,54 @@ pub(crate) const fn p(name: &'static str, ty: ParamTy, description: &'static str
         editor: None,
         scope: None,
         display: None,
+        hint: None,
+        items: &[],
+        keys: None,
+        cells: None,
+        suggestions: &[],
     }
+}
+
+/// A parameter that names one column of the table on `of`.
+pub(crate) const fn col(mut x: Param, of: &'static str) -> Param {
+    x.hint = Some(Hint::Column { of });
+    x
+}
+
+/// A parameter that names several columns of the table on `of`.
+pub(crate) const fn cols(mut x: Param, of: &'static str) -> Param {
+    x.hint = Some(Hint::Columns { of });
+    x
+}
+
+/// A parameter that names a node of the flow, of type `of_type`.
+pub(crate) const fn node_ref(mut x: Param, of_type: &'static str) -> Param {
+    x.hint = Some(Hint::NodeRef { of_type });
+    x
+}
+
+/// A list parameter with the fields of its items.
+pub(crate) const fn items(mut x: Param, items: &'static [Item]) -> Param {
+    x.items = items;
+    x
+}
+
+/// A map parameter whose keys name what `h` says.
+pub(crate) const fn keyed(mut x: Param, h: Hint) -> Param {
+    x.keys = Some(h);
+    x
+}
+
+/// A map parameter whose values name what `h` says.
+pub(crate) const fn celled(mut x: Param, h: Hint) -> Param {
+    x.cells = Some(h);
+    x
+}
+
+/// A parameter with usual values to offer.
+pub(crate) const fn suggest(mut x: Param, s: &'static [&'static str]) -> Param {
+    x.suggestions = s;
+    x
 }
 
 /// A parameter with the label an editor shows.
@@ -231,6 +426,7 @@ pub const TYPES: &[NodeType] = &[
             prefix: "in.",
             default: &[],
             keys: false,
+            index: false,
         }),
         dyn_outputs: None,
         params: &[
@@ -363,6 +559,7 @@ pub const TYPES: &[NodeType] = &[
             prefix: "arg.",
             default: &[],
             keys: true,
+            index: false,
         }),
         dyn_outputs: None,
         params: &[
@@ -389,12 +586,14 @@ pub const TYPES: &[NodeType] = &[
             prefix: "",
             default: &["in"],
             keys: false,
+            index: false,
         }),
         dyn_outputs: Some(DynPorts {
             param: "outputs",
             prefix: "",
             default: &["out"],
             keys: false,
+            index: false,
         }),
         params: &[
             req(p("artifact", ParamTy::String, "SHA-256 of the component (dataflows ▸ put_artifact).")),
@@ -850,6 +1049,7 @@ pub(crate) const ITEMS: DynPorts = DynPorts {
     prefix: "in.",
     default: &["0", "1"],
     keys: false,
+    index: false,
 };
 
 pub(crate) const INPUTS: Param = dl(
@@ -887,6 +1087,9 @@ fn dyn_ports(d: &DynPorts) -> Value {
     ]);
     if d.keys {
         m.insert("keys".into(), Value::Bool(true));
+    }
+    if d.index {
+        m.insert("index".into(), Value::Bool(true));
     }
     Value::Map(m)
 }
@@ -928,6 +1131,25 @@ pub fn value() -> Value {
                         if let Some(d) = x.display {
                             m.insert("display".into(), Value::from(d));
                         }
+                        // ADR 0077 §5: what the field names, for the editor's pickers
+                        if let Some(h) = x.hint {
+                            h.put(&mut m);
+                        }
+                        if !x.items.is_empty() {
+                            m.insert(
+                                "items".into(),
+                                Value::Array(x.items.iter().map(Item::value).collect()),
+                            );
+                        }
+                        if let Some(h) = x.keys {
+                            m.insert("keys".into(), h.value());
+                        }
+                        if let Some(h) = x.cells {
+                            m.insert("values".into(), h.value());
+                        }
+                        if !x.suggestions.is_empty() {
+                            m.insert("suggestions".into(), texts(x.suggestions));
+                        }
                         m.insert("echo".into(), Value::Bool(param_echo(t, x)));
                         Value::Map(m)
                     })
@@ -947,6 +1169,9 @@ pub fn value() -> Value {
                 if let Some(d) = &t.dyn_outputs {
                     m.insert("dyn_outputs".into(), dyn_ports(d));
                 }
+                if let Some(d) = t.more_inputs() {
+                    m.insert("dyn_inputs_more".into(), Value::Array(vec![dyn_ports(&d)]));
+                }
                 if t.dyn_inputs.is_some() || t.inputs.iter().any(|i| param_of_port(t, i).is_none())
                 {
                     m.insert("echo_inputs".into(), Value::Bool(true));
@@ -958,6 +1183,23 @@ pub fn value() -> Value {
                 // ADR 0040 §2: `dataflows/<id>/~act/trigger {node}` runs a node of this type
                 if crate::nodes::triggerable(t.ty) {
                     m.insert("trigger".into(), Value::Bool(true));
+                }
+                // ADR 0077 §2: how the type works, and the role of each port that has one
+                m.insert(
+                    "kind".into(),
+                    Value::from(crate::trigger::kind(t.ty).name()),
+                );
+                let roles: BTreeMap<String, Value> = crate::trigger::inputs(t.ty)
+                    .iter()
+                    .map(|i| ((*i).to_owned(), Value::from("trigger")))
+                    .chain(
+                        crate::trigger::events(t.ty)
+                            .iter()
+                            .map(|o| ((*o).to_owned(), Value::from("event"))),
+                    )
+                    .collect();
+                if !roles.is_empty() {
+                    m.insert("roles".into(), Value::Map(roles));
                 }
                 Value::Map(m)
             })
@@ -1161,6 +1403,11 @@ mod tests {
                 ("expression", "expr") => Value::from("a + b"),
                 ("filter", "expr") => Value::from("v > 1"),
                 ("publish", "node") => Value::from("result"),
+                // the cells name the ports `cell.<column>`
+                (_, "cells") => Value::Map(BTreeMap::from([
+                    ("a".to_owned(), Value::Null),
+                    ("b".to_owned(), Value::Null),
+                ])),
                 (_, "artifact") => return cfg,
                 _ => match x.ty {
                     ParamTy::Number => Value::UInt(100),
@@ -1214,6 +1461,8 @@ mod tests {
                     ParamTy::Number => Value::UInt(1),
                     ParamTy::Bool => Value::Bool(false),
                     ParamTy::Map => Value::Map(BTreeMap::new()),
+                    // a list of records, not of names
+                    ParamTy::Array if !x.items.is_empty() => Value::Array(Vec::new()),
                     ParamTy::Array => Value::Array(vec![Value::from("a")]),
                     _ => match x.default {
                         Def::Str(d) => Value::from(d),

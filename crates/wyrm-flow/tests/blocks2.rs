@@ -625,3 +625,251 @@ async fn numbers_from_ports_are_bounded() {
         (Value::Null, Quality::Bad)
     );
 }
+
+/// ADR 0077 §2: every trigger port fires by one rule: never a start sample, a constant sample
+/// or a null; an event `{event, id}` always; any other value only when it differs from the
+/// one before it on the port.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_trigger_port_fires_by_one_rule() {
+    let e = env().await;
+    let io = &e.io;
+    let event = |id: u64| good(map(&[("event", "trigger".into()), ("id", Value::UInt(id))]));
+    // (type, config, the port, what a firing sends on, a sample that readies the block);
+    // `toggle`, `stopwatch` and `event_gate` take `reset` through the same check
+    type Case = (
+        &'static str,
+        Vec<(&'static str, Value)>,
+        &'static str,
+        &'static str,
+        Option<(&'static str, Value)>,
+    );
+    let cases: Vec<Case> = vec![
+        ("counter", vec![], "reset", "out", Some(("in", 1u64.into()))),
+        (
+            "sample_and_hold",
+            vec![],
+            "trigger",
+            "out",
+            Some(("in", 5u64.into())),
+        ),
+        (
+            "table_recorder",
+            vec![("inputs", texts(&["a"]))],
+            "reset",
+            "out",
+            Some(("in.a", 1u64.into())),
+        ),
+        (
+            "table_page",
+            vec![("page_size", Value::UInt(1))],
+            "next",
+            "current_page",
+            Some((
+                "in",
+                list(
+                    &(0..9)
+                        .map(|i| map(&[("v", Value::Int(i))]))
+                        .collect::<Vec<_>>(),
+                ),
+            )),
+        ),
+        (
+            "date_range",
+            vec![],
+            "next",
+            "this_range",
+            Some(("in", "2026-10".into())),
+        ),
+    ];
+    for (ty, kv, port, out, ready) in cases {
+        let mut n = build(ty, &kv);
+        // before each sample on the port the block gets something a firing would change
+        let mut turn = 0u64;
+        let mut fired = |n: &mut dyn Node, m: Msg| {
+            turn += 1;
+            match &ready {
+                Some((p, Value::UInt(_))) => feed(n, io, p, good(turn)),
+                Some((p, v)) if turn == 1 => feed(n, io, p, good(v.clone())),
+                _ => Vec::new(),
+            };
+            on(&feed(n, io, port, m), out).is_some()
+        };
+        // a start sample and a sample made of constants give the port its value, no more
+        assert!(!fired(&mut *n, good(true).at_start()), "{ty}.{port}: start");
+        assert!(
+            !fired(&mut *n, good(true).of_constants()),
+            "{ty}.{port}: constant"
+        );
+        // the value the start left there again: nothing happened
+        assert!(!fired(&mut *n, good(true)), "{ty}.{port}: the same value");
+        assert!(!fired(&mut *n, good(Value::Null)), "{ty}.{port}: null");
+        // another value fires, the same again does not, an event always does
+        assert!(fired(&mut *n, good(true)), "{ty}.{port}: a new value");
+        assert!(!fired(&mut *n, good(true)), "{ty}.{port}: repeated");
+        assert!(fired(&mut *n, good(false)), "{ty}.{port}: false is a value");
+        assert!(fired(&mut *n, event(1)), "{ty}.{port}: an event");
+        assert!(fired(&mut *n, event(2)), "{ty}.{port}: the next event");
+        // every port named here has the role in the catalog
+        assert!(
+            wyrm_flow::trigger::inputs(ty).contains(&port),
+            "{ty}.{port} role"
+        );
+    }
+}
+
+/// The catalog as JSON, one type per line, for the fixtures of clients (an editor's tests
+/// read such a dump). A tool, not a check:
+/// `WYRM_FLOW_CATALOG_OUT=<file> cargo test -p wyrm-flow --test blocks2 catalog_as_json_lines -- --ignored`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a tool: writes the catalog as JSON lines to WYRM_FLOW_CATALOG_OUT"]
+async fn catalog_as_json_lines() {
+    let path = std::env::var("WYRM_FLOW_CATALOG_OUT").expect("WYRM_FLOW_CATALOG_OUT=<file>");
+    let e = env().await;
+    let Value::Array(types) = wyrm_flow::catalog::value() else {
+        panic!("the catalog is a list")
+    };
+    let mut text = String::new();
+    for ty in &types {
+        let mut j = build("json_stringify", &[]);
+        let line = match out_of(&mut *j, &e.io, ty.clone()) {
+            Some(Value::Str(line)) => line,
+            other => panic!("no JSON for {ty:?}: {other:?}"),
+        };
+        assert!(!line.contains('\n'));
+        text.push_str(&line);
+        text.push('\n');
+    }
+    std::fs::write(&path, text).unwrap();
+    println!("{} types → {path}", types.len());
+}
+
+/// ADR 0077 §2 and §5: what the catalog says for an editor about triggers and columns.
+#[test]
+fn the_catalog_names_roles_and_column_hints() {
+    let Value::Array(types) = wyrm_flow::catalog::value() else {
+        panic!("the catalog is a list")
+    };
+    let ty = |name: &str| -> Value {
+        types
+            .iter()
+            .find(|t| matches!(t, Value::Map(m) if m.get("type") == Some(&name.into())))
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} in the catalog"))
+    };
+    let at = |v: &Value, k: &str| -> Value {
+        match v {
+            Value::Map(m) => m.get(k).cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    };
+    let param = |t: &Value, name: &str| -> Value {
+        let Value::Array(ps) = at(t, "params") else {
+            panic!("params")
+        };
+        ps.iter()
+            .find(|p| at(p, "name") == name.into())
+            .cloned()
+            .unwrap_or_else(|| panic!("param {name}"))
+    };
+    // every type has a kind; the kinds and roles agree with `trigger::inputs`/`events`
+    for t in &types {
+        let Value::Map(t) = t else { panic!("a map") };
+        let Some(Value::Str(name)) = t.get("type") else {
+            panic!("type")
+        };
+        let kind = t.get("kind").cloned().unwrap_or(Value::Null);
+        assert!(
+            ["trigger", "binding", "mixed"]
+                .iter()
+                .any(|k| kind == (*k).into()),
+            "{name}: kind {kind:?}"
+        );
+        let roles = t.get("roles").cloned().unwrap_or(Value::Null);
+        for p in wyrm_flow::trigger::inputs(name) {
+            assert_eq!(at(&roles, p), "trigger".into(), "{name}.{p}");
+        }
+        for p in wyrm_flow::trigger::events(name) {
+            assert_eq!(at(&roles, p), "event".into(), "{name}.{p}");
+        }
+        if kind == "binding".into() {
+            assert_eq!(roles, Value::Null, "{name}: a binding block has no roles");
+        }
+    }
+    assert_eq!(at(&ty("add"), "kind"), "binding".into());
+    assert_eq!(at(&ty("counter"), "kind"), "mixed".into());
+    assert_eq!(at(&ty("invoke"), "kind"), "mixed".into());
+    for name in [
+        "table_add_row",
+        "table_edit_rows",
+        "table_remove_rows",
+        "sample_and_hold",
+        "run",
+    ] {
+        assert_eq!(at(&ty(name), "kind"), "trigger".into(), "{name}");
+    }
+    // a column of the table on a port
+    let sort = param(&ty("table_sort"), "column");
+    assert_eq!(at(&sort, "editor"), "column".into());
+    assert_eq!(at(&sort, "of"), "in".into());
+    let join = ty("table_join");
+    assert_eq!(at(&param(&join, "left_column"), "of"), "left".into());
+    assert_eq!(at(&param(&join, "right_column"), "of"), "right".into());
+    let cols = param(&ty("table_select_columns"), "columns");
+    assert_eq!(at(&cols, "editor"), "columns".into());
+    // the items of a list parameter: the filter's conditions
+    let filter = ty("table_filter");
+    let Value::Array(items) = at(&param(&filter, "conditions"), "items") else {
+        panic!("items")
+    };
+    let item = |k: &str| {
+        items
+            .iter()
+            .find(|i| at(i, "key") == k.into())
+            .cloned()
+            .unwrap_or_else(|| panic!("item {k}"))
+    };
+    assert_eq!(at(&item("column"), "editor"), "column".into());
+    assert_eq!(at(&item("column"), "of"), "in".into());
+    assert!(matches!(at(&item("op"), "choices"), Value::Array(c) if c.contains(&"between".into())));
+    assert_eq!(at(&at(&filter, "dyn_inputs"), "prefix"), "value.".into());
+    assert_eq!(at(&at(&filter, "dyn_inputs"), "index"), Value::Bool(true));
+    // an editor names its table variable; its columns come from that variable
+    let edit = ty("table_edit_rows");
+    let table = param(&edit, "table");
+    assert_eq!(at(&table, "editor"), "node_ref".into());
+    assert_eq!(at(&table, "of_type"), "table".into());
+    assert_eq!(
+        at(&at(&param(&edit, "cells"), "keys"), "editor"),
+        "column".into()
+    );
+    assert_eq!(
+        at(&at(&param(&edit, "cells"), "keys"), "of"),
+        "table".into()
+    );
+    assert_eq!(at(&at(&edit, "dyn_inputs"), "prefix"), "cell.".into());
+    assert!(matches!(at(&edit, "dyn_inputs_more"), Value::Array(m) if m.len() == 1));
+    // repeat: the label column and the columns bound to inputs
+    let repeat = ty("repeat");
+    assert_eq!(at(&param(&repeat, "key"), "editor"), "column".into());
+    assert_eq!(
+        at(&at(&param(&repeat, "columns"), "values"), "editor"),
+        "column".into()
+    );
+    // suggestions
+    assert!(
+        matches!(at(&param(&ty("table_rollup"), "interval"), "suggestions"), Value::Array(s) if !s.is_empty())
+    );
+    // the blocks that name columns say when one is missing
+    for name in [
+        "table_group_by",
+        "table_aggregate",
+        "table_sort",
+        "table_join",
+        "table_filter",
+    ] {
+        assert!(
+            matches!(at(&ty(name), "outputs"), Value::Array(o) if o.contains(&"error".into())),
+            "{name}: an error output"
+        );
+    }
+}

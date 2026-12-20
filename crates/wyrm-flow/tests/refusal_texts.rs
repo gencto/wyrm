@@ -326,12 +326,64 @@ fn table_configs(l: &mut Lines) {
             )],
         );
     }
-    for ty in ["table_filter", "table_remove_rows", "table_edit_rows"] {
-        l.script(ty, &[("expr", u(1))]);
-        l.script(ty, &[("expr", s("row.a +"))]);
-        l.script(ty, &[("expr", s("nope > 1"))]);
-        l.build(ty, &[("expr", u(1))]);
-        l.build(ty, &[("expr", s("row.a +"))]);
+    let ty = "table_filter";
+    l.script(ty, &[("expr", u(1))]);
+    l.script(ty, &[("expr", s("row.a +"))]);
+    l.script(ty, &[("expr", s("nope > 1"))]);
+    l.build(ty, &[("expr", u(1))]);
+    l.build(ty, &[("expr", s("row.a +"))]);
+    // ADR 0077 §3: conditions
+    let cond = |c: &str, op: &str, v: Value| map(&[("column", s(c)), ("op", s(op)), ("value", v)]);
+    l.ports(ty, &[("conditions", u(1))]);
+    l.ports(ty, &[("conditions", arr(&[map(&[("op", s("eq"))])]))]);
+    l.ports(ty, &[("conditions", arr(&[cond("a", "=", u(1))]))]);
+    l.ports(ty, &[("conditions", arr(&[cond("a", "matches", s("("))]))]);
+    l.ports(
+        ty,
+        &[(
+            "conditions",
+            arr(&[map(&[
+                ("match", s("any")),
+                ("conditions", arr(&[map(&[("conditions", arr(&[]))])])),
+            ])]),
+        )],
+    );
+    l.ports(
+        ty,
+        &[(
+            "conditions",
+            arr(&[map(&[("match", s("some")), ("conditions", arr(&[]))])]),
+        )],
+    );
+    l.script(ty, &[("match", s("some"))]);
+    l.script(ty, &[("mode", s("drop"))]);
+    let ty = "table_join";
+    l.script(ty, &[("join", s("union"))]);
+    l.script(ty, &[("rename", u(1))]);
+    l.script(ty, &[("rename", arr(&[map(&[("from", s("a"))])]))]);
+    // ADR 0077 §1: the table editors
+    for ty in ["table_add_row", "table_edit_rows", "table_remove_rows"] {
+        l.ports(ty, &[]);
+        l.ports(ty, &[("table", s("t")), ("in", u(1))]);
+    }
+    l.ports("table_add_row", &[("table", s("t")), ("row", u(1))]);
+    l.ports("table_edit_rows", &[("table", s("t"))]);
+    l.ports("table_edit_rows", &[("table", s("t")), ("cells", u(1))]);
+    let cells = map(&[("a", u(1))]);
+    for (ty, more) in [
+        ("table_edit_rows", vec![("cells", cells.clone())]),
+        ("table_remove_rows", vec![]),
+    ] {
+        let with = |kv: &[(&'static str, Value)]| {
+            let mut all = vec![("table", s("t"))];
+            all.extend(more.iter().cloned());
+            all.extend(kv.iter().cloned());
+            all
+        };
+        l.ports(ty, &with(&[("match", s("some"))]));
+        l.ports(ty, &with(&[("conditions", arr(&[cond("a", "=", u(1))]))]));
+        l.script(ty, &with(&[("expr", s("row.a +"))]));
+        l.script(ty, &with(&[("expr", s("nope > 1"))]));
     }
     let ty = "table_map_columns";
     l.script(ty, &[("mapping", u(1))]);
@@ -1282,6 +1334,20 @@ fn whole_definitions(l: &mut Lines) {
     d.nodes.insert("extra".into(), a);
     let what = "check, too many nodes";
     l.add(what, &said(what, def::check(&d)));
+    // ----- table editors (ADR 0077) -----
+    let editor = |table: &str| node("table_add_row", &[("table", s(table))]);
+    l.compile("an editor of no node", &flow(&[("add", editor("t"))], &[]));
+    l.compile(
+        "an editor of a node that is no table variable",
+        &flow(&[("add", editor("t")), ("t", node("number", &[]))], &[]),
+    );
+    l.compile(
+        "a table into its editor's trigger",
+        &flow(
+            &[("add", editor("t")), ("t", node("table", &[]))],
+            &[("edges", arr(&[arr(&[s("t.out"), s("add.trigger")])]))],
+        ),
+    );
 }
 
 struct Env {
@@ -1364,11 +1430,6 @@ async fn at_run_time(l: &mut Lines) {
         (
             "table_filter",
             vec![("expr", s("if row.i == 1 { throw \"one\" } true"))],
-        ),
-        ("table_remove_rows", vec![("expr", s("row.nope.x()"))]),
-        (
-            "table_edit_rows",
-            vec![("expr", s("row.i / 0 > 1")), ("cells", map(&[("a", u(1))]))],
         ),
         (
             "table_map_columns",

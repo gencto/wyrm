@@ -110,11 +110,17 @@ pub struct Rollback {
     pub proofs: Option<Proofs>,
 }
 
-/// `trigger {node}`: one run of a command block (ADR 0040 §2).
+/// `trigger {node, port?}`: one run of a block (ADR 0040 §2), or one firing of one of its
+/// trigger ports (ADR 0077 §2).
 #[derive(Args)]
 pub struct Trigger {
     #[param(display = "Node")]
     pub node: String,
+    #[param(
+        display = "Port",
+        desc = "a trigger port of the node (reset, next, start, …); absent: the node's run"
+    )]
+    pub port: Option<String>,
 }
 
 #[cfg(test)]
@@ -175,7 +181,10 @@ mod tests {
             ),
             (
                 Trigger::params(),
-                vec![("node", ParamMeta::of(TypeCode::String).required(true))],
+                vec![
+                    ("node", ParamMeta::of(TypeCode::String).required(true)),
+                    ("port", ParamMeta::of(TypeCode::String)),
+                ],
             ),
         ];
         for (now, before) in cases {

@@ -594,8 +594,16 @@ impl State {
         Ok(())
     }
 
-    fn restored(&self, id: &str) -> BTreeMap<String, (u32, Value)> {
+    /// The states of `id` in the store that a start may still use: none older than
+    /// [`STATE_TTL_US`], but the table a `table` variable of `def` owns, which has no age
+    /// (ADR 0077 §1: it is data, not a run's memory).
+    fn restored(&self, id: &str, def: &FlowDef) -> BTreeMap<String, (u32, Value)> {
         let now = now_us();
+        let owned = |node: &str| {
+            def.nodes
+                .get(node)
+                .is_some_and(|n| n.ty == crate::edits::TABLE)
+        };
         self.host
             .store()
             .state()
@@ -603,7 +611,7 @@ impl State {
             .get(id)
             .map(|recs| {
                 recs.iter()
-                    .filter(|r| now.saturating_sub(r.t) < STATE_TTL_US)
+                    .filter(|r| owned(&r.node) || now.saturating_sub(r.t) < STATE_TTL_US)
                     .filter_map(|r| {
                         wyrm_core::codec::from_slice::<Value>(&r.cbor)
                             .ok()
@@ -616,7 +624,7 @@ impl State {
 
     fn persist_states(&self, id: &str, states: &BTreeMap<String, (u32, Value)>) {
         let t = now_us();
-        let recs = states
+        let recs: Vec<NodeStateRec> = states
             .iter()
             .map(|(node, (hash, v))| NodeStateRec {
                 node: node.clone(),
@@ -625,6 +633,24 @@ impl State {
                 cbor: wyrm_core::codec::value_to_vec(v),
             })
             .collect();
+        // The same states as the store holds, written not long ago: nothing to write. A table
+        // variable's state is a whole table (ADR 0077 §1), and a flush of it every time would
+        // grow the journal by that table; the time is still renewed well within the TTL.
+        {
+            let store = self.host.store();
+            let st = store.state();
+            let held = st.states.get(id).map(Vec::as_slice).unwrap_or_default();
+            let same = held.len() == recs.len()
+                && held.iter().zip(&recs).all(|(a, b)| {
+                    a.node == b.node
+                        && a.hash == b.hash
+                        && a.cbor == b.cbor
+                        && t.saturating_sub(a.t) < STATE_TTL_US / 4
+                });
+            if same {
+                return;
+            }
+        }
         if let Err(e) = self.host.apply(Op::PutStates {
             id: id.to_owned(),
             states: recs,
@@ -809,7 +835,7 @@ impl State {
         // Hot swap: keep state of unchanged nodes (same id and config hash).
         let mut states = self.halt(&id).await;
         if states.is_empty() {
-            states = self.restored(&id);
+            states = self.restored(&id, &def);
         }
         states.retain(|node, (hash, _)| def.nodes.get(node).is_some_and(|n| n.hash == *hash));
         let stopped = self
@@ -926,7 +952,10 @@ async fn supervise(
                 }
                 tokio::time::sleep(backoff).await;
                 let mut st = shared.lock().await;
-                let restored = st.restored(&id);
+                let restored = match st.flows.get(&id) {
+                    Some(f) => st.restored(&id, &f.def),
+                    None => BTreeMap::new(),
+                };
                 if let Some(f) = st.flows.get_mut(&id) {
                     f.error = None;
                     f.since = now_us();
@@ -1324,13 +1353,24 @@ fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError>
 /// and run it, so the caller needs that block's own level on its target too (security review
 /// 2026-11-11). The walk follows every edge, transitively; the instances of custom blocks are
 /// already inlined in `def` (`<instance>/<inner>`). With no command downstream, a reader needs
-/// read alone.
+/// read alone. A reference is an edge too (ADR 0077 §2): a block that reports into a step
+/// reaches what the step's and its run's outputs feed, a table editor what its table feeds.
 fn trigger_rights(def: &FlowDef, id: &str, who: &Caller, site: &str) -> Result<(), LinkError> {
     let n = def
         .nodes
         .get(id)
         .ok_or_else(|| LinkError::invalid_parameter(format!("node: {id} is not a node")))?;
     triggers(n, who, site)?;
+    // the links of the cycle check: the edges and what the references add, by node
+    let links: Vec<(String, String)> = crate::progress::cycle_links(def)
+        .into_iter()
+        .map(|(from, to)| {
+            (
+                crate::progress::shown(&from).to_owned(),
+                crate::progress::shown(&to).to_owned(),
+            )
+        })
+        .collect();
     let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::from([id]);
     let mut todo: Vec<&str> = vec![id];
     while let Some(at) = todo.pop() {
@@ -1342,11 +1382,10 @@ fn trigger_rights(def: &FlowDef, id: &str, who: &Caller, site: &str) -> Result<(
             .flat_map(|r| r.nodes.iter())
             .filter_map(|n| def.nodes.get_key_value(&format!("{at}/{n}")))
             .map(|(k, _)| k.as_str());
-        let wired = def
-            .edges
+        let wired = links
             .iter()
-            .filter(|e| e.from.node == at)
-            .map(|e| e.to.node.as_str());
+            .filter(|(from, _)| from == at)
+            .map(|(_, to)| to.as_str());
         for next in wired.chain(model).collect::<Vec<_>>() {
             if !seen.insert(next) {
                 continue;
@@ -1743,7 +1782,20 @@ impl State {
             id: id.to_owned(),
             on,
         })?;
-        let states = self.halt(id).await;
+        let mut states = self.halt(id).await;
+        // a start after a stop: the run's memory is gone with the run, but a table variable
+        // still owns the table its editors made (ADR 0077 §1)
+        if on && states.is_empty() {
+            if let Some(f) = self.flows.get(id) {
+                states = self.restored(id, &f.def);
+                states.retain(|node, (hash, _)| {
+                    f.def
+                        .nodes
+                        .get(node)
+                        .is_some_and(|n| n.ty == crate::edits::TABLE && n.hash == *hash)
+                });
+            }
+        }
         if let Some(f) = self.flows.get_mut(id) {
             f.stopped = !on;
             f.since = now_us();
@@ -1843,33 +1895,52 @@ impl State {
             .flows
             .get(id)
             .ok_or_else(|| LinkError::not_found(id.to_owned()))?;
-        let node = actions::Trigger::decode(args)?.node;
+        let actions::Trigger { node, port } = actions::Trigger::decode(args)?;
         if let Some(r) = f.def.repeat_of(&node) {
             return Err(LinkError::invalid_parameter(format!(
                 "node: {node} is inside the block that {r} repeats (each row runs its own copy)"
             )));
         }
-        let n = f
-            .def
-            .nodes
-            .get(&node)
-            .filter(|n| crate::nodes::triggerable(&n.ty))
-            .ok_or_else(|| {
-                LinkError::invalid_parameter(format!(
-                    "node: {node} is not a block that trigger runs (invoke, set, a reader)"
-                ))
+        let n =
+            f.def.nodes.get(&node).ok_or_else(|| {
+                LinkError::invalid_parameter(format!("node: {node} is not a node"))
             })?;
-        let _ = n;
+        // ADR 0077 §2: `port` names one of the node's trigger ports; none is the node's run
+        match &port {
+            Some(p) if !crate::trigger::inputs(&n.ty).contains(&p.as_str()) => {
+                return Err(LinkError::invalid_parameter(format!(
+                    "port: {p} is not a trigger port of {node} ({}: {:?})",
+                    n.ty,
+                    crate::trigger::inputs(&n.ty)
+                )));
+            }
+            None if !crate::nodes::triggerable(&n.ty) => {
+                return Err(LinkError::invalid_parameter(format!(
+                    "node: {node} is not a block that trigger runs (invoke, set, a reader, a \
+                     table editor); name a trigger port for another block"
+                )));
+            }
+            _ => {}
+        }
         trigger_rights(&f.def, &node, call.who, call.site)?;
         let inbox = f
             .run
             .as_ref()
             .and_then(|r| r.inboxes.get(&node))
             .ok_or_else(|| LinkError::not_supported("the flow is not running"))?;
-        inbox.push_now(
-            "__trigger",
-            crate::nodes::Msg::new(Value::Null, Quality::Good, now_us()),
-        );
+        let now = now_us();
+        match port {
+            // a block that runs: its internal port, whatever its `trigger` port holds
+            None => inbox.push_now(
+                "__trigger",
+                crate::nodes::Msg::new(Value::Null, Quality::Good, now),
+            ),
+            // any trigger port: an event on it, which fires by the one rule
+            Some(p) => inbox.push_now(
+                &p,
+                crate::nodes::Msg::new(crate::trigger::event(now), Quality::Good, now),
+            ),
+        }
         Ok(())
     }
 }

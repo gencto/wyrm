@@ -335,6 +335,11 @@ pub enum DefError {
     #[error(transparent)]
     Steps(#[from] crate::progress::StepError),
 
+    // ----- table editors (ADR 0077) -----
+    /// A table editor's `table` names no table variable it may change.
+    #[error(transparent)]
+    Edits(#[from] crate::edits::EditError),
+
     /// A field refused by its typed decoder ([`Record`]) where no variant above says it.
     #[error(transparent)]
     Field(DecodeError),
@@ -1900,6 +1905,8 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
     }
     // 7c. progress steps: unique names, references to steps, one `run` per pipeline (ADR 0076)
     crate::progress::check(def)?;
+    // 7d. table editors: each names a table variable of the flow (ADR 0077)
+    crate::edits::check(def)?;
     // 8. memory limits
     if def.nodes.len() > MAX_NODES {
         return Err(DefError::too_many_nodes("nodes", def.nodes.len()));

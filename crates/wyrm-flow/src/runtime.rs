@@ -358,6 +358,7 @@ pub fn start(
         mode: mode.clone(),
         stats,
         progress,
+        tables: Arc::default(),
         flush: flush_rx,
         queue: def.policy.queue,
         overflow: def.policy.overflow,
@@ -463,6 +464,8 @@ pub(crate) struct RunCtx {
     mode: nodes::Mode,
     pub(crate) stats: Arc<FlowStats>,
     pub(crate) progress: Arc<Progress>,
+    /// The run's table variables: how a table editor reaches its variable (ADR 0077 §1).
+    tables: Arc<crate::edits::Tables>,
     flush: watch::Receiver<u64>,
     queue: usize,
     overflow: Overflow,
@@ -533,6 +536,7 @@ impl RunCtx {
             node.restore(st);
         }
         node.progress(&self.progress);
+        node.tables(id, &self.tables);
         let command = matches!(n.ty.as_str(), "invoke" | "set");
         // the action block's `step` field: its events report into that step (ADR 0076)
         let step = command

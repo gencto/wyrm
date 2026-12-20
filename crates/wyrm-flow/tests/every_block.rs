@@ -1697,8 +1697,18 @@ fn events() -> Vec<Case> {
                 Is("out", num(5.0)),
                 feed("in", n(6)),
                 Quiet("out"),
+                // the same value again is no trigger (ADR 0077 §2); another value is
                 feed("trigger", b(true)),
+                Quiet("out"),
+                feed("trigger", n(2)),
                 Is("out", num(6.0)),
+                // an event always is
+                feed("in", n(7)),
+                event("trigger", 1),
+                Sent("out", num(7.0)),
+                feed("in", n(8)),
+                event("trigger", 1),
+                Sent("out", num(8.0)),
             ],
         ),
         // debounce: the last value, once `ms` passed without another (at most ms/4 late)
@@ -2385,9 +2395,9 @@ fn tables() -> Vec<Case> {
             vec![vec![s("1"), s("p")], vec![s("3"), s("q")]],
         )
     };
-    let join = |how: &str| vec![("column", s("id")), ("join", s(how))];
+    let join = |how: &str| vec![("left_column", s("id")), ("join", s(how))];
     // `right` is no operand (it takes no constant): its table comes as a sample first
-    let lr = || vec![("right", right()), ("in", left())];
+    let lr = || vec![("right", right()), ("left", left())];
     let numbered = || tbl(&["i"], (0..5).map(|i| vec![n(i)]).collect());
     let series = || {
         tbl(
@@ -2655,7 +2665,7 @@ fn tables() -> Vec<Case> {
                 names(v) == ["pump", "heater", "fan"]
             }),
         ),
-        // table_filter / table_remove_rows / table_edit_rows: per-row rhai over row and index
+        // table_filter: per-row rhai over row and index (the advanced form)
         c(
             "table_filter",
             vec![("expr", s("row.kw > 5"))],
@@ -2683,29 +2693,59 @@ fn tables() -> Vec<Case> {
             "out",
             pred("y", |v| names(v) == ["y"]),
         ),
-        c(
-            "table_remove_rows",
-            vec![("expr", s("row.kw > 5"))],
-            vec![("in", plant())],
-            "out",
-            pred("pump", |v| names(v) == ["pump"]),
-        ),
-        c(
-            "table_edit_rows",
+        // table_filter by conditions: kw > 5, the threshold then from its port
+        sq(
+            "table_filter",
+            vec![(
+                "conditions",
+                arr(vec![obj(&[
+                    ("column", s("kw")),
+                    ("op", s("gt")),
+                    ("value", n(5)),
+                ])]),
+            )],
             vec![
-                ("expr", s("row.kw > 5")),
-                ("cells", obj(&[("zone", s("hot"))])),
+                feed("in", plant()),
+                Is(
+                    "out",
+                    pred("fan, heater", |v| names(v) == ["fan", "heater"]),
+                ),
+                Is("rest", pred("pump", |v| names(v) == ["pump"])),
+                Is("count", num(2.0)),
+                Is("total", num(3.0)),
+                feed("value.0", n(10)),
+                Is("out", pred("heater", |v| names(v) == ["heater"])),
+                Is("count", num(1.0)),
+            ],
+        ),
+        // mode remove: the rows that pass leave out
+        c(
+            "table_filter",
+            vec![
+                (
+                    "conditions",
+                    arr(vec![obj(&[
+                        ("column", s("zone")),
+                        ("op", s("equals")),
+                        ("value", s("a")),
+                    ])]),
+                ),
+                ("mode", s("remove")),
             ],
             vec![("in", plant())],
             "out",
-            table(
-                &["name", "kw", "zone"],
-                vec![
-                    vec![s("pump"), n(3), s("a")],
-                    vec![s("fan"), n(7), s("hot")],
-                    vec![s("heater"), n(12), s("hot")],
-                ],
-            ),
+            pred("fan", |v| names(v) == ["fan"]),
+        ),
+        // a column the table lacks
+        c(
+            "table_filter",
+            vec![(
+                "conditions",
+                arr(vec![obj(&[("column", s("power")), ("op", s("has_value"))])]),
+            )],
+            vec![("in", plant())],
+            "error",
+            text("no column power"),
         ),
         // table_group_by
         c(
@@ -2838,19 +2878,23 @@ fn tables() -> Vec<Case> {
                 r.len() == 1 && get(&r[0], "a") == Some(&s("y"))
             }),
         ),
+        // table_append: the rows of each input in the order of the inputs
         c(
-            "table_join",
-            join("union"),
-            lr(),
+            "table_append",
+            vec![("inputs", arr(vec![s("a"), s("b")]))],
+            vec![("in.b", right()), ("in.a", left())],
             "out",
-            pred("four rows", |v| rows(v).len() == 4),
+            pred("four rows, left first", |v| {
+                let r = rows(v);
+                r.len() == 4 && get(&r[0], "a") == Some(&s("x")) && columns(v) == ["id", "a", "b"]
+            }),
         ),
         c(
             "table_join",
-            vec![("column", s("id")), ("right_column", s("key"))],
+            vec![("left_column", s("id")), ("right_column", s("key"))],
             vec![
                 ("right", tbl(&["key", "b"], vec![vec![n(2), s("r")]])),
-                ("in", left()),
+                ("left", left()),
             ],
             "out",
             pred("y joined with r", |v| {
@@ -2858,13 +2902,39 @@ fn tables() -> Vec<Case> {
                 r.len() == 2 && get(&r[1], "b") == Some(&s("r"))
             }),
         ),
-        // a table with no key column passes in
+        // a table with no key column: no result, and error names the column
+        sq(
+            "table_join",
+            vec![("left_column", s("nope"))],
+            vec![
+                feed("right", right()),
+                feed("left", left()),
+                Is("out", null()),
+                Is("error", text("no column nope in left")),
+            ],
+        ),
+        // a right column of a left name stays under the name rename gives it
         c(
             "table_join",
-            vec![("column", s("nope"))],
-            lr(),
+            vec![
+                ("left_column", s("id")),
+                (
+                    "rename",
+                    arr(vec![obj(&[("from", s("a")), ("to", s("a2"))])]),
+                ),
+            ],
+            vec![
+                ("right", tbl(&["id", "a"], vec![vec![n(1), s("other")]])),
+                ("left", left()),
+            ],
             "out",
-            table(&["id", "a"], vec![vec![n(1), s("x")], vec![n(2), s("y")]]),
+            table(
+                &["id", "a", "a2"],
+                vec![
+                    vec![n(1), s("x"), s("other")],
+                    vec![n(2), s("y"), Value::Null],
+                ],
+            ),
         ),
         // table_page
         sq(
@@ -3108,21 +3178,6 @@ fn tables() -> Vec<Case> {
             vec![("in", plant())],
             "count",
             num(3.0),
-        ),
-        // table_add_row: a new key adds its column
-        c(
-            "table_add_row",
-            vec![("row", obj(&[("name", s("x")), ("extra", n(2))]))],
-            vec![("in", two())],
-            "out",
-            table(
-                &["name", "kw", "extra"],
-                vec![
-                    vec![s("pump"), n(3), Value::Null],
-                    vec![s("fan"), n(7), Value::Null],
-                    vec![s("x"), Value::Null, n(2)],
-                ],
-            ),
         ),
         // table_transpose: the columns become rows
         c(
@@ -3683,10 +3738,11 @@ fn edges() -> Vec<Case> {
         ),
         // a table past 128 columns is null with quality bad
         sq(
-            "table_add_row",
-            vec![("row", obj(&[("extra", n(2))]))],
+            "table_append",
+            vec![("inputs", arr(vec![s("a"), s("b")]))],
             vec![
-                feed("in", wide_table),
+                feed("in.a", wide_table),
+                feed("in.b", arr(vec![obj(&[("extra", n(2))])])),
                 Is("out", null()),
                 Q("out", Quality::Bad),
             ],
@@ -4062,6 +4118,18 @@ fn edges() -> Vec<Case> {
 /// `(type, "tests/<file>.rs::<test_fn> covers it")`. The meta test checks that the file holds
 /// the test and names the type.
 const EXEMPT: &[(&str, &str)] = &[
+    (
+        "table_add_row",
+        "tests/flow.rs::table_editors_change_a_table_variable covers it",
+    ),
+    (
+        "table_edit_rows",
+        "tests/flow.rs::table_editors_change_a_table_variable covers it",
+    ),
+    (
+        "table_remove_rows",
+        "tests/flow.rs::table_editors_change_a_table_variable covers it",
+    ),
     (
         "repeat",
         "tests/flow.rs::repeat_runs_one_copy_per_row covers it",

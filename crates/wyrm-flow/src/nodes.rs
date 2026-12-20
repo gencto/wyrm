@@ -185,6 +185,8 @@ pub enum ConfigError {
     Required(String),
     #[error("{0}: expected true or false")]
     Bool(String),
+    #[error("{0}: expected a map")]
+    NotMap(String),
     #[error("{0}: unknown field")]
     UnknownField(String),
     /// The value is not a name of the field's set.
@@ -571,6 +573,7 @@ fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
         .or_else(|| crate::progress::ports_of(ty, cfg))
         .or_else(|| crate::repeat::ports_of(ty, cfg))
         .or_else(|| crate::repeat::map::ports_of(ty, cfg))
+        .or_else(|| crate::edits::ports_of(ty, cfg))
 }
 
 fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
@@ -697,6 +700,7 @@ pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
     // definition was most of its compile time (ADR 0040 §3)
     if !matches!(ty, "expression" | "filter") {
         // the per-row scripts of the table blocks (ADR 0044 §2) compile with the block
+        crate::edits::check_script(ty, cfg)?;
         return crate::blocks::check_scripts(ty, cfg);
     }
     let e = script::engine();
@@ -715,12 +719,13 @@ pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
     }
 }
 
-/// Whether a node of type `ty` runs on `dataflows/<id>/~act/trigger {node}` (ADR 0040 §2).
+/// Whether a node of type `ty` runs on `dataflows/<id>/~act/trigger {node}` (ADR 0040 §2;
+/// the table editors since ADR 0077 §1).
 pub fn triggerable(ty: &str) -> bool {
     matches!(
         ty,
         "invoke" | "set" | "load_value" | "list_children" | "load_history" | "get_node"
-    )
+    ) || crate::edits::is_editor(ty)
 }
 
 /// Whether a node of type `ty` is a reader: `~act/trigger` asks the caller to read what it
@@ -829,6 +834,10 @@ pub trait Node: Send {
     /// Called before [`Node::start`] on each node of an instance of a repeated block (ADR 0076
     /// §1): a `map` block then takes its row from the repeat; every other node ignores it.
     fn in_repeat(&mut self) {}
+    /// Called before [`Node::start`] with the node's id and the run's table variables (ADR
+    /// 0077 §1): a `table` variable and the table editors keep them; every other node
+    /// ignores them.
+    fn tables(&mut self, _id: &str, _tables: &Arc<crate::edits::Tables>) {}
 }
 
 /// `map[key] = v`; the key is copied only when the map does not have it yet.
@@ -1532,6 +1541,9 @@ pub fn build_with(
     }
     if let Some(b) = crate::blocks::build(ty, flow, id, cfg) {
         return b;
+    }
+    if let Some(e) = crate::edits::build(ty, id, cfg) {
+        return e;
     }
     let num = |k: &str, d: f64| f(cfg, k).map(|x| x.unwrap_or(d));
     Ok(match ty {

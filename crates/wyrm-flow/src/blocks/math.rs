@@ -563,6 +563,7 @@ mod tests {
             params,
             now_us: 0,
             ins: &super::super::NO_INPUTS,
+            items: &[],
         }
     }
 

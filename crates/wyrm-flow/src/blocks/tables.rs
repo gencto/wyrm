@@ -1,8 +1,14 @@
 //! Table blocks of the third set (ADR 0044 §2): parsers and writers, column mapping, sort,
-//! filter, group by, join, page, rollup, aggregate, selections and pure row transforms. Every
-//! block takes a table (or a list of maps) and gives a table within [`table`]'s bounds; a
-//! larger result is `null` with quality `bad`.
+//! filter, group by, join, append, page, rollup, aggregate, selections and pure row
+//! transforms. Every block takes a table (or a list of maps) and gives a table within
+//! [`table`]'s bounds; a larger result is `null` with quality `bad`.
+//!
+//! ADR 0077: the blocks that edit a table (`table_add_row`, `table_edit_rows`,
+//! `table_remove_rows`) are trigger blocks of [`crate::edits`], not transforms; `table_filter`
+//! picks rows by conditions ([`cond`]) or by a script ([`Pick`]); a block that names a column
+//! the table lacks says so on `error`.
 
+use super::cond::{self, CondError, Conds, Match};
 use super::table::{Table, MAX_COLUMNS, MAX_NAME, MAX_ROWS};
 use super::{bounded_text, num, param, s, text, truth, Outs, Shape, View, MAX_TEXT, N};
 use crate::nodes::PortType::{self, *};
@@ -33,6 +39,7 @@ pub(super) enum Op {
     Filter,
     GroupBy,
     Join,
+    Append,
     Page,
     Rollup,
     Aggregate,
@@ -40,9 +47,6 @@ pub(super) enum Op {
     SelectColumns,
     Columns,
     RowCells,
-    AddRow,
-    RemoveRows,
-    EditRows,
     Transpose,
     FromMap,
 }
@@ -57,6 +61,7 @@ pub(super) const OPS: &[(&str, Op)] = &[
     ("table_filter", Op::Filter),
     ("table_group_by", Op::GroupBy),
     ("table_join", Op::Join),
+    ("table_append", Op::Append),
     ("table_page", Op::Page),
     ("table_rollup", Op::Rollup),
     ("table_aggregate", Op::Aggregate),
@@ -64,9 +69,6 @@ pub(super) const OPS: &[(&str, Op)] = &[
     ("table_select_columns", Op::SelectColumns),
     ("table_columns", Op::Columns),
     ("table_row_cells", Op::RowCells),
-    ("table_add_row", Op::AddRow),
-    ("table_remove_rows", Op::RemoveRows),
-    ("table_edit_rows", Op::EditRows),
     ("table_transpose", Op::Transpose),
     ("table_from_map", Op::FromMap),
 ];
@@ -88,7 +90,9 @@ pub const METHODS: &[&str] = &[
     "concat_unique",
 ];
 
-pub const JOINS: &[&str] = &["left", "inner", "right", "full", "exclude", "union"];
+pub const JOINS: &[&str] = &["left", "right", "inner", "full", "exclude"];
+/// `mode` of `table_filter`: the rows that pass stay on `out`, or leave it.
+pub const MODES: &[&str] = &["keep", "remove"];
 
 fn shape_of(
     inputs: &'static [&'static str],
@@ -104,6 +108,8 @@ fn shape_of(
 }
 
 const OUT: &[(&str, PortType)] = &[("out", Any)];
+/// A block that may name a column the table lacks: `error` says which.
+const OUT_ERROR: &[(&str, PortType)] = &[("out", Any), ("error", Any)];
 
 pub(super) fn shape(op: Op) -> Shape {
     let b = |n, d| param(n, Value::Bool(d), true);
@@ -139,20 +145,23 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("method", s("number"), true),
                 param("order", s("ascending"), true),
             ],
-            OUT,
+            OUT_ERROR,
         ),
-        Op::Filter | Op::RemoveRows => shape_of(
-            &["in"],
-            vec![param("expr", s("true"), false)],
-            &[("out", Any), ("error", Any)],
-        ),
-        Op::EditRows => shape_of(
+        Op::Filter => shape_of(
             &["in"],
             vec![
-                param("expr", s("true"), false),
-                param("cells", Value::Null, true),
+                param("conditions", Value::Null, false),
+                param("match", s("all"), true),
+                param("mode", s("keep"), true),
+                param("expr", Value::Null, false),
             ],
-            &[("out", Any), ("error", Any)],
+            &[
+                ("out", Any),
+                ("rest", Any),
+                ("count", Number),
+                ("total", Number),
+                ("error", Any),
+            ],
         ),
         Op::GroupBy => shape_of(
             &["in"],
@@ -162,17 +171,25 @@ pub(super) fn shape(op: Op) -> Shape {
                 b("nested", false),
                 param("aggregates", Value::Null, false),
             ],
-            OUT,
+            OUT_ERROR,
         ),
         Op::Join => shape_of(
-            &["in", "right"],
+            &["left", "right"],
             vec![
-                param("column", s(""), true),
+                param("left_column", s(""), true),
                 param("right_column", Value::Null, true),
                 param("join", s("left"), true),
+                param("rename", Value::Null, false),
             ],
-            OUT,
+            OUT_ERROR,
         ),
+        // the tables are the variable inputs, in their order
+        Op::Append => Shape {
+            inputs: &[],
+            params: vec![],
+            items: true,
+            outputs: OUT,
+        },
         Op::Page => shape_of(
             &["in", "next", "previous", "first", "last"],
             vec![
@@ -204,7 +221,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("column", s(""), true),
                 param("method", s("first"), true),
             ],
-            OUT,
+            OUT_ERROR,
         ),
         Op::SelectRows => shape_of(&["in"], vec![param("indexes", s("0"), true)], OUT),
         Op::SelectColumns => shape_of(&["in"], vec![param("columns", s(""), true)], OUT),
@@ -214,7 +231,6 @@ pub(super) fn shape(op: Op) -> Shape {
             vec![param("row", Value::Int(0), true)],
             &[("out", Map), ("count", Number)],
         ),
-        Op::AddRow => shape_of(&["in"], vec![param("row", Value::Null, true)], OUT),
         Op::Transpose => shape_of(
             &["in"],
             vec![
@@ -229,11 +245,14 @@ pub(super) fn shape(op: Op) -> Shape {
     }
 }
 
-/// The compiled per-row scripts of a block: `table_filter`, `table_remove_rows`,
-/// `table_edit_rows` (`expr`), `table_map_columns` (each computed mapping).
+/// The compiled per-row scripts of a block: `table_filter` (its [`Pick`]),
+/// `table_map_columns` (each computed mapping); and what `table_join` renames.
 pub(super) struct Scripts {
     engine: rhai::Engine,
-    expr: Option<rhai::AST>,
+    /// `table_filter`: the rows it means.
+    pick: Pick,
+    /// `table_join`: `rename` as (from, to).
+    rename: Vec<(String, String)>,
     columns: Vec<(String, From)>,
     /// The variables of every script of the block (`row`, `index`), used again for each row
     /// and each table.
@@ -282,6 +301,17 @@ pub enum TableConfigError {
     ExprNotText,
     #[error("expr: {0}")]
     Expr(#[source] script::CompileError),
+    #[error(transparent)]
+    Conditions(#[from] CondError),
+    #[error("{field}: one of {names:?}")]
+    OneOf {
+        field: &'static str,
+        names: &'static [&'static str],
+    },
+    #[error("rename: a list of {{from, to}} with texts")]
+    Rename,
+    #[error("rename: at most {}", MAX_COLUMNS)]
+    RenameMany,
     /// A field refused by its typed decoder where no variant above says it.
     #[error(transparent)]
     Field(wyrm_core::decode::DecodeError),
@@ -299,9 +329,74 @@ impl TableConfigError {
     }
 }
 
-/// Why the per-row scripts of a table gave no result: what the block sends on `error`.
+/// Which rows of a table a block means (ADR 0077 §3): by the per-row script `expr` when the
+/// config has one (the advanced form: it wins), else by `conditions`; neither means every row.
+#[derive(Default)]
+pub(crate) struct Pick {
+    expr: Option<rhai::AST>,
+    pub(crate) conds: Conds,
+}
+
+impl Pick {
+    /// `expr` and `conditions` of a config, checked.
+    pub(crate) fn of(
+        cfg: &crate::def::Map,
+        engine: &rhai::Engine,
+    ) -> Result<Self, TableConfigError> {
+        let mut r = Record::of(cfg.clone());
+        let conds = Conds::of(r.present("conditions"))?;
+        let src = match r.present("expr") {
+            None | Some(Value::Null) => None,
+            Some(x) => Some(
+                item::<String>("expr", x)
+                    .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?,
+            ),
+        };
+        let expr = match src.filter(|s| !s.trim().is_empty()) {
+            Some(src) => {
+                Some(script::compile(engine, &src, ROW_VARS).map_err(TableConfigError::Expr)?)
+            }
+            None => None,
+        };
+        Ok(Self { expr, conds })
+    }
+
+    /// Whether each row of `t` is meant. `value_of(n)`: the value of condition `n` now.
+    pub(crate) fn hits(
+        &self,
+        engine: &rhai::Engine,
+        vars: &mut script::Vars,
+        t: &Table,
+        how: Match,
+        value_of: impl Fn(usize) -> Value,
+    ) -> Result<Vec<bool>, RowError> {
+        if let Some(ast) = &self.expr {
+            return per_row(engine, vars, ast, t, |_, x| truth(&x, false));
+        }
+        if let Some(c) = self.conds.missing(&t.columns) {
+            return Err(RowError::NoColumn(c.to_owned()));
+        }
+        let test = cond::Test::new(&self.conds, how, value_of);
+        Ok(t.rows.iter().map(|r| test.passes(r)).collect())
+    }
+}
+
+/// The variables of a per-row script, for a block that runs a [`Pick`].
+pub(crate) fn row_vars() -> script::Vars {
+    script::Vars::new(ROW_VARS)
+}
+
+/// What a block says on `error` about a column the table lacks.
+pub(crate) fn no_column(c: &str) -> String {
+    RowError::NoColumn(c.to_owned()).to_string()
+}
+
+/// Why the rows of a table gave no result: what the block sends on `error`.
 #[derive(Debug, thiserror::Error)]
-enum RowError {
+pub(crate) enum RowError {
+    /// The table has no column of this name.
+    #[error("no column {0}")]
+    NoColumn(String),
     #[error(
         "the scripts took longer than {} ms for the table",
         SCRIPT_BUDGET.as_millis()
@@ -372,6 +467,46 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableC
         .collect()
 }
 
+/// A config's choice `field`, when it is there: one of `names`.
+fn one_of(
+    r: &mut Record,
+    field: &'static str,
+    names: &'static [&'static str],
+) -> Result<(), TableConfigError> {
+    match r.present(field) {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Str(s)) if names.contains(&s.as_str()) => Ok(()),
+        Some(_) => Err(TableConfigError::OneOf { field, names }),
+    }
+}
+
+/// `rename` of `table_join`: `[{from, to}, …]`, right columns under other names.
+fn rename(v: Option<&Value>) -> Result<Vec<(String, String)>, TableConfigError> {
+    let Some(v) = v.filter(|v| **v != Value::Null) else {
+        return Ok(Vec::new());
+    };
+    let items = list("rename", v.clone(), |_, m| Ok(m))
+        .map_err(|e| TableConfigError::typed(e, TableConfigError::Rename))?;
+    if items.len() > MAX_COLUMNS {
+        return Err(TableConfigError::RenameMany);
+    }
+    items
+        .into_iter()
+        .map(|m| {
+            let mut r =
+                Record::new(m).map_err(|e| TableConfigError::typed(e, TableConfigError::Rename))?;
+            match (r.opt::<String>("from"), r.opt::<String>("to")) {
+                (Ok(Some(f)), Ok(Some(t)))
+                    if !f.is_empty() && !t.is_empty() && t.len() <= MAX_NAME =>
+                {
+                    Ok((f, t))
+                }
+                _ => Err(TableConfigError::Rename),
+            }
+        })
+        .collect()
+}
+
 /// The config check and the scripts of a table block.
 pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, TableConfigError> {
     let mut r = Record::of(cfg.clone());
@@ -380,17 +515,25 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
             aggregates(r.present("aggregates").as_ref())?;
             Ok(None)
         }
-        Op::Filter | Op::RemoveRows | Op::EditRows => {
-            let src = match r.present("expr") {
-                None => "true".to_owned(),
-                Some(x) => item::<String>("expr", x)
-                    .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?,
-            };
+        Op::Filter => {
+            one_of(&mut r, "match", Match::NAMES)?;
+            one_of(&mut r, "mode", MODES)?;
             let engine = script::engine();
-            let ast = script::compile(&engine, &src, ROW_VARS).map_err(TableConfigError::Expr)?;
+            let pick = Pick::of(cfg, &engine)?;
             Ok(Some(Scripts {
                 engine,
-                expr: Some(ast),
+                pick,
+                rename: Vec::new(),
+                columns: Vec::new(),
+                vars: script::Vars::new(ROW_VARS),
+            }))
+        }
+        Op::Join => {
+            one_of(&mut r, "join", JOINS)?;
+            Ok(Some(Scripts {
+                engine: script::engine(),
+                pick: Pick::default(),
+                rename: rename(r.present("rename").as_ref())?,
                 columns: Vec::new(),
                 vars: script::Vars::new(ROW_VARS),
             }))
@@ -416,7 +559,8 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
             }
             Ok(Some(Scripts {
                 engine,
-                expr: None,
+                pick: Pick::default(),
+                rename: Vec::new(),
                 columns,
                 vars: script::Vars::new(ROW_VARS),
             }))
@@ -534,10 +678,10 @@ pub(super) fn calc(op: Op, v: &View, sc: Option<&mut Scripts>) -> Outs {
         Op::ToJson => to_json(v),
         Op::MapColumns => map_columns(v, sc),
         Op::Sort => sort_rows(v),
-        Op::Filter | Op::RemoveRows => filter_rows(op, v, sc),
-        Op::EditRows => edit_rows(v, sc),
+        Op::Filter => filter_rows(v, sc),
         Op::GroupBy => group_by(v),
-        Op::Join => join_tables(v),
+        Op::Join => join_tables(v, sc),
+        Op::Append => append_tables(v),
         Op::Page => nul(), // `blocks.rs` pages: it keeps the page
         Op::Rollup => {
             let Some(t) = input_table(v) else {
@@ -553,7 +697,6 @@ pub(super) fn calc(op: Op, v: &View, sc: Option<&mut Scripts>) -> Outs {
         Op::SelectColumns => select_columns(v),
         Op::Columns => column_list(v),
         Op::RowCells => row_cells(v),
-        Op::AddRow => add_row(v),
         Op::Transpose => {
             let Some(t) = input_table(v) else {
                 return nul();
@@ -718,9 +861,15 @@ fn map_columns(v: &View, sc: Option<&mut Scripts>) -> Outs {
 /// `table_sort`: the rows in the order of `column`.
 fn sort_rows(v: &View) -> Outs {
     let Some(mut t) = input_table(v) else {
-        return nul();
+        return waiting();
     };
     let col = ptext(v, "column");
+    // a column the table lacks sorts nothing, and `error` says so; no column asks for none
+    let error = if col.is_empty() || t.columns.contains(&col) {
+        Value::Null
+    } else {
+        Value::Str(no_column(&col))
+    };
     if t.columns.contains(&col) {
         let method = ptext(v, "method");
         let desc = ptext(v, "order") == "descending";
@@ -744,95 +893,122 @@ fn sort_rows(v: &View) -> Outs {
             .filter_map(|(_, i)| rows.get_mut(i).and_then(Option::take))
             .collect();
     }
-    one(table_out(t))
+    let (val, bad) = table_out(t);
+    vec![("out", val, bad), ("error", error, false)]
 }
 
-/// `table_filter`, `table_remove_rows`: the rows the per-row script keeps, or the others.
-fn filter_rows(op: Op, v: &View, sc: Option<&mut Scripts>) -> Outs {
+/// `out` is `null` and `error` says why.
+fn failed(why: String) -> Outs {
+    vec![
+        ("out", Value::Null, false),
+        ("error", Value::Str(why), false),
+    ]
+}
+
+/// `out` with no error.
+fn done((val, bad): (Value, bool)) -> Outs {
+    vec![("out", val, bad), ("error", Value::Null, false)]
+}
+
+/// `out` is `null` with no error: the block waits for a table.
+fn waiting() -> Outs {
+    vec![("out", Value::Null, false), ("error", Value::Null, false)]
+}
+
+/// `table_filter`: the rows that pass on `out`, the others on `rest` (`mode: remove` the
+/// other way round), with their count and the count of all rows.
+fn filter_rows(v: &View, sc: Option<&mut Scripts>) -> Outs {
+    let outs = |out: Value, rest: Value, count: Value, total: Value, bad: bool, error: Value| {
+        vec![
+            ("out", out, bad),
+            ("rest", rest, bad),
+            ("count", count, false),
+            ("total", total, false),
+            ("error", error, false),
+        ]
+    };
+    let nothing = |error: Value| {
+        outs(
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            false,
+            error,
+        )
+    };
     let (Some(t), Some(sc)) = (input_table(v), sc) else {
-        return vec![("out", Value::Null, false), ("error", Value::Null, false)];
+        return nothing(Value::Null);
     };
     let Scripts {
-        engine, expr, vars, ..
+        engine, pick, vars, ..
     } = sc;
-    let Some(ast) = expr.as_ref() else {
-        return nul();
+    let how = match v.p("match") {
+        Value::Str(m) => Match::from_name(m).unwrap_or_default(),
+        _ => Match::All,
     };
-    match per_row(engine, vars, ast, &t, |_, x| truth(&x, false)) {
-        Ok(keep) => {
-            let remove = op == Op::RemoveRows;
-            // the rows that stay are moved out of the parsed table, not copied
+    // a condition's value: the last sample on its port, else its constant
+    let value_of = |n: usize| {
+        v.ins
+            .get(&format!("{}{n}", cond::VALUE_PORT))
+            .map(|p| p.get().clone())
+            .or_else(|| pick.conds.values.get(n).cloned())
+            .unwrap_or(Value::Null)
+    };
+    match pick.hits(engine, vars, &t, how, value_of) {
+        Ok(hits) => {
+            let remove = ptext(v, "mode") == "remove";
+            let total = t.rows.len();
+            // the rows are moved out of the parsed table, not copied
             let Table { columns, rows } = t;
-            let rows = rows
-                .into_iter()
-                .zip(keep)
-                .filter(|(_, k)| *k != remove)
-                .map(|(r, _)| r)
-                .collect();
-            let (val, bad) = table_out(Table { columns, rows });
-            vec![("out", val, bad), ("error", Value::Null, false)]
-        }
-        Err(e) => vec![
-            ("out", Value::Null, false),
-            ("error", Value::Str(e.to_string()), false),
-        ],
-    }
-}
-
-/// `table_edit_rows`: `cells` set in the rows the per-row script picks.
-fn edit_rows(v: &View, sc: Option<&mut Scripts>) -> Outs {
-    let (Some(mut t), Some(sc)) = (input_table(v), sc) else {
-        return vec![("out", Value::Null, false), ("error", Value::Null, false)];
-    };
-    let Scripts {
-        engine, expr, vars, ..
-    } = sc;
-    let Some(ast) = expr.as_ref() else {
-        return nul();
-    };
-    let Value::Map(cells) = v.p("cells") else {
-        return vec![
-            ("out", table_out(t).0, false),
-            ("error", Value::Null, false),
-        ];
-    };
-    match per_row(engine, vars, ast, &t, |_, x| truth(&x, false)) {
-        Ok(hit) => {
-            for (r, h) in t.rows.iter_mut().zip(hit) {
-                if h {
-                    r.extend(cells.iter().map(|(k, x)| (k.clone(), x.clone())));
+            let (mut kept, mut rest) = (Vec::new(), Vec::new());
+            for (r, hit) in rows.into_iter().zip(hits) {
+                if hit != remove {
+                    kept.push(r);
+                } else {
+                    rest.push(r);
                 }
             }
-            for k in cells.keys() {
-                if !t.columns.contains(k) {
-                    t.columns.push(k.clone());
-                }
-            }
-            let (val, bad) = table_out(t);
-            vec![("out", val, bad), ("error", Value::Null, false)]
+            let count = kept.len();
+            let (out, bad_out) = table_out(Table {
+                columns: columns.clone(),
+                rows: kept,
+            });
+            let (rest, bad_rest) = table_out(Table {
+                columns,
+                rows: rest,
+            });
+            outs(
+                out,
+                rest,
+                Value::UInt(count as u64),
+                Value::UInt(total as u64),
+                bad_out || bad_rest,
+                Value::Null,
+            )
         }
-        Err(e) => vec![
-            ("out", Value::Null, false),
-            ("error", Value::Str(e.to_string()), false),
-        ],
+        Err(e) => nothing(Value::Str(e.to_string())),
     }
 }
 
 /// `table_group_by`: one row per value of `column`, with its aggregates and its rows.
 fn group_by(v: &View) -> Outs {
     let Some(t) = input_table(v) else {
-        return nul();
+        return waiting();
     };
     let base = ptext(v, "column");
     if !t.columns.contains(&base) {
-        return nul();
+        return failed(no_column(&base));
     }
     let Ok(aggs) = aggregates(match v.p("aggregates") {
         Value::Null => None,
         x => Some(x),
     }) else {
-        return nul();
+        return waiting();
     };
+    if let Some((c, _, _)) = aggs.iter().find(|(c, _, _)| !t.columns.contains(c)) {
+        return failed(no_column(c));
+    }
     let blank = truth(v.p("include_blank"), false);
     let mut keys: Vec<String> = Vec::new();
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -872,22 +1048,47 @@ fn group_by(v: &View) -> Outs {
         }
         out.rows.push(row);
     }
-    one(table_out(out))
+    done(table_out(out))
 }
 
-/// `table_join`: `in` joined with `right`.
-fn join_tables(v: &View) -> Outs {
-    let (l, r) = (
-        input_table(v),
-        v.ins.get("right").and_then(|r| Table::from_value(r)),
-    );
-    let col = ptext(v, "column");
+/// `table_join`: `left` joined with `right`.
+fn join_tables(v: &View, sc: Option<&mut Scripts>) -> Outs {
+    let side = |n: &str| v.ins.get(n).and_then(|t| Table::from_value(t));
+    let col = ptext(v, "left_column");
     let rcol = match v.p("right_column") {
         Value::Str(c) if !c.is_empty() => c.clone(),
         _ => col.clone(),
     };
     let kind = ptext(v, "join");
-    match join(l, r, &col, &rcol, &kind) {
+    let rename = sc.map(|s| s.rename.as_slice()).unwrap_or_default();
+    match join(side("left"), side("right"), &col, &rcol, &kind, rename) {
+        Ok(Some(t)) => done(table_out(t)),
+        Ok(None) => waiting(),
+        Err(why) => failed(why),
+    }
+}
+
+/// `table_append`: the rows of each input table one after another, in the order of the
+/// inputs; the columns in the order they first appear. An input with no table adds nothing.
+fn append_tables(v: &View) -> Outs {
+    let mut out: Option<Table> = None;
+    for name in v.items {
+        let Some(t) = v.ins.get(name).and_then(|t| Table::from_value(t)) else {
+            continue;
+        };
+        match &mut out {
+            None => out = Some(t),
+            Some(all) => {
+                for c in t.columns {
+                    if !all.columns.contains(&c) {
+                        all.columns.push(c);
+                    }
+                }
+                all.rows.extend(t.rows);
+            }
+        }
+    }
+    match out {
         Some(t) => one(table_out(t)),
         None => nul(),
     }
@@ -896,15 +1097,18 @@ fn join_tables(v: &View) -> Outs {
 /// `table_aggregate`: one aggregate of a column.
 fn aggregate_column(v: &View) -> Outs {
     let Some(t) = input_table(v) else {
-        return nul();
+        return waiting();
     };
     let col = ptext(v, "column");
     let m = ptext(v, "method");
-    if !t.columns.contains(&col) || !METHODS.contains(&m.as_str()) {
-        return nul();
+    if !t.columns.contains(&col) {
+        return failed(no_column(&col));
+    }
+    if !METHODS.contains(&m.as_str()) {
+        return waiting();
     }
     let cells: Vec<&Value> = (0..t.rows.len()).map(|i| t.cell(i, &col)).collect();
-    one((aggregate(&m, &cells), false))
+    done((aggregate(&m, &cells), false))
 }
 
 /// `table_select_rows`: the rows at `indexes`.
@@ -992,22 +1196,6 @@ fn row_cells(v: &View) -> Outs {
         ("out", row, false),
         ("count", Value::UInt(t.rows.len() as u64), false),
     ]
-}
-
-/// `table_add_row`: the table with `row` added, and its new columns.
-fn add_row(v: &View) -> Outs {
-    let Some(mut t) = input_table(v) else {
-        return nul();
-    };
-    if let Value::Map(r) = v.p("row") {
-        for k in r.keys() {
-            if !t.columns.contains(k) {
-                t.columns.push(k.clone());
-            }
-        }
-        t.rows.push(r.clone());
-    }
-    one(table_out(t))
 }
 
 /// `table_from_map`: a map as a table of one row, or a table value as it is.
@@ -1381,35 +1569,36 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
     }
 }
 
-/// The joins, one to one: the first matching row of the other table counts.
-fn join(l: Option<Table>, r: Option<Table>, col: &str, rcol: &str, kind: &str) -> Option<Table> {
+/// The joins, one to one: the first matching row of the other table counts. `Ok(None)`: a
+/// table is missing, so there is nothing to join yet; `Err`: what `error` says.
+///
+/// Right columns: the key column is the left key's column; `rename` gives a right column
+/// another name; a right column whose name a left column has is left out (the left one stays).
+fn join(
+    l: Option<Table>,
+    r: Option<Table>,
+    col: &str,
+    rcol: &str,
+    kind: &str,
+    rename: &[(String, String)],
+) -> Result<Option<Table>, String> {
     let key = |v: &Value| match v {
         Value::Null => None,
         v => bounded_text(v),
     };
     let (l, r) = match (l, r) {
         (Some(l), Some(r)) => (l, r),
-        (Some(l), None) if kind != "right" && kind != "inner" => return Some(l),
-        (None, Some(r)) if kind == "right" => return Some(r),
-        _ => return None,
+        (Some(l), None) if kind != "right" && kind != "inner" => return Ok(Some(l)),
+        (None, Some(r)) if kind == "right" => return Ok(Some(r)),
+        _ => return Ok(None),
     };
-    if kind == "union" {
-        let mut t = l;
-        for c in &r.columns {
-            if !t.columns.contains(c) {
-                t.columns.push(c.clone());
-            }
-        }
-        t.rows.extend(r.rows);
-        return Some(t);
+    if !l.columns.iter().any(|c| c == col) {
+        return Err(format!("{} in left", no_column(col)));
     }
-    if !l.columns.iter().any(|c| c == col) || !r.columns.iter().any(|c| c == rcol) {
-        return match kind {
-            "left" | "full" | "exclude" => Some(l),
-            "right" => Some(r),
-            _ => None,
-        };
+    if !r.columns.iter().any(|c| c == rcol) {
+        return Err(format!("{} in right", no_column(rcol)));
     }
+    let r = renamed(r, rcol, rename);
     // the right key is the left key's column; other right columns join after the left ones
     let new: Vec<String> = r
         .columns
@@ -1514,12 +1703,38 @@ fn join(l: Option<Table>, r: Option<Table>, col: &str, rcol: &str, kind: &str) -
         }
     }
     if rows.len() > MAX_ROWS {
-        return None;
+        return Err(format!("more than {MAX_ROWS} rows"));
     }
-    Some(Table {
+    Ok(Some(Table {
         columns: cols,
         rows,
-    })
+    }))
+}
+
+/// The right table of a join with `rename` applied: each column `from` (never the key
+/// column `rcol`) under the name `to`.
+fn renamed(mut r: Table, rcol: &str, rename: &[(String, String)]) -> Table {
+    let to_of = |c: &str| {
+        rename
+            .iter()
+            .find(|(from, _)| from == c && c != rcol)
+            .map(|(_, to)| to.clone())
+    };
+    if !r.columns.iter().any(|c| to_of(c).is_some()) {
+        return r;
+    }
+    for c in &mut r.columns {
+        if let Some(to) = to_of(c) {
+            *c = to;
+        }
+    }
+    for row in &mut r.rows {
+        *row = std::mem::take(row)
+            .into_iter()
+            .map(|(c, x)| (to_of(&c).unwrap_or(c), x))
+            .collect();
+    }
+    r
 }
 
 fn column_type(t: &Table, c: &str) -> &'static str {
@@ -1792,7 +2007,11 @@ mod tests {
         let ast = script::compile(&engine, expr, ROW_VARS).unwrap();
         Scripts {
             engine,
-            expr: Some(ast),
+            pick: Pick {
+                expr: Some(ast),
+                conds: Conds::default(),
+            },
+            rename: Vec::new(),
             columns: Vec::new(),
             vars: script::Vars::new(ROW_VARS),
         }
@@ -1813,7 +2032,7 @@ mod tests {
                 .collect(),
         };
         let mut sc = timed_scripts("off_core(30); true");
-        let ast = sc.expr.clone().unwrap();
+        let ast = sc.pick.expr.clone().unwrap();
         let started = std::time::Instant::now();
         let kept = per_row(&sc.engine, &mut sc.vars, &ast, &rows(5), |_, x| {
             truth(&x, false)
@@ -1824,7 +2043,7 @@ mod tests {
         // scripts that do use their 100 ms still end the table (8 ms a row, under the 10 ms
         // of one call)
         let mut sc = timed_scripts("burn(8); true");
-        let ast = sc.expr.clone().unwrap();
+        let ast = sc.pick.expr.clone().unwrap();
         let e = per_row(&sc.engine, &mut sc.vars, &ast, &rows(40), |_, x| {
             truth(&x, false)
         })
@@ -1856,6 +2075,8 @@ mod tests {
             .collect();
         cfg.extend(kv.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         let mut sc = scripts(op, &cfg).unwrap();
+        // the variable inputs of `table_append`: the inputs given, in their order
+        let items: Vec<String> = ins.iter().map(|(k, _)| (*k).to_owned()).collect();
         let insm: BTreeMap<String, crate::nodes::Payload> = ins
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone().into()))
@@ -1867,6 +2088,7 @@ mod tests {
                 params: &cfg,
                 now_us: 0,
                 ins: &insm,
+                items: &items,
             },
             sc.as_mut(),
         )
@@ -2084,16 +2306,12 @@ mod tests {
             col(&out_table(&r), "name"),
             ["pump", "chiller"].map(Value::from)
         );
-        let r = run(
-            Op::RemoveRows,
-            v(&t1()),
-            &[("expr", r#"row.zone == "A""#.into())],
-            &[],
-        );
         assert_eq!(
-            col(&out_table(&r), "name"),
-            ["fan", "valve"].map(Value::from)
+            Table::from_value(&r[1].1).map(|t| col(&t, "name")),
+            Some(["fan", "valve"].map(Value::from).to_vec()),
+            "the others on rest"
         );
+        assert_eq!((&r[2].1, &r[3].1), (&Value::UInt(2), &Value::UInt(4)));
         let r = run(
             Op::Filter,
             v(&t1()),
@@ -2102,7 +2320,7 @@ mod tests {
         );
         assert_eq!(r[0].1, Value::Null, "a script error: {r:?}");
         assert!(
-            matches!(&r[1].1, Value::Str(e) if e.contains("row 3")),
+            matches!(&r[4].1, Value::Str(e) if e.contains("row 3")),
             "{r:?}"
         );
         let aggs = Value::Array(vec![Value::Map(map(&[
@@ -2124,19 +2342,144 @@ mod tests {
                 vec![Value::Int(15), Value::Int(7)]
             )
         );
+        // ADR 0077 §5: a column the table lacks is said on `error`
+        for (op, kv) in [
+            (Op::Sort, vec![("column", Value::from("power"))]),
+            (Op::GroupBy, vec![("column", Value::from("power"))]),
+            (Op::Aggregate, vec![("column", Value::from("power"))]),
+        ] {
+            let r = run(op, v(&t1()), &kv, &[]);
+            let error = r.iter().find(|(n, _, _)| *n == "error").unwrap();
+            assert_eq!(error.1, Value::from("no column power"), "{op:?}");
+        }
+        let r = run(Op::Sort, v(&t1()), &[("column", "kw".into())], &[]);
+        assert_eq!(
+            r[1],
+            ("error", Value::Null, false),
+            "no error with the column"
+        );
+    }
+
+    fn cond(column: &str, op: &str, value: Value) -> Value {
+        Value::Map(map(&[
+            ("column", column.into()),
+            ("op", op.into()),
+            ("value", value),
+        ]))
+    }
+
+    /// ADR 0077 §3: the filter with conditions.
+    #[test]
+    fn filter_with_conditions() {
+        let names = |v: &Value| col(&Table::from_value(v).unwrap(), "name");
+        let conds = |c: Vec<Value>| ("conditions", Value::Array(c));
+        // kw > 5 and zone = A
+        let both = vec![
+            cond("kw", "gt", Value::Int(5)),
+            cond("zone", "equals", "A".into()),
+        ];
+        let r = run(Op::Filter, v(&t1()), &[conds(both.clone())], &[]);
+        assert_eq!(names(&r[0].1), ["chiller"].map(Value::from));
+        assert_eq!(names(&r[1].1), ["pump", "fan", "valve"].map(Value::from));
+        assert_eq!(
+            (&r[2].1, &r[3].1, &r[4].1),
+            (&Value::UInt(1), &Value::UInt(4), &Value::Null)
+        );
+        // any of them
         let r = run(
-            Op::EditRows,
+            Op::Filter,
+            v(&t1()),
+            &[conds(both.clone()), ("match", "any".into())],
+            &[],
+        );
+        assert_eq!(names(&r[0].1), ["pump", "fan", "chiller"].map(Value::from));
+        // mode remove: the rows that pass leave `out`
+        let r = run(
+            Op::Filter,
+            v(&t1()),
+            &[conds(both.clone()), ("mode", "remove".into())],
+            &[],
+        );
+        assert_eq!(names(&r[0].1), ["pump", "fan", "valve"].map(Value::from));
+        assert_eq!(names(&r[1].1), ["chiller"].map(Value::from));
+        assert_eq!(r[2].1, Value::UInt(3));
+        // the threshold from its port wins over the constant
+        let r = run(
+            Op::Filter,
+            v(&t1()),
+            &[conds(both.clone())],
+            &[("value.0", Value::Int(10)), ("value.1", "A".into())],
+        );
+        assert_eq!(names(&r[0].1), ["chiller"].map(Value::from));
+        let r = run(
+            Op::Filter,
+            v(&t1()),
+            &[conds(both.clone())],
+            &[("value.0", Value::Int(20))],
+        );
+        assert_eq!(out_table(&r).rows.len(), 0);
+        // a group: zone = B or (kw between 1 and 5)
+        let group = Value::Map(map(&[
+            ("match", "all".into()),
+            (
+                "conditions",
+                Value::Array(vec![cond(
+                    "kw",
+                    "between",
+                    Value::Array(vec![Value::Int(1), Value::Int(5)]),
+                )]),
+            ),
+        ]));
+        let r = run(
+            Op::Filter,
             v(&t1()),
             &[
-                ("expr", "row.name == \"fan\"".into()),
-                ("cells", Value::Map(map(&[("zone", "Z".into())]))),
+                conds(vec![cond("zone", "equals", "B".into()), group]),
+                ("match", "any".into()),
             ],
             &[],
         );
-        assert_eq!(
-            col(&out_table(&r), "zone"),
-            ["A", "Z", "A", "B"].map(Value::from)
+        assert_eq!(names(&r[0].1), ["pump", "fan", "valve"].map(Value::from));
+        // a column the table lacks: no result, and `error` says which
+        let r = run(
+            Op::Filter,
+            v(&t1()),
+            &[conds(vec![cond("power", "gt", Value::Int(1))])],
+            &[],
         );
+        assert_eq!(
+            (&r[0].1, &r[4].1),
+            (&Value::Null, &Value::from("no column power"))
+        );
+        // `expr` wins over the conditions
+        let r = run(
+            Op::Filter,
+            v(&t1()),
+            &[conds(both), ("expr", r#"row.name == "valve""#.into())],
+            &[],
+        );
+        assert_eq!(names(&r[0].1), ["valve"].map(Value::from));
+        // neither: every row
+        let r = run(Op::Filter, v(&t1()), &[], &[]);
+        assert_eq!((out_table(&r).rows.len(), &r[2].1), (4, &Value::UInt(4)));
+        // refused where the flow compiles
+        for (kv, want) in [
+            (vec![("match", Value::from("some"))], "match: one of"),
+            (vec![("mode", Value::from("drop"))], "mode: one of"),
+            (
+                vec![conds(vec![cond("kw", "more", Value::Null)])],
+                "conditions[0].op: one of",
+            ),
+        ] {
+            let e = scripts(
+                Op::Filter,
+                &kv.iter().cloned().map(|(k, v)| (k.to_owned(), v)).collect(),
+            )
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+            assert!(e.starts_with(want), "{e}");
+        }
     }
 
     #[test]
@@ -2144,9 +2487,9 @@ mod tests {
         let j = |kind: &str| {
             out_table(&run(
                 Op::Join,
-                v(&t1()),
-                &[("column", "zone".into()), ("join", kind.into())],
-                &[("right", v(&t2()))],
+                Value::Null,
+                &[("left_column", "zone".into()), ("join", kind.into())],
+                &[("left", v(&t1())), ("right", v(&t2()))],
             ))
         };
         let l = j("left");
@@ -2182,10 +2525,90 @@ mod tests {
             ["A", "B", "C"].map(Value::from),
             "one left row per key, then the right rows none has"
         );
-        assert_eq!(j("union").rows.len(), 6);
+        assert!(scripts(Op::Join, &map(&[("join", "union".into())])).is_err());
         // no right table: the left one passes
-        let r = run(Op::Join, v(&t1()), &[("column", "zone".into())], &[]);
+        let r = run(
+            Op::Join,
+            Value::Null,
+            &[("left_column", "zone".into())],
+            &[("left", v(&t1()))],
+        );
         assert_eq!(out_table(&r).rows.len(), 4);
+        // another key column on the right; a right column of a left name is left out, or
+        // stays under the name `rename` gives it
+        let right = Table {
+            columns: vec!["z".into(), "name".into()],
+            rows: vec![map(&[("z", "A".into()), ("name", "North".into())])],
+        };
+        let kv = [
+            ("left_column", Value::from("zone")),
+            ("right_column", "z".into()),
+        ];
+        let ins = [("left", v(&t1())), ("right", v(&right))];
+        let t = out_table(&run(Op::Join, Value::Null, &kv, &ins));
+        assert_eq!(t.columns, ["name", "kw", "zone"]);
+        assert_eq!(
+            t.cell(0, "name"),
+            &Value::from("pump"),
+            "the left cell stays"
+        );
+        let rename = Value::Array(vec![Value::Map(map(&[
+            ("from", "name".into()),
+            ("to", "area".into()),
+        ]))]);
+        let mut kv = kv.to_vec();
+        kv.push(("rename", rename));
+        let t = out_table(&run(Op::Join, Value::Null, &kv, &ins));
+        assert_eq!(t.columns, ["name", "kw", "zone", "area"]);
+        assert_eq!(
+            col(&t, "area"),
+            [
+                Value::from("North"),
+                Value::Null,
+                Value::from("North"),
+                Value::Null
+            ]
+        );
+        // a key column a table lacks: `error` says which and where
+        let r = run(
+            Op::Join,
+            Value::Null,
+            &[("left_column", "site".into())],
+            &ins,
+        );
+        assert_eq!(
+            (&r[0].1, &r[1].1),
+            (&Value::Null, &Value::from("no column site in left"))
+        );
+        let r = run(
+            Op::Join,
+            Value::Null,
+            &[("left_column", "zone".into())],
+            &ins,
+        );
+        assert_eq!(r[1].1, Value::from("no column zone in right"));
+        assert!(scripts(Op::Join, &map(&[("rename", "x".into())])).is_err());
+    }
+
+    #[test]
+    fn append() {
+        let more = Table {
+            columns: vec!["name".into(), "site".into()],
+            rows: vec![map(&[("name", "boiler".into()), ("site", "S1".into())])],
+        };
+        let t = out_table(&run(
+            Op::Append,
+            Value::Null,
+            &[],
+            &[("a", v(&t1())), ("b", Value::Null), ("c", v(&more))],
+        ));
+        assert_eq!(t.columns, ["name", "kw", "zone", "site"]);
+        assert_eq!(
+            col(&t, "name"),
+            ["pump", "fan", "chiller", "valve", "boiler"].map(Value::from)
+        );
+        assert_eq!(t.cell(4, "kw"), &Value::Null);
+        assert_eq!(run(Op::Append, Value::Null, &[], &[])[0].1, Value::Null);
     }
 
     #[test]
@@ -2297,19 +2720,6 @@ mod tests {
         assert_eq!(
             run(Op::RowCells, v(&t1()), &[("row", Value::Int(9))], &[])[0].1,
             Value::Null
-        );
-        let t = out_table(&run(
-            Op::AddRow,
-            v(&t2()),
-            &[(
-                "row",
-                Value::Map(map(&[("zone", "D".into()), ("x", Value::Int(1))])),
-            )],
-            &[],
-        ));
-        assert_eq!(
-            (t.rows.len(), t.columns.clone()),
-            (3, vec!["zone".into(), "label".into(), "x".into()])
         );
         let t = out_table(&run(
             Op::Transpose,

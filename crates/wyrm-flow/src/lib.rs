@@ -15,6 +15,7 @@ mod commands;
 mod cpu_clock;
 pub mod decode;
 pub mod def;
+pub mod edits;
 pub mod engine;
 pub mod modes;
 pub mod nodes;
@@ -28,6 +29,7 @@ pub mod scope;
 pub mod script;
 mod sources;
 pub mod store;
+pub mod trigger;
 pub mod watch;
 
 pub use artifacts::ArtifactError;

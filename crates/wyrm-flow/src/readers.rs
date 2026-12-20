@@ -11,11 +11,10 @@
 //! A read is no command: it may run at the start. The latest read wins; an answer of an
 //! earlier one is dropped. Outputs: `out`, `ok` and `error` (events), `running`, `last_run`.
 
-use crate::commands::{is_event, MAX_INTERVAL_MS, MIN_INTERVAL_MS};
+use crate::commands::{MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
 use crate::nodes::{
-    b, f, only, read_field, truthy, ConfigError, Io, Msg, Node, Out, Payload, PortType, Ports,
-    Tasks,
+    b, f, only, read_field, truthy, ConfigError, Io, Msg, Node, Out, PortType, Ports, Tasks,
 };
 use crate::scope;
 use crate::sources::{DynKey, Switch};
@@ -233,7 +232,7 @@ pub(crate) struct Reader {
     interval_ms: f64,
     auto_run: bool,
     enabled: bool,
-    trigger: Option<Payload>,
+    trigger: crate::trigger::Port,
     /// The number of the read in flight: an answer with another number is dropped.
     seq: u64,
     running: bool,
@@ -259,7 +258,7 @@ pub(crate) fn build(ty: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
         interval_ms: f(cfg, "interval_ms")?.unwrap_or(0.0),
         auto_run: b(cfg, "auto_run", true)?,
         enabled: b(cfg, "enabled", true)?,
-        trigger: None,
+        trigger: crate::trigger::Port::default(),
         seq: 0,
         running: false,
         again: false,
@@ -682,11 +681,7 @@ impl Node for Reader {
             // `dataflows/<id>/~act/trigger {node}` (ADR 0044 §4): one read now
             "__trigger" => self.read(io, out),
             "trigger" => {
-                let prev = self.trigger.replace(m.v.clone());
-                let fire = !m.start
-                    && m.v != Value::Null
-                    && (is_event(&m.v) || prev.as_ref() != Some(&m.v));
-                if fire {
+                if self.trigger.take(&m) {
                     self.read(io, out);
                 }
             }

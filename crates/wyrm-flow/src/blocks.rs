@@ -23,12 +23,14 @@ use crate::nodes::{
     given_names, put, ConfigError, Io, Msg, Node, Out, Payload, PortName, PortType, Ports,
 };
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 use tracing::trace;
 use wyrm_core::decode::{item, Record};
 use wyrm_core::{Quality, Value};
 use wyrm_link_sdk::now_us;
 
+pub(crate) mod cond;
 pub(crate) mod date;
 mod math;
 pub(crate) mod table;
@@ -138,6 +140,7 @@ pub const TYPES: &[&str] = &[
     "table_filter",
     "table_group_by",
     "table_join",
+    "table_append",
     "table_page",
     "table_rollup",
     "table_aggregate",
@@ -145,9 +148,6 @@ pub const TYPES: &[&str] = &[
     "table_select_columns",
     "table_columns",
     "table_row_cells",
-    "table_add_row",
-    "table_remove_rows",
-    "table_edit_rows",
     "table_transpose",
     "table_from_map",
 ];
@@ -340,8 +340,11 @@ pub(crate) struct View<'a> {
     inv: &'a Value,
     params: &'a BTreeMap<String, Value>,
     now_us: u64,
-    /// Every input's last sample (`table_join`'s `right`).
+    /// Every input's last sample (`table_join`'s `left` and `right`, a condition's
+    /// `value.<n>`).
     ins: &'a BTreeMap<String, Payload>,
+    /// The variable inputs' names, in order (`table_append`).
+    items: &'a [String],
 }
 
 /// No inputs, for a view in a test.
@@ -969,6 +972,13 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
                 .map(|n| (format!("in.{n}"), PortType::Any)),
         );
     }
+    // each condition of `table_filter` has the port `value.<n>` (ADR 0077 §3)
+    if k == Kind::Table(tables::Op::Filter) {
+        let conds = cond::Conds::of(Record::of(cfg.clone()).present("conditions"))
+            .map_err(|e| ConfigError::Table(e.into()))?;
+        inputs
+            .extend((0..conds.len()).map(|n| (format!("{}{n}", cond::VALUE_PORT), PortType::Any)));
+    }
     let mut outputs: Vec<(String, PortType)> = Vec::new();
     if k == Kind::Router {
         outputs.extend(
@@ -1238,6 +1248,9 @@ pub fn build(
             count: None,
             elapsed_us: 0,
             born: false,
+            fired: false,
+            triggers: crate::trigger::inputs(ty),
+            owned: (k == Kind::TableVar).then(Box::default),
             unwired: false,
             prev: None,
             held: None,
@@ -1287,9 +1300,16 @@ struct Block {
     count: Option<N>,
     /// Time the stopwatch has run since its last step.
     elapsed_us: u64,
-    /// The sample in hand was born at the start (ADR 0040 §2): the event blocks, `counter`,
-    /// `toggle` and `sample_and_hold` take its value and do not act on it.
+    /// The sample in hand was born at the start (ADR 0040 §2): the event blocks, `counter`
+    /// and `toggle` take its value and do not act on it.
     born: bool,
+    /// The sample in hand is on a trigger port of the block and fires it by the one rule of
+    /// the trigger ports ([`crate::trigger::fires`], ADR 0077 §2).
+    fired: bool,
+    /// The block's trigger ports.
+    triggers: &'static [&'static str],
+    /// A `table` variable: the table it owns and its place among the run's variables.
+    owned: Option<Box<crate::edits::Owned>>,
     /// No edge leads into the block: a pure one calculates at start (spec 06 0.2.30).
     unwired: bool,
     /// `changed` and the edge blocks: the sample before.
@@ -1495,20 +1515,48 @@ impl Block {
         self.send("out", v, q, t, out);
     }
 
-    /// `table`: `in`, else its `value`, as a table; an empty one for `null`.
+    /// `table`: `in`, else the table its editors made, else its `value`, as a table; an
+    /// empty one for `null`.
     fn table_var(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let v = self
-            .values
-            .get("in")
-            .map_or(self.param("value"), Payload::get);
-        let (v, q) = match v {
+        let (v, q) = self.table_now(q);
+        self.send("out", v, q, t, out);
+    }
+
+    /// Whether the `table` variable takes its table from `in`: its editors are then refused
+    /// (ADR 0077 §1).
+    fn table_is_live(&self) -> bool {
+        !self.unwired
+    }
+
+    /// The value of the `table` variable now.
+    fn table_now(&self, q: Quality) -> (Value, Quality) {
+        let owned = self.owned.as_ref().and_then(|o| o.table.as_ref());
+        let v = match (self.values.get("in"), owned) {
+            (Some(v), _) => v.get(),
+            (None, Some(t)) if !self.table_is_live() => t,
+            _ => self.param("value"),
+        };
+        match v {
             Value::Null => (table::Table::default().to_value().unwrap_or(Value::Null), q),
             v => match table::Table::from_value(v).and_then(table::Table::into_value) {
                 Some(t) => (t, q),
                 None => (Value::Null, Quality::Bad),
             },
+        }
+    }
+
+    /// The `table` variable's editors asked for changes: each is applied in order and
+    /// answered, then the new table goes out once.
+    fn table_edits(&mut self, out: &mut Out) {
+        let live = self.table_is_live();
+        let (current, _) = self.table_now(Quality::Good);
+        let Some(owned) = self.owned.as_mut() else {
+            return;
         };
-        self.send("out", v, q, t, out);
+        if owned.apply(&current, live) {
+            self.born = false;
+            self.table_var(Quality::Good, now_us(), out);
+        }
     }
 
     /// A table block other than `table_page`, with its per-row scripts.
@@ -1688,13 +1736,14 @@ impl Block {
         self.fire("on_change", t, out);
     }
 
-    /// `stopwatch`: `reset`, or a sample before the first count, sets the count to
-    /// `reset_value` (its clock steps it, in `step`).
+    /// `stopwatch`: `reset` (a trigger port), or a sample before the first count, sets the
+    /// count to `reset_value` (its clock steps it, in `step`).
     fn stopwatch(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
-        if port == "reset" || self.count.is_none() {
+        let reset = port == "reset" && self.fired;
+        if reset || self.count.is_none() {
             self.count = Some(num(self.param("reset_value")).unwrap_or(N::I(0)));
             self.elapsed_us = 0;
-            if port == "reset" {
+            if reset {
                 let v = self.count.map_or(Value::Null, N::value);
                 self.send("out", v, q, t, out);
             }
@@ -1931,7 +1980,8 @@ impl Block {
         }
     }
 
-    /// `counter`, `toggle`: a step on each sample on `in`, back to `initial` on `reset`.
+    /// `counter`, `toggle`: a step on each sample on `in`, back to `initial` when `reset`
+    /// fires (a trigger port).
     fn counter_toggle(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let initial = match self.kind {
             Kind::Counter => num(self.param("initial")).unwrap_or(N::I(0)),
@@ -1940,13 +1990,7 @@ impl Block {
         let fresh = self.count.is_none();
         let mut n = self.count.unwrap_or(initial);
         let hit = port == "in" && !self.born && *self.in_value() != Value::Null;
-        if port == "reset"
-            && !self.born
-            && truth(
-                self.values.get("reset").map_or(&Value::Null, Payload::get),
-                false,
-            )
-        {
+        if port == "reset" && self.fired {
             n = initial;
         } else if hit && self.kind == Kind::Counter {
             let step = num(self.param("step")).unwrap_or(N::I(1));
@@ -1968,13 +2012,9 @@ impl Block {
         self.send("out", v, q, t, out);
     }
 
-    /// `sample_and_hold`: `in` on each sample on `trigger`.
+    /// `sample_and_hold`: `in` each time `trigger` fires.
     fn sample_and_hold(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
-        let fired = self
-            .values
-            .get("trigger")
-            .is_some_and(|v| *v != Value::Null);
-        if port == "trigger" && !self.born && fired {
+        if port == "trigger" && self.fired {
             let v = self.in_sample().cloned().unwrap_or_default();
             self.send("out", v, q, t, out);
         }
@@ -2038,8 +2078,7 @@ impl Block {
     /// `event_gate`: an event once every input changed since the reset, and their order.
     fn event_gate(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         if port == "reset" {
-            let v = self.values.get("reset").map_or(&Value::Null, Payload::get);
-            if !self.born && *v != Value::Null {
+            if self.fired {
                 self.gate.clear();
                 self.order.clear();
                 self.finished = false;
@@ -2138,9 +2177,7 @@ impl Block {
         if port == "in" {
             self.range = None;
         }
-        let fired = |s: &Self, name: &str| {
-            port == name && !s.born && s.values.get(name).is_some_and(|v| *v != Value::Null)
-        };
+        let fired = |s: &Self, name: &str| port == name && s.fired;
         if fired(self, "next") || fired(self, "previous") {
             if let Some(r) = date::range(&self.range_text(), now as i64, &tz, ws) {
                 self.range = Some(if port == "next" { r.next } else { r.previous });
@@ -2156,6 +2193,7 @@ impl Block {
                 params: &self.params,
                 now_us: now,
                 ins: &self.values,
+                items: &self.items,
             },
         );
         self.send_all(outs, q, t, out);
@@ -2167,7 +2205,7 @@ impl Block {
     fn record(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         if port == "reset" {
             let v = self.values.get("reset").cloned().unwrap_or_default();
-            if self.born || v == Value::Null {
+            if !self.fired {
                 return;
             }
             // a table of the recorder's columns replaces the rows
@@ -2262,9 +2300,7 @@ impl Block {
             Some(p) if port != "page" => p.f() as i64,
             _ => num(self.param("page")).map_or(0, |p| p.f().clamp(0.0, 1e9) as i64),
         };
-        let fired = |s: &Self, p: &str| {
-            port == p && !s.born && s.values.get(p).is_some_and(|v| *v != Value::Null)
-        };
+        let fired = |s: &Self, p: &str| port == p && s.fired;
         if fired(self, "next") {
             page += 1;
         } else if fired(self, "previous") {
@@ -2324,6 +2360,7 @@ impl Block {
             params: &self.params,
             now_us: now_us(),
             ins: &self.values,
+            items: &self.items,
         }
     }
 
@@ -2399,6 +2436,9 @@ impl Node for Block {
     }
 
     fn start(&mut self, io: &Io) {
+        if let Some(o) = self.owned.as_mut() {
+            o.attach(io.inject.clone());
+        }
         // a variable (and a constant) sends at start
         if matches!(
             self.kind,
@@ -2428,8 +2468,14 @@ impl Node for Block {
                 self.calculate("", out);
                 return;
             }
-            "in" | "reset" | "trigger" | "next" | "previous" | "condition" | "right" | "first"
-            | "last" => port,
+            crate::edits::EDIT => {
+                self.table_edits(out);
+                return;
+            }
+            "in" | "reset" | "trigger" | "next" | "previous" | "condition" | "left" | "right"
+            | "first" | "last" => port,
+            // a condition's value (`table_filter`)
+            p if p.starts_with(cond::VALUE_PORT) => p,
             p => match p.strip_prefix("in.") {
                 Some(n) => n,
                 None => return,
@@ -2453,6 +2499,10 @@ impl Node for Block {
         }
         put(&mut self.seen, name, (m.q, m.t));
         self.born = m.start;
+        // a trigger port fires by one rule: the sample against the one before it there
+        self.fired = !is_param
+            && self.triggers.contains(&name)
+            && crate::trigger::fires(self.values.get(name), &m);
         if is_param {
             // a parameter keeps a value of its own: a list the probe shares is copied once
             put(&mut self.params, name, m.v.into_value());
@@ -2522,14 +2572,31 @@ impl Node for Block {
     }
 
     fn state(&self) -> Option<Value> {
+        // a table variable that owns its table keeps the edited one (ADR 0077 §1)
+        if self.kind == Kind::TableVar {
+            return self
+                .owned
+                .as_ref()
+                .filter(|_| !self.table_is_live())
+                .and_then(|o| o.table.clone());
+        }
         matches!(self.kind, Kind::Stopwatch | Kind::Counter | Kind::Toggle)
             .then(|| self.count.map(N::value))
             .flatten()
     }
 
     fn restore(&mut self, st: &Value) {
+        if let Some(o) = self.owned.as_mut() {
+            o.restore(st);
+        }
         if matches!(self.kind, Kind::Stopwatch | Kind::Counter | Kind::Toggle) {
             self.count = num(st);
+        }
+    }
+
+    fn tables(&mut self, id: &str, tables: &Arc<crate::edits::Tables>) {
+        if let Some(o) = self.owned.as_mut() {
+            o.place(id, tables);
         }
     }
 

@@ -935,6 +935,7 @@ mod tests {
                 params: &params,
                 now_us: now as u64,
                 ins: &super::super::NO_INPUTS,
+                items: &[],
             },
         )
         .into_iter()

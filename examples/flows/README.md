@@ -22,6 +22,7 @@ mock. Before you deploy one on a real site, replace the keys with your points.
 | `threshold_action.json` | Run an action (the action block `invoke`) when a value goes above a limit; publish its errors and the last run. | `p0`; action `downstream/mock ▸ reset`. | The limit `in.1` of `high`; `path`, `action`, and `args` (`{name: constant}`, a wire on `arg.<name>` replaces one). |
 | `edge_counter.json` | Count the rising edges of a digital input, in all and since local midnight. | `p0`: here "on" means above 25. | With a bool point, wire it into `edge.in` and remove `as_bool`; `time_zone` of `day`. |
 | `rolling_table.json` | A table of the last 60 samples (at most one per second) and their average. | `p0`. | `ms` of `one_per_s`; `buffer_size` (at most 10 000) or `time_window_s` of `rec`; `method` of `avg`. |
+| `event_log.json` | A table the flow keeps and edits: a row (time, value) each time a value goes above a limit; `drop_low` removes rows on a trigger. The table survives a restart. | `p0`. | The limit `in.1` of `high`; the columns of `log`; the condition of `drop_low` (run it with `dataflows/event_log ▸ trigger {node: "drop_low"}` or wire an event into `drop_low.trigger`). |
 | `status_text.json` | A status line from a value: `Tank 1: 25.0 °C, OK`. | `p0`. | The texts in `line.values`, `format` of `number`, the cases of `state`. |
 | `json_fields.json` | Split a JSON text into fields: temperature, status, first alarm, and `parse_error`. | `storage/plant/status_json`: a text point. | The key; `path` of each `get` (`a.b.0`: keys and list indexes). |
 

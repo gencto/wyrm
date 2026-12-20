@@ -138,16 +138,34 @@ check_script table_filter {"expr": Str("row.a +")} => expr: Script is incomplete
 check_script table_filter {"expr": Str("nope > 1")} => expr: Undefined variable: nope (line 1, position 1)
 build table_filter {"expr": UInt(1)} => expr: a rhai expression over row and index
 build table_filter {"expr": Str("row.a +")} => expr: Script is incomplete (line 1, position 8)
-check_script table_remove_rows {"expr": UInt(1)} => expr: a rhai expression over row and index
-check_script table_remove_rows {"expr": Str("row.a +")} => expr: Script is incomplete (line 1, position 8)
-check_script table_remove_rows {"expr": Str("nope > 1")} => expr: Undefined variable: nope (line 1, position 1)
-build table_remove_rows {"expr": UInt(1)} => expr: a rhai expression over row and index
-build table_remove_rows {"expr": Str("row.a +")} => expr: Script is incomplete (line 1, position 8)
-check_script table_edit_rows {"expr": UInt(1)} => expr: a rhai expression over row and index
-check_script table_edit_rows {"expr": Str("row.a +")} => expr: Script is incomplete (line 1, position 8)
-check_script table_edit_rows {"expr": Str("nope > 1")} => expr: Undefined variable: nope (line 1, position 1)
-build table_edit_rows {"expr": UInt(1)} => expr: a rhai expression over row and index
-build table_edit_rows {"expr": Str("row.a +")} => expr: Script is incomplete (line 1, position 8)
+ports table_filter {"conditions": UInt(1)} => conditions: a list of {column, op, value} or groups {match, conditions}
+ports table_filter {"conditions": Array([Map({"op": Str("eq")})])} => conditions[0]: column required
+ports table_filter {"conditions": Array([Map({"column": Str("a"), "op": Str("="), "value": UInt(1)})])} => conditions[0].op: one of ["eq", "ne", "lt", "le", "gt", "ge", "between", "equals", "contains", "starts_with", "ends_with", "matches", "in", "is_true", "is_false", "is_empty", "has_value", "before", "after"]
+ports table_filter {"conditions": Array([Map({"column": Str("a"), "op": Str("matches"), "value": Str("(")})])} => conditions[0].value: a pattern of at most 256 bytes that compiles
+ports table_filter {"conditions": Array([Map({"conditions": Array([Map({"conditions": Array([])})]), "match": Str("any")})])} => conditions[0]: a group holds conditions, not groups
+ports table_filter {"conditions": Array([Map({"conditions": Array([]), "match": Str("some")})])} => conditions[0].match: one of ["all", "any"]
+check_script table_filter {"match": Str("some")} => match: one of ["all", "any"]
+check_script table_filter {"mode": Str("drop")} => mode: one of ["keep", "remove"]
+check_script table_join {"join": Str("union")} => join: one of ["left", "right", "inner", "full", "exclude"]
+check_script table_join {"rename": UInt(1)} => rename: a list of {from, to} with texts
+check_script table_join {"rename": Array([Map({"from": Str("a")})])} => rename: a list of {from, to} with texts
+ports table_add_row {} => table: required
+ports table_add_row {"in": UInt(1), "table": Str("t")} => in: unknown field
+ports table_edit_rows {} => table: required
+ports table_edit_rows {"in": UInt(1), "table": Str("t")} => in: unknown field
+ports table_remove_rows {} => table: required
+ports table_remove_rows {"in": UInt(1), "table": Str("t")} => in: unknown field
+ports table_add_row {"row": UInt(1), "table": Str("t")} => row: expected a map
+ports table_edit_rows {"table": Str("t")} => cells: required
+ports table_edit_rows {"cells": UInt(1), "table": Str("t")} => cells: expected a map
+ports table_edit_rows {"cells": Map({"a": UInt(1)}), "match": Str("some"), "table": Str("t")} => match: one of ["all", "any"]
+ports table_edit_rows {"cells": Map({"a": UInt(1)}), "conditions": Array([Map({"column": Str("a"), "op": Str("="), "value": UInt(1)})]), "tabl… => conditions[0].op: one of ["eq", "ne", "lt", "le", "gt", "ge", "between", "equals", "contains", "starts_with", "ends_with", "matches", "in", "is_true", "is_false", "is_empty", "has_value", "before", "after"]
+check_script table_edit_rows {"cells": Map({"a": UInt(1)}), "expr": Str("row.a +"), "table": Str("t")} => expr: Script is incomplete (line 1, position 8)
+check_script table_edit_rows {"cells": Map({"a": UInt(1)}), "expr": Str("nope > 1"), "table": Str("t")} => expr: Undefined variable: nope (line 1, position 1)
+ports table_remove_rows {"match": Str("some"), "table": Str("t")} => match: one of ["all", "any"]
+ports table_remove_rows {"conditions": Array([Map({"column": Str("a"), "op": Str("="), "value": UInt(1)})]), "table": Str("t")} => conditions[0].op: one of ["eq", "ne", "lt", "le", "gt", "ge", "between", "equals", "contains", "starts_with", "ends_with", "matches", "in", "is_true", "is_false", "is_empty", "has_value", "before", "after"]
+check_script table_remove_rows {"expr": Str("row.a +"), "table": Str("t")} => expr: Script is incomplete (line 1, position 8)
+check_script table_remove_rows {"expr": Str("nope > 1"), "table": Str("t")} => expr: Undefined variable: nope (line 1, position 1)
 check_script table_map_columns {"mapping": UInt(1)} => mapping: a list of {name, from}
 check_script table_map_columns {"mapping": Array([Map({"from": Str("b"), "name": Str("a")}), Map({"from": Str("b"), "name": Str("a")}), Map({"from": St… => mapping: at most 128
 check_script table_map_columns {"mapping": Array([UInt(1)])} => mapping: each item is {name, from}
@@ -396,9 +414,10 @@ check, an instance id that is not a name => nodes.a/b-c: id must be [A-Za-z0-9_]
 check, an id with an empty part => nodes.a/: id must be [A-Za-z0-9_]+
 check, an edge without its place => edges[0]: from an unknown node z
 check, too many nodes => nodes: 1001 nodes > 1000
+compile an editor of no node => nodes.add.table: no node t in this flow
+compile an editor of a node that is no table variable => nodes.add.table: t is a number, not a table variable
+compile a table into its editor's trigger => edges: cycle add → t → add (only a delay node may close a loop)
 run table_filter {"expr": Str("if row.i == 1 { throw \"one\" } true")} => row 1: Runtime error: one (line 1, position 17)
-run table_remove_rows {"expr": Str("row.nope.x()")} => row 0: Function not found: x (()) (line 1, position 10)
-run table_edit_rows {"cells": Map({"a": UInt(1)}), "expr": Str("row.i / 0 > 1")} => row 0: Division by zero: 0 / 0
 run table_map_columns {"mapping": Array([Map({"from": Str("= row.i + nope()"), "name": Str("c")})])} => row 0: Function not found: nope () (line 1, position 10)
 run table_filter {"expr": Str("let n = 0; while n < 1000000 { n += 1 } true")} => row 0: Too many operations (line 1, position 18)
 run table_filter, 10000 rows of a slow script => the scripts took longer than 100 ms for the table

@@ -2427,3 +2427,324 @@ async fn fewer_rows_stop_the_tail() {
     assert_eq!(nodes.keys().collect::<Vec<_>>(), ["r/1/call"]);
     env.stop().await;
 }
+
+// ---------- ADR 0077: table editors, trigger ports ----------
+
+fn publish(node: &str) -> Value {
+    map(&[("type", s("publish")), ("node", s(node))])
+}
+
+fn table_of(rows: &[(&str, i64)]) -> Value {
+    map(&[
+        ("columns", arr(&[s("name"), s("kw")])),
+        (
+            "rows",
+            Value::Array(
+                rows.iter()
+                    .map(|(n, kw)| map(&[("name", s(n)), ("kw", Value::Int(*kw))]))
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+/// `(name, kw)` of each row of a table value.
+fn name_kw(v: &Value) -> Vec<(String, f64)> {
+    let Value::Map(m) = v else {
+        return Vec::new();
+    };
+    let Some(Value::Array(rows)) = m.get("rows") else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|r| match r {
+            Value::Map(r) => Some((
+                match r.get("name") {
+                    Some(Value::Str(n)) => n.clone(),
+                    _ => String::new(),
+                },
+                r.get("kw").and_then(Value::as_f64).unwrap_or(f64::NAN),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cond(column: &str, op: &str, value: Value) -> Value {
+    map(&[("column", s(column)), ("op", s(op)), ("value", value)])
+}
+
+/// A table variable `t` with the three editors, each with a publish of what it sends.
+fn edited(version: u64, start: &[(&str, i64)], more_edges: &[Value]) -> Value {
+    let mut edges = vec![
+        edge("t.out", "table.in"),
+        edge("add.ok", "added.in"),
+        edge("add.error", "refused.in"),
+        edge("edit.ok", "set.in"),
+        edge("rm.ok", "removed.in"),
+        // a cell and a threshold from ports: passive inputs, no loop
+        edge("new_kw.out", "edit.cell.kw"),
+        edge("limit.out", "rm.value.0"),
+        // the table itself may feed a passive input of its editor
+        edge("t.out", "len.in"),
+        edge("len.out", "edit.cell.rows"),
+    ];
+    edges.extend(more_edges.iter().cloned());
+    map(&[
+        ("id", s("tbl")),
+        ("version", Value::UInt(version)),
+        (
+            "nodes",
+            map(&[
+                (
+                    "t",
+                    map(&[("type", s("table")), ("value", table_of(start))]),
+                ),
+                (
+                    "add",
+                    map(&[
+                        ("type", s("table_add_row")),
+                        ("table", s("t")),
+                        ("row", map(&[("name", s("fan")), ("kw", Value::Int(7))])),
+                    ]),
+                ),
+                (
+                    "edit",
+                    map(&[
+                        ("type", s("table_edit_rows")),
+                        ("table", s("t")),
+                        (
+                            "cells",
+                            map(&[("kw", Value::Int(0)), ("rows", Value::Null)]),
+                        ),
+                        ("conditions", arr(&[cond("name", "equals", s("fan"))])),
+                    ]),
+                ),
+                (
+                    "rm",
+                    map(&[
+                        ("type", s("table_remove_rows")),
+                        ("table", s("t")),
+                        ("conditions", arr(&[cond("kw", "lt", Value::Int(0))])),
+                    ]),
+                ),
+                (
+                    "new_kw",
+                    map(&[("type", s("number")), ("value", Value::Int(9))]),
+                ),
+                (
+                    "limit",
+                    map(&[("type", s("number")), ("value", Value::Int(5))]),
+                ),
+                ("len", map(&[("type", s("length"))])),
+                ("table", publish("table")),
+                ("added", publish("added")),
+                ("refused", publish("refused")),
+                ("set", publish("set")),
+                ("removed", publish("removed")),
+            ]),
+        ),
+        ("edges", Value::Array(edges)),
+    ])
+}
+
+/// ADR 0077 §1: the table editors change a table variable on a trigger; the variable keeps
+/// the edited table over a restart, a stop and a deploy that leaves its `value` alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn table_editors_change_a_table_variable() {
+    let mut env = Env::start("editors").await;
+    let start = [("pump", 3)];
+    env.deploy(edited(1, &start, &[])).await.unwrap();
+    let flow = format!("wy/{SITE}/dataflows/tbl");
+    let table = |env: &Env| env.last("tbl/nodes/table").map(|s| name_kw(&s.v));
+    let rows = |want: &[(&str, f64)]| -> Vec<(String, f64)> {
+        want.iter().map(|(n, kw)| ((*n).to_owned(), *kw)).collect()
+    };
+    let client = env.client.clone();
+    let trigger = |node: &'static str| {
+        let (client, flow) = (client.clone(), flow.clone());
+        async move {
+            client
+                .invoke_one(&flow, "trigger", map(&[("node", s(node))]))
+                .await
+                .unwrap();
+        }
+    };
+    wait("the table at start", || {
+        table(&env).filter(|t| *t == rows(&[("pump", 3.0)]))
+    })
+    .await;
+    // nothing ran at the deploy: no editor acts on a start sample
+    assert!(env.last("tbl/nodes/added").is_none());
+    // table_add_row: one more row, and the `ok` event says so
+    trigger("add").await;
+    wait("a row added", || {
+        table(&env).filter(|t| *t == rows(&[("pump", 3.0), ("fan", 7.0)]))
+    })
+    .await;
+    let ok = wait("add.ok", || env.last("tbl/nodes/added")).await;
+    let Value::Map(ok) = ok.v else {
+        panic!("an event")
+    };
+    assert_eq!(ok.get("event"), Some(&s("ok")));
+    assert_eq!(ok.get("rows"), Some(&Value::UInt(1)));
+    // table_edit_rows: the cell from its port (9), in the rows the condition picks
+    trigger("edit").await;
+    wait("a cell set", || {
+        table(&env).filter(|t| *t == rows(&[("pump", 3.0), ("fan", 9.0)]))
+    })
+    .await;
+    // table_remove_rows: the threshold from its port (kw < 5)
+    trigger("rm").await;
+    wait("a row removed", || {
+        table(&env).filter(|t| *t == rows(&[("fan", 9.0)]))
+    })
+    .await;
+    // the edited table survives a restart of the engine, …
+    env.restart_engine().await;
+    wait("the table after a restart", || {
+        table(&env).filter(|t| *t == rows(&[("fan", 9.0)]))
+    })
+    .await;
+    // … a stop and a start, …
+    for action in ["stop", "start"] {
+        env.client
+            .invoke_one(&flow, action, map(&[]))
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    trigger("add").await;
+    wait("the table after stop and start", || {
+        table(&env).filter(|t| *t == rows(&[("fan", 9.0), ("fan", 7.0)]))
+    })
+    .await;
+    // … and a deploy that leaves `value` as it was
+    env.deploy(edited(2, &start, &[])).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    trigger("rm").await;
+    wait("the table after a deploy", || {
+        table(&env).filter(|t| *t == rows(&[("fan", 9.0), ("fan", 7.0)]))
+    })
+    .await;
+    // a deploy with another `value` starts from it
+    env.deploy(edited(3, &[("boiler", 40)], &[])).await.unwrap();
+    wait("the new value", || {
+        table(&env).filter(|t| *t == rows(&[("boiler", 40.0)]))
+    })
+    .await;
+    // a variable whose `in` is wired is live: its editors are refused with an `error` event
+    let live = map(&[("type", s("table")), ("value", table_of(&[("live", 1)]))]);
+    let mut def = edited(4, &[("boiler", 40)], &[edge("src.out", "t.in")]);
+    if let Value::Map(d) = &mut def {
+        if let Some(Value::Map(nodes)) = d.get_mut("nodes") {
+            nodes.insert("src".into(), live);
+        }
+    }
+    env.deploy(def).await.unwrap();
+    wait("the live table", || {
+        table(&env).filter(|t| *t == rows(&[("live", 1.0)]))
+    })
+    .await;
+    trigger("add").await;
+    let refused = wait("add.error", || env.last("tbl/nodes/refused")).await;
+    let Value::Map(refused) = refused.v else {
+        panic!("an event")
+    };
+    assert_eq!(refused.get("event"), Some(&s("error")));
+    assert!(
+        matches!(refused.get("message"), Some(Value::Str(m)) if m.contains("its input in")),
+        "{refused:?}"
+    );
+    assert_eq!(table(&env), Some(rows(&[("live", 1.0)])));
+    // the compiler: a reference that names no table variable, and a loop into `trigger`
+    let with = |node: &str, field: &str, v: Value, edges: &[Value]| {
+        let mut def = edited(5, &start, edges);
+        if let Value::Map(d) = &mut def {
+            if let Some(Value::Map(nodes)) = d.get_mut("nodes") {
+                if let Some(Value::Map(n)) = nodes.get_mut(node) {
+                    n.insert(field.to_owned(), v);
+                }
+            }
+        }
+        def
+    };
+    let err = env
+        .deploy(with("add", "table", s("nope"), &[]))
+        .await
+        .unwrap_err();
+    assert!(
+        err.message.contains("nodes.add.table: no node nope"),
+        "{err}"
+    );
+    let err = env
+        .deploy(with("add", "table", s("limit"), &[]))
+        .await
+        .unwrap_err();
+    assert!(
+        err.message
+            .contains("limit is a number, not a table variable"),
+        "{err}"
+    );
+    let err = env
+        .deploy(edited(5, &start, &[edge("t.out", "add.trigger")]))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("cycle"), "{err}");
+    env.stop().await;
+}
+
+/// ADR 0077 §2: `trigger {node, port}` fires one trigger port; a port that is none is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn trigger_fires_one_port() {
+    let env = Env::start("ports").await;
+    let def = map(&[
+        ("id", s("trig")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            map(&[
+                (
+                    "tick",
+                    map(&[("type", s("timer")), ("period_ms", Value::UInt(20))]),
+                ),
+                ("n", map(&[("type", s("counter"))])),
+                ("count", publish("count")),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[edge("tick.out", "n.in"), edge("n.out", "count.in")]),
+        ),
+    ]);
+    env.deploy(def).await.unwrap();
+    let flow = format!("wy/{SITE}/dataflows/trig");
+    let count = |env: &Env| env.last("trig/nodes/count").map(|s| num(&s));
+    wait("the counter counts", || count(&env).filter(|n| *n >= 20.0)).await;
+    env.client
+        .invoke_one(
+            &flow,
+            "trigger",
+            map(&[("node", s("n")), ("port", s("reset"))]),
+        )
+        .await
+        .unwrap();
+    wait("the counter reset", || count(&env).filter(|n| *n < 10.0)).await;
+    // `in` is no trigger port, and a counter is no block that runs
+    for args in [
+        map(&[("node", s("n")), ("port", s("in"))]),
+        map(&[("node", s("n"))]),
+    ] {
+        let err = env
+            .client
+            .invoke_one(&flow, "trigger", args)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("trigger port")
+                || err.message.contains("not a block that trigger runs"),
+            "{err}"
+        );
+    }
+    env.stop().await;
+}

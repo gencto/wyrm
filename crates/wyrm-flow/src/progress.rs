@@ -325,6 +325,7 @@ const OUT_HALF: &str = "~out";
 
 /// A node of the cycle check as the error shows it: a block's half under its own id.
 pub fn shown(node: &str) -> &str {
+    let node = crate::edits::shown(node);
     node.strip_suffix(TOLD_HALF)
         .or_else(|| node.strip_suffix(OUT_HALF))
         .unwrap_or(node)
@@ -343,6 +344,10 @@ pub fn shown(node: &str) -> &str {
 /// A `repeat` is two nodes too (ADR 0076 §1): `<node>` takes its inputs and feeds the inputs of
 /// its model and its `map` blocks, `<node>~out` takes what the model's outputs send and sends
 /// the repeat's outputs.
+///
+/// A table editor is two nodes as well (ADR 0077 §1, [`crate::edits::cycle_links`]): `<node>`
+/// takes `trigger` and links to the table variable it changes, `<node>~passive` takes its
+/// data inputs.
 pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
     let told = |node: &str, port: &str| {
         let ty = def
@@ -369,6 +374,8 @@ pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
         .iter()
         .map(|e| (told(&e.from.node, &e.from.port), e.to.node.clone()))
         .collect();
+    // a table editor is two nodes too, and reaches its variable (ADR 0077 §1)
+    crate::edits::cycle_links(def, &mut links);
     for (r, rd) in &def.repeats {
         links.push((r.clone(), format!("{r}{OUT_HALF}")));
         for t in rd.inputs.values().flatten() {
@@ -522,12 +529,14 @@ pub(crate) fn build(ty: &str, id: &str, cfg: &Map) -> Result<Box<dyn Node>, Conf
             pipeline: decode::pipeline(cfg).to_owned(),
             progress: None,
             events: 0,
+            start: crate::trigger::Port::default(),
         }),
     })
 }
 
-/// Whether a sample on a state input (or `run.start`) reports: an event, or a truthy value
-/// that was not born at the start. `null` never does.
+/// Whether a sample on a state input of a step reports: an event, or a truthy value that
+/// was not born at the start. `null` never does. (`run.start` is a trigger port: the one rule
+/// of [`crate::trigger`], ADR 0077 §2.)
 fn fires(m: &Msg) -> bool {
     if *m.v == Value::Null {
         return false;
@@ -626,6 +635,8 @@ struct RunBlock {
     pipeline: String,
     progress: Option<Arc<Progress>>,
     events: u64,
+    /// The port `start` ([`crate::trigger`]).
+    start: crate::trigger::Port,
 }
 
 impl Node for RunBlock {
@@ -661,7 +672,7 @@ impl Node for RunBlock {
             }
             return;
         }
-        if port == "start" && fires(&m) {
+        if port == "start" && self.start.take(&m) {
             let epoch = p.start_run(&self.pipeline);
             // the echo of `start` is already out: work wired from it carries the new run
             for (_, o) in &mut out.0 {

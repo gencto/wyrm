@@ -171,10 +171,7 @@ fn should_fire(on: InvokeOn, last: &mut Option<Payload>, v: &Payload) -> bool {
     }
 }
 
-/// An event value (ADR 0032 §4): `{event, id}`.
-pub(crate) fn is_event(v: &Value) -> bool {
-    matches!(v, Value::Map(m) if matches!(m.get("event"), Some(Value::Str(_))) && m.contains_key("id"))
-}
+pub(crate) use crate::trigger::is_event;
 
 enum What {
     Invoke {
@@ -226,8 +223,8 @@ pub(crate) struct Command {
     auto_run: bool,
     enabled: bool,
     allow_bad: bool,
-    /// The last sample on `trigger`.
-    trigger: Option<Payload>,
+    /// The port `trigger` ([`crate::trigger`]).
+    trigger: crate::trigger::Port,
     /// The number of the last run sent to the writer.
     seq: u64,
     running: bool,
@@ -291,7 +288,7 @@ pub(crate) fn build(
         auto_run: b(cfg, "auto_run", ty == "set")?,
         enabled: b(cfg, "enabled", true)?,
         allow_bad: b(cfg, "allow_bad", false)?,
-        trigger: None,
+        trigger: crate::trigger::Port::default(),
         seq: 0,
         running: false,
         events: 0,
@@ -481,15 +478,12 @@ impl Command {
         seq.and_then(|s| self.epochs.get(&s).copied()).unwrap_or(0)
     }
 
-    /// A sample on `trigger`: an event runs the command, and so does a value that differs
-    /// from the last one there. `null` and (without `allow_bad`) a bad sample run nothing; a
-    /// sample born at the start only gives the port its value.
+    /// A sample on `trigger` by the one rule of the trigger ports ([`crate::trigger::fires`]):
+    /// an event runs the command, and so does a value that differs from the last one there;
+    /// `null` and a sample born at the start run nothing. A command also never acts on bad
+    /// data (without `allow_bad`).
     fn triggered(&mut self, m: &Msg) -> bool {
-        let prev = self.trigger.replace(m.v.clone());
-        if m.start || m.v == Value::Null || (m.q == Quality::Bad && !self.allow_bad) {
-            return false;
-        }
-        is_event(&m.v) || prev.as_ref() != Some(&m.v)
+        self.trigger.take(m) && (m.q != Quality::Bad || self.allow_bad)
     }
 }
 

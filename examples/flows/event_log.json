@@ -1,0 +1,32 @@
+{
+  "id": "event_log",
+  "version": 1,
+  "description": "A table the flow keeps: one row (time, value) each time a point goes above a limit; rows of the smallest values are removed on a trigger. The table survives a restart.",
+  "nodes": {
+    "temp": { "type": "subscribe", "key": "downstream/mock/p0" },
+    "high": { "type": "if", "op": ">", "values": { "in.1": 25 } },
+    "went_high": { "type": "rising_edge" },
+    "clock": { "type": "now" },
+    "row": { "type": "make_object", "inputs": ["t", "temp"] },
+    "log": { "type": "table", "value": { "columns": ["t", "temp"], "rows": [] } },
+    "add": { "type": "table_add_row", "table": "log" },
+    "drop_low": {
+      "type": "table_remove_rows",
+      "table": "log",
+      "conditions": [{ "column": "temp", "op": "lt", "value": 26 }]
+    },
+    "events": { "type": "publish", "node": "events" },
+    "added": { "type": "publish", "node": "added" }
+  },
+  "edges": [
+    ["temp.out", "high.in.0"],
+    ["high.out", "went_high.in"],
+    ["clock.out", "row.in.t"],
+    ["temp.out", "row.in.temp"],
+    ["row.out", "add.in.row"],
+    ["went_high.on_edge", "add.trigger"],
+    ["log.out", "events.in"],
+    ["add.ok", "added.in"]
+  ],
+  "policy": { "state_flush_s": 10 }
+}
