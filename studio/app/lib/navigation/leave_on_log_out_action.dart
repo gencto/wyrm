@@ -13,13 +13,13 @@ import 'go_action.dart';
 /// It changes no state itself (`null`): [inner] notifies for what it
 /// changed, and the route change is the router's.
 class LeaveOnLogOutAction extends Action {
-  LeaveOnLogOutAction(this.inner, {ReduxAction<AppState> Function()? leave})
+  LeaveOnLogOutAction(this.inner, {NextAction? leave})
     : leave = leave ?? (() => GoAction.replace(const LogInRoute()));
 
   final ReduxAction<AppState> inner;
 
   /// The step to the log-in page (a test passes its own).
-  final ReduxAction<AppState> Function() leave;
+  final NextAction leave;
 
   @override
   Future<AppState?> reduce() async {

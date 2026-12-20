@@ -56,6 +56,10 @@ typedef RowAction<O, R> = void Function(O owner, R row);
 /// click.
 typedef ItemAt<T> = void Function(T item, Offset at);
 
+/// [value] as a person reads it: a time as a trend writes it (`14:25`), a
+/// count of seconds as a button says it (`Try again in 4 s`).
+typedef Worded<T> = String Function(T value);
+
 /// Why [value] is refused, or null when it is taken: a check a widget runs
 /// as the user types. [FormFieldValidator] is the same for a form field,
 /// where the value may be null.

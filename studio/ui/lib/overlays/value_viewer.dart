@@ -193,6 +193,12 @@ enum ViewerTextProblemVm {
   };
 }
 
+/// A CSV text read by [rules] as a table; null when it is refused.
+typedef CsvRead = TableDataVm? Function(String text, ViewerCsvVm rules);
+
+/// A table written as the CSV text [rules] read back.
+typedef CsvWrite = String Function(TableDataVm table, ViewerCsvVm rules);
+
 /// How the viewer reads and writes tables, given by the app: a cell's own
 /// text (a date), a JSON text typed into a cell, Copy as CSV, and the
 /// engine's own CSV rules for the "As table" tab of a CSV text.
@@ -211,13 +217,13 @@ final class ViewerTables {
   final CellJsonOf? readJson;
 
   /// The table as CSV with a comma and a header; null: no Copy CSV.
-  final String Function(TableDataVm table)? copyCsv;
+  final Worded<TableDataVm>? copyCsv;
 
   /// A CSV text as the block reads it; null when it refuses it.
-  final TableDataVm? Function(String text, ViewerCsvVm rules)? readCsv;
+  final CsvRead? readCsv;
 
   /// A table as the CSV text the block reads back.
-  final String Function(TableDataVm table, ViewerCsvVm rules)? writeCsv;
+  final CsvWrite? writeCsv;
 }
 
 /// The value one viewer shows: whose it is ([title]: `concat1.out`, a

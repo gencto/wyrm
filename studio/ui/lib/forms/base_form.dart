@@ -4,6 +4,12 @@ import 'package:flutter/widgets.dart';
 /// and — since validator messages are localized — re-runs validation when the
 /// locale changes so already-shown errors re-translate.
 ///
+/// Builds a [BaseForm]'s content with the form's state at hand.
+typedef BaseFormBuilder = Widget Function(
+  BuildContext context,
+  BaseFormState form,
+);
+
 /// The [builder] receives the [BaseFormState] so submit buttons can call
 /// `form.validateAndSave()`.
 class BaseForm extends StatefulWidget {
@@ -13,7 +19,7 @@ class BaseForm extends StatefulWidget {
     super.key,
   });
 
-  final Widget Function(BuildContext context, BaseFormState form) builder;
+  final BaseFormBuilder builder;
   final AutovalidateMode autovalidateMode;
 
   @override

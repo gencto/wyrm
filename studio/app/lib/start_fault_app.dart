@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:business/redux/store.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show AsyncCallback;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -38,7 +39,7 @@ class StartFaultApp extends StatefulWidget {
   final StorageFault fault;
 
   /// The file is aside: start again.
-  final Future<void> Function() onFresh;
+  final AsyncCallback onFresh;
 
   /// *Quit*; leaves the app when null.
   final VoidCallback? onQuit;

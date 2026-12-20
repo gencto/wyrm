@@ -145,16 +145,16 @@ final class TrendFormat extends Equatable {
   });
 
   /// `14:25`.
-  final String Function(DateTime t) clock;
+  final Worded<DateTime> clock;
 
   /// `14:25:07`.
-  final String Function(DateTime t) clockSeconds;
+  final Worded<DateTime> clockSeconds;
 
   /// `Wed 11 Nov`.
-  final String Function(DateTime t) day;
+  final Worded<DateTime> day;
 
   /// `Wed`.
-  final String Function(DateTime t) weekday;
+  final Worded<DateTime> weekday;
 
   /// The locale and zone the functions write in: two formats are equal
   /// when they write the same.

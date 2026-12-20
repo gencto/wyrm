@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/common/action.dart' show NextAction;
 import 'package:business/redux/links/actions/get_link_log_action.dart';
 import 'package:business/redux/links/actions/grant_link_action.dart';
 import 'package:business/redux/links/actions/retrieve_link_history_action.dart';
@@ -266,7 +267,7 @@ Future<void> showLinkGrant(
   String root, {
   String? path,
   bool commands = false,
-  ReduxAction<AppState> Function()? then,
+  NextAction? then,
 }) {
   final store = AppStore.of(context);
   return showDialog<void>(

@@ -1,4 +1,3 @@
-import 'package:async_redux/async_redux.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/calls.dart';
@@ -28,7 +27,7 @@ class GrantLinkAction extends Action with WaitingAction {
   final String id;
   final String path;
   final Perm level;
-  final ReduxAction<AppState> Function()? then;
+  final NextAction? then;
 
   @override
   Future<AppState?> reduce() async {

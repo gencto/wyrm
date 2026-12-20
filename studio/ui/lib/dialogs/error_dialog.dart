@@ -8,6 +8,7 @@ import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
 import '../models/tone.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/shades.dart';
@@ -115,7 +116,7 @@ final class ErrorDialogVm extends Equatable {
 
   /// The main button's label while it counts (`Try again in 4 s`).
   /// Behaviour of the text, so out of [props].
-  final String Function(int seconds)? countdownLabel;
+  final Worded<int>? countdownLabel;
 
   /// The close button's name for a screen reader.
   final String close;

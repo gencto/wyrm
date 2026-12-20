@@ -125,17 +125,7 @@
     "ui/lib/trees/node_tree.dart": 1,
     "ui/lib/trees/tree_row.dart": 3
   },
-  "ad-hoc-callback": {
-    "app/lib/navigation/go_action.dart": 1,
-    "app/lib/navigation/leave_on_log_out_action.dart": 1,
-    "app/lib/start_fault_app.dart": 1,
-    "ui/lib/charts/trend.dart": 4,
-    "ui/lib/containers/side_panels.dart": 1,
-    "ui/lib/dialogs/error_dialog.dart": 1,
-    "ui/lib/forms/base_form.dart": 1,
-    "ui/lib/overlays/search_palette.dart": 1,
-    "ui/lib/overlays/value_viewer.dart": 3
-  },
+  "ad-hoc-callback": {},
   "untyped-wire": {
     "business/lib/wyrm/calls.dart": 2
   },
