@@ -809,7 +809,9 @@ work, and they report into a step by its id.
 A run:
 - A run starts with every step `pending`. With a `run` block, only its `start`
   starts a run. Without one, the first `running` report after the last run
-  ended (or the first ever) starts a run.
+  ended (or the first ever) starts a run, and so does an action block's
+  `error` through its `step` field: a command refused before it was sent
+  (`busy`, or the check before a config command of ADR 0075) has no `sent`.
 - A report of a state counts only while the run is open. A report while no run
   is open is dropped (but the `running` that starts a run without a `run`
   block).

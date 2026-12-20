@@ -522,3 +522,78 @@ fn maxperm_by_code_or_name() {
     assert!(e.contains("2 (read) < 3 (write)"), "{e}");
     assert!(def::compile(&flow(Value::from("config"))).is_err());
 }
+
+/// ADR 0075 and ADR 0076 together: a command the flow's guard refuses before it is sent fires
+/// `error`, and the step of the block's `step` field goes `failed` with the refusal as its
+/// message (the run ends `failed`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_command_fails_its_step() {
+    let e = env().await;
+    let raw = map(&[
+        ("id", Value::from("f")),
+        (
+            "nodes",
+            map(&[
+                (
+                    "s",
+                    map(&[("type", Value::from("step")), ("id", Value::from("cfg"))]),
+                ),
+                (
+                    "call",
+                    map(&[
+                        ("type", Value::from("invoke")),
+                        ("path", Value::from("downstream/m")),
+                        ("action", Value::from("reset")),
+                        ("step", Value::from("cfg")),
+                    ]),
+                ),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", Value::from("write"))])),
+    ]);
+    let (d, ports) = def::compile(&raw).unwrap();
+    let progress = wyrm_flow::progress::Progress::new(&d);
+    let (ptx, _prx) = tokio::sync::mpsc::unbounded_channel();
+    let refuse: nodes::CommandGuard = Arc::new(|_| false);
+    let run = wyrm_flow::runtime::start(
+        &d,
+        &ports,
+        &BTreeMap::new(),
+        |_node, inject| Io {
+            guard: Some(refuse.clone()),
+            inject,
+            ..e.io.clone()
+        },
+        ptx,
+        None,
+        Probe::new(&d),
+        &Mode::Live,
+        Arc::new(wyrm_flow::runtime::FlowStats::default()),
+        progress.clone(),
+    )
+    .unwrap();
+    // the engine's `trigger` action: one run
+    run.inboxes["call"].push_now("__trigger", good(Value::Null));
+    let field = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(m) => m.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let mut seen = None;
+    for _ in 0..100 {
+        let v = progress.snapshot("main").unwrap();
+        if field(&v, &["steps", "cfg", "state"]) == Some(Value::from("failed")) {
+            seen = Some(v);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let v = seen.expect("the step failed");
+    let Some(Value::Str(message)) = field(&v, &["steps", "cfg", "message"]) else {
+        panic!("a message: {v:?}")
+    };
+    assert!(message.contains("no longer holds config"), "{message}");
+    assert_eq!(field(&v, &["state"]), Some(Value::from("failed")));
+    drop(run);
+}

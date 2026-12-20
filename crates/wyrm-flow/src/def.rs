@@ -1448,7 +1448,7 @@ pub fn check(def: &FlowDef) -> Result<BTreeMap<String, Ports>> {
             }
         }
     }
-    // 7b. progress steps: unique names, references to steps, one `run` per pipeline (ADR 0076)
+    // 7c. progress steps: unique names, references to steps, one `run` per pipeline (ADR 0076)
     crate::progress::check(def)?;
     // 8. memory limits
     if def.nodes.len() > MAX_NODES {

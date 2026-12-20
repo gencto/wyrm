@@ -18,7 +18,8 @@
 //!   of the flow that uses it.
 //! - A pipeline's run is open while its state is `running`. A report of a state applies only
 //!   to an open run. Without a `run` block, a `running` report that carries no run starts a new
-//!   run when none is open (or before the first one). With a `run` block only its `start` opens
+//!   run when none is open (or before the first one), and so does an action block's `error`
+//!   (a command refused before it was sent has no `sent`). With a `run` block only its `start` opens
 //!   a run, and a report while none is open is dropped. A message applies to the last run.
 //! - A run starts with every step `pending` and a new flow-wide number ([`Msg::epoch`]); in a
 //!   pipeline with a `run` block, a report that carries an older number than its run is
@@ -178,7 +179,7 @@ impl CommandEvent {
     }
 }
 
-/// Why a definition's steps are refused (compiler step 7b).
+/// Why a definition's steps are refused (compiler step 7c).
 #[derive(Debug, thiserror::Error)]
 pub enum StepError {
     #[error("nodes.{node}.id: {id:?} is no step name ([A-Za-z0-9_]+)")]
@@ -232,7 +233,7 @@ pub fn resolve_in(has: impl Fn(&str) -> bool, node: &str, step: &str) -> Option<
     }
 }
 
-/// Compiler step 7b (ADR 0076): step ids are names and unique, every reference names a step,
+/// Compiler step 7c (ADR 0076): step ids are names and unique, every reference names a step,
 /// pipeline names are names, and a pipeline has one `run` block at most.
 pub fn check(def: &FlowDef) -> Result<(), StepError> {
     let mut steps: BTreeMap<String, &str> = BTreeMap::new();
@@ -312,7 +313,7 @@ pub fn shown(node: &str) -> &str {
 /// its run: a reporter (`step_report`, an action block with `step`, a `step` block by its own
 /// inputs) links to its step's and its pipeline's run's told node; a `run` (its `start`) links
 /// to its own and to every step of its pipeline. A reference that names no step makes no link
-/// (step 7b refuses it). Wired edges come first, as `(from, to)` node names.
+/// (step 7c refuses it). Wired edges come first, as `(from, to)` node names.
 pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
     let told = |node: &str, port: &str| {
         let ty = def
@@ -390,7 +391,7 @@ pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>
 }
 
 /// Ports and config check of `step`, `step_report` and `run` (compiler step 3). The names are
-/// checked at step 7b ([`check`]).
+/// checked at step 7c ([`check`]).
 pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     let inputs = || {
         StepInput::NAMES
@@ -772,6 +773,8 @@ struct Report {
     message: Option<Option<String>>,
     epoch: u64,
     now: u64,
+    /// Opens a run when none is open, as an untagged `running` does (a command's `error`).
+    opens: bool,
 }
 
 /// What a change tells the blocks: sent after the lock is let go.
@@ -951,24 +954,41 @@ impl Progress {
         message: Option<Option<String>>,
         epoch: u64,
     ) {
-        let mut tell = Tell::new();
-        {
-            let mut inner = self.lock();
-            let report = Report {
+        self.apply_one(
+            step,
+            Report {
                 state,
                 message,
                 epoch,
                 now: now_us(),
-            };
-            self.apply(&mut inner, step, report, &mut tell);
-        }
-        self.send(tell);
+                opens: false,
+            },
+        );
     }
 
     /// An event of a command block with a `step` field: it reports into the step (an error
-    /// with its message).
+    /// with its message). An `error` opens a run as `running` does: a command refused before
+    /// it was sent (`busy`, a guard) has no `sent`.
     pub(crate) fn command(&self, step: &str, ev: CommandEvent, m: &Msg) {
-        self.report(step, Some(ev.state()), decode::event_message(&m.v), m.epoch);
+        self.apply_one(
+            step,
+            Report {
+                state: Some(ev.state()),
+                message: decode::event_message(&m.v),
+                epoch: m.epoch,
+                now: now_us(),
+                opens: ev == CommandEvent::Error,
+            },
+        );
+    }
+
+    fn apply_one(&self, step: &str, report: Report) {
+        let mut tell = Tell::new();
+        {
+            let mut inner = self.lock();
+            self.apply(&mut inner, step, report, &mut tell);
+        }
+        self.send(tell);
     }
 
     fn send(&self, tell: Tell) {
@@ -1022,6 +1042,7 @@ impl Progress {
             message,
             epoch,
             now,
+            opens,
         } = report;
         let Some(name) = inner.owner.get(step).cloned() else {
             return;
@@ -1039,7 +1060,7 @@ impl Progress {
         let (open, explicit, run) = (p.state == RunState::Running, p.explicit, p.run);
         match state {
             Some(st) if !open => {
-                if st == StepState::Running && epoch == 0 && !explicit {
+                if (st == StepState::Running || opens) && epoch == 0 && !explicit {
                     self.open(inner, &name, now, tell);
                 } else {
                     debug!(flow = %self.flow, step, "progress: a report while no run is open dropped");
