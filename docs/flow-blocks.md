@@ -847,13 +847,15 @@ a second. A deploy, `start` and `reload` start it over at `idle`; `stop` and a
 restart after a panic keep it. Every change of a step is also a log line
 (`info`, target `wyrm_flow::progress`).
 
-### Repeat (spec 06 0.2.43, ADR 0076 §1)
+### Repeat (spec 06 0.2.43, a loop since 0.2.44, ADR 0076 §1)
 
-`repeat` runs one copy of a custom block of the flow for each row of a table.
+`repeat` is a loop: it runs one copy of a custom block of the flow for each
+row of a table, and every table runs every row again.
 
 | Block | Inputs | Outputs | Parameters |
 |---|---|---|---|
-| `repeat` | `in`, `shared.<input>` | `out`, `count` | `block` (required), `key` (default `id`), `columns`, `values` |
+| `repeat` | `in`, `shared.<input>` | `out`, `count` | `block` (required), `key` (label column, no default), `columns`, `values` |
+| `map` | — | `row`, `index`, `label`, `column.<c>` | `columns` (names, at most 64) |
 
 **Use it to follow the main stages of a pipeline, not to make endless columns
 of data.** Each copy adds its own steps to the pipeline. With a large or
@@ -861,38 +863,49 @@ fast-changing table the pipeline becomes large and hard to read. There is no
 row limit to set: how many rows a repeat gets is the flow author's choice.
 
 - `in` takes a table (`{columns, rows}`) or an array of maps.
-- `key` names the column whose cell keys a row: a text or a whole number,
-  not empty, at most 128 bytes.
-- `columns` binds block inputs to columns: `{<block input>: <column>}`.
+- A copy is its row number, from 0. Row `n` of each table goes to copy `n`.
+- Every table runs every row, changed or not. Equal rows run too. To drop
+  them, put a table aggregation (`table_group_by` or `table_rollup`) before
+  `repeat`. The same table twice runs the commands twice.
+- A shorter table stops the copies past its end. A copy keeps its state from
+  one table to the next.
+- `key` names a column that labels a copy: a text (cut to 128 characters) or
+  a whole number. The label is only a name: equal labels and empty cells
+  refuse nothing.
+- A copy gets its row in two ways, both at once:
+  1. `columns` binds block inputs to columns: `{<block input>: <column>}`.
+     Each bound cell that is not `null` is fed with every table.
+  2. A `map` block inside the block sends the row (below).
 - A block input without a column is shared by all copies. Give it on the
   input `shared.<input>`, or as a constant in `values`.
-- A new key starts a copy. A changed row feeds only the changed cells into its
-  copy, so the copy keeps its state. The same table again runs no command. A
-  gone key stops its copy.
-- `out` is a table: one row per copy, in the order of the input, with the key
-  column and each output of the block (`null` until the copy sent one).
-  `count` is the number of copies that run.
+- `out` is a table: one row per copy, in row order, with the column `index`,
+  the label column (when `key` is set) and each output of the block (`null`
+  until the copy sent one). `count` is the number of copies that run.
 - Command targets do not change per row: every copy commands the keys written
   in the block, with values from its row. The deploy proofs cover those keys
   once.
-- A copy's nodes are `<repeat>/<key>/<inner>` and its steps
-  `<repeat>/<key>/<id>`. In a name the key keeps ASCII letters, digits, `_`,
-  `-` and `.`; every other byte is `%XX` (`a/b` → `a%2Fb`). The progress map
-  has a field `repeated`: per repeated step, `state`, `instances`, `done`,
-  `failed`, `running`, and `keys` (key → step name). The steps of a stopped
-  copy leave the map.
-- A run counts the steps of every copy. A new run sets every step `pending`,
-  also the steps of copies whose rows did not change. Those copies run no
-  command, so the run waits for them. When one table is one run, put a column
-  in it that changes for every row (a batch number) and bind it to an input of
-  the block.
+- A copy's nodes are `<repeat>/<row>/<inner>` and its steps
+  `<repeat>/<row>/<id>` (`r/0/work`). The progress map has a field
+  `repeated`: per repeated step, `state`, `instances`, `done`, `failed`,
+  `running`, and `rows` (`[{row, step, label?}]`, in row order). The steps of
+  a stopped copy leave the map.
+- `watch` and `ports` show a copy's nodes as `<repeat>/<row>/<inner>`.
+  `nodes` takes `r/3` (all nodes of copy 3), `r/3/call` (one node) or the
+  block's node `r/call` (that node in every copy). A row of changes names the
+  nodes of stopped copies in `gone`. Studio will use this to open the block of
+  one row (planned).
 - The copies count against the flow's limits of 1000 nodes, 4000 edges and
-  100 000 window samples, less what the other nodes take. A row past the limit, a row
-  without a valid key and a key met twice in one table get no copy. They are
-  counted in `~val.stats.rows_refused`.
+  100 000 window samples, less what the other nodes take. A row past the
+  limit gets no copy and is counted in `~val.stats.rows_refused`.
 - The compiler refuses `run`, `publish`, `wasm` and `repeat` inside the block,
   and a reference from outside to a step inside it. `~act/trigger` refuses a
   node inside the block.
+
+`map` gives a block its row. Inside a copy it sends, with every table:
+`column.<c>` for each name of `columns` (the cell, or `null`), `index` (the row
+number), `label` (the label, or `null`) and `row` (`{row, index, label}`, with
+the cells as a map in `row`). Outside a repeat each output sends `null` once,
+at the start; that sample runs no command.
 
 ## Custom blocks
 
@@ -922,6 +935,13 @@ ADR 0040 §3). The definition carries it in `blocks`; a node of type
 - The fields of an instance are the block's inputs and outputs, in their
   order. A parameter is an input with a `default`.
 - `values` gives an input its constant for this instance. A wire replaces it.
+- `read_only: true` on an input (default false, spec 06 0.2.44): only the
+  block itself gives the input a value, from its `default` or from an inner
+  node (a `map` block's output, for example). The compiler refuses a value
+  from outside: a wire from the flow, `values` of an instance, a repeat's
+  `columns` or `values`, an outer block's input that leads into it. A repeat
+  has no `shared.<input>` for it. `list_blocks` lists such inputs in
+  `read_only`, so the editor shows them as not bindable.
 - The compiler replaces the instance by the inner nodes `m1/sum` and `m1/div`.
   `watch`, `ports` and `preview` show them under these ids; `nodes: ["m1"]`
   asks for all of them.
