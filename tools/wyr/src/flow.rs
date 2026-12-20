@@ -250,7 +250,7 @@ mod tests {
         version: 2,
         nodes: {
             a: { type: "subscribe", key: "downstream/mock/p0" },
-            alarm: { type: "alarm", high: 30.5, low: -1 },
+            limit: { type: "bound", high: 30.5, low: -1 },
             shed: { type: "invoke", path: "downstream/mock", action: "reset" },
             out: { type: "set", path: "wy/s/downstream/mock/sp" },
         },
@@ -267,11 +267,11 @@ mod tests {
         let Value::Map(nodes) = &m["nodes"] else {
             panic!()
         };
-        let Value::Map(alarm) = &nodes["alarm"] else {
+        let Value::Map(limit) = &nodes["limit"] else {
             panic!()
         };
-        assert_eq!(alarm["high"], Value::Float(30.5));
-        assert_eq!(alarm["low"], Value::Int(-1));
+        assert_eq!(limit["high"], Value::Float(30.5));
+        assert_eq!(limit["low"], Value::Int(-1));
         // plain JSON too
         assert_eq!(
             parse_def(r#"{"a": null, "b": [true, 1.0]}"#).unwrap(),

@@ -12,7 +12,7 @@
 //! an ephemeral admin key, then publishes the samples in `t` order on
 //! their `~val` keys, paced by the recorded time differences divided by
 //! `--speed`, pauses capped at `--max-gap-s`. Timestamps are moved to the replay clock, so time-based
-//! nodes (`window`, `alarm` delays, `delay`, `timer`, `age_ms`) see the
+//! nodes (`window`, `delay`, `timer`, `age_ms`) see the
 //! replay time: at `--speed` ≠ 1 they see compressed or stretched time.
 //! It prints every `~val` the flow publishes (`dataflows/<id>/nodes/**`) and
 //! every command of `set`/`invoke` sinks; commands are acknowledged with
@@ -522,7 +522,7 @@ mod tests {
         assert!(schedule(&[], None).is_empty());
     }
 
-    /// End to end: recorded samples → flow (expression + alarm + set
+    /// End to end: recorded samples → flow (two expressions + set
     /// sink) → printed outputs; checked through the counters.
     #[tokio::test(flavor = "multi_thread")]
     async fn replays_a_flow() {
@@ -549,11 +549,11 @@ mod tests {
                 nodes: {
                     a: { type: "subscribe", key: "downstream/m/p0" },
                     x: { type: "expression", inputs: ["a"], expr: "a.v * 2.0" },
-                    al: { type: "alarm", high: 60 },
+                    al: { type: "expression", inputs: ["x"], expr: "x.v > 60.0" },
                     o: { type: "publish", node: "o" },
                     cmd: { type: "set", path: "downstream/m/sp" },
                 },
-                edges: [["a.out", "x.in.a"], ["x.out", "o.in"], ["x.out", "al.in"], ["al.out", "cmd.in"]],
+                edges: [["a.out", "x.in.a"], ["x.out", "o.in"], ["x.out", "al.in.x"], ["al.out", "cmd.in"]],
                 permissions: { maxperm: "write" },
             }"#,
         )
