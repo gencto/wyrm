@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/block_glyph.dart';
 import 'package:models/block_type.dart';
 import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
@@ -11,6 +12,7 @@ import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
 import 'package:wyrm_client/wyrm_client.dart' show TypeCode;
 
+import '../decode/block_glyph.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/config_text.dart';
 import '../mappers/flow_blocks.dart';
@@ -388,6 +390,7 @@ final class InspectorView extends Equatable {
   const InspectorView({
     required this.id,
     required this.kind,
+    required this.glyph,
     required this.note,
     required this.rows,
     this.boundary,
@@ -400,6 +403,9 @@ final class InspectorView extends Equatable {
   final String id;
   final Boundary? boundary;
   final InspectorKind kind;
+
+  /// The block's sign ([blockGlyphOf]).
+  final BlockGlyph glyph;
   final InspectorNote note;
 
   /// The catalogue's description ([InspectorNote.catalog]).
@@ -422,6 +428,7 @@ final class InspectorView extends Equatable {
     id,
     boundary,
     kind,
+    glyph,
     note,
     description,
     openInside,
@@ -482,6 +489,7 @@ InspectorView inspectorViewOf(
   return InspectorView(
     id: b.id,
     boundary: boundary,
+    glyph: blockGlyphOf(b.type, category: t?.knownCategory),
     kind: boundary != null
         ? InspectorKind.ports
         : switch (role) {

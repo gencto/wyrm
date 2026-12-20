@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/action_info.dart';
+import 'package:models/block_glyph.dart';
 import 'package:models/block_info.dart';
 import 'package:models/block_type.dart';
 import 'package:models/flow_block.dart';
@@ -14,6 +15,7 @@ import 'package:models/node_type.dart';
 import 'package:models/palette_entry.dart';
 import 'package:wyrm_client/wyrm_client.dart' show TypeCode;
 
+import '../decode/block_glyph.dart';
 import '../decode/node_glyph.dart';
 import '../labels.dart';
 import '../mappers/flow_blocks.dart';
@@ -30,6 +32,7 @@ enum PaletteSide { input, output, logic }
 final class CatalogEntry extends Equatable {
   const CatalogEntry({
     required this.type,
+    required this.glyph,
     required this.title,
     required this.side,
     required this.category,
@@ -37,6 +40,9 @@ final class CatalogEntry extends Equatable {
   });
 
   final BlockType type;
+
+  /// Its sign ([blockGlyphOf]).
+  final BlockGlyph glyph;
 
   /// In words ([blockLabel]); the engine's name is searched too (spec §2).
   final String title;
@@ -47,7 +53,14 @@ final class CatalogEntry extends Equatable {
   final String description;
 
   @override
-  List<Object?> get props => [type, title, side, category, description];
+  List<Object?> get props => [
+    type,
+    glyph,
+    title,
+    side,
+    category,
+    description,
+  ];
 }
 
 /// An item of the menu of a custom block in the My blocks tab.
@@ -253,6 +266,7 @@ IList<CatalogEntry> catalogOf(IList<NodeType> types) => [
   for (final t in inPaletteOrder(types))
     CatalogEntry(
       type: t.type,
+      glyph: blockGlyphOf(t.type, category: t.knownCategory),
       title: blockLabel(t.type),
       side: isSource(t.type)
           ? PaletteSide.input

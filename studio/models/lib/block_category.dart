@@ -1,8 +1,8 @@
 /// The palette's sections in order (flow-editor.md §2): where a value
 /// comes from, the values, the calculations from the plainest, the logic,
 /// text and its codecs, data and tables, time, then what the flow does to
-/// the tree. A category the engine adds later comes after these, in the
-/// catalog's order.
+/// the tree and how it reports its progress. A category the engine adds
+/// later comes after these, in the catalog's order.
 enum BlockCategory {
   sources('Sources'),
   variables('Variables'),
@@ -17,7 +17,8 @@ enum BlockCategory {
   dateAndTime('Date and time'),
   alarms('Alarms'),
   outputs('Outputs'),
-  wasm('WASM');
+  wasm('WASM'),
+  progress('Progress');
 
   const BlockCategory(this.wire);
 

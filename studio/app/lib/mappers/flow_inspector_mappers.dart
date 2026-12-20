@@ -18,6 +18,7 @@ import 'package:ui/tables/table_edits.dart';
 import '../common/value_viewer.dart';
 import 'field_label_mappers.dart';
 import 'flow_editor_mappers.dart';
+import 'icon_mappers.dart';
 import 'rights_mappers.dart';
 
 // The inspector, the flow's summary and the value viewer of the flow
@@ -121,6 +122,7 @@ extension InspectorViewHead on InspectorView {
   InspectorHeadVm get head => InspectorHeadVm(
     kind: kind.vm,
     id: id,
+    icon: glyph.icon,
     boundary: boundary?.vm,
     note: note.vm,
     description: description,

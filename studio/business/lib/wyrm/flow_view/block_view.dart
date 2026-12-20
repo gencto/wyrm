@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/block_glyph.dart';
 import 'package:models/block_type.dart';
 import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
@@ -10,6 +11,7 @@ import 'package:models/live_value.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
 
+import '../decode/block_glyph.dart';
 import '../flow_run.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
@@ -139,6 +141,7 @@ final class BlockView extends Equatable {
   const BlockView({
     required this.id,
     required this.role,
+    required this.glyph,
     required this.caption,
     required this.x,
     required this.y,
@@ -157,6 +160,9 @@ final class BlockView extends Equatable {
   final String id;
   final Boundary? boundary;
   final BlockRole role;
+
+  /// Its sign ([blockGlyphOf]): what its type does.
+  final BlockGlyph glyph;
 
   /// What it is, in parts (`tcp-tank`, `ramp`): a point's connection, an
   /// action block's node and action, a custom block's name, else the
@@ -188,6 +194,7 @@ final class BlockView extends Equatable {
     id,
     boundary,
     role,
+    glyph,
     caption,
     x,
     y,
@@ -277,6 +284,7 @@ BlockView blockViewOf(
     id: b.id,
     boundary: boundary,
     role: role,
+    glyph: blockGlyphOf(b.type, category: t?.knownCategory),
     caption: [
       ...switch (role) {
         BlockRole.node => [connectionOf(point, parent: true)],

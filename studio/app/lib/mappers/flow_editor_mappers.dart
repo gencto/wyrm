@@ -14,6 +14,7 @@ import 'package:business/wyrm/mappers/flow_blocks.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/foundation.dart';
+import 'package:models/block_glyph.dart';
 import 'package:models/field_id.dart';
 import 'package:models/flow_edit.dart';
 import 'package:models/palette_entry.dart';
@@ -249,6 +250,7 @@ extension CatalogEntryVm on CatalogEntry {
   PaletteEntryVm get vm => PaletteEntryVm(
     title: title,
     kind: side.kind,
+    icon: glyph.icon,
     category: category,
     wire: type.wire,
     description: description,
@@ -260,6 +262,7 @@ extension MyBlockEntryVm on MyBlockEntry {
   PaletteEntryVm get vm => PaletteEntryVm(
     title: name,
     kind: PaletteKindVm.my,
+    icon: BlockGlyph.custom.icon,
     description: description,
     instances: used,
     updateTo: updateTo,
@@ -276,6 +279,7 @@ extension LibraryEntryVm on LibraryEntry {
   PaletteEntryVm get vm => PaletteEntryVm(
     title: name,
     kind: PaletteKindVm.library,
+    icon: BlockGlyph.custom.icon,
     description: description,
     version: version,
     insideItself: insideItself,
@@ -483,6 +487,7 @@ extension BlockViewVm on BlockView {
     boundary: boundary?.vm,
     caption: caption.unlock,
     kind: role.vm,
+    icon: glyph.icon,
     x: x,
     y: y,
     width: width,
