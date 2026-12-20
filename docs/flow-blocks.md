@@ -903,8 +903,8 @@ row limit to set: how many rows a repeat gets is the flow author's choice.
 
 `map` gives a block its row. Inside a copy it sends, with every table:
 `column.<c>` for each name of `columns` (the cell, or `null`), `index` (the row
-number), `label` (the label, or `null`) and `row` (`{row, index, label}`, with
-the cells as a map in `row`). Outside a repeat each output sends `null` once,
+number), `label` (the label, or `null`) and `row` (the cells as a map,
+`{<column>: <cell>}`). Outside a repeat each output sends `null` once,
 at the start; that sample runs no command.
 
 ## Custom blocks

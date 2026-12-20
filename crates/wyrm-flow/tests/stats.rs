@@ -545,7 +545,7 @@ async fn rows_past_the_bound_are_refused_and_counted() {
 
 /// ADR 0076 §1 (owner 2026-12-20): `repeat` is a loop. The same table twice (at once and
 /// through a `delay`) runs every row twice, the two equal rows too: three rows, six commands,
-/// and no more.
+/// and no more. The action's input is read-only and fed by the `map` block inside.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_row_runs_on_every_table() {
     let env = Env::start("repeat-loop", Duration::from_millis(100)).await;
@@ -575,6 +575,15 @@ async fn every_row_runs_on_every_table() {
             ]),
         ),
         ("edges", arr(&[edge("row.column.n", "call.in")])),
+        // a read-only input fed only from inside, by the map block
+        (
+            "inputs",
+            arr(&[map(&[
+                ("name", s("n")),
+                ("to", s("call.in")),
+                ("read_only", Value::Bool(true)),
+            ])]),
+        ),
     ]);
     let def = map(&[
         ("id", s("rep")),

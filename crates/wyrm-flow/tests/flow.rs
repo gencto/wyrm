@@ -2289,6 +2289,23 @@ async fn repeat_runs_one_copy_per_row() {
         at(&row, &["nodes", "r/1/row", "out", "column.n"]),
         Some(&arr(&[Value::UInt(2), Value::UInt(0)]))
     );
+    // the map block's other outputs: the row number, the label and the row itself
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "index"]),
+        Some(&arr(&[Value::UInt(1), Value::UInt(0)]))
+    );
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "label"]),
+        Some(&arr(&[s("b"), Value::UInt(0)]))
+    );
+    assert_eq!(
+        at(&row, &["nodes", "r/1/row", "out", "row"]),
+        Some(&arr(&[
+            map(&[("id", s("b")), ("n", Value::UInt(2))]),
+            Value::UInt(0)
+        ])),
+        "the cells of row 1"
+    );
     assert_eq!(
         at(&row, &["nodes", "r/1/call", "params", "action"]),
         Some(&s("count")),
