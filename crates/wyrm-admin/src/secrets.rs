@@ -41,18 +41,20 @@ fn encode(db: &Db) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(wyrm_core::codec::value_to_vec(&v))
 }
 
-fn decode(b: &[u8]) -> Result<Db, Error> {
-    let Value::Map(links) = wyrm_core::codec::from_slice::<Value>(b)? else {
-        return Err("secrets: bad layout".into());
-    };
+/// `secrets.bin` opened: link → secret name → bytes. A link that is no map or a secret that is
+/// no bytes is refused with its path (the store does not open): dropping it would lose it at the
+/// next save.
+fn parse_db(b: &[u8]) -> Result<Db, Error> {
+    use wyrm_core::decode::map_of;
+    let links = map_of::<BTreeMap<String, Value>>("secrets", wyrm_core::codec::from_slice(b)?)
+        .map_err(|e| e.to_string())?;
     let mut db = Db::new();
-    for (link, v) in links {
-        let Value::Map(m) = v else { continue };
-        let entry = db.entry(link).or_default();
-        for (k, s) in m {
-            if let Value::Bytes(bytes) = s {
-                entry.insert(k, Zeroizing::new(bytes));
-            }
+    for (link, m) in links {
+        let entry = db.entry(link.clone()).or_default();
+        for (k, bytes) in map_of::<Vec<u8>>(&format!("secrets.{link}"), Value::Map(m))
+            .map_err(|e| e.to_string())?
+        {
+            entry.insert(k, Zeroizing::new(bytes));
         }
     }
     Ok(db)
@@ -81,7 +83,7 @@ impl SecretStore {
                 let plain = key
                     .open_in_place(nonce, Aad::from(MAGIC), &mut sealed)
                     .map_err(|_| "secrets.bin: cannot decrypt (wrong key or tampered)")?;
-                decode(plain)?
+                parse_db(plain)?
             }
         };
         Ok(Self {

@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::registry::{check_signers, MAX_SIGNER_KEYS, MAX_SIGNER_SITES};
+use wyrm_core::decode::{self, DecodeError, Record};
 
 /// How often each upstream site is asked for its keys.
 const FOLLOW_EVERY: Duration = Duration::from_secs(10);
@@ -330,23 +331,30 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
     }
 }
 
-fn parse_set(v: Option<Value>) -> Option<KeySet> {
-    let Some(Value::Map(m)) = v else {
-        return None;
+/// A key set at `path`: each site with its keys (hex, read in lower case).
+fn parse_set(path: &str, v: Value) -> Result<KeySet, DecodeError> {
+    Ok(decode::map_of::<Vec<String>>(path, v)?
+        .into_iter()
+        .map(|(site, keys)| (site, keys.iter().map(|k| k.to_ascii_lowercase()).collect()))
+        .collect())
+}
+
+/// The sets of `wy/<u>/sys/signing_keys`; another version's extra names are left.
+fn parse_signers(v: Value) -> Result<Signers, DecodeError> {
+    let mut r = Record::new(v)?;
+    let mut set = |k: KeySetName| -> Result<Option<KeySet>, DecodeError> {
+        let name = k.name();
+        r.opt::<Value>(name)?
+            .map(|v| parse_set(&r.path_of(name), v))
+            .transpose()
     };
-    m.into_iter()
-        .map(|(site, ks)| match ks {
-            Value::Array(a) => a
-                .into_iter()
-                .map(|k| match k {
-                    Value::Str(s) => Some(s.to_ascii_lowercase()),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-                .map(|keys| (site, keys)),
-            _ => None,
-        })
-        .collect()
+    let missing = |k: KeySetName| DecodeError::new(k.name(), decode::Fault::Missing);
+    Ok(Signers {
+        write: set(KeySetName::Write)?.ok_or_else(|| missing(KeySetName::Write))?,
+        config: set(KeySetName::Config)?.ok_or_else(|| missing(KeySetName::Config))?,
+        // a broker before ADR 0075 publishes no such set: none of its flows reaches below
+        flow_config: set(KeySetName::FlowConfig)?.unwrap_or_default(),
+    })
 }
 
 /// The value `wy/<u>/sys/signing_keys` holds; `None` without an answer.
@@ -363,29 +371,52 @@ async fn ask(ctx: &LinkCtx, u: &str) -> Option<Signers> {
     let reply = replies.recv_async().await.ok()?;
     let s = reply.result().ok()?;
     let sample: wyrm_core::Sample = wyrm_core::codec::from_slice(&s.payload().to_bytes()).ok()?;
-    let Value::Map(mut m) = sample.v else {
-        return None;
-    };
-    let [write, config, flow_config] = [
-        KeySetName::Write,
-        KeySetName::Config,
-        KeySetName::FlowConfig,
-    ]
-    .map(|k| m.remove(k.name()));
-    Some(Signers {
-        write: parse_set(write)?,
-        config: parse_set(config)?,
-        // a broker before ADR 0075 publishes no such set: none of its flows reaches below
-        flow_config: match flow_config {
-            None => KeySet::new(),
-            v => parse_set(v)?,
-        },
-    })
+    parse_signers(sample.v)
+        .map_err(|e| warn!(site = %u, "upstream signing keys: {e}"))
+        .ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sets of an upstream of another version: an extra name is left, `flow_config` of a
+    /// broker before ADR 0075 is none, keys read in lower case, a wrong type is refused with
+    /// its path.
+    #[test]
+    fn signers_of_another_version() {
+        let set = |site: &str, k: &str| {
+            Value::Map(BTreeMap::from([(
+                site.to_owned(),
+                Value::Array(vec![Value::from(k)]),
+            )]))
+        };
+        let mut m = BTreeMap::from([
+            ("write".to_owned(), set("a", "AB")),
+            ("config".to_owned(), set("b", "cd")),
+            ("later".to_owned(), Value::UInt(1)),
+        ]);
+        let s = parse_signers(Value::Map(m.clone())).unwrap();
+        assert_eq!(s.write["a"], ["ab"]);
+        assert!(s.flow_config.is_empty());
+        m.insert("flow_config".to_owned(), set("c", "ef"));
+        assert_eq!(
+            parse_signers(Value::Map(m.clone())).unwrap().flow_config["c"],
+            ["ef"]
+        );
+        m.insert("config".to_owned(), set("b", "x"));
+        m.insert(
+            "write".to_owned(),
+            Value::Map(BTreeMap::from([("a".to_owned(), Value::from("ab"))])),
+        );
+        let e = parse_signers(Value::Map(m.clone())).unwrap_err();
+        assert_eq!(e.to_string(), "write.a: expected a list");
+        m.remove("write");
+        assert_eq!(
+            parse_signers(Value::Map(m)).unwrap_err().to_string(),
+            "write: required"
+        );
+    }
     use crate::control::tests::control;
     use crate::registry::{PeerDef, PeerDir};
 

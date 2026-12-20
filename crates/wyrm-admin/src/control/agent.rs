@@ -2,6 +2,7 @@
 //! for it, and the key dropped when its base changes.
 
 use super::*;
+use wyrm_core::decode::{DecodeError, Record};
 
 /// Driver name of the AI agent link (ADR 0005): its signing key is a link
 /// secret and every other link trusts it, capped at `write`.
@@ -15,34 +16,70 @@ const AGENT_API_KEY_REF: &str = "anthropic_api_key";
 
 pub(super) const AGENT_KEY_REF: &str = "agent_key";
 
-fn agent_text(v: &Value, k: &str, d: &str) -> String {
-    match v {
-        Value::Map(m) => match m.get(k) {
-            Some(Value::Str(s)) => s.trim_end_matches('/').to_owned(),
-            _ => d.to_owned(),
-        },
-        _ => d.to_owned(),
+/// The params of an agent link the broker reads itself (the link reads all of them: `links/agent`
+/// `AgentParams`), with that struct's defaults. A name the broker does not read is left; one of
+/// the wrong type is refused with its name (the agent link refuses it too).
+struct AgentRefs {
+    /// Without a trailing `/`.
+    api_base: String,
+    api_key_ref: String,
+    agent_key_ref: String,
+    allowed_prefixes: Vec<String>,
+}
+
+impl AgentRefs {
+    fn read(params: &Value) -> Result<Self, DecodeError> {
+        let mut r = match params {
+            Value::Null => Record::default(),
+            v => Record::new(v.clone())?,
+        };
+        let api_base: String = r.or("api_base", AGENT_API_BASE.to_owned())?;
+        Ok(Self {
+            api_base: api_base.trim_end_matches('/').to_owned(),
+            api_key_ref: r.or("api_key_ref", AGENT_API_KEY_REF.to_owned())?,
+            agent_key_ref: r
+                .opt::<String>("agent_key_ref")?
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| AGENT_KEY_REF.to_owned()),
+            allowed_prefixes: r.or("allowed_prefixes", Vec::new())?,
+        })
     }
 }
 
 fn agent_base(params: &Value) -> String {
-    agent_text(params, "api_base", AGENT_API_BASE)
+    AgentRefs::read(params).map_or_else(|e| format!("({e})"), |r| r.api_base)
 }
 
 /// The secret names an agent link's API key may sit under that must go when
 /// its params change from `old` to `new` (review AI-3): both `api_key_ref`
 /// names when `api_base` or `api_key_ref` changes, none otherwise. Every
 /// change of an agent's params goes through it: an edit and a restore.
+/// Params that do not read count as a change and drop the default name too (fails closed).
 pub(crate) fn agent_keys_to_drop(old: &Value, new: &Value) -> Vec<String> {
-    let name = agent_text(new, "api_key_ref", AGENT_API_KEY_REF);
-    let old_name = agent_text(old, "api_key_ref", AGENT_API_KEY_REF);
-    if agent_base(old) == agent_base(new) && name == old_name {
+    let (new, old) = match (AgentRefs::read(new), AgentRefs::read(old)) {
+        (Ok(new), Ok(old)) => (new, old),
+        (new, old) => {
+            let mut names = Vec::new();
+            for n in [new, old]
+                .into_iter()
+                .flatten()
+                .map(|r| r.api_key_ref)
+                .chain([AGENT_API_KEY_REF.to_owned()])
+            {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            return names;
+        }
+    };
+    if old.api_base == new.api_base && new.api_key_ref == old.api_key_ref {
         return Vec::new();
     }
-    if name == old_name {
-        vec![name]
+    if new.api_key_ref == old.api_key_ref {
+        vec![new.api_key_ref]
     } else {
-        vec![name, old_name]
+        vec![new.api_key_ref, old.api_key_ref]
     }
 }
 
@@ -50,15 +87,9 @@ pub(crate) fn agent_keys_to_drop(old: &Value, new: &Value) -> Vec<String> {
 /// link (`.requester_key`, `.store_key`: names that start with `.`): the API key leaves the
 /// broker, so whatever it names is sent to `api_base`.
 pub(super) fn check_agent_refs(params: &Value) -> Result<(), LinkError> {
-    let name = |k: &str, d: &str| match params {
-        Value::Map(m) => match m.get(k) {
-            Some(Value::Str(s)) => s.clone(),
-            _ => d.to_owned(),
-        },
-        _ => d.to_owned(),
-    };
-    let api_key_ref = name("api_key_ref", AGENT_API_KEY_REF);
-    if api_key_ref == name("agent_key_ref", AGENT_KEY_REF) {
+    let refs = AgentRefs::read(params).map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+    let api_key_ref = refs.api_key_ref;
+    if api_key_ref == refs.agent_key_ref {
         return Err(LinkError::invalid_parameter(
             "api_key_ref: not the secret of agent_key_ref (the API key is sent out)",
         ));
@@ -113,18 +144,17 @@ impl Control {
             .filter(|d| d.driver == AGENT_DRIVER)
             .filter_map(|d| {
                 let key = self.agent_key_of(d)?;
-                let scopes = match decode_params(&d.params) {
-                    Value::Map(m) => match m.get("allowed_prefixes") {
-                        Some(Value::Array(a)) => a
-                            .iter()
-                            .filter_map(|v| match v {
-                                Value::Str(s) => Some(s.trim_end_matches('/').to_owned()),
-                                _ => None,
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    },
-                    _ => Vec::new(),
+                // params that do not read give the key no scope: it reaches nothing
+                let scopes = match AgentRefs::read(&decode_params(&d.params)) {
+                    Ok(r) => r
+                        .allowed_prefixes
+                        .iter()
+                        .map(|s| s.trim_end_matches('/').to_owned())
+                        .collect(),
+                    Err(e) => {
+                        warn!(link = %d.id, "agent params: {e}; its key reaches nothing");
+                        Vec::new()
+                    }
                 };
                 Some(wyrm_link_sdk::LimitedKey {
                     key,
@@ -137,13 +167,14 @@ impl Control {
     }
 
     /// Name of the secret that holds an agent link's signing key.
+    /// Params that do not read (refused at add and edit) name the default secret.
     fn agent_key_name(def: &LinkDef) -> String {
-        match decode_params(&def.params) {
-            Value::Map(m) => match m.get("agent_key_ref") {
-                Some(Value::Str(s)) if !s.is_empty() => s.clone(),
-                _ => "agent_key".into(),
-            },
-            _ => "agent_key".into(),
+        match AgentRefs::read(&decode_params(&def.params)) {
+            Ok(r) => r.agent_key_ref,
+            Err(e) => {
+                warn!(link = %def.id, "agent params: {e}");
+                AGENT_KEY_REF.to_owned()
+            }
         }
     }
 

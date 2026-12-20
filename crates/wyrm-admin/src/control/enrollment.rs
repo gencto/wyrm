@@ -2,6 +2,7 @@
 //! to the upstream, the answers to a downstream that enrolls.
 
 use super::*;
+use wyrm_core::decode::{by_name, Record};
 
 pub(super) const PEER_KEY: &str = "key";
 
@@ -336,31 +337,40 @@ async fn ask_certificate(ctl: &Control, def: &PeerDef) -> Result<Answer, EnrollE
         )
         .await;
     let _ = session.close().await;
-    let m = match answer {
-        Ok(Some(Value::Map(m))) => m,
-        Ok(_) => return Err(EnrollError::NoAnswer),
-        Err(e) => return Err(EnrollError::Call(e)),
-    };
-    match m.get("status") {
-        Some(Value::Str(s)) if s == "pending" => Ok(Answer::Pending),
-        Some(Value::Str(s)) if s == "refused" => Ok(Answer::Refused(match m.get("reason") {
-            Some(Value::Str(r)) => r.clone(),
-            _ => String::new(),
-        })),
-        Some(Value::Str(s)) if s == "issued" => {
-            let cert = match m.get("certificate") {
-                Some(Value::Str(c)) => c.clone(),
-                _ => return Err(EnrollError::NoCertificate),
-            };
+    let answer = answer
+        .map_err(EnrollError::Call)?
+        .ok_or(EnrollError::NoAnswer)?;
+    let mut r = Record::new(answer).map_err(|_| EnrollError::NoAnswer)?;
+    let status = r
+        .req_with("status", by_name::<EnrollStatus>)
+        .map_err(|_| EnrollError::BadAnswer)?;
+    match status {
+        EnrollStatus::Pending => Ok(Answer::Pending),
+        EnrollStatus::Refused => Ok(Answer::Refused(
+            r.or("reason", String::new())
+                .map_err(|_| EnrollError::BadAnswer)?,
+        )),
+        EnrollStatus::Issued => {
+            let cert: String = r
+                .req("certificate")
+                .map_err(|_| EnrollError::NoCertificate)?;
             check_issued_cert(&cert, &ctl.cfg.site, &def.key_sha256)?;
-            let port = m
-                .get("port")
-                .and_then(|p| p.to_int::<u16>().ok())
+            let port = r
+                .req::<u16>("port")
+                .ok()
                 .filter(|p| *p != 0)
                 .ok_or(EnrollError::NoPort)?;
             Ok(Answer::Issued { cert, port })
         }
-        _ => Err(EnrollError::BadAnswer),
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The `status` of an answer to `sys ▸ enroll`.
+    enum EnrollStatus as "enroll status" {
+        Pending => "pending",
+        Refused => "refused",
+        Issued => "issued",
     }
 }
 
@@ -395,7 +405,10 @@ pub(super) fn enroll_via(
 /// with its reason, for the asking broker.
 fn enroll_refused(why: &str) -> wyrm_link_sdk::Result<Option<Value>> {
     Ok(Some(Value::Map(BTreeMap::from([
-        ("status".to_owned(), Value::from("refused")),
+        (
+            "status".to_owned(),
+            Value::from(EnrollStatus::Refused.name()),
+        ),
         ("reason".to_owned(), Value::from(why)),
     ]))))
 }
@@ -404,7 +417,10 @@ fn enroll_refused(why: &str) -> wyrm_link_sdk::Result<Option<Value>> {
 /// port of `peers.listen`.
 fn enroll_issued(cert: String, port: u16) -> wyrm_link_sdk::Result<Option<Value>> {
     Ok(Some(Value::Map(BTreeMap::from([
-        ("status".to_owned(), Value::from("issued")),
+        (
+            "status".to_owned(),
+            Value::from(EnrollStatus::Issued.name()),
+        ),
         ("certificate".to_owned(), Value::Str(cert)),
         ("port".to_owned(), Value::UInt(port.into())),
     ]))))
@@ -414,7 +430,7 @@ fn enroll_issued(cert: String, port: u16) -> wyrm_link_sdk::Result<Option<Value>
 fn enroll_pending() -> wyrm_link_sdk::Result<Option<Value>> {
     Ok(Some(Value::Map(BTreeMap::from([(
         "status".to_owned(),
-        Value::from("pending"),
+        Value::from(EnrollStatus::Pending.name()),
     )]))))
 }
 

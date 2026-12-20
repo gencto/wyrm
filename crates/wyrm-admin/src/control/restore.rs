@@ -20,7 +20,7 @@ use super::backups::{
 };
 use super::*;
 use crate::backup::{self as format, Kind, Manifest, SectionName};
-use wyrm_core::decode::{self, ArgValue, DecodeError, Fault};
+use wyrm_core::decode::{self, ArgValue, DecodeError};
 use zeroize::Zeroizing;
 
 /// Largest file taken in parts.
@@ -2410,7 +2410,10 @@ mod tests {
         said(&H::File(file()), "/d/f: no");
         said(&H::Page(codec()), "cbor decode: no");
         said(
-            &H::Row(DecodeError::new("[0]", Fault::Type("[key, t, v, q]"))),
+            &H::Row(DecodeError::new(
+                "[0]",
+                decode::Fault::Type("[key, t, v, q]"),
+            )),
             "history: [0]: expected [key, t, v, q]",
         );
         said(
@@ -2481,7 +2484,7 @@ mod tests {
         said(
             &R::SecretsShape {
                 path: "data/secrets".into(),
-                source: DecodeError::new("token", Fault::Type("bytes")),
+                source: DecodeError::new("token", decode::Fault::Type("bytes")),
             },
             "data/secrets: token: expected bytes",
         );

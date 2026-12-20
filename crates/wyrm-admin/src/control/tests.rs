@@ -322,6 +322,18 @@ fn agent_api_key_ref_is_not_the_signing_key() {
         );
     }
     assert!(super::check_agent_refs(&Value::Map(std::collections::BTreeMap::new())).is_ok());
+    // a name the broker does not read is left; a known one of the wrong type is refused
+    let mut m = std::collections::BTreeMap::from([("model".to_owned(), Value::from("m"))]);
+    assert!(super::check_agent_refs(&Value::Map(m.clone())).is_ok());
+    m.insert("api_key_ref".to_owned(), Value::UInt(1));
+    let e = super::check_agent_refs(&Value::Map(m.clone())).unwrap_err();
+    assert!(e.message.contains("api_key_ref"), "{}", e.message);
+    // params that do not read drop the key under the default name too (fails closed)
+    assert_eq!(
+        super::agent_keys_to_drop(&p("k", "agent_key"), &Value::Map(m)),
+        ["k", "anthropic_api_key"]
+    );
+    assert!(super::agent_keys_to_drop(&p("k", "a"), &p("k", "b")).is_empty());
 }
 
 /// The token check of `hello` is not run on the worker of its caller: on a runtime of
