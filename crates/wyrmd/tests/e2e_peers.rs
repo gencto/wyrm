@@ -1931,8 +1931,14 @@ async fn two_brokers_isolation() {
     c_task.await.unwrap().unwrap();
 }
 
-/// A flow at `config` on `central` that adds a watch group on `site` every second.
+/// A flow at `config` on `central` that adds watch group `group` at `target` every second.
 fn config_flow(id: &str, target: &str, group: &str) -> Value {
+    let args = BTreeMap::from([("name".to_owned(), Value::from(group))]);
+    action_flow(id, target, "add_watch_group", Value::Map(args))
+}
+
+/// A flow at `config` on `central` that runs `action` of `target` every second.
+fn action_flow(id: &str, target: &str, action: &str, args: Value) -> Value {
     let m = |kv: Vec<(&str, Value)>| {
         Value::Map(
             kv.into_iter()
@@ -1950,8 +1956,8 @@ fn config_flow(id: &str, target: &str, group: &str) -> Value {
                 m(vec![
                     ("type", Value::from("invoke")),
                     ("path", Value::from(target)),
-                    ("action", Value::from("add_watch_group")),
-                    ("args", m(vec![("name", Value::from(group))])),
+                    ("action", Value::from(action)),
+                    ("args", args),
                     ("interval_ms", Value::UInt(1000)),
                 ]),
             )]),
@@ -2029,6 +2035,7 @@ async fn flows_configure_brokers_below() {
         cfg(format!(
             r#"{{ site: "{site}", data_dir: "{}", listen: ["tcp/127.0.0.1:{}"],
                   admin_keys: ["{}"],
+                  links: {{ md: {{ driver: "mockdev", params: {{ connections: {{}} }} }} }},
                   peers: {{ listen: "quic/127.0.0.1:{}", upstream: [{up}],
                             downstream: [{{ site: "{below}" }}] }} }}"#,
             dirs[site].display(),
@@ -2077,13 +2084,16 @@ async fn flows_configure_brokers_below() {
     }
     let c = WyrmClient::new(loopback_session(tcp["central"]).await)
         .with_timeout(Duration::from_secs(3));
+    // the gateway listens once central's broker is built
     let login = |user: &'static str, pw: &'static str| async move {
-        wyrm_gateway_client::Gateway::login(&format!("http://127.0.0.1:{c_gw}"), user, pw)
-            .await
-            .expect("gateway login")
-            .connect()
-            .await
-            .unwrap()
+        let url = format!("http://127.0.0.1:{c_gw}");
+        let gw = eventually("gateway login", 30, || async {
+            wyrm_gateway_client::Gateway::login(&url, user, pw)
+                .await
+                .ok()
+        })
+        .await;
+        gw.connect().await.unwrap()
     };
     let root = login("root", "below-root-pw").await;
     let groups = |site: &'static str| {
@@ -2169,6 +2179,28 @@ async fn flows_configure_brokers_below() {
         .await;
         assert_eq!(flow_commands(&c, id, "refused").await, 0);
     }
+    // a link of the site below takes the flow's token as well (Export is config): edge's,
+    // not side's
+    for (id, site) in [("le", "edge"), ("ls", "side")] {
+        let def = action_flow(
+            id,
+            &format!("wy/{site}/downstream/md"),
+            "export",
+            Value::Map(BTreeMap::new()),
+        );
+        deploy(&root, def)
+            .await
+            .unwrap_or_else(|e| panic!("deploy {id}: {e}"));
+    }
+    eventually("edge's link runs the flow's config action", 30, || async {
+        (flow_commands(&c, "le", "ok").await > 0).then_some(())
+    })
+    .await;
+    eventually("side's link refuses it", 20, || async {
+        (flow_commands(&c, "ls", "error").await > 0).then_some(())
+    })
+    .await;
+    assert_eq!(flow_commands(&c, "ls", "ok").await, 0);
     // each broker shows its switch under sys/upstream/<u>
     for (site, on) in [("edge", true), ("side", false)] {
         assert_eq!(
