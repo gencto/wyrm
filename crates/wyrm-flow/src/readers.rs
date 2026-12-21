@@ -64,8 +64,27 @@ fn field(ty: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// `load_history`'s parameters beyond the reader's own, each with the port `in.<p>`.
-const HISTORY_PARAMS: &[&str] = &["time_range", "rollup", "window", "limit", "time_zone"];
+wyrm_core::name_enum! {
+    /// `load_history`'s parameters beyond the reader's own, each with the port `in.<p>`.
+    enum HistoryParam as "history parameter" without codec {
+        TimeRange => "time_range",
+        Rollup => "rollup",
+        Window => "window",
+        Limit => "limit",
+        TimeZone => "time_zone",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The columns of `get_node`'s output `actions`.
+    enum ActionColumn as "column" without codec {
+        Name => "name",
+        Display => "display",
+        Group => "group",
+        Level => "level",
+        Params => "params",
+    }
+}
 
 /// A `window` of spec 01: `<n>` and one of `s m h d w`, or empty (none).
 fn window_ok(w: &str) -> bool {
@@ -159,7 +178,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     let (key, key_scope) = field(ty);
     let mut known = vec![key, key_scope, "interval_ms", "auto_run", "enabled"];
     if what(ty) == What::History {
-        known.extend(HISTORY_PARAMS);
+        known.extend(HistoryParam::NAMES);
     }
     only(cfg, &known)?;
     read_field(cfg, key, key_scope)?;
@@ -167,11 +186,15 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         let mut r = Record::of(cfg.clone());
         // texts; `null` is refused as any other type
         let mut text = |k: &str| r.present(k).map(|v| item::<String>(k, v)).transpose();
-        for k in ["time_range", "window", "time_zone"] {
-            text(k)?;
+        for k in [
+            HistoryParam::TimeRange,
+            HistoryParam::Window,
+            HistoryParam::TimeZone,
+        ] {
+            text(k.name())?;
         }
-        if let Some(rollup) = text("rollup")? {
-            if !ROLLUPS.contains(&rollup.as_str()) {
+        if let Some(rollup) = text(HistoryParam::Rollup.name())? {
+            if wyrm_client::Rollup::from_name(&rollup).is_none() {
                 return Err(ConfigError::OneOf {
                     field: "rollup".to_owned(),
                     names: ROLLUPS,
@@ -202,9 +225,13 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     let mut outputs: Vec<(String, PortType)> = vec![("out".into(), Any)];
     match what(ty) {
         What::History => {
-            inputs.extend(HISTORY_PARAMS.iter().map(|p| {
-                let t = if *p == "limit" { Number } else { Any };
-                (format!("in.{p}"), t)
+            inputs.extend(HistoryParam::ALL.iter().map(|p| {
+                let t = if *p == HistoryParam::Limit {
+                    Number
+                } else {
+                    Any
+                };
+                (format!("in.{}", p.name()), t)
             }));
         }
         What::Node => outputs.push(("actions".into(), Any)),
@@ -432,9 +459,11 @@ async fn node(io: &Io, full: &str) -> Result<Msg, (Status, String)> {
         ),
     ]);
     let mut actions = crate::blocks::table::Table::new(
-        ["name", "display", "group", "level", "params"]
+        ActionColumn::NAMES
+            .iter()
+            .copied()
             .map(String::from)
-            .to_vec(),
+            .collect(),
     );
     for (a, am) in m.actions.unwrap_or_default().into_iter().take(MAX_ROWS) {
         let params = am
@@ -460,14 +489,14 @@ async fn node(io: &Io, full: &str) -> Result<Msg, (Status, String)> {
             })
             .collect();
         actions.rows.push(BTreeMap::from([
-            ("name".to_owned(), Value::Str(a)),
-            ("display".to_owned(), text(am.display)),
-            ("group".to_owned(), text(am.group)),
+            (ActionColumn::Name.name().to_owned(), Value::Str(a)),
+            (ActionColumn::Display.name().to_owned(), text(am.display)),
+            (ActionColumn::Group.name().to_owned(), text(am.group)),
             (
-                "level".to_owned(),
+                ActionColumn::Level.name().to_owned(),
                 am.level.map_or(Value::Null, |l| Value::from(l.name())),
             ),
-            ("params".to_owned(), Value::Array(params)),
+            (ActionColumn::Params.name().to_owned(), Value::Array(params)),
         ]));
     }
     let actions = actions.to_value().ok_or((
@@ -701,12 +730,14 @@ impl Node for Reader {
             }
             p if self.what == What::History
                 && p.strip_prefix("in.")
-                    .is_some_and(|n| HISTORY_PARAMS.contains(&n)) =>
+                    .is_some_and(|n| HistoryParam::from_name(n).is_some()) =>
             {
                 let name = &p[3..];
-                let ok = match (name, &*m.v) {
-                    ("limit", v) => v.to_int::<usize>().is_ok_and(limit_ok),
-                    ("rollup", Value::Str(r)) => ROLLUPS.contains(&r.as_str()),
+                let ok = match (HistoryParam::from_name(name), &*m.v) {
+                    (Some(HistoryParam::Limit), v) => v.to_int::<usize>().is_ok_and(limit_ok),
+                    (Some(HistoryParam::Rollup), Value::Str(r)) => {
+                        wyrm_client::Rollup::from_name(r).is_some()
+                    }
                     (_, Value::Str(_) | Value::Null) => true,
                     _ => false,
                 };

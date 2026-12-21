@@ -555,7 +555,7 @@ impl RunCtx {
         }
         node.progress(&self.progress);
         node.tables(id, &self.tables);
-        let command = matches!(n.ty.as_str(), "invoke" | "set");
+        let command = crate::nodes::Core::from_name(&n.ty).is_some_and(|c| c.is_command());
         // the action block's `step` field: its events report into that step (ADR 0076)
         let step = command
             .then(|| self.progress.command_step(id, &n.cfg))

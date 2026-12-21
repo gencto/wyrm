@@ -42,6 +42,37 @@ use wyrm_core::status::StatusCode;
 use wyrm_core::{Quality, Status, Value};
 use wyrm_link_sdk::now_us;
 
+wyrm_core::name_enum! {
+    /// The parameters of `invoke`.
+    enum InvokeParam as "invoke parameter" without codec {
+        Path => "path",
+        Action => "action",
+        Args => "args",
+        On => "on",
+        AllowBad => "allow_bad",
+        IntervalMs => "interval_ms",
+        AutoRun => "auto_run",
+        Enabled => "enabled",
+        RunOnStart => "run_on_start",
+        Step => "step",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `set`.
+    enum SetParam as "set parameter" without codec {
+        Path => "path",
+        On => "on",
+        Deadband => "deadband",
+        AllowBad => "allow_bad",
+        IntervalMs => "interval_ms",
+        AutoRun => "auto_run",
+        Enabled => "enabled",
+        RunOnStart => "run_on_start",
+        Step => "step",
+    }
+}
+
 /// The shortest `interval_ms` above 0.
 pub const MIN_INTERVAL_MS: f64 = 100.0;
 /// The longest `interval_ms`: one day.
@@ -106,21 +137,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     let state = [("running", Bool), ("last_run", Number)];
     let mut outputs: Vec<(String, PortType)> = Vec::new();
     if ty == "invoke" {
-        only(
-            cfg,
-            &[
-                "path",
-                "action",
-                "args",
-                "on",
-                "allow_bad",
-                "interval_ms",
-                "auto_run",
-                "enabled",
-                "run_on_start",
-                "step",
-            ],
-        )?;
+        only(cfg, InvokeParam::NAMES)?;
         req_s(cfg, "action")?;
         pick_of(cfg, "on", InvokeOn::Any)?;
         inputs.extend(
@@ -130,20 +147,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         );
         outputs.extend([("out".to_owned(), Any), ("result".to_owned(), Any)]);
     } else {
-        only(
-            cfg,
-            &[
-                "path",
-                "on",
-                "deadband",
-                "allow_bad",
-                "interval_ms",
-                "auto_run",
-                "enabled",
-                "run_on_start",
-                "step",
-            ],
-        )?;
+        only(cfg, SetParam::NAMES)?;
         pick_of(cfg, "on", SetOn::Change)?;
         f(cfg, "deadband")?;
     }

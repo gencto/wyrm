@@ -478,7 +478,8 @@ impl State {
             meta = meta.display(d.clone());
         }
         self.ctx.declare_node(id, meta).await?;
-        for a in ["start", "stop", "reload", "remove"] {
+        // the actions that run or end the flow as it is: those a flow from above may run too
+        for a in FlowActionBelow::NAMES {
             self.ctx
                 .declare_action(id, a, ActionMeta::new().level(Perm::Config))
                 .await?;
