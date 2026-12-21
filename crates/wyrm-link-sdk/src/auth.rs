@@ -84,12 +84,85 @@ pub struct Caller {
     pub claims: Option<PtokClaims>,
     /// What the key that signed the token is trusted with: `None` for an
     /// admin key (everywhere, up to `config`); for limited keys their scopes
-    /// with their caps (ADR 0046). Read only through [`Caller::perm_on`].
-    pub signer: Option<SignerScopes>,
+    /// with their caps (ADR 0046) and the subjects they are bound to. The
+    /// scopes are read only through [`Caller::perm_on`].
+    pub signer: Option<Signer>,
 }
 
 /// The scopes of the limited keys that signed a token, each with its cap.
 pub type SignerScopes = Vec<(String, Perm)>;
+
+/// What the limited key that signed a token is trusted with: the entries of
+/// the trust list with that key that take the token's `sub`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Signer {
+    /// Their scopes, each with its cap.
+    pub scopes: SignerScopes,
+    /// What they are bound to ([`LimitedKey::subject`]), each once and never
+    /// [`Subject::Any`]: empty when no entry that took the token is bound.
+    pub subjects: Vec<Subject>,
+}
+
+impl Signer {
+    /// An entry that took the token signs only for subjects that start with
+    /// `prefix`: the caller is of that kind by the trust list, whatever else
+    /// its token says (a key bound to [`FLOW_PREFIX`] signs for flows alone).
+    pub fn bound_to(&self, prefix: &str) -> bool {
+        self.subjects.iter().any(|s| match s {
+            Subject::Any => false,
+            Subject::Is(p) | Subject::Prefix(p) => p.starts_with(prefix),
+        })
+    }
+}
+
+impl From<SignerScopes> for Signer {
+    fn from(scopes: SignerScopes) -> Self {
+        Self {
+            scopes,
+            subjects: Vec::new(),
+        }
+    }
+}
+
+/// The subjects of flows: `flow:<id>` on the flow's own site, `flow:<id>@<site>` below it.
+pub const FLOW_PREFIX: &str = "flow:";
+/// The subjects a gateway signs for: `user:<name>`, `user:<name>@<site>` on a site below.
+pub const USER_PREFIX: &str = "user:";
+
+/// The subjects a limited key may sign for. A token of the key with another
+/// `sub` is refused before any responder code runs, so what a responder
+/// reads in `sub` is what the trust list let that key say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub enum Subject {
+    /// Any subject.
+    #[default]
+    Any,
+    /// This subject alone (a requester link's key: `link:<id>`).
+    Is(String),
+    /// Every subject that starts with this text (a flow key: [`FLOW_PREFIX`]).
+    Prefix(String),
+}
+
+impl Subject {
+    /// The subjects of flows ([`FLOW_PREFIX`]).
+    pub fn flows() -> Self {
+        Subject::Prefix(FLOW_PREFIX.to_owned())
+    }
+
+    /// The subjects of a gateway's users ([`USER_PREFIX`]).
+    pub fn users() -> Self {
+        Subject::Prefix(USER_PREFIX.to_owned())
+    }
+
+    /// Whether a key bound to this may sign for `sub`.
+    pub fn takes(&self, sub: &str) -> bool {
+        match self {
+            Subject::Any => true,
+            Subject::Is(s) => s == sub,
+            Subject::Prefix(p) => sub.starts_with(p.as_str()),
+        }
+    }
+}
 
 impl Caller {
     /// The caller's effective permission on `key`, another key than the
@@ -114,7 +187,8 @@ impl Caller {
         };
         let cap = match &self.signer {
             None => Perm::Config,
-            Some(scopes) => scopes
+            Some(signer) => signer
+                .scopes
                 .iter()
                 .filter(|(s, _)| covers(s, key))
                 .map(|(_, p)| *p)
@@ -175,6 +249,9 @@ pub enum Denied {
     WrongSite,
     Replayed,
     NoGrant,
+    /// The key that signed it covers the request, but signs for other
+    /// subjects than the token's `sub` ([`LimitedKey::subject`]).
+    Subject,
     ReplayCacheFull,
     /// `exp` further ahead than [`MAX_TOKEN_TTL_S`].
     TooLong,
@@ -192,6 +269,7 @@ impl Denied {
             Denied::WrongSite => "the token is for another site",
             Denied::Replayed => "the token was used already",
             Denied::NoGrant => "the token grants nothing on this key",
+            Denied::Subject => "the token's signer does not sign for this subject",
             Denied::ReplayCacheFull => "too many tokens of this subject at once; try again",
             Denied::TooLong => "the token lives longer than 15 min",
             Denied::TooLarge => "the token is longer than 64 KiB",
@@ -211,9 +289,10 @@ pub struct LimitedKey {
     pub key: VerifyingKey,
     pub cap: Perm,
     pub scopes: Vec<String>,
-    /// The only `sub` this key may sign for (a requester link's key:
-    /// `link:<id>`), so the audit names who really called. `None` = any.
-    pub subject: Option<String>,
+    /// The subjects this key may sign for (a requester link's key:
+    /// `link:<id>`; a flow key: `flow:…`), so the audit names who really
+    /// called and a responder may tell a caller's kind by its `sub`.
+    pub subject: Subject,
 }
 
 impl LimitedKey {
@@ -486,7 +565,7 @@ impl Verifier {
         key: &keyexpr,
         maxperm: Option<Perm>,
         now: u64,
-    ) -> Result<(PtokClaims, Perm, Option<SignerScopes>), Denied> {
+    ) -> Result<(PtokClaims, Perm, Option<Signer>), Denied> {
         self.verify_at(token, key, maxperm, now, &self.site)
     }
 
@@ -500,7 +579,7 @@ impl Verifier {
         key: &keyexpr,
         site: &str,
         now: u64,
-    ) -> Result<(PtokClaims, Perm, Option<SignerScopes>), Denied> {
+    ) -> Result<(PtokClaims, Perm, Option<Signer>), Denied> {
         self.verify_at(token, key, None, now, site)
     }
 
@@ -511,7 +590,7 @@ impl Verifier {
         maxperm: Option<Perm>,
         now: u64,
         site: &str,
-    ) -> Result<(PtokClaims, Perm, Option<SignerScopes>), Denied> {
+    ) -> Result<(PtokClaims, Perm, Option<Signer>), Denied> {
         // Before any work on it: every step below costs by the token's length, and a refused
         // token is hashed once per trusted key (spec 04 0.2.36).
         if token.len() > ptok::MAX_PTOK_LEN {
@@ -533,21 +612,9 @@ impl Verifier {
         let cap = if admin {
             Perm::Config
         } else {
-            signers
-                .iter()
-                .filter(|l| l.covers(key.as_str()))
-                .filter(|l| l.subject.as_ref().is_none_or(|s| *s == claims.sub))
-                .map(|l| l.cap)
-                .max()
-                .ok_or(Denied::NoGrant)?
+            cap_of(signers, key.as_str(), &claims.sub)?
         };
-        let signer: Option<SignerScopes> = (!admin).then(|| {
-            signers
-                .iter()
-                .filter(|l| l.subject.as_ref().is_none_or(|s| *s == claims.sub))
-                .flat_map(|l| l.scopes.iter().map(|s| (s.clone(), l.cap)))
-                .collect()
-        });
+        let signer: Option<Signer> = (!admin).then(|| signer_of(signers, &claims.sub));
         // the caller's rights for acting on its behalf: capped as the effective level, and to
         // what each signer is trusted with (a limited key's scopes)
         if let Some(auth) = claims.auth.take() {
@@ -557,7 +624,7 @@ impl Verifier {
             } else {
                 signers
                     .iter()
-                    .filter(|l| l.subject.as_ref().is_none_or(|s| *s == claims.sub))
+                    .filter(|l| l.subject.takes(&claims.sub))
                     .flat_map(|l| l.scopes.iter().map(|s| (Some(s.as_str()), l.cap)))
                     .collect()
             };
@@ -597,6 +664,38 @@ impl Verifier {
         }
         Ok((claims, perm, signer))
     }
+}
+
+/// The cap of a token that the limited entries `signers` of one key signed for `sub`, on a
+/// request `key`: the widest of the entries that cover the key and take the subject. No entry
+/// covers the key: [`Denied::NoGrant`]; some do, none for this subject: [`Denied::Subject`].
+fn cap_of(signers: &[LimitedKey], key: &str, sub: &str) -> Result<Perm, Denied> {
+    let mut covered = false;
+    let mut cap = None;
+    for l in signers.iter().filter(|l| l.covers(key)) {
+        covered = true;
+        if l.subject.takes(sub) {
+            cap = cap.max(Some(l.cap));
+        }
+    }
+    cap.ok_or(if covered {
+        Denied::Subject
+    } else {
+        Denied::NoGrant
+    })
+}
+
+/// What the entries of `signers` that take `sub` are trusted with ([`Caller::signer`]).
+fn signer_of(signers: &[LimitedKey], sub: &str) -> Signer {
+    let mut out = Signer::default();
+    for l in signers.iter().filter(|l| l.subject.takes(sub)) {
+        out.scopes
+            .extend(l.scopes.iter().map(|s| (s.clone(), l.cap)));
+        if l.subject != Subject::Any && !out.subjects.contains(&l.subject) {
+            out.subjects.push(l.subject.clone());
+        }
+    }
+    out
 }
 
 /// The `auth` grants a responder may rely on: each at most `top`, and within what a signer is
@@ -669,7 +768,7 @@ mod tests {
         }];
         let folder = Caller {
             claims: Some(claims(all.clone(), Perm::Write)),
-            signer: Some(vec![("wy/s/storage/dvpsm".into(), Perm::Write)]),
+            signer: Some(vec![("wy/s/storage/dvpsm".into(), Perm::Write)].into()),
             ..Caller::default()
         };
         assert_eq!(folder.perm_on("wy/s/storage/dvpsm"), Perm::Write);
@@ -691,7 +790,7 @@ mod tests {
                 }],
                 Perm::Config,
             )),
-            signer: Some(vec![("wy/s/storage/dvpsm".into(), Perm::Write)]),
+            signer: Some(vec![("wy/s/storage/dvpsm".into(), Perm::Write)].into()),
             ..Caller::default()
         };
         assert_eq!(narrow.perm_on("wy/s/storage/dvpsm"), Perm::Write);
@@ -704,7 +803,7 @@ mod tests {
         }]);
         let user = Caller {
             claims: Some(c),
-            signer: Some(vec![("wy/s/storage".into(), Perm::Config)]),
+            signer: Some(vec![("wy/s/storage".into(), Perm::Config)].into()),
             ..Caller::default()
         };
         assert_eq!(user.perm_on("wy/s/storage/dvpsm/cmd"), Perm::Write);
@@ -958,7 +1057,7 @@ mod tests {
 
     // ---- the search by `sub` hint against the sequential search it replaced ----
 
-    type Verdict = Result<(PtokClaims, Perm, Option<SignerScopes>), Denied>;
+    type Verdict = Result<(PtokClaims, Perm, Option<Signer>), Denied>;
 
     /// The verifier as it was before the key index (every admin key, then every limited key,
     /// one `verify_strict` each), kept as the oracle: the new one must give the same answer
@@ -1003,20 +1102,36 @@ mod tests {
         let cap = if admin {
             Perm::Config
         } else {
-            signers
+            let covering: Vec<&&LimitedKey> =
+                signers.iter().filter(|l| l.covers(key.as_str())).collect();
+            if covering.is_empty() {
+                return Err(Denied::NoGrant);
+            }
+            covering
                 .iter()
-                .filter(|l| l.covers(key.as_str()))
-                .filter(|l| l.subject.as_ref().is_none_or(|s| *s == claims.sub))
+                .filter(|l| takes(&l.subject, &claims.sub))
                 .map(|l| l.cap)
                 .max()
-                .ok_or(Denied::NoGrant)?
+                .ok_or(Denied::Subject)?
         };
-        let signer: Option<SignerScopes> = (!admin).then(|| {
-            signers
+        let signer: Option<Signer> = (!admin).then(|| {
+            let taking: Vec<&&LimitedKey> = signers
                 .iter()
-                .filter(|l| l.subject.as_ref().is_none_or(|s| *s == claims.sub))
-                .flat_map(|l| l.scopes.iter().map(|s| (s.clone(), l.cap)))
-                .collect()
+                .filter(|l| takes(&l.subject, &claims.sub))
+                .collect();
+            let mut subjects: Vec<Subject> = Vec::new();
+            for l in &taking {
+                if l.subject != Subject::Any && !subjects.contains(&l.subject) {
+                    subjects.push(l.subject.clone());
+                }
+            }
+            Signer {
+                scopes: taking
+                    .iter()
+                    .flat_map(|l| l.scopes.iter().map(|s| (s.clone(), l.cap)))
+                    .collect(),
+                subjects,
+            }
         });
         if let Some(auth) = claims.auth.take() {
             let top = claims.max.min(maxperm.unwrap_or(Perm::Config));
@@ -1025,7 +1140,7 @@ mod tests {
             } else {
                 signers
                     .iter()
-                    .filter(|l| l.subject.as_ref().is_none_or(|s| *s == claims.sub))
+                    .filter(|l| takes(&l.subject, &claims.sub))
                     .flat_map(|l| l.scopes.iter().map(|s| (Some(s.as_str()), l.cap)))
                     .collect()
             };
@@ -1072,6 +1187,17 @@ mod tests {
         }
         fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
             &of[self.below(of.len())]
+        }
+    }
+
+    /// The oracle's own reading of a binding (not [`Subject::takes`]).
+    fn takes(bound: &Subject, sub: &str) -> bool {
+        match bound {
+            Subject::Any => true,
+            Subject::Is(s) => s.as_str() == sub,
+            Subject::Prefix(p) => {
+                sub.len() >= p.len() && sub.as_bytes()[..p.len()] == *p.as_bytes()
+            }
         }
     }
 
@@ -1141,7 +1267,11 @@ mod tests {
                 scopes: (0..r.below(3))
                     .map(|_| (*r.pick(&SCOPES)).to_owned())
                     .collect(),
-                subject: r.one_in(3).then(|| r.pick(&subs).clone()),
+                subject: match r.below(6) {
+                    0 => Subject::Is(r.pick(&subs).clone()),
+                    1 => Subject::Prefix((*r.pick(&["user:", "flow:", "link:r", ""])).to_owned()),
+                    _ => Subject::Any,
+                },
             })
             .collect();
         (admin, limited)
@@ -1285,7 +1415,7 @@ mod tests {
             key: key.verifying_key(),
             cap,
             scopes: vec![scope.to_owned()],
-            subject: None,
+            subject: Subject::Any,
         }
     }
 
@@ -1320,11 +1450,11 @@ mod tests {
         assert_eq!(perm, Perm::Write);
         assert_eq!(
             scopes,
-            Some(vec![
+            Some(Signer::from(vec![
                 ("wy/s/downstream".to_owned(), Perm::Read),
                 ("wy/s/downstream/plc".to_owned(), Perm::Write),
                 ("wy/s/storage".to_owned(), Perm::Config),
-            ]),
+            ])),
             "every entry of the key, in list order; none of the other key"
         );
         let (_, perm, _) = both(&v, &[], &twice, store);
@@ -1488,12 +1618,153 @@ mod tests {
         assert_eq!(perm, Perm::Read);
         assert_eq!(
             scopes,
-            Some(vec![("wy/s/downstream/plc".to_owned(), Perm::Read)])
+            Some(Signer::from(vec![(
+                "wy/s/downstream/plc".to_owned(),
+                Perm::Read
+            )]))
         );
         assert_eq!(config(narrow, 4, sys), Err(Denied::NoGrant));
         // nobody's key under a remembered subject
         assert_eq!(config(&stranger, 5, sys), Err(Denied::Signature));
         assert_eq!(config(wide, 6, sys).unwrap().1, Perm::Config);
+    }
+
+    /// A key bound to a subject prefix signs only for subjects that start with it: another
+    /// `sub` is refused whatever the token grants, a key without a binding signs for any, and
+    /// the caller's signer says what the entries that took the token are bound to.
+    #[test]
+    fn a_bound_key_signs_only_for_its_subjects() {
+        let pool = pool();
+        let (flows, free, both) = (&pool[0], &pool[1], &pool[2]);
+        let bound = |key: &ed25519_dalek::SigningKey, scope: &str, subject: Subject| LimitedKey {
+            subject,
+            ..limited(key, Perm::Config, scope)
+        };
+        let v = Verifier::new(Vec::new(), "s").with_limited(vec![
+            bound(flows, "wy/s/dataflows", Subject::flows()),
+            limited(free, Perm::Config, "wy/s/dataflows"),
+            // one key under two entries: a flow key on `dataflows`, any subject on `storage`
+            bound(both, "wy/s/dataflows", Subject::flows()),
+            limited(both, Perm::Write, "wy/s/storage"),
+        ]);
+        let root = keyexpr::new("wy/s/dataflows/~act/put_block").unwrap();
+        let store = keyexpr::new("wy/s/storage/x/~set").unwrap();
+        let mut jti = 0;
+        let mut check = |key, sub: &str, on: &keyexpr| {
+            jti += 1;
+            v.verify_signed(&signed(key, sub, "wy/s/**", jti, 100), on, None, 10)
+        };
+        // the bound key: its own subjects, on its site and from a site above
+        for sub in ["flow:f", "flow:fleet@top"] {
+            let (claims, perm, signer) = check(flows, sub, root).unwrap();
+            assert_eq!((claims.sub.as_str(), perm), (sub, Perm::Write));
+            let signer = signer.unwrap();
+            assert_eq!(signer.subjects, [Subject::flows()]);
+            assert!(signer.bound_to(FLOW_PREFIX) && !signer.bound_to(USER_PREFIX));
+        }
+        // and no other subject, a near miss included
+        for sub in [
+            "user:ann",
+            "user:ann@top",
+            "link:rec",
+            "",
+            "flow",
+            "Flow:f",
+            " flow:f",
+        ] {
+            assert_eq!(check(flows, sub, root), Err(Denied::Subject), "{sub:?}");
+        }
+        // a key without a binding signs for any subject, as before, and is bound to none
+        for sub in ["flow:f", "user:ann", ""] {
+            let (_, perm, signer) = check(free, sub, root).unwrap();
+            assert_eq!(perm, Perm::Write);
+            let signer = signer.unwrap();
+            assert!(signer.subjects.is_empty() && !signer.bound_to(FLOW_PREFIX));
+        }
+        // two entries of one key: each counts only for the subjects it takes
+        assert_eq!(check(both, "user:ann", root), Err(Denied::Subject));
+        let (_, _, signer) = check(both, "user:ann", store).unwrap();
+        assert_eq!(
+            signer,
+            Some(Signer::from(vec![("wy/s/storage".to_owned(), Perm::Write)])),
+            "the bound entry gives this subject no scope"
+        );
+        let (_, _, signer) = check(both, "flow:f", store).unwrap();
+        let signer = signer.unwrap();
+        assert_eq!(signer.scopes.len(), 2);
+        assert!(signer.bound_to(FLOW_PREFIX), "a flow by one of its entries");
+        // outside every scope of the key it is still no grant
+        let sys = keyexpr::new("wy/s/sys/~act/get_log").unwrap();
+        assert_eq!(check(flows, "user:ann", sys), Err(Denied::NoGrant));
+        // an exact binding, as before
+        let v = Verifier::new(Vec::new(), "s").with_limited(vec![bound(
+            flows,
+            "wy/s/storage",
+            Subject::Is("link:rec".into()),
+        )]);
+        assert!(v
+            .verify_signed(
+                &signed(flows, "link:rec", "wy/s/**", 1, 100),
+                store,
+                None,
+                10
+            )
+            .is_ok());
+        assert_eq!(
+            v.verify_signed(
+                &signed(flows, "link:rec2", "wy/s/**", 2, 100),
+                store,
+                None,
+                10
+            ),
+            Err(Denied::Subject)
+        );
+    }
+
+    /// The `auth` of a token is kept only within the entries that take its subject.
+    #[test]
+    fn auth_follows_the_entries_that_take_the_subject() {
+        let pool = pool();
+        let key = &pool[0];
+        let v = Verifier::new(Vec::new(), "s").with_limited(vec![
+            LimitedKey {
+                subject: Subject::users(),
+                ..limited(key, Perm::Config, "wy/s/dataflows")
+            },
+            limited(key, Perm::Write, "wy/s/storage"),
+        ]);
+        let on = keyexpr::new("wy/s/storage/x/~act/rename").unwrap();
+        let tok = |sub: &str, jti: u8| {
+            use ed25519_dalek::Signer;
+            let claims = PtokClaims {
+                sub: sub.into(),
+                grants: vec![g("wy/s/**", Perm::Config)],
+                max: Perm::Config,
+                iat: 1,
+                exp: 100,
+                jti: [jti; 16],
+                site: "s".into(),
+                auth: Some(vec![g("wy/s/**", Perm::Config)]),
+                ..Default::default()
+            };
+            let mut tok = vec![ptok::PTOK_VERSION];
+            tok.extend(wyrm_core::codec::to_vec(&claims).unwrap());
+            let sig = key.sign(&tok);
+            tok.extend(sig.to_bytes());
+            tok
+        };
+        let auth = |sub: &str, jti: u8| {
+            let (claims, _, _) = v.verify_signed(&tok(sub, jti), on, None, 10).unwrap();
+            claims.auth.unwrap()
+        };
+        assert_eq!(
+            auth("user:ann", 1),
+            [
+                g("wy/s/dataflows/**", Perm::Config),
+                g("wy/s/storage/**", Perm::Write)
+            ]
+        );
+        assert_eq!(auth("flow:f", 2), [g("wy/s/storage/**", Perm::Write)]);
     }
 
     /// A new trust list forgets every remembered signer with the list it was learned on, and

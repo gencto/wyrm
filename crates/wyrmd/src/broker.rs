@@ -160,23 +160,32 @@ impl Embed<'_> {
         let mut lcfg = LinkConfig::new(cfg.site.clone(), STORAGE_LINK);
         lcfg.root = Some(root.clone());
         lcfg.admin_keys = ctl.config().admin_keys.clone();
-        lcfg.limited_keys = std::iter::once((flow_key, wyrm_core::Perm::Write))
-            .chain(
-                self.gateway
-                    .map(|g| (g.verifying_key(), wyrm_core::Perm::Config)),
+        // each key only for the subjects it signs: the engine for its flows, the gateway
+        // for its users
+        lcfg.limited_keys = std::iter::once((
+            flow_key,
+            wyrm_core::Perm::Write,
+            wyrm_link_sdk::Subject::flows(),
+        ))
+        .chain(self.gateway.map(|g| {
+            (
+                g.verifying_key(),
+                wyrm_core::Perm::Config,
+                wyrm_link_sdk::Subject::users(),
             )
-            .map(|(key, cap)| wyrm_link_sdk::LimitedKey {
-                key,
-                cap,
-                scopes: vec![root.clone()],
-                subject: None,
-            })
-            .chain(ctl.upstream_trust("storage"))
-            // the flow keys of upstream sites with `allow_flow_config`, at config (ADR 0075,
-            // amendment 2026-12-21)
-            .chain(ctl.upstream_flow_trust("storage"))
-            .chain(ctl.requester_keys_under(&root))
-            .collect();
+        }))
+        .map(|(key, cap, subject)| wyrm_link_sdk::LimitedKey {
+            key,
+            cap,
+            scopes: vec![root.clone()],
+            subject,
+        })
+        .chain(ctl.upstream_trust("storage"))
+        // the flow keys of upstream sites with `allow_flow_config`, at config (ADR 0075,
+        // amendment 2026-12-21)
+        .chain(ctl.upstream_flow_trust("storage"))
+        .chain(ctl.requester_keys_under(&root))
+        .collect();
         wyrm_link_sdk::spawn::<Storage>(
             self.session.clone(),
             lcfg,

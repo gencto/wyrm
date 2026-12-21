@@ -147,7 +147,7 @@ impl Control {
             key,
             cap: Perm::Write,
             scopes: vec![format!("wy/{}/downstream/{id}", self.cfg.site)],
-            subject: Some(SENDER_SUBJECT.to_owned()),
+            subject: wyrm_link_sdk::Subject::Is(SENDER_SUBJECT.to_owned()),
         })
     }
 }
@@ -846,7 +846,10 @@ mod tests {
         let k = ctl.backup_sender_key("files").unwrap();
         assert_eq!(k.cap, Perm::Write);
         assert_eq!(k.scopes, ["wy/s/downstream/files"]);
-        assert_eq!(k.subject.as_deref(), Some(SENDER_SUBJECT));
+        assert_eq!(
+            k.subject,
+            wyrm_link_sdk::Subject::Is(SENDER_SUBJECT.to_owned())
+        );
         assert_eq!(ctl.backup_sender_key("files").unwrap().key, k.key, "once");
         assert!(ctl.backup_sender_key("other").is_none());
         let trusts = |id: &str| {

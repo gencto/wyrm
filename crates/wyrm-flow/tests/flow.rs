@@ -524,6 +524,123 @@ async fn deploy_needs_config() {
     env.stop().await;
 }
 
+/// ADR 0046, amendment 2026-12-21: the engine trusts a flow key of an upstream site only for
+/// the subjects of flows. A token of that key with another subject gets nothing here; with a
+/// flow's subject it runs the four flow actions of ADR 0075 and no other; a key trusted for
+/// any subject (an upstream's admin key) deploys as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flow_key_from_above_signs_only_for_flows() {
+    use wyrm_core::{Perm, Status};
+    use wyrm_link_sdk::{LimitedKey, Subject};
+    let dir = temp("flowkey");
+    let session = zenoh::open(isolated_config()).await.unwrap();
+    let admin = ed25519_dalek::SigningKey::from_bytes(&TEST_KEY_SEED);
+    let flow_above = ed25519_dalek::SigningKey::from_bytes(&[61; 32]);
+    let admin_above = ed25519_dalek::SigningKey::from_bytes(&[62; 32]);
+    let root = format!("wy/{SITE}/dataflows");
+    let trusted = |key: &ed25519_dalek::SigningKey, subject| LimitedKey {
+        key: key.verifying_key(),
+        cap: Perm::Config,
+        scopes: vec![root.clone()],
+        subject,
+    };
+    let mut lcfg = LinkConfig::new(SITE, "dataflows");
+    lcfg.root = Some(root.clone());
+    lcfg.admin_keys = vec![admin.verifying_key()];
+    lcfg.limited_keys = vec![
+        trusted(&flow_above, Subject::flows()),
+        trusted(&admin_above, Subject::Any),
+    ];
+    let engine = wyrm_link_sdk::spawn::<Engine>(
+        session.clone(),
+        lcfg,
+        EngineStart {
+            host: FlowHost::open(&dir, b"flow-test-hmac-key", SITE).unwrap(),
+            admin_keys: vec![admin.verifying_key()],
+            proof_keys: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let client = |key: &ed25519_dalek::SigningKey, sub: &str| {
+        WyrmClient::new(session.clone())
+            .with_tokens(Arc::new(SigningTokens::new(key.clone(), SITE).subject(sub)))
+            .with_timeout(Duration::from_secs(3))
+    };
+    // a flow with no source and no command target: it needs no proof and no `auth`
+    let idle = |id: &str| {
+        map(&[
+            ("id", s(id)),
+            ("version", Value::UInt(1)),
+            (
+                "nodes",
+                map(&[(
+                    "a",
+                    map(&[("type", s("number")), ("value", Value::UInt(2))]),
+                )]),
+            ),
+            ("edges", arr(&[])),
+        ])
+    };
+    let deploy = |id: &str| map(&[("def", idle(id)), ("proofs", map(&[]))]);
+    // any subject through the upstream's admin key, as before
+    client(&admin_above, "user:ann@top")
+        .invoke_one(&root, "deploy", deploy("one"))
+        .await
+        .unwrap();
+    let block = map(&[
+        ("name", s("b")),
+        ("def", map(&[("nodes", map(&[])), ("edges", arr(&[]))])),
+    ]);
+    let root_actions = [
+        ("deploy", deploy("two")),
+        ("put_block", block),
+        ("put_artifact", map(&[("bytes", Value::Bytes(vec![0; 8]))])),
+        ("validate", map(&[("def", idle("two"))])),
+        ("list_blocks", map(&[])),
+        ("remove_block", map(&[("name", s("b"))])),
+    ];
+    // the flow key under a subject that is no flow's: refused before the engine reads it
+    for sub in ["user:x", "user:ann@top", "link:rec", "ai:x", ""] {
+        let c = client(&flow_above, sub);
+        for (action, args) in &root_actions {
+            let e = c.invoke_one(&root, action, args.clone()).await.unwrap_err();
+            assert!(e.is(Status::PermissionDenied), "{sub:?} {action}: {e}");
+        }
+        for action in ["stop", "remove", "rollback", "trigger"] {
+            let e = c
+                .invoke_one(&format!("{root}/one"), action, map(&[]))
+                .await
+                .unwrap_err();
+            assert!(e.is(Status::PermissionDenied), "{sub:?} one/{action}: {e}");
+        }
+    }
+    // under a flow's subject: the root actions are still refused, a flow is stopped and started
+    let flow = client(&flow_above, "flow:fleet@top");
+    for (action, args) in &root_actions {
+        let e = flow
+            .invoke_one(&root, action, args.clone())
+            .await
+            .unwrap_err();
+        assert!(e.is(Status::PermissionDenied), "flow {action}: {e}");
+    }
+    for action in ["stop", "start"] {
+        flow.invoke_one(&format!("{root}/one"), action, map(&[]))
+            .await
+            .unwrap();
+    }
+    // nothing of the refused calls was kept: the library holds no block
+    let blocks = client(&admin, "user:admin")
+        .invoke_one(&root, "list_blocks", map(&[]))
+        .await
+        .unwrap();
+    assert!(
+        !matches!(&blocks, Some(Value::Array(rows)) if !rows.is_empty()),
+        "{blocks:?}"
+    );
+    engine.stop().await;
+}
+
 /// `config` on `dataflows/**` alone does not let a flow command devices: the
 /// deployer proves its own rights on every target.
 #[tokio::test(flavor = "multi_thread")]

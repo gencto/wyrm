@@ -197,28 +197,10 @@ impl Admin {
                     .collect(),
             ),
         );
-        // `[key, cap, scopes]`; a key bound to one subject goes in
-        // `bound_keys` as `[key, cap, scopes, subject]`: a link built
-        // before subjects ignores that field and so never trusts it.
-        let entry = |l: &wyrm_link_sdk::LimitedKey| {
-            let mut e = vec![
-                Value::Bytes(l.key.to_bytes().to_vec()),
-                Value::UInt(l.cap.code().into()),
-                Value::Array(l.scopes.iter().cloned().map(Value::Str).collect()),
-            ];
-            e.extend(l.subject.clone().map(Value::Str));
-            Value::Array(e)
-        };
-        let (bound, free): (Vec<_>, Vec<_>) =
-            limited_keys.iter().partition(|l| l.subject.is_some());
-        reply.insert(
-            "limited_keys".into(),
-            Value::Array(free.into_iter().map(entry).collect()),
-        );
-        reply.insert(
-            "bound_keys".into(),
-            Value::Array(bound.into_iter().map(entry).collect()),
-        );
+        let (free, bound, prefixed) = hello_keys(&limited_keys);
+        reply.insert("limited_keys".into(), Value::Array(free));
+        reply.insert("bound_keys".into(), Value::Array(bound));
+        reply.insert("prefix_keys".into(), Value::Array(prefixed));
         reply.insert(
             "grants".into(),
             Value::Array(
@@ -695,5 +677,83 @@ impl Admin {
                 now_us(),
             )
             .await
+    }
+}
+
+/// The limited keys of a `hello` reply, as its three fields `limited_keys`, `bound_keys` and
+/// `prefix_keys`. An entry is `[key, cap, scopes]`; a key bound to one subject goes in
+/// `bound_keys` as `[key, cap, scopes, subject]` (a link built before subjects ignores that
+/// field and so never trusts it); a key bound to the subjects of one prefix goes in
+/// `prefix_keys` as `[key, cap, scopes, prefix]` and once more in `limited_keys` without its
+/// prefix: a link built before that field trusts the key as it did (for any subject), a link
+/// that knows it drops the copy and trusts the key for its subjects alone.
+fn hello_keys(keys: &[wyrm_link_sdk::LimitedKey]) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+    use wyrm_link_sdk::Subject;
+    let entry = |l: &wyrm_link_sdk::LimitedKey, subject: Option<&str>| {
+        let mut e = vec![
+            Value::Bytes(l.key.to_bytes().to_vec()),
+            Value::UInt(l.cap.code().into()),
+            Value::Array(l.scopes.iter().cloned().map(Value::Str).collect()),
+        ];
+        e.extend(subject.map(Value::from));
+        Value::Array(e)
+    };
+    let (mut free, mut bound, mut prefixed) = (Vec::new(), Vec::new(), Vec::new());
+    for l in keys {
+        match &l.subject {
+            Subject::Any => free.push(entry(l, None)),
+            Subject::Is(s) => bound.push(entry(l, Some(s))),
+            // no prefix is no binding
+            Subject::Prefix(p) if p.is_empty() => free.push(entry(l, None)),
+            Subject::Prefix(p) => {
+                free.push(entry(l, None));
+                prefixed.push(entry(l, Some(p)));
+            }
+        }
+    }
+    (free, bound, prefixed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wyrm_link_sdk::{LimitedKey, Subject};
+
+    /// `hello` sends a key in the field of its binding; a key bound to a prefix also as a
+    /// free entry, for a link built before `prefix_keys`.
+    #[test]
+    fn hello_sorts_keys_by_their_binding() {
+        let key = |seed: u8, subject: Subject| LimitedKey {
+            key: ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+            cap: Perm::Write,
+            scopes: vec!["wy/s/downstream".into()],
+            subject,
+        };
+        let keys = [
+            key(1, Subject::Any),
+            key(2, Subject::Is("link:rec".into())),
+            key(3, Subject::flows()),
+            key(4, Subject::Prefix(String::new())),
+        ];
+        let (free, bound, prefixed) = hello_keys(&keys);
+        let entry = |k: &LimitedKey, subject: Option<&str>| {
+            let mut e = vec![
+                Value::Bytes(k.key.to_bytes().to_vec()),
+                Value::UInt(Perm::Write.code().into()),
+                Value::Array(vec![Value::from("wy/s/downstream")]),
+            ];
+            e.extend(subject.map(Value::from));
+            Value::Array(e)
+        };
+        assert_eq!(
+            free,
+            [
+                entry(&keys[0], None),
+                entry(&keys[2], None),
+                entry(&keys[3], None)
+            ]
+        );
+        assert_eq!(bound, [entry(&keys[1], Some("link:rec"))]);
+        assert_eq!(prefixed, [entry(&keys[2], Some("flow:"))]);
     }
 }

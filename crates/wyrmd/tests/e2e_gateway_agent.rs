@@ -611,7 +611,7 @@ async fn user_cli_offline_only() {
 
 /// ADR 0005: an agent link gets a signing key as a link secret, and every
 /// other link trusts it capped at `write` and only under the agent's
-/// `allowed_prefixes` (the `hello` reply carries it in `limited_keys`, not in
+/// `allowed_prefixes` (the `hello` reply carries it in `bound_keys`, not in
 /// `admin_keys`). Agent links cannot be external.
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_key_is_trusted_capped_at_write() {
@@ -651,12 +651,26 @@ async fn agent_key_is_trusted_capped_at_write() {
     let Some(Value::Array(limited)) = m.get("limited_keys") else {
         panic!("limited_keys")
     };
-    // capped at write and scoped to the agent's allowed_prefixes
+    let Some(Value::Array(bound)) = m.get("bound_keys") else {
+        panic!("bound_keys")
+    };
+    // capped at write, scoped to the agent's allowed_prefixes and bound to its subject
     let write = Value::UInt(wyrm_core::Perm::Write.code().into());
     let scopes = Value::Array(vec![Value::from("wy/e2e/downstream/mock")]);
     assert!(
-        limited.contains(&Value::Array(vec![agent, write, scopes])),
-        "{limited:?}"
+        bound.contains(&Value::Array(vec![
+            agent.clone(),
+            write,
+            scopes,
+            Value::from("ai:ai")
+        ])),
+        "{bound:?}"
+    );
+    assert!(
+        !limited
+            .iter()
+            .any(|e| matches!(e, Value::Array(e) if e.first() == Some(&agent))),
+        "never for any subject: {limited:?}"
     );
     // an external agent link is refused
     let c = env.client().await;

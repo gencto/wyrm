@@ -1107,17 +1107,26 @@ fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
 }
 
 /// Whether a caller of this engine may run `action` on `path` (ADR 0075, amendment
-/// 2026-12-21): a flow of an upstream site (`flow:…`, by a key this engine trusts only within
-/// its limits) only starts, stops, reloads or removes a flow; every other caller as its level
-/// says. A flow token never carries a person's `auth` and its signer is never a proof key, so a
-/// deploy, a rollback or a trigger from it would be refused further on all the same; this says
-/// so first, and keeps it from the library and the artifacts as well.
+/// 2026-12-21): a flow of an upstream site only starts, stops, reloads or removes a flow; every
+/// other caller as its level says. A flow token never carries a person's `auth` and its signer
+/// is never a proof key, so a deploy, a rollback or a trigger from it would be refused further
+/// on all the same; this says so first, and keeps it from the library and the artifacts as
+/// well.
+///
+/// The caller is such a flow by the key that signed its token, not by what the token says: a
+/// key this engine trusts only within its limits and only for the subjects of flows
+/// ([`wyrm_link_sdk::Subject::flows`], as `Control::upstream_flow_trust` gives the flow keys
+/// from above; the SDK refuses a token of such a key with another `sub` before this runs).
+/// And a limited signer that names a flow is taken at its word: the name only ever narrows.
 fn flow_from_above_may(path: &str, action: &str, who: &Caller) -> Result<(), LinkError> {
-    let from_flow = who.signer.is_some()
-        && who
-            .claims
-            .as_ref()
-            .is_some_and(|c| c.sub.starts_with("flow:"));
+    use wyrm_link_sdk::auth::FLOW_PREFIX;
+    let from_flow = who.signer.as_ref().is_some_and(|signer| {
+        signer.bound_to(FLOW_PREFIX)
+            || who
+                .claims
+                .as_ref()
+                .is_some_and(|c| c.sub.starts_with(FLOW_PREFIX))
+    });
     if !from_flow || (!path.is_empty() && FlowActionBelow::from_name(action).is_some()) {
         return Ok(());
     }
@@ -2457,6 +2466,22 @@ mod tests {
             flow_from_above_may("", "deploy", &who).unwrap();
             flow_from_above_may("f", "trigger", &who).unwrap();
         }
+        // the signer decides, not the name: a caller whose token a flow key signed is a flow
+        // whatever its subject says (the SDK refuses such a token; this holds without it)
+        let mut named = deployer_caller("user:u@top", true);
+        if let Some(signer) = named.signer.as_mut() {
+            signer.subjects = vec![wyrm_link_sdk::Subject::flows()];
+        }
+        for (path, a) in [("", "deploy"), ("", "put_block"), ("f", "trigger")] {
+            let e = flow_from_above_may(path, a, &named).unwrap_err();
+            assert_eq!(e.status, Status::PermissionDenied, "{path} {a}");
+        }
+        flow_from_above_may("f", "stop", &named).unwrap();
+        // a key bound to other subjects (the gateway's users) is no flow
+        if let Some(signer) = named.signer.as_mut() {
+            signer.subjects = vec![wyrm_link_sdk::Subject::users()];
+        }
+        flow_from_above_may("", "deploy", &named).unwrap();
     }
 
     /// ADR 0075, amendment 2026-12-21: what keeps a flow from above from giving a flow here
@@ -2528,7 +2553,7 @@ mod tests {
         }
         c.perm = Perm::Config;
         if from_above {
-            c.signer = Some(vec![("wy/s/dataflows".into(), Perm::Config)]);
+            c.signer = Some(vec![("wy/s/dataflows".into(), Perm::Config)].into());
         }
         c
     }
@@ -2550,7 +2575,7 @@ mod tests {
                 key: above.verifying_key(),
                 cap: Perm::Config,
                 scopes: vec!["wy/s/downstream".into()],
-                subject: None,
+                subject: wyrm_link_sdk::Subject::Any,
             }]);
         let below = vec!["d".to_owned()];
         let trust = ProofTrust {

@@ -84,7 +84,7 @@ fn limited(n: usize) -> (Vec<LimitedKey>, Vec<SigningKey>) {
             key: s.verifying_key(),
             cap: Perm::Write,
             scopes: vec!["wy/bench/downstream".to_owned()],
-            subject: None,
+            subject: wyrm_link_sdk::Subject::Any,
         })
         .collect();
     (keys, signers)

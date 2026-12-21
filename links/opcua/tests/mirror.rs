@@ -103,7 +103,7 @@ async fn source(h: &H) -> LinkHandle<Src> {
         key: key.verifying_key(),
         cap: Perm::Write,
         scopes: vec![SRC.to_owned()],
-        subject: Some("link:opcua".to_owned()),
+        subject: wyrm_link_sdk::Subject::Is("link:opcua".to_owned()),
     }];
     wyrm_link_sdk::spawn::<Src>(h.session().clone(), cfg, ())
         .await

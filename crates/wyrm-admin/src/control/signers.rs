@@ -105,7 +105,8 @@ impl Control {
     /// `allow_config` and `allow_flow_config` (a relayed site's key reaches us only if every hop
     /// passed it on). Apart from [`Control::upstream_trust`], which the engine's proof keys and
     /// the readers of `auth` also take: a flow key from above reaches the admin, the links, the
-    /// storage and the engine's own actions, never a deploy proof or a caller's `auth`.
+    /// storage and the engine's own actions, never a deploy proof or a caller's `auth`. Each is
+    /// bound to the subjects of flows (`flow:…`): its token with another `sub` is refused.
     pub fn upstream_flow_trust(&self, section: &str) -> Vec<wyrm_link_sdk::LimitedKey> {
         if SectionOfFlowConfig::from_name(section).is_none() {
             return Vec::new();
@@ -124,7 +125,10 @@ impl Control {
                 key,
                 cap: Perm::Config,
                 scopes: vec![scope.clone()],
-                subject: None,
+                // a flow key signs for flows alone: a token of it that names anyone else
+                // is refused by every responder that trusts it (ADR 0046, amendment
+                // 2026-12-21)
+                subject: wyrm_link_sdk::Subject::flows(),
             })
             .collect()
     }
@@ -160,7 +164,9 @@ impl Control {
                     key,
                     cap,
                     scopes: vec![scope.clone()],
-                    subject: None,
+                    // an upstream's admin and gateway keys come in one set, and an
+                    // admin key signs for any subject: not bound
+                    subject: wyrm_link_sdk::Subject::Any,
                 })
                 .collect::<Vec<_>>()
         };
@@ -494,7 +500,14 @@ mod tests {
             for k in &keys {
                 assert_eq!(k.cap, Perm::Config);
                 assert_eq!(k.scopes, [format!("wy/s/{section}")]);
+                // only for the subjects of flows
+                assert_eq!(k.subject, wyrm_link_sdk::Subject::flows());
             }
+            // the keys of people from above sign for any subject
+            assert!(ctl
+                .upstream_trust(section)
+                .iter()
+                .all(|k| k.subject == wyrm_link_sdk::Subject::Any));
         }
         // never on another section, never as a deploy proof (the engine's proof keys are
         // `upstream_trust`) or a reader of `auth` (`section_keys`)

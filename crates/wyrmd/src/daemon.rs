@@ -31,13 +31,15 @@ fn control_config(
         key: flows.verifying_key(),
         cap: wyrm_core::Perm::Write,
         scopes: devices.clone(),
-        subject: None,
+        // the engine signs for its flows alone (`flow:<id>`)
+        subject: wyrm_link_sdk::Subject::flows(),
     }];
     link_keys.extend(gateway.map(|g| wyrm_link_sdk::LimitedKey {
         key: g.verifying_key(),
         cap: wyrm_core::Perm::Config,
         scopes: devices.clone(),
-        subject: None,
+        // and the gateway for its users (`user:<name>`)
+        subject: wyrm_link_sdk::Subject::users(),
     }));
     Ok(ControlConfig {
         site: cfg.site.clone(),

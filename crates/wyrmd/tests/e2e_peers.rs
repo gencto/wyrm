@@ -2340,6 +2340,51 @@ async fn flows_configure_brokers_below() {
         (flow_state("edge").await == Some(Value::UInt(1))).then_some(())
     })
     .await;
+    // ADR 0046, amendment 2026-12-21: edge trusts central's flow key for the subjects of
+    // flows alone. The same key under a person's subject gets nothing in any section of edge.
+    let flow_seed = std::fs::read_to_string(dirs["central"].join("flows/flow.key")).unwrap();
+    let flow_seed: [u8; 32] = hex::decode(flow_seed.trim()).unwrap().try_into().unwrap();
+    let on_edge = loopback_session(tcp["edge"]).await;
+    let as_subject = |sub: &str| {
+        let key = ed25519_dalek::SigningKey::from_bytes(&flow_seed);
+        WyrmClient::new(on_edge.clone())
+            .with_tokens(Arc::new(SigningTokens::new(key, "edge").subject(sub)))
+            .with_timeout(Duration::from_secs(3))
+    };
+    let none = || Value::Map(BTreeMap::new());
+    // a path of its own: the flow `se` writes `fleet/limit` every second
+    let probe = |v: u64| {
+        Value::Map(BTreeMap::from([
+            ("path".to_owned(), Value::from("fleet/probe")),
+            ("value".to_owned(), Value::UInt(v)),
+        ]))
+    };
+    as_subject("flow:probe@central")
+        .invoke_one("wy/edge/storage", "publish", probe(8))
+        .await
+        .expect("the flow key signs for a flow");
+    for sub in ["user:root@central", "user:x", "link:probe"] {
+        let person = as_subject(sub);
+        for (key, action, args) in [
+            ("wy/edge/storage", "publish", probe(9)),
+            ("wy/edge/dataflows", "list_blocks", none()),
+            ("wy/edge/dataflows/local", "start", none()),
+            ("wy/edge/sys", "get_permissions", none()),
+        ] {
+            let e = person
+                .invoke_one(key, action, args)
+                .await
+                .expect_err("a flow key under another subject");
+            assert!(
+                e.is(wyrm_core::Status::PermissionDenied),
+                "{sub} {key} {action}: {e}"
+            );
+        }
+    }
+    assert_eq!(
+        last_val(&c, "wy/edge/storage/fleet/probe").await,
+        Some(Value::UInt(8))
+    );
     for id in ["se", "dse"] {
         eventually(&format!("{id}'s commands answered"), 20, || async {
             (flow_commands(&c, id, "ok").await > 0).then_some(())

@@ -711,7 +711,7 @@ async fn writes_reach_a_downstream_site() {
             key: env.gw.verifying_key(),
             cap: Perm::Write,
             scopes: vec!["wy/edge/downstream".into()],
-            subject: None,
+            subject: wyrm_link_sdk::Subject::Any,
         }]
     };
     let mut lc = LinkConfig::new("edge", "mock");

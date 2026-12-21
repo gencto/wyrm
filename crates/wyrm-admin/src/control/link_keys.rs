@@ -37,7 +37,7 @@ impl Control {
             key: self.requester_key_of(SCHEDULER_LINK)?,
             cap: Perm::Write,
             scopes: vec![format!("wy/{}/downstream", self.cfg.site)],
-            subject: Some(format!("link:{SCHEDULER_LINK}")),
+            subject: wyrm_link_sdk::Subject::Is(format!("link:{SCHEDULER_LINK}")),
         })
     }
 
@@ -51,7 +51,7 @@ impl Control {
             key: self.requester_key_of(DQL_LINK)?,
             cap: Perm::Write,
             scopes: vec![format!("wy/{}/downstream", self.cfg.site)],
-            subject: Some(format!("link:{DQL_LINK}")),
+            subject: wyrm_link_sdk::Subject::Is(format!("link:{DQL_LINK}")),
         })
     }
 
@@ -88,7 +88,8 @@ impl Control {
     /// mirror checks who defines it, ADR 0066). The verifier caps `auth` to what a signer is
     /// trusted with, so the keys trusted there already (the storage link and the flow engine
     /// trust them: the gateway's at config, the upstream brokers' as `upstream_trust` says) are
-    /// trusted on those sections here too; the flow and agent keys are not. The link answers
+    /// trusted on those sections here too, the gateway's only for the subjects of its users;
+    /// the flow and agent keys are not. The link answers
     /// only under `downstream/<id>`, so these entries widen no request it accepts, only the
     /// `auth` it reads.
     pub(super) fn section_keys(
@@ -120,7 +121,8 @@ impl Control {
                 key,
                 cap: Perm::Config,
                 scopes: scopes.clone(),
-                subject: None,
+                // the gateway signs for its users alone (`user:<name>`)
+                subject: wyrm_link_sdk::Subject::users(),
             })
             .collect();
         for (section, _) in &sections {
@@ -143,7 +145,7 @@ impl Control {
                     key,
                     cap: g.perm,
                     scopes: vec![g.path.replace("{site}", &self.cfg.site)],
-                    subject: Some(format!("link:{}", d.id)),
+                    subject: wyrm_link_sdk::Subject::Is(format!("link:{}", d.id)),
                 });
             }
         }
@@ -179,7 +181,7 @@ impl Control {
                     key: self.requester_key_of(&def.link)?,
                     cap: Perm::Read,
                     scopes: vec![crate::history::sink_key(&self.cfg.site, name)],
-                    subject: Some(format!("link:{}", def.link)),
+                    subject: wyrm_link_sdk::Subject::Is(format!("link:{}", def.link)),
                 })
             })
             .collect()
