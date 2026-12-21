@@ -47,6 +47,43 @@ pub(super) struct Slot {
     pub(super) error: Option<String>,
 }
 
+/// The structural fields of a node's params `m` (`kind`, `display`,
+/// `enabled`, `name`), taken by the record reader `f`; what it leaves in `m`
+/// is the driver's params.
+pub(super) fn structural<T>(m: &mut Map, f: impl FnOnce(&mut Record) -> T) -> T {
+    let mut r = Record::of(std::mem::take(m));
+    let out = f(&mut r);
+    *m = r.rest();
+    out
+}
+
+/// The text that names a node kind.
+fn kind_name(v: &mut Value) -> std::result::Result<String, decode::Fault> {
+    <String as decode::ArgValue>::from_value(v).or(Err(decode::Fault::Type("a name")))
+}
+
+/// `kind` taken out of `m` on a level with several kinds, where it is
+/// structural: absent, `null` or on a level with one kind → `None`; anything
+/// but text is refused (and still taken).
+pub(super) fn take_kind(
+    lvl: &dyn Lvl,
+    m: &mut Map,
+) -> std::result::Result<Option<String>, decode::DecodeError> {
+    match multi_kind(lvl) {
+        true => structural(m, |r| r.opt_with("kind", kind_name)),
+        false => Ok(None),
+    }
+}
+
+/// A switch of the tree (`enabled`, `poll_unsubscribed`) taken out of `m`: on
+/// unless it is `false`; a value of another type leaves it on.
+pub(super) fn on_unless_false(m: &mut Map, name: &str) -> bool {
+    structural(m, |r| r.opt::<bool>(name))
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
 /// Field of a connection, device or point that names it for people
 /// (ADR 0042): structural like `kind`, so no driver param may use it.
 pub const DISPLAY: &str = "display";
@@ -57,22 +94,21 @@ pub const MAX_DISPLAY: usize = 128;
 /// `display` taken out of `m`: absent → `None`, `null` or empty text →
 /// `Some(None)` (clear it), text → `Some(Some(..))` (trimmed).
 pub(super) fn take_display(m: &mut Map) -> Result<Option<Option<String>>> {
-    match m.remove(DISPLAY) {
-        None => Ok(None),
-        Some(Value::Null) => Ok(Some(None)),
-        Some(Value::Str(t)) => {
-            let t = t.trim();
-            if t.len() > MAX_DISPLAY {
-                return Err(LinkError::invalid_parameter(format!(
-                    "{DISPLAY}: at most {MAX_DISPLAY} bytes"
-                )));
-            }
-            Ok(Some((!t.is_empty()).then(|| t.to_owned())))
-        }
-        Some(_) => Err(LinkError::invalid_parameter(format!(
-            "{DISPLAY}: expected text"
-        ))),
+    // a `null` that is there clears the name, so it is told from absent
+    let Some(v) = structural(m, |r| r.present(DISPLAY)) else {
+        return Ok(None);
+    };
+    if matches!(v, Value::Null) {
+        return Ok(Some(None));
     }
+    let t: String = decode::item(DISPLAY, v)?;
+    let t = t.trim();
+    if t.len() > MAX_DISPLAY {
+        return Err(LinkError::invalid_parameter(format!(
+            "{DISPLAY}: at most {MAX_DISPLAY} bytes"
+        )));
+    }
+    Ok(Some((!t.is_empty()).then(|| t.to_owned())))
 }
 
 /// `m` with the name for people beside the params (tree, export).
@@ -96,10 +132,8 @@ impl Slot {
         let mut m = map_of(&raw);
         // A stored or imported name that is not text is dropped, not fatal.
         let display = take_display(&mut m).ok().flatten().flatten();
-        let given = match multi_kind(lvl).then(|| m.remove("kind")).flatten() {
-            Some(Value::Str(k)) => k,
-            _ => String::new(),
-        };
+        // A stored kind that is not text is dropped too: the first kind is tried.
+        let given = take_kind(lvl, &mut m).ok().flatten().unwrap_or_default();
         let raw = Value::Map(m);
         match lvl.parse(&given, &raw) {
             Ok(cfg) => Self {

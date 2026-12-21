@@ -48,6 +48,30 @@ fn stand_in(s: &ParamSpec) -> Value {
     }
 }
 
+/// The arguments of `import`: `{json, name?, overwrite?}`.
+struct Import {
+    json: String,
+    /// `None` when absent or empty: the exported name.
+    name: Option<String>,
+    overwrite: bool,
+}
+
+impl Import {
+    /// A name that is no field is refused: a typo must not pass.
+    fn read(args: &Value) -> Result<Self> {
+        let mut r = Record::of(map_of(args));
+        let a = Self {
+            json: r.req("json")?,
+            name: r.opt::<String>("name")?.filter(|n| !n.is_empty()),
+            overwrite: r.or("overwrite", false)?,
+        };
+        match r.rest().into_keys().next() {
+            Some(k) => Err(LinkError::invalid_parameter(format!("{k}: unknown field"))),
+            None => Ok(a),
+        }
+    }
+}
+
 /// An imported node's params at `at`, validated like `add_*`, without
 /// secrets: every secret the text names, and every required one, is listed
 /// in `reenter` as `<at>.<param>` (it is entered again with `edit`).
@@ -59,15 +83,9 @@ pub(super) fn import_params(
 ) -> Result<Value> {
     let bad = |e: LinkError| LinkError::invalid_parameter(format!("{at}: {}", e.message));
     let mut m = params.clone();
-    let kind = match multi_kind(lvl).then(|| m.remove("kind")).flatten() {
-        None => String::new(),
-        Some(Value::Str(k)) => k,
-        Some(_) => {
-            return Err(LinkError::invalid_parameter(format!(
-                "{at}: kind: expected a name"
-            )))
-        }
-    };
+    let kind = take_kind(lvl, &mut m)
+        .map_err(|e| LinkError::invalid_parameter(format!("{at}: {e}")))?
+        .unwrap_or_default();
     let resolved = if kind.is_empty() {
         lvl.kinds().first().map(|k| k.id).unwrap_or("").to_owned()
     } else {
@@ -430,38 +448,18 @@ impl Core {
     /// `import {json, name?, overwrite?}`: a connection at the root, a
     /// device into a connection, a folder into a device or folder.
     pub(super) async fn import(&mut self, at: &At<'_>, args: &Value) -> Result<Value> {
-        let m = map_of(args);
-        if let Some(k) = m
-            .keys()
-            .find(|k| !matches!(k.as_str(), "json" | "name" | "overwrite"))
-        {
-            return Err(LinkError::invalid_parameter(format!("{k}: unknown field")));
-        }
-        let Some(Value::Str(text)) = m.get("json") else {
-            return Err(LinkError::invalid_parameter("json: required"));
-        };
-        let name = match m.get("name") {
-            None | Some(Value::Null) => None,
-            Some(Value::Str(s)) if s.is_empty() => None,
-            Some(Value::Str(s)) => Some(s.clone()),
-            Some(_) => return Err(LinkError::invalid_parameter("name: expected a string")),
-        };
-        let overwrite = match m.get("overwrite") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(b)) => *b,
-            Some(_) => {
-                return Err(LinkError::invalid_parameter(
-                    "overwrite: expected true or false",
-                ))
-            }
-        };
+        let Import {
+            json: text,
+            name,
+            overwrite,
+        } = Import::read(args)?;
         let top = match at {
             At::Root => branch::Level::Connection,
             At::Conn(_) => branch::Level::Device,
             At::Dev(..) | At::Folder(..) if self.drv.folders() => branch::Level::Folder,
             _ => return Err(LinkError::not_supported("import here")),
         };
-        let node = branch::parse(text, self.drv.name(), self.drv.folders(), &[top])?;
+        let node = branch::parse(&text, self.drv.name(), self.drv.folders(), &[top])?;
         self.import_node(at, node, name, overwrite).await
     }
 
@@ -508,9 +506,8 @@ impl Core {
         for n in nodes {
             node_keys(&n, "", &mut created);
             let reply = self.import_node(&At::Root, n, None, false).await?;
-            if let Some(Value::Array(r)) = map_of(&reply).remove("reenter") {
-                reenter.extend(r);
-            }
+            // the reply of `import_node`: `{name, reenter}`
+            reenter.extend(Record::new(reply)?.list("reenter", |_, v| Ok(v))?);
         }
         report.insert("created".into(), Value::Array(created));
         report.insert("reenter".into(), Value::Array(reenter));

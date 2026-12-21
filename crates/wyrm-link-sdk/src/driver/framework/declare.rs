@@ -3,13 +3,23 @@
 
 use super::*;
 
-/// Actions of the framework; a driver action may not use these names.
-const FRAMEWORK_ACTIONS: [&str; 9] = [
-    "edit", "remove", "restart", "start", "stop", "export", "rescan", "copy", "import",
-];
+wyrm_core::name_enum! {
+    /// Actions of the framework; a driver action may not use these names.
+    pub(super) enum FrameworkAction as "framework action" without codec {
+        Edit => "edit",
+        Remove => "remove",
+        Restart => "restart",
+        Start => "start",
+        Stop => "stop",
+        Export => "export",
+        Rescan => "rescan",
+        Copy => "copy",
+        Import => "import",
+    }
+}
 
 fn framework_action(name: &str) -> bool {
-    name.starts_with("add_") || FRAMEWORK_ACTIONS.contains(&name)
+    name.starts_with("add_") || FrameworkAction::from_name(name).is_some()
 }
 
 /// The names a driver that names imported nodes (a root import) should
@@ -25,7 +35,7 @@ pub fn reserved_names<D: Driver>() -> Vec<&'static str> {
     if D::DIAGNOSTICS {
         v.extend(diag::names(D::DIAG_EXTRA));
     }
-    v.extend(FRAMEWORK_ACTIONS);
+    v.extend(FrameworkAction::NAMES);
     v
 }
 
@@ -341,13 +351,10 @@ pub(super) fn import_form() -> ActionMeta {
 
 /// Split `{name, ..params}` action args.
 pub(super) fn split_name(args: &Value) -> Result<(String, Value)> {
-    let mut m = map_of(args);
-    let name = match m.remove("name") {
-        Some(Value::Str(s)) => s,
-        _ => return Err(LinkError::invalid_parameter("name: required")),
-    };
+    let mut r = Record::of(map_of(args));
+    let name: String = r.req("name")?;
     valid_name(&name)?;
-    Ok((name, Value::Map(m)))
+    Ok((name, Value::Map(r.rest())))
 }
 
 /// Remove structural keys from a node config map.
@@ -356,5 +363,5 @@ pub(super) fn take(m: &mut Map, key: &str) -> Option<Value> {
 }
 
 pub(super) fn is_enabled(m: &mut Map) -> bool {
-    !matches!(take(m, "enabled"), Some(Value::Bool(false)))
+    on_unless_false(m, "enabled")
 }
