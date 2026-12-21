@@ -52,17 +52,31 @@ impl Def {
     }
 }
 
+/// Why the store's index or a stored definition does not read.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("{0}")]
+    Codec(#[from] codec::CodecError),
+    #[error("{0}")]
+    Record(#[from] wyrm_core::decode::DecodeError),
+    #[error("not in the store")]
+    Missing,
+}
+
+pub use crate::decode::ExportError;
+
 fn store_err(e: impl std::fmt::Display) -> AppError {
     AppError::new(Status::InternalError, e.to_string())
 }
 
-pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
+pub fn load_index(host: &dyn Host) -> Result<Vec<String>, StoreError> {
     let Some(b) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    let v = codec::from_slice::<Value>(&b).map_err(|e| e.to_string())?;
-    wyrm_core::decode::list("index", v, |path, v| wyrm_core::decode::item(&path, v))
-        .map_err(|e| e.to_string())
+    let v = codec::from_slice::<Value>(&b)?;
+    Ok(wyrm_core::decode::list("index", v, |path, v| {
+        wyrm_core::decode::item(&path, v)
+    })?)
 }
 
 pub fn put_index(host: &mut dyn Host, ids: &[String]) -> Result<(), AppError> {
@@ -70,10 +84,10 @@ pub fn put_index(host: &mut dyn Host, ids: &[String]) -> Result<(), AppError> {
     host.store_put(INDEX, &codec::to_vec(&v).map_err(store_err)?)
 }
 
-pub fn load_def(host: &dyn Host, id: &str) -> Result<Def, String> {
-    let b = host.store_get(&key(id)).ok_or("not in the store")?;
-    let v = codec::from_slice::<Value>(&b).map_err(|e| e.to_string())?;
-    crate::decode::def(v).map_err(|e| e.to_string())
+pub fn load_def(host: &dyn Host, id: &str) -> Result<Def, StoreError> {
+    let b = host.store_get(&key(id)).ok_or(StoreError::Missing)?;
+    let v = codec::from_slice::<Value>(&b)?;
+    Ok(crate::decode::def(v)?)
 }
 
 pub fn put_def(host: &mut dyn Host, def: &Def) -> Result<(), AppError> {
@@ -100,8 +114,8 @@ pub fn to_json(def: &Def) -> String {
     .to_string()
 }
 
-pub fn from_json(s: &str) -> Result<Def, String> {
-    crate::decode::export(s).map_err(|e| e.to_string())
+pub fn from_json(s: &str) -> Result<Def, ExportError> {
+    crate::decode::export(s)
 }
 
 #[cfg(test)]
@@ -138,7 +152,10 @@ mod tests {
         assert!(from_json("{}").is_err());
         // a field of the wrong type is refused with its name, never read as a default
         let bad = to_json(&d).replace("\"enabled\":false", "\"enabled\":\"no\"");
-        assert!(from_json(&bad).unwrap_err().starts_with("enabled:"));
+        assert!(from_json(&bad)
+            .unwrap_err()
+            .to_string()
+            .starts_with("enabled:"));
         let mut stored = d.to_value();
         if let Value::Map(m) = &mut stored {
             m.insert("publish".into(), Value::from("yes"));

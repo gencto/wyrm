@@ -21,6 +21,16 @@ use minicbor::{Decoder, Encoder};
 use wyrm_core::ptok::Grant;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Sample, Status, Value};
 
+wyrm_core::name_enum! {
+    /// The two segments of a path that name no node: the node itself and its parent. A key
+    /// segment passes `keyspace::validate_segment` with either, so a place that takes one
+    /// segment as a name, or walks a relative path, asks this set.
+    pub enum Dot as "dot segment" without codec {
+        This => ".",
+        Up => "..",
+    }
+}
+
 /// Handle of a timer set with [`Host::set_timer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TimerId(pub u64);

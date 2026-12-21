@@ -16,10 +16,12 @@
 pub mod cel;
 pub mod dsa;
 pub mod engine;
+pub mod error;
 pub mod parse;
 pub mod pattern;
 
 pub use engine::{Effect, Engine, Handle, Limits, Progress, Status};
+pub use error::{CelError, DsaError, KeyError, LexError, PatternError, ResolveError};
 pub use parse::{parse, ParseError, Plan};
 
 use std::collections::BTreeMap;

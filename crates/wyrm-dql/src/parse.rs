@@ -4,8 +4,48 @@
 
 use std::collections::BTreeSet;
 
-use crate::cel::{Expr, META_FIELDS};
+use crate::cel::{Expr, MetaField, RowVar};
+use crate::error::LexError;
 use crate::pattern::{check_key, Pattern, Seg};
+
+wyrm_core::name_enum! {
+    /// The commands of a pipeline, as a stage begins (case ignored).
+    pub(crate) enum Command as "command" without codec {
+        List => "list",
+        /// DSA's `lista`: the same as `list`.
+        Lista => "lista",
+        Path => "path",
+        Sublist => "sublist",
+        Option => "option",
+        Where => "where",
+        Filter => "filter",
+        Subscribe => "subscribe",
+        /// DSA's `child`: the same as `subscribe`.
+        Child => "child",
+        Expression => "expression",
+        Expr => "expr",
+        Rename => "rename",
+        Drop => "drop",
+        Invoke => "invoke",
+        Set => "set",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The names an `option` stage takes: WYRM's, and DSA's that are read and mean nothing here.
+    pub(crate) enum OptionKey as "option" without codec {
+        InvokeAllowNull => "invoke_allow_null",
+        /// DSA's spelling of `invoke_allow_null`.
+        InvokeAllowNullDsa => "invokeAllowNull",
+        ThrottleMs => "throttle_ms",
+        MaxRows => "max_rows",
+        TimeoutS => "timeout_s",
+        Qos => "qos",
+        TraverseBrokers => "traverseBrokers",
+        BrokersIncludeQuarantine => "brokersIncludeQuarantine",
+        ListActions => "listActions",
+    }
+}
 
 /// Longest query text, bytes.
 pub const MAX_TEXT: usize = 4096;
@@ -20,8 +60,8 @@ pub enum Part {
     Timestamp,
     /// The sample's quality name.
     Quality,
-    /// A field of the row's meta (`type`, `display`, …, see [`META_FIELDS`]).
-    Meta(String),
+    /// A field of the row's meta (`type`, `display`, …).
+    Meta(MetaField),
     /// `attr.<name>` of the row's meta.
     Attr(String),
 }
@@ -193,7 +233,7 @@ fn is_quote(c: char) -> bool {
 }
 
 /// Splits at `sep` outside quotes and brackets. With `sep = '|'` a `||` is not a separator.
-pub(crate) fn split_top(s: &str, sep: char) -> Result<Vec<String>, String> {
+pub(crate) fn split_top(s: &str, sep: char) -> Result<Vec<String>, LexError> {
     let mut out = Vec::new();
     let (mut cur, mut depth, mut quote) = (String::new(), 0i32, None::<char>);
     let cs: Vec<char> = s.chars().collect();
@@ -231,10 +271,10 @@ pub(crate) fn split_top(s: &str, sep: char) -> Result<Vec<String>, String> {
         i += 1;
     }
     if quote.is_some() {
-        return Err("a quote is not closed".into());
+        return Err(LexError::Quote);
     }
     if depth != 0 {
-        return Err("brackets do not match".into());
+        return Err(LexError::Brackets);
     }
     out.push(cur);
     Ok(out)
@@ -264,7 +304,7 @@ pub(crate) fn unquote(s: &str) -> String {
 }
 
 /// Words separated by whitespace or commas, quotes kept together.
-fn words(s: &str) -> Result<Vec<String>, String> {
+fn words(s: &str) -> Result<Vec<String>, LexError> {
     let mut out = Vec::new();
     let (mut cur, mut quote) = (String::new(), None::<char>);
     for c in s.chars() {
@@ -288,7 +328,7 @@ fn words(s: &str) -> Result<Vec<String>, String> {
         }
     }
     if quote.is_some() {
-        return Err("a quote is not closed".into());
+        return Err(LexError::Quote);
     }
     if !cur.is_empty() {
         out.push(cur);
@@ -361,17 +401,20 @@ fn sub_key(text: &str) -> Result<SubKey, String> {
         "value" => return row(Part::Value),
         "value.timestamp" => return row(Part::Timestamp),
         "value.quality" => return row(Part::Quality),
-        "$name" | ":displayName" | ":display" => return row(Part::Meta("display".into())),
-        ":name" => return row(Part::Meta("name".into())),
-        ":path" => return row(Part::Meta("path".into())),
-        ":actions" => return row(Part::Meta("actions".into())),
+        "$name" | ":displayName" | ":display" => return row(Part::Meta(MetaField::Display)),
+        ":name" => return row(Part::Meta(MetaField::Name)),
+        ":path" => return row(Part::Meta(MetaField::Path)),
+        ":actions" => return row(Part::Meta(MetaField::Actions)),
         _ => {}
     }
     if let Some(f) = text.strip_prefix('$') {
-        if META_FIELDS.contains(&f) {
-            return row(Part::Meta(f.to_owned()));
-        }
-        return Err(format!("{text}: a meta field ${}", META_FIELDS.join(", $")));
+        return match MetaField::from_name(f) {
+            Some(f) => row(Part::Meta(f)),
+            None => Err(format!(
+                "{text}: a meta field ${}",
+                MetaField::NAMES.join(", $")
+            )),
+        };
     }
     if let Some(a) = text.strip_prefix('@') {
         if a.is_empty() {
@@ -443,7 +486,7 @@ fn arg_of(text: &str) -> Result<Arg, String> {
             return Ok(Arg::Col(c.to_owned()));
         }
     }
-    Expr::compile(text).map(Arg::Expr)
+    Ok(Arg::Expr(Expr::compile(text)?))
 }
 
 fn invoke(arg: &str) -> Result<Sink, String> {
@@ -500,17 +543,22 @@ fn parse_options(arg: &str, o: &mut Options) -> Result<(), String> {
     for (k, v) in pairs(arg)? {
         let v = unquote(&v);
         let num = || v.parse::<u64>().map_err(|_| format!("{k}: a whole number"));
-        match k.as_str() {
-            "invoke_allow_null" | "invokeAllowNull" => {
+        match OptionKey::from_name(&k) {
+            Some(OptionKey::InvokeAllowNull | OptionKey::InvokeAllowNullDsa) => {
                 o.invoke_allow_null = v.parse().map_err(|_| format!("{k}: true or false"))?;
             }
-            "throttle_ms" => o.throttle_ms = num()?.min(3_600_000),
-            "max_rows" => o.max_rows = Some(num()? as usize),
-            "timeout_s" => o.timeout_s = Some(num()?),
+            Some(OptionKey::ThrottleMs) => o.throttle_ms = num()?.min(3_600_000),
+            Some(OptionKey::MaxRows) => o.max_rows = Some(num()? as usize),
+            Some(OptionKey::TimeoutS) => o.timeout_s = Some(num()?),
             // DSA options that mean nothing here: QoS belongs to the point (`cfg.qos`), a key
             // says which site it reads, and actions are not nodes
-            "qos" | "traverseBrokers" | "brokersIncludeQuarantine" | "listActions" => {}
-            _ => return Err(format!("{k}: an unknown option")),
+            Some(
+                OptionKey::Qos
+                | OptionKey::TraverseBrokers
+                | OptionKey::BrokersIncludeQuarantine
+                | OptionKey::ListActions,
+            ) => {}
+            None => return Err(format!("{k}: an unknown option")),
         }
     }
     Ok(())
@@ -578,7 +626,7 @@ pub fn parse(text: &str) -> Result<Plan, ParseError> {
     if text.len() > MAX_TEXT {
         return Err(whole(format!("a query is at most {MAX_TEXT} bytes")));
     }
-    let parts = split_top(text, '|').map_err(whole)?;
+    let parts = split_top(text, '|').map_err(|e| whole(e.into()))?;
     if parts.len() > MAX_STAGES {
         return Err(whole(format!("at most {MAX_STAGES} stages")));
     }
@@ -594,12 +642,18 @@ pub fn parse(text: &str) -> Result<Plan, ParseError> {
             .map(|(c, a)| (c, a.trim()))
             .unwrap_or((part, ""));
         let cmd = cmd.to_ascii_lowercase();
-        let stage = match cmd.as_str() {
-            "list" | "lista" | "path" => {
+        let Some(cmd) = Command::from_name(&cmd) else {
+            return Err(err(format!(
+                "{cmd}: not a command (list, path, sublist, where, filter, subscribe, \
+                 expression, rename, drop, option, invoke, set)"
+            )));
+        };
+        let stage = match cmd {
+            Command::List | Command::Lista | Command::Path => {
                 if !segments.is_empty() {
                     return Err(err(format!("{cmd} begins a query; use sublist below rows")));
                 }
-                let roots = if cmd == "path" {
+                let roots = if cmd == Command::Path {
                     vec![path_root(arg).map_err(err)?]
                 } else {
                     sources(arg).map_err(err)?
@@ -615,24 +669,24 @@ pub fn parse(text: &str) -> Result<Plan, ParseError> {
                 });
                 continue;
             }
-            "sublist" => {
+            Command::Sublist => {
                 if segments.is_empty() {
                     return Err(err("a query begins with list or path".into()));
                 }
-                let segs = Pattern::relative(arg).map_err(err)?;
+                let segs = Pattern::relative(arg).map_err(|e| err(e.into()))?;
                 segments.push(Segment {
                     source: Source::Below(segs),
                     stages: Vec::new(),
                 });
                 continue;
             }
-            "option" => {
+            Command::Option => {
                 parse_options(arg, &mut options).map_err(err)?;
                 continue;
             }
-            "where" => Stage::Where(Expr::compile(arg).map_err(err)?),
-            "filter" => {
-                let (cel, cols) = crate::dsa::filter_to_cel(arg).map_err(err)?;
+            Command::Where => Stage::Where(Expr::compile(arg).map_err(|e| err(e.into()))?),
+            Command::Filter => {
+                let (cel, cols) = crate::dsa::filter_to_cel(arg).map_err(|e| err(e.into()))?;
                 if !cols.is_empty() {
                     let cols = cols
                         .iter()
@@ -648,8 +702,8 @@ pub fn parse(text: &str) -> Result<Plan, ParseError> {
                 }
                 Stage::Where(Expr::compile(&cel).map_err(|e| err(format!("{e} (from {cel})")))?)
             }
-            "subscribe" | "child" => Stage::Subscribe(subscribe(arg).map_err(err)?),
-            "expression" | "expr" => {
+            Command::Subscribe | Command::Child => Stage::Subscribe(subscribe(arg).map_err(err)?),
+            Command::Expression | Command::Expr => {
                 let mut cols = Vec::new();
                 for (k, v) in pairs(arg).map_err(err)? {
                     let e = Expr::compile(&unquote(&v)).map_err(|e| err(format!("{k}: {e}")))?;
@@ -660,8 +714,8 @@ pub fn parse(text: &str) -> Result<Plan, ParseError> {
                 }
                 Stage::Expression(cols)
             }
-            "rename" => {
-                let ws = words(arg).map_err(err)?;
+            Command::Rename => {
+                let ws = words(arg).map_err(|e| err(e.into()))?;
                 let mut out = Vec::new();
                 let mut j = 0;
                 while j < ws.len() {
@@ -677,21 +731,15 @@ pub fn parse(text: &str) -> Result<Plan, ParseError> {
                 }
                 Stage::Rename(out)
             }
-            "drop" => Stage::Drop(
+            Command::Drop => Stage::Drop(
                 words(arg)
-                    .map_err(err)?
+                    .map_err(|e| err(e.into()))?
                     .iter()
                     .map(|w| unquote(w))
                     .collect(),
             ),
-            "invoke" => Stage::Sink(invoke(arg).map_err(err)?),
-            "set" => Stage::Sink(set(arg).map_err(err)?),
-            _ => {
-                return Err(err(format!(
-                    "{cmd}: not a command (list, path, sublist, where, filter, subscribe, \
-                     expression, rename, drop, option, invoke, set)"
-                )))
-            }
+            Command::Invoke => Stage::Sink(invoke(arg).map_err(err)?),
+            Command::Set => Stage::Sink(set(arg).map_err(err)?),
         };
         auto_subscribe(&mut segments, &stage).map_err(err)?;
         if stage_reads_full_meta(&stage) {
@@ -743,14 +791,15 @@ fn stage_reads_full_meta(s: &Stage) -> bool {
         .iter()
         .flat_map(|e| e.variables())
         .collect::<Vec<_>>();
-    vars.iter()
-        .any(|v| matches!(v.as_str(), "attr" | "actions" | "meta"))
-        || match s {
-            Stage::Subscribe(cols) => cols.iter().any(|c| {
-                matches!(&c.key.part, Part::Attr(_)) || c.key.part == Part::Meta("actions".into())
-            }),
-            _ => false,
-        }
+    vars.iter().any(|v| {
+        MetaField::from_name(v).is_some_and(MetaField::full_only)
+            || RowVar::from_name(v) == Some(RowVar::Meta)
+    }) || match s {
+        Stage::Subscribe(cols) => cols.iter().any(|c| {
+            matches!(&c.key.part, Part::Attr(_)) || c.key.part == Part::Meta(MetaField::Actions)
+        }),
+        _ => false,
+    }
 }
 
 /// Columns a CEL stage names that no stage before made: subscribed first, as DSA's filter did
@@ -772,9 +821,7 @@ fn auto_subscribe(segments: &mut [Segment], s: &Stage) -> Result<(), String> {
         .iter()
         .flat_map(|e| e.variables())
         .filter(|v| {
-            !META_FIELDS.contains(&v.as_str())
-                && !matches!(v.as_str(), "row" | "meta")
-                && !made.contains(v)
+            MetaField::from_name(v).is_none() && RowVar::from_name(v).is_none() && !made.contains(v)
         })
         .collect();
     if let Stage::Sink(Sink::Invoke { params, .. }) = s {

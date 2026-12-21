@@ -6892,6 +6892,7 @@ version = "0.4.1"
 dependencies = [
  "cel",
  "regex",
+ "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-link-api",
 ]
@@ -7256,6 +7257,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-dql",
  "wyrm-link-api",
