@@ -84,8 +84,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, normalize, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Changed, Converted, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
-    Params, PointId, Remote, Served, Target,
+    Changed, Converted, Counters, Driver, DriverError, FolderImport, Framework, Level, Outcome,
+    ParamEnum, Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{Args, ParamEnum, Params};
@@ -753,8 +753,13 @@ fn unexpected(r: &Response) -> DriverError {
     ))
 }
 
-/// Diagnostics counter of transport reopens (ruling P1).
-const REOPENS: &str = "reopens";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    enum Diag as "modbus diagnostics counter" without codec {
+        /// Transport reopens (ruling P1).
+        Reopens => "reopens",
+    }
+}
 
 /// Why a slave's `poll` and `ping` fail: the framework runs neither on a
 /// server kind, so one that did would show.
@@ -907,7 +912,7 @@ impl Master {
         self.unanswered = false;
         self.window_end = None;
         self.reopens += 1;
-        self.outcomes.push(Outcome::Count(REOPENS));
+        self.outcomes.push(Outcome::count(Diag::Reopens));
         debug!(
             reopens = self.reopens,
             "transport reopened after an unanswered request"
@@ -1780,7 +1785,7 @@ impl Driver for ModbusDriver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[REOPENS];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
     /// Folders below a device, as DSA's (ruling 10).
     const FOLDERS: bool = true;

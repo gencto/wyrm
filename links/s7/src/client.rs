@@ -17,8 +17,13 @@ use tokio::time::Instant;
 use tracing::debug;
 use wyrm_link_sdk::driver::{DriverError, Outcome};
 
-/// The diagnostics counter of dropped late replies.
-pub const LATE_REPLIES: &str = "late_replies";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "s7 diagnostics counter" without codec {
+        /// Late replies dropped.
+        LateReplies => "late_replies",
+    }
+}
 
 /// The smallest PDU this link works with.
 pub const MIN_PDU: u16 = 96;
@@ -292,7 +297,7 @@ impl Client {
             };
             if got != r {
                 self.late += 1;
-                self.outcomes.push(Outcome::Count(LATE_REPLIES));
+                self.outcomes.push(Outcome::count(Diag::LateReplies));
                 debug!(
                     got,
                     want = r,

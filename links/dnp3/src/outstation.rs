@@ -765,7 +765,7 @@ impl Server {
         let mut out = Vec::new();
         for (name, n) in self.sav5_stats.take() {
             for _ in 0..n.min(1024) {
-                out.push(wyrm_link_sdk::driver::Outcome::Count(name));
+                out.push(wyrm_link_sdk::driver::Outcome::count(name));
             }
         }
         out

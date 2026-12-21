@@ -59,7 +59,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError};
 use wyrm_link_sdk::{ParamEnum, Params};
@@ -1379,8 +1379,7 @@ impl Driver for SnmpDriver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] =
-        &[client::LATE, client::REJECTED, client::UNDECODABLE];
+    const DIAG_EXTRA: Counters = Counters::of::<client::Diag>();
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         t.s.take_outcomes()

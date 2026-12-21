@@ -33,7 +33,7 @@ fn framework_action(name: &str) -> bool {
 pub fn reserved_names<D: Driver>() -> Vec<&'static str> {
     let mut v = vec![STATUS, ERROR];
     if D::DIAGNOSTICS {
-        v.extend(diag::names(D::DIAG_EXTRA));
+        v.extend(diag::names(D::DIAG_EXTRA.names()));
     }
     v.extend(FrameworkAction::NAMES);
     v

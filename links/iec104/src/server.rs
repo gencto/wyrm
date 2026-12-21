@@ -42,6 +42,7 @@
 //!   is independent and gets spontaneous data only while started.
 
 use crate::asdu::{Asdu, Cause, Cot, Double, Element, Object, Quality, TypeId};
+use crate::channel::Diag;
 use crate::decode::{self, number, state};
 use crate::net::{GroupDef, Net};
 use crate::points::{PointType, Raw, Sample};
@@ -72,10 +73,6 @@ const PER_ASDU: usize = 20;
 const BIND_WAIT: Duration = Duration::from_millis(1500);
 /// The broadcast common address.
 const BROADCAST: u16 = 0xFFFF;
-
-/// Diagnostic counter: spontaneous data a redundancy group's full buffer
-/// dropped.
-pub const OVERFLOW: &str = "overflow";
 
 /// Session ids, unique in the process.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
@@ -605,7 +602,7 @@ impl Server {
                 sent += usize::from(ok);
                 ok
             });
-            self.count(crate::channel::SPONTANEOUS, sent);
+            self.count(Diag::Spontaneous, sent);
         } else {
             for g in 0..self.groups.len() {
                 self.deliver(g, asdu.clone());
@@ -614,9 +611,9 @@ impl Server {
         Ok(())
     }
 
-    fn count(&mut self, what: &'static str, n: usize) {
+    fn count(&mut self, what: Diag, n: usize) {
         self.outcomes
-            .extend(std::iter::repeat_n(Outcome::Count(what), n));
+            .extend(std::iter::repeat_n(Outcome::count(what), n));
     }
 
     /// Spontaneous data for group `g`: to its started connection, else
@@ -632,7 +629,7 @@ impl Server {
         let back = match to {
             Some(c) => match c.event(asdu) {
                 Ok(()) => {
-                    self.count(crate::channel::SPONTANEOUS, 1);
+                    self.count(Diag::Spontaneous, 1);
                     return;
                 }
                 Err(a) => a,
@@ -662,7 +659,7 @@ impl Server {
         if over > 0 {
             debug!(group = g, "redundancy group's buffer full: {over} dropped");
         }
-        self.count(OVERFLOW, over);
+        self.count(Diag::Overflow, over);
     }
 
     /// Send group `g`'s buffer to its started connection, unless a
@@ -686,7 +683,7 @@ impl Server {
             }
             sent += 1;
         }
-        self.count(crate::channel::SPONTANEOUS, sent);
+        self.count(Diag::Spontaneous, sent);
     }
 
     /// A client started data transfer: in a group, it becomes the one
@@ -704,8 +701,7 @@ impl Server {
                 c.stop();
                 group.handover.push(prev);
             }
-            self.outcomes
-                .push(Outcome::Count(crate::group::SWITCHOVERS));
+            self.outcomes.push(Outcome::count(Diag::Switchovers));
         }
         group.active = Some(id);
         self.flush(g);

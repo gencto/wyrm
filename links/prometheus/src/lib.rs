@@ -50,7 +50,7 @@ use wyrm_core::meta::{ActionResult, Editor, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, Secret};
 
@@ -70,8 +70,13 @@ const PARSE_PER_MIB: Duration = Duration::from_millis(250);
 /// [`Driver::io_timeout`] (60 s + 5 s + 64 × 250 ms).
 const LIST_ACTION_MS: u32 = 90_000;
 
-/// Diagnostics counter of skipped exposition lines.
-const PARSE_ERRORS: &str = "parse_errors";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    enum Diag as "prometheus diagnostics counter" without codec {
+        /// Exposition lines skipped.
+        ParseErrors => "parse_errors",
+    }
+}
 
 fn bad(name: &str, what: impl std::fmt::Display) -> LinkError {
     LinkError::invalid_parameter(format!("{name}: {what}"))
@@ -699,7 +704,7 @@ impl Transport {
                 );
             }
             for _ in 0..parsed.bad_lines.min(10_000) {
-                self.outcomes.push(Outcome::Count(PARSE_ERRORS));
+                self.outcomes.push(Outcome::count(Diag::ParseErrors));
             }
         }
         (at, Ok(Arc::new(parsed)))
@@ -1002,7 +1007,7 @@ impl Driver for PrometheusDriver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[PARSE_ERRORS];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         std::mem::take(&mut t.outcomes)

@@ -123,9 +123,9 @@ impl Stats {
                 self.bump(Count::Requests.slot());
                 self.bump(Count::Errors.slot());
             }
-            Outcome::Count(name) => match extra.iter().position(|n| *n == name) {
+            Outcome::Count(c) => match extra.iter().position(|n| *n == c.name()) {
                 Some(i) => self.bump(Count::ALL.len() + i),
-                None => tracing::debug!("unknown diagnostics counter {name}"),
+                None => tracing::debug!("unknown diagnostics counter {}", c.name()),
             },
         }
     }
@@ -285,6 +285,14 @@ pub(crate) async fn flusher(
 mod tests {
     use super::*;
 
+    wyrm_core::name_enum! {
+        enum Mine as "test counter" without codec { Reopens => "reopens" }
+    }
+
+    wyrm_core::name_enum! {
+        enum Other as "another driver's counter" without codec { Unknown => "unknown" }
+    }
+
     #[test]
     fn ewma_and_disjoint_counts() {
         let mut s = Stats::default();
@@ -295,10 +303,10 @@ mod tests {
             Outcome::Exception(ms(30)),
             Outcome::Timeout,
             Outcome::Error,
-            Outcome::Count("reopens"),
-            Outcome::Count("unknown"),
+            Outcome::count(Mine::Reopens),
+            Outcome::count(Other::Unknown),
         ] {
-            s.apply(o, &["reopens"]);
+            s.apply(o, Mine::NAMES);
         }
         assert_eq!(s.counts, vec![5, 1, 1, 1, 1]);
         assert_eq!(s.last_rtt_ms, Some(30.0));

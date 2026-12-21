@@ -72,8 +72,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Changed, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome, ParamEnum,
-    Params, PointId, Remote, Served, Target,
+    Changed, Counters, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome,
+    ParamEnum, Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -1039,7 +1039,8 @@ impl ClientTransport {
         let old = std::mem::replace(&mut self.active, next);
         let mut was = old.shared.lock();
         self.outcomes.extend(was.take_outcomes());
-        self.outcomes.push(Outcome::Count(group::SWITCHOVERS));
+        self.outcomes
+            .push(Outcome::count(channel::Diag::Switchovers));
         let mut now = self.active.shared.lock();
         now.wanted = std::mem::take(&mut was.wanted);
         now.stations = std::mem::take(&mut was.stations);
@@ -1641,12 +1642,7 @@ impl Driver for Iec104Driver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] = &[
-        channel::SPONTANEOUS,
-        channel::DROPPED,
-        group::SWITCHOVERS,
-        server::OVERFLOW,
-    ];
+    const DIAG_EXTRA: Counters = Counters::of::<channel::Diag>();
     /// A poll answers from the image the connection keeps all along.
     const STALE_WHILE_WAITING: bool = false;
 

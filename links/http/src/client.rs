@@ -30,10 +30,16 @@ use wyrm_link_sdk::driver::Outcome;
 
 /// Redirects followed per request (to the same scheme, host and port only).
 pub const MAX_REDIRECTS: usize = 3;
-/// Diagnostics counter: connections opened again (idle close, dirty).
-pub const RECONNECTS: &str = "reconnects";
-/// Diagnostics counter: redirects followed.
-pub const REDIRECTS: &str = "redirects";
+
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "http diagnostics counter" without codec {
+        /// Connections opened again (idle close, dirty).
+        Reconnects => "reconnects",
+        /// Redirects followed.
+        Redirects => "redirects",
+    }
+}
 
 /// `http[s]://host[:port][/prefix]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -367,7 +373,7 @@ impl Client {
                 )));
             }
         };
-        self.outcomes.push(Outcome::Count(RECONNECTS));
+        self.outcomes.push(Outcome::count(Diag::Reconnects));
         self.live = Some(live);
         Ok(false)
     }
@@ -584,7 +590,7 @@ impl Client {
             target = self
                 .resolve(&target, loc)
                 .map_err(|e| Fail::Bad(format!("{what}: redirect refused: {e}")))?;
-            self.outcomes.push(Outcome::Count(REDIRECTS));
+            self.outcomes.push(Outcome::count(Diag::Redirects));
             if s == 303 || (matches!(s, 301 | 302) && method == Method::POST) {
                 method = Method::GET;
                 body = None;

@@ -34,8 +34,6 @@ use wyrm_link_sdk::LinkError;
 pub const RETRY: Duration = Duration::from_secs(5);
 /// How often a keeper looks at its connection.
 const LOOK: Duration = Duration::from_millis(100);
-/// Diagnostic counter: a standby took over from the active connection.
-pub const SWITCHOVERS: &str = "switchovers";
 /// Addresses of one group at most (`host` and three backups).
 pub const MAX_ADDRS: usize = 4;
 

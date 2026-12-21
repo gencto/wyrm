@@ -65,7 +65,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{Args, ParamEnum, Params};
@@ -1074,10 +1074,17 @@ pub struct Heard {
 /// Default max APDU of a device that does not tell (a common MS/TP size).
 const DEFAULT_DEVICE_APDU: u16 = 480;
 
-/// Diagnostics counters beside the standard ones.
-const LATE: &str = "late_replies";
-const SPLITS: &str = "rpm_splits";
-const WHO_IS: &str = "who_is_sent";
+wyrm_core::name_enum! {
+    /// Diagnostics counters beside the standard ones.
+    enum Diag as "bacnet diagnostics counter" without codec {
+        /// Late replies dropped.
+        Late => "late_replies",
+        /// ReadPropertyMultiple requests split after an abort.
+        Splits => "rpm_splits",
+        /// Who-Is requests sent.
+        WhoIs => "who_is_sent",
+    }
+}
 
 /// A reply to a confirmed request.
 #[derive(Debug, Clone, PartialEq)]
@@ -1469,7 +1476,7 @@ impl Transport {
                 // Reject and Abort name no service: the id alone.
                 if id != invoke_id || of.is_some_and(|s| s != service) {
                     // A reply to an earlier request that timed out.
-                    self.outcomes.push(Outcome::Count(LATE));
+                    self.outcomes.push(Outcome::count(Diag::Late));
                     debug!(peer = %peer.describe(), id, invoke_id, "late reply dropped");
                     continue;
                 }
@@ -1525,7 +1532,7 @@ impl Transport {
             (None, None) => self.broadcast,
         };
         self.renew().await?;
-        self.outcomes.push(Outcome::Count(WHO_IS));
+        self.outcomes.push(Outcome::count(Diag::WhoIs));
         self.send(&frame, dest).await
     }
 
@@ -1809,7 +1816,7 @@ impl Transport {
                     Err(Fail::TooBig(m)) if r.len() > 1 => {
                         let half = r.len() / 2;
                         debug!(device = t.key.instance, items = r.len(), "{m}; splitting");
-                        self.outcomes.push(Outcome::Count(SPLITS));
+                        self.outcomes.push(Outcome::count(Diag::Splits));
                         if let Some(st) = self.devs.get_mut(&t.key) {
                             if st.max_items.len() >= CAPS_MAX && !st.max_items.contains_key(&key) {
                                 st.max_items.clear();
@@ -2670,7 +2677,7 @@ impl Driver for BacnetDriver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[LATE, SPLITS, WHO_IS];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         std::mem::take(&mut t.outcomes)
@@ -3330,11 +3337,7 @@ mod tests {
             .await;
         answer.await.unwrap();
         assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
-        let late = t
-            .outcomes
-            .iter()
-            .filter(|o| matches!(o, Outcome::Count(LATE)))
-            .count();
+        let late = t.outcomes.iter().filter(|o| o.counts(Diag::Late)).count();
         assert_eq!(late, 2);
     }
 

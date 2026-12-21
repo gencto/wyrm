@@ -55,7 +55,7 @@ pub mod proto;
 pub mod sim;
 
 use addr::{AddrError, Address, Area, Conv, DType, TypeName};
-use client::{Client, Target as ClientTarget, LATE_REPLIES, MIN_PDU};
+use client::{Client, Diag, Target as ClientTarget, MIN_PDU};
 use plan::{Chunk, Loc, Span};
 use proto::Item;
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,7 +66,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError};
 use wyrm_link_sdk::{ParamEnum, Params};
@@ -936,7 +936,7 @@ impl Driver for S7Driver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[LATE_REPLIES];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
     /// Folders below a device, as the other framework drivers.
     const FOLDERS: bool = true;
 

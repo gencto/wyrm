@@ -53,7 +53,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Converted, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Converted, Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params,
+    PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{Args, ParamEnum, Params};
@@ -1222,7 +1223,7 @@ impl Driver for MikrotikDriver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[api::LATE];
+    const DIAG_EXTRA: Counters = Counters::of::<api::Diag>();
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         t.api.take_outcomes()

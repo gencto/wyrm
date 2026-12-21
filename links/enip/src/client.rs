@@ -24,8 +24,13 @@ use tokio::time::Instant;
 use tracing::debug;
 use wyrm_link_sdk::driver::{DriverError, Outcome};
 
-/// The diagnostics counter of dropped late replies.
-pub const LATE_REPLIES: &str = "late_replies";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "enip diagnostics counter" without codec {
+        /// Late replies dropped.
+        LateReplies => "late_replies",
+    }
+}
 
 /// The most bytes of one CIP message an unconnected request carries (and
 /// of its reply).
@@ -241,7 +246,7 @@ impl Session {
 
     fn late_reply(&mut self, why: &str) {
         self.late += 1;
-        self.outcomes.push(Outcome::Count(LATE_REPLIES));
+        self.outcomes.push(Outcome::count(Diag::LateReplies));
         debug!(
             late = self.late,
             "dropped a reply to an earlier request ({why})"

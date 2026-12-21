@@ -22,6 +22,7 @@ use crate::error::LinkError;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
+use wyrm_core::named::Named;
 use wyrm_core::{ActionMeta, NodeMeta, Value};
 
 /// Point name within its device.
@@ -89,8 +90,54 @@ pub enum Outcome {
     Timeout,
     /// An I/O or protocol error (neither a timeout nor an exception).
     Error,
-    /// A driver event counted in one of [`Driver::DIAG_EXTRA`] (not a request).
-    Count(&'static str),
+    /// A driver event counted in one of [`Driver::DIAG_EXTRA`] (not a
+    /// request): [`Outcome::count`].
+    Count(Counter),
+}
+
+impl Outcome {
+    /// One event of the driver's own counter `counter`, a name of the set
+    /// its [`Driver::DIAG_EXTRA`] declares.
+    pub fn count<E: Named>(counter: E) -> Self {
+        Outcome::Count(Counter(counter.name()))
+    }
+
+    /// Whether this is one event of the driver's own counter `counter`.
+    pub fn counts<E: Named>(&self, counter: E) -> bool {
+        *self == Outcome::count(counter)
+    }
+}
+
+/// One of a driver's own diagnostics counters, made from a name of its set
+/// by [`Outcome::count`] and by nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counter(&'static str);
+
+impl Counter {
+    /// The counter's leaf name.
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+}
+
+/// The set of a driver's own diagnostics counters ([`Driver::DIAG_EXTRA`]):
+/// the names of one `name_enum!` type, in its order, or none.
+#[derive(Debug, Clone, Copy)]
+pub struct Counters(diag::Extra);
+
+impl Counters {
+    /// No counters beside the framework's.
+    pub const NONE: Self = Self(&[]);
+
+    /// The counters `E` names, one leaf per name.
+    pub const fn of<E: Named>() -> Self {
+        Self(E::NAMES)
+    }
+
+    /// The leaf names, in order.
+    pub fn names(self) -> &'static [&'static str] {
+        self.0
+    }
 }
 
 /// The level of a node that carries driver actions ([`Driver::actions`]).
@@ -464,9 +511,10 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// [`Driver::take_outcomes`]. Off by default.
     const DIAGNOSTICS: bool = false;
 
-    /// Driver-specific counters (leaf names) beside the standard ones,
-    /// counted by [`Outcome::Count`].
-    const DIAG_EXTRA: &'static [&'static str] = &[];
+    /// Driver-specific counters beside the standard ones: the names of a
+    /// `name_enum!` type of the driver ([`Counters::of`]), one leaf per name,
+    /// counted by [`Outcome::count`].
+    const DIAG_EXTRA: Counters = Counters::NONE;
 
     /// Folders (ruling 10): an organisational level between a device and its
     /// points, nested at most [`framework::MAX_FOLDER_DEPTH`] deep, with a

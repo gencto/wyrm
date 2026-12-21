@@ -37,10 +37,19 @@ use tracing::{debug, trace};
 use wyrm_core::Value;
 use wyrm_link_sdk::driver::Outcome;
 
-/// Diagnostic counter: spontaneous process values taken.
-pub const SPONTANEOUS: &str = "spontaneous";
-/// Diagnostic counter: ASDUs dropped (unknown, unasked for, unmatched).
-pub const DROPPED: &str = "dropped";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "iec104 diagnostics counter" without codec {
+        /// Spontaneous process values taken.
+        Spontaneous => "spontaneous",
+        /// ASDUs dropped (unknown, unasked for, unmatched).
+        Dropped => "dropped",
+        /// A standby took over from the active connection.
+        Switchovers => "switchovers",
+        /// Spontaneous data a redundancy group's full buffer dropped.
+        Overflow => "overflow",
+    }
+}
 
 /// A byte stream a connection runs on.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
@@ -754,7 +763,7 @@ impl Requests {
             Ok(a) => self.on_asdu(a),
             Err(e) => {
                 debug!("ASDU dropped: {e}");
-                self.shared.lock().record(Outcome::Count(DROPPED));
+                self.shared.lock().record(Outcome::count(Diag::Dropped));
             }
         }
     }
@@ -772,7 +781,7 @@ impl Requests {
                 s.image.clear();
                 s.confirmed.clear();
             } else {
-                st.record(Outcome::Count(DROPPED));
+                st.record(Outcome::count(Diag::Dropped));
             }
         } else {
             self.on_confirmation(a);
@@ -783,11 +792,11 @@ impl Requests {
     fn on_values(&mut self, a: Asdu) {
         let mut st = self.shared.lock();
         if !st.wanted.contains(&a.ca) {
-            st.record(Outcome::Count(DROPPED));
+            st.record(Outcome::count(Diag::Dropped));
             return;
         }
         if a.cot.cause == Cause::Spontaneous {
-            st.record(Outcome::Count(SPONTANEOUS));
+            st.record(Outcome::count(Diag::Spontaneous));
         }
         let station = st.station(a.ca);
         let mut full = 0usize;
@@ -850,7 +859,7 @@ impl Requests {
                     a.cot.cause.name(),
                     a.ca
                 );
-                self.shared.lock().record(Outcome::Count(DROPPED));
+                self.shared.lock().record(Outcome::count(Diag::Dropped));
             }
             return;
         }
