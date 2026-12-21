@@ -1294,6 +1294,13 @@ async fn the_counter_is_read_through_an_open_public_association() {
 /// Two meters of one connection, one on the public client and one with
 /// HLS that associates for every poll: the counter reads of the second
 /// never open or close the association the first holds.
+///
+/// Until the first meter's first request the stream has no association of
+/// the public client, so every counter read opens and releases one of its
+/// own; how many come first (the second meter's ping, its poll) is the
+/// owner task's order of the devices and not bounded here. The counts
+/// are compared from the first meter's first good value on: from then on
+/// its association is open.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_meters_of_a_connection_share_the_public_client() {
     for (framing, name) in [(Framing::Wrapper, "wrapper"), (Framing::Hdlc, "hdlc")] {
@@ -1331,14 +1338,28 @@ async fn two_meters_of_a_connection_share_the_public_client() {
         )])))
         .await;
         let last = |p: &str| h.ctx().last(p).map(|s| (s.v, s.q));
+        wait("the public meter polled", || {
+            matches!(last("c1/d1/counter"), Some((Value::UInt(_), Quality::Good)))
+        })
+        .await;
+        // (associations, HLS associations, plain releases, link closes,
+        // protected releases), read under one lock
+        let counts = || {
+            let m = sim.meter();
+            (
+                m.associations,
+                m.authenticated,
+                m.releases - m.protected_releases,
+                m.disconnects,
+                m.protected_releases,
+            )
+        };
+        let before = counts();
         wait("several ciphered associations", || {
-            sim.meter().authenticated >= 5
+            sim.meter().authenticated >= before.1 + 5
         })
         .await;
-        wait("both meters polled", || {
-            last("c1/d1/counter").is_some() && last("c1/d2/voltage").is_some()
-        })
-        .await;
+        let after = counts();
         assert_eq!(
             last("c1/d2/voltage"),
             Some((Value::Float(230.1), Quality::Good)),
@@ -1349,13 +1370,23 @@ async fn two_meters_of_a_connection_share_the_public_client() {
             "{name}: {:?}",
             last("c1/d1/counter")
         );
+        // no association but the ciphered meter's own was opened (one of
+        // its AAREs may fall outside the two counts of pass 3) …
+        assert!(
+            after.0 - before.0 <= after.1 - before.1 + 1,
+            "{name}: {before:?} {after:?}"
+        );
+        // … none was released by a plain RLRQ, and no link closed (HDLC)
+        // but the ciphered meter's after its protected release
+        assert_eq!(after.2, before.2, "{name}: a plain release");
+        assert!(
+            after.3 - before.3 <= after.4 - before.4 + 1,
+            "{name}: {before:?} {after:?}"
+        );
         {
             let m = sim.meter();
             assert_eq!(m.reassociations, 0, "{name}");
             assert_eq!(m.releases_refused, 0, "{name}");
-            // the public association is released at most once: by a
-            // counter read that came before the public meter's first poll
-            assert!(m.releases - m.protected_releases <= 1, "{name}");
             assert_eq!(m.refused, 0, "{name}");
         }
         h.stop().await;
