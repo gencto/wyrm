@@ -346,8 +346,8 @@ async fn gateway_in_wyrmd() {
         wyrm_gateway_client::Gateway::login(&format!("http://{addr}"), "root", &admin_pw)
             .await
             .expect("probe login");
-    for (name, text) in wyrm_link_probe::BUILTIN {
-        let sc = wyrm_link_probe::Scenario::parse(text).unwrap();
+    for name in wyrm_link_probe::Builtin::ALL {
+        let sc = wyrm_link_probe::Scenario::parse(name.text()).unwrap();
         let conn = probe_gw.connect().await.unwrap();
         let vars = BTreeMap::from([("site".to_owned(), SITE.to_owned())]);
         let report = wyrm_link_probe::run(&conn, &sc, vars).await;

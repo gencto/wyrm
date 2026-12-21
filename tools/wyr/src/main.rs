@@ -505,7 +505,7 @@ async fn probe(
     user: &str,
     site: &str,
 ) -> Result<(), Error> {
-    use wyrm_link_probe::{builtin, Scenario, BUILTIN};
+    use wyrm_link_probe::{builtin, Builtin, Scenario};
     let password = match std::env::var("WYR_GATEWAY_PASSWORD") {
         Ok(p) => zeroize::Zeroizing::new(p),
         Err(_) => {
@@ -516,7 +516,7 @@ async fn probe(
     };
     let texts: Vec<String> = match file {
         Some(f) => vec![std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?],
-        None if names.is_empty() => BUILTIN.iter().map(|(_, t)| (*t).to_owned()).collect(),
+        None if names.is_empty() => Builtin::ALL.iter().map(|b| b.text().to_owned()).collect(),
         None => names
             .iter()
             .map(|n| {
