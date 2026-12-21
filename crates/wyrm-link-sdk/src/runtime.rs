@@ -448,17 +448,22 @@ pub(crate) async fn spawn_kind(
     let in_flight = shared.in_flight.clone();
     let profiles = shared.profiles.clone();
     let (psession, psite) = (session.clone(), cfg.site.clone());
-    let overlays = cfg.overlays.then(|| {
-        (
-            ctx.clone(),
-            format!(
-                "{}/{}/sys/overlays/{}/~val",
-                keyspace::ROOT,
-                cfg.site,
-                cfg.link
-            ),
-        )
-    });
+    // Declared here, before the link starts: a broker's put made once the
+    // link is up is never missed, even where no storage answers the read
+    // that follows (the follower's task may run later).
+    let overlays = if cfg.overlays {
+        let key = format!(
+            "{}/{}/sys/overlays/{}/~val",
+            keyspace::ROOT,
+            cfg.site,
+            cfg.link
+        );
+        overlay_subscriber(&session, &key)
+            .await
+            .map(|sub| (ctx.clone(), key, sub))
+    } else {
+        None
+    };
     // One task: aborting it stops the queryable and the followers.
     let query_task = tokio::spawn(
         async move {
@@ -466,8 +471,8 @@ pub(crate) async fn spawn_kind(
                 serve(shared, queryable, qrx),
                 follow_profiles(psession, psite, profiles),
                 async move {
-                    if let Some((ctx, key)) = overlays {
-                        follow_overlays(ctx, key).await;
+                    if let Some((ctx, key, sub)) = overlays {
+                        follow_overlays(ctx, key, sub).await;
                     }
                 }
             );
@@ -512,24 +517,33 @@ pub(crate) async fn spawn_kind(
     })
 }
 
-/// The broker's attributes for this link's nodes (ADR 0016): a sample of
-/// `{<path>: {<name>: value}}` on `key`, the last one first (storage), then
-/// every change. An unreadable sample is ignored.
-async fn follow_overlays(ctx: LinkCtx, key: String) {
-    let session = ctx.client().clone();
-    // subscribe first: no update is lost between the get and the subscriber. Each sample is
-    // the whole state, so the newest wins and the handler never waits (`crate::feed`).
-    let sub = match session
-        .declare_subscriber(&key)
+/// The subscriber of [`follow_overlays`]. Each sample is the whole state, so
+/// the newest wins and the handler never waits (`crate::feed`).
+type OverlaySub =
+    zenoh::pubsub::Subscriber<zenoh::handlers::RingChannelHandler<zenoh::sample::Sample>>;
+
+/// The subscriber on the overlays' `key`; `None` (told) when it cannot be
+/// declared: the link runs without the broker's attributes.
+async fn overlay_subscriber(session: &Session, key: &str) -> Option<OverlaySub> {
+    match session
+        .declare_subscriber(key)
         .with(zenoh::handlers::RingChannel::new(1))
         .await
     {
-        Ok(s) => s,
+        Ok(s) => Some(s),
         Err(e) => {
             debug!("cannot follow {key}: {e}");
-            return;
+            None
         }
-    };
+    }
+}
+
+/// The broker's attributes for this link's nodes (ADR 0016): a sample of
+/// `{<path>: {<name>: value}}` on `key`, the last one first (storage), then
+/// every change. An unreadable sample is ignored. `sub` is declared before
+/// the get, so no update is lost between the two.
+async fn follow_overlays(ctx: LinkCtx, key: String, sub: OverlaySub) {
+    let session = ctx.client().clone();
     let apply = |payload: Vec<u8>| {
         let ctx = ctx.clone();
         async move {
