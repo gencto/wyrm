@@ -384,9 +384,32 @@ async fn a_write_past_its_deadline_is_never_sent() {
     h.stop().await;
 }
 
+/// The `read` action `wait {ms}` on `conn/d1` by the caller `sub`.
+async fn act_as(h: &H, sub: &str, conn: &str, ms: u64) -> Option<Status> {
+    let mut claims = h.claims(&[(&h.key("**", ""), Perm::Read)]);
+    claims.sub = sub.into();
+    let r = h
+        .invoke(
+            &format!("{conn}/d1"),
+            "wait",
+            map(&[("ms", Value::UInt(ms))]),
+            Some(h.sign(&claims)),
+        )
+        .await;
+    status_of(r.first()?.att.status)
+}
+
 /// Ruling P32: a `read` caller that runs `read` actions back to back
 /// cannot make a `write` caller's set answer `busy`: the set queues behind
 /// the one action that runs, and runs before the next action starts.
+///
+/// The flood is another caller than the sets, and it waits 5 ms after a
+/// `busy`: the responder keeps at most 16 384 `jti`s per subject
+/// (`REPLAY_PER_SUBJECT`) and refuses that subject's next tokens. Back to
+/// back, the `busy` answers of a release build pass that in under a second:
+/// with one subject for both, the sets were refused (issue #255), and with
+/// the flood refused, nothing would hold the connection. No flood action
+/// may be refused, so the flood holds the connection to the end.
 #[tokio::test(flavor = "multi_thread")]
 async fn read_actions_in_a_loop_cannot_lock_out_a_set() {
     let tag = 60;
@@ -397,11 +420,18 @@ async fn read_actions_in_a_loop_cannot_lock_out_a_set() {
     let h = Arc::new(h);
     let end = Instant::now() + Duration::from_secs(3);
     let mut flood = Vec::new();
+    let refused = Arc::new(AtomicU64::new(0));
     for _ in 0..8 {
-        let h = h.clone();
+        let (h, refused) = (h.clone(), refused.clone());
         flood.push(tokio::spawn(async move {
             while Instant::now() < end {
-                act(&h, "c1", 200).await;
+                match act_as(&h, "user:flood", "c1", 200).await {
+                    Some(Status::Busy) => tokio::time::sleep(Duration::from_millis(5)).await,
+                    Some(Status::PermissionDenied) => {
+                        refused.fetch_add(1, Ordering::SeqCst);
+                    }
+                    _ => {}
+                }
             }
         }));
     }
@@ -418,4 +448,5 @@ async fn read_actions_in_a_loop_cannot_lock_out_a_set() {
         assert_eq!(*st, Some(Status::Ok), "after {took:?}: {answers:?}");
     }
     assert_eq!(s.writes.load(Ordering::SeqCst), 5);
+    assert_eq!(refused.load(Ordering::SeqCst), 0, "flood actions refused");
 }
