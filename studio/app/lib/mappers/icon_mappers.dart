@@ -154,6 +154,7 @@ extension BlockGlyphIcon on BlockGlyph {
     .tableEditRows => .blockTableEditRows,
     .tableGroupBy => .blockTableGroupBy,
     .tableJoin => .blockTableJoin,
+    .tableAppend => .blockTableAppend,
     .tablePage => .blockTablePage,
     .tableRollup => .blockTableRollup,
     .tableAggregate => .blockTableAggregate,

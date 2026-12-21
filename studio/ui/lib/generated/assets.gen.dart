@@ -503,6 +503,10 @@ class $AssetsSvgIconsGen {
   SvgGenImage get blockTableAggregate =>
       const SvgGenImage('assets/svg/icons/block_table_aggregate.svg');
 
+  /// File path: assets/svg/icons/block_table_append.svg
+  SvgGenImage get blockTableAppend =>
+      const SvgGenImage('assets/svg/icons/block_table_append.svg');
+
   /// File path: assets/svg/icons/block_table_columns.svg
   SvgGenImage get blockTableColumns =>
       const SvgGenImage('assets/svg/icons/block_table_columns.svg');
@@ -1034,6 +1038,7 @@ class $AssetsSvgIconsGen {
     blockTable,
     blockTableAddRow,
     blockTableAggregate,
+    blockTableAppend,
     blockTableColumns,
     blockTableEditRows,
     blockTableFilter,

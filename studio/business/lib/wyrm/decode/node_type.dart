@@ -1,11 +1,17 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/block_category.dart';
 import 'package:models/block_cfg_key.dart';
+import 'package:models/block_nature.dart';
 import 'package:models/block_type.dart';
+import 'package:models/dyn_inputs.dart';
 import 'package:models/engine_port.dart';
+import 'package:models/field_hint.dart';
+import 'package:models/hint_editor.dart';
+import 'package:models/item_spec.dart';
 import 'package:models/json_value.dart';
 import 'package:models/node_type.dart';
 import 'package:models/param_spec.dart';
+import 'package:models/port_role.dart';
 import 'package:models/port_type.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -116,6 +122,11 @@ Decoded<NodeType> nodeTypeOf(Value m) {
               port: str(p['port']),
               echo: boolean(p['echo']),
               scope: str(p['scope']),
+              hint: _hintOf(p),
+              items: _itemsOf(p['items'], where: type, field: 'params[$i]'),
+              keysHint: _hintOf(p['keys']),
+              valuesHint: _hintOf(p['values']),
+              suggestions: texts(p['suggestions']).lock,
             ),
       ].lock,
       portTypes: {
@@ -131,9 +142,83 @@ Decoded<NodeType> nodeTypeOf(Value m) {
       takesValues: boolean(m['values']) ?? false,
       dynInKeys: boolean(dynIn?['keys']) ?? false,
       trigger: boolean(m['trigger']) ?? false,
+      nature: switch (str(m['kind'])) {
+        final k? => BlockNature.fromWire(k),
+        null => null,
+      },
+      roles: {
+        if (m['roles'] case VMap(:final v))
+          for (final e in v.entries)
+            e.key: ?switch (str(e.value)) {
+              final r? => PortRole.fromWire(r),
+              null => null,
+            },
+      }.lock,
+      dynInIndex: boolean(dynIn?['index']) ?? false,
+      dynInMore: [
+        if (m['dyn_inputs_more'] case VArray(:final v))
+          for (final d in v)
+            if (str(d['param']) case final param?)
+              DynInputs(
+                param: param,
+                prefix: str(d['prefix']) ?? '',
+                keys: boolean(d['keys']) ?? false,
+                index: boolean(d['index']) ?? false,
+              ),
+      ].lock,
     ),
   );
 }
+
+/// The hint of a parameter, of an entry's key or of a map's keys or values
+/// (spec 06 0.2.46 `editor`, `of`, `of_type`); null when [m] has no editor
+/// of the flow catalog (an editor of spec 02, or one this Studio does not
+/// know: a UI ignores those).
+FieldHint? _hintOf(Value? m) {
+  if (m is! VMap) {
+    return null;
+  }
+  final editor = switch (str(m['editor'])) {
+    final e? => HintEditor.fromWire(e),
+    null => null,
+  };
+  return editor == null
+      ? null
+      : FieldHint(editor: editor, of: str(m['of']), ofType: str(m['of_type']));
+}
+
+/// `params[].items`: the keys of the entries of a list parameter.
+IList<ItemSpec> _itemsOf(
+  Value? v, {
+  required String where,
+  required String field,
+}) => [
+  if (v case VArray(:final v))
+    for (final (j, it) in v.indexed)
+      if (str(it['key']) case final key?)
+        ItemSpec(
+          key: key,
+          type: paramTypeOf(
+            it['type'],
+            where: where,
+            field: '$field.items[$j].type',
+          ),
+          required: boolean(it['required']) ?? false,
+          description: str(it['description']) ?? '',
+          hint: _hintOf(it),
+          choices: _texts(it['choices']).lock,
+          groups: {
+            if (it['groups'] case VMap(:final v))
+              for (final e in v.entries) e.key: _texts(e.value).lock,
+          }.lock,
+          noValue: _texts(it['no_value']).toISet(),
+        ),
+].lock;
+
+List<String> _texts(Value? v) => switch (v) {
+  VArray(:final v) => [for (final x in v) ?str(x)],
+  _ => const [],
+};
 
 /// `params[].type`: a `TypeCode` name; `int` (before ADR 0038) is a
 /// number; none is a string; anything else is `dynamic`, with a warning.

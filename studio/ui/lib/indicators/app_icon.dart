@@ -137,6 +137,7 @@ enum AppIcon {
   blockTable('block_table'),
   blockTableAddRow('block_table_add_row'),
   blockTableAggregate('block_table_aggregate'),
+  blockTableAppend('block_table_append'),
   blockTableColumns('block_table_columns'),
   blockTableEditRows('block_table_edit_rows'),
   blockTableFilter('block_table_filter'),

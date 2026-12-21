@@ -3,6 +3,8 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide JsonValue;
 import 'package:wyrm_core/wyrm_core.dart';
 
 import 'block_cfg_key.dart';
+import 'field_hint.dart';
+import 'item_spec.dart';
 import 'json_value.dart';
 
 part 'param_spec.freezed.dart';
@@ -59,5 +61,20 @@ abstract class ParamSpec with _$ParamSpec {
     /// (the catalog writes it as `WARNING: …`: `run_on_start`, ADR 0040
     /// §2), decoded with the catalog.
     @Default(false) bool warns,
+
+    /// How the flow catalog asks it to be picked (spec 06 0.2.46: a
+    /// column of a table, several columns, a block of the flow).
+    FieldHint? hint,
+
+    /// The keys of its entries when it is a list of maps (`items`).
+    @Default(IListConst([])) IList<ItemSpec> items,
+
+    /// How the keys and the values of a map parameter are picked
+    /// (`keys`, `values`: `cells` names columns).
+    FieldHint? keysHint,
+    FieldHint? valuesHint,
+
+    /// Usual values of a text that takes any (`suggestions`).
+    @Default(IListConst([])) IList<String> suggestions,
   }) = _ParamSpec;
 }

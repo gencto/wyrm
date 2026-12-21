@@ -133,6 +133,7 @@ enum BlockGlyph {
   tableEditRows.type('table_edit_rows'),
   tableGroupBy.type('table_group_by'),
   tableJoin.type('table_join'),
+  tableAppend.type('table_append'),
   tablePage.type('table_page'),
   tableRollup.type('table_rollup'),
   tableAggregate.type('table_aggregate'),

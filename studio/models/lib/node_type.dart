@@ -2,9 +2,12 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'block_category.dart';
+import 'block_nature.dart';
 import 'block_type.dart';
+import 'dyn_inputs.dart';
 import 'engine_port.dart';
 import 'param_spec.dart';
+import 'port_role.dart';
 import 'port_type.dart';
 
 part 'node_type.freezed.dart';
@@ -68,5 +71,20 @@ abstract class NodeType with _$NodeType {
     /// 0.2.44, `read_only`): an instance takes no wire and no constant
     /// into them; their echo may still be read.
     @Default(ISetConst({})) ISet<String> readOnlyInputs,
+
+    /// A trigger block, a binding block or both (catalog `kind`, spec 06
+    /// 0.2.46); null when the catalog does not say (an older engine).
+    BlockNature? nature,
+
+    /// The ports that fire and the outputs that send events, by port
+    /// name (catalog `roles`, ADR 0077 §2). Empty on an older engine.
+    @Default(IMapConst({})) IMap<String, PortRole> roles,
+
+    /// The entries' numbers name the variable inputs
+    /// (`dyn_inputs.index`: `conditions` → `value.<n>`).
+    @Default(false) bool dynInIndex,
+
+    /// More families of input ports (`dyn_inputs_more`).
+    @Default(IListConst([])) IList<DynInputs> dynInMore,
   }) = _NodeType;
 }

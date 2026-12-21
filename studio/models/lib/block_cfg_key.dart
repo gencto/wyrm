@@ -68,7 +68,11 @@ enum BlockCfgKey {
   pipeline('pipeline'),
   step('step'),
   block('block'),
-  columns('columns');
+  columns('columns'),
+  // The companions of a list of conditions (ADR 0077 §3): the editor
+  // draws them inside the condition builder.
+  match('match'),
+  mode('mode');
 
   const BlockCfgKey(this.wire);
 
