@@ -82,6 +82,11 @@ final class ViewerServer {
   /// The largest body passed to the gateway; a larger one answers `413`.
   static const int maxBody = 8 * 1024 * 1024;
 
+  /// The largest refused body (over [maxBody]) that is still read to its
+  /// end, and dropped, before its `413`, so that the answer reaches the
+  /// caller; past it the connection is cut.
+  static const int maxDropped = 2 * maxBody;
+
   /// The most WebSockets passed at once.
   static const maxSockets = 32;
 
@@ -308,7 +313,7 @@ final class ViewerServer {
   /// `/api/*`: the request as it came, to the gateway; its answer back.
   Future<void> _pass(HttpRequest request) async {
     if (request.contentLength > maxBody) {
-      return _plain(request, HttpStatus.requestEntityTooLarge);
+      return _tooLarge(request, request);
     }
     final ask = await client.openUrl(request.method, _onGateway(request.uri));
     // An answer that sends the caller elsewhere is not fetched from this
@@ -322,23 +327,32 @@ final class ViewerServer {
     ask.contentLength = request.contentLength;
     var sent = 0;
     try {
-      // A body without a length is counted as it comes; a caller that
-      // stops sending is let go.
+      // A body without a length is counted as it comes: past [maxBody]
+      // nothing more goes on, and the rest is read and dropped as
+      // [_tooLarge] drops it; a caller that stops sending is let go.
       await ask.addStream(
-        request.timeout(quiet).map((part) {
-          sent += part.length;
-          if (sent > maxBody) {
-            throw const _TooLarge();
-          }
-          return part;
-        }),
+        request
+            .timeout(quiet)
+            .transform(
+              StreamTransformer<Uint8List, List<int>>.fromHandlers(
+                handleData: (part, sink) {
+                  sent += part.length;
+                  if (sent <= maxBody) {
+                    sink.add(part);
+                  } else if (sent > maxDropped) {
+                    sink.addError(const _TooLarge());
+                  }
+                },
+              ),
+            ),
       );
-    } on _TooLarge {
-      ask.abort();
-      return _plain(request, HttpStatus.requestEntityTooLarge);
     } on Object {
       ask.abort();
       rethrow;
+    }
+    if (sent > maxBody) {
+      ask.abort();
+      return _refused(request);
     }
     final answer = await ask.close();
     final response = request.response..statusCode = answer.statusCode;
@@ -351,6 +365,28 @@ final class ViewerServer {
     response.contentLength = answer.contentLength;
     await response.addStream(answer);
     await response.close();
+  }
+
+  /// Answers `413` to a body over [maxBody]. Its bytes ([rest]) are read
+  /// and dropped first, while the body is not over [maxDropped] and the
+  /// caller does not go [quiet]: a socket closed with bytes unread is
+  /// reset, and the reset can lose the answer on its way to the caller.
+  /// Past that bound the connection is cut.
+  Future<void> _tooLarge(HttpRequest request, Stream<List<int>> rest) async {
+    var dropped = 0;
+    await for (final part in rest.timeout(quiet)) {
+      dropped += part.length;
+      if (dropped > maxDropped) {
+        throw const _TooLarge();
+      }
+    }
+    return _refused(request);
+  }
+
+  /// The `413` of a body read to its end; the connection closes after it.
+  Future<void> _refused(HttpRequest request) {
+    request.response.persistentConnection = false;
+    return _plain(request, HttpStatus.requestEntityTooLarge);
   }
 
   /// [uri] of a request, on the gateway: its path and query as they are.
@@ -482,7 +518,7 @@ final class ViewerServer {
   }
 }
 
-/// A body larger than `ViewerServer.maxBody`.
+/// A body larger than `ViewerServer.maxDropped`: the connection is cut.
 final class _TooLarge implements Exception {
   const _TooLarge();
 }

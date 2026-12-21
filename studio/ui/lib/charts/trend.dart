@@ -336,11 +336,12 @@ final class _Band {
   int get hashCode => Object.hash(left, right);
 }
 
-/// The last click on the plot: when, and where (px).
+/// The last click on the plot: when (the pointer event's time stamp), and
+/// where (px).
 final class _Click {
   const _Click(this.at, this.x);
 
-  final DateTime at;
+  final Duration at;
   final double x;
 }
 
@@ -999,10 +1000,13 @@ class _TrendState extends State<Trend> {
     setState(
       () => _marker = m != null && (_xAt(m, w) - x).abs() <= 4 ? null : t,
     );
-    final now = DateTime.now();
+    // The time of the event, not of the clock: two clicks are one
+    // double-click by when the pointer came up, however late the frame
+    // that handles them runs.
+    final now = e.timeStamp;
     final last = _lastClick;
     if (last != null &&
-        now.difference(last.at) < kDoubleTapTimeout &&
+        now - last.at < kDoubleTapTimeout &&
         (last.x - x).abs() < 4) {
       _lastClick = null;
       widget.onReset?.call();

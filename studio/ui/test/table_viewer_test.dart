@@ -97,12 +97,18 @@ void main() {
         for (var i = 0; i < 10000; i++) [i, 'row $i'],
       ],
     );
-    final started = DateTime.now();
     await show(tester, typed(big, locked: .output), canSave: false);
-    expect(
-      DateTime.now().difference(started),
-      lessThan(const Duration(seconds: 5)),
+    // What is built is counted, not how long it took: a time on the clock
+    // measures the machine's load, not the grid.
+    final rows = find.byWidgetPredicate(
+      (w) => switch (w.key) {
+        ValueKey<String>(:final value) => RegExp(
+          r'^table-row-\d+$',
+        ).hasMatch(value),
+        _ => false,
+      },
     );
+    expect(rows.evaluate().length, inInclusiveRange(1, 100));
     expect(find.byKey(const ValueKey('table-row-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('table-row-9999')), findsNothing);
     // Scrolled to the end, the last row is built and the first is gone.
