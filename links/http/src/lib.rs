@@ -216,26 +216,32 @@ impl std::fmt::Debug for Conn {
     }
 }
 
-/// Headers a `headers` line may not set: framing, and credentials (they
-/// belong in secret params).
-const FORBIDDEN_HEADERS: &[&str] = &[
-    "host",
-    "content-length",
-    "transfer-encoding",
-    "connection",
-    "upgrade",
-    "te",
-    "trailer",
-    "keep-alive",
-    // content negotiation: a body the masker cannot see into
-    "range",
-    "if-range",
-    "accept-encoding",
-    "content-encoding",
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-];
+wyrm_core::name_enum! {
+    /// Headers a `headers` line may not set: framing, and credentials (they
+    /// belong in secret params).
+    enum ForbiddenHeader as "forbidden header" without codec {
+        Host => "host",
+        ContentLength => "content-length",
+        TransferEncoding => "transfer-encoding",
+        Connection => "connection",
+        Upgrade => "upgrade",
+        Te => "te",
+        Trailer => "trailer",
+        KeepAlive => "keep-alive",
+        // content negotiation: a body the masker cannot see into
+        Range => "range",
+        IfRange => "if-range",
+        AcceptEncoding => "accept-encoding",
+        ContentEncoding => "content-encoding",
+        Authorization => "authorization",
+        ProxyAuthorization => "proxy-authorization",
+        Cookie => "cookie",
+    }
+}
+
+fn forbidden(name: &str) -> bool {
+    ForbiddenHeader::from_name(name).is_some()
+}
 
 const MAX_HEADERS: usize = 32;
 
@@ -291,7 +297,7 @@ fn api_key_header(name: &str) -> wyrm_link_sdk::Result<HeaderName> {
     let h = HeaderName::from_bytes(name.as_bytes()).map_err(
         |hyper::header::InvalidHeaderName { .. }| bad("api_key_name", "not a header name"),
     )?;
-    if FORBIDDEN_HEADERS.contains(&h.as_str()) && h != hyper::header::AUTHORIZATION {
+    if forbidden(h.as_str()) && h != hyper::header::AUTHORIZATION {
         return Err(bad("api_key_name", "not this header"));
     }
     Ok(h)
@@ -338,10 +344,7 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
             let auth_sets = key_header.as_ref() == Some(&name)
                 || (name == hyper::header::AUTHORIZATION
                     && matches!(p.auth, Auth::Basic | Auth::Bearer));
-            if auth_sets
-                || (FORBIDDEN_HEADERS.contains(&name.as_str())
-                    && name != hyper::header::AUTHORIZATION)
-            {
+            if auth_sets || (forbidden(name.as_str()) && name != hyper::header::AUTHORIZATION) {
                 return Err(bad("secret_header_name", format!("not {name}")));
             }
             if p.secret_header_value.is_empty() {
@@ -386,7 +389,7 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
                 bad("headers", format!("line {}: not a header name", n + 1))
             },
         )?;
-        if FORBIDDEN_HEADERS.contains(&name.as_str()) || key_header.as_ref() == Some(&name) {
+        if forbidden(name.as_str()) || key_header.as_ref() == Some(&name) {
             return Err(bad(
                 "headers",
                 format!(
@@ -1202,22 +1205,30 @@ const SHOW_VALUE: usize = 2 * 1024;
 /// `test_selector`: a converted string `value` longer than this is cut.
 const SHOW_TEXT: usize = 8 * 1024;
 
-/// The only headers `try_request` shows when it masked the body (masked
-/// like it): any other may give the raw length, a range, a hash or a
-/// checksum of the raw body (`Content-Length`, `ETag`, `Digest`,
-/// `X-Checksum-*`, …). An allowlist: a denylist always misses one.
-const SAFE_HEADERS: &[&str] = &[
-    "content-type",
-    "date",
-    "cache-control",
-    "server",
-    "vary",
-    "retry-after",
-    "location",
-];
+wyrm_core::name_enum! {
+    /// The only headers `try_request` shows when it masked the body (masked
+    /// like it): any other may give the raw length, a range, a hash or a
+    /// checksum of the raw body (`Content-Length`, `ETag`, `Digest`,
+    /// `X-Checksum-*`, …). An allowlist: a denylist always misses one.
+    enum SafeHeader as "safe header" without codec {
+        ContentType => "content-type",
+        Date => "date",
+        CacheControl => "cache-control",
+        Server => "server",
+        Vary => "vary",
+        RetryAfter => "retry-after",
+        Location => "location",
+    }
+}
 
-/// Headers never shown by `try_request`.
-const HIDDEN_HEADERS: &[&str] = &["set-cookie", "set-cookie2", "authorization"];
+wyrm_core::name_enum! {
+    /// Headers never shown by `try_request`.
+    enum HiddenHeader as "hidden header" without codec {
+        SetCookie => "set-cookie",
+        SetCookie2 => "set-cookie2",
+        Authorization => "authorization",
+    }
+}
 
 /// What a secret in a shown text becomes.
 const HIDDEN: &str = "***";
@@ -1587,7 +1598,7 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     let prep = t.client.prep.clone();
     // Cookies, and any header named like one that carries our credentials.
     let hidden = |n: &str| {
-        HIDDEN_HEADERS.contains(&n)
+        HiddenHeader::from_name(n).is_some()
             || prep
                 .headers
                 .iter()
@@ -1671,7 +1682,7 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     let mut hidden_headers = 0u64;
     if masked {
         headers.retain(|k, _| {
-            let keep = SAFE_HEADERS.contains(&k.as_str());
+            let keep = SafeHeader::from_name(k.as_str()).is_some();
             hidden_headers += u64::from(!keep);
             keep
         });
