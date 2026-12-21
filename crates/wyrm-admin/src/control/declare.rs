@@ -73,7 +73,7 @@ pub(super) async fn declare_link(ctx: &LinkCtx, def: &LinkDef) -> Result<(), Lin
     ctx.declare_node(&p, link_node(def)).await?;
     ctx.declare_node(
         &format!("{p}/state"),
-        NodeMeta::leaf(TypeCode::Enum).enum_values(STATES),
+        NodeMeta::leaf(TypeCode::Enum).enum_values(LinkState::NAMES.iter().copied()),
     )
     .await?;
     // Names for people and menu groups (spec 02 0.1.6).

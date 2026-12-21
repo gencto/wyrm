@@ -3,139 +3,157 @@
 
 use super::*;
 
-pub(super) const STATES: [&str; 6] = [
-    "installed",
-    "starting",
-    "connected",
-    "stopping",
-    "stopped",
-    "failed",
-];
+wyrm_core::name_enum! {
+    /// The states of `sys/links/<id>/state`, in the order of the node's enum values.
+    pub(super) enum LinkState as "link state" without codec {
+        Installed => "installed",
+        Starting => "starting",
+        Connected => "connected",
+        Stopping => "stopping",
+        Stopped => "stopped",
+        Failed => "failed",
+    }
+}
 
-/// Read-only text values of `wy/<site>/sys` (as the DSA broker's `sys`):
-/// key, display name.
-const SYS_INFO: [&str; 4] = ["version", "zenoh_version", "start_time", "distribution"];
+impl LinkState {
+    /// Its place in [`LinkState::NAMES`] (the `Enum` node's value).
+    pub(super) fn index(self) -> usize {
+        LinkState::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
 
-/// Router counters shown as rates: key, display name, unit, counter.
-const SYS_RATES: [(&str, &str, &str); 6] = [
-    (
-        "messages_in_per_second",
-        "msg/s",
-        "zenoh_rx_network_message_total",
-    ),
-    (
-        "messages_out_per_second",
-        "msg/s",
-        "zenoh_tx_network_message_total",
-    ),
-    (
-        "frames_in_per_second",
-        "frame/s",
-        "zenoh_rx_transport_message_total",
-    ),
-    (
-        "frames_out_per_second",
-        "frame/s",
-        "zenoh_tx_transport_message_total",
-    ),
-    ("data_in_per_second", "B/s", "zenoh_rx_bytes_total"),
-    ("data_out_per_second", "B/s", "zenoh_tx_bytes_total"),
-];
+wyrm_core::name_enum! {
+    /// Read-only text values of `wy/<site>/sys` (as the DSA broker's `sys`).
+    enum SysInfo as "sys info value" without codec {
+        Version => "version",
+        ZenohVersion => "zenoh_version",
+        StartTime => "start_time",
+        Distribution => "distribution",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// Router counters shown as rates.
+    enum SysRate as "sys rate value" without codec {
+        MessagesIn => "messages_in_per_second",
+        MessagesOut => "messages_out_per_second",
+        FramesIn => "frames_in_per_second",
+        FramesOut => "frames_out_per_second",
+        DataIn => "data_in_per_second",
+        DataOut => "data_out_per_second",
+    }
+}
+
+impl SysRate {
+    fn unit(self) -> &'static str {
+        match self {
+            SysRate::MessagesIn | SysRate::MessagesOut => "msg/s",
+            SysRate::FramesIn | SysRate::FramesOut => "frame/s",
+            SysRate::DataIn | SysRate::DataOut => "B/s",
+        }
+    }
+
+    /// The router's counter it is the rate of.
+    fn counter(self) -> &'static str {
+        match self {
+            SysRate::MessagesIn => "zenoh_rx_network_message_total",
+            SysRate::MessagesOut => "zenoh_tx_network_message_total",
+            SysRate::FramesIn => "zenoh_rx_transport_message_total",
+            SysRate::FramesOut => "zenoh_tx_transport_message_total",
+            SysRate::DataIn => "zenoh_rx_bytes_total",
+            SysRate::DataOut => "zenoh_tx_bytes_total",
+        }
+    }
+}
 
 const RATES_NOTE: &str = "Average over the metrics interval of this router's network \
     sessions (TCP, TLS, QUIC); embedded links talk in-process and are not counted.";
 
-/// Messages the router's access control dropped (`sys/acl_denied`).
-const ACL_DENIED: &str = "acl_denied";
+wyrm_core::name_enum! {
+    /// Broker status values of `sys`, measured every metrics interval. `acl_denied`: messages
+    /// the router's access control dropped.
+    enum SysStatus as "sys status value" without codec {
+        Uptime => "uptime",
+        LinksTotal => "links_total",
+        LinksConnected => "links_connected",
+        Quarantined => "quarantined",
+        PackagesTotal => "packages_total",
+        Sessions => "sessions",
+        UpstreamConnected => "upstream_connected",
+        DownstreamConnected => "downstream_connected",
+        AclDenied => "acl_denied",
+        Cpu => "cpu",
+        Memory => "memory",
+        DiskFree => "disk_free",
+        DataSize => "data_size",
+        AuditRecords => "audit_records",
+        StandbyConnected => "standby_connected",
+        StandbyLag => "standby_lag",
+        StandbyForks => "standby_forks",
+        BrokerTerm => "broker_term",
+        ArbiterLeaseS => "arbiter_lease_s",
+    }
+}
 
-/// Broker status values of `sys`, measured every metrics interval: key,
-/// display name, unit, description.
-const SYS_STATUS: [(&str, &str, &str); 19] = [
-    ("uptime", "s", "Seconds since the broker process started."),
-    ("links_total", "", "Installed links."),
-    (
-        "links_connected",
-        "",
-        "Links whose liveliness token is present (they serve their tree).",
-    ),
-    (
-        "quarantined",
-        "",
-        "Unknown certificates waiting in quarantine.",
-    ),
-    ("packages_total", "", "Installed link packages."),
-    (
-        "sessions",
-        "",
-        "Network sessions of the router: links, peer brokers, the gateway's users go \
-         through one in-process session and are not counted.",
-    ),
-    (
-        "upstream_connected",
-        "",
-        "Upstream brokers that are connected.",
-    ),
-    (
-        "downstream_connected",
-        "",
-        "Downstream brokers that are connected.",
-    ),
-    (
-        ACL_DENIED,
-        "",
-        "Messages the router's access control dropped since the router started.",
-    ),
-    (
-        "cpu",
-        "%",
-        "CPU time of the broker process over the metrics interval; 100 = one core.",
-    ),
-    (
-        "memory",
-        "MiB",
-        "Resident memory of the broker process (peak on systems without /proc).",
-    ),
-    (
-        "disk_free",
-        "MiB",
-        "Free space on the file system of data_dir.",
-    ),
-    (
-        "data_size",
-        "MiB",
-        "Size of data_dir, measured every minute.",
-    ),
-    ("audit_records", "", "Records in the audit journal."),
-    (
-        "standby_connected",
-        "",
-        "1 while a warm standby follows this broker over the peer link (ADR 0036).",
-    ),
-    (
-        "standby_lag",
-        "",
-        "Records of the registry WAL the standby has not received yet.",
-    ),
-    (
-        "standby_forks",
-        "",
-        "Sets of records the standby moved aside after a healed split (both brokers were \
-         active) and reported since this broker started; each is an audit record standby_forked.",
-    ),
-    (
-        "broker_term",
-        "",
-        "Term of this broker of a standby pair: the number of the promotion that made it \
+impl SysStatus {
+    fn unit(self) -> Option<&'static str> {
+        match self {
+            SysStatus::Uptime | SysStatus::ArbiterLeaseS => Some("s"),
+            SysStatus::Cpu => Some("%"),
+            SysStatus::Memory | SysStatus::DiskFree | SysStatus::DataSize => Some("MiB"),
+            SysStatus::LinksTotal
+            | SysStatus::LinksConnected
+            | SysStatus::Quarantined
+            | SysStatus::PackagesTotal
+            | SysStatus::Sessions
+            | SysStatus::UpstreamConnected
+            | SysStatus::DownstreamConnected
+            | SysStatus::AclDenied
+            | SysStatus::AuditRecords
+            | SysStatus::StandbyConnected
+            | SysStatus::StandbyLag
+            | SysStatus::StandbyForks
+            | SysStatus::BrokerTerm => None,
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            SysStatus::Uptime => "Seconds since the broker process started.",
+            SysStatus::LinksTotal => "Installed links.",
+            SysStatus::LinksConnected => "Links whose liveliness token is present (they serve their tree).",
+            SysStatus::Quarantined => "Unknown certificates waiting in quarantine.",
+            SysStatus::PackagesTotal => "Installed link packages.",
+            SysStatus::Sessions => {
+                "Network sessions of the router: links, peer brokers, the gateway's users go \
+         through one in-process session and are not counted."
+            }
+            SysStatus::UpstreamConnected => "Upstream brokers that are connected.",
+            SysStatus::DownstreamConnected => "Downstream brokers that are connected.",
+            SysStatus::AclDenied => "Messages the router's access control dropped since the router started.",
+            SysStatus::Cpu => "CPU time of the broker process over the metrics interval; 100 = one core.",
+            SysStatus::Memory => "Resident memory of the broker process (peak on systems without /proc).",
+            SysStatus::DiskFree => "Free space on the file system of data_dir.",
+            SysStatus::DataSize => "Size of data_dir, measured every minute.",
+            SysStatus::AuditRecords => "Records in the audit journal.",
+            SysStatus::StandbyConnected => "1 while a warm standby follows this broker over the peer link (ADR 0036).",
+            SysStatus::StandbyLag => "Records of the registry WAL the standby has not received yet.",
+            SysStatus::StandbyForks => {
+                "Sets of records the standby moved aside after a healed split (both brokers were \
+         active) and reported since this broker started; each is an audit record standby_forked."
+            }
+            SysStatus::BrokerTerm => {
+                "Term of this broker of a standby pair: the number of the promotion that made it \
          active (ADR 0036). Links and the other broker of the pair go with the higher term; \
-         0 for a broker without a standby.",
-    ),
-    (
-        "arbiter_lease_s",
-        "s",
-        "Seconds left of the lease the standby.arbiter arbiters granted this broker; 0 without \
-         arbiters or when it is not held (it steps down when it runs out and the standby is quiet).",
-    ),
-];
+         0 for a broker without a standby."
+            }
+            SysStatus::ArbiterLeaseS => {
+                "Seconds left of the lease the standby.arbiter arbiters granted this broker; 0 without \
+         arbiters or when it is not held (it steps down when it runs out and the standby is quiet)."
+            }
+        }
+    }
+}
 
 /// The description of an [`Options`] value.
 fn option_info(name: OptionName) -> &'static str {
@@ -153,30 +171,30 @@ fn option_info(name: OptionName) -> &'static str {
 
 /// The DSA-style values of `sys`: broker info, traffic rates, options.
 pub(super) async fn declare_sys_values(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
-    let info = [
-        crate::release::identity().version.clone(),
-        zenoh::GIT_VERSION.to_owned(),
-        iso_utc(ctl.started),
-        format!("rust ({})", if ctl.cfg.dev { "dev" } else { "prod" }),
-    ];
-    for (key, v) in SYS_INFO.iter().zip(info) {
-        ctx.declare_node(key, NodeMeta::leaf(TypeCode::String))
+    for key in SysInfo::ALL {
+        let v = match key {
+            SysInfo::Version => crate::release::identity().version.clone(),
+            SysInfo::ZenohVersion => zenoh::GIT_VERSION.to_owned(),
+            SysInfo::StartTime => iso_utc(ctl.started),
+            SysInfo::Distribution => format!("rust ({})", if ctl.cfg.dev { "dev" } else { "prod" }),
+        };
+        ctx.declare_node(key.name(), NodeMeta::leaf(TypeCode::String))
             .await?;
-        ctx.update(key, Value::Str(v), Quality::Good, now_us())
+        ctx.update(key.name(), Value::Str(v), Quality::Good, now_us())
             .await?;
     }
-    for (key, unit, about) in SYS_STATUS {
-        let mut m = NodeMeta::number().attr("description", about);
-        if !unit.is_empty() {
+    for key in SysStatus::ALL {
+        let mut m = NodeMeta::number().attr("description", key.about());
+        if let Some(unit) = key.unit() {
             m = m.unit(unit);
         }
-        ctx.declare_node(key, m).await?;
+        ctx.declare_node(key.name(), m).await?;
     }
-    for (key, unit, _) in SYS_RATES {
+    for key in SysRate::ALL {
         ctx.declare_node(
-            key,
+            key.name(),
             NodeMeta::number()
-                .unit(unit)
+                .unit(key.unit())
                 .attr("description", RATES_NOTE),
         )
         .await?;
@@ -434,7 +452,7 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
             return;
         }
         signers::refresh_signing_keys(&ctx, &ctl, &mut keys_shown).await;
-        let set = |key: &'static str, v: f64| {
+        let set = |key: SysStatus, v: f64| {
             let ctx = ctx.clone();
             async move {
                 let v = if v.fract() == 0.0 && v >= 0.0 {
@@ -442,74 +460,90 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
                 } else {
                     Value::Float((v * 10.0).round() / 10.0)
                 };
-                let _ = ctx.update(key, v, Quality::Good, now_us()).await;
+                let _ = ctx.update(key.name(), v, Quality::Good, now_us()).await;
             }
         };
         let reg = ctl.registry();
         let (brokers, live) = live_tokens(&session, &ctl.cfg.site).await;
         let peers = ctl.peers();
         let count = |sites: &[String]| sites.iter().filter(|s| brokers.contains(*s)).count();
-        set("uptime", now_s().saturating_sub(ctl.started) as f64).await;
-        set("links_total", reg.links.len() as f64).await;
         set(
-            "links_connected",
+            SysStatus::Uptime,
+            now_s().saturating_sub(ctl.started) as f64,
+        )
+        .await;
+        set(SysStatus::LinksTotal, reg.links.len() as f64).await;
+        set(
+            SysStatus::LinksConnected,
             reg.links.keys().filter(|id| live.contains(*id)).count() as f64,
         )
         .await;
-        set("quarantined", reg.quarantine.len() as f64).await;
-        set("packages_total", reg.packages.len() as f64).await;
-        set("upstream_connected", count(&peers.upstream) as f64).await;
-        set("downstream_connected", count(&peers.downstream) as f64).await;
+        set(SysStatus::Quarantined, reg.quarantine.len() as f64).await;
+        set(SysStatus::PackagesTotal, reg.packages.len() as f64).await;
+        set(SysStatus::UpstreamConnected, count(&peers.upstream) as f64).await;
+        set(
+            SysStatus::DownstreamConnected,
+            count(&peers.downstream) as f64,
+        )
+        .await;
         let standby = ctl
             .standby_seen()
             .filter(|s| s.at.elapsed() < replication::SEEN_FOR);
         set(
-            "standby_connected",
+            SysStatus::StandbyConnected,
             if standby.is_some() { 1.0 } else { 0.0 },
         )
         .await;
-        set("standby_lag", standby.map_or(0.0, |s| s.lag as f64)).await;
-        set("standby_forks", ctl.standby_forks() as f64).await;
-        set("arbiter_lease_s", ctl.arbiter_lease_s()).await;
-        set("broker_term", ctl.broker_term() as f64).await;
-        set("audit_records", ctl.audit.lsn() as f64).await;
+        set(SysStatus::StandbyLag, standby.map_or(0.0, |s| s.lag as f64)).await;
+        set(SysStatus::StandbyForks, ctl.standby_forks() as f64).await;
+        set(SysStatus::ArbiterLeaseS, ctl.arbiter_lease_s()).await;
+        set(SysStatus::BrokerTerm, ctl.broker_term() as f64).await;
+        set(SysStatus::AuditRecords, ctl.audit.lsn() as f64).await;
         let now = std::time::Instant::now();
         if let Some(c) = cpu_seconds() {
             if let Some((then, before)) = cpu_prev {
                 let wall = now.duration_since(then).as_secs_f64();
                 if wall > 0.0 {
-                    set("cpu", ((c - before) / wall * 100.0).max(0.0)).await;
+                    set(SysStatus::Cpu, ((c - before) / wall * 100.0).max(0.0)).await;
                 }
             }
             cpu_prev = Some((now, c));
         }
         if let Some(m) = memory_mib() {
-            set("memory", m).await;
+            set(SysStatus::Memory, m).await;
         }
         if let Some(f) = disk_free_mib(&ctl.cfg.data_dir) {
-            set("disk_free", f.floor()).await;
+            set(SysStatus::DiskFree, f.floor()).await;
         }
         if data_size_at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(60)) {
             data_size_at = Some(now);
             let dir = ctl.cfg.data_dir.clone();
             if let Ok(b) = tokio::task::spawn_blocking(move || dir_bytes(&dir)).await {
-                set("data_size", (b as f64 / 1048576.0 * 10.0).round() / 10.0).await;
+                set(
+                    SysStatus::DataSize,
+                    (b as f64 / 1048576.0 * 10.0).round() / 10.0,
+                )
+                .await;
             }
         }
         let Some(text) = fetch_metrics(&session, &key).await else {
             continue;
         };
-        set("sessions", counter(&text, "zenoh_transports_opened")).await;
-        let counters: Vec<f64> = SYS_RATES
+        set(
+            SysStatus::Sessions,
+            counter(&text, "zenoh_transports_opened"),
+        )
+        .await;
+        let counters: Vec<f64> = SysRate::ALL
             .iter()
-            .map(|(_, _, name)| counter(&text, name))
+            .map(|r| counter(&text, r.counter()))
             .collect();
         if let Some((then, old)) = &prev {
             let secs = now.duration_since(*then).as_secs_f64();
-            for ((path, ..), (o, c)) in SYS_RATES.iter().zip(old.iter().zip(&counters)) {
+            for (key, (o, c)) in SysRate::ALL.iter().zip(old.iter().zip(&counters)) {
                 if let Some(r) = rate(*o, *c, secs) {
                     let _ = ctx
-                        .update(path, Value::Float(r), Quality::Good, now_us())
+                        .update(key.name(), Value::Float(r), Quality::Good, now_us())
                         .await;
                 }
             }
@@ -517,7 +551,12 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
         prev = Some((now, counters));
         let total = acl_denied(&text);
         let _ = ctx
-            .update(ACL_DENIED, Value::UInt(total), Quality::Good, now_us())
+            .update(
+                SysStatus::AclDenied.name(),
+                Value::UInt(total),
+                Quality::Good,
+                now_us(),
+            )
             .await;
         if total > last {
             ctl.record(

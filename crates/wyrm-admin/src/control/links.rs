@@ -67,23 +67,23 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
         for def in ctl.registry().links.values() {
             let up = connected.contains(&def.id);
             let state = match def.mode {
-                Mode::Embedded if up => "connected",
-                Mode::Embedded if running.contains(&def.id) => "starting",
-                Mode::Embedded => "stopped",
-                Mode::External if up => "connected",
-                Mode::External => "stopped",
+                Mode::Embedded if up => LinkState::Connected,
+                Mode::Embedded if running.contains(&def.id) => LinkState::Starting,
+                Mode::Embedded => LinkState::Stopped,
+                Mode::External if up => LinkState::Connected,
+                Mode::External => LinkState::Stopped,
                 Mode::Process => match ctl.supervisor.state(&def.id) {
-                    None => "installed",
-                    Some(ProcState::Running(_)) if up => "connected",
+                    None => LinkState::Installed,
+                    Some(ProcState::Running(_)) if up => LinkState::Connected,
                     Some(ProcState::Running(_) | ProcState::Starting | ProcState::Backoff) => {
-                        "starting"
+                        LinkState::Starting
                     }
-                    Some(ProcState::Stopping) => "stopping",
-                    Some(ProcState::Stopped) => "stopped",
-                    Some(ProcState::Failed) => "failed",
+                    Some(ProcState::Stopping) => LinkState::Stopping,
+                    Some(ProcState::Stopped) => LinkState::Stopped,
+                    Some(ProcState::Failed) => LinkState::Failed,
                 },
             };
-            let idx = STATES.iter().position(|s| *s == state).unwrap_or(0);
+            let idx = state.index();
             if shown.get(&def.id) != Some(&idx) {
                 let path = format!("links/{}/state", def.id);
                 if ctx
