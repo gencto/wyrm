@@ -283,6 +283,99 @@ source and `live_tokens` (`*_connected` counts) report tokens, not routes;
 reads of a peer's own sections (`wy/<d>/sys`, `storage`, `dataflows`) have
 no link token, so they keep two tries and can still fail once in the gap.
 
+**Found (2026-12-21): a panic inside Zenoh while a router runtime closes.**
+One run in three of e2e `flows_configure_brokers_below` printed a panic at
+`zenoh-1.10.2/src/net/routing/dispatcher/resource.rs:491`
+(`Option::unwrap()` on `None`), then `PoisonError`s. Looped on a loaded
+machine (debug build, macOS, three or four copies at once): 3 of 60 runs of
+that test and 1 of 20 runs of `chain_of_three_brokers` printed it. All four
+runs passed. The 19 runs that failed (17 at `edge drops central's flow key`
+or the `allow_flow_config` assert, 2 at `busy: the broker is restarting`)
+print no Zenoh panic: they are load failures of the tests, a separate matter.
+
+The backtrace, the same in all four (thread `net-<n>`, Zenoh frames only):
+
+```
+zenoh::net::routing::dispatcher::resource::Resource::context_mut      resource.rs:491
+zenoh::net::routing::hat::router::Hat::res_hat_mut                    hat/router/mod.rs:156
+zenoh::net::routing::hat::router::Hat::unregister_router_entities     hat/router/mod.rs:244
+<hat::router::Hat as HatTrait>::unregister_face_entities
+<dispatcher::face::Face as Primitives>::send_close
+<primitives::demux::DeMux as TransportPeerEventHandler>::closed
+<runtime::RuntimeSession as TransportPeerEventHandler>::closed
+zenoh_transport::unicast::universal::transport::TransportUnicastUniversal::delete
+zenoh_transport::...::TransportUnicastUniversal::del_link
+zenoh_transport::...::link::TransportLinkUnicastUniversal::start_tx   (2 of 4: the link's tx task ended)
+zenoh_transport::...::TransportUnicastUniversal::handle_close         (2 of 4: the peer sent Close)
+```
+
+The invariant: every resource the routing code works on has a context
+(`Resource.ctx: Option<Box<ResourceContext>>`; `context()`, `context_mut()`
+and `res_hat_mut()` unwrap it). `RuntimeState::close_inner`
+(`net/runtime/mod.rs`) ends with `tables.data.root_res.close()` under the
+tables write lock, and `Resource::close` takes the context of every
+resource. The router hat keeps its own sets of the same `Arc<Resource>`s
+(`router_subs`, `router_qabls`, `router_tokens`), and nothing clears them.
+`close_inner` waits for `manager.close()`, but not for a transport that
+deletes itself on a spawned task (its tx task ended, or the peer's Close
+arrived). That task then calls `closed` → `send_close` →
+`unregister_router_entities`, which walks `router_subs` and unwraps a
+context that is gone. The panic holds the tables write lock, so the lock is
+poisoned, and the runtime's `TreesComputationWorker` (not stopped by the
+close either) panics on it next (`hat/router/mod.rs:87`).
+
+The WYRM sequence: `Broker::stop` closes its session and then the runtime
+at a rebuild (ADR 0006) while a peer link is up and the peer holds
+subscribers, queryables or tokens. A signer or ACL change rebuilds
+neighbour brokers at about the same time, so the peer closes its end of
+the link while this broker closes its runtime. WYRM calls nothing on the
+old runtime after `Runtime::close`; two runtimes in one process share no
+tables. The order is inside `Runtime::close`, so WYRM cannot change it.
+
+What it costs today. The panic is on a task of the runtime being thrown
+away, after its tables were cleared. The poisoned lock belongs to that
+runtime; the next runtime has new tables. The rebuild goes on (all four
+runs passed, peers reconnected). `wyrmd` builds with `panic = unwind`, so
+the process neither exits nor hangs; the panic text goes to stderr (the
+journal), not to `sys/~act/get_log`. A build with `panic = "abort"` would
+end the process here; WYRM must not set it while this is open.
+
+Upstream (read 2026-12-21): 1.10.2 is the newest release. Issue
+eclipse-zenoh/zenoh#2898 ("Router aborts while closing: `Option::unwrap()`
+on `None` when routing runs after `close_inner` clears the tables", open
+since 2026-10-29) is this defect with two more paths (`handle_oam`, the
+trees worker); pull request #2899 ("stop routing before the runtime clears
+its tables", open, not merged) closes a gate and waits for routing in
+progress before the clear. A comment there names a second defect: a
+transport accepted while `close_unicast` runs is never closed. #2624
+(`match_.upgrade().unwrap()` under declare churn, `resource.rs:823`, open)
+is another panic of the same file, on a live runtime. Nothing to report
+from WYRM: #2898 covers it. A sketch for a comment there, if the owner
+wants to add the path seen here: two routers A and B linked over one
+transport, each with a subscriber, a queryable and a liveliness token of
+the other; close both runtimes at the same moment, open both again,
+repeat; the `closed` handler of the transport in A runs after A's
+`close_inner`. A throwaway loop of one router closing between two live
+ones (TCP, 60 rounds) did not show it: the other end must close too.
+
+**Open:** take the Zenoh release that carries #2899 (or the resources
+rework named there) and loop the two e2e tests again. Until then the panic
+text in a rebuild's stderr is known noise.
+
+**Open: a panic on the live runtime.** No panic of this kind was seen on a
+running router, but #2624 shows one can exist. It would poison the live
+tables lock: every later routing call panics on `write().unwrap()`
+(transport tasks, and the WYRM task that calls the session), while the
+serve loop of `Daemon::serve` waits on its `select!` and the process stays
+up. systemd sees a live process, so nothing restarts it: the broker would
+be half-dead silently. Proposal, not built: a self-check task of the
+daemon that reads one own key (`wy/<site>/sys/version`) through the
+in-process session every 10 s under `catch_unwind` with a 5 s timeout and,
+after three failures in a row with no rebuild in progress, logs an error
+and ends the process with a non-zero code (`Restart=always` starts it
+clean). A panic hook that ends the process on any Zenoh panic is not the
+answer: it would end a healthy broker on the harmless panic above.
+
 ## 7. Config values cannot be changed in Metrics
 
 **Seen:** `Log Level : info` and `Allow All Links : false` cannot be edited.
