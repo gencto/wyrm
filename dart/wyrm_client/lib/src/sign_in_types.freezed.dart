@@ -4230,7 +4230,8 @@ mixin _$GatewayUserDetail {
 
  String get name; bool get disabled;/// The roles in force now (groups and by hand).
  List<String> get roles; int get devices;/// `local`, or the id of a sign-in method.
- String get source; String? get sourceLabel;/// Null for a local account, and for a method that was removed.
+ String get source; String? get sourceLabel;/// Null for a local account, for a method that was removed, and for a
+/// kind this client does not know.
  SignInKind? get sourceKind; String? get subject; List<String> get groups; List<String> get groupRoles;/// The last sign-in and the last re-check, seconds since the Unix
 /// epoch; null for a local account.
  int? get signedIn; int? get checked; List<HandRole> get byHand;/// The identity attributes the gateway holds for the person now
@@ -4465,7 +4466,8 @@ class _GatewayUserDetail extends GatewayUserDetail {
 /// `local`, or the id of a sign-in method.
 @override final  String source;
 @override final  String? sourceLabel;
-/// Null for a local account, and for a method that was removed.
+/// Null for a local account, for a method that was removed, and for a
+/// kind this client does not know.
 @override final  SignInKind? sourceKind;
 @override final  String? subject;
  final  List<String> _groups;
