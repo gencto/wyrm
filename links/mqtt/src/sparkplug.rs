@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::num::TryFromIntError;
 use std::time::{Duration, Instant};
+use wyrm_core::value::IntError;
 use wyrm_core::Value;
 
 pub const NAMESPACE: &str = "spBv1.0";
@@ -144,16 +145,16 @@ impl DataType {
 
 /// Decode a metric value. Signed types arrive two's complement in the
 /// unsigned `int_value`/`long_value`; the low bits are reinterpreted.
-pub fn metric_value(dt: Option<DataType>, m: &Metric) -> Result<Value, String> {
+pub fn metric_value(dt: Option<DataType>, m: &Metric) -> Value {
     use DataType as D;
     use MetricValue as M;
     if m.is_null == Some(true) {
-        return Ok(Value::Null);
+        return Value::Null;
     }
     let Some(v) = &m.value else {
-        return Ok(Value::Null);
+        return Value::Null;
     };
-    Ok(match (dt, v) {
+    match (dt, v) {
         (Some(D::Int8), M::Int(x)) => {
             let [.., b] = x.to_be_bytes();
             Value::from(i64::from(b.cast_signed()))
@@ -171,7 +172,39 @@ pub fn metric_value(dt: Option<DataType>, m: &Metric) -> Result<Value, String> {
         (_, M::Boolean(b)) => Value::Bool(*b),
         (_, M::String(s)) => Value::Str(s.clone()),
         (_, M::Bytes(b)) => Value::Bytes(b.clone()),
-    })
+    }
+}
+
+/// Why a value is not written to a metric.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+pub enum WriteError {
+    #[error("expected an integer: {0}")]
+    NotInteger(IntError),
+    #[error("{value} is out of range {min}..={max}")]
+    Range { value: i64, min: i64, max: i64 },
+    #[error("expected an unsigned integer: {0}")]
+    NotUnsigned(IntError),
+    #[error("{value} is out of range 0..={max}")]
+    UnsignedRange { value: u64, max: u64 },
+    #[error("expected a number")]
+    NotNumber,
+    #[error("expected true or false")]
+    NotBoolean,
+    #[error("expected a string")]
+    NotString,
+    #[error("expected bytes")]
+    NotBytes,
+    #[error("value type cannot be written")]
+    NoType,
+}
+
+/// A node or a device that said it went offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Offline {
+    #[error("edge node offline (NDEATH)")]
+    Node,
+    #[error("device offline (DDEATH)")]
+    Device,
 }
 
 /// A whole number written to a Sparkplug metric (`Value::to_int`): a float only when
@@ -181,23 +214,19 @@ fn int_in<T: TryFrom<i64, Error = TryFromIntError>>(
     v: &Value,
     min: i64,
     max: i64,
-) -> Result<T, String> {
-    let i: i64 = v
-        .to_int()
-        .map_err(|e| format!("expected an integer: {e}"))?;
-    T::try_from(i).map_err(|TryFromIntError { .. }| format!("{i} is out of range {min}..={max}"))
+) -> Result<T, WriteError> {
+    let i: i64 = v.to_int().map_err(WriteError::NotInteger)?;
+    T::try_from(i).map_err(|TryFromIntError { .. }| WriteError::Range { value: i, min, max })
 }
 
 /// As [`int_in`], unsigned.
-fn uint_in<T: TryFrom<u64, Error = TryFromIntError>>(v: &Value, max: u64) -> Result<T, String> {
-    let u: u64 = v
-        .to_int()
-        .map_err(|e| format!("expected an unsigned integer: {e}"))?;
-    T::try_from(u).map_err(|TryFromIntError { .. }| format!("{u} is out of range 0..={max}"))
+fn uint_in<T: TryFrom<u64, Error = TryFromIntError>>(v: &Value, max: u64) -> Result<T, WriteError> {
+    let u: u64 = v.to_int().map_err(WriteError::NotUnsigned)?;
+    T::try_from(u).map_err(|TryFromIntError { .. }| WriteError::UnsignedRange { value: u, max })
 }
 
 /// Encode a written value for `dt`.
-pub fn encode_value(dt: DataType, v: &Value) -> Result<MetricValue, String> {
+pub fn encode_value(dt: DataType, v: &Value) -> Result<MetricValue, WriteError> {
     use DataType as D;
     use MetricValue as M;
     Ok(match dt {
@@ -211,29 +240,26 @@ pub fn encode_value(dt: DataType, v: &Value) -> Result<MetricValue, String> {
         D::Int32 => M::Int(int_in::<i32>(v, i32::MIN.into(), i32::MAX.into())?.cast_unsigned()),
         D::Int64 => M::Long(
             v.to_int::<i64>()
-                .map_err(|e| format!("expected an integer: {e}"))?
+                .map_err(WriteError::NotInteger)?
                 .cast_unsigned(),
         ),
         D::UInt8 => M::Int(u32::from(uint_in::<u8>(v, u8::MAX.into())?)),
         D::UInt16 => M::Int(u32::from(uint_in::<u16>(v, u16::MAX.into())?)),
         D::UInt32 => M::Int(uint_in::<u32>(v, u32::MAX.into())?),
-        D::UInt64 | D::DateTime => M::Long(
-            v.to_int::<u64>()
-                .map_err(|e| format!("expected an unsigned integer: {e}"))?,
-        ),
-        D::Float => M::Float(v.as_f64().ok_or("expected a number")? as f32),
-        D::Double => M::Double(v.as_f64().ok_or("expected a number")?),
+        D::UInt64 | D::DateTime => M::Long(v.to_int::<u64>().map_err(WriteError::NotUnsigned)?),
+        D::Float => M::Float(v.as_f64().ok_or(WriteError::NotNumber)? as f32),
+        D::Double => M::Double(v.as_f64().ok_or(WriteError::NotNumber)?),
         D::Boolean => match v {
             Value::Bool(b) => M::Boolean(*b),
-            _ => return Err("expected true or false".into()),
+            _ => return Err(WriteError::NotBoolean),
         },
         D::String | D::Text | D::Uuid => match v {
             Value::Str(s) => M::String(s.clone()),
-            _ => return Err("expected a string".into()),
+            _ => return Err(WriteError::NotString),
         },
         D::Bytes | D::File => match v {
             Value::Bytes(b) => M::Bytes(b.clone()),
-            _ => return Err("expected bytes".into()),
+            _ => return Err(WriteError::NotBytes),
         },
     })
 }
@@ -244,10 +270,10 @@ pub fn command(
     dt: Option<DataType>,
     v: &Value,
     now_ms: u64,
-) -> Result<Payload, String> {
+) -> Result<Payload, WriteError> {
     let dt = dt
         .or_else(|| DataType::infer(v))
-        .ok_or("value type cannot be written")?;
+        .ok_or(WriteError::NoType)?;
     Ok(Payload {
         timestamp: Some(now_ms),
         metrics: vec![Metric {
@@ -363,9 +389,7 @@ impl Entity {
             if let Some(dt) = dt {
                 put(&mut self.types, name.clone(), dt);
             }
-            if let Ok(v) = metric_value(dt, m) {
-                put(&mut self.values, name.clone(), v);
-            }
+            put(&mut self.values, name.clone(), metric_value(dt, m));
         }
     }
 
@@ -394,9 +418,7 @@ impl Entity {
             if name.len() > MAX_NAME {
                 continue;
             }
-            if let Ok(v) = metric_value(dt, m) {
-                put(&mut self.values, name, v);
-            }
+            put(&mut self.values, name, metric_value(dt, m));
         }
         unknown
     }
@@ -507,15 +529,15 @@ impl State {
 
     /// `Err(why)` while the node or device is offline (after its DEATH).
     /// Nothing seen yet is not an error.
-    pub fn alive(&self, group: &str, edge: &str, device: &str) -> Result<(), &'static str> {
+    pub fn alive(&self, group: &str, edge: &str, device: &str) -> Result<(), Offline> {
         let Some(n) = self.nodes.get(&(group.to_owned(), edge.to_owned())) else {
             return Ok(());
         };
         if n.ent.dead {
-            return Err("edge node offline (NDEATH)");
+            return Err(Offline::Node);
         }
         if !device.is_empty() && n.devices.get(device).is_some_and(|d| d.dead) {
-            return Err("device offline (DDEATH)");
+            return Err(Offline::Device);
         }
         Ok(())
     }
@@ -588,10 +610,16 @@ mod tests {
         assert!(enc(DataType::Int8, Value::Float(f64::NAN)).is_err());
         assert_eq!(enc(DataType::Int8, Value::UInt(7)), Ok(MetricValue::Int(7)));
         assert!(enc(DataType::UInt8, Value::Int(-1)).is_err());
+        let e = int_in::<i8>(&Value::Int(200), i8::MIN.into(), i8::MAX.into()).unwrap_err();
         assert_eq!(
-            int_in::<i8>(&Value::Int(200), i8::MIN.into(), i8::MAX.into()),
-            Err("200 is out of range -128..=127".into())
+            e,
+            WriteError::Range {
+                value: 200,
+                min: -128,
+                max: 127
+            }
         );
+        assert_eq!(e.to_string(), "200 is out of range -128..=127");
     }
 
     /// Hand-encoded protobuf, independent of the prost structs: checks the
@@ -653,7 +681,7 @@ mod tests {
         assert_eq!(d.metrics[0].value, Some(MetricValue::Double(20.5)));
         let dt = d.metrics[1].datatype.and_then(DataType::from_code);
         assert_eq!(dt, Some(DataType::Int16));
-        assert_eq!(metric_value(dt, &d.metrics[1]), Ok(Value::Int(-10)));
+        assert_eq!(metric_value(dt, &d.metrics[1]), Value::Int(-10));
         // and back: prost writes the same bytes
         assert_eq!(d.encode_to_vec(), p);
     }
@@ -674,7 +702,7 @@ mod tests {
                 value: Some(encode_value(dt, &v).unwrap()),
                 ..Default::default()
             };
-            assert_eq!(metric_value(Some(dt), &m), Ok(v.clone()), "{dt:?}");
+            assert_eq!(metric_value(Some(dt), &m), v.clone(), "{dt:?}");
         }
         assert!(encode_value(DataType::Int8, &Value::Int(200)).is_err());
         assert!(encode_value(DataType::UInt16, &Value::Int(-1)).is_err());
@@ -694,7 +722,7 @@ mod tests {
                 value: Some(v),
                 ..Default::default()
             };
-            metric_value(Some(dt), &m).unwrap()
+            metric_value(Some(dt), &m)
         };
         assert_eq!(read(DataType::Int8, MetricValue::Int(0xFF)), Value::Int(-1));
         assert_eq!(
@@ -830,7 +858,8 @@ mod tests {
             MetricValue::Long(4),
         )]);
         s.apply(&t("spBv1.0/g/NDEATH/e"), &death, now);
-        assert_eq!(s.alive("g", "e", ""), Err("edge node offline (NDEATH)"));
+        assert_eq!(s.alive("g", "e", ""), Err(Offline::Node));
+        assert_eq!(Offline::Node.to_string(), "edge node offline (NDEATH)");
         assert!(s.alive("g", "e", "d1").is_err());
         assert!(
             s.alive("g", "other", "").is_ok(),

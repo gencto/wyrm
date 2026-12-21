@@ -44,32 +44,59 @@ fn bool_text(s: &str) -> Option<bool> {
     }
 }
 
+/// Why a payload gives no value of a point, or a value no payload.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum PayloadError {
+    #[error("payload is not a number")]
+    NotNumber,
+    #[error("payload is not a boolean")]
+    NotBoolean,
+    #[error("payload does not convert to {}", .0.name())]
+    Kind(Kind),
+    #[error("unsupported JSON number")]
+    JsonNumber,
+    #[error("pointer selects an object or array")]
+    Composite,
+    #[error("payload is not UTF-8: {0}")]
+    Utf8(std::str::Utf8Error),
+    /// The JSON parser's text.
+    #[error("payload is not JSON: {0}")]
+    Json(String),
+    #[error("JSON pointer {0:?} not found")]
+    Pointer(String),
+    #[error("value is not finite")]
+    NotFinite,
+    #[error("only scalar values can be written")]
+    NotScalar,
+    /// The JSON writer's text.
+    #[error("{0}")]
+    Write(String),
+}
+
 /// Convert a decoded value to the point's kind.
-pub fn coerce(v: Value, kind: Kind) -> Result<Value, String> {
+pub fn coerce(v: Value, kind: Kind) -> Result<Value, PayloadError> {
     match (kind, v) {
         (_, Value::Null) => Ok(Value::Null),
         (Kind::Number, v @ (Value::Int(_) | Value::UInt(_))) => Ok(v),
         (Kind::Number, Value::Float(f)) if f.is_finite() => Ok(Value::Float(f)),
-        (Kind::Number, Value::Str(s)) => {
-            number_text(&s).ok_or_else(|| "payload is not a number".to_owned())
-        }
+        (Kind::Number, Value::Str(s)) => number_text(&s).ok_or(PayloadError::NotNumber),
         (Kind::Number, Value::Bool(b)) => Ok(Value::UInt(u64::from(b))),
         (Kind::Bool, Value::Bool(b)) => Ok(Value::Bool(b)),
         (Kind::Bool, Value::Int(i)) => Ok(Value::Bool(i != 0)),
         (Kind::Bool, Value::UInt(u)) => Ok(Value::Bool(u != 0)),
         (Kind::Bool, Value::Str(s)) => bool_text(&s)
             .map(Value::Bool)
-            .ok_or_else(|| "payload is not a boolean".to_owned()),
+            .ok_or(PayloadError::NotBoolean),
         (Kind::String, Value::Str(s)) => Ok(Value::Str(s)),
         (Kind::String, Value::Bool(b)) => Ok(Value::Str(b.to_string())),
         (Kind::String, Value::Int(i)) => Ok(Value::Str(i.to_string())),
         (Kind::String, Value::UInt(u)) => Ok(Value::Str(u.to_string())),
         (Kind::String, Value::Float(f)) => Ok(Value::Str(f.to_string())),
-        (k, _) => Err(format!("payload does not convert to {}", k.name())),
+        (k, _) => Err(PayloadError::Kind(k)),
     }
 }
 
-fn from_json(j: &serde_json::Value, kind: Kind) -> Result<Value, String> {
+fn from_json(j: &serde_json::Value, kind: Kind) -> Result<Value, PayloadError> {
     use serde_json::Value as J;
     let v = match j {
         J::Null => Value::Null,
@@ -78,36 +105,40 @@ fn from_json(j: &serde_json::Value, kind: Kind) -> Result<Value, String> {
             (Some(i), _, _) => Value::from(i),
             (None, Some(u), _) => Value::UInt(u),
             (None, None, Some(f)) => Value::Float(f),
-            _ => return Err("unsupported JSON number".into()),
+            _ => return Err(PayloadError::JsonNumber),
         },
         J::String(s) => Value::Str(s.clone()),
         // A string point can carry a JSON sub-document as text.
         J::Array(_) | J::Object(_) if kind == Kind::String => Value::Str(j.to_string()),
-        J::Array(_) | J::Object(_) => return Err("pointer selects an object or array".into()),
+        J::Array(_) | J::Object(_) => return Err(PayloadError::Composite),
     };
     coerce(v, kind)
 }
 
 /// Decode one message payload for a point.
-pub fn decode(payload: &[u8], format: Format, pointer: &str, kind: Kind) -> Result<Value, String> {
+pub fn decode(
+    payload: &[u8],
+    format: Format,
+    pointer: &str,
+    kind: Kind,
+) -> Result<Value, PayloadError> {
     match format {
         Format::Raw => {
-            let text =
-                std::str::from_utf8(payload).map_err(|e| format!("payload is not UTF-8: {e}"))?;
+            let text = std::str::from_utf8(payload).map_err(PayloadError::Utf8)?;
             coerce(Value::Str(text.to_owned()), kind)
         }
         Format::Json => {
             let doc: serde_json::Value =
-                serde_json::from_slice(payload).map_err(|e| format!("payload is not JSON: {e}"))?;
+                serde_json::from_slice(payload).map_err(|e| PayloadError::Json(e.to_string()))?;
             let j = doc
                 .pointer(pointer)
-                .ok_or_else(|| format!("JSON pointer {pointer:?} not found"))?;
+                .ok_or_else(|| PayloadError::Pointer(pointer.to_owned()))?;
             from_json(j, kind)
         }
     }
 }
 
-fn to_json(v: &Value) -> Result<serde_json::Value, String> {
+fn to_json(v: &Value) -> Result<serde_json::Value, PayloadError> {
     use serde_json::Value as J;
     Ok(match v {
         Value::Null => J::Null,
@@ -116,9 +147,9 @@ fn to_json(v: &Value) -> Result<serde_json::Value, String> {
         Value::UInt(u) => J::from(*u),
         Value::Float(f) => serde_json::Number::from_f64(*f)
             .map(J::Number)
-            .ok_or("value is not finite")?,
+            .ok_or(PayloadError::NotFinite)?,
         Value::Str(s) => J::String(s.clone()),
-        _ => return Err("only scalar values can be written".into()),
+        _ => return Err(PayloadError::NotScalar),
     })
 }
 
@@ -129,7 +160,7 @@ fn token(t: &str) -> String {
 
 /// Encode a written value. For JSON with a pointer `/a/b` the payload is
 /// `{"a":{"b":<v>}}` (tokens are object keys).
-pub fn encode(v: &Value, format: Format, pointer: &str) -> Result<Vec<u8>, String> {
+pub fn encode(v: &Value, format: Format, pointer: &str) -> Result<Vec<u8>, PayloadError> {
     match format {
         Format::Raw => Ok(match v {
             Value::Str(s) => s.clone().into_bytes(),
@@ -137,8 +168,8 @@ pub fn encode(v: &Value, format: Format, pointer: &str) -> Result<Vec<u8>, Strin
             Value::Int(i) => i.to_string().into_bytes(),
             Value::UInt(u) => u.to_string().into_bytes(),
             Value::Float(f) if f.is_finite() => f.to_string().into_bytes(),
-            Value::Float(_) => return Err("value is not finite".into()),
-            _ => return Err("only scalar values can be written".into()),
+            Value::Float(_) => return Err(PayloadError::NotFinite),
+            _ => return Err(PayloadError::NotScalar),
         }),
         Format::Json => {
             let mut doc = to_json(v)?;
@@ -150,7 +181,7 @@ pub fn encode(v: &Value, format: Format, pointer: &str) -> Result<Vec<u8>, Strin
                     doc = serde_json::Value::Object(m);
                 }
             }
-            serde_json::to_vec(&doc).map_err(|e| e.to_string())
+            serde_json::to_vec(&doc).map_err(|e| PayloadError::Write(e.to_string()))
         }
     }
 }
