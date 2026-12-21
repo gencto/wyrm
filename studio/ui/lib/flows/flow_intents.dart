@@ -158,6 +158,18 @@ final class BlockResized extends Equatable {
   List<Object?> get props => [block, add];
 }
 
+/// The copy picker of the instance [block] asked for copy [copy] (an
+/// instance with a list, flow-editor.md §31).
+final class CopyPicked extends Equatable {
+  const CopyPicked(this.block, this.copy);
+
+  final String block;
+  final int copy;
+
+  @override
+  List<Object?> get props => [block, copy];
+}
+
 // ---- the inspector: a row is named by its place in the inspector's rows ----
 
 /// The inspector's row [row] (its index) was typed to [text]: a parameter,

@@ -142,6 +142,7 @@ The colours of a step stay on the canvas: a `step` block and a `step_report` blo
 | `flow_progress_popup`, `_popup_1024` | a run in progress (run 12), columns from the graph |
 | `flow_progress_popup_stages` | the same run with stage names: titled columns |
 | `flow_progress_popup_matrix` | *Configure brokers · 7 of 12 · 1 failed*, opened to its instances |
+| `flow_progress_popup_copies` | the same step made by an instance with a list (`each`): *2 of 5 · 1 failed*, opened to its copies `Copy n · item` |
 | `flow_progress_popup_selected` | the pill of the selected block marked |
 | `flow_progress_popup_hover` | the tooltip of the failed pill |
 | `flow_progress_popup_short`, `_short_1024` | a pipeline of three steps: a narrow popup |
@@ -182,3 +183,12 @@ A spinner is shot 600 ms into its turn, so every frame is the same each time.
 - **Flows.** `FollowFlowsAction` subscribes `wy/<site>/dataflows/*/progress/*` beside `dataflows/*` while the tab is shown, and lets it go on hide or a site switch. `SelectFlows.runOf(id)` lays the progress of the shown pipeline over the steps (`flowRunOf`, memoized). The durations of a running run move with `clock.now`: `FlowRunClockConnector` ticks every second only while a shown run runs.
 - **Editor.** The steps are those of the **deployed** version (`flowEditor.deployed`): the engine publishes the runs of what runs, not of the draft. A flow never deployed has none, so its button is off. The editor follows `dataflows/<id>/progress/*` while open (`followOf`). `FlowPipelineConnector` gives the page its `FlowPipelineHostVm`: `OpenPipelineAction` (stamps the clock), `ClosePipelineAction`, `PickStepAction` (a repeated step opens or closes in place; another step leaves custom-block frames, selects its top block when the draft has it, and closes the popup, in one state). `step`, `step_report` and action blocks with `step` take their step's state (`BlockView.step`, by engine node id).
 - **Offline** (offline.md §2 rule 1: a status comes from a live value only). A stale progress value keeps the run number, the times (measured to the value's time) and the messages, with the stale mark; every step state, and every block's colour on the canvas, is `unknown`. A freshness not known, no value, or one that cannot be read: all of it `unknown`, never the word "stale". Studio computes no run state: run end, a cancelled step and the message (≤ 256 chars) are shown as the broker sends them.
+
+## 10. Copies of an instance with a list (spec 06 0.2.47)
+
+An instance of a custom block with `each` (`flow-editor.md` §31) is made once per item. The engine publishes the steps of its copies as plain steps `<instance>/<n>/<id>` and no aggregate in `repeated`.
+
+- **Steps from `~def`.** `flowStepsOf` gives one `FlowStep` `<instance>/<id>` for all the copies, with `copies` (copy number, the step's name in `progress`, the item as its label) and `each` (the path of instance ids to the instance). `repeated` is false for it.
+- **State.** `flowRunOf` reads each copy from `steps`; a copy the map does not name is pending. The step's own state is made as the engine makes a repeat's (`copiesStateOf`): running while any copy runs; else failed if any failed; done when all are done or cancelled; running while some are finished and some are not; else pending.
+- **Bar and popup.** The same as a repeat: the segment split by count, `k of n · f failed`, a click on the pill opens it in place to its copies. A row reads `Copy 3 · <item>`. A click on a row opens the block as that copy runs it (`OpenRepeatRowAction.ofStep`); its tooltip says so.
+

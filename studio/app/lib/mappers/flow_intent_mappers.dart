@@ -1,11 +1,17 @@
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/flow_editor/actions/bind_field_action.dart';
+import 'package:business/redux/flow_editor/actions/edit_each_action.dart';
 import 'package:business/redux/flow_editor/actions/flow_edit_action.dart';
+import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
+import 'package:business/redux/flow_editor/actions/remove_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/set_block_form_action.dart';
 import 'package:business/redux/flow_editor/actions/set_field_pin_action.dart';
+import 'package:business/redux/flow_editor/actions/show_copy_action.dart';
 import 'package:business/redux/flow_editor/actions/type_field_action.dart';
+import 'package:business/wyrm/flow_each.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:models/field_id.dart';
+import 'package:ui/flows/each_section.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_intents.dart';
 
@@ -37,6 +43,56 @@ extension FlowViewIntents on FlowView {
   /// The selected block's form picked ([BlockFormVm]).
   Action? form(BlockFormVm f) => switch (selected) {
     final at? => SetBlockFormAction(at, f.id),
+    null => null,
+  };
+
+  /// An edit of the selected instance's list (the `Each` section), or
+  /// the copy picker of a block.
+  Action? each(EachEditVm e) => switch ((e, selected)) {
+    (EachCopyShown(:final block, :final copy), _) => ShowCopyAction(
+      block,
+      copy,
+    ),
+    (_, null) => null,
+    (EachToggled(:final on), final at?) => EditEachAction(
+      at,
+      EachSwitched(on: on),
+    ),
+    (EachItemsAdded(:final text), final at?) => EditEachAction(
+      at,
+      EachAdded(text),
+    ),
+    (EachItemRemoved(at: final i), final at?) => EditEachAction(
+      at,
+      EachRemoved(i),
+    ),
+    (EachItemMoved(:final from, :final to), final at?) => EditEachAction(
+      at,
+      EachMoved(from, to),
+    ),
+    (EachItemTyped(at: final i, :final text), final at?) => EditEachAction(
+      at,
+      EachRetyped(i, text),
+    ),
+    (EachInputChosen(:final input), final at?) => EditEachAction(
+      at,
+      EachInputPicked(input),
+    ),
+    (EachWiresRemoved(), final at?) => EditEachAction(
+      at,
+      const EachWiresDropped(),
+    ),
+  };
+
+  /// `Open inside` of the inspector: the selected instance, when it opens.
+  Action? get openSelected => switch (selected) {
+    final at? when inspector?.openInside ?? false => OpenInstanceAction(at),
+    _ => null,
+  };
+
+  /// `Remove block` of the inspector.
+  Action? get removeSelected => switch (selected) {
+    final at? => RemoveBlocksAction([at]),
     null => null,
   };
 

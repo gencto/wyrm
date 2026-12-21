@@ -254,6 +254,23 @@ final class VariadicVm extends Equatable {
 }
 
 /// One block on the canvas.
+/// The copies of an instance with a list (`each`): how many the list
+/// makes, and the copy the block shows ([shown], with its [item]); a list
+/// without items has no copy to show.
+final class BlockCopiesVm extends Equatable {
+  const BlockCopiesVm({required this.count, this.shown = 0, this.item});
+
+  final int count;
+  final int shown;
+  final String? item;
+
+  bool get hasPrevious => count > 0 && shown > 0;
+  bool get hasNext => shown < count - 1;
+
+  @override
+  List<Object?> get props => [count, shown, item];
+}
+
 final class FlowBlockVm extends Equatable {
   const FlowBlockVm({
     required this.id,
@@ -271,6 +288,7 @@ final class FlowBlockVm extends Equatable {
     this.preview = false,
     this.openable = false,
     this.opensRow = false,
+    this.copies,
     this.step,
     this.trigger = false,
     this.ref,
@@ -313,6 +331,10 @@ final class FlowBlockVm extends Equatable {
   /// runs, as its row 0 runs it.
   final bool openable;
   final bool opensRow;
+
+  /// An instance made once per item of a list (`each`, flow-editor.md
+  /// §31): how many copies, and the one the block shows; null: no list.
+  final BlockCopiesVm? copies;
 
   /// A `preview` chip in the header after the title: a sink's value is what
   /// it would write.
@@ -368,6 +390,7 @@ final class FlowBlockVm extends Equatable {
     preview: preview,
     openable: openable,
     opensRow: opensRow,
+    copies: copies,
     step: step,
     trigger: trigger,
     ref: ref,
@@ -391,6 +414,7 @@ final class FlowBlockVm extends Equatable {
       headerHeight +
       bodyTop +
       rowHeight * (rows.isEmpty ? 1 : rows.length) +
+      (copies == null ? 0 : rowHeight) +
       (openable ? rowHeight : 0) +
       AppSpacing.sm +
       (variadic == null ? 0 : toolsHeight);
@@ -449,6 +473,7 @@ final class FlowBlockVm extends Equatable {
     preview,
     openable,
     opensRow,
+    copies,
     step,
     trigger,
     ref,
@@ -470,6 +495,7 @@ class FlowBlockView extends StatelessWidget {
   const FlowBlockView({
     required this.vm,
     this.onOpen,
+    this.onCopy,
     this.onResize,
     this.onView,
     this.onRowAction,
@@ -482,6 +508,9 @@ class FlowBlockView extends StatelessWidget {
 
   /// The `Open inside` row ([FlowBlockVm.openable]).
   final VoidCallback? onOpen;
+
+  /// The copy picker of an instance with a list ([FlowBlockVm.copies]).
+  final ValueChanged<CopyPicked>? onCopy;
 
   /// − or + of the variable inputs.
   final ValueChanged<BlockResized>? onResize;
@@ -577,6 +606,27 @@ class FlowBlockView extends StatelessWidget {
                       style: mono(weight: .w600, color: c.text1),
                     ),
                   ),
+                  if (vm.copies case final copies?)
+                    Tooltip(
+                      message: S.current.eachCountTip(copies.count),
+                      child: Container(
+                        key: ValueKey('copies-${vm.id}'),
+                        padding: Insets.flowBlockChip,
+                        decoration: BoxDecoration(
+                          color: c.emberTint,
+                          borderRadius: const BorderRadius.all(
+                            Radius.circular(AppRadii.mark),
+                          ),
+                        ),
+                        child: Text(
+                          '×${copies.count}',
+                          style: mono(
+                            size: FontSizes.flowTag,
+                            color: c.emberSoft,
+                          ).copyWith(height: LineHeights.pageTitle),
+                        ),
+                      ),
+                    ),
                   if (vm.preview)
                     Container(
                       padding: Insets.flowBlockChip,
@@ -646,6 +696,8 @@ class FlowBlockView extends StatelessWidget {
                     onAction: onRowAction,
                     light: r.id == lit ? light : RowLight.none,
                   ),
+                if (vm.copies case final copies?)
+                  _CopyPicker(block: vm.id, vm: copies, onCopy: onCopy),
                 if (vm.openable)
                   InkWell(
                     key: ValueKey('open-${vm.id}'),
@@ -1117,4 +1169,89 @@ class _PortShape extends CustomPainter {
       old.fill != fill ||
       old.ring != ring ||
       old.ground != ground;
+}
+
+/// The copy picker of an instance with a list: `‹ n · item ›`. The block
+/// shows the values of this copy's outputs, and a wire drawn from an
+/// output reads this copy.
+class _CopyPicker extends StatelessWidget {
+  const _CopyPicker({required this.block, required this.vm, this.onCopy});
+
+  final String block;
+  final BlockCopiesVm vm;
+  final ValueChanged<CopyPicked>? onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget arrow(String name, String tip, int to, {required bool on}) =>
+        Tooltip(
+          message: tip,
+          child: InkWell(
+            key: ValueKey('$name-$block'),
+            borderRadius: const BorderRadius.all(
+              Radius.circular(AppRadii.chip),
+            ),
+            onTap: on && onCopy != null
+                ? () => onCopy!(CopyPicked(block, to))
+                : null,
+            child: SizedBox.square(
+              dimension: AppSizes.flowToolButton,
+              child: Center(
+                child: RotatedBox(
+                  quarterTurns: to < vm.shown ? 2 : 0,
+                  child: AppIconView(
+                    AppIcon.uiChevronRight,
+                    size: AppSizes.flowLinkChevron,
+                    color: on ? c.text3 : c.line3,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+    return SizedBox(
+      height: FlowBlockVm.rowHeight,
+      child: Padding(
+        padding: Insets.flowBlockRow,
+        child: Row(
+          spacing: AppSpacing.flowRowParts,
+          children: [
+            arrow(
+              'copy-previous',
+              S.current.eachCopyPrevious,
+              vm.shown - 1,
+              on: vm.hasPrevious,
+            ),
+            Expanded(
+              child: Tooltip(
+                message: S.current.eachCopyTip,
+                waitDuration: Motion.flowFieldTipWait,
+                child: Text(
+                  switch (vm.item) {
+                    final item? => S.current.eachCopyShown(vm.shown, item),
+                    null => S.current.eachNoCopies,
+                  },
+                  key: ValueKey('copy-shown-$block'),
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  textAlign: .center,
+                  style: mono(
+                    size: FontSizes.sm,
+                    color: vm.item == null ? c.text4 : c.emberSoft,
+                  ),
+                ),
+              ),
+            ),
+            arrow(
+              'copy-next',
+              S.current.eachCopyNext,
+              vm.shown + 1,
+              on: vm.hasNext,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

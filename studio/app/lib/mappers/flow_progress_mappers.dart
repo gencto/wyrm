@@ -62,6 +62,7 @@ extension StepRunLook on StepRun {
           state: i.state.vm,
           duration: i.duration,
           message: i.message,
+          copy: step.copies.isNotEmpty,
         ),
     ],
   );
@@ -74,6 +75,7 @@ extension RowBarLook on RowBarView {
     row: row,
     label: label,
     count: count,
+    copy: copy,
     state: switch (state) {
       RowRunState.waiting => .waiting,
       RowRunState.running => .running,

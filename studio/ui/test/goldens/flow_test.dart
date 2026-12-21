@@ -349,6 +349,22 @@ void main() {
     ),
   );
   testWidgets(
+    'each: the list switched on, no item yet',
+    (t) => shoot(t, 'flow_each_empty', flowEach(EachFrame.empty)),
+  );
+  testWidgets(
+    'each: three items, copy 1 shown on the block, the item to an input',
+    (t) => shoot(t, 'flow_each_filled', flowEach(EachFrame.filled)),
+  );
+  testWidgets(
+    'each: items the engine would refuse, and a wire of a copy not there',
+    (t) => shoot(t, 'flow_each_invalid', flowEach(EachFrame.invalid)),
+  );
+  testWidgets(
+    'each: the block on copy 0, the wire of copy 1 dim',
+    (t) => shoot(t, 'flow_each_canvas', flowEach(EachFrame.canvas)),
+  );
+  testWidgets(
     'a repeat selected: Open a row, and its row binding',
     (t) => shoot(t, 'flow_repeat_block', flowRepeatBlock()),
   );

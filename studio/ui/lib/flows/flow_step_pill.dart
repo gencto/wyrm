@@ -217,7 +217,8 @@ class FlowStepPill extends StatelessWidget {
         if (i.duration case final d?) Formats.stepTime(d),
       ].join(' · '),
       ?i.message,
-      if (onRow != null) S.current.pipelineOpenRow,
+      if (onRow != null && i.copy) S.current.pipelineOpenCopy,
+      if (onRow != null && !i.copy) S.current.pipelineOpenRow,
     ].join('\n'),
     waitDuration: Motion.flowTipWait,
     child: InkWell(

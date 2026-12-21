@@ -65,7 +65,7 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `AssistantPage` | `/studio/assistant` | no | 23 | [assistant](assistant.md) |
 | `SystemPage` | `/studio/system` | no | 27 | [system](system.md) |
 | `LinkInstallPage` | `/link-install` | no | 18 | [linkInstall](linkInstall.md) |
-| `FlowEditorPage` | `/flow-editor/:id` | no | 44 | [flowEditor](flowEditor.md) |
+| `FlowEditorPage` | `/flow-editor/:id` | no | 45 | [flowEditor](flowEditor.md) |
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
 | `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
 | `ViewEditorPage` | `/view-editor/:id` | no | 6 | [viewEditor](viewEditor.md) |

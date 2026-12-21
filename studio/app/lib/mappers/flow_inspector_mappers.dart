@@ -1,4 +1,6 @@
 import 'package:business/wyrm/decode/plain_value.dart';
+import 'package:business/wyrm/flow_each.dart';
+import 'package:business/wyrm/flow_view/each_view.dart';
 import 'package:business/wyrm/flow_view/inspector_view.dart';
 import 'package:business/wyrm/flow_view/off.dart';
 import 'package:business/wyrm/flow_view/summary_view.dart';
@@ -11,6 +13,7 @@ import 'package:models/flow_problem_kind.dart';
 import 'package:models/plain_value.dart';
 import 'package:ui/flows/columns_field.dart';
 import 'package:ui/flows/condition_builder.dart';
+import 'package:ui/flows/each_section.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_viewer.dart';
 import 'package:ui/flows/rows_editor.dart';
@@ -193,6 +196,48 @@ extension InspectorViewHead on InspectorView {
 
   /// Its rows, in the order the inspector draws them.
   List<InspectorRowVm> get rowVms => [for (final r in rows) r.vm];
+}
+
+/// The `Each` section of an instance of a custom block (flow-editor.md
+/// §31).
+extension EachSectionViewVm on EachSectionView {
+  EachSectionVm get vm => EachSectionVm(
+    on: on,
+    items: [
+      for (final i in items)
+        EachItemVm(
+          i.item,
+          problem: switch (i.problem) {
+            null => null,
+            EachItemProblem.long => .long,
+            EachItemProblem.empty => .empty,
+            EachItemProblem.reserved => .reserved,
+            EachItemProblem.illegal => .illegal,
+            EachItemProblem.twice => .twice,
+          },
+          refusal: i.refusal,
+        ),
+    ],
+    input: input,
+    inputs: inputs.unlock,
+    inputProblem: switch (inputProblem) {
+      null => null,
+      EachInputProblem.missing => .missing,
+      EachInputProblem.readOnly => .readOnly,
+      EachInputProblem.inValues => .inValues,
+    },
+    inputRefusal: inputRefusal,
+    place: switch (place) {
+      null => null,
+      EachPlaceProblem.nested => .nested,
+      EachPlaceProblem.inRepeat => .inRepeat,
+    },
+    maxItems: eachMaxItems,
+    maxItemBytes: eachMaxItemBytes,
+    mark: eachItemMark,
+    dangling: dangling,
+    refusals: refusals.unlock,
+  );
 }
 
 /// A list of maps typed a line per item.

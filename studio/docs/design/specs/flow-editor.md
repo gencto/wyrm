@@ -570,3 +570,48 @@ The value goes to the engine typed by its operator: a number or a bool for a com
 A parameter or an item key with `editor: column` or `columns` and `of: <port>` is picked from the columns of the live table that comes into that port (for a table editor, `of: table` names its variable, and its live table is read). `column` is a text with the columns in a menu; `columns` is an ordered list (add, move up, move down, remove). With no live table known, a column is typed as free text. Item keys of a list of maps (`table_map_columns` `mapping.from`, `table_join` `rename.from`) take the same menu in the rows editor.
 
 Goldens: `flow_trigger_ports`, `flow_table_editor`, `flow_conditions`.
+
+## 31. Each: an instance made once per item (spec 06 0.2.47, ADR 0076 amendment 2026-12-21)
+
+An instance of a custom block (`block:<name>`) may carry `each: {items: [<text>], input?: <block input>}`. The engine's compiler makes one copy of the block per item at deploy: copy `n` (from 0) is `<instance>/<n>`. It puts the item where a path of an `invoke` or `set` block inside has `{item}` as a whole segment, and gives it to the block input `input` as a constant. The raw `~def` holds no copies. Studio shows them from the list.
+
+### Model
+
+- **Edges.** `FlowEdge` keeps the instance as its block and the copy in `fromCopy` / `toCopy`. `<id>/<n>.<port>` is read as a copy only when `<id>` is an instance with the key `each` and `<n>` is a decimal number without a leading zero. It is written back the same way (`sourceWire`, `targetWire`). Every block-level operation (delete, rename, marks) works on the instance.
+- **Logic.** `business/lib/wyrm/flow_each.dart`: `eachOf`, `cfgWithEach`, the checks, `eachEdited` (one edit of the list with its wires), `eachRefusalsOf`. Off means the instance has no `each` key.
+- **The copy shown.** `flowEditor.shownCopies` (instance → copy) is editor state, not part of the definition. The default is copy 0.
+
+### Inspector: the `Each` section
+
+Under the rows of an instance of a custom block (`EachSection`).
+
+- **Switch.** On writes `each: {items: []}` and turns the wires of the instance's outputs into wires of copy 0. Off removes the key and the copy numbers (one wire per input is kept).
+- **Items.** One row per item: its copy number, the text, move up, move down, remove. The section says that the number of a copy is the place of its item and that wires move with their item.
+- **Add.** A box of several lines and `Add`. The text is split on white space, `,` and `;` (no item may hold them), so a pasted column adds every line.
+- **Input.** `Item goes to input`: `None`, or an input of the block that is not read-only and has no constant in `values`.
+- **Checks, as you type**, with the engine's rules, under the item they are about: empty, starts with `~`, a character outside `[A-Za-z0-9_.-]`, longer than 128 bytes, in the list twice (the later one). More than 1000 items is said on the list. The input: not an input of the block, read-only, a constant in `values` too.
+- **Place.** An instance inside a block that an instance with a list uses, or that a `repeat` runs, takes no list: the switch is off and the section says why.
+- **The engine's words.** A refusal of Validate or Deploy that names `nodes.<id>.each…` is shown in the section: `.items[<i>]` under item `i`, `.input` under the input, the rest on the list.
+
+### Wires
+
+- The engine refuses an edge from `<instance>.<port>`: Studio never writes one. A wire drawn from an output of the instance reads the copy shown (`<instance>/<n>.<port>`). A wire into an input feeds every copy (`<instance>.<input>`).
+- **A wire stays with its item.** Moving an item numbers the copies again and the wires with them. Removing an item removes the wires of its copy in the same undo step.
+- **A copy not in the list.** A wire that names a copy past the list is drawn in the fault colour with a chip `Copy n`. The section counts such wires and offers `Remove them`. This is the state right after the switch goes on (copy 0, no item yet) and of a definition edited elsewhere.
+
+### Canvas
+
+- The header of the instance has a chip `×N` (the number of copies).
+- Under its rows is the copy picker `‹ n · item ›`. The block shows the live values of that copy's outputs. The wires of the copy shown are drawn full, the wires of other copies dim.
+- `Open inside` opens the block as the copy shown runs it: the row bar of §20 with `Copy n · item`, the picker, `of N`, and `An edit here changes the block for every copy`. The engine's ids of a copy (`<instance>/<n>/<inner>`) have the shape of a repeat's row, so the frame, the watch list and the bar are the same code (`FlowFrame.row`, `RowBarView.copy`).
+
+### Steps
+
+`flowStepsOf` inlines the block of an instance with a list once. A step inside is one row of the pipeline, `<instance>/<id>`, with `FlowStep.copies` (copy `n`: step `<instance>/<n>/<id>`, label = the item). An empty list makes no step. See `flow-progress.md` §10.
+
+### Not built
+
+- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one.
+- `Create custom block` from a selection that takes a wire from a copy outside it writes that wire without its copy number.
+
+Goldens: `flow_each_empty`, `flow_each_filled`, `flow_each_invalid`, `flow_each_canvas`, `flow_progress_popup_copies`. Tests: `business/test/flow_each_test.dart`, `ui/test/each_section_test.dart`, `app/test/flow_each_test.dart`.

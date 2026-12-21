@@ -4,7 +4,6 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/flow_editor/actions/cancel_scope_prompt_action.dart';
 import 'package:business/redux/flow_editor/actions/close_flow_editor_action.dart';
-import 'package:business/redux/flow_editor/actions/connect_ports_action.dart';
 import 'package:business/redux/flow_editor/actions/create_custom_block_action.dart';
 import 'package:business/redux/flow_editor/actions/deploy_shown_flow_action.dart';
 import 'package:business/redux/flow_editor/actions/edit_scope_action.dart';
@@ -14,11 +13,9 @@ import 'package:business/redux/flow_editor/actions/new_flow_action.dart';
 import 'package:business/redux/flow_editor/actions/open_flow_editor_action.dart';
 import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
 import 'package:business/redux/flow_editor/actions/rebind_field_action.dart';
-import 'package:business/redux/flow_editor/actions/remove_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/resize_block_action.dart';
 import 'package:business/redux/flow_editor/actions/run_block_action.dart';
 import 'package:business/redux/flow_editor/actions/save_scope_prompt_action.dart';
-import 'package:business/redux/flow_editor/actions/select_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/set_field_pin_action.dart';
 import 'package:business/redux/flow_editor/actions/set_selected_block_action.dart';
 import 'package:business/redux/flow_editor/actions/set_tree_query_action.dart';
@@ -33,6 +30,7 @@ import 'package:material_ui/material_ui.dart' hide Action;
 import 'package:ui/containers/side_panels.dart';
 import 'package:ui/flows/block_palette.dart';
 import 'package:ui/flows/custom_block_dialog.dart';
+import 'package:ui/flows/each_section.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_intents.dart';
 import 'package:ui/flows/flow_pipeline_view.dart';
@@ -113,6 +111,8 @@ class FlowEditorPageConnector extends StatelessWidget {
     onRun: vm.onRun,
     onForm: vm.onForm,
     onOpenInside: vm.onOpenInside,
+    each: vm.view.inspector?.each?.vm,
+    onEach: vm.onEach,
     paletteTab: vm.view.palette.vm,
     onPaletteTab: vm.onPaletteTab,
     palette: vm.view.paletteVms.unlock,
@@ -164,7 +164,6 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
   _Vm fromStore() {
     final route = connector.id;
     final view = flowView(route);
-    final sel = view.selected;
     return _Vm(
       window: windowBar(fullScreen: window.fullScreen),
       view: view,
@@ -184,11 +183,8 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
       onOpen: (block) => dispatchSync(OpenInstanceAction(block)),
       onRun: (i) => _run(view.onField(i, (_, row) => RunBlockAction(row))),
       onForm: (f) => _run(view.form(f)),
-      onOpenInside: switch (sel) {
-        final at? when view.inspector?.openInside ?? false =>
-          () => dispatchSync(OpenInstanceAction(at)),
-        _ => null,
-      },
+      onEach: (e) => _run(view.each(e)),
+      onOpenInside: _tap(view.openSelected),
       newFlowName: view.isNew
           ? FieldVm(
               value: view.flowName ?? '',
@@ -204,26 +200,21 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
       onClear: () => dispatchSync(SetSelectedBlockAction(null)),
       onMove: (m) => dispatchSync(m.action),
       onSelect: (x) => dispatchSync(SetSelectedBlockAction(x)),
-      onSelectMany: (s) =>
-          dispatchSync(SelectBlocksAction(s.ids, add: s.add, toggle: s.toggle)),
+      onSelectMany: (s) => dispatchSync(s.action),
       onCommand: (c) => _run(view.command(c)),
       onPin: (p) =>
           dispatchSync(SetFieldPinAction(p.block, p.field, pinned: p.on)),
       onFieldPin: (p) => _run(view.fieldPin(p)),
       onViewField: (r) => _run(view.onRow(r, SetViewedFieldAction.at)),
       onSaveViewer: (text) => _run(view.savedViewer(text)),
-      onBind: (w) => dispatchSync(
-        ConnectPortsAction(w.from.block, w.from.port, w.block, w.port),
-      ),
+      onBind: (w) => dispatchSync(w.action),
       onUnbind: (r) => _run(view.onRow(r, UnbindFieldAction.new)),
       onRebind: (w) => dispatchSync(RebindFieldAction(w.from.end, w.to.end)),
       onResize: (r) => dispatchSync(ResizeBlockAction(r.block, add: r.add)),
       onFieldChanged: (t) => _run(view.fieldTyped(t)),
       onFieldUnbind: (i) => _run(view.onField(i, UnbindFieldAction.new)),
       onFieldBind: (b) => _run(view.fieldBound(b)),
-      onRemove: sel == null
-          ? null
-          : () => dispatchSync(RemoveBlocksAction([sel])),
+      onRemove: _tap(view.removeSelected),
       onLogo: () => dispatch(GoAction.navigate(const ExplorerRoute())),
       onPanelWidth: (p) => dispatchSync(
         SetPanelWidthAction(WorkspacePanels.flowEditor.slot(p.side), p.width),
@@ -233,6 +224,10 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
 
   /// Runs what a gesture does; null: it does nothing.
   void _run(Action? action) => action == null ? null : dispatchSync(action);
+
+  /// A button that runs [action]; null (no button) when there is none.
+  VoidCallback? _tap(Action? action) =>
+      action == null ? null : () => dispatchSync(action);
 }
 
 /// Everything drawn is made of [view] (memoized: identical while nothing it
@@ -258,6 +253,7 @@ class _Vm extends Vm {
     required this.onOpen,
     required this.onRun,
     required this.onForm,
+    required this.onEach,
     required this.onOpenInside,
     required this.newFlowName,
     required this.onDeploy,
@@ -314,6 +310,7 @@ class _Vm extends Vm {
   final ValueChanged<String> onOpen;
   final ValueChanged<int> onRun;
   final ValueChanged<BlockFormVm> onForm;
+  final ValueChanged<EachEditVm> onEach;
   final VoidCallback? onOpenInside;
   final FieldVm<String>? newFlowName;
   final VoidCallback onDeploy;

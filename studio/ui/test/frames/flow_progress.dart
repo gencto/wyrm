@@ -51,6 +51,40 @@ List<FlowStepInstanceVm> _brokers() => [
     ),
 ];
 
+/// The same step made by an instance with a list (`each`): a copy per
+/// site, its item as the label (flow-editor.md §31).
+List<FlowStepInstanceVm> _copies() => [
+  for (final (n, i) in _brokers().take(5).indexed)
+    FlowStepInstanceVm(
+      row: n,
+      label: const ['edge', 'plant-1', 'plant-2', 'hq.eu', 'lab'][n],
+      state: const [_S.done, _S.done, _S.failed, _S.running, _S.pending][n],
+      duration: n == 4 ? null : i.duration,
+      message: n == 2 ? 'plant-2: no link package for armv7' : null,
+      copy: true,
+    ),
+];
+
+/// `rollout` with `Configure brokers` made once per site of a list.
+FlowRunVm rolloutCopies() => FlowRunVm(
+  number: 12,
+  state: FlowRunStateVm.running,
+  elapsed: _s(201),
+  steps: _rollout(
+    check: _S.done,
+    checkTime: _s(4),
+    backup: _S.done,
+    backupTime: _s(72),
+    firmware: _S.done,
+    firmwareTime: _s(38),
+    notify: _S.done,
+    notifyTime: _s(2),
+    brokers: _S.running,
+    brokersTime: _s(125),
+    instances: _copies(),
+  ),
+);
+
 /// The steps of `rollout` with the given states, in stage order. With
 /// [named], every step has a stage name and the columns are titled.
 List<FlowStepVm> _rollout({
