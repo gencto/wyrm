@@ -542,7 +542,11 @@ mod tests {
         let pair = |a: i64, b: i64| Value::Array(vec![Value::Int(a), Value::Int(b)]);
         assert!(yes("kw", "between", pair(12, 13)) && !yes("kw", "between", pair(13, 20)));
         assert!(
-            yes("kw", "between", Value::Array(vec!["12".into(), "13".into()])),
+            yes(
+                "kw",
+                "between",
+                Value::Array(vec!["12".into(), "13".into()])
+            ),
             "numbers as text"
         );
         assert!(

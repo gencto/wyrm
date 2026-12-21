@@ -3224,3 +3224,345 @@ async fn editor_cost() {
     );
     env.stop().await;
 }
+
+// ---------- ADR 0077: editors in custom blocks and repeats, rights, wires ----------
+
+/// A custom block with an editor `add` (fired through the block's input `go` or by the
+/// engine's `trigger`) of the variable `table`; `own`: the block has a variable `t` itself.
+fn adder(table: &str, own: bool, clock: bool) -> Value {
+    let mut nodes = vec![(
+        "add",
+        map(&[
+            ("type", s("table_add_row")),
+            ("table", s(table)),
+            ("row", map(&[("name", s("inner")), ("kw", Value::Int(1))])),
+        ]),
+    )];
+    let mut edges = Vec::new();
+    let mut outputs = Vec::new();
+    if own {
+        nodes.push(("t", map(&[("type", s("table")), ("value", table_of(&[]))])));
+        outputs.push(map(&[("name", s("table")), ("from", s("t.out"))]));
+    }
+    if clock {
+        nodes.push((
+            "tick",
+            map(&[("type", s("timer")), ("period_ms", Value::UInt(50))]),
+        ));
+        edges.push(edge("tick.out", "add.trigger"));
+    }
+    map(&[
+        ("nodes", map(&nodes)),
+        ("edges", Value::Array(edges)),
+        (
+            "inputs",
+            if clock {
+                arr(&[])
+            } else {
+                arr(&[map(&[("name", s("go")), ("to", s("add.trigger"))])])
+            },
+        ),
+        ("outputs", Value::Array(outputs)),
+    ])
+}
+
+/// ADR 0077 §1: an editor inside a custom block edits the block's own variable, or the
+/// nearest one outside it; an editor never reaches into a block (amendment 2026-12-21), and
+/// a variable of a repeated block is edited only inside that block, once per row.
+#[tokio::test(flavor = "multi_thread")]
+async fn editors_in_custom_blocks_and_repeats() {
+    let env = Env::start("editors-blocks").await;
+    let flow = |version: u64, more: &[(&str, Value)], edges: &[Value]| {
+        let mut nodes = vec![
+            (
+                "t",
+                map(&[("type", s("table")), ("value", table_of(&[("pump", 3)]))]),
+            ),
+            // `outer` has no variable: its editor finds `t` of the flow
+            ("outer", map(&[("type", s("block:outer"))])),
+            // `inner` has its own `t`: its editor edits that one
+            ("inner", map(&[("type", s("block:inner"))])),
+            (
+                "rows",
+                map(&[
+                    ("type", s("const")),
+                    ("value", rows_of(&[("a", 1), ("b", 2)])),
+                ]),
+            ),
+            // each row's copy has a variable and a clock that adds rows to it
+            ("r", map(&[("type", s("repeat")), ("block", s("looped"))])),
+            ("table", publish("table")),
+            ("own", publish("own")),
+            ("each", publish("each")),
+        ];
+        nodes.extend(more.iter().cloned());
+        let mut all = vec![
+            edge("t.out", "table.in"),
+            edge("inner.table", "own.in"),
+            edge("rows.out", "r.in"),
+            edge("r.out", "each.in"),
+        ];
+        all.extend(edges.iter().cloned());
+        map(&[
+            ("id", s("tbl")),
+            ("version", Value::UInt(version)),
+            (
+                "blocks",
+                map(&[
+                    ("outer", adder("t", false, false)),
+                    ("inner", adder("t", true, false)),
+                    ("looped", adder("t", true, true)),
+                ]),
+            ),
+            ("nodes", map(&nodes)),
+            ("edges", Value::Array(all)),
+        ])
+    };
+    env.deploy(flow(1, &[], &[])).await.unwrap();
+    let path = format!("wy/{SITE}/dataflows/tbl");
+    let names = |env: &Env, node: &str| -> Option<Vec<String>> {
+        env.last(&format!("tbl/nodes/{node}"))
+            .map(|s| name_kw(&s.v).into_iter().map(|(n, _)| n).collect())
+    };
+    wait("the tables at start", || {
+        (names(&env, "table")? == ["pump"] && names(&env, "own")?.is_empty()).then_some(())
+    })
+    .await;
+    // the editor of block `outer` edits the flow's variable
+    for (node, published, want) in [
+        ("outer/add", "table", vec!["pump", "inner"]),
+        ("inner/add", "own", vec!["inner"]),
+    ] {
+        env.client
+            .invoke_one(&path, "trigger", map(&[("node", s(node))]))
+            .await
+            .unwrap();
+        wait(node, || names(&env, published).filter(|n| *n == want)).await;
+    }
+    // the flow's variable was not touched by the block that has its own
+    assert_eq!(names(&env, "table").unwrap(), ["pump", "inner"]);
+    // each row's copy of the repeated block fills its own variable: the repeat's `out` has
+    // the two tables, each with rows of its own
+    wait("the rows of the repeat", || {
+        let Value::Map(m) = env.last("tbl/nodes/each")?.v else {
+            return None;
+        };
+        let Some(Value::Array(rows)) = m.get("rows") else {
+            return None;
+        };
+        let filled = rows.iter().filter(|r| match r {
+            Value::Map(r) => r.get("table").and_then(rows_in).is_some_and(|n| n >= 2),
+            _ => false,
+        });
+        (filled.count() == 2).then_some(())
+    })
+    .await;
+    // an editor outside a repeated block cannot name its variable, by any path …
+    let editor = |table: &str| {
+        map(&[
+            ("type", s("table_add_row")),
+            ("table", s(table)),
+            ("row", map(&[("name", s("x"))])),
+        ])
+    };
+    let err = env
+        .deploy(flow(2, &[("e", editor("r/t"))], &[]))
+        .await
+        .unwrap_err();
+    assert!(
+        err.message
+            .contains("nodes.e.table: r/t is inside the repeated block r"),
+        "{err}"
+    );
+    // … nor the variable of a custom block's instance: a block is reached through its ports
+    let err = env
+        .deploy(flow(2, &[("e", editor("inner/t"))], &[]))
+        .await
+        .unwrap_err();
+    assert!(
+        err.message
+            .contains("nodes.e.table: inner/t is inside a custom block"),
+        "{err}"
+    );
+    env.stop().await;
+}
+
+/// ADR 0077 §1, §2: an editor fired by a wire. A constant on `trigger` fires nothing, at a
+/// deploy and after a restart; a value that changes fires each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editor_fires_on_a_wire_and_never_at_start() {
+    let mut env = Env::start("editors-wire").await;
+    let add = |name: &str| {
+        map(&[
+            ("type", s("table_add_row")),
+            ("table", s("t")),
+            ("row", map(&[("name", s(name)), ("kw", Value::Int(1))])),
+        ])
+    };
+    let def = map(&[
+        ("id", s("tbl")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            map(&[
+                ("t", map(&[("type", s("table")), ("value", table_of(&[]))])),
+                (
+                    "on",
+                    map(&[("type", s("bool")), ("value", Value::Bool(true))]),
+                ),
+                (
+                    "five",
+                    map(&[("type", s("const")), ("value", Value::Int(5))]),
+                ),
+                (
+                    "tick",
+                    map(&[("type", s("timer")), ("period_ms", Value::UInt(100))]),
+                ),
+                ("by_variable", add("variable")),
+                ("by_const", add("const")),
+                ("by_clock", add("clock")),
+                ("table", publish("table")),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("t.out", "table.in"),
+                edge("on.out", "by_variable.trigger"),
+                edge("five.out", "by_const.trigger"),
+                edge("tick.out", "by_clock.trigger"),
+            ]),
+        ),
+        ("policy", map(&[("state_flush_s", Value::UInt(1))])),
+    ]);
+    env.deploy(def).await.unwrap();
+    let names = |env: &Env| -> Option<Vec<String>> {
+        env.last("tbl/nodes/table")
+            .map(|s| name_kw(&s.v).into_iter().map(|(n, _)| n).collect())
+    };
+    let rows = wait("rows by the clock", || names(&env).filter(|n| n.len() >= 3)).await;
+    assert!(rows.iter().all(|n| n == "clock"), "{rows:?}");
+    // a restart sends the constants again: still born at the start
+    env.restart_engine().await;
+    let before = rows.len();
+    let rows = wait("more rows after the restart", || {
+        names(&env).filter(|n| n.len() >= before + 3)
+    })
+    .await;
+    assert!(rows.iter().all(|n| n == "clock"), "{rows:?}");
+    env.stop().await;
+}
+
+/// ADR 0077 §1, §2: `trigger {node, port?}` asks of the caller the level of every command
+/// downstream, also through a reference: an editor reaches what its table feeds.
+#[tokio::test(flavor = "multi_thread")]
+async fn trigger_of_an_editor_needs_the_rights_downstream() {
+    use wyrm_core::ptok::Grant;
+    use wyrm_core::Perm;
+    let env = Env::start("editors-rights").await;
+    let def = map(&[
+        ("id", s("tbl")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            map(&[
+                ("t", map(&[("type", s("table")), ("value", table_of(&[]))])),
+                (
+                    "add",
+                    map(&[
+                        ("type", s("table_add_row")),
+                        ("table", s("t")),
+                        ("row", map(&[("name", s("fan")), ("kw", Value::Int(7))])),
+                    ]),
+                ),
+                ("len", map(&[("type", s("length"))])),
+                ("n", map(&[("type", s("counter"))])),
+                (
+                    "go",
+                    map(&[
+                        ("type", s("invoke")),
+                        ("path", s("downstream/mock")),
+                        ("action", s("reset")),
+                        ("on", s("change")),
+                    ]),
+                ),
+                ("table", publish("table")),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("t.out", "table.in"),
+                // editor → (reference) → variable → length → counter → command
+                edge("t.out", "len.in"),
+                edge("len.out", "n.in"),
+                edge("n.out", "go.in"),
+            ]),
+        ),
+        ("permissions", map(&[("maxperm", s("write"))])),
+    ]);
+    env.deploy(def).await.unwrap();
+    let flow = format!("wy/{SITE}/dataflows/tbl");
+    let key = ed25519_dalek::SigningKey::from_bytes(&TEST_KEY_SEED);
+    let user = |grants: Vec<Grant>| {
+        let tokens = SigningTokens::new(key.clone(), SITE)
+            .subject("user:operator")
+            .max(Perm::Write)
+            .grants(grants);
+        WyrmClient::new(env.session.clone())
+            .with_tokens(Arc::new(tokens))
+            .with_timeout(Duration::from_secs(3))
+    };
+    let g = |k: &str, p: Perm| Grant {
+        k: format!("wy/{SITE}/{k}"),
+        p,
+    };
+    // write on the flow, only read on the command's target
+    let flows_only = user(vec![
+        g("dataflows/**", Perm::Write),
+        g("downstream/mock/**", Perm::Read),
+    ]);
+    for args in [
+        map(&[("node", s("add"))]),
+        map(&[("node", s("add")), ("port", s("trigger"))]),
+        map(&[("node", s("n")), ("port", s("reset"))]),
+    ] {
+        let err = flows_only
+            .invoke_one(&flow, "trigger", args.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.status,
+            wyrm_core::status::StatusCode::Known(wyrm_core::Status::PermissionDenied),
+            "{args:?}: {err}"
+        );
+        assert!(err.message.contains("go (downstream of"), "{err}");
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        env.last("tbl/nodes/table").map(|s| name_kw(&s.v).len()),
+        Some(0),
+        "a refused trigger edits nothing"
+    );
+    // with write on the target too, each of them runs
+    let both = user(vec![
+        g("dataflows/**", Perm::Write),
+        g("downstream/mock/**", Perm::Write),
+    ]);
+    both.invoke_one(&flow, "trigger", map(&[("node", s("add"))]))
+        .await
+        .unwrap();
+    both.invoke_one(
+        &flow,
+        "trigger",
+        map(&[("node", s("add")), ("port", s("trigger"))]),
+    )
+    .await
+    .unwrap();
+    wait("two rows", || {
+        env.last("tbl/nodes/table")
+            .filter(|s| name_kw(&s.v).len() == 2)
+    })
+    .await;
+    env.stop().await;
+}

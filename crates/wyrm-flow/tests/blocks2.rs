@@ -817,6 +817,51 @@ async fn every_trigger_port_fires_by_one_rule() {
     assert_eq!(ports, 22);
 }
 
+/// ADR 0077 §1: `table_add_row` with no row to add (no `row`, an empty one, or a sample on
+/// `in.row` that is no map) answers `error` at once (`invalid_parameter`), before it asks its
+/// variable; a switched-off editor does nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editor_with_an_empty_row_is_refused() {
+    let e = env().await;
+    let io = &e.io;
+    let fire = |n: &mut dyn Node, id: u64| {
+        let ev = map(&[("event", "go".into()), ("id", Value::UInt(id))]);
+        on(&feed(n, io, "trigger", good(ev)), "error")
+    };
+    let said = |error: Option<Value>| match error {
+        Some(Value::Map(m)) => (m.get("code").cloned(), m.get("message").cloned()),
+        _ => (None, None),
+    };
+    let invalid = Some(Value::UInt(u64::from(
+        wyrm_core::Status::InvalidParameter.code(),
+    )));
+    let no_row = Some(Value::from("row: a map {<column>: <cell>}"));
+    for cfg in [
+        vec![("table", "t".into())],
+        vec![("table", "t".into()), ("row", map(&[]))],
+        vec![("table", "t".into()), ("row", Value::Null)],
+    ] {
+        let mut n = build("table_add_row", &cfg);
+        assert_eq!(said(fire(&mut *n, 1)), (invalid.clone(), no_row.clone()));
+    }
+    // a row from the port, then a sample that is none
+    let mut n = build("table_add_row", &[("table", "t".into())]);
+    feed(&mut *n, io, "in.row", good(map(&[("a", Value::UInt(1))])));
+    let (code, message) = said(fire(&mut *n, 1));
+    assert_ne!(
+        message, no_row,
+        "a row: the refusal is the missing variable"
+    );
+    assert_eq!(
+        code,
+        Some(Value::UInt(u64::from(wyrm_core::Status::NotFound.code())))
+    );
+    feed(&mut *n, io, "in.row", good("not a row"));
+    assert_eq!(said(fire(&mut *n, 2)), (invalid, no_row));
+    feed(&mut *n, io, "in.enabled", good(false));
+    assert_eq!(fire(&mut *n, 3), None);
+}
+
 /// The catalog as JSON, one type per line, for the fixtures of clients (an editor's tests
 /// read such a dump). A tool, not a check:
 /// `WYRM_FLOW_CATALOG_OUT=<file> cargo test -p wyrm-flow --test blocks2 catalog_as_json_lines -- --ignored`.

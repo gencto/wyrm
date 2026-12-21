@@ -88,6 +88,10 @@ pub enum EditError {
         table: String,
         repeat: String,
     },
+    #[error(
+        "nodes.{node}.table: {table} is inside a custom block; table names the id of a variable at the editor's own level or outside it, and an editor of a block's variable must be inside that block"
+    )]
+    Inside { node: String, table: String },
 }
 
 use crate::decode::editor_table as table_ref;
@@ -109,8 +113,10 @@ fn references(def: &FlowDef) -> impl Iterator<Item = (&String, Option<String>, &
     })
 }
 
-/// Compiler step 7d: every editor names a `table` variable of the flow; one inside a
-/// repeated block is edited only from inside that block.
+/// Compiler step 7d: every editor names a `table` variable of the flow, by its id: one at
+/// the editor's own level or outside it. A reference never leads into a custom block (a
+/// path `<instance>/<id>`): what is inside a block is reached through its ports only, and a
+/// variable inside a repeated block is edited only from inside that block.
 pub fn check(def: &FlowDef) -> Result<(), EditError> {
     for (node, found, table) in references(def) {
         let Some(full) = found else {
@@ -135,6 +141,12 @@ pub fn check(def: &FlowDef) -> Result<(), EditError> {
                     repeat: r.to_owned(),
                 });
             }
+        }
+        if table.contains('/') {
+            return Err(EditError::Inside {
+                node: node.clone(),
+                table: table.to_owned(),
+            });
         }
     }
     Ok(())
@@ -1064,5 +1076,144 @@ mod tests {
             Ok(1)
         ));
         assert!(w.table.fits());
+    }
+    /// The answers a variable gave, in their order: `rows` of an `ok`, `code` of an `error`.
+    type Answers = Arc<Mutex<Vec<Result<u64, u64>>>>;
+
+    fn replies() -> (Answers, Inject) {
+        let got: Answers = Arc::default();
+        let g = got.clone();
+        let inject: Inject = Arc::new(move |port: &str, m: Msg| {
+            assert_eq!(port, DONE);
+            let Value::Map(v) = m.v.into_value() else {
+                return;
+            };
+            let field = |name: &str| match v.get(name) {
+                Some(Value::UInt(n)) => Some(*n),
+                _ => None,
+            };
+            lock(&g).push(match field("code") {
+                Some(code) => Err(code),
+                None => Ok(field("rows").unwrap_or(u64::MAX)),
+            });
+        });
+        (got, inject)
+    }
+
+    fn edit(change: Change, reply: &Inject) -> Edit {
+        Edit {
+            change,
+            reply: reply.clone(),
+            epoch: 0,
+        }
+    }
+
+    /// A variable `t` of a run, attached: its place and how often it was woken.
+    fn variable(tables: &Arc<Tables>) -> (Owned, Arc<Mutex<usize>>) {
+        let mut o = Owned::default();
+        o.place("t", tables);
+        let woken = Arc::new(Mutex::new(0usize));
+        let w = woken.clone();
+        o.attach(Arc::new(move |port: &str, _| {
+            assert_eq!(port, EDIT);
+            *lock(&w) += 1;
+        }));
+        (o, woken)
+    }
+
+    /// The whole queue applied (the variable looks up after each [`SLICE`]).
+    fn drain(o: &mut Owned, live: bool) -> bool {
+        let mut changed = false;
+        for _ in 0..10_000 {
+            changed |= o.apply(live, || Value::Null);
+            if o.queue.as_ref().is_none_or(|q| lock(q).is_empty()) {
+                // the pass that found the queue empty ended the batch
+                return changed | o.apply(live, || Value::Null);
+            }
+        }
+        changed
+    }
+
+    /// 256 operations wait in a variable at most: one more is refused with `busy` and never
+    /// reaches the table. Those that wait are applied in the order they came, each answered.
+    #[test]
+    fn the_queue_is_bounded_and_keeps_its_order() {
+        let tables: Arc<Tables> = Arc::default();
+        let (mut o, woken) = variable(&tables);
+        let (got, reply) = replies();
+        let add = |n: usize| Change::Add(row(&[("n", Value::UInt(n as u64))]));
+        for n in 0..MAX_QUEUE {
+            assert!(tables.send("add", "t", edit(add(n), &reply)).is_ok());
+        }
+        let refused = tables.send("add", "t", edit(add(999), &reply));
+        assert!(matches!(&refused, Err(Refusal::Busy(MAX_QUEUE))));
+        assert_eq!(refused.err().map(|r| r.code()), Some(Status::Busy));
+        // each operation that was taken woke the variable
+        assert_eq!(*lock(&woken), MAX_QUEUE);
+        assert!(drain(&mut o, false));
+        assert_eq!(*lock(&got), vec![Ok(1); MAX_QUEUE]);
+        let rows = match o.state().as_ref().and_then(Table::from_value) {
+            Some(t) => t.rows,
+            None => Vec::new(),
+        };
+        let order: Vec<Value> = rows.iter().filter_map(|r| r.get("n").cloned()).collect();
+        let want: Vec<Value> = (0..MAX_QUEUE).map(|n| Value::UInt(n as u64)).collect();
+        assert_eq!(order, want);
+        // the queue is free again
+        assert!(tables.send("add", "t", edit(add(1000), &reply)).is_ok());
+        // an editor that names no variable of the run
+        let nope = tables.send("add", "nope", edit(add(0), &reply));
+        assert_eq!(nope.err().map(|r| r.code()), Some(Status::NotFound));
+    }
+
+    /// A mixed batch: each operation sees the table the one before it left; an operation
+    /// past a bound is answered `resource_exhausted` (code 43) and changes nothing, and the
+    /// ones after it still run. A live variable refuses every operation.
+    #[test]
+    fn a_batch_runs_in_order_and_a_refusal_changes_nothing() {
+        let tables: Arc<Tables> = Arc::default();
+        let (mut o, _) = variable(&tables);
+        let (got, reply) = replies();
+        let big = Value::Str("x".repeat(table::MAX_BYTES));
+        let batch = [
+            Change::Add(row(&[("name", "a".into()), ("kw", Value::Int(1))])),
+            Change::Add(row(&[("name", "b".into()), ("kw", Value::Int(2))])),
+            // every row so far: two
+            Change::Set {
+                cells: row(&[("kw", Value::Int(9))]),
+                rows: rows(&[]),
+            },
+            Change::Add(row(&[("name", big)])),
+            Change::Add(row(&[("name", "c".into()), ("kw", Value::Int(3))])),
+            // the two rows set before, not the third
+            Change::Remove(rows(&[("kw", "eq", Value::Int(9))])),
+        ];
+        for change in batch {
+            assert!(tables.send("e", "t", edit(change, &reply)).is_ok());
+        }
+        assert!(drain(&mut o, false));
+        let exhausted = u64::from(Status::ResourceExhausted.code());
+        assert_eq!(exhausted, 43);
+        assert_eq!(
+            *lock(&got),
+            [Ok(1), Ok(1), Ok(2), Err(exhausted), Ok(1), Ok(2)]
+        );
+        let left = o.state().as_ref().and_then(Table::from_value);
+        assert_eq!(
+            left.map(|t| t.rows),
+            Some(vec![row(&[("name", "c".into()), ("kw", Value::Int(3))])])
+        );
+        // live: refused, and the table the variable owned is as it was
+        let before = o.state();
+        lock(&got).clear();
+        let add = Change::Add(row(&[("name", "d".into())]));
+        assert!(tables.send("e", "t", edit(add, &reply)).is_ok());
+        assert!(!drain(&mut o, true));
+        assert_eq!(*lock(&got), [Err(u64::from(Status::NotSupported.code()))]);
+        assert_eq!(o.state(), before);
+        // the variable gone: its editors find none
+        drop(o);
+        let gone = tables.send("e", "t", edit(Change::Remove(rows(&[])), &reply));
+        assert!(matches!(gone, Err(Refusal::NoTable(_))));
     }
 }
