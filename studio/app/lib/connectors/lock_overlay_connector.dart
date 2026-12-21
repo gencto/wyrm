@@ -4,10 +4,11 @@ import 'package:business/redux/device/actions/note_activity_action.dart';
 import 'package:business/redux/device/actions/unlock_with_device_action.dart';
 import 'package:business/redux/device/actions/unlock_with_password_action.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
+import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/overlays/lock_screen.dart';
+import 'package:wyrm_client/wyrm_client.dart' show SsoPurpose;
 
-import '../mappers/device_mappers.dart';
 import '../mappers/log_in_mappers.dart';
 import '../navigation/leave_on_log_out_action.dart';
 
@@ -31,6 +32,7 @@ class LockOverlayConnector extends StatelessWidget {
       vm: vm.lock,
       onUnlock: vm.onUnlock,
       onPassword: vm.onPassword,
+      onSso: vm.onSso,
       onLogOut: onLogOut ?? vm.onLogOut,
       onActivity: vm.onActivity,
       child: child,
@@ -45,23 +47,14 @@ class _Factory extends VmFactory<AppState, LockOverlayConnector, _Vm>
 
   @override
   _Vm fromStore() => _Vm(
-    lock: device.locked
-        ? LockScreenVm(
-            user: login.formUser,
-            site: site.name ?? '',
-            lockAfter: device.lockAfter,
-            method: device.kind.method,
-            kept: changes.view.length,
-            problem: device.lockError?.problem,
-            checking: waiting.unlocking,
-            passwordOnly: !device.keyUsable,
-          )
-        : null,
+    lock: lockScreenOf(this),
     // A key the gateway refuses logs Studio out: the log-in page says why.
     onUnlock: device.keyUsable
         ? () => dispatch(LeaveOnLogOutAction(UnlockWithDeviceAction()))
         : null,
     onPassword: (p) => dispatch(UnlockWithPasswordAction(p)),
+    // an OpenID Connect account: a fresh sign-in of the same account
+    onSso: (id) => dispatch(StartSsoAction(id, purpose: SsoPurpose.confirm)),
     onLogOut: () => dispatch(LeaveOnLogOutAction(LogOutAction())),
     onActivity: () => dispatchSync(NoteActivityAction()),
   );
@@ -74,6 +67,7 @@ class _Vm extends Vm {
     required this.lock,
     required this.onUnlock,
     required this.onPassword,
+    required this.onSso,
     required this.onLogOut,
     required this.onActivity,
   }) : super(equals: [lock, onUnlock != null]);
@@ -81,6 +75,7 @@ class _Vm extends Vm {
   final LockScreenVm? lock;
   final VoidCallback? onUnlock;
   final ValueChanged<String> onPassword;
+  final ValueChanged<String> onSso;
   final VoidCallback onLogOut;
   final VoidCallback onActivity;
 }

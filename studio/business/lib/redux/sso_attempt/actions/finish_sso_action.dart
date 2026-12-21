@@ -22,6 +22,13 @@ import 'start_sso_action.dart';
 /// the session is kept and the no-role screen shows. The page enters
 /// Studio once this action ended and no offer waits.
 ///
+/// A [SsoPurpose.confirm] return is the idle lock's button
+/// `Continue with <method>` of an OpenID Connect account
+/// (`POST /api/sso/exchange` answers `confirmed`): the gateway checked
+/// that the IdP signed in the
+/// session's own account again, so the lock opens on the same session,
+/// as the password does (`UnlockWithPasswordAction`).
+///
 /// A return whose attempt is not the one in flight is ignored: a link
 /// that came after Cancel, after a new start, or from somewhere else. So
 /// is the answer of an exchange that was cancelled while it ran.
@@ -45,10 +52,25 @@ class FinishSsoAction extends Action with WaitingAction {
     await deps.ssoReturn.stop();
 
     final gateway = flight.gateway;
+    final confirm = gateway == null && shown.purpose == SsoPurpose.confirm;
     final SignedIn? signedIn;
     SsoTest? test;
     try {
-      if (gateway == null) {
+      if (confirm) {
+        final signIn = deps.session?.signIn;
+        if (signIn == null) {
+          // logged out while the browser was open: nothing to unlock
+          deps.sso = null;
+          dispatchSync(SetSsoProgressAction(const SsoAttemptState()));
+          return null;
+        }
+        await signIn.ssoConfirm(
+          attempt: returned.attempt,
+          code: returned.code,
+          verifier: flight.pkce.verifier,
+        );
+        signedIn = null;
+      } else if (gateway == null) {
         test = await deps.session?.signIn.ssoTestResult(
           attempt: returned.attempt,
           code: returned.code,
@@ -81,6 +103,16 @@ class FinishSsoAction extends Action with WaitingAction {
       return null;
     }
     deps.sso = null;
+    if (confirm) {
+      if (!state.device.locked) {
+        return state.copyWith(ssoAttempt: const SsoAttemptState());
+      }
+      deps.idleLock.arm(Duration(minutes: state.device.lockAfter));
+      return state.copyWith(
+        ssoAttempt: const SsoAttemptState(),
+        device: state.device.copyWith(locked: false, lockError: null),
+      );
+    }
     if (signedIn == null || gateway == null) {
       // *Sign in as you to test*: what the IdP said, and no session.
       return state.copyWith(

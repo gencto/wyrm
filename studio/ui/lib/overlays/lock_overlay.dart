@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../buttons/sso_button.dart';
 import '../buttons/unlock_button.dart';
 import '../containers/rise.dart';
 import '../containers/unlock_offer.dart' show OfferButton;
@@ -31,6 +32,7 @@ final class LockCardVm extends Equatable {
     this.error,
     this.checking = false,
     this.passwordOnly = false,
+    this.sso,
   });
 
   /// `Studio is locked`.
@@ -45,6 +47,8 @@ final class LockCardVm extends Equatable {
 
   /// `<n> changes are waiting in Review and apply; they are kept.`
   final String? kept;
+
+  /// `Use the password`, or `Sign in with <method> instead` when [sso].
   final String usePassword;
   final String logOut;
   final String passwordLabel;
@@ -57,8 +61,12 @@ final class LockCardVm extends Equatable {
   /// No key here (or it stopped working): the password at once.
   final bool passwordOnly;
 
+  /// An OpenID Connect account: its button in place of the password.
+  final SsoButtonVm? sso;
+
   @override
   List<Object?> get props => [
+    sso,
     title,
     text,
     glyph,
@@ -80,13 +88,15 @@ final class LockCardVm extends Equatable {
 /// (a snapshot: live values stop drawing), blurred 14 px (CSS `blur`, the
 /// standard deviation) at saturation 0.6
 /// under the dimmer `rgba(14,17,19,0.72)`, with no tickers and nothing in
-/// the semantics tree. The card offers the key, the password and Log out.
+/// the semantics tree. The card offers the key, the password (an OpenID
+/// Connect account: its method's button) and Log out.
 class LockOverlay extends StatefulWidget {
   const LockOverlay({
     required this.child,
     this.card,
     this.onUnlock,
     this.onPassword,
+    this.onSso,
     this.onLogOut,
     this.onActivity,
     super.key,
@@ -100,6 +110,9 @@ class LockOverlay extends StatefulWidget {
   /// The key; null when there is none.
   final VoidCallback? onUnlock;
   final ValueChanged<String>? onPassword;
+
+  /// The button of an OpenID Connect account ([LockCardVm.sso]): its id.
+  final ValueChanged<String>? onSso;
   final VoidCallback? onLogOut;
 
   /// The person used Studio (a pointer or a key), at most once a second.
@@ -208,6 +221,7 @@ class _LockOverlayState extends State<LockOverlay> {
                       vm: card,
                       onUnlock: widget.onUnlock,
                       onPassword: widget.onPassword,
+                      onSso: widget.onSso,
                       onLogOut: widget.onLogOut,
                     ),
                   ),
@@ -226,12 +240,14 @@ class _LockCard extends StatefulWidget {
     required this.vm,
     this.onUnlock,
     this.onPassword,
+    this.onSso,
     this.onLogOut,
   });
 
   final LockCardVm vm;
   final VoidCallback? onUnlock;
   final ValueChanged<String>? onPassword;
+  final ValueChanged<String>? onSso;
   final VoidCallback? onLogOut;
 
   @override
@@ -315,7 +331,15 @@ class _LockCardState extends State<_LockCard> {
                   ),
                 ],
               ),
-              if (usePassword)
+              if (usePassword && vm.sso != null)
+                SsoButton(
+                  vm: vm.sso!,
+                  onPressed: switch (widget.onSso) {
+                    final f? when !vm.checking => () => f(vm.sso!.id),
+                    _ => null,
+                  },
+                )
+              else if (usePassword)
                 Column(
                   crossAxisAlignment: .stretch,
                   spacing: 12,

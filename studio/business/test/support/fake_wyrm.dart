@@ -609,6 +609,24 @@ class FakeSignIn implements SignInCalls {
     return ssoTest;
   }
 
+  /// The next `ssoConfirm` throws this (another account at the IdP, …).
+  Object? confirmFails;
+
+  @override
+  Future<void> ssoConfirm({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) async {
+    _run('sso confirm $attempt');
+    this.verifier = verifier;
+    if (confirmFails case final e?) {
+      confirmFails = null;
+      // ignore: only_throw_errors, the test's own exception, as given.
+      throw e;
+    }
+  }
+
   @override
   Future<void> setLocalMode(LocalMode? mode) async {
     _run('local ${mode?.wire}', 'sign-in:local');

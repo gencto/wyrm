@@ -5,6 +5,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/device/actions/load_device_action.dart';
+import 'package:business/redux/device/actions/lock_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
@@ -865,6 +866,55 @@ void main() {
       expect(s.state.signInAdmin.ssoTest!.name, 'Olena');
       expect(s.state.signInAdmin.testOf, 'entra');
       expect(s.state.session.token, 'user:admin', reason: 'the same session');
+      expect(s.state.ssoAttempt, const SsoAttemptState());
+    });
+
+    test('the idle lock of an OpenID Connect account: a fresh sign-in '
+        'of the same account opens the same session (#269)', () async {
+      final session = FakeSession(
+        who: identityOf(
+          subject: 'user:admin',
+          site: 'central',
+          roles: const ['admin'],
+          max: 'config',
+        ).copyWith(source: 'entra'),
+      );
+      final back = FakeSsoReturn();
+      final s = fakeStore(
+        login: FakeLogin(session: session),
+        ssoReturn: back,
+        newPkce: () => SsoPkce.of('c' * 43),
+      );
+      await fill(s);
+      await s.dispatchAndWait(LogInAction());
+      final kept = depsOf(s).rawSession;
+      s.dispatchSync(LockAction());
+      expect(s.state.device.locked, isTrue);
+
+      // another account at the IdP: the lock stays, and says why
+      session.signIn.confirmFails = refusal('sso_refused');
+      await s.dispatchAndWait(
+        StartSsoAction('entra', purpose: SsoPurpose.confirm),
+      );
+      expect(session.signIn.started!.purpose, SsoPurpose.confirm);
+      back.comeBack('t1');
+      await s.waitCondition((st) => st.ssoAttempt.failure != null);
+      expect(s.state.device.locked, isTrue);
+      expect(s.state.ssoAttempt.purpose, SsoPurpose.confirm);
+
+      await s.dispatchAndWait(
+        StartSsoAction('entra', purpose: SsoPurpose.confirm),
+      );
+      back.comeBack('t1');
+      await s.waitCondition((st) => !st.device.locked);
+
+      expect(
+        session.signIn.calls.where((c) => c == 'sso confirm t1'),
+        hasLength(2),
+      );
+      expect(session.signIn.verifier, 'c' * 43);
+      expect(depsOf(s).rawSession, same(kept), reason: 'the same session');
+      expect(s.state.session.token, 'user:admin');
       expect(s.state.ssoAttempt, const SsoAttemptState());
     });
 

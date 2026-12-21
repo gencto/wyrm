@@ -345,6 +345,13 @@ final class _StepUpSignIn implements SignInCalls {
   }) => _inner.ssoTestResult(attempt: attempt, code: code, verifier: verifier);
 
   @override
+  Future<void> ssoConfirm({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) => _inner.ssoConfirm(attempt: attempt, code: code, verifier: verifier);
+
+  @override
   Future<void> setLocalMode(LocalMode? mode) => _guard(
     const StepUpDeed.set(_localKey),
     'sign-in:$_localKey',

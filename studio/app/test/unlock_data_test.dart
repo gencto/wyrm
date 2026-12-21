@@ -1,6 +1,6 @@
 import 'package:app/mappers/log_in_mappers.dart';
+import 'package:app/mappers/sign_in_mappers.dart';
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/selectors.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/host_platform.dart';
@@ -53,6 +53,28 @@ void main() {
     for (final m in ['local', 'gone', null]) {
       final u = of(m);
       expect((u.via, u.sso), (null, null), reason: '$m');
+    }
+  });
+
+  test('the idle lock: the button of an OpenID Connect account only', () {
+    SsoMethodData? lockOf(String? method) {
+      final s = AppState.initial();
+      return lockSsoOf(
+        _Reader(
+          s.copyWith(
+            session: s.session.copyWith(
+              signInMethods: const [entra, corp].lock,
+            ),
+            site: s.site.copyWith(method: method),
+          ),
+        ),
+      );
+    }
+
+    expect(lockOf('entra')?.id, 'entra');
+    expect(lockOf('entra')?.label, 'Microsoft Entra ID');
+    for (final m in ['corp', 'local', 'gone', null]) {
+      expect(lockOf(m), isNull, reason: '$m');
     }
   });
 }

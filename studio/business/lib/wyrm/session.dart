@@ -141,6 +141,15 @@ abstract interface class SignInCalls {
     required String verifier,
   });
 
+  /// The end of a [SsoPurpose.confirm] sign-in: the gateway checked that
+  /// the IdP signed in this session's own account again, and counts the
+  /// session as confirmed (ADR 0060). Throws when it did not.
+  Future<void> ssoConfirm({
+    required String attempt,
+    required String code,
+    required String verifier,
+  });
+
   /// Who may log in with a local account; null goes back to the file's.
   Future<void> setLocalMode(LocalMode? mode);
 
@@ -746,6 +755,13 @@ final class _GatewaySignIn implements SignInCalls {
     required String code,
     required String verifier,
   }) => _gw.ssoTestResult(attempt: attempt, code: code, verifier: verifier);
+
+  @override
+  Future<void> ssoConfirm({
+    required String attempt,
+    required String code,
+    required String verifier,
+  }) => _gw.ssoConfirm(attempt: attempt, code: code, verifier: verifier);
 
   @override
   Future<void> setLocalMode(LocalMode? mode) => _gw.setLocalMode(mode);

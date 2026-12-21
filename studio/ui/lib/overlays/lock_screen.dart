@@ -2,8 +2,10 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../buttons/sso_button.dart';
 import '../indicators/refusal_reason.dart';
 import '../indicators/unlock_method.dart';
+import '../pages/log_in_data.dart';
 import 'lock_overlay.dart';
 
 /// Why the lock is still on after a try.
@@ -58,6 +60,7 @@ final class LockScreenVm extends Equatable {
     this.problem,
     this.checking = false,
     this.passwordOnly = false,
+    this.sso,
   });
 
   final String user;
@@ -77,8 +80,13 @@ final class LockScreenVm extends Equatable {
   /// No key here (or it stopped working): the password at once.
   final bool passwordOnly;
 
+  /// The OpenID Connect method of the session's account: it has no
+  /// password here, so its button stands where the password would be.
+  final SsoMethodData? sso;
+
   @override
   List<Object?> get props => [
+    sso,
     user,
     site,
     lockAfter,
@@ -98,6 +106,7 @@ class LockScreen extends StatelessWidget {
     this.vm,
     this.onUnlock,
     this.onPassword,
+    this.onSso,
     this.onLogOut,
     this.onActivity,
     super.key,
@@ -109,6 +118,9 @@ class LockScreen extends StatelessWidget {
   /// The key; null when there is none.
   final VoidCallback? onUnlock;
   final ValueChanged<String>? onPassword;
+
+  /// The button of [LockScreenVm.sso]: its method id.
+  final ValueChanged<String>? onSso;
   final VoidCallback? onLogOut;
   final VoidCallback? onActivity;
 
@@ -120,6 +132,7 @@ class LockScreen extends StatelessWidget {
     },
     onUnlock: onUnlock,
     onPassword: onPassword,
+    onSso: onSso,
     onLogOut: onLogOut,
     onActivity: onActivity,
     child: child,
@@ -133,7 +146,27 @@ class LockScreen extends StatelessWidget {
       glyph: v.method.glyph,
       unlockLabel: s.unlockWith(v.method.label),
       kept: v.kept == 0 ? null : s.lockKept(v.kept),
-      usePassword: s.unlockUsePassword,
+      usePassword: switch (v.sso) {
+        final m? => s.unlockUseSso(m.label),
+        null => s.unlockUsePassword,
+      },
+      sso: switch (v.sso) {
+        final m? => SsoButtonVm(
+          id: m.id,
+          label: s.signInContinueWith(m.label),
+          icon: m.icon,
+          down: m.problem == SsoProblem.idpDown,
+          busy: m.busy,
+          note: switch (m.problem) {
+            null => null,
+            SsoProblem.idpDown => s.signInIdpDown(v.site, m.label),
+            SsoProblem.cancelled => s.signInSsoCancelled,
+            SsoProblem.refused => s.signInSsoRefused(v.site, m.label),
+            SsoProblem.noAnswer => s.signInSsoNoAnswer(v.site),
+          },
+        ),
+        null => null,
+      },
       logOut: s.logOut,
       passwordLabel: s.unlockPasswordFor(v.user),
       unlock: s.lockUnlock,

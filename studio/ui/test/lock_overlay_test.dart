@@ -1,8 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/indicators/app_icon.dart';
 import 'package:ui/indicators/biometric_icon.dart';
+import 'package:ui/indicators/unlock_method.dart';
 import 'package:ui/overlays/lock_overlay.dart';
+import 'package:ui/overlays/lock_screen.dart';
+import 'package:ui/pages/log_in_data.dart';
 
 import 'frames/harness.dart';
 
@@ -73,6 +77,80 @@ void main() {
     await tester.enterText(find.byType(TextField), 'pw');
     await tester.tap(find.text('Unlock'));
     expect(typed, 'pw');
+  });
+
+  group('an OpenID Connect account (#269)', () {
+    const entra = SsoMethodData(
+      id: 'entra',
+      label: 'Microsoft Entra ID',
+      icon: AppIcon.markMicrosoft,
+    );
+    Widget locked({
+      required bool keyHere,
+      required ValueChanged<String> onSso,
+      SsoMethodData sso = entra,
+    }) => frame(
+      LockScreen(
+        vm: LockScreenVm(
+          user: 'olena.k',
+          site: 'plant',
+          lockAfter: 15,
+          method: UnlockMethod.touchId,
+          passwordOnly: !keyHere,
+          sso: sso,
+        ),
+        onUnlock: keyHere ? () {} : null,
+        onPassword: (_) => fail('no password for this account'),
+        onSso: onSso,
+        child: const SizedBox.expand(),
+      ),
+    );
+
+    testWidgets('without a key: its button, no password', (tester) async {
+      final asked = <String>[];
+      await tester.pumpWidget(locked(keyHere: false, onSso: asked.add));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Use the password'), findsNothing);
+      await tester.tap(find.text('Continue with Microsoft Entra ID'));
+      expect(asked, ['entra']);
+    });
+
+    testWidgets('with a key: the key, and its button instead', (tester) async {
+      final asked = <String>[];
+      await tester.pumpWidget(locked(keyHere: true, onSso: asked.add));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unlock with Touch ID'), findsWidgets);
+      await tester.tap(find.text('Sign in with Microsoft Entra ID instead'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.text('Continue with Microsoft Entra ID'));
+      expect(asked, ['entra']);
+    });
+
+    testWidgets('another account at the IdP: the lock says so', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        locked(
+          keyHere: false,
+          onSso: (_) {},
+          sso: const SsoMethodData(
+            id: 'entra',
+            label: 'Microsoft Entra ID',
+            icon: AppIcon.markMicrosoft,
+            problem: SsoProblem.refused,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(S.current.signInSsoRefused('plant', 'Microsoft Entra ID')),
+        findsOneWidget,
+      );
+    });
   });
 }
 

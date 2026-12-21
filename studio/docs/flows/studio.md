@@ -286,6 +286,27 @@ sequenceDiagram
     A1->>ST: copyWith(device.lockError)
 ```
 
+## LockOverlay ▸ onSso
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as StudioPage
+    participant R1 as LockOverlayConnector
+    participant A1 as StartSsoAction
+    participant ST as AppState
+
+    User->>UI: LockOverlay ▸ onSso
+    UI->>R1: onSso()
+    R1->>A1: dispatch
+    Note over A1: WaitingAction · async
+    A1->>ST: copyWith(ssoAttempt)
+    A1->>ST: dispatchSync(SetSsoProgressAction)
+    A1->>ST: dispatchSync(SetSsoProgressAction)
+    A1->>ST: dispatchSync(SetSsoProgressAction)
+```
+
 ## LockOverlay ▸ onLogOut
 
 ```mermaid
@@ -342,6 +363,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onTheme` | `SetThemeModeAction` | `theme.mode` |
 | `LockOverlay ▸ onUnlock` | `LeaveOnLogOutAction` | — |
 | `LockOverlay ▸ onPassword` | `UnlockWithPasswordAction` | `device.lockError` |
+| `LockOverlay ▸ onSso` | `StartSsoAction` | `ssoAttempt` |
 | `LockOverlay ▸ onLogOut` | `LeaveOnLogOutAction` | — |
 | `LockOverlay ▸ onActivity` | `NoteActivityAction` | — |
 

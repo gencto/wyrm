@@ -250,6 +250,23 @@ extension RefusalCodeReason on RefusalCode {
   };
 }
 
+/// The idle lock as [r] reads it (board `UnlockLock`); null while Studio
+/// is not locked. An account of an OpenID Connect method gets its button
+/// in place of the password ([lockSsoOf]).
+LockScreenVm? lockScreenOf(Selectors r) => r.device.locked
+    ? LockScreenVm(
+        user: r.login.formUser,
+        site: r.site.name ?? '',
+        lockAfter: r.device.lockAfter,
+        method: r.device.kind.method,
+        kept: r.changes.view.length,
+        problem: r.device.lockError?.problem,
+        checking: r.waiting.unlocking,
+        passwordOnly: !r.device.keyUsable,
+        sso: lockSsoOf(r),
+      )
+    : null;
+
 extension LockErrorProblem on LockError {
   LockProblem get problem => switch (this) {
     LockErrorWrongPassword() => const LockProblem.wrongPassword(),

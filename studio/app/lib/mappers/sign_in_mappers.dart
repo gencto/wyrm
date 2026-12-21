@@ -60,10 +60,14 @@ String? _label(IList<SignInMethod> methods, String? id) =>
     methods.where((m) => m.id == id).firstOrNull?.label;
 
 /// The button of the OpenID Connect method [m], with what its last
-/// log-in attempt left (a failure, a start in flight).
-SsoMethodData ssoMethodDataOf(Selectors r, SignInMethod m) {
+/// attempt for [purpose] left (a failure, a start in flight).
+SsoMethodData ssoMethodDataOf(
+  Selectors r,
+  SignInMethod m, {
+  SsoPurpose purpose = SsoPurpose.login,
+}) {
   final attempt = r.ssoAttempt;
-  final mine = attempt.purpose == SsoPurpose.login && attempt.methodId == m.id;
+  final mine = attempt.purpose == purpose && attempt.methodId == m.id;
   return SsoMethodData(
     id: m.id,
     label: m.label,
@@ -72,6 +76,21 @@ SsoMethodData ssoMethodDataOf(Selectors r, SignInMethod m) {
     busy: mine && attempt.step == null && r.waiting.startSso,
   );
 }
+
+/// The button of the idle lock for an account of an OpenID Connect method
+/// (`site.method`, from `/api/me`): a fresh sign-in of the same account
+/// unlocks (`SsoPurpose.confirm`). Null for any other account, and when
+/// the gateway no longer offers the method.
+SsoMethodData? lockSsoOf(Selectors r) => switch (r.session.signInMethods
+    .where((m) => m.id == r.site.method)
+    .firstOrNull) {
+  final m? when m.kind == SignInMethodKind.oidc => ssoMethodDataOf(
+    r,
+    m,
+    purpose: SsoPurpose.confirm,
+  ),
+  _ => null,
+};
 
 /// The company sign-in the field's gateway offers, or null when it offers
 /// none and the form is that of `login.md`.

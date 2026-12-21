@@ -3,14 +3,17 @@ import 'package:ui/alerts/unlock_notice.dart';
 import 'package:ui/containers/identity_attrs.dart';
 import 'package:ui/containers/unlock_offer.dart';
 import 'package:ui/containers/unlock_panel.dart';
+import 'package:ui/indicators/app_icon.dart';
 import 'package:ui/indicators/biometric_icon.dart';
 import 'package:ui/indicators/device_os.dart';
 import 'package:ui/indicators/unlock_method.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/overlays/lock_overlay.dart';
+import 'package:ui/overlays/lock_screen.dart';
 import 'package:ui/overlays/security_dialog.dart';
 import 'package:ui/overlays/step_up_dialog.dart';
+import 'package:ui/pages/log_in_data.dart';
 import 'package:ui/pages/log_in_page.dart';
 import 'package:ui/shell/wyrm_logo.dart';
 import 'package:ui/theme/extensions/colors.dart';
@@ -591,6 +594,28 @@ Widget lock() => const LockOverlay(
 );
 
 void _unlock() {}
+
+/// The idle lock of an OpenID Connect account with no key here (#269): its
+/// method's button where the password would be.
+Widget lockSso() => const LockScreen(
+  vm: LockScreenVm(
+    user: 'olena.k',
+    site: 'plant',
+    lockAfter: 15,
+    method: UnlockMethod.touchId,
+    kept: 3,
+    passwordOnly: true,
+    sso: SsoMethodData(
+      id: 'entra',
+      label: 'Microsoft Entra ID',
+      icon: AppIcon.markMicrosoft,
+    ),
+  ),
+  onSso: _sso,
+  child: _Shell(),
+);
+
+void _sso(String _) {}
 
 Widget _over(Widget dialog) => Stack(
   children: [

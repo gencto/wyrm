@@ -13,6 +13,7 @@ import 'package:ui/pages/system_screen.dart';
 
 import '../frames/harness.dart';
 import '../frames/sign_in.dart';
+import '../frames/unlock.dart';
 
 /// The parts of company sign-in (company-signin.md §1, §2) that no board
 /// draws and no golden showed until #269: the Source column of Access ›
@@ -169,5 +170,10 @@ void main() {
         unlock: oidc(UnlockForm.fallback, fallback: FallbackWhy.lockedOut),
       ),
     ),
+  );
+
+  testWidgets(
+    'the idle lock of an OpenID Connect account',
+    (t) => shoot(t, 'unlock_lock_oidc', lockSso()),
   );
 }

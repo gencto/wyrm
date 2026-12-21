@@ -34,7 +34,9 @@ import 'set_sso_progress_action.dart';
 ///
 /// The return finishes it (`FinishSsoAction`). [purpose] `test` is *Sign
 /// in as you to test* of Access › Sign-in: the same steps on the session's
-/// gateway, and no session starts.
+/// gateway, and no session starts. [purpose] `confirm` is the idle lock's
+/// `Continue with <method>` of an OpenID Connect account: the same steps on
+/// the session's gateway, and the return unlocks the same session.
 ///
 /// A refusal (`idp_unreachable`, …) goes to `ssoAttempt.failure` with its
 /// facts and opens no dialog: the page draws it.
