@@ -32,11 +32,24 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Rows of one `load_history` at most (its `limit`).
 pub const MAX_HISTORY_ROWS: usize = 10_000;
-/// `load_history.rollup`'s choices (spec 01 `agg`), in the order an editor offers them: the
-/// names of [`wyrm_client::Rollup`], which the checks read; its own order is another.
-pub const ROLLUPS: &[&str] = &[
-    "none", "avg", "min", "max", "sum", "count", "first", "last", "delta", "and", "or",
-];
+/// `load_history.rollup`'s choices (spec 01 `agg`), in the order an editor offers them: each
+/// a [`wyrm_client::Rollup`], which the checks read; its own order is another.
+pub const ROLLUPS: &[&str] = {
+    use wyrm_client::Rollup as R;
+    &[
+        R::None.name(),
+        R::Avg.name(),
+        R::Min.name(),
+        R::Max.name(),
+        R::Sum.name(),
+        R::Count.name(),
+        R::First.name(),
+        R::Last.name(),
+        R::Delta.name(),
+        R::And.name(),
+        R::Or.name(),
+    ]
+};
 
 /// What a reader reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
