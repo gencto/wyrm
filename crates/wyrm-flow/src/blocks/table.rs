@@ -70,6 +70,12 @@ pub fn size(v: &Value, cap: usize) -> usize {
     acc
 }
 
+/// About what the cell `v` takes in a table, as [`Table::fits`] counts it; `None`: it nests
+/// deeper than a cell may. For a table kept within its bounds one change at a time.
+pub(crate) fn cell_cost(v: &Value) -> Option<usize> {
+    (depth(v, MAX_CELL_DEPTH) <= MAX_CELL_DEPTH).then(|| size(v, MAX_BYTES))
+}
+
 impl Table {
     pub fn new(columns: Vec<String>) -> Self {
         Self {
@@ -158,7 +164,9 @@ impl Table {
             && self.bytes() <= MAX_BYTES
     }
 
-    fn bytes(&self) -> usize {
+    /// About what the cells take, as [`Table::fits`] counts them: past [`MAX_BYTES`] (or
+    /// with a cell nested too deep) it is only more than that, not the sum.
+    pub(crate) fn bytes(&self) -> usize {
         let mut n = 0;
         for r in &self.rows {
             for v in r.values() {

@@ -3025,10 +3025,10 @@ async fn a_flush_keeps_the_table_of_a_busy_variable() {
     env.stop().await;
 }
 
-/// The same for a stop: a node that does not end within the stop's second is cut before it
-/// reported, and what the store held for it stays.
+/// A stop while a variable works through a batch of operations: the table the store held
+/// stays, and the stop does not wait for the batch (ADR 0077 amendment 2026-12-21).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stop_keeps_the_table_of_a_busy_variable() {
+async fn a_stop_during_a_batch_is_prompt_and_keeps_the_table() {
     const ROWS: usize = 9000;
     let mut env = Env::start("busy-stop").await;
     env.deploy(busy(1, ROWS)).await.unwrap();
@@ -3056,9 +3056,14 @@ async fn a_stop_keeps_the_table_of_a_busy_variable() {
     // it keeps its table): stopped while a batch runs
     env.deploy(busy_with(2, ROWS, Some(10))).await.unwrap();
     tokio::time::sleep(Duration::from_millis(900)).await;
+    let stop = tokio::time::Instant::now();
     env.restart_engine().await;
+    let took = stop.elapsed();
     let after = wait("the table after the second restart", || rows(&env)).await;
     assert_eq!(after, ROWS + 1, "the stop dropped the stored table");
+    // the variable looks up between two operations, so a stop does not wait for the batch
+    // (it held the engine for the whole batch before: 7.8 s here)
+    assert!(took < Duration::from_secs(2), "the stop took {took:?}");
     env.stop().await;
 }
 
@@ -3143,6 +3148,79 @@ async fn a_flush_writes_only_the_states_that_changed() {
     assert_eq!(
         rows_after_a_crash(&env.dir, "per-node-copy").await,
         ROWS + 1
+    );
+    env.stop().await;
+}
+
+/// What a table editor costs on a large table (ADR 0077 amendment 2026-12-21). A tool:
+/// `cargo test --release -p wyrm-flow --test flow editor_cost -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement: prints the time of table edits on 9000 rows"]
+async fn editor_cost() {
+    const ROWS: usize = 9000;
+    const BURST: usize = 250;
+    let env = Env::start("editor-cost").await;
+    let add = map(&[
+        ("type", s("table_add_row")),
+        ("table", s("t")),
+        ("row", map(&[("name", s("fan")), ("kw", Value::Int(7))])),
+    ]);
+    let mut nodes = vec![
+        (
+            "t".to_owned(),
+            map(&[("type", s("table")), ("value", big_table(ROWS))]),
+        ),
+        ("add".to_owned(), add.clone()),
+        // one tick, 4 s after the start, fires every editor of the burst at once
+        (
+            "tick".to_owned(),
+            map(&[("type", s("timer")), ("period_ms", Value::UInt(4000))]),
+        ),
+        ("table".to_owned(), publish("table")),
+    ];
+    let mut edges = vec![edge("t.out", "table.in")];
+    for i in 0..BURST {
+        nodes.push((format!("b{i}"), add.clone()));
+        edges.push(edge("tick.out", &format!("b{i}.trigger")));
+    }
+    let def = map(&[
+        ("id", s("busy")),
+        ("version", Value::UInt(1)),
+        ("nodes", Value::Map(nodes.into_iter().collect())),
+        ("edges", Value::Array(edges)),
+    ]);
+    env.deploy(def).await.unwrap();
+    let started = tokio::time::Instant::now();
+    let flow = format!("wy/{SITE}/dataflows/busy");
+    let rows = |env: &Env| env.last("busy/nodes/table").and_then(|s| rows_in(&s.v));
+    wait("the table at start", || rows(&env).filter(|n| *n == ROWS)).await;
+    // one by one: each operation is a batch of its own and sends the table once
+    let one_by_one = tokio::time::Instant::now();
+    for _ in 0..30 {
+        env.client
+            .invoke_one(&flow, "trigger", map(&[("node", s("add"))]))
+            .await
+            .unwrap();
+    }
+    wait("30 rows added", || rows(&env).filter(|n| *n == ROWS + 30)).await;
+    println!(
+        "30 table_add_row one by one on {ROWS} rows: {:?}",
+        one_by_one.elapsed()
+    );
+    // a burst: the operations wait in the variable's queue
+    tokio::time::sleep_until(started + Duration::from_millis(3990)).await;
+    let burst = tokio::time::Instant::now();
+    let deadline = burst + Duration::from_secs(60);
+    while rows(&env) != Some(ROWS + 30 + BURST) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the burst did not end"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    println!(
+        "{BURST} table_add_row at once on {ROWS} rows: {:?}",
+        burst.elapsed()
     );
     env.stop().await;
 }

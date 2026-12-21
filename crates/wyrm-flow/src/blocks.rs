@@ -1549,13 +1549,16 @@ impl Block {
     /// answered, then the new table goes out once.
     fn table_edits(&mut self, out: &mut Out) {
         let live = self.table_is_live();
-        let (current, _) = self.table_now(Quality::Good);
-        let Some(owned) = self.owned.as_mut() else {
+        // out of the block for the call, which reads the rest of it
+        let Some(mut owned) = self.owned.take() else {
             return;
         };
-        if owned.apply(&current, live) {
+        let changed = owned.apply(live, || self.table_now(Quality::Good).0);
+        let table = changed.then(|| owned.table.clone()).flatten();
+        self.owned = Some(owned);
+        if let Some(table) = table {
             self.born = false;
-            self.table_var(Quality::Good, now_us(), out);
+            self.send("out", table, Quality::Good, now_us(), out);
         }
     }
 
@@ -2578,7 +2581,7 @@ impl Node for Block {
                 .owned
                 .as_ref()
                 .filter(|_| !self.table_is_live())
-                .and_then(|o| o.table.clone());
+                .and_then(|o| o.state());
         }
         matches!(self.kind, Kind::Stopwatch | Kind::Counter | Kind::Toggle)
             .then(|| self.count.map(N::value))
