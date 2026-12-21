@@ -473,7 +473,7 @@ fn wasm_world(
 fn check_net(caps: &Capabilities) -> Result<(), PackageError> {
     wyrm_wasm_host::NetPolicy::parse(&caps.net.join(","))
         .map(|_| ())
-        .map_err(PackageError::Net)
+        .map_err(|e| PackageError::Net(e.to_string()))
 }
 
 /// Unpack `zip` into a new temp directory under `root` and check it: size

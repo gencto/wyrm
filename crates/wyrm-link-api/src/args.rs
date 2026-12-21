@@ -2,6 +2,20 @@
 
 use wyrm_core::Value;
 
+/// A value that is none of an enum argument's choices; `Display` names them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("one of {}", .names.join(", "))]
+pub struct NotAChoice {
+    /// The choices, in the order the action's meta declares them.
+    pub names: Vec<String>,
+}
+
+impl From<NotAChoice> for String {
+    fn from(e: NotAChoice) -> Self {
+        e.to_string()
+    }
+}
+
 /// A typed enum argument (spec 02, `TypeCode::Enum`): the SDK checks it as an
 /// index into the list the action's meta declares ([names], in that order),
 /// so through an action it arrives as that index; a stored map, an import or
@@ -11,8 +25,10 @@ use wyrm_core::Value;
 /// One reading for every portable link (ADR 0023): a link that read only the
 /// name refused every form Studio or the MCP connector sent (messenger
 /// `format`, 2026-11-13; the scheduler's `confirm`, 2026-10-29).
-pub fn enum_name<'a>(v: Option<&Value>, names: &[&'a str]) -> Result<Option<&'a str>, String> {
-    let bad = || format!("one of {}", names.join(", "));
+pub fn enum_name<'a>(v: Option<&Value>, names: &[&'a str]) -> Result<Option<&'a str>, NotAChoice> {
+    let bad = || NotAChoice {
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+    };
     let at = |i: u64| {
         usize::try_from(i)
             .ok()
@@ -57,7 +73,15 @@ mod tests {
         );
         assert_eq!(enum_name(None, &n), Ok(None));
         assert_eq!(enum_name(Some(&Value::Str(" ".into())), &n), Ok(None));
-        let bad = Err("one of html, markdown, plain".to_owned());
+        let bad = Err(NotAChoice {
+            names: n.iter().map(|n| (*n).to_owned()).collect(),
+        });
+        assert_eq!(
+            enum_name(Some(&Value::UInt(3)), &n)
+                .unwrap_err()
+                .to_string(),
+            "one of html, markdown, plain"
+        );
         assert_eq!(enum_name(Some(&Value::UInt(3)), &n), bad);
         assert_eq!(enum_name(Some(&Value::Int(-1)), &n), bad);
         assert_eq!(enum_name(Some(&Value::Str("rich".into())), &n), bad);

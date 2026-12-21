@@ -233,7 +233,7 @@ impl Driver for Wasm {
     type Plan = Vec<(PointId, Point)>;
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
-        let net = NetPolicy::parse(&conn.net).map_err(DriverError::Transport)?;
+        let net = NetPolicy::parse(&conn.net).map_err(|e| DriverError::Transport(e.to_string()))?;
         let config =
             json_cbor("config", &conn.config).map_err(|e| DriverError::Transport(e.to_string()))?;
         let path = component_path(&conn.component)?;

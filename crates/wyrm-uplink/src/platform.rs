@@ -854,7 +854,7 @@ pub fn check_id(s: &str, what: &str) -> Result<(), TopicError> {
 /// The link's `net` covers the endpoint: an IP entry for a literal, a name entry for a name
 /// (checked with an ordinary address: the real one is checked by the host when it connects).
 pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), NetRefused> {
-    let policy = NetPolicy::parse(net).map_err(NetRefused::Policy)?;
+    let policy = NetPolicy::parse(net).map_err(|e| NetRefused::Policy(e.to_string()))?;
     let ok = match ep.host.parse::<IpAddr>() {
         Ok(ip) => policy.allows(ip, ep.port),
         Err(_) if ep.host == "localhost" => policy.allows(

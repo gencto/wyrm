@@ -124,11 +124,32 @@ fn bits(ip: IpAddr) -> (u128, u8) {
     }
 }
 
+/// Why an entry of an allowlist does not parse ([`NetPolicy::parse`]); each names the entry.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NetError {
+    #[error("{0}: <ip>[/<prefix>]:<port> or <host>:<port>")]
+    Form(String),
+    #[error("{0}: bad port")]
+    Port(String),
+    #[error("{0}: *. goes before a host name")]
+    Wildcard(String),
+    #[error("{0}: an IP literal or a host name")]
+    Address(String),
+    #[error("{0}: bad prefix")]
+    Prefix(String),
+}
+
+impl From<NetError> for String {
+    fn from(e: NetError) -> Self {
+        e.to_string()
+    }
+}
+
 impl NetPolicy {
     /// Entries separated by commas, spaces or new lines:
     /// `10.0.5.0/24:502`, `192.168.1.20:502` (one address), `[fd00::]/64:502`,
     /// and host names for TLS: `db.example.com:5432`, `*.example.com:443`.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, NetError> {
         let mut out = Vec::new();
         let mut names = Vec::new();
         for e in text
@@ -137,8 +158,10 @@ impl NetPolicy {
         {
             let (addr, port) = e
                 .rsplit_once(':')
-                .ok_or_else(|| format!("{e}: <ip>[/<prefix>]:<port> or <host>:<port>"))?;
-            let port: u16 = port.parse().map_err(|_| format!("{e}: bad port"))?;
+                .ok_or_else(|| NetError::Form(e.to_owned()))?;
+            let port: u16 = port
+                .parse()
+                .map_err(|_: std::num::ParseIntError| NetError::Port(e.to_owned()))?;
             let (wildcard, name) = match addr.strip_prefix("*.") {
                 Some(n) => (true, n),
                 None => (false, addr),
@@ -156,7 +179,7 @@ impl NetPolicy {
                 continue;
             }
             if wildcard {
-                return Err(format!("{e}: *. goes before a host name"));
+                return Err(NetError::Wildcard(e.to_owned()));
             }
             let (ip, prefix) = match addr.split_once('/') {
                 Some((ip, p)) => (ip, Some(p)),
@@ -166,7 +189,7 @@ impl NetPolicy {
                 .trim_start_matches('[')
                 .trim_end_matches(']')
                 .parse()
-                .map_err(|_| format!("{e}: an IP literal or a host name"))?;
+                .map_err(|_: std::net::AddrParseError| NetError::Address(e.to_owned()))?;
             let ip = plain(ip);
             let max = bits(ip).1;
             let prefix = match prefix {
@@ -175,7 +198,7 @@ impl NetPolicy {
                     .parse::<u8>()
                     .ok()
                     .filter(|p| *p <= max)
-                    .ok_or_else(|| format!("{e}: bad prefix"))?,
+                    .ok_or_else(|| NetError::Prefix(e.to_owned()))?,
                 None => max,
             };
             out.push(Allow {

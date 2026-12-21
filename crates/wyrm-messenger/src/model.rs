@@ -95,7 +95,7 @@ impl Form<'_> {
     pub fn choice(&self, k: &str, names: &[&str]) -> Result<Option<String>, FieldError> {
         wyrm_link_api::args::enum_name(self.0.get(k), names)
             .map(|n| n.map(str::to_owned))
-            .map_err(|e| FieldError::Choice(k.to_owned(), e))
+            .map_err(|e| FieldError::Choice(k.to_owned(), e.to_string()))
     }
 
     pub fn required(&self, k: &str) -> Result<String, FieldError> {
@@ -218,7 +218,7 @@ pub fn parse_api(url: &str) -> Result<Endpoint, ModelError> {
 
 /// The endpoint is in the link's `net` allowlist (text, ADR 0012 syntax).
 pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), ModelError> {
-    let policy = NetPolicy::parse(net).map_err(ModelError::NetPolicy)?;
+    let policy = NetPolicy::parse(net).map_err(|e| ModelError::NetPolicy(e.to_string()))?;
     let ok = match ep.host.parse::<IpAddr>() {
         Ok(ip) => policy.allows(ip, ep.port),
         Err(_) if ep.host == "localhost" => {

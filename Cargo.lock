@@ -7182,6 +7182,7 @@ name = "wyrm-link-api"
 version = "0.4.1"
 dependencies = [
  "minicbor",
+ "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-link-sdk-derive",
 ]
@@ -7582,6 +7583,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "wit-component 0.263.0",
