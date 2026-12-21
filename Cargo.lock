@@ -7168,6 +7168,7 @@ dependencies = [
  "jiff",
  "minicbor",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "wyrm-core",
  "wyrm-link-api",
@@ -7676,6 +7677,7 @@ version = "0.4.1"
 dependencies = [
  "jiff",
  "serde_json",
+ "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-link-api",
  "wyrm-link-guest",

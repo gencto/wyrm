@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use wyrm_core::decode::{ArgValue, DecodeError, Fault, Record as Fields};
+use wyrm_core::keyspace::Section;
 use wyrm_core::{Status, Value};
-use wyrm_link_api::{AppError, Rights};
+use wyrm_link_api::{AppError, Dot, Rights};
 
 use crate::algo::{value_text, Algorithm};
 use crate::limits::{MAX_ESCALATION_S, MAX_INHIBIT_S, MAX_VALUE_TEXT};
@@ -452,10 +453,13 @@ pub fn parse_source(s: &str) -> Result<(String, bool), AppError> {
     let least = if subtree { 3 } else { 5 };
     let ok = segs.len() >= least
         && segs[0] == wyrm_core::keyspace::ROOT
-        && matches!(segs[2], "downstream" | "dataflows" | "storage")
-        && segs
-            .iter()
-            .all(|x| wyrm_core::keyspace::validate_segment(x).is_ok() && !matches!(*x, "." | ".."));
+        && matches!(
+            Section::from_name(segs[2]),
+            Some(Section::Downstream | Section::Dataflows | Section::Storage)
+        )
+        && segs.iter().all(|x| {
+            wyrm_core::keyspace::validate_segment(x).is_ok() && Dot::from_name(x).is_none()
+        });
     if !ok {
         return Err(invalid(
             "source",
@@ -565,7 +569,7 @@ impl ClassDef {
 /// A class id: a key segment that is not a name the link uses itself.
 pub fn valid_id(id: &str) -> Result<(), AppError> {
     wyrm_core::keyspace::validate_segment(id).map_err(|e| invalid("id", e))?;
-    if matches!(id, "stats" | "sinks") || id.starts_with('.') || id.starts_with('~') {
+    if crate::tree::Own::from_name(id).is_some() || id.starts_with('.') || id.starts_with('~') {
         return Err(invalid("id", format!("{id:?} is taken")));
     }
     Ok(())

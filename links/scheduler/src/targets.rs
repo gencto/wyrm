@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use wyrm_core::{keyspace, Perm, Quality, Sample, Status, Value};
-use wyrm_link_api::{AppError, Host, Level, ReqId, Rights, SubId, Who};
+use wyrm_link_api::{AppError, Dot, Host, Level, ReqId, Rights, SubId, Who};
 use wyrm_schedule::{finite, Micros, Source, State};
 
 use crate::limits::{
@@ -265,7 +265,7 @@ fn check_key(field: &str, key: &str) -> Result<(), AppError> {
         && segs[2] == "downstream"
         && segs
             .iter()
-            .all(|s| keyspace::validate_segment(s).is_ok() && !matches!(*s, "." | ".."));
+            .all(|s| keyspace::validate_segment(s).is_ok() && Dot::from_name(s).is_none());
     if !ok {
         return Err(invalid(
             field,
@@ -422,7 +422,7 @@ pub fn defs_from_value(v: &Value, by: Option<(&str, &Rights)>) -> Result<Vec<Tar
             false => invalid(&format!("{at}{}", e.path), e.fault),
         })?;
         let id = t.id;
-        if keyspace::validate_segment(&id).is_err() || matches!(id.as_str(), "." | "..") {
+        if keyspace::validate_segment(&id).is_err() || Dot::from_name(&id).is_some() {
             return Err(invalid(&format!("{at}id"), format!("{id:?} is not an id")));
         }
         if out.iter().any(|d| d.id == id) {

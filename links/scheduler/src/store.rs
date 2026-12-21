@@ -149,13 +149,22 @@ pub fn load_held(host: &dyn Host, s: &str) -> Option<State> {
     decode::held(v).ok()
 }
 
+/// Why the index does not read.
+#[derive(Debug, thiserror::Error)]
+pub enum IndexError {
+    #[error("{0}")]
+    Codec(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Record(#[from] wyrm_core::decode::DecodeError),
+}
+
 /// The ids in the index; an unreadable index is empty (logged by the caller).
-pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
+pub fn load_index(host: &dyn Host) -> Result<Vec<String>, IndexError> {
     let Some(bytes) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    let v = wyrm_core::codec::from_slice::<Value>(&bytes).map_err(|e| e.to_string())?;
-    decode::index(v).map_err(|e| e.to_string())
+    let v = wyrm_core::codec::from_slice::<Value>(&bytes)?;
+    Ok(decode::index(v)?)
 }
 
 pub fn encode_index(ids: &[String]) -> Result<Vec<u8>, AppError> {
