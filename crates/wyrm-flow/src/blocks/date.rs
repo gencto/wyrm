@@ -65,6 +65,57 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
+    /// The outputs of `date_parse`: the time, its parts in the zone, and the day of the week
+    /// (1 is Monday). All numbers.
+    pub enum ParseOut as "date_parse output" without codec {
+        Time => "time",
+        Year => "year",
+        Month => "month",
+        Day => "day",
+        Hour => "hour",
+        Minute => "minute",
+        Second => "second",
+        Millisecond => "millisecond",
+        Weekday => "weekday",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The outputs of `date_range`.
+    pub enum RangeOut as "date_range output" without codec {
+        /// The first microsecond of the range.
+        Start => "start",
+        /// Its last microsecond.
+        End => "end",
+        /// The range as `<start>/<end>`.
+        ThisRange => "this_range",
+        /// The text of the range after it.
+        NextRange => "next_range",
+        /// The text of the range before it.
+        PreviousRange => "previous_range",
+        /// The range by `format`, `range_delimiter` and `keep_special`.
+        Formatted => "formatted",
+        /// Its length in microseconds.
+        Duration => "duration",
+    }
+}
+
+impl RangeOut {
+    /// The type of the output: the times and the length are numbers, the texts any.
+    const fn port_type(self) -> PortType {
+        match self {
+            Self::Start | Self::End | Self::Duration => Number,
+            Self::ThisRange | Self::NextRange | Self::PreviousRange | Self::Formatted => Any,
+        }
+    }
+}
+
+/// Every output of a block as `null`: what it gives when it has no result.
+fn nulls(outputs: &'static [&'static str]) -> Outs {
+    outputs.iter().map(|p| (*p, Value::Null, false)).collect()
+}
+
+wyrm_core::name_enum! {
     /// The parts of a date that `date_time` takes and `date_math` adds, largest first.
     pub enum Part as "date part" without codec {
         Year => "year",
@@ -157,7 +208,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 true,
             )],
             items: false,
-            outputs: &[("out", Number)],
+            outputs: vec![("out", Number)],
         },
         Op::DateTime => {
             let mut p = parts([1970, 1, 1, 0, 0, 0, 0]);
@@ -166,20 +217,20 @@ pub(super) fn shape(op: Op) -> Shape {
                 inputs: &[],
                 params: p,
                 items: false,
-                outputs: &[("out", Number)],
+                outputs: vec![("out", Number)],
             }
         }
         Op::Format => Shape {
             inputs: &["in"],
             params: vec![param("format", s(DEFAULT_FORMAT), true), tz()],
             items: false,
-            outputs: &[("out", Any)],
+            outputs: vec![("out", Any)],
         },
         Op::Parse => Shape {
             inputs: &["in"],
             params: vec![tz()],
             items: false,
-            outputs: PARSE_OUT,
+            outputs: ParseOut::NAMES.iter().map(|n| (*n, Number)).collect(),
         },
         Op::Math => {
             let mut p = vec![param("op", s("after"), true)];
@@ -189,7 +240,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 inputs: &["in"],
                 params: p,
                 items: false,
-                outputs: &[("out", Number)],
+                outputs: vec![("out", Number)],
             }
         }
         Op::Range => Shape {
@@ -202,32 +253,13 @@ pub(super) fn shape(op: Op) -> Shape {
                 tz(),
             ],
             items: false,
-            outputs: RANGE_OUT,
+            outputs: RangeOut::ALL
+                .iter()
+                .map(|o| (o.name(), o.port_type()))
+                .collect(),
         },
     }
 }
-
-const PARSE_OUT: &[(&str, PortType)] = &[
-    ("time", Number),
-    ("year", Number),
-    ("month", Number),
-    ("day", Number),
-    ("hour", Number),
-    ("minute", Number),
-    ("second", Number),
-    ("millisecond", Number),
-    ("weekday", Number),
-];
-
-const RANGE_OUT: &[(&str, PortType)] = &[
-    ("start", Number),
-    ("end", Number),
-    ("this_range", Any),
-    ("next_range", Any),
-    ("previous_range", Any),
-    ("formatted", Any),
-    ("duration", Number),
-];
 
 /// The zone a block works in: an IANA name, `UTC` (also `null` and empty), `±HH:MM`.
 pub fn zone(v: &Value) -> Option<TimeZone> {
@@ -384,14 +416,8 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
     let one = |val: Value| vec![("out", val, false)];
     let Some(tz) = zone(v.p("time_zone")) else {
         return match op {
-            Op::Parse => PARSE_OUT
-                .iter()
-                .map(|(p, _)| (*p, Value::Null, false))
-                .collect(),
-            Op::Range => RANGE_OUT
-                .iter()
-                .map(|(p, _)| (*p, Value::Null, false))
-                .collect(),
+            Op::Parse => nulls(ParseOut::NAMES),
+            Op::Range => nulls(RangeOut::NAMES),
             _ => one(Value::Null),
         };
     };
@@ -418,27 +444,26 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
         Op::Parse => {
             let parts = date_of(v.inv, &tz).map(|ts| (ts, tz.to_datetime(ts)));
             let Some((ts, dt)) = parts else {
-                return PARSE_OUT
-                    .iter()
-                    .map(|(p, _)| (*p, Value::Null, false))
-                    .collect();
+                return nulls(ParseOut::NAMES);
             };
             let i = |x: i64| Value::Int(x);
-            vec![
-                ("time", us(ts), false),
-                ("year", i(dt.year().into()), false),
-                ("month", i(dt.month().into()), false),
-                ("day", i(dt.day().into()), false),
-                ("hour", i(dt.hour().into()), false),
-                ("minute", i(dt.minute().into()), false),
-                ("second", i(dt.second().into()), false),
-                ("millisecond", i(dt.millisecond().into()), false),
-                (
-                    "weekday",
-                    i(dt.weekday().to_monday_one_offset().into()),
-                    false,
-                ),
-            ]
+            ParseOut::ALL
+                .iter()
+                .map(|o| {
+                    let v = match o {
+                        ParseOut::Time => us(ts),
+                        ParseOut::Year => i(dt.year().into()),
+                        ParseOut::Month => i(dt.month().into()),
+                        ParseOut::Day => i(dt.day().into()),
+                        ParseOut::Hour => i(dt.hour().into()),
+                        ParseOut::Minute => i(dt.minute().into()),
+                        ParseOut::Second => i(dt.second().into()),
+                        ParseOut::Millisecond => i(dt.millisecond().into()),
+                        ParseOut::Weekday => i(dt.weekday().to_monday_one_offset().into()),
+                    };
+                    (o.name(), v, false)
+                })
+                .collect()
         }
         Op::Math => {
             let r = date_of(v.inv, &tz).and_then(|ts| {
@@ -465,10 +490,7 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
                 _ => String::new(),
             };
             match range(&text, v.now_us as i64, &tz, ws) {
-                None => RANGE_OUT
-                    .iter()
-                    .map(|(p, _)| (*p, Value::Null, false))
-                    .collect(),
+                None => nulls(RangeOut::NAMES),
                 Some(r) => range_outs(&r, v, &tz, &text),
             }
         }
@@ -959,19 +981,23 @@ fn range_outs(r: &Range, v: &View, tz: &TimeZone, text: &str) -> Outs {
             format!("{a}{delim}{b}")
         }
     };
-    vec![
-        ("start", Value::Int(r.start), false),
-        ("end", Value::Int(r.end), false),
-        (
-            "this_range",
-            Value::Str(format!("{}/{}", iso(r.start, tz), iso(r.end, tz))),
-            false,
-        ),
-        ("next_range", Value::Str(r.next.clone()), false),
-        ("previous_range", Value::Str(r.previous.clone()), false),
-        ("formatted", Value::Str(formatted), false),
-        ("duration", Value::Int(r.end - r.start + 1), false),
-    ]
+    RangeOut::ALL
+        .iter()
+        .map(|o| {
+            let v = match o {
+                RangeOut::Start => Value::Int(r.start),
+                RangeOut::End => Value::Int(r.end),
+                RangeOut::ThisRange => {
+                    Value::Str(format!("{}/{}", iso(r.start, tz), iso(r.end, tz)))
+                }
+                RangeOut::NextRange => Value::Str(r.next.clone()),
+                RangeOut::PreviousRange => Value::Str(r.previous.clone()),
+                RangeOut::Formatted => Value::Str(formatted.clone()),
+                RangeOut::Duration => Value::Int(r.end - r.start + 1),
+            };
+            (o.name(), v, false)
+        })
+        .collect()
 }
 
 #[cfg(test)]

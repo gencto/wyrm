@@ -312,6 +312,20 @@ wyrm_core::name_enum! {
     }
 }
 
+/// Why a block calculates: `now` gives the time at its start, on its clock and on a sample
+/// of `in`, never because a parameter changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The start of the flow.
+    Start,
+    /// The block's own clock.
+    Tick,
+    /// A sample on an input that is no parameter's port.
+    Input,
+    /// A sample on a parameter's port `in.<p>`.
+    Param,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Plain(Plain),
@@ -357,7 +371,7 @@ struct Shape {
     params: Vec<Param>,
     /// Variable inputs `in.<name>`.
     items: bool,
-    outputs: &'static [(&'static str, PortType)],
+    outputs: Vec<(&'static str, PortType)>,
 }
 
 fn kind(ty: &str) -> Option<Kind> {
@@ -398,7 +412,7 @@ impl Shape {
             inputs: &["in"],
             params,
             items: false,
-            outputs,
+            outputs: outputs.to_vec(),
         }
     }
 
@@ -408,7 +422,7 @@ impl Shape {
             inputs: &[],
             params,
             items: true,
-            outputs,
+            outputs: outputs.to_vec(),
         }
     }
 
@@ -438,7 +452,7 @@ impl Shape {
                 param("reset_value", Value::Int(0), true),
             ],
             items: false,
-            outputs: &[("out", Number), ("on_loop", PortType::Map)],
+            outputs: vec![("out", Number), ("on_loop", PortType::Map)],
         }
     }
 
@@ -448,7 +462,7 @@ impl Shape {
             inputs: &["in"],
             params: vec![param("op", s("="), true), param("else", Value::Null, true)],
             items: true,
-            outputs: &[("out", Any)],
+            outputs: vec![("out", Any)],
         }
     }
 
@@ -461,7 +475,7 @@ impl Shape {
                 param("initial", Value::Int(0), true),
             ],
             items: false,
-            outputs: &[("out", Number)],
+            outputs: vec![("out", Number)],
         }
     }
 
@@ -471,7 +485,7 @@ impl Shape {
             inputs: CountIn::NAMES,
             params: vec![param("initial", Value::Bool(false), true)],
             items: false,
-            outputs: &[("out", Bool)],
+            outputs: vec![("out", Bool)],
         }
     }
 
@@ -481,7 +495,7 @@ impl Shape {
             inputs: HoldIn::NAMES,
             params: vec![],
             items: false,
-            outputs: &[("out", Any)],
+            outputs: vec![("out", Any)],
         }
     }
 
@@ -494,7 +508,7 @@ impl Shape {
                 param("single_output", Value::Bool(false), true),
             ],
             items: true,
-            outputs: &[("else", Any)],
+            outputs: vec![("else", Any)],
         }
     }
 
@@ -504,7 +518,7 @@ impl Shape {
             inputs: &["reset"],
             params: vec![param("log_order", s("none"), true)],
             items: true,
-            outputs: &[("on_finish", PortType::Map), ("order", Any)],
+            outputs: vec![("on_finish", PortType::Map), ("order", Any)],
         }
     }
 
@@ -519,7 +533,7 @@ impl Shape {
                 param(RecorderParam::IgnoreNull.name(), Value::Bool(false), true),
             ],
             items: true,
-            outputs: &[("out", Any)],
+            outputs: vec![("out", Any)],
         }
     }
 }
@@ -1206,6 +1220,7 @@ pub fn build(
             elapsed_us: 0,
             born: false,
             fired: false,
+            cause: Cause::Start,
             triggers: crate::trigger::inputs(ty),
             owned: (k == Kind::Plain(Plain::TableVar)).then(Box::default),
             unwired: false,
@@ -1263,6 +1278,8 @@ struct Block {
     /// The sample in hand is on a trigger port of the block and fires it by the one rule of
     /// the trigger ports ([`crate::trigger::fires`], ADR 0077 §2).
     fired: bool,
+    /// Why the block calculates now.
+    cause: Cause,
     /// The block's trigger ports.
     triggers: &'static [&'static str],
     /// A `table` variable: the table it owns and its place among the run's variables.
@@ -1456,7 +1473,12 @@ impl Block {
             // the time at start, on its clock and on each sample of `in`; never on a change of
             // `interval_ms`
             Kind::Date(date::Op::Now) => {
-                if matches!(port, "" | "in" | "__tick") {
+                let asked = match self.cause {
+                    Cause::Start | Cause::Tick => true,
+                    Cause::Input => port == "in",
+                    Cause::Param => false,
+                };
+                if asked {
                     let now = now_us();
                     self.send("out", Value::Int(now as i64), q, now, out);
                 }
@@ -2448,6 +2470,7 @@ impl Node for Block {
         let name = match port {
             "__start" => {
                 self.born = true;
+                self.cause = Cause::Start;
                 self.calculate("", out);
                 return;
             }
@@ -2486,6 +2509,7 @@ impl Node for Block {
         self.fired = !is_param
             && self.triggers.contains(&name)
             && crate::trigger::fires(self.values.get(name), &m);
+        self.cause = if is_param { Cause::Param } else { Cause::Input };
         if is_param {
             // a parameter keeps a value of its own: a list the probe shares is copied once
             put(&mut self.params, name, m.v.into_value());
@@ -2519,6 +2543,7 @@ impl Node for Block {
     fn tick(&mut self, now: u64, out: &mut Out) {
         if self.kind == Kind::Date(date::Op::Now) {
             self.born = false;
+            self.cause = Cause::Tick;
             self.calculate("__tick", out);
             return;
         }

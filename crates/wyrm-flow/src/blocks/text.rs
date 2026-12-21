@@ -42,7 +42,7 @@ fn one_in(params: Vec<super::Param>, outputs: &'static [(&'static str, PortType)
         inputs: &["in"],
         params,
         items: false,
-        outputs,
+        outputs: outputs.to_vec(),
     }
 }
 

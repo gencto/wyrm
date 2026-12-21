@@ -124,34 +124,6 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// The outputs of a block that may name a column the table lacks.
-    pub enum Checked as "output" without codec {
-        Out => "out",
-        Error => "error",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The fixed inputs of `table_filter`.
-    pub enum FilterIn as "filter input" without codec {
-        In => "in",
-        Match => "in.match",
-        Mode => "in.mode",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The outputs of `table_filter`.
-    pub enum FilterOut as "filter output" without codec {
-        Out => "out",
-        Rest => "rest",
-        Count => "count",
-        Total => "total",
-        Error => "error",
-    }
-}
-
-wyrm_core::name_enum! {
     /// The fixed inputs of `table_page`: the table, and the triggers that move the page.
     pub enum PageIn as "page input" without codec {
         In => "in",
@@ -167,17 +139,6 @@ wyrm_core::name_enum! {
     pub(super) enum RowVar as "row variable" without codec {
         Row => "row",
         Index => "index",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The fixed inputs of `table_join`.
-    pub enum JoinIn as "join input" without codec {
-        Left => "left",
-        Right => "right",
-        LeftColumn => "in.left_column",
-        RightColumn => "in.right_column",
-        Join => "in.join",
     }
 }
 
@@ -204,12 +165,16 @@ fn shape_of(
         inputs,
         params,
         items: false,
-        outputs,
+        outputs: outputs.to_vec(),
     }
 }
 
-const OUT: &[(&str, PortType)] = &[("out", Any)];
-/// A block that may name a column the table lacks: `error` says which ([`Checked`]).
+/// A table block with the one output `out`.
+fn one_out(inputs: &'static [&'static str], params: Vec<super::Param>) -> Shape {
+    shape_of(inputs, params, &[("out", Any)])
+}
+
+/// A block that may name a column the table lacks: `error` says which.
 fn out_error() -> &'static [(&'static str, PortType)] {
     &[("out", Any), ("error", Any)]
 }
@@ -222,17 +187,16 @@ pub(super) fn shape(op: Op) -> Shape {
             vec![b("with_header", true), param("delimiter", s(","), true)],
             &[("out", Any), ("parse_error", Bool)],
         ),
-        Op::ToCsv => shape_of(
+        Op::ToCsv => one_out(
             &["in"],
             vec![b("with_header", true), param("delimiter", s(","), true)],
-            OUT,
         ),
         Op::FromJson => shape_of(
             &["in"],
             vec![param("selector", s(""), true)],
             &[("out", Any), ("parse_error", Bool)],
         ),
-        Op::ToJson => shape_of(&["in"], vec![b("pretty", false)], OUT),
+        Op::ToJson => one_out(&["in"], vec![b("pretty", false)]),
         Op::MapColumns => shape_of(
             &["in"],
             vec![
@@ -288,10 +252,8 @@ pub(super) fn shape(op: Op) -> Shape {
         ),
         // the tables are the variable inputs, in their order
         Op::Append => Shape {
-            inputs: &[],
-            params: vec![],
             items: true,
-            outputs: OUT,
+            ..one_out(&[], vec![])
         },
         Op::Page => shape_of(
             PageIn::NAMES,
@@ -305,7 +267,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 ("total_pages", Number),
             ],
         ),
-        Op::Rollup => shape_of(
+        Op::Rollup => one_out(
             &["in"],
             vec![
                 param("time_column", s("t"), true),
@@ -316,7 +278,6 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("week_start", s("monday"), true),
                 param("time_zone", s("UTC"), true),
             ],
-            OUT,
         ),
         Op::Aggregate => shape_of(
             &["in"],
@@ -326,15 +287,15 @@ pub(super) fn shape(op: Op) -> Shape {
             ],
             out_error(),
         ),
-        Op::SelectRows => shape_of(&["in"], vec![param("indexes", s("0"), true)], OUT),
-        Op::SelectColumns => shape_of(&["in"], vec![param("columns", s(""), true)], OUT),
-        Op::Columns => shape_of(&["in"], vec![], OUT),
+        Op::SelectRows => one_out(&["in"], vec![param("indexes", s("0"), true)]),
+        Op::SelectColumns => one_out(&["in"], vec![param("columns", s(""), true)]),
+        Op::Columns => one_out(&["in"], vec![]),
         Op::RowCells => shape_of(
             &["in"],
             vec![param("row", Value::Int(0), true)],
             &[("out", Map), ("count", Number)],
         ),
-        Op::Transpose => shape_of(
+        Op::Transpose => one_out(
             &["in"],
             vec![
                 param("header_column", s(""), true),
@@ -342,9 +303,8 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("header_prefix", s("c"), true),
                 param("ignore_columns", s(""), true),
             ],
-            OUT,
         ),
-        Op::FromMap => shape_of(&["in"], vec![], OUT),
+        Op::FromMap => one_out(&["in"], vec![]),
     }
 }
 

@@ -90,7 +90,7 @@ fn one_in(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> S
         inputs: &["in"],
         params,
         items: false,
-        outputs,
+        outputs: outputs.to_vec(),
     }
 }
 
@@ -138,7 +138,7 @@ pub(super) fn stat_shape() -> Shape {
         inputs: &[],
         params: vec![],
         items: true,
-        outputs: &[("out", Any)],
+        outputs: vec![("out", Any)],
     }
 }
 
@@ -147,7 +147,7 @@ pub(super) fn constant_shape() -> Shape {
         inputs: &[],
         params: vec![param("name", Value::Str("pi".into()), true)],
         items: false,
-        outputs: &[("out", Number)],
+        outputs: vec![("out", Number)],
     }
 }
 
