@@ -547,9 +547,13 @@ impl Conn {
         // carries a token for it, and it decides too (ADR 0018).
         let own = self.gw.as_own(&key);
         if !keyless {
-            if let Err(msg) = check_key(self.gw.site(), &own, run == Run::Subscribe) {
-                self.send(err_frame(id, Status::InvalidParameter.code(), &msg))
-                    .await;
+            if let Err(e) = check_key(self.gw.site(), &own, run == Run::Subscribe) {
+                self.send(err_frame(
+                    id,
+                    Status::InvalidParameter.code(),
+                    &e.to_string(),
+                ))
+                .await;
                 return true;
             }
         }
@@ -1207,18 +1211,32 @@ async fn action_timeout(c: &WyrmClient, key: &str, action: &str) -> Option<Durat
     Some((Duration::from_millis(ms.into()) + Duration::from_secs(5)).min(MAX_ACTION_WAIT))
 }
 
-pub(crate) fn check_key(site: &str, key: &str, pattern: bool) -> Result<(), String> {
+/// Why a request's key is refused ([`check_key`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum KeyRefused {
+    #[error("key must be under {root}")]
+    Outside { root: String },
+    /// No key expression; Zenoh's own error as its text.
+    #[error("key: {0}")]
+    Expr(String),
+    #[error("key must not carry a suffix")]
+    Suffix,
+    #[error("wildcards only in subscribe")]
+    Wildcard,
+}
+
+pub(crate) fn check_key(site: &str, key: &str, pattern: bool) -> Result<(), KeyRefused> {
     let root = format!("wy/{site}");
     if key != root && !key.starts_with(&format!("{root}/")) {
-        return Err(format!("key must be under {root}"));
+        return Err(KeyRefused::Outside { root });
     }
-    keyexpr::new(key).map_err(|e| format!("key: {e}"))?;
+    keyexpr::new(key).map_err(|e| KeyRefused::Expr(e.to_string()))?;
     for seg in key.split('/') {
         if seg.starts_with('~') {
-            return Err("key must not carry a suffix".into());
+            return Err(KeyRefused::Suffix);
         }
         if !pattern && (seg.contains('*') || seg.contains('$')) {
-            return Err("wildcards only in subscribe".into());
+            return Err(KeyRefused::Wildcard);
         }
     }
     Ok(())

@@ -980,7 +980,7 @@ async fn check_invoke(
     let (key, action) = (&q.key, &q.action);
     // A downstream site is checked as the own site (ADR 0018).
     let own = gw.as_own(key);
-    crate::ws::check_key(gw.site(), &own, false).map_err(ApiError::bad)?;
+    crate::ws::check_key(gw.site(), &own, false).map_err(|e| ApiError::bad(e.to_string()))?;
     wyrm_core::keyspace::validate_segment(action)
         .map_err(|_| ApiError::bad("action: valid segment required"))?;
     let deny = || {

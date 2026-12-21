@@ -583,7 +583,9 @@ impl Gateway {
     pub fn open(cfg: GatewayConfig, hmac_key: &[u8]) -> Result<Arc<Self>> {
         wyrm_core::keyspace::validate_segment(&cfg.site)
             .map_err(|e| Error::Config(format!("site: {e}")))?;
-        cfg.roles.validate(&cfg.site).map_err(Error::Config)?;
+        cfg.roles
+            .validate(&cfg.site)
+            .map_err(|e| Error::Config(e.to_string()))?;
         if cfg.tls.is_none() && !cfg.listen.ip().is_loopback() {
             return Err(Error::Config(format!(
                 "gateway on {} needs TLS (plain HTTP only on loopback)",
@@ -1357,10 +1359,10 @@ impl Gateway {
         if !users::valid_name(name) {
             return Err(Error::Rejected(format!("invalid user name {name:?}")));
         }
-        users::check_password(password).map_err(Error::Rejected)?;
+        users::check_password(password).map_err(|e| Error::Rejected(e.to_string()))?;
         self.check_roles(&roles)?;
         self.token_fits(&format!("user {name}"), name, &self.grants_of(&roles))?;
-        let hash = users::hash_password(password).map_err(Error::Rejected)?;
+        let hash = users::hash_password(password).map_err(|e| Error::Rejected(e.to_string()))?;
         self.store().apply(Op::AddUser {
             name: name.into(),
             hash,
@@ -1371,8 +1373,8 @@ impl Gateway {
 
     /// Blocking (argon2). Ends the user's sessions.
     pub fn set_password(&self, name: &str, password: &str) -> Result<()> {
-        users::check_password(password).map_err(Error::Rejected)?;
-        let hash = users::hash_password(password).map_err(Error::Rejected)?;
+        users::check_password(password).map_err(|e| Error::Rejected(e.to_string()))?;
+        let hash = users::hash_password(password).map_err(|e| Error::Rejected(e.to_string()))?;
         self.store().apply(Op::SetPassword {
             name: name.into(),
             hash,
@@ -1491,7 +1493,7 @@ impl Gateway {
         let mut store = self.store();
         let mut table = self.table_of(store.state());
         let grants = roles::with_grant(table.get(role).unwrap_or_default(), key, level)
-            .map_err(Error::Rejected)?;
+            .map_err(|e| Error::Rejected(e.to_string()))?;
         table.insert(role, grants.clone());
         if level != Perm::None {
             // the role alone (a user given it later), and every user who holds it now

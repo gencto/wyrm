@@ -48,16 +48,18 @@ pub const APPROVAL_TTL: Duration = Duration::from_secs(300);
 pub const MAX_DOC: usize = 1024 * 1024;
 /// Steps one `approve` may name (the agent link keeps at most 50 in a plan).
 pub const MAX_STEPS: usize = 64;
-/// The keys of a step in `~state` that say something about it and are no part of what it
-/// does (`links/agent` `tools::UNHASHED`): left out of the plan's hash.
-const UNHASHED: [&str; 6] = [
-    "approval",
-    "check",
-    "warn",
-    "model_warn",
-    "reason",
-    "result",
-];
+wyrm_core::name_enum! {
+    /// The keys of a step in `~state` that say something about it and are no part of what it
+    /// does (`links/agent` `tools::UNHASHED`): left out of the plan's hash.
+    enum Unhashed as "step key left out of the plan hash" without codec {
+        Approval => "approval",
+        Check => "check",
+        Warn => "warn",
+        ModelWarn => "model_warn",
+        Reason => "reason",
+        Result => "result",
+    }
+}
 
 /// One step of the stored plan, as far as an approval needs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -174,7 +176,7 @@ fn level_of(name: &str) -> Option<Perm> {
 }
 
 /// The hash of a plan (`links/agent` `tools::plan_hash`): SHA-256, in hex, of the canonical
-/// CBOR of the plan as `~state.plan` shows it, each step without the keys of [`UNHASHED`].
+/// CBOR of the plan as `~state.plan` shows it, each step without the keys of [`Unhashed`].
 /// The link, the gateway and the client each make it from the plan they hold; an approval
 /// goes through only when all three agree.
 pub fn plan_hash(plan: &[Value]) -> Option<String> {
@@ -183,7 +185,7 @@ pub fn plan_hash(plan: &[Value]) -> Option<String> {
         .map(|s| match s {
             Value::Map(m) => Some(Value::Map(
                 m.iter()
-                    .filter(|(k, _)| !UNHASHED.contains(&k.as_str()))
+                    .filter(|(k, _)| Unhashed::from_name(k).is_none())
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect(),
             )),

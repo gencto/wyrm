@@ -806,25 +806,39 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-pub fn check_password(pw: &str) -> Result<(), String> {
+/// Why a password is not taken, or not hashed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PasswordError {
+    #[error("password shorter than {MIN_PASSWORD}")]
+    Short,
+    #[error("password longer than {MAX_PASSWORD} bytes")]
+    Long,
+    #[error("{0}")]
+    NoRandomness(wyrm_core::rand::NoRandomness),
+    /// argon2's own refusal, as its text.
+    #[error("argon2: {0}")]
+    Argon2(String),
+}
+
+pub fn check_password(pw: &str) -> Result<(), PasswordError> {
     if pw.chars().count() < MIN_PASSWORD {
-        return Err(format!("password shorter than {MIN_PASSWORD}"));
+        return Err(PasswordError::Short);
     }
     if pw.len() > MAX_PASSWORD {
-        return Err(format!("password longer than {MAX_PASSWORD} bytes"));
+        return Err(PasswordError::Long);
     }
     Ok(())
 }
 
 /// argon2id with a fresh salt. CPU-heavy: call from a blocking thread.
-pub fn hash_password(pw: &str) -> Result<String, String> {
+pub fn hash_password(pw: &str) -> Result<String, PasswordError> {
     // 16 bytes (the recommended salt length) from the one source; no panic when it fails
-    let salt = SaltString::encode_b64(&wyrm_core::rand::bytes::<16>().map_err(|e| e.to_string())?)
-        .map_err(|e| format!("argon2: {e}"))?;
+    let salt = wyrm_core::rand::bytes::<16>().map_err(PasswordError::NoRandomness)?;
+    let salt = SaltString::encode_b64(&salt).map_err(|e| PasswordError::Argon2(e.to_string()))?;
     Argon2::default()
         .hash_password(pw.as_bytes(), &salt)
         .map(|h| h.to_string())
-        .map_err(|e| format!("argon2: {e}"))
+        .map_err(|e| PasswordError::Argon2(e.to_string()))
 }
 
 /// Verify against a PHC string; `None` runs a dummy verify of the same cost
