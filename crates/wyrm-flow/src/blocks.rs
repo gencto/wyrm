@@ -40,117 +40,16 @@ pub(crate) mod text;
 pub use tables::TableConfigError;
 
 /// The block types of this module.
-pub const TYPES: &[&str] = &[
-    "number",
-    "string",
-    "bool",
-    "add",
-    "subtract",
-    "multiply",
-    "divide",
-    "max",
-    "min",
-    "abs",
-    "round",
-    "modulo",
-    "not",
-    "if",
-    "hub",
-    "stopwatch",
-    "trace",
-    "concat",
-    "length",
-    "case",
-    // the second set (ADR 0040 §4)
-    "substring",
-    "replace",
-    "split",
-    "join",
-    "make_object",
-    "make_array",
-    "get",
-    "stats",
-    "changed",
-    "rising_edge",
-    "falling_edge",
-    "counter",
-    "toggle",
-    "sample_and_hold",
-    "select",
-    "debounce",
-    "throttle",
-    // the third set (ADR 0044): math, rounding, formatting, trigonometry
-    "constant",
-    "factorial",
-    "log",
-    "power",
-    "root",
-    "bound",
-    "round_up",
-    "round_down",
-    "format_number",
-    "parse_number",
-    "sin",
-    "cos",
-    "tan",
-    "cot",
-    "asin",
-    "acos",
-    "atan",
-    "to_degrees",
-    "to_radians",
-    "average",
-    "median",
-    "mode",
-    "std_deviation",
-    "variance",
-    // text and codecs
-    "left",
-    "right",
-    "trim",
-    "base64_encode",
-    "base64_decode",
-    "url_encode",
-    "url_decode",
-    "to_camel_case",
-    "from_camel_case",
-    "hash",
-    "json_parse",
-    "json_stringify",
-    // date and time
-    "now",
-    "date_time",
-    "date_format",
-    "date_parse",
-    "date_math",
-    "date_range",
-    // logic and events
-    "router",
-    "event_gate",
-    "catch_error",
-    // tables (ADR 0044 §2)
-    "table",
-    "table_recorder",
-    "table_from_csv",
-    "table_to_csv",
-    "table_from_json",
-    "table_to_json",
-    "table_map_columns",
-    "table_sort",
-    "table_filter",
-    "table_group_by",
-    "table_join",
-    "table_append",
-    "table_page",
-    "table_rollup",
-    "table_aggregate",
-    "table_select_rows",
-    "table_select_columns",
-    "table_columns",
-    "table_row_cells",
-    "table_transpose",
-    "table_from_map",
-];
+pub fn types() -> impl Iterator<Item = &'static str> {
+    Plain::NAMES
+        .iter()
+        .chain(math::Op::NAMES)
+        .chain(math::Stat::NAMES)
+        .chain(text::Op::NAMES)
+        .chain(date::Op::NAMES)
+        .chain(tables::Op::NAMES)
+        .copied()
+}
 
 /// Variable inputs of one block at most.
 pub const MAX_ITEMS: usize = 64;
@@ -363,56 +262,78 @@ type Outs = Vec<(&'static str, Value, bool)>;
 
 // ---------- the block types ----------
 
+wyrm_core::name_enum! {
+    /// The block types this file calculates itself, by their type names; the others are
+    /// the ops of [`math`], [`text`], [`date`] and [`tables`].
+    enum Plain as "block" without codec {
+        Number => "number",
+        Text => "string",
+        Bool => "bool",
+        Add => "add",
+        Subtract => "subtract",
+        Multiply => "multiply",
+        Divide => "divide",
+        Max => "max",
+        Min => "min",
+        Abs => "abs",
+        Round => "round",
+        Modulo => "modulo",
+        Not => "not",
+        If => "if",
+        Hub => "hub",
+        Stopwatch => "stopwatch",
+        Trace => "trace",
+        Concat => "concat",
+        Length => "length",
+        Case => "case",
+        Substring => "substring",
+        Replace => "replace",
+        Split => "split",
+        Join => "join",
+        MakeObject => "make_object",
+        MakeArray => "make_array",
+        Get => "get",
+        Stats => "stats",
+        Changed => "changed",
+        RisingEdge => "rising_edge",
+        FallingEdge => "falling_edge",
+        Counter => "counter",
+        Toggle => "toggle",
+        SampleAndHold => "sample_and_hold",
+        Select => "select",
+        Debounce => "debounce",
+        Throttle => "throttle",
+        Constant => "constant",
+        Router => "router",
+        EventGate => "event_gate",
+        CatchError => "catch_error",
+        TableVar => "table",
+        Recorder => "table_recorder",
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
-    Number,
-    Text,
-    Bool,
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    Max,
-    Min,
-    Abs,
-    Round,
-    Modulo,
-    Not,
-    If,
-    Hub,
-    Stopwatch,
-    Trace,
-    Concat,
-    Length,
-    Case,
-    Substring,
-    Replace,
-    Split,
-    Join,
-    MakeObject,
-    MakeArray,
-    Get,
-    Stats,
-    Changed,
-    RisingEdge,
-    FallingEdge,
-    Counter,
-    Toggle,
-    SampleAndHold,
-    Select,
-    Debounce,
-    Throttle,
-    Constant,
+    Plain(Plain),
     Math(math::Op),
     Stat(math::Stat),
     Str(text::Op),
     Date(date::Op),
-    Router,
-    EventGate,
-    CatchError,
-    TableVar,
-    Recorder,
     Table(tables::Op),
+}
+
+impl Kind {
+    /// The type name.
+    const fn name(self) -> &'static str {
+        match self {
+            Kind::Plain(p) => p.name(),
+            Kind::Math(op) => op.name(),
+            Kind::Stat(st) => st.name(),
+            Kind::Str(op) => op.name(),
+            Kind::Date(op) => op.name(),
+            Kind::Table(op) => op.name(),
+        }
+    }
 }
 
 /// One parameter: its name, its default, and whether it has the port `in.<name>`.
@@ -440,66 +361,13 @@ struct Shape {
 }
 
 fn kind(ty: &str) -> Option<Kind> {
-    Some(match ty {
-        "number" => Kind::Number,
-        "string" => Kind::Text,
-        "bool" => Kind::Bool,
-        "add" => Kind::Add,
-        "subtract" => Kind::Subtract,
-        "multiply" => Kind::Multiply,
-        "divide" => Kind::Divide,
-        "max" => Kind::Max,
-        "min" => Kind::Min,
-        "abs" => Kind::Abs,
-        "round" => Kind::Round,
-        "modulo" => Kind::Modulo,
-        "not" => Kind::Not,
-        "if" => Kind::If,
-        "hub" => Kind::Hub,
-        "stopwatch" => Kind::Stopwatch,
-        "trace" => Kind::Trace,
-        "concat" => Kind::Concat,
-        "length" => Kind::Length,
-        "case" => Kind::Case,
-        "substring" => Kind::Substring,
-        "replace" => Kind::Replace,
-        "split" => Kind::Split,
-        "join" => Kind::Join,
-        "make_object" => Kind::MakeObject,
-        "make_array" => Kind::MakeArray,
-        "get" => Kind::Get,
-        "stats" => Kind::Stats,
-        "changed" => Kind::Changed,
-        "rising_edge" => Kind::RisingEdge,
-        "falling_edge" => Kind::FallingEdge,
-        "counter" => Kind::Counter,
-        "toggle" => Kind::Toggle,
-        "sample_and_hold" => Kind::SampleAndHold,
-        "select" => Kind::Select,
-        "debounce" => Kind::Debounce,
-        "throttle" => Kind::Throttle,
-        "constant" => Kind::Constant,
-        "router" => Kind::Router,
-        "event_gate" => Kind::EventGate,
-        "catch_error" => Kind::CatchError,
-        "table" => Kind::TableVar,
-        "table_recorder" => Kind::Recorder,
-        t => {
-            if let Some(op) = math::Op::from_name(t) {
-                Kind::Math(op)
-            } else if let Some(st) = math::Stat::from_name(t) {
-                Kind::Stat(st)
-            } else if let Some(op) = text::Op::from_name(t) {
-                Kind::Str(op)
-            } else if let Some(op) = date::Op::from_name(t) {
-                Kind::Date(op)
-            } else if let Some(op) = tables::Op::from_name(t) {
-                Kind::Table(op)
-            } else {
-                return None;
-            }
-        }
-    })
+    Plain::from_name(ty)
+        .map(Kind::Plain)
+        .or_else(|| math::Op::from_name(ty).map(Kind::Math))
+        .or_else(|| math::Stat::from_name(ty).map(Kind::Stat))
+        .or_else(|| text::Op::from_name(ty).map(Kind::Str))
+        .or_else(|| date::Op::from_name(ty).map(Kind::Date))
+        .or_else(|| tables::Op::from_name(ty).map(Kind::Table))
 }
 
 impl Shape {
@@ -637,14 +505,17 @@ impl Shape {
 
 fn shape(k: Kind) -> Shape {
     match k {
-        Kind::Number => Shape::variable(Value::Int(0), &[("out", Number)]),
-        Kind::Bool => Shape::variable(Value::Bool(false), &[("out", Bool)]),
-        Kind::Text => Shape::variable(s(""), &[("out", Any)]),
-        Kind::Add | Kind::Subtract | Kind::Multiply | Kind::Divide | Kind::Max | Kind::Min => {
-            Shape::on_items(vec![], &[("out", Number)])
-        }
-        Kind::Abs => Shape::one_in(vec![], &[("out", Number)]),
-        Kind::Round => Shape::one_in(
+        Kind::Plain(Plain::Number) => Shape::variable(Value::Int(0), &[("out", Number)]),
+        Kind::Plain(Plain::Bool) => Shape::variable(Value::Bool(false), &[("out", Bool)]),
+        Kind::Plain(Plain::Text) => Shape::variable(s(""), &[("out", Any)]),
+        Kind::Plain(Plain::Add)
+        | Kind::Plain(Plain::Subtract)
+        | Kind::Plain(Plain::Multiply)
+        | Kind::Plain(Plain::Divide)
+        | Kind::Plain(Plain::Max)
+        | Kind::Plain(Plain::Min) => Shape::on_items(vec![], &[("out", Number)]),
+        Kind::Plain(Plain::Abs) => Shape::one_in(vec![], &[("out", Number)]),
+        Kind::Plain(Plain::Round) => Shape::one_in(
             vec![
                 param("precision", Value::Int(0), true),
                 // fewest places in `text`: trailing zeros beyond it go (default: precision)
@@ -652,12 +523,12 @@ fn shape(k: Kind) -> Shape {
             ],
             &[("out", Number), ("text", Any)],
         ),
-        Kind::Modulo => Shape::one_in(
+        Kind::Plain(Plain::Modulo) => Shape::one_in(
             vec![param("modulo", Value::Null, true)],
             &[("quotient", Number), ("remainder", Number)],
         ),
-        Kind::Not => Shape::one_in(vec![], &[("out", Bool)]),
-        Kind::If => Shape::on_items(
+        Kind::Plain(Plain::Not) => Shape::one_in(vec![], &[("out", Bool)]),
+        Kind::Plain(Plain::If) => Shape::on_items(
             vec![
                 param("op", s("="), true),
                 param("then", Value::Bool(true), true),
@@ -665,7 +536,7 @@ fn shape(k: Kind) -> Shape {
             ],
             &[("out", Any)],
         ),
-        Kind::Hub => Shape::on_items(
+        Kind::Plain(Plain::Hub) => Shape::on_items(
             vec![param("ignore_null", Value::Bool(true), true)],
             &[
                 ("out", Any),
@@ -673,22 +544,22 @@ fn shape(k: Kind) -> Shape {
                 ("on_change", PortType::Map),
             ],
         ),
-        Kind::Stopwatch => Shape::stopwatch(),
-        Kind::Trace => Shape::on_items(
+        Kind::Plain(Plain::Stopwatch) => Shape::stopwatch(),
+        Kind::Plain(Plain::Trace) => Shape::on_items(
             vec![
                 param("tracing", Value::Bool(true), true),
                 param("msg", s("trace"), true),
             ],
             &[],
         ),
-        Kind::Concat => Shape::on_items(
+        Kind::Plain(Plain::Concat) => Shape::on_items(
             vec![param("strict", Value::Bool(false), true)],
             &[("out", Any)],
         ),
-        Kind::Length => Shape::one_in(vec![], &[("out", Number)]),
+        Kind::Plain(Plain::Length) => Shape::one_in(vec![], &[("out", Number)]),
         // the variable inputs are pairs: in.<1st> a case value, in.<2nd> what it gives, …
-        Kind::Case => Shape::case(),
-        Kind::Substring => Shape::one_in(
+        Kind::Plain(Plain::Case) => Shape::case(),
+        Kind::Plain(Plain::Substring) => Shape::one_in(
             vec![
                 param("start", Value::Int(0), true),
                 param("length", Value::Null, true),
@@ -697,7 +568,7 @@ fn shape(k: Kind) -> Shape {
             ],
             &[("out", Any)],
         ),
-        Kind::Replace => Shape::one_in(
+        Kind::Plain(Plain::Replace) => Shape::one_in(
             vec![
                 param("from", s(""), true),
                 param("to", s(""), true),
@@ -706,13 +577,13 @@ fn shape(k: Kind) -> Shape {
             ],
             &[("out", Any)],
         ),
-        Kind::Split | Kind::Join => {
+        Kind::Plain(Plain::Split) | Kind::Plain(Plain::Join) => {
             Shape::one_in(vec![param("separator", s(","), true)], &[("out", Any)])
         }
-        Kind::MakeObject => Shape::on_items(vec![], &[("out", PortType::Map)]),
-        Kind::MakeArray => Shape::on_items(vec![], &[("out", Any)]),
-        Kind::Get => Shape::one_in(vec![param("path", s(""), true)], &[("out", Any)]),
-        Kind::Stats => Shape::one_in(
+        Kind::Plain(Plain::MakeObject) => Shape::on_items(vec![], &[("out", PortType::Map)]),
+        Kind::Plain(Plain::MakeArray) => Shape::on_items(vec![], &[("out", Any)]),
+        Kind::Plain(Plain::Get) => Shape::one_in(vec![param("path", s(""), true)], &[("out", Any)]),
+        Kind::Plain(Plain::Stats) => Shape::one_in(
             vec![],
             &[
                 ("min", Number),
@@ -722,29 +593,33 @@ fn shape(k: Kind) -> Shape {
                 ("count", Number),
             ],
         ),
-        Kind::Changed => Shape::one_in(vec![], &[("on_change", PortType::Map)]),
-        Kind::RisingEdge | Kind::FallingEdge => {
+        Kind::Plain(Plain::Changed) => Shape::one_in(vec![], &[("on_change", PortType::Map)]),
+        Kind::Plain(Plain::RisingEdge) | Kind::Plain(Plain::FallingEdge) => {
             Shape::one_in(vec![], &[("on_edge", PortType::Map)])
         }
-        Kind::Counter => Shape::counter(),
-        Kind::Toggle => Shape::toggle(),
-        Kind::SampleAndHold => Shape::sample_and_hold(),
-        Kind::Select => Shape::on_items(vec![param("index", Value::Int(0), true)], &[("out", Any)]),
-        Kind::Debounce | Kind::Throttle => {
+        Kind::Plain(Plain::Counter) => Shape::counter(),
+        Kind::Plain(Plain::Toggle) => Shape::toggle(),
+        Kind::Plain(Plain::SampleAndHold) => Shape::sample_and_hold(),
+        Kind::Plain(Plain::Select) => {
+            Shape::on_items(vec![param("index", Value::Int(0), true)], &[("out", Any)])
+        }
+        Kind::Plain(Plain::Debounce) | Kind::Plain(Plain::Throttle) => {
             Shape::one_in(vec![param("ms", Value::Int(500), true)], &[("out", Any)])
         }
-        Kind::Constant => math::constant_shape(),
+        Kind::Plain(Plain::Constant) => math::constant_shape(),
         Kind::Math(op) => math::shape(op),
         Kind::Stat(_) => math::stat_shape(),
         Kind::Str(op) => text::shape(op),
         Kind::Date(op) => date::shape(op),
         // the case values are the variable inputs; each has the output `out.<name>`
-        Kind::Router => Shape::router(),
-        Kind::EventGate => Shape::event_gate(),
-        Kind::TableVar => Shape::one_in(vec![param("value", Value::Null, false)], &[("out", Any)]),
-        Kind::Recorder => Shape::recorder(),
+        Kind::Plain(Plain::Router) => Shape::router(),
+        Kind::Plain(Plain::EventGate) => Shape::event_gate(),
+        Kind::Plain(Plain::TableVar) => {
+            Shape::one_in(vec![param("value", Value::Null, false)], &[("out", Any)])
+        }
+        Kind::Plain(Plain::Recorder) => Shape::recorder(),
         Kind::Table(op) => tables::shape(op),
-        Kind::CatchError => Shape::on_items(
+        Kind::Plain(Plain::CatchError) => Shape::on_items(
             vec![],
             &[
                 ("out", Any),
@@ -814,7 +689,11 @@ fn has_operands(k: Kind, sh: &Shape) -> bool {
     // `now`'s `in` is a trigger: its value means nothing (spec 06 0.2.30)
     !matches!(
         k,
-        Kind::Number | Kind::Text | Kind::Bool | Kind::TableVar | Kind::Date(date::Op::Now)
+        Kind::Plain(Plain::Number)
+            | Kind::Plain(Plain::Text)
+            | Kind::Plain(Plain::Bool)
+            | Kind::Plain(Plain::TableVar)
+            | Kind::Date(date::Op::Now)
     ) && (sh.items || sh.inputs.contains(&"in"))
 }
 
@@ -824,29 +703,29 @@ fn has_operands(k: Kind, sh: &Shape) -> bool {
 /// for a relative range, as it does on its own tick.
 fn pure(k: Kind) -> bool {
     match k {
-        Kind::Add
-        | Kind::Subtract
-        | Kind::Multiply
-        | Kind::Divide
-        | Kind::Max
-        | Kind::Min
-        | Kind::Abs
-        | Kind::Round
-        | Kind::Modulo
-        | Kind::Not
-        | Kind::If
-        | Kind::Concat
-        | Kind::Length
-        | Kind::Case
-        | Kind::Substring
-        | Kind::Replace
-        | Kind::Split
-        | Kind::Join
-        | Kind::MakeObject
-        | Kind::MakeArray
-        | Kind::Get
-        | Kind::Stats
-        | Kind::Select
+        Kind::Plain(Plain::Add)
+        | Kind::Plain(Plain::Subtract)
+        | Kind::Plain(Plain::Multiply)
+        | Kind::Plain(Plain::Divide)
+        | Kind::Plain(Plain::Max)
+        | Kind::Plain(Plain::Min)
+        | Kind::Plain(Plain::Abs)
+        | Kind::Plain(Plain::Round)
+        | Kind::Plain(Plain::Modulo)
+        | Kind::Plain(Plain::Not)
+        | Kind::Plain(Plain::If)
+        | Kind::Plain(Plain::Concat)
+        | Kind::Plain(Plain::Length)
+        | Kind::Plain(Plain::Case)
+        | Kind::Plain(Plain::Substring)
+        | Kind::Plain(Plain::Replace)
+        | Kind::Plain(Plain::Split)
+        | Kind::Plain(Plain::Join)
+        | Kind::Plain(Plain::MakeObject)
+        | Kind::Plain(Plain::MakeArray)
+        | Kind::Plain(Plain::Get)
+        | Kind::Plain(Plain::Stats)
+        | Kind::Plain(Plain::Select)
         | Kind::Math(_)
         | Kind::Stat(_)
         | Kind::Str(_) => true,
@@ -854,26 +733,26 @@ fn pure(k: Kind) -> bool {
         Kind::Table(op) => op != tables::Op::Page,
         // variables and `constant` send at start anyway; the others keep state, fire events,
         // keep time or route: they wait for a real sample
-        Kind::Number
-        | Kind::Text
-        | Kind::Bool
-        | Kind::Constant
-        | Kind::TableVar
-        | Kind::Hub
-        | Kind::Stopwatch
-        | Kind::Trace
-        | Kind::Changed
-        | Kind::RisingEdge
-        | Kind::FallingEdge
-        | Kind::Counter
-        | Kind::Toggle
-        | Kind::SampleAndHold
-        | Kind::Debounce
-        | Kind::Throttle
-        | Kind::Router
-        | Kind::EventGate
-        | Kind::CatchError
-        | Kind::Recorder => false,
+        Kind::Plain(Plain::Number)
+        | Kind::Plain(Plain::Text)
+        | Kind::Plain(Plain::Bool)
+        | Kind::Plain(Plain::Constant)
+        | Kind::Plain(Plain::TableVar)
+        | Kind::Plain(Plain::Hub)
+        | Kind::Plain(Plain::Stopwatch)
+        | Kind::Plain(Plain::Trace)
+        | Kind::Plain(Plain::Changed)
+        | Kind::Plain(Plain::RisingEdge)
+        | Kind::Plain(Plain::FallingEdge)
+        | Kind::Plain(Plain::Counter)
+        | Kind::Plain(Plain::Toggle)
+        | Kind::Plain(Plain::SampleAndHold)
+        | Kind::Plain(Plain::Debounce)
+        | Kind::Plain(Plain::Throttle)
+        | Kind::Plain(Plain::Router)
+        | Kind::Plain(Plain::EventGate)
+        | Kind::Plain(Plain::CatchError)
+        | Kind::Plain(Plain::Recorder) => false,
     }
 }
 
@@ -913,7 +792,7 @@ fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, 
                 _ => {
                     return Err(ConfigError::NotOperand {
                         port,
-                        block: kind_name(k),
+                        block: k.name(),
                     })
                 }
             },
@@ -921,14 +800,6 @@ fn constants(k: Kind, sh: &Shape, cfg: &Map) -> Result<BTreeMap<String, Value>, 
         out.insert(name.to_owned(), v);
     }
     Ok(out)
-}
-
-fn kind_name(k: Kind) -> &'static str {
-    TYPES
-        .iter()
-        .copied()
-        .find(|t| kind(t) == Some(k))
-        .unwrap_or("block")
 }
 
 fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
@@ -980,7 +851,7 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
             .extend((0..conds.len()).map(|n| (format!("{}{n}", cond::VALUE_PORT), PortType::Any)));
     }
     let mut outputs: Vec<(String, PortType)> = Vec::new();
-    if k == Kind::Router {
+    if k == Kind::Plain(Plain::Router) {
         outputs.extend(
             items(cfg, &sh)?
                 .into_iter()
@@ -1131,7 +1002,10 @@ impl Ops {
 
     /// A block of kind `k` has the parameter `op`.
     fn has(k: Kind) -> bool {
-        matches!(k, Kind::If | Kind::Case | Kind::Router)
+        matches!(
+            k,
+            Kind::Plain(Plain::If) | Kind::Plain(Plain::Case) | Kind::Plain(Plain::Router)
+        )
     }
 
     /// Take the operator `name` for a block of kind `k`. `Err` (the operators of the
@@ -1139,10 +1013,10 @@ impl Ops {
     /// nothing and refuses nothing.
     fn set(&mut self, k: Kind, name: &str) -> Result<(), NotAnOp> {
         match k {
-            Kind::If => {
+            Kind::Plain(Plain::If) => {
                 self.if_op = IfOp::from_name(name).ok_or(NotAnOp(IfOp::NAMES))?;
             }
-            Kind::Case | Kind::Router => {
+            Kind::Plain(Plain::Case) | Kind::Plain(Plain::Router) => {
                 self.case_op = CaseOp::from_name(name).ok_or(NotAnOp(CaseOp::NAMES))?;
             }
             _ => {}
@@ -1299,7 +1173,7 @@ pub fn build(
             born: false,
             fired: false,
             triggers: crate::trigger::inputs(ty),
-            owned: (k == Kind::TableVar).then(Box::default),
+            owned: (k == Kind::Plain(Plain::TableVar)).then(Box::default),
             unwired: false,
             prev: None,
             held: None,
@@ -1476,49 +1350,59 @@ impl Block {
     fn calculate(&mut self, port: &str, out: &mut Out) {
         let (q, t) = self.quality();
         match self.kind {
-            Kind::Number | Kind::Text | Kind::Bool => self.variable(q, t, out),
-            Kind::TableVar => self.table_var(q, t, out),
-            Kind::Recorder => self.record(port, q, t, out),
+            Kind::Plain(Plain::Number) | Kind::Plain(Plain::Text) | Kind::Plain(Plain::Bool) => {
+                self.variable(q, t, out)
+            }
+            Kind::Plain(Plain::TableVar) => self.table_var(q, t, out),
+            Kind::Plain(Plain::Recorder) => self.record(port, q, t, out),
             Kind::Table(tables::Op::Page) => self.page(port, q, t, out),
             Kind::Table(op) => self.table_op(op, q, t, out),
-            Kind::Add => {
+            Kind::Plain(Plain::Add) => {
                 let v = self
                     .nums()
                     .fold(N::I(0), |a, b| a.op(b, i64::checked_add, |x, y| x + y));
                 self.send("out", v.value(), q, t, out);
             }
-            Kind::Subtract | Kind::Multiply | Kind::Divide => self.arithmetic(q, t, out),
-            Kind::Max | Kind::Min => self.max_min(q, t, out),
-            Kind::Abs => self.abs(q, t, out),
-            Kind::Round => self.round(q, t, out),
-            Kind::Modulo => self.modulo(q, t, out),
-            Kind::Not => {
+            Kind::Plain(Plain::Subtract)
+            | Kind::Plain(Plain::Multiply)
+            | Kind::Plain(Plain::Divide) => self.arithmetic(q, t, out),
+            Kind::Plain(Plain::Max) | Kind::Plain(Plain::Min) => self.max_min(q, t, out),
+            Kind::Plain(Plain::Abs) => self.abs(q, t, out),
+            Kind::Plain(Plain::Round) => self.round(q, t, out),
+            Kind::Plain(Plain::Modulo) => self.modulo(q, t, out),
+            Kind::Plain(Plain::Not) => {
                 let v = !truth(self.in_value(), false);
                 self.send("out", Value::Bool(v), q, t, out);
             }
-            Kind::If => self.if_then(q, t, out),
-            Kind::Case => self.case(q, t, out),
-            Kind::Hub => self.hub(port, q, t, out),
-            Kind::Stopwatch => self.stopwatch(port, q, t, out),
-            Kind::Trace => self.trace(),
-            Kind::Concat => self.concat(q, t, out),
-            Kind::Substring => self.substring(q, t, out),
-            Kind::Replace => self.replace(q, t, out),
-            Kind::Split => self.split(q, t, out),
-            Kind::Join => self.join(q, t, out),
-            Kind::MakeObject => self.make_object(q, t, out),
-            Kind::MakeArray => {
+            Kind::Plain(Plain::If) => self.if_then(q, t, out),
+            Kind::Plain(Plain::Case) => self.case(q, t, out),
+            Kind::Plain(Plain::Hub) => self.hub(port, q, t, out),
+            Kind::Plain(Plain::Stopwatch) => self.stopwatch(port, q, t, out),
+            Kind::Plain(Plain::Trace) => self.trace(),
+            Kind::Plain(Plain::Concat) => self.concat(q, t, out),
+            Kind::Plain(Plain::Substring) => self.substring(q, t, out),
+            Kind::Plain(Plain::Replace) => self.replace(q, t, out),
+            Kind::Plain(Plain::Split) => self.split(q, t, out),
+            Kind::Plain(Plain::Join) => self.join(q, t, out),
+            Kind::Plain(Plain::MakeObject) => self.make_object(q, t, out),
+            Kind::Plain(Plain::MakeArray) => {
                 let v = Value::Array(self.item_values());
                 self.send("out", v, q, t, out);
             }
-            Kind::Get => self.get_path(q, t, out),
-            Kind::Stats => self.stats(q, t, out),
-            Kind::Changed | Kind::RisingEdge | Kind::FallingEdge => self.edge(port, t, out),
-            Kind::Counter | Kind::Toggle => self.counter_toggle(port, q, t, out),
-            Kind::SampleAndHold => self.sample_and_hold(port, q, t, out),
-            Kind::Select => self.select(q, t, out),
-            Kind::Debounce | Kind::Throttle => self.debounce_throttle(port, q, t, out),
-            Kind::Constant => {
+            Kind::Plain(Plain::Get) => self.get_path(q, t, out),
+            Kind::Plain(Plain::Stats) => self.stats(q, t, out),
+            Kind::Plain(Plain::Changed)
+            | Kind::Plain(Plain::RisingEdge)
+            | Kind::Plain(Plain::FallingEdge) => self.edge(port, t, out),
+            Kind::Plain(Plain::Counter) | Kind::Plain(Plain::Toggle) => {
+                self.counter_toggle(port, q, t, out)
+            }
+            Kind::Plain(Plain::SampleAndHold) => self.sample_and_hold(port, q, t, out),
+            Kind::Plain(Plain::Select) => self.select(q, t, out),
+            Kind::Plain(Plain::Debounce) | Kind::Plain(Plain::Throttle) => {
+                self.debounce_throttle(port, q, t, out)
+            }
+            Kind::Plain(Plain::Constant) => {
                 let v = math::constant(self.param("name"));
                 self.send("out", v, q, t, out);
             }
@@ -1543,14 +1427,14 @@ impl Block {
                     self.send("out", Value::Int(now as i64), q, now, out);
                 }
             }
-            Kind::Router => self.router(q, t, out),
-            Kind::EventGate => self.event_gate(port, q, t, out),
-            Kind::CatchError => self.catch_error(port, q, t, out),
+            Kind::Plain(Plain::Router) => self.router(q, t, out),
+            Kind::Plain(Plain::EventGate) => self.event_gate(port, q, t, out),
+            Kind::Plain(Plain::CatchError) => self.catch_error(port, q, t, out),
             Kind::Date(op) => {
                 let outs = date::calc(op, &self.view());
                 self.send_all(outs, q, t, out);
             }
-            Kind::Length => self.length(q, t, out),
+            Kind::Plain(Plain::Length) => self.length(q, t, out),
         }
     }
 
@@ -1626,14 +1510,14 @@ impl Block {
         let mut xs = self.nums();
         let v = xs.next().map(|first| {
             xs.fold(first, |a, b| match self.kind {
-                Kind::Subtract => a.op(b, i64::checked_sub, |x, y| x - y),
-                Kind::Multiply => a.op(b, i64::checked_mul, |x, y| x * y),
+                Kind::Plain(Plain::Subtract) => a.op(b, i64::checked_sub, |x, y| x - y),
+                Kind::Plain(Plain::Multiply) => a.op(b, i64::checked_mul, |x, y| x * y),
                 _ => N::F(a.f() / b.f()),
             })
         });
         // one input alone divides nothing: still a float, as every quotient
         let v = match (self.kind, v) {
-            (Kind::Divide, Some(n)) => N::F(n.f()).value(),
+            (Kind::Plain(Plain::Divide), Some(n)) => N::F(n.f()).value(),
             (_, v) => v.map_or(Value::Null, N::value),
         };
         self.send("out", v, q, t, out);
@@ -1641,7 +1525,7 @@ impl Block {
 
     /// `max`, `min`: the largest or the smallest number.
     fn max_min(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let max = self.kind == Kind::Max;
+        let max = self.kind == Kind::Plain(Plain::Max);
         let v = self.nums().reduce(|a, b| {
             let better = if max { b.f() > a.f() } else { b.f() < a.f() };
             if better {
@@ -2022,9 +1906,9 @@ impl Block {
         let was = prev.as_ref().is_some_and(|p| truth(p, false));
         let is = truth(&v, false);
         let (event, hit) = match self.kind {
-            Kind::Changed => ("on_change", prev.is_some_and(|p| p != v)),
+            Kind::Plain(Plain::Changed) => ("on_change", prev.is_some_and(|p| p != v)),
             // nothing before counts as false: the first true is an edge
-            Kind::RisingEdge => ("on_edge", is && !was),
+            Kind::Plain(Plain::RisingEdge) => ("on_edge", is && !was),
             _ => ("on_edge", !is && was),
         };
         if hit {
@@ -2036,7 +1920,7 @@ impl Block {
     /// fires (a trigger port).
     fn counter_toggle(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         let initial = match self.kind {
-            Kind::Counter => num(self.param("initial")).unwrap_or(N::I(0)),
+            Kind::Plain(Plain::Counter) => num(self.param("initial")).unwrap_or(N::I(0)),
             _ => N::I(i64::from(truth(self.param("initial"), false))),
         };
         let fresh = self.count.is_none();
@@ -2045,7 +1929,7 @@ impl Block {
         let hit = on == Some(CountIn::In) && !self.born && *self.in_value() != Value::Null;
         if on == Some(CountIn::Reset) && self.fired {
             n = initial;
-        } else if hit && self.kind == Kind::Counter {
+        } else if hit && self.kind == Kind::Plain(Plain::Counter) {
             let step = num(self.param("step")).unwrap_or(N::I(1));
             let next = n.op(step, i64::checked_add, |x, y| x + y);
             // a count that would leave the finite numbers stays where it is
@@ -2059,7 +1943,7 @@ impl Block {
         }
         self.count = Some(n);
         let v = match self.kind {
-            Kind::Counter => n.value(),
+            Kind::Plain(Plain::Counter) => n.value(),
             _ => Value::Bool(n.f() != 0.0),
         };
         self.send("out", v, q, t, out);
@@ -2091,7 +1975,7 @@ impl Block {
         let v = self.in_sample().cloned().unwrap_or_default();
         let now = tokio::time::Instant::now();
         let ms = self.hold();
-        if self.kind == Kind::Debounce {
+        if self.kind == Kind::Plain(Plain::Debounce) {
             // the value goes out once `ms` passed without another
             self.held = Some(v);
             self.due = Some(now + ms);
@@ -2448,8 +2332,8 @@ impl Block {
     /// A variable's value in its type.
     fn var_value(&self, v: &Value) -> Value {
         match self.kind {
-            Kind::Number => num(v).map_or(Value::Null, N::value),
-            Kind::Bool => Value::Bool(truth(v, false)),
+            Kind::Plain(Plain::Number) => num(v).map_or(Value::Null, N::value),
+            Kind::Plain(Plain::Bool) => Value::Bool(truth(v, false)),
             _ => match v {
                 Value::Null => Value::Null,
                 Value::Str(s) if s.len() <= MAX_TEXT => v.clone(),
@@ -2503,7 +2387,11 @@ impl Node for Block {
         // a variable (and a constant) sends at start
         if matches!(
             self.kind,
-            Kind::Number | Kind::Text | Kind::Bool | Kind::Constant | Kind::TableVar
+            Kind::Plain(Plain::Number)
+                | Kind::Plain(Plain::Text)
+                | Kind::Plain(Plain::Bool)
+                | Kind::Plain(Plain::Constant)
+                | Kind::Plain(Plain::TableVar)
         ) {
             (io.inject)(
                 "__start",
@@ -2576,9 +2464,9 @@ impl Node for Block {
 
     fn tick_every(&self) -> Option<Duration> {
         match self.kind {
-            Kind::Stopwatch => Some(STOPWATCH_TICK),
+            Kind::Plain(Plain::Stopwatch) => Some(STOPWATCH_TICK),
             // a clock only while a value waits: a quarter of `ms`, 5 to 50 ms
-            Kind::Debounce | Kind::Throttle if self.held.is_some() => {
+            Kind::Plain(Plain::Debounce) | Kind::Plain(Plain::Throttle) if self.held.is_some() => {
                 Some((self.hold() / 4).clamp(Duration::from_millis(5), Duration::from_millis(50)))
             }
             // a relative range rolls over with the clock (ADR 0044 §3)
@@ -2605,7 +2493,10 @@ impl Node for Block {
             self.date_range("__tick", q, now, out);
             return;
         }
-        if matches!(self.kind, Kind::Debounce | Kind::Throttle) {
+        if matches!(
+            self.kind,
+            Kind::Plain(Plain::Debounce) | Kind::Plain(Plain::Throttle)
+        ) {
             if self.due.is_some_and(|d| tokio::time::Instant::now() >= d) {
                 self.due = None;
                 if let Some(v) = self.held.take() {
@@ -2634,23 +2525,33 @@ impl Node for Block {
 
     fn state(&self) -> Option<Value> {
         // a table variable that owns its table keeps the edited one (ADR 0077 §1)
-        if self.kind == Kind::TableVar {
+        if self.kind == Kind::Plain(Plain::TableVar) {
             return self
                 .owned
                 .as_ref()
                 .filter(|_| !self.table_is_live())
                 .and_then(|o| o.state());
         }
-        matches!(self.kind, Kind::Stopwatch | Kind::Counter | Kind::Toggle)
-            .then(|| self.count.map(N::value))
-            .flatten()
+        matches!(
+            self.kind,
+            Kind::Plain(Plain::Stopwatch)
+                | Kind::Plain(Plain::Counter)
+                | Kind::Plain(Plain::Toggle)
+        )
+        .then(|| self.count.map(N::value))
+        .flatten()
     }
 
     fn restore(&mut self, st: &Value) {
         if let Some(o) = self.owned.as_mut() {
             o.restore(st);
         }
-        if matches!(self.kind, Kind::Stopwatch | Kind::Counter | Kind::Toggle) {
+        if matches!(
+            self.kind,
+            Kind::Plain(Plain::Stopwatch)
+                | Kind::Plain(Plain::Counter)
+                | Kind::Plain(Plain::Toggle)
+        ) {
             self.count = num(st);
         }
     }
@@ -2688,25 +2589,27 @@ mod ops_tests {
     fn an_operator_is_decoded_once_and_an_unknown_one_is_refused() {
         let cfg = |op: Value| Map::from([("op".to_owned(), op)]);
         // no `op`: the spec's default
-        let ops = Ops::of_config(Kind::If, &Map::new()).unwrap();
+        let ops = Ops::of_config(Kind::Plain(Plain::If), &Map::new()).unwrap();
         assert_eq!((ops.if_op, ops.case_op), (IfOp::Eq, CaseOp::Eq));
         assert_eq!(
-            Ops::of_config(Kind::If, &cfg("and".into())).unwrap().if_op,
+            Ops::of_config(Kind::Plain(Plain::If), &cfg("and".into()))
+                .unwrap()
+                .if_op,
             IfOp::And
         );
         assert_eq!(
-            Ops::of_config(Kind::Router, &cfg("regexp".into()))
+            Ops::of_config(Kind::Plain(Plain::Router), &cfg("regexp".into()))
                 .unwrap()
                 .case_op,
             CaseOp::Regexp
         );
         // an operator of the other block, a wrong case and a wrong type do not compile
         for (k, bad) in [
-            (Kind::If, Value::from("regexp")),
-            (Kind::Case, "and".into()),
-            (Kind::Case, "Contains".into()),
-            (Kind::If, "".into()),
-            (Kind::If, Value::UInt(1)),
+            (Kind::Plain(Plain::If), Value::from("regexp")),
+            (Kind::Plain(Plain::Case), "and".into()),
+            (Kind::Plain(Plain::Case), "Contains".into()),
+            (Kind::Plain(Plain::If), "".into()),
+            (Kind::Plain(Plain::If), Value::UInt(1)),
         ] {
             let e = Ops::of_config(k, &cfg(bad.clone())).unwrap_err();
             assert!(
@@ -2716,10 +2619,10 @@ mod ops_tests {
             assert!(e.to_string().starts_with("op: "), "{bad:?}: {e}");
         }
         // a sample with an unknown operator changes nothing; a known one is taken
-        let mut ops = Ops::of_config(Kind::Case, &cfg(">".into())).unwrap();
-        assert!(ops.set(Kind::Case, "and").is_err());
+        let mut ops = Ops::of_config(Kind::Plain(Plain::Case), &cfg(">".into())).unwrap();
+        assert!(ops.set(Kind::Plain(Plain::Case), "and").is_err());
         assert_eq!(ops.case_op, CaseOp::Gt);
-        ops.set(Kind::Case, "<=").unwrap();
+        ops.set(Kind::Plain(Plain::Case), "<=").unwrap();
         assert_eq!(ops.case_op, CaseOp::Le);
     }
 }

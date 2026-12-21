@@ -1474,9 +1474,9 @@ mod tests {
         assert_eq!(TYPES.len(), 54);
         assert_eq!(types().count(), 54 + crate::catalog3::TYPES.len());
         // every logic block is in the palette, once
-        for b in crate::blocks::TYPES {
+        for b in crate::blocks::types() {
             assert_eq!(
-                types().filter(|t| t.ty == *b).count(),
+                types().filter(|t| t.ty == b).count(),
                 1,
                 "{b} in the catalog"
             );
@@ -1494,7 +1494,7 @@ mod tests {
     /// ADR 0038 §2: a block's `default` and `port` in the catalog are those of the block.
     #[test]
     fn block_defaults_and_ports_match_the_blocks() {
-        for b in crate::blocks::TYPES {
+        for b in crate::blocks::types() {
             let t = find(b).unwrap();
             let params = crate::blocks::params_of(b).unwrap();
             for (name, default, port) in params {

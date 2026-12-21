@@ -159,7 +159,7 @@ async fn no_input_makes_a_block_panic() {
     let pure: Vec<&str> = wyrm_flow::catalog3::TYPES
         .iter()
         .map(|t| t.ty)
-        .filter(|t| wyrm_flow::blocks::TYPES.contains(t))
+        .filter(|t| wyrm_flow::blocks::types().any(|b| b == *t))
         // the older blocks this set changed
         .chain(["substring", "replace", "case"])
         .collect();

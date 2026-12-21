@@ -16,7 +16,7 @@ use crate::script;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::Duration;
-use wyrm_core::decode::{item, list, Record};
+use wyrm_core::decode::{list, Record};
 use wyrm_core::Value;
 
 /// The longest CSV or JSON text a table block reads or writes, bytes.
@@ -445,13 +445,9 @@ impl Pick {
     ) -> Result<Self, TableConfigError> {
         let mut r = Record::of(cfg.clone());
         let conds = Conds::of(r.present("conditions"))?;
-        let src = match r.present("expr") {
-            None | Some(Value::Null) => None,
-            Some(x) => Some(
-                item::<String>("expr", x)
-                    .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?,
-            ),
-        };
+        let src = r
+            .opt::<String>("expr")
+            .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?;
         let expr = match src.filter(|s| !s.trim().is_empty()) {
             Some(src) => {
                 Some(script::compile(engine, &src, RowVar::NAMES).map_err(TableConfigError::Expr)?)
@@ -570,16 +566,19 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, Method, String)>, TableC
         .collect()
 }
 
-/// A config's choice `field`, when it is there: one of `names`.
-fn one_of(
+/// A config's choice `field`, when it is there: a name of the set `T`.
+fn one_of<T: wyrm_core::named::Named>(
     r: &mut Record,
     field: &'static str,
-    names: &'static [&'static str],
-) -> Result<(), TableConfigError> {
-    match r.present(field) {
-        None | Some(Value::Null) => Ok(()),
-        Some(Value::Str(s)) if names.contains(&s.as_str()) => Ok(()),
-        Some(_) => Err(TableConfigError::OneOf { field, names }),
+) -> Result<Option<T>, TableConfigError> {
+    let refused = TableConfigError::OneOf {
+        field,
+        names: T::NAMES,
+    };
+    match r.opt::<String>(field) {
+        Ok(None) => Ok(None),
+        Ok(Some(s)) => T::from_name(&s).map(Some).ok_or(refused),
+        Err(_) => Err(refused),
     }
 }
 
@@ -619,8 +618,8 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
             Ok(None)
         }
         Op::Filter => {
-            one_of(&mut r, "match", Match::NAMES)?;
-            one_of(&mut r, "mode", Mode::NAMES)?;
+            one_of::<Match>(&mut r, "match")?;
+            one_of::<Mode>(&mut r, "mode")?;
             let engine = script::engine();
             let pick = Pick::of(cfg, &engine)?;
             Ok(Some(Scripts {
@@ -632,7 +631,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
             }))
         }
         Op::Join => {
-            one_of(&mut r, "join", Join::NAMES)?;
+            one_of::<Join>(&mut r, "join")?;
             Ok(Some(Scripts {
                 engine: script::engine(),
                 pick: Pick::default(),
