@@ -50,6 +50,7 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::debug;
+use wyrm_core::decode::Record;
 use wyrm_core::{TypeCode, Value};
 use wyrm_filestore::backend::{join, not_empty};
 use wyrm_filestore::util::{check_name, guess_content_type};
@@ -202,12 +203,38 @@ fn bad(name: &str, what: impl std::fmt::Display) -> LinkError {
     LinkError::invalid_parameter(format!("{name}: {what}"))
 }
 
-/// Names Windows refuses (any case, with or without an extension).
-const WINDOWS_RESERVED: [&str; 26] = [
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM0", "COM1", "COM2", "COM3", "COM4",
-    "COM5", "COM6", "COM7", "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
-    "LPT7", "LPT8", "LPT9",
-];
+wyrm_core::name_enum! {
+    /// The device names Windows refuses as a file name (any case, with or
+    /// without an extension).
+    enum WindowsDevice as "Windows device name" without codec {
+        Con => "CON",
+        Prn => "PRN",
+        Aux => "AUX",
+        Nul => "NUL",
+        ConIn => "CONIN$",
+        ConOut => "CONOUT$",
+        Com0 => "COM0",
+        Com1 => "COM1",
+        Com2 => "COM2",
+        Com3 => "COM3",
+        Com4 => "COM4",
+        Com5 => "COM5",
+        Com6 => "COM6",
+        Com7 => "COM7",
+        Com8 => "COM8",
+        Com9 => "COM9",
+        Lpt0 => "LPT0",
+        Lpt1 => "LPT1",
+        Lpt2 => "LPT2",
+        Lpt3 => "LPT3",
+        Lpt4 => "LPT4",
+        Lpt5 => "LPT5",
+        Lpt6 => "LPT6",
+        Lpt7 => "LPT7",
+        Lpt8 => "LPT8",
+        Lpt9 => "LPT9",
+    }
+}
 
 /// Why a name is not portable.
 #[derive(Debug, Clone, PartialEq)]
@@ -256,10 +283,7 @@ pub fn portable_name(name: &str) -> Result<(), NameError> {
             c => c,
         })
         .collect();
-    if WINDOWS_RESERVED
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case(&stem_n))
-    {
+    if WindowsDevice::from_name(&stem_n.to_ascii_uppercase()).is_some() {
         return Err(NameError::Reserved(stem.to_owned()));
     }
     Ok(())
@@ -292,10 +316,12 @@ const PSEUDO: [&str; 3] = ["/proc", "/sys", "/dev"];
 /// The roots the broker's admin allows (`allowed_roots`, one absolute path
 /// per line), resolved.
 fn allowed_roots(options: &BTreeMap<String, Value>) -> Vec<PathBuf> {
-    let text = match options.get(ALLOWED_ROOTS) {
-        Some(Value::Str(s)) => s.as_str(),
-        _ => "",
-    };
+    // a value that is not text allows no root
+    let text = Record::of(options.clone())
+        .opt::<String>(ALLOWED_ROOTS)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
