@@ -6,8 +6,9 @@
 // dumped from `wyrm_flow::catalog::value()` as JSON, one type per line.
 // Regenerate it the same way when the catalog changes:
 // `block_glyph_test.dart` then fails until each new type has its sign
-// (flow-editor.md §26). The older fixtures stay for the tests of older
-// brokers.
+// (flow-editor.md §26). This file took the place of `catalog_0245.dart`
+// (the commit that read 0.2.46 removed it); the fixtures of 0.2.21, 0.2.26
+// and 0.2.29 stay for the tests of older brokers.
 
 import 'dart:convert';
 
