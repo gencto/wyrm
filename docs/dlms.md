@@ -192,6 +192,38 @@ Nothing is sent when the meter refused the AARQ (it holds nothing), when
 it did not answer, or when the stream is gone. The next attempt is a new
 AARQ with a new challenge and a counter above every one used.
 
+**An association in doubt.** When a request of an open association gets
+no answer within `timeout_ms`, or an answer that does not fit (a ciphered
+answer that fails its checks, an answer of another kind, a block out of
+order), the link no longer knows what the meter holds: the meter may
+still hold the association, and an AARQ for it would find it open. The
+DLMS model ends such an association by a release or by disconnecting the
+layer below it. The rule of the link, for every association (without
+ciphering, LLS, HLS, and the public client's that reads the counter,
+shared or not):
+
+- Over the wrapper the link sends one release before it forgets the
+  association and reports the failure: the five octets for an
+  association without ciphering, the protected RLRQ for a ciphered one.
+  One try, bounded by `timeout_ms`; its failure is logged, not reported
+  (the request's failure is the meter's error). So a request that goes
+  unanswered takes up to twice `timeout_ms`.
+- Over HDLC nothing is sent: the SNRM of the next request resets the
+  link, and that ends the association on the meter.
+- The connection stays open either way: other meters share it. A meter
+  that answers neither the request nor the release is left; it may hold
+  the association until its own inactivity timeout or until the next
+  AARQ.
+- Nothing is sent for an AARQ that got no answer: no association was
+  open, and a meter that is away is asked once a poll, not twice.
+
+An answer that comes late (after its request timed out) is told by what
+it is, because the wrapper carries only the addresses: only an RLRE
+answers a release, only an AARE an AARQ, and a request takes only the
+answer with its invoke id. Anything else is skipped and counted (`late`
+of the session). A meter that answers an AARQ with something else and no
+AARE within `timeout_ms` fails with `AARE: …` as before, after that time.
+
 The counter is the IV of AES-GCM together with the system title, so the
 link never uses one twice with a key. A counter that is read starts at the
 meter's value plus one, and not below what the link has used on that
@@ -309,10 +341,10 @@ comes back by the next poll (no optimistic update). A point of an
 | What | Node |
 |---|---|
 | A refusal of one attribute (`object-undefined`, `read-write-denied`, …) | that point `bad`, the meter stays connected |
-| No answer within `timeout_ms` | the meter's values `uncertain/stale`, then `bad/comm_fail`; the meter fails |
+| No answer within `timeout_ms` | the meter's values `uncertain/stale`, then `bad/comm_fail`; the meter fails; over the wrapper the link releases the association first (§3.1, an association in doubt) |
 | The association refused (a wrong password or wrong HLS keys: `authentication-failure`) | the meter fails with the AARE's diagnostic in `error` |
 | HLS pass 3 refused, or the meter's answer to the challenge does not match | the meter fails (`HLS: …`); the link releases the pending association (§3.1) and the next attempt associates anew |
-| A ciphered answer whose tag does not match, of another protection or with an old counter | the meter fails; the next request associates again |
+| A ciphered answer whose tag does not match, of another protection or with an old counter | the meter fails; over the wrapper the link releases the association (§3.1); the next request associates again |
 | The stream closed, an I/O error | the connection fails, its meters `stopped_by_parent`; the framework reconnects with back-off |
 | An answer that does not parse | the meter fails; HDLC frames with a bad check sequence are skipped and counted |
 
@@ -506,8 +538,12 @@ does not pass is discarded and the association stays. With
 association is discarded too; without it the plain RLRQ releases it. It
 counts `releases`, `protected_releases`, `releases_refused`,
 `reassociations` (an AARQ for an association that was open or pending: a
-client that did not release it) and `disconnects` (HDLC DISC). The tests
-in `links/dlms/tests/sim.rs` run the link against it.
+client that did not release it) and `disconnects` (HDLC DISC). Two
+faults for the tests of an association in doubt: `Meter::lose_answers`
+(the answers to the next requests are lost) and `Meter::hold_answers`
+(they come late, just before the answer to the next APDU of the
+association; wrapper only). The tests in `links/dlms/tests/sim.rs` run
+the link against it.
 
 ## 10. Known limits
 
@@ -530,6 +566,14 @@ in `links/dlms/tests/sim.rs` run the link against it.
   against the simulator only: what a real meter does with a pending
   association (how long it holds it, whether it answers the RLRQ) is not
   known from a device.
+- The release of an association in doubt (§3.1) is checked against the
+  simulator only. Not known from a device: whether a meter answers an
+  RLRQ while it still works on the request that timed out, and what it
+  does with an AARQ for an association it holds. A ciphered answer that
+  comes later than the release (after the next association is open)
+  fails the request it arrives in (its counter is old), and that
+  association is released in turn. The count of these releases
+  (`Stats::doubt_releases`) is in the session only, not in the tree.
 - Short name referencing is not supported (logical names only).
 - Pushes: over TCP and serial only (not UDP), security suite 0 with the
   global unicast key, `general-glo-ciphering` (not general-ciphering or a
