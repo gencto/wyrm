@@ -565,6 +565,92 @@ fn copies_count_against_the_node_bound() {
     ));
 }
 
+/// The charge made before any copy is never stricter than the expansion: a list whose
+/// copies bring the flow to exactly 1000 nodes and instances compiles, one more is refused.
+/// `outer` places itself, `x`, and the instance `i` of `inner` with its 2 nodes: 5 per copy;
+/// the flow has `pad` plain nodes before `j` (ids sort first) and `j` itself.
+#[test]
+fn the_charge_before_the_copies_is_the_expansion() {
+    let inner = map(&[(
+        "nodes",
+        map(&[
+            ("a", map(&[("type", s("not"))])),
+            ("b", map(&[("type", s("not"))])),
+        ]),
+    )]);
+    let outer = map(&[(
+        "nodes",
+        map(&[
+            ("x", map(&[("type", s("not"))])),
+            ("i", map(&[("type", s("block:inner"))])),
+        ]),
+    )]);
+    let at = |pad: usize, copies: usize| {
+        let list: Vec<String> = (0..copies).map(|i| format!("i{i}")).collect();
+        let list: Vec<&str> = list.iter().map(String::as_str).collect();
+        let pads: Vec<(String, Value)> = (0..pad)
+            .map(|k| (format!("a{k}"), map(&[("type", s("not"))])))
+            .collect();
+        let mut nodes: Vec<(&str, Value)> =
+            pads.iter().map(|(n, v)| (n.as_str(), v.clone())).collect();
+        nodes.push(("j", map(&[("type", s("block:outer")), (KEY, items(&list))])));
+        own(
+            &[("inner", inner.clone()), ("outer", outer.clone())],
+            &nodes,
+            &[],
+        )
+    };
+    // 4 + 1 + 199 × 5 = 1000
+    let (d, _) = def::compile(&at(4, 199)).unwrap();
+    assert_eq!(d.nodes.len(), 4 + 199 * 3);
+    assert!(matches!(
+        def::compile(&at(5, 199)).unwrap_err(),
+        DefError::ExpandedNodes
+    ));
+    assert!(matches!(
+        def::compile(&at(0, 200)).unwrap_err(),
+        DefError::ExpandedNodes
+    ));
+    def::compile(&at(0, 199)).unwrap();
+}
+
+/// An item fills a whole segment wherever it stands, the section too: the copy is the node
+/// as if its key had been written out, so every check of a target (proofs, step 7b, the
+/// own-site `sys` refusal of a deploy) sees the same key. `{item}/links` with the item `sys`
+/// is the node `sys/links` and the target `wy/s/sys/links/~act/install`.
+#[test]
+fn an_item_in_the_section_is_the_key_written_out() {
+    let block = |path: &str| {
+        map(&[(
+            "nodes",
+            map(&[(
+                "call",
+                map(&[
+                    ("type", s("invoke")),
+                    ("path", s(path)),
+                    ("action", s("install")),
+                ]),
+            )]),
+        )])
+    };
+    let filled = own(
+        &[("job", block("{item}/links"))],
+        &[("j", fleet(items(&["sys"])))],
+        &[],
+    );
+    let written = own(
+        &[("job", block("sys/links"))],
+        &[("j", fleet(items(&["x"])))],
+        &[],
+    );
+    let (a, _) = def::compile(&filled).unwrap();
+    let (b, _) = def::compile(&written).unwrap();
+    assert_eq!(a.nodes["j/0/call"].cfg, b.nodes["j/0/call"].cfg);
+    let targets = crate::command_targets(&filled, "s").unwrap();
+    assert_eq!(targets, ["wy/s/sys/links/~act/install"]);
+    assert_eq!(targets, crate::command_targets(&written, "s").unwrap());
+}
+
 #[test]
 fn an_instance_without_each_is_as_before() {
     let v = own(
