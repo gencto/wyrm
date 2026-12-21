@@ -18,6 +18,119 @@ pub const MAX_INDEX: usize = 4 << 20;
 pub const MAX_INDEX_ENTRIES: usize = 1000;
 const MAX_MANIFEST: u64 = 1 << 20;
 
+/// Why a package name is refused.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NameError {
+    #[error("{0}")]
+    Segment(#[from] wyrm_core::keyspace::KeyError),
+    #[error("{0:?} may not start with '.'")]
+    Dot(String),
+}
+
+/// Why a manifest or a package zip is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum PackageError {
+    #[error("capabilities.net {0:?}: one <ip>[/<prefix>]:<port> entry")]
+    Net(String),
+    #[error("capabilities.{name} {value}: from {min} to {max}")]
+    Bound {
+        name: &'static str,
+        value: u32,
+        min: u32,
+        max: u32,
+    },
+    #[error("name: {0}")]
+    Name(#[from] NameError),
+    #[error("version {0:?}: 1-32 of [A-Za-z0-9._+-]")]
+    Version(String),
+    #[error("built for link protocol {built}, this broker speaks {speaks}")]
+    Protocol { built: u32, speaks: u32 },
+    #[error("a process package needs `entries`")]
+    NoEntries,
+    #[error("a wasm package needs `entry`")]
+    NoEntry,
+    #[error("world: only a wasm package has one")]
+    World,
+    #[error("capabilities: only an app component has them, world is \"{0}\"")]
+    CapabilitiesWorld(PackageWorld),
+    #[error("state: an integer from 1")]
+    State,
+    #[error("reads_state: 1 to {} integers from 1", MAX_READS_STATE)]
+    ReadsState,
+    #[error("reads_state {reads:?}: must hold the package's own state {state}")]
+    ReadsOwnState { reads: Vec<u32>, state: u32 },
+    #[error("a file twice in the package")]
+    FileTwice,
+    /// The manifest could not be written as JSON.
+    #[error("{0}")]
+    Encode(#[source] serde_json::Error),
+    /// The zip writer refused an entry.
+    #[error("{0}")]
+    Write(#[source] zip::result::ZipError),
+    #[error("{0}")]
+    Io(#[source] std::io::Error),
+    #[error("package larger than {} MiB", MAX_ZIP >> 20)]
+    TooLarge,
+    #[error("zip: {0}")]
+    Zip(#[source] zip::result::ZipError),
+    #[error("no {} at the zip root", MANIFEST)]
+    NoManifest,
+    #[error("{}: {error}", MANIFEST)]
+    ReadManifest {
+        #[source]
+        error: std::io::Error,
+    },
+    #[error("{}: {error}", MANIFEST)]
+    Manifest {
+        #[source]
+        error: serde_json::Error,
+    },
+}
+
+/// What is wrong with one entry of a repository index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EntryFault {
+    #[error("version: 1-32 of [A-Za-z0-9._+-]")]
+    Version,
+    #[error("sha256 must be 64 hex digits")]
+    Sha256,
+    #[error("no assets and no url")]
+    NoFile,
+    #[error("url and sha256 go together")]
+    UrlWithoutSha256,
+    #[error("an asset needs a host and a url")]
+    Asset,
+}
+
+/// Why a repository index is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum IndexError {
+    #[error("index: {0}")]
+    Json(#[source] serde_json::Error),
+    #[error("index: more than {} packages", MAX_INDEX_ENTRIES)]
+    TooMany,
+    #[error("index: {0}")]
+    Name(#[from] NameError),
+    #[error("index: {0} twice")]
+    Twice(String),
+    #[error("index: {name}: {fault}")]
+    Entry { name: String, fault: EntryFault },
+}
+
+/// Why the URL of an index entry is refused.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ResolveError {
+    #[error("{url:?}: {error}")]
+    Url {
+        url: String,
+        error: wyrm_core::weburl::UrlError,
+    },
+    #[error("{0:?}: a relative url inside the repository")]
+    Outside(String),
+    #[error("{index_url}: no directory to resolve {url:?} against")]
+    NoDirectory { index_url: String, url: String },
+}
+
 /// `wyrm-link.json`. Unknown fields are refused, so a typo does not pass.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,18 +288,19 @@ pub struct Capabilities {
 
 impl Capabilities {
     /// The bounds of each field, as `Err` naming the field.
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), PackageError> {
         for e in &self.net {
             if e.is_empty() || e.contains([',', ' ', '\n', '\r', '\t']) || !e.contains(':') {
-                return Err(format!(
-                    "capabilities.net {e:?}: one <ip>[/<prefix>]:<port> entry"
-                ));
+                return Err(PackageError::Net(e.clone()));
             }
         }
-        let bound = |name: &str, v: Option<u32>, min: u32, max: u32| match v {
-            Some(n) if n < min || n > max => {
-                Err(format!("capabilities.{name} {n}: from {min} to {max}"))
-            }
+        let bound = |name: &'static str, v: Option<u32>, min: u32, max: u32| match v {
+            Some(value) if value < min || value > max => Err(PackageError::Bound {
+                name,
+                value,
+                min,
+                max,
+            }),
             _ => Ok(()),
         };
         bound("store_mb", self.store_mb, 0, MAX_STORE_MB)?;
@@ -248,58 +362,46 @@ impl Manifest {
 
     /// What every package must hold, wherever it is checked: a valid name
     /// and version, this link protocol, and an entry for its kind.
-    pub fn check(&self) -> Result<(), String> {
-        valid_name(&self.name).map_err(|e| format!("name: {e}"))?;
+    pub fn check(&self) -> Result<(), PackageError> {
+        valid_name(&self.name)?;
         if !valid_version(&self.version) {
-            return Err(format!(
-                "version {:?}: 1-32 of [A-Za-z0-9._+-]",
-                self.version
-            ));
+            return Err(PackageError::Version(self.version.clone()));
         }
         if self.wyrm_link != crate::LINK_PROTOCOL {
-            return Err(format!(
-                "built for link protocol {}, this broker speaks {}",
-                self.wyrm_link,
-                crate::LINK_PROTOCOL
-            ));
+            return Err(PackageError::Protocol {
+                built: self.wyrm_link,
+                speaks: crate::LINK_PROTOCOL,
+            });
         }
         match self.kind {
-            PackageForm::Process if self.entries.is_empty() => {
-                return Err("a process package needs `entries`".into())
-            }
-            PackageForm::Wasm if self.entry.is_none() => {
-                return Err("a wasm package needs `entry`".into())
-            }
+            PackageForm::Process if self.entries.is_empty() => return Err(PackageError::NoEntries),
+            PackageForm::Wasm if self.entry.is_none() => return Err(PackageError::NoEntry),
             PackageForm::Process | PackageForm::Wasm => {}
         }
         if self.world.is_some() && self.kind != PackageForm::Wasm {
-            return Err("world: only a wasm package has one".into());
+            return Err(PackageError::World);
         }
         // a process package may carry them too: a portable app run as a process takes the
         // same params as its WASM twin (ADR 0023, one source for all modes)
         if let Some(c) = &self.capabilities {
             if let Some(w) = self.world.filter(|w| !w.is_app()) {
-                return Err(format!(
-                    "capabilities: only an app component has them, world is \"{w}\""
-                ));
+                return Err(PackageError::CapabilitiesWorld(w));
             }
             c.check()?;
         }
         if self.state == Some(0) {
-            return Err("state: an integer from 1".into());
+            return Err(PackageError::State);
         }
         if let Some(r) = &self.reads_state {
             if r.is_empty() || r.len() > MAX_READS_STATE || r.contains(&0) {
-                return Err(format!(
-                    "reads_state: 1 to {MAX_READS_STATE} integers from 1"
-                ));
+                return Err(PackageError::ReadsState);
             }
             // a version reads what it writes itself: a restart must work
             if !r.contains(&self.state()) {
-                return Err(format!(
-                    "reads_state {r:?}: must hold the package's own state {}",
-                    self.state()
-                ));
+                return Err(PackageError::ReadsOwnState {
+                    reads: r.clone(),
+                    state: self.state(),
+                });
             }
         }
         Ok(())
@@ -307,10 +409,10 @@ impl Manifest {
 }
 
 /// A package name: a key segment that cannot start with `.`.
-pub fn valid_name(name: &str) -> Result<(), String> {
-    wyrm_core::keyspace::validate_segment(name).map_err(|e| e.to_string())?;
+pub fn valid_name(name: &str) -> Result<(), NameError> {
+    wyrm_core::keyspace::validate_segment(name)?;
     if name.starts_with('.') {
-        return Err(format!("{name:?} may not start with '.'"));
+        return Err(NameError::Dot(name.to_owned()));
     }
     Ok(())
 }
@@ -442,11 +544,10 @@ impl RepoEntry {
 /// An index is a superset (ADR 0043): an entry whose `kind` this build does not
 /// know (a form a newer broker runs) is left out and logged, never read as
 /// another form and never a reason to refuse the other entries.
-pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, String> {
-    let mut list: Vec<RepoEntry> =
-        serde_json::from_slice(bytes).map_err(|e| format!("index: {e}"))?;
+pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, IndexError> {
+    let mut list: Vec<RepoEntry> = serde_json::from_slice(bytes).map_err(IndexError::Json)?;
     if list.len() > MAX_INDEX_ENTRIES {
-        return Err(format!("index: more than {MAX_INDEX_ENTRIES} packages"));
+        return Err(IndexError::TooMany);
     }
     list.retain(|e| match &e.kind {
         Some(OrUnknown::Unknown(kind)) => {
@@ -460,29 +561,32 @@ pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, String> {
     });
     let mut seen = HashSet::new();
     for e in &list {
-        let bad = |what: &str| format!("index: {}: {what}", e.name);
-        valid_name(&e.name).map_err(|x| format!("index: {x}"))?;
+        let bad = |fault: EntryFault| IndexError::Entry {
+            name: e.name.clone(),
+            fault,
+        };
+        valid_name(&e.name)?;
         if !seen.insert(e.name.as_str()) {
-            return Err(format!("index: {} twice", e.name));
+            return Err(IndexError::Twice(e.name.clone()));
         }
         if !valid_version(&e.version) {
-            return Err(bad("version: 1-32 of [A-Za-z0-9._+-]"));
+            return Err(bad(EntryFault::Version));
         }
         match (&e.url, &e.sha256) {
             (Some(_), Some(s)) if !wyrm_core::hex::is_hex(s, 32) => {
-                return Err(bad("sha256 must be 64 hex digits"))
+                return Err(bad(EntryFault::Sha256))
             }
             (Some(_), Some(_)) => {}
             (None, None) if !e.assets.is_empty() => {}
-            (None, None) => return Err(bad("no assets and no url")),
-            _ => return Err(bad("url and sha256 go together")),
+            (None, None) => return Err(bad(EntryFault::NoFile)),
+            _ => return Err(bad(EntryFault::UrlWithoutSha256)),
         }
         for (host, a) in &e.assets {
             if host.is_empty() || a.url.is_empty() {
-                return Err(bad("an asset needs a host and a url"));
+                return Err(bad(EntryFault::Asset));
             }
             if !wyrm_core::hex::is_hex(&a.sha256, 32) {
-                return Err(bad("sha256 must be 64 hex digits"));
+                return Err(bad(EntryFault::Sha256));
             }
         }
     }
@@ -492,13 +596,18 @@ pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, String> {
 /// `url` of an index entry as fetched: absolute as it is, otherwise
 /// relative to the index's directory (a repository moves as a whole). A
 /// relative URL may not leave that directory.
-pub fn resolve(index_url: &str, url: &str) -> Result<String, String> {
+pub fn resolve(index_url: &str, url: &str) -> Result<String, ResolveError> {
     use wyrm_core::weburl::{Url, UrlError};
     match Url::parse(url) {
         // absolute: fetched as it is (the fetch checks it)
         Ok(_) => return Ok(url.to_owned()),
         Err(UrlError::NoScheme) => {}
-        Err(e) => return Err(format!("{url:?}: {e}")),
+        Err(error) => {
+            return Err(ResolveError::Url {
+                url: url.to_owned(),
+                error,
+            })
+        }
     }
     if url.starts_with('/')
         || url.contains('\\')
@@ -507,7 +616,7 @@ pub fn resolve(index_url: &str, url: &str) -> Result<String, String> {
             .split('/')
             .any(|s| s.is_empty() || s == "." || s == "..")
     {
-        return Err(format!("{url:?}: a relative url inside the repository"));
+        return Err(ResolveError::Outside(url.to_owned()));
     }
     let base = Url::parse(index_url)
         .ok()
@@ -515,7 +624,10 @@ pub fn resolve(index_url: &str, url: &str) -> Result<String, String> {
             let (dir, _) = u.path.rsplit_once('/')?;
             Some(format!("{}://{}{dir}/", u.scheme, u.authority))
         })
-        .ok_or_else(|| format!("{index_url}: no directory to resolve {url:?} against"))?;
+        .ok_or_else(|| ResolveError::NoDirectory {
+            index_url: index_url.to_owned(),
+            url: url.to_owned(),
+        })?;
     Ok(format!("{base}{url}"))
 }
 
@@ -530,7 +642,7 @@ pub struct PackFile {
 /// A package zip: `manifest` (checked) at the root, then `files` in path
 /// order, every entry dated 1980-01-01, so the same input gives the same
 /// bytes (and SHA-256).
-pub fn pack(manifest: &Manifest, files: &[PackFile]) -> Result<Vec<u8>, String> {
+pub fn pack(manifest: &Manifest, files: &[PackFile]) -> Result<Vec<u8>, PackageError> {
     use zip::write::SimpleFileOptions;
     manifest.check()?;
     let mut sorted: Vec<&PackFile> = files.iter().collect();
@@ -538,9 +650,9 @@ pub fn pack(manifest: &Manifest, files: &[PackFile]) -> Result<Vec<u8>, String> 
     if sorted.windows(2).any(|w| w[0].path == w[1].path)
         || sorted.iter().any(|f| f.path == MANIFEST)
     {
-        return Err("a file twice in the package".into());
+        return Err(PackageError::FileTwice);
     }
-    let json = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())? + "\n";
+    let json = serde_json::to_string_pretty(manifest).map_err(PackageError::Encode)? + "\n";
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opt = |mode: u32| {
         SimpleFileOptions::default()
@@ -548,32 +660,31 @@ pub fn pack(manifest: &Manifest, files: &[PackFile]) -> Result<Vec<u8>, String> 
             .last_modified_time(zip::DateTime::default())
             .unix_permissions(mode)
     };
-    let mut put = |path: &str, data: &[u8], mode: u32| -> Result<(), String> {
-        w.start_file(path, opt(mode)).map_err(|e| e.to_string())?;
-        w.write_all(data).map_err(|e| e.to_string())
+    let mut put = |path: &str, data: &[u8], mode: u32| -> Result<(), PackageError> {
+        w.start_file(path, opt(mode)).map_err(PackageError::Write)?;
+        w.write_all(data).map_err(PackageError::Io)
     };
     put(MANIFEST, json.as_bytes(), 0o644)?;
     for f in sorted {
         put(&f.path, &f.data, f.mode)?;
     }
-    let bytes = w.finish().map_err(|e| e.to_string())?.into_inner();
+    let bytes = w.finish().map_err(PackageError::Write)?.into_inner();
     if bytes.len() > MAX_ZIP {
-        return Err(format!("package larger than {} MiB", MAX_ZIP >> 20));
+        return Err(PackageError::TooLarge);
     }
     Ok(bytes)
 }
 
 /// The manifest of a package zip, checked.
-pub fn read_manifest(zip: &[u8]) -> Result<Manifest, String> {
-    let mut a = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| format!("zip: {e}"))?;
-    let f = a
-        .by_name(MANIFEST)
-        .map_err(|_| format!("no {MANIFEST} at the zip root"))?;
+pub fn read_manifest(zip: &[u8]) -> Result<Manifest, PackageError> {
+    let mut a = zip::ZipArchive::new(Cursor::new(zip)).map_err(PackageError::Zip)?;
+    let f = a.by_name(MANIFEST).map_err(|_| PackageError::NoManifest)?;
     let mut text = String::new();
     f.take(MAX_MANIFEST)
         .read_to_string(&mut text)
-        .map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let m: Manifest = serde_json::from_str(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
+        .map_err(|error| PackageError::ReadManifest { error })?;
+    let m: Manifest =
+        serde_json::from_str(&text).map_err(|error| PackageError::Manifest { error })?;
     m.check()?;
     Ok(m)
 }
@@ -686,7 +797,7 @@ mod tests {
                 "capabilities.net",
             ),
         ] {
-            let err = app(caps).check().unwrap_err();
+            let err = app(caps).check().unwrap_err().to_string();
             assert!(err.contains(field), "{field}: {err}");
         }
         // world belongs to wasm packages; capabilities to an app, WASM or process
@@ -700,13 +811,13 @@ mod tests {
             store_mb: Some(65),
             ..Capabilities::default()
         });
-        assert!(m.check().unwrap_err().contains("store_mb"));
+        assert!(m.check().unwrap_err().to_string().contains("store_mb"));
         let mut m = process("acme");
         m.world = Some(PackageWorld::App);
-        assert!(m.check().unwrap_err().contains("world"));
+        assert!(m.check().unwrap_err().to_string().contains("world"));
         let mut m = app(Capabilities::default());
         m.world = Some(PackageWorld::Driver);
-        assert!(m.check().unwrap_err().contains("\"driver\""));
+        assert!(m.check().unwrap_err().to_string().contains("\"driver\""));
         m.capabilities = None;
         assert!(m.check().is_ok());
         // a world that is none of the set does not parse (review T5: it was a `String`
@@ -742,16 +853,20 @@ mod tests {
     #[test]
     fn manifest_checks() {
         assert!(process("acme").check().is_ok());
-        assert!(process(".sites").check().unwrap_err().contains("name"));
+        assert!(process(".sites")
+            .check()
+            .unwrap_err()
+            .to_string()
+            .contains("name"));
         let mut m = process("acme");
         m.version = "1 0".into();
-        assert!(m.check().unwrap_err().contains("version"));
+        assert!(m.check().unwrap_err().to_string().contains("version"));
         let mut m = process("acme");
         m.wyrm_link += 1;
-        assert!(m.check().unwrap_err().contains("protocol"));
+        assert!(m.check().unwrap_err().to_string().contains("protocol"));
         let mut m = process("acme");
         m.entries.clear();
-        assert!(m.check().unwrap_err().contains("entries"));
+        assert!(m.check().unwrap_err().to_string().contains("entries"));
         let mut j = serde_json::to_value(process("acme")).unwrap();
         j["kind"] = serde_json::Value::from("jar");
         let e = serde_json::from_value::<Manifest>(j)
@@ -802,7 +917,7 @@ mod tests {
         ] {
             let mut m = process("acme");
             (m.state, m.reads_state) = (state, reads);
-            let e = m.check().unwrap_err();
+            let e = m.check().unwrap_err().to_string();
             assert!(e.contains(what), "{what}: {e}");
         }
         // the index says the same for a broker that has not fetched the zip
@@ -913,7 +1028,11 @@ mod tests {
             ("http://127.0.0.1:8080/r/index.json", "a/b.zip"),
             ("https://repo.example:8443/a/b/", "c.zip"),
         ] {
-            assert_eq!(resolve(idx, url), old_resolve(idx, url), "{idx} {url}");
+            assert_eq!(
+                resolve(idx, url).map_err(|e| e.to_string()),
+                old_resolve(idx, url),
+                "{idx} {url}"
+            );
         }
         for (idx, url) in [
             ("https://repo.example/w/index.json", "/etc/x"),

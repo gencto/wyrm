@@ -163,7 +163,8 @@ pub enum PackageError {
 /// Parse and check a repository index (the SDK's rules), with names a
 /// link may take here.
 pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, PackageError> {
-    let list = wyrm_link_sdk::package::parse_index(bytes).map_err(PackageError::Index)?;
+    let list = wyrm_link_sdk::package::parse_index(bytes)
+        .map_err(|e| PackageError::Index(e.to_string()))?;
     for e in &list {
         crate::registry::validate_link_id(&e.name)
             .map_err(|e| PackageError::IndexName(e.to_string()))?;
@@ -201,7 +202,7 @@ pub fn wrap_component(name: &str, wasm: &[u8]) -> Result<Vec<u8>, PackageError> 
             mode: 0o644,
         }],
     )
-    .map_err(PackageError::Pack)
+    .map_err(|e| PackageError::Pack(e.to_string()))
 }
 
 /// The files of a package directory as a zip again: the same bytes for
@@ -556,7 +557,8 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     let text = std::fs::read_to_string(out.tmp.join(MANIFEST)).map_err(PackageError::NoManifest)?;
     let m: Manifest = serde_json::from_str(&text).map_err(PackageError::ManifestJson)?;
     crate::registry::validate_link_id(&m.name).map_err(|e| PackageError::Name(e.to_string()))?;
-    m.check().map_err(PackageError::Manifest)?;
+    m.check()
+        .map_err(|e| PackageError::Manifest(e.to_string()))?;
     let (kind, entry) = match m.kind {
         PackageForm::Process => {
             let p = platform();

@@ -651,8 +651,8 @@ impl Admin {
             package: package.to_owned(),
             host: host.clone(),
         })?;
-        let url =
-            wyrm_link_sdk::package::resolve(&index, &a.url).map_err(InstallError::AssetUrl)?;
+        let url = wyrm_link_sdk::package::resolve(&index, &a.url)
+            .map_err(|e| InstallError::AssetUrl(e.to_string()))?;
         let zip = crate::fetch::get(&url, packages::MAX_ZIP, FETCH_TIMEOUT).await?;
         let got = wyrm_core::hex::sha256_hex(&zip);
         if !got.eq_ignore_ascii_case(&a.sha256) {
