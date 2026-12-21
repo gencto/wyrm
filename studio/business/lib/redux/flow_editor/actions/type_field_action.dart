@@ -1,9 +1,11 @@
 import 'package:models/field_id.dart';
+import 'package:models/hint_editor.dart';
 
 import '../../../wyrm/mappers/block_cfg.dart';
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../../wyrm/mappers/flow_fields.dart';
+import '../../../wyrm/mappers/table_blocks.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'set_block_param_action.dart';
@@ -75,9 +77,22 @@ class TypeFieldAction extends Action {
     } else if (f.spec case final p?) {
       // A repeat's `columns` and `values` come as rows of an input and
       // what binds it: the engine reads them as a map.
+      // A map of cells comes as rows too; a list of conditions with every
+      // value a text, typed here by its operator.
       final v = isRepeatBinding(b.type, p.key)
           ? repeatBindingOf(value, p.key!)
+          : isCellMap(p)
+          ? cellsOfRows(value)
+          : isConditions(p)
+          ? conditionsOfRows(value, p.items)
+          : p.hint?.editor == HintEditor.columns
+          ? columnsValueOf(p, columnNamesOf(value))
           : value;
+      // The engine refuses more conditions, or a longer list, at deploy
+      // (ADR 0077 §3): they are not written.
+      if (isConditions(p) && condRefusalOf(v) != null) {
+        return null;
+      }
       dispatchSync(SetBlockParamAction(b.id, p.name, v));
     }
     return null;

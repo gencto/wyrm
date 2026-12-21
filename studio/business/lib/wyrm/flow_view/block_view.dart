@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/block_glyph.dart';
+import 'package:models/block_nature.dart';
 import 'package:models/block_type.dart';
 import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
@@ -10,6 +11,8 @@ import 'package:models/flow_frame.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
+import 'package:models/plain_value.dart';
+import 'package:models/port_role.dart';
 
 import '../decode/block_glyph.dart';
 import '../flow_run.dart';
@@ -17,6 +20,7 @@ import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
 import '../mappers/value_text.dart';
+import 'inspector_view.dart' show isFed, referencedBlock;
 
 /// The two blocks of the inside of a custom block: its inputs and its
 /// outputs ([blockInputsId], [blockOutputsId]).
@@ -88,7 +92,12 @@ final class RowView extends Equatable {
     this.editScope = false,
     this.command = false,
     this.locked = false,
+    this.role,
   });
+
+  /// A port that fires (its left port), or an output of events (its right
+  /// port): each drawn in its own shape (spec §27).
+  final PortRole? role;
 
   final FieldId id;
   final FieldLabel label;
@@ -133,7 +142,15 @@ final class RowView extends Equatable {
     editScope,
     command,
     locked,
+    role,
   ];
+}
+
+/// What a block warns of in its header.
+enum BlockWarn {
+  /// A table editor whose variable takes its table from a wire: the engine
+  /// refuses to edit it.
+  liveTable,
 }
 
 /// A block on the canvas (spec §3, §12).
@@ -154,7 +171,24 @@ final class BlockView extends Equatable {
     this.opensRow = false,
     this.variadic,
     this.step,
+    this.nature,
+    this.ref,
+    this.warn,
+    this.error,
   });
+
+  /// A trigger block, a binding block or both, when the catalog says it:
+  /// a trigger block has a mark in its header (spec §27).
+  final BlockNature? nature;
+
+  /// The block this one names in a parameter (a table editor's variable):
+  /// the canvas draws a reference line to it (spec §28).
+  final String? ref;
+  final BlockWarn? warn;
+
+  /// What its `error` output says, when it says why the block has no
+  /// result; null: nothing.
+  final String? error;
 
   /// Its id; its title unless it is a [boundary] block.
   final String id;
@@ -205,6 +239,10 @@ final class BlockView extends Equatable {
     opensRow,
     rows,
     variadic,
+    nature,
+    ref,
+    warn,
+    error,
   ];
 }
 
@@ -280,7 +318,27 @@ BlockView blockViewOf(
   final info = point == null ? null : nodes[fullKey(root, point)];
   final v = variadicOf(t, b);
   final boundary = Boundary.of(b.id);
+  // The block a parameter names (`editor: node_ref`).
+  final ref = t?.params
+      .map((p) => referencedBlock(b, p, d))
+      .nonNulls
+      .firstOrNull;
+  // An `error` output that is no event says why there is no result.
+  final says =
+      t != null &&
+          t.knownOutputs.containsValue(EnginePort.error) &&
+          outputRoleOf(t, EnginePort.error.wire) == null &&
+          !behaves
+      ? live(portKey(PortSide.output, b.id, EnginePort.error.wire))
+      : null;
+  final error = says == null || says.value is PlainValueNothing
+      ? ''
+      : valueText(says.value);
   return BlockView(
+    nature: t?.nature,
+    ref: ref?.id,
+    warn: ref != null && isFed(d, ref.id) ? BlockWarn.liveTable : null,
+    error: error.isEmpty ? null : error,
     id: b.id,
     boundary: boundary,
     role: role,
@@ -338,7 +396,7 @@ BlockView blockViewOf(
               null => switch (f.port) {
                 // A command is a button: it shows no value.
                 _ when f.command => '',
-                _ when group == FieldGroup.events =>
+                _ when group == FieldGroup.events || f.role == PortRole.event =>
                   eventText(live(portKey(PortSide.output, b.id, f.name))) ?? '',
                 EnginePort.lastRun when behaves =>
                   lastRunText(value.json) ?? '',
@@ -348,10 +406,16 @@ BlockView blockViewOf(
             // The scope is typed in its prompt: the pencil opens it.
             editScope: f.name == keyed?.scope,
             command: f.command,
+            role: f.role,
             locked: f.readOnly,
             tone: switch (value) {
               _ when ghostKind != null => RowTone.ghost,
               FieldValue(bad: true) => RowTone.bad,
+              _
+                  when error.isNotEmpty &&
+                      f.kind == FieldKind.output &&
+                      f.port == EnginePort.error =>
+                RowTone.bad,
               FieldValue(live: true) when stale => RowTone.stale,
               FieldValue(bound: true) => RowTone.bound,
               _ => RowTone.plain,

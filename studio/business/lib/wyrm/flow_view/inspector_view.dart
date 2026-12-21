@@ -4,20 +4,28 @@ import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/block_glyph.dart';
 import 'package:models/block_type.dart';
+import 'package:models/field_hint.dart';
 import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
+import 'package:models/hint_editor.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
+import 'package:models/param_spec.dart';
+import 'package:models/plain_value.dart';
+import 'package:models/port_role.dart';
 import 'package:wyrm_client/wyrm_client.dart' show TypeCode;
 
 import '../decode/block_glyph.dart';
+import '../decode/table_value.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/config_text.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
 import '../mappers/flow_mapper.dart';
+import '../mappers/table_blocks.dart';
+import '../mappers/value_text.dart';
 import '../rights.dart';
 import 'block_view.dart';
 import 'off.dart';
@@ -65,23 +73,52 @@ enum RunOffReason {
 }
 
 /// How a parameter is typed in the inspector.
-enum ParamRowEditor { rows, suggest, choice, toggle, duration, text }
+enum ParamRowEditor {
+  rows,
+  suggest,
+  choice,
+  toggle,
+  duration,
+  text,
+
+  /// Several columns of a table, in an order ([ParamRowView.selected]).
+  columns,
+}
+
+/// What the inspector warns of under a parameter.
+enum RowWarn {
+  /// The table variable a table editor names takes its table from a wire:
+  /// the engine refuses to edit it (ADR 0077 §1).
+  liveTable,
+
+  /// No table variable of this flow has the id typed.
+  noTable,
+}
 
 /// How an argument of an action block is typed.
 enum ArgRowEditor { choice, toggle, text }
 
 /// One column of a list of maps (`mapping`, `aggregates`).
 final class RowsColumn extends Equatable {
-  const RowsColumn(this.key, this.label, {this.choices = const IListConst([])});
+  const RowsColumn(
+    this.key,
+    this.label, {
+    this.choices = const IListConst([]),
+    this.suggest = false,
+  });
 
   final String key;
+
+  /// [choices] are the usual values (the columns of the live table): any
+  /// other text may be typed.
+  final bool suggest;
 
   /// [humanize] of [key].
   final String label;
   final IList<String> choices;
 
   @override
-  List<Object?> get props => [key, label, choices];
+  List<Object?> get props => [key, label, choices, suggest];
 }
 
 /// A list of maps typed a line per item.
@@ -107,7 +144,17 @@ sealed class InspectorRow extends Equatable {
     this.group = FieldGroup.none,
     this.pinned,
     this.pinLocked = false,
+    this.role,
+    this.folded = false,
   });
+
+  /// A port that fires, or an output of events (spec §27).
+  final PortRole? role;
+
+  /// Shown inside another row's editor (the condition builder), so the
+  /// inspector draws no row of its own for it. It stays in [InspectorView.
+  /// rows]: the builder names it by its place there.
+  final bool folded;
 
   final RowId id;
 
@@ -137,6 +184,8 @@ sealed class InspectorRow extends Equatable {
     group,
     pinned,
     pinLocked,
+    role,
+    folded,
   ];
 }
 
@@ -166,6 +215,8 @@ final class BoundRowView extends InspectorRow {
     super.group,
     super.pinned,
     super.pinLocked,
+    super.role,
+    super.folded,
   });
 
   final String value;
@@ -191,6 +242,8 @@ final class RunRowView extends InspectorRow {
     super.group,
     super.pinned,
     super.pinLocked,
+    super.role,
+    super.folded,
   });
 
   final Off<RunOffReason>? off;
@@ -210,6 +263,8 @@ final class CommandRowView extends InspectorRow {
     super.group,
     super.pinned,
     super.pinLocked,
+    super.role,
+    super.folded,
   });
 
   @override
@@ -245,12 +300,16 @@ final class ParamRowView extends InspectorRow {
     this.rows,
     this.scopeError,
     this.confirm,
+    this.selected = const IListConst([]),
+    this.warn,
     super.engine,
     super.inPort,
     super.hint,
     super.group,
     super.pinned,
     super.pinLocked,
+    super.role,
+    super.folded,
   });
 
   final ParamRowEditor editor;
@@ -267,6 +326,12 @@ final class ParamRowView extends InspectorRow {
   /// `Run on start` asks first, with this warning of the catalogue.
   final String? confirm;
 
+  /// The columns picked, in their order ([ParamRowEditor.columns]).
+  final IList<String> selected;
+
+  /// What is wrong with what the parameter names.
+  final RowWarn? warn;
+
   @override
   List<Object?> get props => [
     ..._common,
@@ -277,6 +342,198 @@ final class ParamRowView extends InspectorRow {
     rows,
     scopeError,
     confirm,
+    selected,
+    warn,
+  ];
+}
+
+/// One operator of a condition: its name in the config and what it reads.
+final class OperatorView extends Equatable {
+  const OperatorView(
+    this.op,
+    this.label, {
+    this.takesValue = true,
+    this.list = false,
+  });
+
+  final String op;
+
+  /// Its value is a list (`a,b,c`), bounded by [maxInItems].
+  final bool list;
+
+  /// [operatorLabel] of [op]: data, as the catalog's choices are.
+  final String label;
+  final bool takesValue;
+
+  @override
+  List<Object?> get props => [op, label, takesValue, list];
+}
+
+/// One condition of a builder.
+final class ConditionView extends Equatable {
+  const ConditionView({
+    required this.index,
+    required this.column,
+    required this.op,
+    required this.value,
+    required this.operators,
+    this.portRow,
+    this.port = '',
+    this.portOn = false,
+    this.bound = false,
+    this.live = '',
+  });
+
+  /// The engine's name of its value port (`value.0`).
+  final String port;
+
+  /// Its number: `value.<index>` is its port.
+  final int index;
+  final String column;
+  final String op;
+
+  /// Its constant, as its field reads it.
+  final String value;
+
+  /// The operators that suit its column.
+  final IList<OperatorView> operators;
+
+  /// The inspector's row of its port `value.<index>`; null: the catalog
+  /// gives it none.
+  final int? portRow;
+
+  /// The port is a row of the block.
+  final bool portOn;
+
+  /// A wire feeds the port: its value replaces the constant.
+  final bool bound;
+
+  /// What comes in along that wire ('' when nothing came yet).
+  final String live;
+
+  @override
+  List<Object?> get props => [
+    index,
+    column,
+    op,
+    value,
+    operators,
+    portRow,
+    port,
+    portOn,
+    bound,
+    live,
+  ];
+}
+
+/// An item of a builder: a condition, or a group of conditions.
+sealed class ConditionItemView extends Equatable {
+  const ConditionItemView();
+}
+
+final class ConditionOneView extends ConditionItemView {
+  const ConditionOneView(this.condition);
+
+  final ConditionView condition;
+
+  @override
+  List<Object?> get props => [condition];
+}
+
+final class ConditionGroupView extends ConditionItemView {
+  const ConditionGroupView(this.match, this.conditions);
+
+  final String match;
+  final IList<ConditionView> conditions;
+
+  @override
+  List<Object?> get props => [match, conditions];
+}
+
+/// A choice the builder writes into another parameter of the block
+/// (`match`, `mode`): its value, its choices and the inspector's row it is
+/// typed into.
+final class CompanionView extends Equatable {
+  const CompanionView({
+    required this.row,
+    required this.value,
+    required this.choices,
+  });
+
+  final int row;
+  final String value;
+  final IList<String> choices;
+
+  @override
+  List<Object?> get props => [row, value, choices];
+}
+
+/// A list of conditions: the builder of `table_filter` and of the table
+/// editors (ADR 0077 §3, spec §29).
+final class ConditionsRowView extends InspectorRow {
+  const ConditionsRowView({
+    required super.id,
+    required super.name,
+    required this.items,
+    required this.columns,
+    required this.operators,
+    required this.matchChoices,
+    this.match,
+    this.mode,
+    this.expr,
+    this.exprRow,
+    this.count,
+    this.total,
+    super.engine,
+    super.hint,
+    super.group,
+    super.pinned,
+    super.pinLocked,
+  });
+
+  final IList<ConditionItemView> items;
+
+  /// The columns of the live table; empty: none is known, a column is
+  /// typed.
+  final IList<String> columns;
+
+  /// Every operator: what a condition with no column yet offers.
+  final IList<OperatorView> operators;
+
+  /// How a group's conditions join (`all`, `any`).
+  final IList<String> matchChoices;
+
+  /// How the list joins; null: the block has no such parameter, or a wire
+  /// feeds it.
+  final CompanionView? match;
+
+  /// What the filter does with the rows that pass (`keep`, `remove`); null
+  /// for a block without it.
+  final CompanionView? mode;
+
+  /// The advanced expression (`expr`): when not empty it picks the rows and
+  /// the conditions are not used.
+  final String? expr;
+  final int? exprRow;
+
+  /// The rows that pass and the rows that came, when the block counts
+  /// them and the watch has both.
+  final int? count;
+  final int? total;
+
+  @override
+  List<Object?> get props => [
+    ..._common,
+    items,
+    columns,
+    operators,
+    matchChoices,
+    match,
+    mode,
+    expr,
+    exprRow,
+    count,
+    total,
   ];
 }
 
@@ -350,10 +607,13 @@ final class OutputRowView extends InspectorRow {
     required super.name,
     required this.value,
     required this.targets,
+    this.bad = false,
     super.engine,
     super.group,
     super.pinned,
     super.pinLocked,
+    super.role,
+    super.folded,
   });
 
   /// Its value; null: an event that has not fired (or a run not made).
@@ -362,8 +622,12 @@ final class OutputRowView extends InspectorRow {
   /// Every input it feeds; empty: not bound.
   final IList<RowTarget> targets;
 
+  /// The `error` of a block that says why it has no result: its text is
+  /// drawn as an error.
+  final bool bad;
+
   @override
-  List<Object?> get props => [..._common, value, targets];
+  List<Object?> get props => [..._common, value, targets, bad];
 }
 
 /// An input with no typed value: its last sample.
@@ -376,6 +640,8 @@ final class SampleRowView extends InspectorRow {
     super.group,
     super.pinned,
     super.pinLocked,
+    super.role,
+    super.folded,
   });
 
   /// Its sample ('' for none); null: an event that has not fired.
@@ -418,6 +684,19 @@ final class InspectorView extends Equatable {
   /// [openInside] opens a `repeat`'s block as its row 0 runs it.
   final bool opensRow;
   final IList<InspectorRow> rows;
+
+  /// The same inspector with [rows].
+  InspectorView withRows(IList<InspectorRow> rows) => InspectorView(
+    id: id,
+    kind: kind,
+    glyph: glyph,
+    note: note,
+    rows: rows,
+    boundary: boundary,
+    description: description,
+    openInside: openInside,
+    opensRow: opensRow,
+  );
 
   /// The field of the inspector's row [row] (its index, as the inspector
   /// draws [rows]); null when there is none.
@@ -478,15 +757,23 @@ InspectorView inspectorViewOf(
   required bool customBlocks,
   required Off<RunOffReason>? runOff,
   required ScopeProblem? Function(String scope) scopeProblemOf,
+  bool triggerPorts = false,
+  LiveValue? Function(String) Function(FlowBlock)? liveOf,
 }) {
   final edges = d.edges;
+  // The table a hint names, read once per name.
+  final tables = <String, TableValue?>{};
+  TableValue? tableOf(String? of) => of == null
+      ? null
+      : tables.putIfAbsent(of, () => hintTableOf(b, t, d, of, live, liveOf));
+  final builder = hasConditions(t);
   final boundary = Boundary.of(b.id);
   final role = roleOf(b.type);
   final keyed = scopedKeyOf(t);
   FieldLabel inLabelOf(String block, String port) =>
       fields[block]?.where((f) => f.inPort == port).firstOrNull?.label ??
       FieldLabel.text(port);
-  return InspectorView(
+  final view = InspectorView(
     id: b.id,
     boundary: boundary,
     glyph: blockGlyphOf(b.type, category: t?.knownCategory),
@@ -530,9 +817,195 @@ InspectorView inspectorViewOf(
           group: groupOf(t, b, f),
           pinned: fieldPinned(b, f, edges),
           locked: fieldBound(b, f, edges),
+          triggerPorts: triggerPorts,
+          tableOf: tableOf,
+          builder: builder,
         ),
     ].lock,
   );
+  return builder ? _withConditions(view, b, t, d, live, tableOf) : view;
+}
+
+/// The live table the hint `of` of a parameter of [b] names (spec §30):
+/// what comes into the input port [of], or — when [of] is the parameter
+/// that names a table variable — what that variable holds. Null when none
+/// is known, or it is no table.
+TableValue? hintTableOf(
+  FlowBlock b,
+  NodeType? t,
+  FlowDraft d,
+  String of,
+  LiveValue? Function(String) live,
+  LiveValue? Function(String) Function(FlowBlock)? liveOf,
+) {
+  LiveValue? v;
+  if (t != null && t.inputs.contains(of)) {
+    v = live(portKey(PortSide.input, b.id, of));
+  } else if (b.param(of) case JsonText(text: final id)) {
+    final variable = d.blocks[id];
+    if (variable != null && liveOf != null) {
+      v = liveOf(variable)(
+        portKey(PortSide.output, variable.id, EnginePort.out.wire),
+      );
+    }
+  }
+  return tableValueOf(v?.value, rowsOfMaps: true);
+}
+
+/// The table variable the parameter [p] of [b] names (`editor: node_ref`),
+/// when [d] has it.
+FlowBlock? referencedBlock(FlowBlock b, ParamSpec p, FlowDraft d) {
+  final hint = p.hint;
+  if (hint == null || hint.editor != HintEditor.nodeRef) {
+    return null;
+  }
+  return switch (b.param(p.name)) {
+    JsonText(:final text) => switch (d.blocks[text]) {
+      final x? when hint.ofType == null || x.type.wire == hint.ofType => x,
+      _ => null,
+    },
+    _ => null,
+  };
+}
+
+/// Whether a wire of [d] feeds the `in` of block [id]: a table variable
+/// that takes its table from a wire is live, and no editor changes it.
+bool isFed(FlowDraft d, String id) =>
+    d.edges.any((e) => e.to == id && e.toPort == EnginePort.in_.wire);
+
+/// [view] with the row of its list of conditions as the builder draws it,
+/// and the rows the builder shows inside itself folded.
+InspectorView _withConditions(
+  InspectorView view,
+  FlowBlock b,
+  NodeType? t,
+  FlowDraft d,
+  LiveValue? Function(String) live,
+  TableValue? Function(String? of) tableOf,
+) {
+  final p = t?.params.where(isConditions).firstOrNull;
+  if (t == null || p == null) {
+    return view;
+  }
+  final at = view.rows.indexWhere((r) => r.id == FieldId.param(p.name));
+  if (at < 0) {
+    return view;
+  }
+  final old = view.rows[at];
+  final ops = p.items.where((i) => i.key == condOpKey).firstOrNull;
+  final columnHint = p.items
+      .where((i) => i.key == condColumnKey)
+      .firstOrNull
+      ?.hint;
+  final table = tableOf(columnHint?.of);
+  final kinds = table == null
+      ? const <String, ColumnKind>{}
+      : columnKindsOf(table);
+  OperatorView operator(String op) => OperatorView(
+    op,
+    operatorLabel(op),
+    takesValue: !(ops?.noValue.contains(op) ?? false),
+    list: op == listOperator,
+  );
+  int? rowOf(RowId id) => switch (view.rows.indexWhere((r) => r.id == id)) {
+    final i when i >= 0 => i,
+    _ => null,
+  };
+  final prefix = dynFamiliesOf(
+    t,
+  ).where((f) => f.index && f.param == p.name).firstOrNull?.prefix;
+  ConditionView condition(Cond c) {
+    final port = prefix == null ? null : '$prefix${c.index}';
+    final id = port == null ? null : FieldId.input(port);
+    final row = id == null ? null : rowOf(id);
+    final bound =
+        port != null && d.edges.any((e) => e.to == b.id && e.toPort == port);
+    return ConditionView(
+      index: c.index,
+      column: c.column,
+      op: c.op,
+      value: condValueText(c.value),
+      operators: [
+        if (ops != null)
+          for (final o in operatorsFor(
+            ops,
+            kinds[c.column] ?? ColumnKind.unknown,
+          ))
+            operator(o),
+      ].lock,
+      portRow: row,
+      port: port ?? '',
+      portOn: row != null && (view.rows[row].pinned ?? false),
+      bound: bound,
+      live: !bound
+          ? ''
+          : valueText(
+              live(portKey(PortSide.input, b.id, port))?.value ??
+                  const PlainValue.nothing(),
+            ),
+    );
+  }
+
+  CompanionView? companion(BlockCfgKey key) {
+    final spec = t.params.where((x) => x.key == key).firstOrNull;
+    final row = spec == null ? null : rowOf(FieldId.param(spec.name));
+    if (spec == null || row == null || view.rows[row] is! ParamRowView) {
+      return null;
+    }
+    return CompanionView(
+      row: row,
+      value: switch (b.paramOr(spec.name, spec.defaultValue)) {
+        JsonText(:final text) => text,
+        _ => '',
+      },
+      choices: spec.choices,
+    );
+  }
+
+  final exprSpec = t.params.where((x) => x.key == BlockCfgKey.expr).firstOrNull;
+  int? number(String port) => !t.outputs.contains(port)
+      ? null
+      : switch (live(portKey(PortSide.output, b.id, port))?.value) {
+          PlainValueNumber(:final value) => value.toInt(),
+          _ => null,
+        };
+  final row = ConditionsRowView(
+    id: old.id,
+    name: old.name,
+    engine: old.engine,
+    hint: old.hint,
+    group: old.group,
+    pinned: old.pinned,
+    pinLocked: old.pinLocked,
+    items: [
+      for (final item in condItemsOf(b.param(p.name)))
+        switch (item) {
+          CondOne(:final cond) => ConditionOneView(condition(cond)),
+          CondGroup(:final match, :final conditions) => ConditionGroupView(
+            match,
+            [for (final c in conditions) condition(c)].lock,
+          ),
+        },
+    ].lock,
+    columns: (table?.columns ?? const <String>[]).lock,
+    operators: [for (final o in ops?.choices ?? const <String>[]) operator(o)]
+        .lock,
+    matchChoices:
+        p.items.where((i) => i.key == condMatchKey).firstOrNull?.choices ??
+        const IListConst([]),
+    match: companion(BlockCfgKey.match),
+    mode: companion(BlockCfgKey.mode),
+    expr: exprSpec == null
+        ? null
+        : switch (b.param(exprSpec.name)) {
+            JsonText(:final text) => text,
+            _ => '',
+          },
+    exprRow: exprSpec == null ? null : rowOf(FieldId.param(exprSpec.name)),
+    count: number(countPort),
+    total: number(totalPort),
+  );
+  return view.withRows(view.rows.replace(at, row));
 }
 
 InspectorRow _row(
@@ -548,8 +1021,15 @@ InspectorRow _row(
   required FieldGroup group,
   required bool pinned,
   required bool locked,
+  required bool triggerPorts,
+  required TableValue? Function(String? of) tableOf,
+  required bool builder,
 }) {
   final behaves = behavesOf(t);
+  // The builder shows the value port of each condition, and its own
+  // companions while no wire feeds them.
+  final folded =
+      f.cond != null || (builder && conditionCompanions.contains(f.spec?.key));
   final engine = f.label == FieldLabel.text(f.name) ? '' : f.name;
   final into = f.inPort == null
       ? null
@@ -570,11 +1050,16 @@ InspectorRow _row(
       group: group,
       pinned: pinned,
       pinLocked: locked,
+      role: f.role,
+      folded: f.cond != null,
     );
   }
-  // An unbound trigger is a button: the engine's `trigger` action on the
-  // deployed flow (spec §19).
-  if (f.id == FieldId.input(EnginePort.trigger.wire) && (t?.trigger ?? false)) {
+  // An unbound trigger port is a button: the engine's `trigger` action on
+  // the deployed flow (spec §19, §27). A broker from before spec 06 0.2.46
+  // runs only the `trigger` of a block it runs by hand.
+  if (f.kind == FieldKind.input &&
+      f.role == PortRole.trigger &&
+      (triggerPorts || f.port == EnginePort.trigger && (t?.trigger ?? false))) {
     return RunRowView(
       id: f.id,
       name: f.label,
@@ -584,6 +1069,7 @@ InspectorRow _row(
       group: group,
       pinned: pinned,
       pinLocked: locked,
+      role: f.role,
     );
   }
   // A command (`date_range` Next, `table_page` First) is a button that a
@@ -597,6 +1083,7 @@ InspectorRow _row(
       group: group,
       pinned: pinned,
       pinLocked: locked,
+      role: f.role,
     );
   }
   if (b.id == blockInputsId) {
@@ -623,17 +1110,74 @@ InspectorRow _row(
     final bindable = isRepeatBinding(b.type, p.key)
         ? repeatBindableOf(d, b)
         : null;
+    // The columns of the live table a hint names (spec §30); none: a
+    // column is typed.
+    List<String> columnsOf(FieldHint? h) =>
+        h != null && h.editor != HintEditor.nodeRef
+        ? tableOf(h.of)?.columns ?? const []
+        : const [];
+    final cells = isCellMap(p);
     final items = bindable != null
         ? repeatBindingColumns(p.key!, bindable)
+        : cells
+        ? [
+            ListColumn(
+              cellColumnKey,
+              choices: columnsOf(p.keysHint),
+              suggest: true,
+            ),
+            const ListColumn(cellValueKey),
+          ]
+        : isItemRows(p)
+        ? [
+            for (final i in p.items)
+              if (i.choices.isNotEmpty)
+                ListColumn(i.key, choices: i.choices.unlock)
+              else
+                ListColumn(
+                  i.key,
+                  choices: columnsOf(i.hint),
+                  suggest: true,
+                ),
+          ]
         : listItemsOf(t, p);
+    // One column of a table, picked from the live table when one is known.
+    final pick = p.hint;
+    final columns = columnsOf(pick);
+    final several = pick?.editor == HintEditor.columns;
+    // A block of this flow of the type the hint names (a table variable).
+    final refs = pick?.editor == HintEditor.nodeRef
+        ? ([
+            for (final x in d.blocks.values)
+              if (x.id != b.id &&
+                  (pick!.ofType == null || x.type.wire == pick.ofType))
+                x.id,
+          ]..sort())
+        : null;
+    final named = switch (v) {
+      JsonText(:final text) => text,
+      _ => '',
+    };
     // A time zone or a range text: a text with the usual ones in a menu.
     final suggested = isTimeZoneParam(b.type, p)
         ? timeZoneChoicesOf(b.type)
-        : (isRangeText(b.type, param: p.key) ? rangeChoices : null);
+        : isRangeText(b.type, param: p.key)
+        ? rangeChoices
+        : p.suggestions.isNotEmpty
+        ? p.suggestions.unlock
+        : (!several && columns.isNotEmpty ? columns : null);
     return ParamRowView(
       id: f.id,
       name: f.label,
       engine: engine,
+      role: f.role,
+      folded: folded,
+      selected: several ? columnNamesOf(v).lock : const IListConst([]),
+      warn: refs == null || named.isEmpty
+          ? null
+          : (!refs.contains(named)
+                ? RowWarn.noTable
+                : (isFed(d, named) ? RowWarn.liveTable : null)),
       rows: items == null
           ? null
           : RowsEditorView(
@@ -643,13 +1187,14 @@ InspectorRow _row(
                     c.key,
                     humanize(c.key),
                     choices: c.choices.lock,
+                    suggest: c.suggest,
                   ),
               ].lock,
               rows: [
                 for (final r
                     in bindable != null
                         ? repeatBindingRows(v, p.key!)
-                        : listRowsOf(v))
+                        : (cells ? cellRowsOf(v) : listRowsOf(v)))
                   r.lock,
               ].lock,
             ),
@@ -666,9 +1211,11 @@ InspectorRow _row(
       confirm: p.key == BlockCfgKey.runOnStart && p.warns ? hint : null,
       editor: items != null
           ? ParamRowEditor.rows
+          : several
+          ? ParamRowEditor.columns
           : suggested != null
           ? ParamRowEditor.suggest
-          : p.choices.isNotEmpty
+          : p.choices.isNotEmpty || refs != null
           ? ParamRowEditor.choice
           : p.type == TypeCode.bool_
           ? ParamRowEditor.toggle
@@ -688,7 +1235,9 @@ InspectorRow _row(
         JsonNumber(:final value) => '$value',
         JsonBool(:final value) => '$value',
       },
-      choices: (suggested ?? p.choices.unlock).lock,
+      choices:
+          (refs ?? (several ? columns : null) ?? suggested ?? p.choices.unlock)
+              .lock,
       inPort: f.inPort,
       hint: hint,
       group: group,
@@ -746,7 +1295,7 @@ InspectorRow _row(
   final value = switch (f.port) {
     // An event: when it last fired, and for an error its code and message;
     // a run: its time. Null: none yet.
-    _ when group == FieldGroup.events => eventText(
+    _ when group == FieldGroup.events || f.role == PortRole.event => eventText(
       live(portKey(PortSide.output, b.id, f.name)),
     ),
     EnginePort.lastRun when behaves => lastRunText(shown.json),
@@ -757,6 +1306,9 @@ InspectorRow _row(
       id: f.id,
       name: f.label,
       engine: engine,
+      role: f.role,
+      bad:
+          f.role == null && f.port == EnginePort.error && shown.text.isNotEmpty,
       value: value,
       targets: [
         if (f.outPort != null)
@@ -772,6 +1324,8 @@ InspectorRow _row(
   return SampleRowView(
     id: f.id,
     name: f.label,
+    role: f.role,
+    folded: folded,
     value: value,
     inPort: f.inPort,
     group: group,

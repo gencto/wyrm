@@ -10,6 +10,9 @@ import '../../common/action.dart';
 /// `trigger {node}` (ADR 0040 §2), the `Run` button of an unbound
 /// `Trigger` of a command block or a reader (ADR 0044 §4). [node] is the
 /// engine's id: an inner node of a custom block is `<instance>/<inner>`.
+/// With [port] (spec 06 0.2.46) the broker puts an event on that trigger
+/// port instead: `trigger {node, port}`, the `Run` of any other trigger
+/// port (`counter` `reset`, `table_page` `next`, `run` `start`).
 ///
 /// The broker asks `write` on the flow; for a command, the flow's level on
 /// the block's own target; for a reader, read on its key and its scope; and
@@ -18,12 +21,15 @@ import '../../common/action.dart';
 /// (`p1 (downstream of r): …: the caller does not hold write on it`);
 /// Studio says it in its own words only when the broker sent none.
 class TriggerBlockAction extends Action with NonReentrant {
-  TriggerBlockAction(this.node);
+  TriggerBlockAction(this.node, {this.port});
 
   @override
-  Action again() => TriggerBlockAction(node);
+  Action again() => TriggerBlockAction(node, port: port);
 
   final String node;
+
+  /// The trigger port the event goes to; null: one run of the block.
+  final String? port;
 
   @override
   Future<AppState?> reduce() async {
@@ -34,7 +40,11 @@ class TriggerBlockAction extends Action with NonReentrant {
     }
     try {
       await deps.wyrm
-          .invoke('$root/dataflows/$id', 'trigger', Value.from({'node': node}))
+          .invoke(
+            '$root/dataflows/$id',
+            'trigger',
+            Value.from({'node': node, 'port': ?port}),
+          )
           .toList();
     } on WyrmException catch (e) {
       // The broker's words as they came; where it sent none, the reason

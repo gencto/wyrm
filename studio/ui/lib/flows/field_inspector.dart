@@ -17,6 +17,8 @@ import '../theme/radii.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'columns_field.dart';
+import 'condition_builder.dart';
 import 'field_drop_zone.dart';
 import 'field_word.dart';
 import 'flow_block_view.dart';
@@ -74,6 +76,25 @@ enum FieldEditorVm {
   /// key (`mapping`, `aggregates`). The value handed on is the list as
   /// JSON.
   rows,
+
+  /// A list of conditions ([InspectorRowVm.conditions]): the condition
+  /// builder (spec §29).
+  conditions,
+
+  /// Several columns of a table, in an order ([InspectorRowVm.columns],
+  /// spec §30). The value handed on is the list as JSON.
+  columns,
+}
+
+/// What a row warns of under its editor.
+enum RowWarnVm {
+  liveTable,
+  noTable;
+
+  String get text => switch (this) {
+    liveTable => S.current.warnLiveTable,
+    noTable => S.current.warnNoTable,
+  };
 }
 
 /// The group a row is listed under: its heading stands above the group's
@@ -231,9 +252,32 @@ final class InspectorRowVm extends Equatable {
     this.confirm,
     this.error,
     this.rows,
+    this.conditions,
+    this.columns,
+    this.role,
+    this.folded = false,
+    this.warn,
+    this.bad = false,
     this.form,
     this.forms = const [],
   });
+
+  /// What a [FieldEditorVm.conditions] editor shows.
+  final ConditionBuilderVm? conditions;
+
+  /// What a [FieldEditorVm.columns] editor shows.
+  final ColumnsFieldVm? columns;
+
+  /// A trigger port, or an output of events.
+  final PortRoleVm? role;
+
+  /// Another row's editor shows this one (the condition builder): the
+  /// inspector draws no row for it.
+  final bool folded;
+  final RowWarnVm? warn;
+
+  /// An output that says an error: its text in the error colour.
+  final bool bad;
 
   /// The list a [FieldEditorVm.rows] editor shows.
   final RowsEditorVm? rows;
@@ -337,6 +381,12 @@ final class InspectorRowVm extends Equatable {
         confirm: confirm,
         error: error,
         rows: rows,
+        conditions: conditions,
+        columns: columns,
+        role: role,
+        folded: folded,
+        warn: warn,
+        bad: bad,
         form: form,
         forms: forms,
       );
@@ -363,6 +413,12 @@ final class InspectorRowVm extends Equatable {
     confirm,
     error,
     rows,
+    conditions,
+    columns,
+    role,
+    folded,
+    warn,
+    bad,
     form,
     forms,
   ];
@@ -712,36 +768,39 @@ class FieldInspector extends StatelessWidget {
                             ),
                           ),
                         ),
-                      for (final (i, r) in rows.indexed) ...[
-                        if (r.group case final g?
-                            when i == 0 || rows[i - 1].group != g)
-                          Padding(
-                            padding: i == 0
-                                ? Insets.flowInspectorFirstGroup
-                                : Insets.flowInspectorGroup,
-                            child: Text(
-                              g.label.toUpperCase(),
-                              style: TextStyle(
-                                fontSize: FontSizes.xs,
-                                fontWeight: .w600,
-                                letterSpacing: Trackings.smallLabel,
-                                color: c.text4,
+                      for (final (i, r) in rows.indexed)
+                        if (!r.folded) ...[
+                          if (r.group case final g?
+                              when !rows
+                                  .take(i)
+                                  .any((x) => !x.folded && x.group == g))
+                            Padding(
+                              padding: i == 0
+                                  ? Insets.flowInspectorFirstGroup
+                                  : Insets.flowInspectorGroup,
+                              child: Text(
+                                g.label.toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: FontSizes.xs,
+                                  fontWeight: .w600,
+                                  letterSpacing: Trackings.smallLabel,
+                                  color: c.text4,
+                                ),
                               ),
                             ),
+                          _Row(
+                            vm: r,
+                            index: i,
+                            onRun: onRun,
+                            onChanged: onChanged,
+                            onUnbind: onUnbind,
+                            onBind: onBind,
+                            onForm: onForm,
+                            onGoToSource: onGoToSource,
+                            onView: onView,
+                            onPin: onPin,
                           ),
-                        _Row(
-                          vm: r,
-                          index: i,
-                          onRun: onRun,
-                          onChanged: onChanged,
-                          onUnbind: onUnbind,
-                          onBind: onBind,
-                          onForm: onForm,
-                          onGoToSource: onGoToSource,
-                          onView: onView,
-                          onPin: onPin,
-                        ),
-                      ],
+                        ],
                       if (onRemove != null) ...[
                         Gaps.md,
                         Align(
@@ -909,7 +968,12 @@ class _Row extends StatelessWidget {
     final c = context.colors;
     final bound = vm.editor == FieldEditorVm.bound;
     // A list editor takes the inspector's width, under the label.
-    final wide = vm.editor == FieldEditorVm.rows;
+    final wide =
+        vm.editor == FieldEditorVm.rows ||
+        vm.editor == FieldEditorVm.conditions ||
+        vm.editor == FieldEditorVm.columns;
+    // What is wrong under the editor: a scope problem, or a warning.
+    final under = vm.error?.label ?? vm.warn?.text;
     final takes = vm.inPort != null;
     final pin = onPin;
     final pinned = vm.pinned;
@@ -951,7 +1015,10 @@ class _Row extends StatelessWidget {
               ? AppSizes.flowInspectorPinnedLabel
               : AppSizes.flowInspectorLabel,
           child: Tooltip(
-            message: vm.hint,
+            message: [
+              if (vm.hint.isNotEmpty) vm.hint,
+              ?vm.role?.note,
+            ].join('\n'),
             child: Column(
               mainAxisSize: .min,
               crossAxisAlignment: .start,
@@ -977,7 +1044,7 @@ class _Row extends StatelessWidget {
         Expanded(
           child: wide
               ? Gaps.xl
-              : vm.error == null
+              : under == null
               ? _editor(context)
               : Column(
                   mainAxisSize: .min,
@@ -990,8 +1057,12 @@ class _Row extends StatelessWidget {
                         vertical: AppSpacing.xs,
                       ),
                       child: Text(
-                        vm.error!.label,
-                        style: TextStyle(fontSize: FontSizes.xs, color: c.bad),
+                        under,
+                        key: ValueKey('under-${vm.id}'),
+                        style: TextStyle(
+                          fontSize: FontSizes.xs,
+                          color: vm.error == null ? c.warn : c.bad,
+                        ),
                       ),
                     ),
                   ],
@@ -1239,7 +1310,10 @@ class _Row extends StatelessWidget {
                   LinesText(
                     vm.text,
                     onOpen: open,
-                    style: mono(size: FontSizes.sm, color: c.text1),
+                    style: mono(
+                      size: FontSizes.sm,
+                      color: vm.bad ? c.bad : c.text1,
+                    ),
                   ),
                 Text(
                   vm.targets.isEmpty
@@ -1316,6 +1390,36 @@ class _Row extends StatelessWidget {
           child: RowsEditor(
             key: ValueKey('rows-editor-${vm.id}'),
             vm: rows,
+            decoration: box,
+            onChanged: (list) => _typed(jsonEncode(list)),
+          ),
+        );
+      case FieldEditorVm.conditions:
+        final conditions = vm.conditions;
+        if (conditions == null) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          child: ConditionBuilder(
+            key: ValueKey('conditions-${vm.id}'),
+            vm: conditions,
+            decoration: box,
+            onChanged: _typed,
+            onTyped: onChanged,
+            onPin: onPin,
+          ),
+        );
+      case FieldEditorVm.columns:
+        final columns = vm.columns;
+        if (columns == null) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          child: ColumnsField(
+            key: ValueKey('columns-${vm.id}'),
+            vm: columns,
             decoration: box,
             onChanged: (list) => _typed(jsonEncode(list)),
           ),

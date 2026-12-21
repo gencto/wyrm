@@ -1395,6 +1395,8 @@ class _FlowCanvasState extends State<FlowCanvas> {
                                 byId: byId,
                                 teal: c.good,
                                 ember: c.ember,
+                                refLine: c.text3,
+                                refWarn: c.warn,
                               ),
                             ),
                           ),
@@ -1801,9 +1803,54 @@ class _Wires extends CustomPainter {
     this.pending,
     this.pendingColor = Colors.transparent,
     this.highlight,
+    this.refLine,
+    this.refWarn,
   });
 
   final List<FlowWireVm> wires;
+
+  /// The colour of the reference lines (spec §28: a block that names
+  /// another in a parameter, a table editor and its variable), and of one
+  /// whose block warns; null: this painter draws none.
+  final Color? refLine;
+  final Color? refWarn;
+
+  /// A reference line is no wire: thin, dashed, from the header of the
+  /// block that names to the header of the block named, with a small ring
+  /// at the named end. Nothing hit-tests it, so it is not dragged and a
+  /// double click does not unbind it.
+  void _refs(Canvas canvas) {
+    final plain = refLine;
+    if (plain == null) {
+      return;
+    }
+    for (final b in byId.values) {
+      final to = byId[b.ref];
+      if (to == null) {
+        continue;
+      }
+      // Out of the nearer sides, so the line does not cross its blocks.
+      final leftward = to.x + to.width / 2 <= b.x + b.width / 2;
+      final p1 = to.headerEdge(right: leftward);
+      final p2 = b.headerEdge(right: !leftward);
+      final paint = Paint()
+        ..color = (b.warn == null ? plain : refWarn ?? plain)
+        ..style = .stroke
+        ..strokeCap = .round
+        ..strokeWidth = AppSizes.flowRefLine;
+      final path = leftward ? _curve(p1, p2) : _curve(p2, p1);
+      for (final m in path.computeMetrics()) {
+        for (
+          var d = 0.0;
+          d < m.length;
+          d += AppSizes.flowRefDash + AppSizes.flowRefGap
+        ) {
+          canvas.drawPath(m.extractPath(d, d + AppSizes.flowRefDash), paint);
+        }
+      }
+      canvas.drawCircle(p1, AppSizes.flowRefEnd, paint);
+    }
+  }
 
   /// The wire of the bound field under the pointer: drawn wider.
   final FlowWireVm? highlight;
@@ -1822,6 +1869,7 @@ class _Wires extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    _refs(canvas);
     for (final w in wires) {
       final p1 = byId[w.from]?.portAt(w.fromPort, output: true);
       final p2 = byId[w.to]?.portAt(w.toPort, output: false);
@@ -1869,5 +1917,7 @@ class _Wires extends CustomPainter {
       old.byId != byId ||
       old.pending != pending ||
       old.pendingColor != pendingColor ||
-      old.highlight != highlight;
+      old.highlight != highlight ||
+      old.refLine != refLine ||
+      old.refWarn != refWarn;
 }

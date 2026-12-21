@@ -8957,6 +8957,266 @@ class S {
     return Intl.message('No rows yet', name: 'rowsEmpty', desc: '', args: []);
   }
 
+  /// `A trigger port. An event fires it, or a value that differs from the one before. A start value, a constant and null never fire it.`
+  String get triggerFires {
+    return Intl.message(
+      'A trigger port. An event fires it, or a value that differs from the one before. A start value, a constant and null never fire it.',
+      name: 'triggerFires',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An event output. It sends one event each time this happens.`
+  String get eventSends {
+    return Intl.message(
+      'An event output. It sends one event each time this happens.',
+      name: 'eventSends',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Trigger block: it acts when a trigger port fires`
+  String get triggerBlock {
+    return Intl.message(
+      'Trigger block: it acts when a trigger port fires',
+      name: 'triggerBlock',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This variable takes its table from a wire, so the engine refuses to edit it. Disconnect its input, or pick another variable.`
+  String get warnLiveTable {
+    return Intl.message(
+      'This variable takes its table from a wire, so the engine refuses to edit it. Disconnect its input, or pick another variable.',
+      name: 'warnLiveTable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No table variable of this flow has this id`
+  String get warnNoTable {
+    return Intl.message(
+      'No table variable of this flow has this id',
+      name: 'warnNoTable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add condition`
+  String get condAdd {
+    return Intl.message('Add condition', name: 'condAdd', desc: '', args: []);
+  }
+
+  /// `Add group`
+  String get condAddGroup {
+    return Intl.message('Add group', name: 'condAddGroup', desc: '', args: []);
+  }
+
+  /// `Remove the condition`
+  String get condRemove {
+    return Intl.message(
+      'Remove the condition',
+      name: 'condRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the group`
+  String get condRemoveGroup {
+    return Intl.message(
+      'Remove the group',
+      name: 'condRemoveGroup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Column`
+  String get condColumn {
+    return Intl.message('Column', name: 'condColumn', desc: '', args: []);
+  }
+
+  /// `Operator`
+  String get condOperator {
+    return Intl.message('Operator', name: 'condOperator', desc: '', args: []);
+  }
+
+  /// `Value`
+  String get condValue {
+    return Intl.message('Value', name: 'condValue', desc: '', args: []);
+  }
+
+  /// `Match {choice}`
+  String condMatch(String choice) {
+    return Intl.message(
+      'Match $choice',
+      name: 'condMatch',
+      desc: '',
+      args: [choice],
+    );
+  }
+
+  /// `Rows that pass`
+  String get condMode {
+    return Intl.message('Rows that pass', name: 'condMode', desc: '', args: []);
+  }
+
+  /// `{count} of {total} rows`
+  String condCount(int count, int total) {
+    return Intl.message(
+      '$count of $total rows',
+      name: 'condCount',
+      desc: '',
+      args: [count, total],
+    );
+  }
+
+  /// `No conditions: every row passes`
+  String get condEmpty {
+    return Intl.message(
+      'No conditions: every row passes',
+      name: 'condEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Advanced`
+  String get condAdvanced {
+    return Intl.message('Advanced', name: 'condAdvanced', desc: '', args: []);
+  }
+
+  /// `Back to conditions`
+  String get condBack {
+    return Intl.message(
+      'Back to conditions',
+      name: 'condBack',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The expression picks the rows. The conditions are not used.`
+  String get condExprNote {
+    return Intl.message(
+      'The expression picks the rows. The conditions are not used.',
+      name: 'condExprNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Go back to conditions?`
+  String get condExprLostTitle {
+    return Intl.message(
+      'Go back to conditions?',
+      name: 'condExprLostTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The expression is removed. The conditions pick the rows again.`
+  String get condExprLostBody {
+    return Intl.message(
+      'The expression is removed. The conditions pick the rows again.',
+      name: 'condExprLostBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the expression`
+  String get condExprLostOk {
+    return Intl.message(
+      'Remove the expression',
+      name: 'condExprLostOk',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `At most {n} conditions`
+  String condMax(int n) {
+    return Intl.message(
+      'At most $n conditions',
+      name: 'condMax',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `The list takes at most {n} items`
+  String condInMax(int n) {
+    return Intl.message(
+      'The list takes at most $n items',
+      name: 'condInMax',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Port {port}: show it on the block. A wire into it replaces the value.`
+  String condPort(String port) {
+    return Intl.message(
+      'Port $port: show it on the block. A wire into it replaces the value.',
+      name: 'condPort',
+      desc: '',
+      args: [port],
+    );
+  }
+
+  /// `Group`
+  String get condGroup {
+    return Intl.message('Group', name: 'condGroup', desc: '', args: []);
+  }
+
+  /// `Add column`
+  String get columnsAdd {
+    return Intl.message('Add column', name: 'columnsAdd', desc: '', args: []);
+  }
+
+  /// `No columns picked`
+  String get columnsEmpty {
+    return Intl.message(
+      'No columns picked',
+      name: 'columnsEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Move up`
+  String get columnsUp {
+    return Intl.message('Move up', name: 'columnsUp', desc: '', args: []);
+  }
+
+  /// `Move down`
+  String get columnsDown {
+    return Intl.message('Move down', name: 'columnsDown', desc: '', args: []);
+  }
+
+  /// `Column name`
+  String get columnsName {
+    return Intl.message('Column name', name: 'columnsName', desc: '', args: []);
+  }
+
+  /// `Edits the table of {block}`
+  String blockRefTable(String block) {
+    return Intl.message(
+      'Edits the table of $block',
+      name: 'blockRefTable',
+      desc: '',
+      args: [block],
+    );
+  }
+
   /// `Choose a value`
   String get suggestPick {
     return Intl.message(

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/block_type.dart';
+import 'package:models/dyn_inputs.dart';
 import 'package:models/engine_port.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
@@ -10,6 +11,7 @@ import 'package:models/port_end.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'block_cfg.dart';
+import 'table_blocks.dart';
 
 /// The ports of [b] by its type: fixed ones and the ones a parameter names.
 ({List<String> inputs, List<String> outputs}) portsOf(
@@ -28,13 +30,44 @@ import 'block_cfg.dart';
   }
 
   return (
-    inputs: [...t.inputs, ...dyn(t.dynInParam, t.dynInPrefix, t.dynInDefaults)],
+    inputs: [
+      ...t.inputs,
+      for (final f in dynFamiliesOf(t))
+        if (f.index)
+          ...indexPortsOf(f, b)
+        else
+          ...dyn(
+            f.param,
+            f.prefix,
+            f.param == t.dynInParam ? t.dynInDefaults : const IListConst([]),
+          ),
+    ],
     outputs: [
       ...t.outputs,
       ...dyn(t.dynOutParam, t.dynOutPrefix, t.dynOutDefaults),
     ],
   );
 }
+
+/// The families of input ports the parameters of [t] add: its
+/// `dyn_inputs`, then its `dyn_inputs_more` (spec 06 0.2.46).
+List<DynInputs> dynFamiliesOf(NodeType t) => [
+  if (t.dynInParam case final param?)
+    DynInputs(
+      param: param,
+      prefix: t.dynInPrefix,
+      keys: t.dynInKeys,
+      index: t.dynInIndex,
+    ),
+  ...t.dynInMore,
+];
+
+/// The ports of a family whose entries' numbers name them (`conditions` →
+/// `value.<n>`): one per condition of [b], a group's conditions counted in
+/// place.
+List<String> indexPortsOf(DynInputs f, FlowBlock b) => [
+  for (final c in flatConditionsOf(b.param(f.param))) '${f.prefix}${c.index}',
+];
 
 /// Whether two node configs say the same: compared as values, so a map or
 /// a list inside (`values`, `args`, `meta`) counts by its content, not by
@@ -84,8 +117,15 @@ List<String> operandPortsOf(NodeType? t, FlowBlock b) {
   final main = mainInputOf(t);
   return [
     if (main != null && !paramPorts.contains(main)) main,
-    for (final p in portsOf(t, b).inputs)
-      if (!t.inputs.contains(p) && !paramPorts.contains(p)) p,
+    // The plain variable inputs: a port of a condition or of a cell holds
+    // its constant in its own parameter, never in `values`.
+    if (t.dynInParam != null && !t.dynInKeys && !t.dynInIndex)
+      for (final p in portsOf(t, b).inputs)
+        if (!t.inputs.contains(p) &&
+            !paramPorts.contains(p) &&
+            p.startsWith(t.dynInPrefix) &&
+            !t.dynInMore.any((f) => p.startsWith(f.prefix)))
+          p,
   ];
 }
 

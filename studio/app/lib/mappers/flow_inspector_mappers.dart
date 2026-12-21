@@ -5,9 +5,12 @@ import 'package:business/wyrm/flow_view/summary_view.dart';
 import 'package:business/wyrm/flow_view/viewer_view.dart';
 import 'package:business/wyrm/mappers/flow_canvas.dart';
 import 'package:business/wyrm/mappers/flow_fields.dart';
+import 'package:business/wyrm/mappers/table_blocks.dart';
 import 'package:models/flow_problem.dart';
 import 'package:models/flow_problem_kind.dart';
 import 'package:models/plain_value.dart';
+import 'package:ui/flows/columns_field.dart';
+import 'package:ui/flows/condition_builder.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_viewer.dart';
 import 'package:ui/flows/rows_editor.dart';
@@ -105,7 +108,66 @@ extension ParamRowEditorVm on ParamRowEditor {
     ParamRowEditor.toggle => FieldEditorVm.toggle,
     ParamRowEditor.duration => FieldEditorVm.duration,
     ParamRowEditor.text => FieldEditorVm.text,
+    ParamRowEditor.columns => FieldEditorVm.columns,
   };
+}
+
+/// What a row warns of.
+extension RowWarnOf on RowWarn {
+  RowWarnVm get vm => switch (this) {
+    RowWarn.liveTable => RowWarnVm.liveTable,
+    RowWarn.noTable => RowWarnVm.noTable,
+  };
+}
+
+/// A list of conditions as the builder draws it.
+extension ConditionsRowViewVm on ConditionsRowView {
+  ConditionBuilderVm builder(String id) => ConditionBuilderVm(
+    id: id,
+    maxConditions: maxConditions,
+    maxInItems: maxInItems,
+    items: [
+      for (final i in items)
+        switch (i) {
+          ConditionOneView(:final condition) => ConditionOneVm(condition.vm),
+          ConditionGroupView(:final match, :final conditions) =>
+            ConditionGroupVm(match, [for (final x in conditions) x.vm]),
+        },
+    ],
+    columns: columns.unlock,
+    operators: [for (final o in operators) o.vm],
+    matchChoices: matchChoices.unlock,
+    match: match?.vm,
+    mode: mode?.vm,
+    expr: expr,
+    exprRow: exprRow,
+    count: count,
+    total: total,
+  );
+}
+
+extension on OperatorView {
+  OperatorVm get vm =>
+      OperatorVm(op, label, takesValue: takesValue, list: list);
+}
+
+extension on CompanionView {
+  CompanionVm get vm =>
+      CompanionVm(row: row, value: value, choices: choices.unlock);
+}
+
+extension on ConditionView {
+  ConditionVm get vm => ConditionVm(
+    column: column,
+    op: op,
+    value: value,
+    operators: [for (final o in operators) o.vm],
+    portRow: portRow,
+    port: port,
+    portOn: portOn,
+    bound: bound,
+    live: live,
+  );
 }
 
 /// How an argument is typed.
@@ -139,7 +201,12 @@ extension RowsEditorViewVm on RowsEditorView {
     id: id,
     columns: [
       for (final c in columns)
-        RowsColumnVm(c.key, c.label, choices: c.choices.unlock),
+        RowsColumnVm(
+          c.key,
+          c.label,
+          choices: c.choices.unlock,
+          suggest: c.suggest,
+        ),
     ],
     rows: [for (final r in rows) r.unlock],
   );
@@ -160,6 +227,10 @@ extension InspectorRowOf on InspectorRow {
       Disabled? off,
       String? confirm,
       RowsEditorVm? rows,
+      ConditionBuilderVm? conditions,
+      ColumnsFieldVm? columns,
+      RowWarnVm? warn,
+      bool bad = false,
       BlockFormVm? form,
       List<BlockFormVm> forms = const [],
       String? hint,
@@ -187,6 +258,12 @@ extension InspectorRowOf on InspectorRow {
         _ => null,
       },
       rows: rows,
+      conditions: conditions,
+      columns: columns,
+      role: role?.vm,
+      folded: folded,
+      warn: warn,
+      bad: bad,
       form: form,
       forms: forms,
     );
@@ -212,6 +289,8 @@ extension InspectorRowOf on InspectorRow {
         :final choices,
         :final rows,
         :final confirm,
+        :final selected,
+        :final warn,
       ) =>
         row(
           editor.vm,
@@ -220,7 +299,19 @@ extension InspectorRowOf on InspectorRow {
           choices: choices.unlock,
           rows: rows?.vm(id),
           confirm: confirm,
+          warn: warn?.vm,
+          columns: editor == ParamRowEditor.columns
+              ? ColumnsFieldVm(
+                  id: id,
+                  selected: selected.unlock,
+                  choices: choices.unlock,
+                )
+              : null,
         ),
+      final ConditionsRowView v => row(
+        FieldEditorVm.conditions,
+        conditions: v.builder(id),
+      ),
       ArgRowView(:final editor, :final value, :final on, :final choices) => row(
         editor.vm,
         value: value,
@@ -232,9 +323,10 @@ extension InspectorRowOf on InspectorRow {
         value: value,
         choices: range ? rangeChoices : const [],
       ),
-      OutputRowView(:final value, :final targets) => row(
+      OutputRowView(:final value, :final targets, :final bad) => row(
         FieldEditorVm.output,
         value: value,
+        bad: bad,
         targets: [
           for (final t in targets)
             RowTargetVm(t.block, t.field.data, word: t.field.word),

@@ -18,18 +18,33 @@ import 'flow_intents.dart';
 import 'flow_progress.dart';
 import 'flow_step_mark.dart';
 
-/// What a block is (spec §3 header chip): a point of the tree, logic, a
-/// sink, an action of the tree, an own block.
-enum BlockKindVm {
-  node('NODE'),
-  logic('FX'),
-  sink('OUT'),
-  action('ACT'),
-  my('MY');
+/// What a block is (spec §3): a point of the tree, logic, a sink, an
+/// action of the tree, an own block. It colours the header.
+enum BlockKindVm { node, logic, sink, action, my }
 
-  const BlockKindVm(this.chip);
+/// What a port of a row is, when it is not a plain value (spec §27).
+enum PortRoleVm {
+  /// A trigger port: an event or a new value fires it.
+  trigger,
 
-  final String chip;
+  /// An output of events.
+  event;
+
+  /// What the port's tooltip says.
+  String get note => switch (this) {
+    trigger => S.current.triggerFires,
+    event => S.current.eventSends,
+  };
+}
+
+/// What a block warns of in its header (spec §28).
+enum BlockWarnVm {
+  /// A table editor whose variable takes its table from a wire.
+  liveTable;
+
+  String get text => switch (this) {
+    liveTable => S.current.warnLiveTable,
+  };
 }
 
 /// How a port is drawn: absent, free (grey ring), bound (teal), bound by a
@@ -129,7 +144,12 @@ final class FieldRowVm extends Equatable {
     this.command = false,
     this.locked = false,
     this.ghost,
+    this.role,
   });
+
+  /// A trigger port (its left port is a triangle), or an output of events
+  /// (its right port is a diamond); null: a plain value, a round port.
+  final PortRoleVm? role;
 
   /// An input only its custom block feeds (`read_only`): a lock stands
   /// where its left port would be, and nothing outside binds it.
@@ -206,6 +226,7 @@ final class FieldRowVm extends Equatable {
     ghost,
     command,
     locked,
+    role,
   ];
 }
 
@@ -251,7 +272,29 @@ final class FlowBlockVm extends Equatable {
     this.openable = false,
     this.opensRow = false,
     this.step,
+    this.trigger = false,
+    this.ref,
+    this.warn,
+    this.error,
   });
+
+  /// A trigger block: it acts when a trigger port fires, and has a mark
+  /// in its header (spec §27).
+  final bool trigger;
+
+  /// The block this one names in a parameter (a table editor's variable):
+  /// the canvas draws a dashed reference line to it (spec §28).
+  final String? ref;
+  final BlockWarnVm? warn;
+
+  /// What its `error` output says; null: nothing. The block is framed in
+  /// the error colour and its header has a mark that says it.
+  final String? error;
+
+  /// Where a reference line leaves or reaches the block: the middle of
+  /// its header, on its left or right edge.
+  Offset headerEdge({required bool right}) =>
+      Offset(x + (right ? width : 0), y + headerHeight / 2);
 
   final String id;
 
@@ -326,6 +369,10 @@ final class FlowBlockVm extends Equatable {
     openable: openable,
     opensRow: opensRow,
     step: step,
+    trigger: trigger,
+    ref: ref,
+    warn: warn,
+    error: error,
   );
 
   /// The block's box on the canvas.
@@ -403,6 +450,10 @@ final class FlowBlockVm extends Equatable {
     openable,
     opensRow,
     step,
+    trigger,
+    ref,
+    warn,
+    error,
   ];
 }
 
@@ -462,7 +513,9 @@ class FlowBlockView extends StatelessWidget {
         color: c.ground2,
         borderRadius: const BorderRadius.all(Radius.circular(AppRadii.control)),
         border: .all(
-          color: vm.selected ? c.ember : (step?.line(c) ?? c.line2),
+          color: vm.selected
+              ? c.ember
+              : (vm.error != null ? c.badLine : (step?.line(c) ?? c.line2)),
           width: vm.selected ? 1.5 : 1,
         ),
         boxShadow: [
@@ -491,11 +544,29 @@ class FlowBlockView extends StatelessWidget {
               child: Row(
                 spacing: AppSpacing.sm,
                 children: [
-                  AppIconView(
-                    vm.icon,
-                    size: AppSizes.flowBlockIcon,
-                    color: ink,
+                  // The sign says its class when asked.
+                  Tooltip(
+                    message: vm.type,
+                    waitDuration: Motion.flowFieldTipWait,
+                    child: AppIconView(
+                      vm.icon,
+                      size: AppSizes.flowBlockIcon,
+                      color: ink,
+                    ),
                   ),
+                  if (vm.trigger)
+                    Tooltip(
+                      key: ValueKey('trigger-mark-${vm.id}'),
+                      message: S.current.triggerBlock,
+                      child: CustomPaint(
+                        size: const Size.square(AppSizes.flowTriggerMark),
+                        painter: _PortShape(
+                          PortRoleVm.trigger,
+                          fill: c.emberSoft,
+                          ring: c.emberSoft,
+                        ),
+                      ),
+                    ),
                   if (step != null) FlowStepMark(state: step),
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: vm.width * 0.55),
@@ -532,6 +603,26 @@ class FlowBlockView extends StatelessWidget {
                       style: mono(size: FontSizes.xs, color: c.text4),
                     ),
                   ),
+                  if (vm.error case final error?)
+                    Tooltip(
+                      message: error,
+                      child: AppIconView(
+                        AppIcon.uiCaution,
+                        key: ValueKey('block-error-${vm.id}'),
+                        size: AppSizes.flowBlockMark,
+                        color: c.bad,
+                      ),
+                    )
+                  else if (vm.warn case final warn?)
+                    Tooltip(
+                      message: warn.text,
+                      child: AppIconView(
+                        AppIcon.uiCaution,
+                        key: ValueKey('block-warn-${vm.id}'),
+                        size: AppSizes.flowBlockMark,
+                        color: c.warn,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -660,13 +751,31 @@ class _FieldRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    Widget dot(PortMark m) {
+    // [role]: the port fires (input) or sends events (output), and has a
+    // shape of its own that says so.
+    Widget dot(PortMark m, {PortRoleVm? role}) {
       final (fill, ring) = switch (m) {
         .none => (Colors.transparent, Colors.transparent),
         .free => (Colors.transparent, c.muted),
         .bound => (c.good, c.good),
         .write => (c.ember, c.ember),
       };
+      if (role != null) {
+        return Tooltip(
+          message: role.note,
+          waitDuration: Motion.flowFieldTipWait,
+          child: CustomPaint(
+            key: ValueKey('port-${role.name}-$block-${vm.id}'),
+            size: const Size.square(AppSizes.flowPort),
+            painter: _PortShape(
+              role,
+              fill: fill,
+              ring: ring,
+              ground: c.ground2,
+            ),
+          ),
+        );
+      }
       return Container(
         width: AppSizes.flowPort,
         height: AppSizes.flowPort,
@@ -808,7 +917,14 @@ class _FieldRow extends StatelessWidget {
             ),
           ),
           if (vm.inMark != PortMark.none)
-            Positioned(left: -_portInset, top: _portTop, child: dot(vm.inMark))
+            Positioned(
+              left: -_portInset,
+              top: _portTop,
+              child: dot(
+                vm.inMark,
+                role: vm.role == PortRoleVm.trigger ? vm.role : null,
+              ),
+            )
           else if (vm.locked)
             Positioned(
               left: -_portInset,
@@ -827,7 +943,10 @@ class _FieldRow extends StatelessWidget {
             Positioned(
               right: -_portInset,
               top: _portTop,
-              child: dot(vm.outMark),
+              child: dot(
+                vm.outMark,
+                role: vm.role == PortRoleVm.event ? vm.role : null,
+              ),
             ),
         ],
       ),
@@ -937,4 +1056,65 @@ class _Dashed extends CustomPainter {
   @override
   bool shouldRepaint(_Dashed old) =>
       old.color != color || old.fill != fill || old.solid != solid;
+}
+
+/// A port that is no plain value (spec §27): a trigger port is a triangle
+/// that points into the block, an output of events a diamond. Free: the
+/// outline on the block's ground; bound: filled.
+class _PortShape extends CustomPainter {
+  _PortShape(
+    this.role, {
+    required this.fill,
+    required this.ring,
+    this.ground = Colors.transparent,
+  });
+
+  final PortRoleVm role;
+  final Color fill;
+  final Color ring;
+
+  /// What a free port is filled with, so the block's edge does not show
+  /// through it.
+  final Color ground;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final path = switch (role) {
+      PortRoleVm.trigger =>
+        Path()
+          ..moveTo(1, 0.5)
+          ..lineTo(w - 0.5, h / 2)
+          ..lineTo(1, h - 0.5)
+          ..close(),
+      PortRoleVm.event =>
+        Path()
+          ..moveTo(w / 2, 0)
+          ..lineTo(w, h / 2)
+          ..lineTo(w / 2, h)
+          ..lineTo(0, h / 2)
+          ..close(),
+    };
+    canvas
+      ..drawPath(
+        path,
+        Paint()..color = fill == Colors.transparent ? ground : fill,
+      )
+      ..drawPath(
+        path,
+        Paint()
+          ..color = ring
+          ..style = .stroke
+          ..strokeJoin = .round
+          ..strokeWidth = AppSizes.flowPortLine,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_PortShape old) =>
+      old.role != role ||
+      old.fill != fill ||
+      old.ring != ring ||
+      old.ground != ground;
 }

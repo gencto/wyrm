@@ -247,6 +247,19 @@ abstract final class AppSizes {
   /// The port on the edge of a block's row.
   static const double flowPort = 10;
 
+  /// The outline of a port drawn as a shape (a trigger, an event).
+  static const flowPortLine = 1.6;
+
+  /// The trigger mark in a block's header.
+  static const double flowTriggerMark = 8;
+
+  /// A reference line of the canvas (an editor to its variable): thin,
+  /// dashed.
+  static const flowRefLine = 1.2;
+  static const double flowRefDash = 5;
+  static const double flowRefGap = 4;
+  static const double flowRefEnd = 3;
+
   /// The − / + button of a block whose fields can be added.
   static const double flowToolButton = 28;
 
@@ -298,6 +311,9 @@ abstract final class AppSizes {
   /// A block's sign in its header on the canvas, and in the inspector's
   /// head beside the block's kind.
   static const flowBlockIcon = IconSize._(16);
+
+  /// The error or warning mark at the end of a block's header.
+  static const flowBlockMark = IconSize._(14);
   static const flowInspectorHeadIcon = IconSize._(14);
 
   /// The tag before a point's name in the palette's Tree tab.

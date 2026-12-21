@@ -43,7 +43,12 @@ final class FlowCaps {
     this.trigger = false,
     this.args = false,
     this.blocks = false,
+    this.triggerPorts = false,
   });
+
+  /// `trigger {node, port}`: an event on any trigger port (spec 06 0.2.46;
+  /// a catalog that names `roles`).
+  final bool triggerPorts;
 
   /// A key may come on a port inside a scope (`params[].scope`).
   final bool scopes;
@@ -63,15 +68,16 @@ final class FlowCaps {
       other.scopes == scopes &&
       other.trigger == trigger &&
       other.args == args &&
-      other.blocks == blocks;
+      other.blocks == blocks &&
+      other.triggerPorts == triggerPorts;
 
   @override
-  int get hashCode => Object.hash(scopes, trigger, args, blocks);
+  int get hashCode => Object.hash(scopes, trigger, args, blocks, triggerPorts);
 
   @override
   String toString() =>
       'FlowCaps(scopes: $scopes, trigger: $trigger, args: $args, '
-      'blocks: $blocks)';
+      'blocks: $blocks, triggerPorts: $triggerPorts)';
 }
 
 /// The capabilities of a broker whose catalog is [types]. [libraryOff] is
@@ -82,6 +88,7 @@ FlowCaps flowCapsOf(Iterable<NodeType> types, {LibraryOff? libraryOff}) =>
       trigger: types.any((t) => t.trigger),
       args: types.any((t) => t.dynInKeys),
       blocks: libraryOff == null,
+      triggerPorts: types.any((t) => t.roles.isNotEmpty),
     );
 
 // ---------- the scope of a key from a port (ADR 0040 §1) ----------

@@ -9,18 +9,28 @@ import '../theme/radii.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'suggest_field.dart';
 
 /// One column of a [RowsEditor]: the key it writes in each row, its label,
 /// and its choices (a dropdown) or none (a text).
 final class RowsColumnVm extends Equatable {
-  const RowsColumnVm(this.key, this.label, {this.choices = const []});
+  const RowsColumnVm(
+    this.key,
+    this.label, {
+    this.choices = const [],
+    this.suggest = false,
+  });
 
   final String key;
   final String label;
   final List<String> choices;
 
+  /// [choices] are the usual values (the columns of a live table), not the
+  /// only ones: the cell is a text with them in a menu.
+  final bool suggest;
+
   @override
-  List<Object?> get props => [key, label, choices];
+  List<Object?> get props => [key, label, choices, suggest];
 }
 
 /// What [RowsEditor] draws: a list parameter of maps (`table_map_columns`
@@ -130,6 +140,21 @@ class _RowsEditorState extends State<RowsEditor> {
     final cols = widget.vm.columns;
     Widget cell(int row, RowsColumnVm col) {
       final v = _rows[row][col.key] ?? '';
+      if (col.suggest && col.choices.isNotEmpty) {
+        // The cell's field, named by its row and its key.
+        final field = 'rows-${widget.vm.id}-$row-${col.key}';
+        return SuggestField(
+          key: ValueKey(field),
+          vm: SuggestFieldVm(
+            id: field,
+            value: v,
+            choices: col.choices,
+            menuLabel: S.current.suggestPick,
+          ),
+          decoration: widget.decoration,
+          onChanged: (x) => _set(row, col.key, x),
+        );
+      }
       if (col.choices.isNotEmpty) {
         return Container(
           height: AppSizes.flowControl,

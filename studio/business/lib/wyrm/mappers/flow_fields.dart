@@ -5,6 +5,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import 'package:models/block_category.dart';
 import 'package:models/block_type.dart';
+import 'package:models/dyn_inputs.dart';
 import 'package:models/engine_port.dart';
 import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
@@ -17,6 +18,7 @@ import 'package:models/node_type.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/plain_value.dart';
 import 'package:models/port_end.dart';
+import 'package:models/port_role.dart';
 import 'package:models/port_side.dart';
 import 'package:models/port_type.dart';
 import 'package:models/quality.dart';
@@ -31,6 +33,7 @@ import 'config_text.dart';
 import 'flow_blocks.dart';
 import 'flow_canvas.dart';
 import 'flow_mapper.dart';
+import 'table_blocks.dart';
 import 'value_text.dart';
 
 export 'package:models/block_category.dart';
@@ -174,7 +177,24 @@ final class FlowField {
     this.command = false,
     this.port,
     this.readOnly = false,
+    this.role,
+    this.cond,
+    this.cell = false,
   });
+
+  /// What the catalog says the port is for (spec 06 0.2.46 `roles`): an
+  /// input that fires, an output that sends events; null: it carries a
+  /// value.
+  final PortRole? role;
+
+  /// The number of the condition whose value this input replaces
+  /// (`value.<n>`); null for any other field. The condition builder shows
+  /// it, so the inspector lists no row of its own for it.
+  final int? cond;
+
+  /// The input of a cell of a table editor (`cell.<column>`): its last
+  /// sample replaces the constant of that column.
+  final bool cell;
 
   /// Unique within the block: its kind and the engine's name for it.
   final FieldId id;
@@ -259,6 +279,9 @@ final class FlowField {
       other.operand == operand &&
       other.command == command &&
       other.port == port &&
+      other.role == role &&
+      other.cond == cond &&
+      other.cell == cell &&
       _same(other.outAliases, outAliases);
 
   static bool _same(List<String> a, List<String> b) =>
@@ -277,6 +300,8 @@ final class FlowField {
     variable,
     operand,
     command,
+    role,
+    cond,
     Object.hashAll(outAliases),
   );
 
@@ -373,7 +398,8 @@ Variadic? variadicOf(NodeType? t, FlowBlock b) {
   if (t == null ||
       param == null ||
       (t.dynOutParam != null && t.dynOutParam != param) ||
-      t.dynInKeys) {
+      t.dynInKeys ||
+      t.dynInIndex) {
     return null;
   }
   final names = b.namesOf(param) ?? t.dynInDefaults.toList();
@@ -788,10 +814,14 @@ JsonValue _constantOf(String cell) =>
 /// One key of the items of a list parameter ([listItemsOf]): the key each
 /// item map holds (`column`, `method`) and, for a choice, its choices.
 final class ListColumn {
-  const ListColumn(this.key, {this.choices = const []});
+  const ListColumn(this.key, {this.choices = const [], this.suggest = false});
 
   /// The key in each item's map, as the engine reads it.
   final String key;
+
+  /// [choices] are the usual values, not the only ones (the columns of a
+  /// live table): any other text may be typed.
+  final bool suggest;
 
   /// The values it takes; empty: any text.
   final List<String> choices;
@@ -800,6 +830,7 @@ final class ListColumn {
   bool operator ==(Object other) =>
       other is ListColumn &&
       other.key == key &&
+      other.suggest == suggest &&
       other.choices.length == choices.length &&
       [
         for (var i = 0; i < choices.length; i++) other.choices[i] == choices[i],
@@ -938,10 +969,41 @@ const outputLabelOverrides = <KnownBlock, Map<EnginePort, FieldWord>>{
 /// pin still puts them on the block.
 const inspectorOnly = <KnownBlock, Set<BlockCfgKey>>{
   KnownBlock.loadHistory: {BlockCfgKey.limit, BlockCfgKey.timeZone},
+  // An engine before spec 06 0.2.46: its filter has the script alone.
+  // Since then a block with conditions keeps its script in the builder.
   KnownBlock.tableFilter: {BlockCfgKey.expr},
-  KnownBlock.tableRemoveRows: {BlockCfgKey.expr},
-  KnownBlock.tableEditRows: {BlockCfgKey.expr},
 };
+
+/// The parameters the condition builder of a block shows inside itself
+/// (ADR 0077 §3): how its conditions join, what the filter does with the
+/// rows that pass, and the advanced expression.
+const conditionCompanions = <BlockCfgKey>{
+  BlockCfgKey.match,
+  BlockCfgKey.mode,
+  BlockCfgKey.expr,
+};
+
+/// Whether blocks of [t] have a list of conditions ([isConditions]).
+bool hasConditions(NodeType? t) => t?.params.any(isConditions) ?? false;
+
+/// Whether the input [port] of a block of [t] fires (spec 06 0.2.46
+/// `roles`). A catalog from before 0.2.46 names no roles: there the
+/// command inputs ([commandInputs]) and the `trigger` of a type the engine
+/// runs by hand count.
+PortRole? inputRoleOf(NodeType t, BlockType type, String port) {
+  if (t.roles.isNotEmpty || t.nature != null) {
+    return t.roles[port] == PortRole.trigger ? PortRole.trigger : null;
+  }
+  final engine = t.knownInputs[port];
+  return isCommandInput(type, engine) ||
+          (engine == EnginePort.trigger && t.trigger)
+      ? PortRole.trigger
+      : null;
+}
+
+/// Whether the output [port] of a block of [t] sends events.
+PortRole? outputRoleOf(NodeType t, String port) =>
+    t.roles[port] == PortRole.event ? PortRole.event : null;
 
 /// Parameters of which the engine needs one or the other: both are rows
 /// of the block, though neither has a default.
@@ -1229,9 +1291,30 @@ List<FlowField> fieldsOf(
   final operands = operandPortsOf(t, b).toSet();
   // An `invoke` argument is a field of its own kind (`arg:<name>`), not a
   // variable input.
-  final dynIns = t.dynInKeys
-      ? const <String>[]
-      : ports.inputs.where((p) => !t.inputs.contains(p)).toList();
+  final families = dynFamiliesOf(t);
+  bool ofFamily(String p, DynInputs f) => p.startsWith(f.prefix);
+  final dynIns = [
+    for (final p in ports.inputs)
+      if (!t.inputs.contains(p) &&
+          !families.any((f) => (f.keys || f.index) && ofFamily(p, f)))
+        p,
+  ];
+  // The value of a condition (`value.<n>`) and the cell of a table editor
+  // (`cell.<column>`) are inputs of their own: the constant each replaces
+  // stays in its parameter.
+  final conds = {
+    for (final f in families)
+      if (f.index)
+        for (final c in flatConditionsOf(b.param(f.param)))
+          '${f.prefix}${c.index}': c,
+  };
+  final cellIns = [
+    for (final f in families)
+      if (f.keys && (t.params.where((p) => p.name == f.param).any(isCellMap)))
+        for (final k in b.portNamesOf(f.param) ?? const <String>[])
+          (port: '${f.prefix}$k', column: k),
+  ];
+  final builder = hasConditions(t);
   final instance = b.type is CustomType;
   final behaves = behavesOf(t);
   // The key field that takes a wire inside a scope (ADR 0040 §1).
@@ -1274,7 +1357,8 @@ List<FlowField> fieldsOf(
 
   final params = <FlowField>[
     for (final p in t.params)
-      if (!dynParams.contains(p.name) && !_otherFormParam(b, p.key, edges))
+      if ((!dynParams.contains(p.name) || isConditions(p) || isCellMap(p)) &&
+          !_otherFormParam(b, p.key, edges))
         FlowField(
           id: FieldId.param(p.name),
           name: p.name,
@@ -1300,6 +1384,11 @@ List<FlowField> fieldsOf(
               false,
             (_, final k) when inspectorOnly[known]?.contains(k) ?? false =>
               false,
+            // A list of conditions, a map of cells and a list of maps are
+            // typed in the inspector, a line per item; the expression of
+            // a condition builder is its advanced form.
+            _ when isConditions(p) || isCellMap(p) || isItemRows(p) => false,
+            (_, BlockCfgKey.expr) when builder => false,
             (_, final k) =>
               !node &&
                   !(role == BlockRole.action &&
@@ -1319,7 +1408,13 @@ List<FlowField> fieldsOf(
   ];
   FlowField input(String port, {required bool variable, int index = 0}) {
     final engine = t.knownInputs[port];
-    final command = !variable && isCommandInput(b.type, engine);
+    final role = variable ? null : inputRoleOf(t, b.type, port);
+    // A port that fires is a button a sample presses; the `trigger` of a
+    // block is its own row (`Run` in the inspector).
+    final command =
+        !variable &&
+        (isCommandInput(b.type, engine) ||
+            role == PortRole.trigger && engine != EnginePort.trigger);
     final name = port.startsWith(t.dynInPrefix)
         ? port.substring(t.dynInPrefix.length)
         : port;
@@ -1357,6 +1452,7 @@ List<FlowField> fieldsOf(
           : (command ? null : inEcho[port]),
       outAliases: [if (command) ?inEcho[port]],
       command: command,
+      role: role,
       operand: operands.contains(port),
       // The action block runs on its trigger: the older `in` stays in
       // the inspector. A `set` is its point; its trigger is set there too.
@@ -1370,6 +1466,29 @@ List<FlowField> fieldsOf(
   final fixed = [for (final p in fixedIns) input(p, variable: false)];
   final dyn = [
     for (final (i, p) in dynIns.indexed) input(p, variable: true, index: i),
+    // Off the block until a wire or a pin puts them there.
+    for (final c in cellIns)
+      FlowField(
+        id: FieldId.input(c.port),
+        name: c.port,
+        label: FieldLabel.text(c.column),
+        kind: .input,
+        inPort: c.port,
+        onBlock: false,
+        cell: true,
+      ),
+    for (final MapEntry(key: port, value: c) in conds.entries)
+      FlowField(
+        id: FieldId.input(port),
+        name: port,
+        label: c.column.isEmpty
+            ? FieldLabel.numbered(FieldWord.value, c.index + 1)
+            : FieldLabel.text('${c.column} ${operatorLabel(c.op)}'.trim()),
+        kind: .input,
+        inPort: port,
+        onBlock: false,
+        cond: c.index,
+      ),
   ];
   // An action's arguments: the keys of `args`, each a field with the port
   // `arg.<name>` where the engine has it (ADR 0040 §2), then the
@@ -1421,6 +1540,7 @@ List<FlowField> fieldsOf(
           ),
           kind: .output,
           outPort: p,
+          role: outputRoleOf(t, p),
           onBlock: switch (t.knownOutputs[p]) {
             // A refused key says why on `error`: a row once a wire feeds
             // the key.

@@ -632,6 +632,8 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
         base.fields,
         l.of(b),
         customBlocks: base.caps.blocks,
+        triggerPorts: base.caps.triggerPorts,
+        liveOf: l.of,
         runOff: runOffOf(
           b,
           caps: base.caps,

@@ -15,11 +15,13 @@ import 'package:business/wyrm/mappers/flow_fields.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/foundation.dart';
 import 'package:models/block_glyph.dart';
+import 'package:models/block_nature.dart';
 import 'package:models/field_id.dart';
 import 'package:models/flow_edit.dart';
 import 'package:models/palette_entry.dart';
 import 'package:models/palette_tab.dart';
 import 'package:models/port_end.dart';
+import 'package:models/port_role.dart';
 import 'package:models/undo_kind.dart';
 import 'package:models/undo_tag.dart';
 import 'package:ui/flows/bind_refusal.dart';
@@ -470,6 +472,7 @@ extension RowViewVm on RowView {
     editScope: editScope,
     command: command,
     locked: locked,
+    role: role?.vm,
   );
 }
 
@@ -498,7 +501,26 @@ extension BlockViewVm on BlockView {
     rows: [for (final r in rows) r.vm],
     variadic: variadic?.vm,
     step: step?.state.vm,
+    trigger: nature == BlockNature.trigger,
+    ref: ref,
+    warn: warn?.vm,
+    error: error,
   );
+}
+
+/// What a block warns of.
+extension BlockWarnOf on BlockWarn {
+  BlockWarnVm get vm => switch (this) {
+    BlockWarn.liveTable => BlockWarnVm.liveTable,
+  };
+}
+
+/// What a port is, when it is no plain value.
+extension PortRoleOf on PortRole {
+  PortRoleVm get vm => switch (this) {
+    PortRole.trigger => PortRoleVm.trigger,
+    PortRole.event => PortRoleVm.event,
+  };
 }
 
 /// A wire on the canvas.
