@@ -142,7 +142,8 @@ void main() {
     passwordEveryDays: 30,
     keyShown: true,
     keyAdded: DateTime(2026, 12, 3),
-    lastUsed: DateTime(2026, 12, 21, 9),
+    // told as an age: a fixed date would change the frame with the clock
+    lastUsed: DateTime.now().subtract(const Duration(hours: 2, minutes: 5)),
     version: '1.0',
     via: 'Microsoft Entra ID',
     sso: const SsoMethodData(
