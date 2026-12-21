@@ -1063,6 +1063,86 @@ async fn perf_h_put_scan() {
     drop(subs);
     drop(pubs);
     s.close().await.unwrap();
+
+    // Delivery to another session of the same runtime (the gateway's own sessions): the
+    // 1000 hot keys followed there, beside 0 to 255 subscribers of keys no put matches.
+    let mut zc = zenoh::Config::default();
+    zc.insert_json5("mode", r#""router""#).unwrap();
+    zc.insert_json5("listen/endpoints", "[]").unwrap();
+    zc.insert_json5("scouting/multicast/enabled", "false")
+        .unwrap();
+    let mut rt = zenoh::internal::runtime::RuntimeBuilder::new(zc)
+        .build()
+        .await
+        .unwrap();
+    rt.start().await.unwrap();
+    let from = zenoh::session::init(rt.clone().into()).await.unwrap();
+    let mut pubs = Vec::with_capacity(keys.len());
+    for k in &keys {
+        pubs.push(from.declare_publisher(k.clone()).await.unwrap());
+    }
+    let n = Arc::new(AtomicU64::new(0));
+    let mut sessions = Vec::new();
+    let mut hot = Vec::new();
+    for per in [0usize, 255] {
+        for (on, chunk) in keys.chunks(250).enumerate() {
+            if sessions.len() <= on {
+                sessions.push(zenoh::session::init(rt.clone().into()).await.unwrap());
+            }
+            let to = &sessions[on];
+            if hot.len() < keys.len() {
+                for k in chunk {
+                    let n2 = n.clone();
+                    hot.push(
+                        to.declare_subscriber(k.clone())
+                            .callback(move |_| {
+                                n2.fetch_add(1, Ordering::Relaxed);
+                            })
+                            .await
+                            .unwrap(),
+                    );
+                }
+            }
+            for i in 0..per {
+                hot.push(
+                    to.declare_subscriber(format!("wy/{SITE}/downstream/cold/s{on}/p{i}/~val"))
+                        .callback(|_| {})
+                        .await
+                        .unwrap(),
+                );
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let n0 = n.load(Ordering::Relaxed);
+        let u0 = Usage::read();
+        let t0 = Instant::now();
+        let mut puts = 0u64;
+        while t0.elapsed() < Duration::from_secs(2) {
+            for p in &pubs {
+                p.put(payload.clone()).await.unwrap();
+            }
+            puts += keys.len() as u64;
+        }
+        let wall = t0.elapsed();
+        let u1 = Usage::read();
+        println!(
+            "{}",
+            Perf::new(&format!(
+                "zenoh/put_scan/to_other_session/{per}_idle_subs_each"
+            ))
+            .per_s(puts as f64 / wall.as_secs_f64())
+            .num("ns_per_put", wall.as_nanos() as f64 / puts as f64)
+            .cpu_pct(u1.cpu_pct_since(&u0))
+            .field("delivered", n.load(Ordering::Relaxed) - n0)
+            .note("declared publishers; each key followed on one of 4 other sessions")
+        );
+    }
+    drop(hot);
+    drop(pubs);
+    for s in sessions {
+        s.close().await.unwrap();
+    }
+    from.close().await.unwrap();
 }
 
 /// `n` gateway `subscribe` streams of single points of `keys`, opened over `conns` (64

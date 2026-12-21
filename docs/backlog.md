@@ -2109,7 +2109,18 @@ no put matches; M4 Max, release):
 | 5 000 | 150 µs | 86 ns |
 | 10 000 | 318 µs | 96 ns |
 
-That is about 30 ns per subscriber for each put by key string. At 20 000 puts/s, 1 000
+The same, put on declared publishers of one session and followed on 4 other sessions of
+the same runtime (250 hot keys each), the way the gateway's own sessions receive:
+
+| Idle subscribers beside them on each receiving session | Put, delivered to the other session |
+|---|---|
+| 0 | 162 ns |
+| 255 | 165 ns |
+
+So a receiving session does not scan its subscribers: the router sends each sample under
+the key the subscriber's session declared (`Resource::get_best_key`), and the session
+reads that key's own subscribers. The bound of 256 streams per session costs nothing per
+delivered sample. That is about 30 ns per subscriber for each put by key string. At 20 000 puts/s, 1 000
 streams cost 0.55 s of CPU each second.
 
 **The fix.** The gateway puts its `list` and `subscribe` streams on sessions of its own
@@ -2137,7 +2148,7 @@ other builds running, load 5–17):
 |---|---|---|---|
 | `mockdev` (puts by key string) | 0 | 30.2 / 30.4 %, 20.0k/s, 2.35 ms | 30.5 / 35.3 %, 20.0k/s, 2.33 ms |
 | `mockdev` | 1 000 | **145 / 108 %**, 20.0k / **18.6k/s**, 0.11 / 10.2 ms | 31.0 / 32.7 %, 20.0k/s, 2.33 / 2.58 ms |
-| `mockdev` | 5 000 | **150 / 163 %, 7.7k / 8.2k/s** (the link cannot put faster: 61 % of its samples not made), 1.17 / 1.34 ms | 22.3 / 35.9 %, 20.1k/s, 4.23 / 2.59 ms |
+| `mockdev` | 5 000 | **150 / 163 %, 7.7k / 8.2k/s** received (the link's puts take 150 µs each), 1.17 / 1.34 ms | 22.3 / 35.9 %, 20.1k/s, 4.23 / 2.59 ms |
 | `mock` (declared publishers) | 0 / 1 000 / 5 000 | 10.4 / 5.8 / 8.5 %; 10.6 / 9.5 / 12.1 % | 5.4 / 5.0 / 5.8 %; 10.8 / 10.7 / 9.6 % |
 
 Opening 1 000 streams took 131–160 ms before and 82–89 ms after: a new subscriber is
@@ -2145,18 +2156,32 @@ also checked against every resource of its session, and the broker's session hol
 per declared publisher. Opening 5 000 took 2.5 s in both builds: the per-user request
 limit (100/s) sets that time.
 
+Then one gateway stream per hot point (1 000 streams on 16 sockets), every sample a
+frame to a client; CPU as above, frames/s, frame latency p99, no frame lost in any run:
+
+| Hot link | Before: CPU, frames/s, p99 | After: CPU, frames/s, p99 |
+|---|---|---|
+| `mockdev` | **195 / 199 %, 17.2k / 17.4k/s**, 3.15 / 0.17 ms | 55.2 / 39.5 / 57.9 %, 20.0k/s, 1.01 / 0.21 / 0.29 ms |
+| `mock` | 26.8 / 17.6 %, 20.0k/s, 3.51 / 0.33 ms | 38.5 / 36.4 / 28.3 %, 20.0k/s, 2.20 / 2.25 / 3.03 ms |
+
 What the change costs: a sample to a gateway stream now goes through the router to the
 stream's session, not to a local callback of the broker's session. `perf_f_gateway`
 (10 WebSockets, each a `subscribe` of the mock's whole tree, 100k frames/s; four runs of
 each build, alternated): CPU 37.9–43.8 % (mean 40.8 %) before, 40.9–49.3 % (mean
 46.1 %) after; p50 0.58–0.79 ms before, 0.41–0.45 ms after; p99 1.6–3.9 ms before,
 1.3–1.8 ms after; no loss in either build. That is about 0.5 µs more CPU per delivered
-sample. It does not depend on how many streams are open. The old cost grew with the
-streams for each put, delivered or not.
+sample. With per-point streams of the `mock` link (declared publishers) the after runs
+took about 12 points more CPU at 20k frames/s (mean 34.4 % against 22.2 %; the runs
+spread widely). It does not depend on how many streams are open: the microbench above
+finds no change with 255 idle subscribers on each receiving session. The old cost grew
+with the streams for each put, delivered or not, and the framework drivers and portable
+links all put by key string.
 
 On the board this needs its own run (as for ADR 0054, an M4 Max hides some costs that a
 Cortex-A72 shows): `perf_h_put_scan` and `perf_h_gateway_points` with the two builds
-alternated, and `perf_f_gateway` for the delivery cost. Not yet run.
+alternated, and `perf_f_gateway` for the delivery cost. Not yet run. Not tested: a
+gateway stream of a downstream site's key through the pool (the e2e tests of peers use
+`WyrmClient`, not the gateway).
 
 Not done, an option: `LinkCtx::update_sample` could put through a declared key per
 point (a `KeyExpr` declared once and kept with the node). That would end the scan for
