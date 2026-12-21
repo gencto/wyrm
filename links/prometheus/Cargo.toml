@@ -16,6 +16,7 @@ bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
 process = ["wyrm-link-sdk/process"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["tls"] }
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }

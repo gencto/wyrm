@@ -46,13 +46,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::debug;
-use wyrm_core::meta::{ActionResult, Editor, ParamMeta, Writable};
+use wyrm_core::meta::{ActionResult, Editor, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 use wyrm_link_sdk::driver::{
     Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
-use wyrm_link_sdk::{LinkError, Secret};
+use wyrm_link_sdk::{Args, LinkError, Secret};
 
 /// The `prometheus` link: the framework running [`PrometheusDriver`].
 pub type Prometheus = Framework<PrometheusDriver>;
@@ -494,7 +494,7 @@ impl Transport {
         let tls = if c.url.tls {
             Some(
                 http::tls_config(&c.ca_pem, &c.cert_pem, &c.key_pem, c.insecure_skip_verify)
-                    .map_err(DriverError::Transport)?,
+                    .map_err(|e| DriverError::Transport(e.to_string()))?,
             )
         } else {
             None
@@ -508,7 +508,7 @@ impl Transport {
             c.max_body_mib as usize * 1024 * 1024,
             Duration::from_millis(c.timeout_ms.into()),
         )
-        .map_err(DriverError::Transport)?;
+        .map_err(|e| DriverError::Transport(e.to_string()))?;
         Ok(Self {
             client,
             scrape_every: Duration::from_secs_f64(c.scrape_s),
@@ -634,7 +634,9 @@ impl Transport {
                 if flag.load(Ordering::Relaxed) {
                     return Err(gone());
                 }
-                let body = f.decode(max_body, &flag).map_err(Parsed::Decode)?;
+                let body = f
+                    .decode(max_body, &flag)
+                    .map_err(|e| Parsed::Decode(e.to_string()))?;
                 if flag.load(Ordering::Relaxed) {
                     return Err(gone());
                 }
@@ -976,24 +978,11 @@ impl Driver for PrometheusDriver {
             Level::Connection => vec![(
                 "list_series",
                 // Commissioning: it may scrape and holds the connection.
-                ActionMeta::new()
+                ListSeries::action()
                     .level(Perm::Config)
                     .display("List series")
                     .timeout_ms(LIST_ACTION_MS)
-                    .result(ActionResult::Type(TypeCode::Map))
-                    .param(
-                        "match",
-                        ParamMeta::of(TypeCode::String)
-                            .display("Match")
-                            .placeholder("node_cpu_seconds_total{mode=\"idle\"}")
-                            .description("selector; empty = every series"),
-                    )
-                    .param(
-                        "limit",
-                        ParamMeta::of(TypeCode::Number)
-                            .display("Limit")
-                            .description("at most this many series (1…10000)"),
-                    ),
+                    .result(ActionResult::Type(TypeCode::Map)),
             )],
             Level::Device => Vec::new(),
         }
@@ -1025,26 +1014,34 @@ impl Driver for PrometheusDriver {
     }
 }
 
+/// `list_series {match?, limit = 200}`.
+#[derive(Args)]
+struct ListSeries {
+    #[param(
+        name = "match",
+        display = "Match",
+        placeholder = "node_cpu_seconds_total{mode=\"idle\"}",
+        desc = "selector; empty = every series"
+    )]
+    selector: Option<String>,
+    #[param(
+        display = "Limit",
+        desc = "at most this many series (1…10000)",
+        min = 1,
+        max = 10_000
+    )]
+    limit: Option<u64>,
+}
+
 /// `list_series {match?, limit = 200}`: series of the last scrape.
 async fn list_series(t: &mut Transport, args: &Value) -> Result<Value, LinkError> {
-    let empty = BTreeMap::new();
-    let args = match args {
-        Value::Map(m) => m,
-        _ => &empty,
+    let a = ListSeries::decode(args.clone())?;
+    let sel = match &a.selector {
+        None => Selector::default(),
+        Some(s) => Selector::parse(s).map_err(|e| bad("match", e))?,
     };
-    let sel = match args.get("match") {
-        None | Some(Value::Null) => Selector::default(),
-        Some(Value::Str(s)) => Selector::parse(s).map_err(|e| bad("match", e))?,
-        Some(_) => return Err(bad("match", "expected a selector string")),
-    };
-    let limit = match args.get("limit") {
-        None | Some(Value::Null) => 200,
-        Some(v) => v
-            .to_int::<usize>()
-            .ok()
-            .filter(|x| (1..=10_000).contains(x))
-            .ok_or_else(|| bad("limit", "an integer 1…10000"))?,
-    };
+    // within 1…10000 by the declared bounds
+    let limit = usize::try_from(a.limit.unwrap_or(200)).map_err(|e| bad("limit", e.to_string()))?;
     if let Err(e) = t.ensure(None).await {
         return Err(match e {
             DriverError::Transport(e) => LinkError::new(Status::Disconnected, e),
