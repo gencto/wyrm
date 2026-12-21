@@ -706,7 +706,11 @@ class LogInScreen extends StatelessWidget {
           title: why == FallbackWhy.lockedOut
               ? s.unlockLockoutTitle(name)
               : s.unlockCancelTitle(name),
-          text: s.unlockFallbackText(name),
+          // an OpenID Connect account has no password here: its button
+          text: switch (u.sso) {
+            final m? => s.unlockFallbackSso(m.label, name),
+            null => s.unlockFallbackText(name),
+          },
         ),
       },
       UnlockForm.changed => UnlockNoticeVm(
@@ -755,9 +759,11 @@ class LogInScreen extends StatelessWidget {
         role: role == null ? '' : s.unlockRoleOn(role, u.site),
         host: u.withStandby ? s.unlockPlusStandby(u.host) : u.host,
         tone: u.down ? Tone.bad : Tone.good,
-        last: switch (u.via) {
-          final via? => s.unlockVia(last, via),
-          null => last,
+        last: switch ((u.via, u.lastUsed, u.sso)) {
+          // a key never used, of an account with no password here
+          (final via?, null, _?) => s.unlockViaOnly(via),
+          (final via?, _, _) => s.unlockVia(last, via),
+          (null, _, _) => last,
         },
       ),
       password: !bio && sso == null,
@@ -801,7 +807,10 @@ class LogInScreen extends StatelessWidget {
     return switch (u.signedOut) {
       SignedOutWhy.removed => UnlockNoticeVm(
         title: s.unlockRemovedTitle,
-        text: s.unlockRemovedText(where, name),
+        text: switch (u.sso) {
+          final m? => s.unlockRemovedSso(where, m.label, name),
+          null => s.unlockRemovedText(where, name),
+        },
         tone: Tone.bad,
       ),
       SignedOutWhy.passwordDue => switch (u.sso) {
@@ -824,12 +833,18 @@ class LogInScreen extends StatelessWidget {
       ),
       SignedOutWhy.devicesOff => UnlockNoticeVm(
         title: s.unlockOffTitle(u.site),
-        text: s.unlockOffText,
+        text: switch (u.sso) {
+          final m? => s.unlockOffSso(m.label),
+          null => s.unlockOffText,
+        },
         tone: Tone.bad,
       ),
       SignedOutWhy.unknown || null => UnlockNoticeVm(
         title: s.unlockUnknownTitle(u.site),
-        text: s.unlockUnknownText(where, name),
+        text: switch (u.sso) {
+          final m? => s.unlockUnknownSso(where, m.label, name),
+          null => s.unlockUnknownText(where, name),
+        },
         tone: Tone.bad,
       ),
     };

@@ -322,8 +322,10 @@ void main() {
       SsoMethodData? sso,
       String? via,
       SignedOutWhy? why,
+      FallbackWhy? fallback,
     }) => UnlockData(
       form: form,
+      fallback: fallback,
       method: UnlockMethod.touchId,
       os: DeviceOs.mac,
       site: 'plant',
@@ -349,7 +351,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('password · via Microsoft Entra ID'), findsOneWidget);
+      expect(find.text('via Microsoft Entra ID'), findsOneWidget);
       expect(
         find.text('Sign in with Microsoft Entra ID instead'),
         findsOneWidget,
@@ -381,6 +383,57 @@ void main() {
       expect(find.byType(LogInButton), findsNothing);
       await t.tap(find.text('Continue with Microsoft Entra ID'));
       expect(taps.sso, ['entra']);
+    });
+
+    testWidgets('no notice of an OpenID Connect account asks for a password', (
+      t,
+    ) async {
+      String? noticeOf(UnlockForm form, {SignedOutWhy? why}) {
+        final w = <SignedOutWhy?, String>{
+          null:
+              'Sign in with Microsoft Entra ID. Touch ID stays on for the '
+              'next time.',
+          SignedOutWhy.removed:
+              'An administrator removed this Mac from '
+              'your devices. Sign in with Microsoft Entra ID; you can turn '
+              'Touch ID on again after.',
+          SignedOutWhy.devicesOff:
+              'An administrator turned devices off on '
+              'this gateway. Studio removed its key; sign in with Microsoft '
+              'Entra ID.',
+          SignedOutWhy.unknown:
+              'The gateway has no record of this Mac any '
+              'more. Sign in with Microsoft Entra ID; you can turn Touch ID '
+              'on again after.',
+        };
+        return w[why];
+      }
+
+      for (final (form, why) in [
+        (UnlockForm.fallback, null),
+        (UnlockForm.signedOut, SignedOutWhy.removed),
+        (UnlockForm.signedOut, SignedOutWhy.devicesOff),
+        (UnlockForm.signedOut, SignedOutWhy.unknown),
+      ]) {
+        await show(
+          t,
+          signIn(
+            unlock: unlock(
+              form,
+              sso: entra,
+              via: 'Microsoft Entra ID',
+              why: why,
+              fallback: FallbackWhy.lockedOut,
+            ),
+          ),
+        );
+        expect(
+          find.text(noticeOf(form, why: why)!),
+          findsOneWidget,
+          reason: '$why',
+        );
+        expect(find.textContaining('password'), findsNothing, reason: '$why');
+      }
     });
 
     testWidgets('a directory account keeps the password, via its label', (

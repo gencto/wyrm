@@ -495,10 +495,17 @@ class _AccountCard extends StatelessWidget {
               ],
             ),
           ),
-          Text(
-            vm.last,
-            textAlign: .right,
-            style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+          // A long line (`Touch ID · now · via Microsoft Entra ID`) wraps
+          // instead of cutting the name and the host down to a few letters.
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: AppSizes.accountLast),
+            child: Text(
+              vm.last,
+              textAlign: .right,
+              maxLines: 2,
+              overflow: .ellipsis,
+              style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+            ),
           ),
         ],
       ),

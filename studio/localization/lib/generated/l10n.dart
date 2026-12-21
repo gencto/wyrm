@@ -25706,6 +25706,16 @@ class S {
     );
   }
 
+  /// `via {method}`
+  String unlockViaOnly(Object method) {
+    return Intl.message(
+      'via $method',
+      name: 'unlockViaOnly',
+      desc: '',
+      args: [method],
+    );
+  }
+
   /// `Sign in with {label} instead`
   String unlockUseSso(Object label) {
     return Intl.message(
@@ -25733,6 +25743,46 @@ class S {
       name: 'unlockDueSsoText',
       desc: '',
       args: [days, label, name],
+    );
+  }
+
+  /// `Sign in with {label}. {name} stays on for the next time.`
+  String unlockFallbackSso(Object label, Object name) {
+    return Intl.message(
+      'Sign in with $label. $name stays on for the next time.',
+      name: 'unlockFallbackSso',
+      desc: '',
+      args: [label, name],
+    );
+  }
+
+  /// `An administrator removed {device} from your devices. Sign in with {label}; you can turn {name} on again after.`
+  String unlockRemovedSso(Object device, Object label, Object name) {
+    return Intl.message(
+      'An administrator removed $device from your devices. Sign in with $label; you can turn $name on again after.',
+      name: 'unlockRemovedSso',
+      desc: '',
+      args: [device, label, name],
+    );
+  }
+
+  /// `An administrator turned devices off on this gateway. Studio removed its key; sign in with {label}.`
+  String unlockOffSso(Object label) {
+    return Intl.message(
+      'An administrator turned devices off on this gateway. Studio removed its key; sign in with $label.',
+      name: 'unlockOffSso',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `The gateway has no record of {device} any more. Sign in with {label}; you can turn {name} on again after.`
+  String unlockUnknownSso(Object device, Object label, Object name) {
+    return Intl.message(
+      'The gateway has no record of $device any more. Sign in with $label; you can turn $name on again after.',
+      name: 'unlockUnknownSso',
+      desc: '',
+      args: [device, label, name],
     );
   }
 

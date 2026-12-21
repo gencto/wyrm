@@ -1,0 +1,173 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ui/indicators/app_icon.dart';
+import 'package:ui/indicators/device_os.dart';
+import 'package:ui/indicators/unlock_method.dart';
+import 'package:ui/pages/access_page.dart';
+import 'package:ui/pages/log_in_data.dart';
+import 'package:ui/pages/system_data.dart';
+import 'package:ui/pages/system_screen.dart';
+
+import '../frames/harness.dart';
+import '../frames/sign_in.dart';
+
+/// The parts of company sign-in (company-signin.md §1, §2) that no board
+/// draws and no golden showed until #269: the Source column of Access ›
+/// Users, the System card of access requests, and *Welcome back* of an
+/// OpenID Connect account (the card says *via* the method, and its button
+/// stands where a password would be asked).
+void main() {
+  if (!Platform.isMacOS) {
+    test('goldens', () {}, skip: 'goldens are compared on macOS');
+    return;
+  }
+  setUpAll(() => S.load(const Locale('en')));
+
+  void none() {}
+
+  Future<void> shoot(
+    WidgetTester tester,
+    String name,
+    Widget page, {
+    Size size = const Size(1440, 1000),
+    double ratio = 2,
+  }) async {
+    tester.view.physicalSize = size * ratio;
+    tester.view.devicePixelRatio = ratio;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(frame(page));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 4000));
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('$name.png'));
+  }
+
+  testWidgets('Access › Users, the Source column', (t) {
+    const company = UserRowVm(
+      name: 'olena.k',
+      roles: ['engineer'],
+      source: 'Microsoft Entra ID',
+    );
+    return shoot(
+      t,
+      'access_users_source',
+      AccessPage(
+        vm: const AccessVm(
+          site: 'plant',
+          tab: AccessView.users,
+          users: [
+            UserRowVm(name: 'admin', roles: ['admin'], devices: 1),
+            company,
+            UserRowVm(
+              name: 'taras',
+              roles: ['operator'],
+              devices: 2,
+              source: 'CORP',
+            ),
+          ],
+          picked: PickedUserVm(user: company),
+        ),
+        onTab: (_) {},
+        onUser: (_) {},
+        onAddUser: () {},
+        onAddGrant: () {},
+        onPick: (_) {},
+        onSignIn: (_) {},
+      ),
+    );
+  });
+
+  testWidgets(
+    'System, the card of access requests',
+    (t) => shoot(
+      t,
+      'system_access_requests',
+      SystemScreen(
+        vm: const SystemScreenVm(
+          site: 'plant',
+          attention: [SysAccessRequests(2), SysNoStandby()],
+        ),
+        onTab: (_) {},
+        onReadBackups: () {},
+        onTile: (_) {},
+        onAttention: (_) {},
+        onMeasure: (_) {},
+        onTrafficWindow: (_, _) {},
+        onTrafficFollow: none,
+        onTrafficReset: none,
+        onBanner: none,
+        onGuide: (_) {},
+        onSource: (_) {},
+        onLevel: (_) {},
+        onFilter: (_) {},
+        onLines: (_) {},
+        onAround: (_) {},
+        onAuto: (_) {},
+        onGetLog: none,
+        onCopyLog: none,
+        onSaveLog: none,
+        onLogLevel: (_) {},
+        onClear: none,
+        onPutProfile: none,
+        onRemoveProfile: (_) {},
+        onCopyCommand: (_) {},
+        onBrokerUpdate: none,
+        onBackUp: none,
+        onRestore: none,
+        onOpenBackup: (_) {},
+        onElsewhere: (_) {},
+      ),
+      size: const Size(1364, 944),
+      ratio: 1,
+    ),
+  );
+
+  UnlockData oidc(UnlockForm form, {FallbackWhy? fallback}) => UnlockData(
+    form: form,
+    fallback: fallback,
+    method: UnlockMethod.touchId,
+    os: DeviceOs.mac,
+    site: 'plant',
+    user: 'olena.k',
+    role: 'engineer',
+    host: 'plant.corp.example:8446',
+    withStandby: false,
+    down: false,
+    passwordEveryDays: 30,
+    keyShown: true,
+    keyAdded: DateTime(2026, 12, 3),
+    lastUsed: DateTime(2026, 12, 21, 9),
+    version: '1.0',
+    via: 'Microsoft Entra ID',
+    sso: const SsoMethodData(
+      id: 'entra',
+      label: 'Microsoft Entra ID',
+      icon: AppIcon.markMicrosoft,
+    ),
+  );
+
+  testWidgets(
+    'Welcome back of an OpenID Connect account',
+    (t) => shoot(
+      t,
+      'unlock_welcome_oidc',
+      signIn(unlock: oidc(UnlockForm.unlock)),
+    ),
+  );
+
+  testWidgets(
+    'Welcome back of an OpenID Connect account, the fallback',
+    (t) => shoot(
+      t,
+      'unlock_fallback_oidc',
+      signIn(
+        unlock: oidc(UnlockForm.fallback, fallback: FallbackWhy.lockedOut),
+      ),
+    ),
+  );
+}
