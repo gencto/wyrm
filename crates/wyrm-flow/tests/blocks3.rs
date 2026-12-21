@@ -713,7 +713,7 @@ async fn a_join_never_overwrites_a_left_column() {
         ("unit", "MW".into()),
     ]);
     assert_eq!(joined("left", &[]), [pump.clone(), fan.clone()]);
-    assert_eq!(joined("inner", &[]), [pump.clone()]);
+    assert_eq!(joined("inner", &[]), std::slice::from_ref(&pump));
     assert_eq!(joined("right", &[]), [pump.clone(), boiler.clone()]);
     assert_eq!(joined("full", &[]), [pump, fan, boiler]);
     // `rename` keeps the right column, under another name
