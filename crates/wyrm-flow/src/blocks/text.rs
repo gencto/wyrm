@@ -10,39 +10,32 @@ use wyrm_core::Value;
 /// The longest JSON text `json_parse` reads and `json_stringify` makes, bytes.
 pub const MAX_JSON: usize = 256 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Op {
-    Left,
-    Right,
-    Trim,
-    Base64Encode,
-    Base64Decode,
-    UrlEncode,
-    UrlDecode,
-    ToCamelCase,
-    FromCamelCase,
-    Hash,
-    JsonParse,
-    JsonStringify,
+wyrm_core::name_enum! {
+    /// A text or codec block, by its type name.
+    pub(super) enum Op as "text block" without codec {
+        Left => "left",
+        Right => "right",
+        Trim => "trim",
+        Base64Encode => "base64_encode",
+        Base64Decode => "base64_decode",
+        UrlEncode => "url_encode",
+        UrlDecode => "url_decode",
+        ToCamelCase => "to_camel_case",
+        FromCamelCase => "from_camel_case",
+        Hash => "hash",
+        JsonParse => "json_parse",
+        JsonStringify => "json_stringify",
+    }
 }
 
-pub(super) const OPS: &[(&str, Op)] = &[
-    ("left", Op::Left),
-    ("right", Op::Right),
-    ("trim", Op::Trim),
-    ("base64_encode", Op::Base64Encode),
-    ("base64_decode", Op::Base64Decode),
-    ("url_encode", Op::UrlEncode),
-    ("url_decode", Op::UrlDecode),
-    ("to_camel_case", Op::ToCamelCase),
-    ("from_camel_case", Op::FromCamelCase),
-    ("hash", Op::Hash),
-    ("json_parse", Op::JsonParse),
-    ("json_stringify", Op::JsonStringify),
-];
-
-/// `hash`'s algorithms.
-pub const HASHES: &[&str] = &["sha256", "sha1", "md5"];
+wyrm_core::name_enum! {
+    /// `hash`'s algorithms (a check sum, not a secret).
+    pub enum Hash as "algorithm" without codec {
+        Sha256 => "sha256",
+        Sha1 => "sha1",
+        Md5 => "md5",
+    }
+}
 
 fn one_in(params: Vec<super::Param>, outputs: &'static [(&'static str, PortType)]) -> Shape {
     Shape {
@@ -160,9 +153,11 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
             _ => nul,
         },
         Op::Hash => {
-            let alg = match v.p("algorithm") {
-                Value::Str(a) if HASHES.contains(&a.as_str()) => a.as_str(),
-                _ => return nul,
+            let Some(alg) = (match v.p("algorithm") {
+                Value::Str(a) => Hash::from_name(a),
+                _ => None,
+            }) else {
+                return nul;
             };
             let data: &[u8] = match v.inv {
                 Value::Str(s) => s.as_bytes(),
@@ -296,12 +291,12 @@ pub(super) fn from_camel_case(s: &str) -> String {
     out
 }
 
-fn digest(alg: &str, data: &[u8]) -> String {
+fn digest(alg: Hash, data: &[u8]) -> String {
     use sha2::Digest as _;
     match alg {
-        "sha1" => hex::encode(sha1::Sha1::digest(data)),
-        "md5" => hex::encode(md5(data)),
-        _ => wyrm_core::hex::sha256_hex(data),
+        Hash::Sha1 => hex::encode(sha1::Sha1::digest(data)),
+        Hash::Md5 => hex::encode(md5(data)),
+        Hash::Sha256 => wyrm_core::hex::sha256_hex(data),
     }
 }
 

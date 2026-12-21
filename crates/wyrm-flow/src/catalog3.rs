@@ -73,7 +73,7 @@ pub const TYPES: &[NodeType] = &[
         dyn_outputs: None,
         params: &[pick(
             p("name", ParamTy::String, "Which constant: π, e, √2, ln 2, ln 10, log₂ e, log₁₀ e."),
-            &["pi", "e", "sqrt2", "ln2", "ln10", "log2e", "log10e"],
+            crate::blocks::math::Constant::NAMES,
             "pi",
         )],
     },
@@ -209,7 +209,7 @@ pub const TYPES: &[NodeType] = &[
         "The digest of a text (as UTF-8) or of bytes, in lower-case hex.",
         &["in", "in.algorithm"],
         &["out"],
-        &[pick(p("algorithm", ParamTy::String, "sha256, sha1 or md5 (a check sum, not a secret)."), &["sha256", "sha1", "md5"], "sha256")],
+        &[pick(p("algorithm", ParamTy::String, "sha256, sha1 or md5 (a check sum, not a secret)."), crate::blocks::text::Hash::NAMES, "sha256")],
     ),
     unary(
         "json_parse",
@@ -286,7 +286,7 @@ pub const TYPES: &[NodeType] = &[
         &["in", "in.op", "in.year", "in.month", "in.day", "in.hour", "in.minute", "in.second", "in.millisecond", "in.time_zone"],
         &["out"],
         &[
-            pick(p("op", ParamTy::String, "after adds, before subtracts."), &["after", "before"], "after"),
+            pick(p("op", ParamTy::String, "after adds, before subtracts."), crate::blocks::date::Shift::NAMES, "after"),
             di(p("year", ParamTy::Number, "Years (default 0)."), 0),
             di(p("month", ParamTy::Number, "Months; Jan 31 + 1 is the last day of February (default 0)."), 0),
             di(p("day", ParamTy::Number, "Calendar days (default 0)."), 0),
@@ -308,12 +308,12 @@ pub const TYPES: &[NodeType] = &[
             ds(p("range_delimiter", ParamTy::String, "Between the two ends of formatted (default /)."), "/"),
             pick(
                 p("keep_special", ParamTy::String, "raw: formatted is the name of a named or relative range; formatted: one end when both read the same."),
-                &["none", "raw", "formatted"],
+                crate::blocks::date::KeepSpecial::NAMES,
                 "none",
             ),
             pick(
                 p("week_start", ParamTy::String, "The first day of a week (default monday)."),
-                &["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+                crate::blocks::date::WeekStart::NAMES,
                 "monday",
             ),
             TIME_ZONE,
@@ -358,7 +358,7 @@ pub const TYPES: &[NodeType] = &[
         params: &[
             pick(
                 p("log_order", ParamTy::String, "What order lists: none, each input at its first change, at its last change, or every change (the last 1000)."),
-                &["none", "first_occurrence", "last_occurrence", "all"],
+                crate::blocks::LogOrder::NAMES,
                 "none",
             ),
             INPUTS,
@@ -483,8 +483,8 @@ pub const TYPES: &[NodeType] = &[
     ]),
     table1("table_sort", "The rows sorted by one column; a cell with no value sorts last either way. error names a column the table lacks.", &["in", "in.column", "in.method", "in.order"], crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("column", ParamTy::String, "The column to sort by (none: the table as it is)."), ""), "in"),
-        pick(p("method", ParamTy::String, "number, string (by code), natural (a2 before a10, no case)."), &["number", "string", "natural"], "number"),
-        pick(p("order", ParamTy::String, "ascending or descending."), &["ascending", "descending"], "ascending"),
+        pick(p("method", ParamTy::String, "number, string (by code), natural (a2 before a10, no case)."), crate::blocks::tables::SortMethod::NAMES, "number"),
+        pick(p("order", ParamTy::String, "ascending or descending."), crate::blocks::tables::Order::NAMES, "ascending"),
     ]),
     NodeType {
         ty: "table_filter",
@@ -505,7 +505,7 @@ pub const TYPES: &[NodeType] = &[
     table1("table_join", "left joined with right on left_column = right_column, one to one (the first match counts). The key column keeps the left name; another right column whose name left has is left out unless rename gives it a new name. error names a column a table lacks.", crate::blocks::tables::JoinIn::NAMES, crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("left_column", ParamTy::String, "The key column of left."), ""), "left"),
         col(p("right_column", ParamTy::String, "The key column of right (default: left_column)."), "right"),
-        pick(p("join", ParamTy::String, "left (every left row), right (every right row), inner (rows both have), full (every row of both), exclude (left rows right lacks)."), crate::blocks::tables::JOINS, "left"),
+        pick(p("join", ParamTy::String, "left (every left row), right (every right row), inner (rows both have), full (every row of both), exclude (left rows right lacks)."), crate::blocks::tables::Join::NAMES, "left"),
         items(p("rename", ParamTy::Array, "[{from, to}]: a right column under another name, so it stays beside a left column of the same name."), &[
             item("from", ParamTy::String, "A column of right.").required().hint(Hint::Column { of: "right" }),
             item("to", ParamTy::String, "Its name in the result.").required(),
@@ -529,14 +529,14 @@ pub const TYPES: &[NodeType] = &[
         col(ds(p("time_column", ParamTy::String, "The column of times: microseconds or date text (default t)."), "t"), "in"),
         suggest(ds(p("interval", ParamTy::String, "<n> and s, m, h, d, w, M (months) or y: 15m, 1h, 1d (default 1h)."), "1h"), crate::blocks::tables::Usual::NAMES),
         db(p("round_time", ParamTy::Bool, "Buckets on round times (default true; false: from the first row)."), true),
-        pick(p("method", ParamTy::String, "Without aggregates: how each other column is reduced."), crate::blocks::tables::METHODS, "average"),
+        pick(p("method", ParamTy::String, "Without aggregates: how each other column is reduced."), crate::blocks::tables::Method::NAMES, "average"),
         AGGREGATES,
-        pick(p("week_start", ParamTy::String, "The first day of a w bucket (default monday)."), &["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "monday"),
+        pick(p("week_start", ParamTy::String, "The first day of a w bucket (default monday)."), crate::blocks::date::WeekStart::NAMES, "monday"),
         TIME_ZONE,
     ]),
     table1("table_aggregate", "One value of a column by method. error names a column the table lacks.", &["in", "in.column", "in.method"], crate::blocks::tables::Checked::NAMES, &[
         col(ds(p("column", ParamTy::String, "The column."), ""), "in"),
-        pick(p("method", ParamTy::String, "first, last, count, sum, average, min, max, median, mode, std_deviation, variance, concat, concat_unique."), crate::blocks::tables::METHODS, "first"),
+        pick(p("method", ParamTy::String, "first, last, count, sum, average, min, max, median, mode, std_deviation, variance, concat, concat_unique."), crate::blocks::tables::Method::NAMES, "first"),
     ]),
     table1("table_select_rows", "The rows at indexes, in that order.", &["in", "in.indexes"], &["out"], &[
         ds(p("indexes", ParamTy::String, "0,2,5 or a list or one number (default 0)."), "0"),
@@ -752,7 +752,7 @@ const AGGREGATE_ITEMS: [Item; 3] = [
         .hint(Hint::Column { of: "in" }),
     item("method", ParamTy::String, "How it is reduced.")
         .required()
-        .choices(crate::blocks::tables::METHODS),
+        .choices(crate::blocks::tables::Method::NAMES),
     item(
         "as",
         ParamTy::String,

@@ -32,10 +32,10 @@ use wyrm_link_sdk::now_us;
 
 pub(crate) mod cond;
 pub(crate) mod date;
-mod math;
+pub(crate) mod math;
 pub(crate) mod table;
 pub(crate) mod tables;
-mod text;
+pub(crate) mod text;
 
 pub use tables::TableConfigError;
 
@@ -485,16 +485,16 @@ fn kind(ty: &str) -> Option<Kind> {
         "table" => Kind::TableVar,
         "table_recorder" => Kind::Recorder,
         t => {
-            if let Some((_, op)) = math::OPS.iter().find(|(n, _)| *n == t) {
-                Kind::Math(*op)
-            } else if let Some((_, st)) = math::STATS.iter().find(|(n, _)| *n == t) {
-                Kind::Stat(*st)
-            } else if let Some((_, op)) = text::OPS.iter().find(|(n, _)| *n == t) {
-                Kind::Str(*op)
-            } else if let Some((_, op)) = date::OPS.iter().find(|(n, _)| *n == t) {
-                Kind::Date(*op)
-            } else if let Some((_, op)) = tables::OPS.iter().find(|(n, _)| *n == t) {
-                Kind::Table(*op)
+            if let Some(op) = math::Op::from_name(t) {
+                Kind::Math(op)
+            } else if let Some(st) = math::Stat::from_name(t) {
+                Kind::Stat(st)
+            } else if let Some(op) = text::Op::from_name(t) {
+                Kind::Str(op)
+            } else if let Some(op) = date::Op::from_name(t) {
+                Kind::Date(op)
+            } else if let Some(op) = tables::Op::from_name(t) {
+                Kind::Table(op)
             } else {
                 return None;
             }
@@ -1032,6 +1032,19 @@ wyrm_core::name_enum! {
         EndsWith => "ends_with",
         /// ADR 0044 §6: `in` as text contains a match of the case as a bounded pattern.
         Regexp => "regexp",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// `log_order` of `event_gate`: what `order` lists.
+    pub enum LogOrder as "log_order" without codec {
+        None => "none",
+        /// Each input at its first change.
+        FirstOccurrence => "first_occurrence",
+        /// Each input at its last change.
+        LastOccurrence => "last_occurrence",
+        /// Every change (the last 1000).
+        All => "all",
     }
 }
 
@@ -2095,19 +2108,23 @@ impl Block {
         if first {
             self.gate.push(port.to_owned());
         }
-        match self.param("log_order") {
-            Value::Str(m) if m == "first_occurrence" && first => self.order.push(port.to_owned()),
-            Value::Str(m) if m == "last_occurrence" => {
+        let log = match self.param("log_order") {
+            Value::Str(m) => LogOrder::from_name(m),
+            _ => None,
+        };
+        match log {
+            Some(LogOrder::FirstOccurrence) if first => self.order.push(port.to_owned()),
+            Some(LogOrder::LastOccurrence) => {
                 self.order.retain(|n| n != port);
                 self.order.push(port.to_owned());
             }
-            Value::Str(m) if m == "all" => {
+            Some(LogOrder::All) => {
                 if self.order.len() >= MAX_LIST {
                     self.order.remove(0);
                 }
                 self.order.push(port.to_owned());
             }
-            _ => {}
+            Some(LogOrder::None | LogOrder::FirstOccurrence) | None => {}
         }
         if self.gate.len() == self.items.len() {
             self.finished = true;
@@ -2174,7 +2191,7 @@ impl Block {
         let now = now_us();
         let tz = date::zone(self.param("time_zone")).unwrap_or(jiff::tz::TimeZone::UTC);
         let ws = match self.param("week_start") {
-            Value::Str(w) => date::WEEK_STARTS.iter().position(|x| x == w).unwrap_or(0),
+            Value::Str(w) => date::WeekStart::index_of(w),
             _ => 0,
         };
         if port == "in" {
