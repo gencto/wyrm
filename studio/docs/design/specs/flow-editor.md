@@ -512,7 +512,7 @@ Tests: `business/test/flow_layout_test.dart` (the real flow as a fixture in `bus
 
 ## 26. Block signs (owner request 2026-12-20)
 
-Every block type has a sign: a conventional mark for what the block does (`add` is a plus, `abs` is `|x|`, `timer` a clock, `subscribe` the feed mark, `rising_edge` a step with an arrow up, `table_join` two rings). The palette and the canvas showed the class letters only, so 130 types looked the same (129 since spec 06 0.2.45, without `alarm`).
+Every block type has a sign: a conventional mark for what the block does (`add` is a plus, `abs` is `|x|`, `timer` a clock, `subscribe` the feed mark, `rising_edge` a step with an arrow up, `table_join` two rings). The palette and the canvas showed the class letters only, so 130 types looked the same (129 since spec 06 0.2.45, without `alarm`; 130 again since 0.2.46, with `table_append`).
 
 **Where the signs come from.** A sign is an icon of the Studio set (`ui/assets/svg/icons/block_<type>.svg`, 24 × 24, stroke 1.8, round caps, `currentColor`), a case of `AppIcon` (`blockAdd`, `blockTableJoin`), drawn by `AppIconView`. No other icon package and no painter of its own: one style, one weight, tinted like every icon. A sign is drawn at 14 to 16 px, so it has at most two or three parts. Signs that share a meaning share a part: an arrow to the right under a mark is "to text" (`base64_encode`, `url_encode`, `json_stringify`, `date_format`), to the left "from text"; a frame of a table, rows or columns is a table block; a calendar is a date block.
 
@@ -521,7 +521,7 @@ Every block type has a sign: a conventional mark for what the block does (`add` 
 2. `business/lib/wyrm/decode/block_glyph.dart`: `blockGlyphOf(type, category)` reads the wire name once.
 3. `app/lib/mappers/icon_mappers.dart`: `BlockGlyphIcon`, one exhaustive switch to `AppIcon`.
 
-**Fallback.** A type with no case takes the sign of its palette section (`BlockCategory`, which now has `progress`); a type in a section Studio does not know takes `blockGeneric` (a box with two ports). Today no type falls back: 129 of 129 have their own sign (`wasm` uses `mode_wasm`, the same mark as a WASM link). A custom block (`MY`, `LIB`, an instance, the inputs and outputs blocks of its inside) has one sign, `blockCustom`.
+**Fallback.** A type with no case takes the sign of its palette section (`BlockCategory`, which now has `progress`); a type in a section Studio does not know takes `blockGeneric` (a box with two ports). Today no type falls back: 130 of 130 have their own sign (`wasm` uses `mode_wasm`, the same mark as a WASM link). A custom block (`MY`, `LIB`, an instance, the inputs and outputs blocks of its inside) has one sign, `blockCustom`.
 
 **Where a sign shows.**
 - Palette, Blocks and My blocks tabs: the sign in a box tinted by the class (§2). The sign takes the place of the class letters: the class stays as the colour and as the first word of the tooltip (`FX · scale: out = k × in + b…`). On My blocks the two groups (`This flow`, `Site library`) say which is which.
@@ -529,6 +529,44 @@ Every block type has a sign: a conventional mark for what the block does (`add` 
 - Inspector: the sign before the kind line (`▢ LOGIC BLOCK`), 14 px, `#8E979C`.
 - Not in the Pipeline popup: a step's pill holds the step's state mark, and a second mark there would read as a state.
 
-**A new block type.** Regenerate `business/test/support/catalog_0245.dart` from the engine (its header says how). `business/test/block_glyph_test.dart` then fails with the type's name. Add: the drawing `block_<type>.svg`, the `AppIcon` case (in file order; `ui/test/app_icon_test.dart`), the `BlockGlyph` case, the line in `BlockGlyphIcon`. `app/test/block_icon_test.dart` fails when two types share a drawing or a drawing is unused. To leave a type on its section's sign on purpose, name it in `_sectionSign` of the test.
+**A new block type.** Regenerate `business/test/support/catalog_0246.dart` from the engine (its header says how). `business/test/block_glyph_test.dart` then fails with the type's name. Add: the drawing `block_<type>.svg`, the `AppIcon` case (in file order; `ui/test/app_icon_test.dart`), the `BlockGlyph` case, the line in `BlockGlyphIcon`. `app/test/block_icon_test.dart` fails when two types share a drawing or a drawing is unused. To leave a type on its section's sign on purpose, name it in `_sectionSign` of the test.
 
 Goldens: every `flow_*` board with a palette or a block, and `design_icons` (the set).
+
+Redrawn 2026-12-21 (spec 06 0.2.46): `load_value` (an arrow down into a tray, no longer like `min`), `table_from_json`, `table_from_map`, `table_to_json`, `table_from_csv` (a table and the mark of the format on the side it comes from or goes to: `{` for JSON), and the new `table_append` (two tables, one under the other).
+
+## 27. Trigger ports (ADR 0077 §2, spec 06 0.2.46)
+
+The catalog says what each port is for: `kind` of a type (`trigger`, `binding`, `mixed`) and `roles` per port (`trigger` for an input that fires, `event` for an output of events). Studio takes both from the catalog only (`NodeType.nature`, `NodeType.roles`); no list of block names. A catalog before 0.2.46 has no roles: there the command inputs and the `trigger` of a type the engine runs by hand count as trigger ports.
+
+- **Canvas.** A trigger port is a triangle that points into the block; an output of events is a diamond. Free: the outline on the block's ground; bound: filled (teal, or ember for a write). Other ports stay round. A `kind: trigger` block has a small ember triangle in its header after its sign (tooltip `Trigger block: it acts when a trigger port fires`).
+- **Tooltip.** The port and the inspector row of a trigger port say what fires it: an event, or a value that differs from the one before; a start value, a constant and null never fire it.
+- **Inspector.** Every unbound trigger port is a `Run` row (§19). `Run` calls `dataflows/<id>` ▸ `trigger`: `{node}` for the `trigger` of a block the engine runs by hand (`trigger: true`: the action block, `set`, the table editors), `{node, port}` for any other trigger port (`counter` `reset`, `table_page` `next`, `run` `start`). The rules of §19 stay: off while the draft differs from the deployed flow, off when not deployed, refusals in words. A broker before 0.2.46 gets only `{node}`.
+
+## 28. Table editors (ADR 0077 §1)
+
+`table_add_row`, `table_edit_rows`, `table_remove_rows` change the table of a `table` variable of the same flow.
+
+- **`table`** (`editor: node_ref`, `of_type: table`) is a dropdown of the flow's blocks of that type. An id that no such block has reads `No table variable of this flow has this id` under the field.
+- **Reference line.** The canvas draws a thin dashed line from the editor's header to its variable's header, with a small ring at the variable. It is no wire: nothing hit-tests it, so it is not dragged, not selected and not unbound by a double click.
+- **A fed variable.** When a wire feeds the variable's `in`, the engine refuses to edit it. The editor's header shows a caution mark, the line turns amber, and the `table` field says `This variable takes its table from a wire, so the engine refuses to edit it…`.
+- **`cells`** (and `row`; `keys: {editor: column, of: table}`) are rows of a column and a value (the rows editor). The column offers the columns of the variable's live table and takes any other text. A value reads as JSON when it is JSON (`7`, `true`), else as text; an empty value is null. A `cell.<column>` input stays off the block until a wire or a pin puts it there.
+
+## 29. The condition builder (ADR 0077 §3)
+
+A parameter whose `items` have operators grouped by kind (`items[].groups`) is a list of conditions: `table_filter`, `table_edit_rows`, `table_remove_rows`. The inspector draws it as one builder, not as rows.
+
+- **A condition** is a line of column and operator, and its value under them. The operators are the catalog's `choices`, narrowed to the column's kind from the live table (`groups`: number + time for numbers, text + time for texts, bool for flags, `any` always; all of them when the kind is not known). Signs for the comparisons (`=`, `≠`, `<`, `≤`, `>`, `≥`), words for the rest. The value is hidden when the operator is in `no_value`.
+- **A value from a wire.** Each condition has the port `value.<n>` (numbered through the whole list, a group's conditions in place). The link button puts it on the block; bound, the field shows what comes in, read only.
+- **Match All / Any** for the list (the block's `match`, folded into the builder while no wire feeds it), one level of groups with their own match, and `mode` keep/remove for the filter.
+- **Advanced** switches to the `expr` text. While it is not empty the expression picks the rows; going back asks first and empties it.
+- **Bounds.** At most 32 conditions (`Add` is off and says so) and at most 256 items in an `in` list (the field says so and the list is not written). The editor also refuses to write a longer list typed in another way.
+- **Counts.** A filter shows `<count> of <total> rows` from its live outputs.
+
+The value goes to the engine typed by its operator: a number or a bool for a comparison, the text for a text operator (`equals 5` compares with the text `5`), a pair for `between` (`1, 5`), the text of a list for `in`.
+
+## 30. Column pickers (ADR 0077 §5)
+
+A parameter or an item key with `editor: column` or `columns` and `of: <port>` is picked from the columns of the live table that comes into that port (for a table editor, `of: table` names its variable, and its live table is read). `column` is a text with the columns in a menu; `columns` is an ordered list (add, move up, move down, remove). With no live table known, a column is typed as free text. Item keys of a list of maps (`table_map_columns` `mapping.from`, `table_join` `rename.from`) take the same menu in the rows editor.
+
+Goldens: `flow_trigger_ports`, `flow_table_editor`, `flow_conditions`.
