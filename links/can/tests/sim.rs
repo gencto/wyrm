@@ -582,7 +582,14 @@ async fn j1939_messages_dm1_and_not_available() {
         &[0x44, 0x00, 100, 0, 1, 3, 0x6E, 0x00, 0x04, 0x01, 0xFF, 0xFF],
     )
     .await;
-    wait("dm1", || val(&h, "dm1/count") == Some(Value::UInt(2))).await;
+    // the points of one message are published one by one: wait for all of them, then check
+    wait("dm1", || {
+        val(&h, "dm1/count") == Some(Value::UInt(2))
+            && ["dm1/mil", "dm1/amber", "dm1/faults"]
+                .iter()
+                .all(|p| val(&h, p).is_some())
+    })
+    .await;
     assert_eq!(val(&h, "dm1/mil"), Some(Value::UInt(2)), "slow flash");
     assert_eq!(val(&h, "dm1/amber"), Some(Value::UInt(2)));
     assert_eq!(

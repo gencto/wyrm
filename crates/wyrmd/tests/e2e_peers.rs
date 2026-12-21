@@ -2218,8 +2218,13 @@ async fn flows_configure_brokers_below() {
     assert!(signer_sites(&c, "side", "flow_config").await.is_empty());
     assert!(signer_sites(&c, "farm", "flow_config").await.is_empty());
     for (id, site) in [("fs", "side"), ("ff", "farm")] {
+        // a read through central may miss once while a hop rebuilds: read until it answers
+        let names = eventually(&format!("{site}'s history from central"), 20, || async {
+            groups(site).await
+        })
+        .await;
         assert!(
-            !groups(site).await.unwrap().contains(&format!("g_{site}")),
+            !names.contains(&format!("g_{site}")),
             "{site} took a command of central's flow"
         );
         // refused below: an error of the command on central, not the deployer's re-check
