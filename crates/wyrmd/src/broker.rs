@@ -37,7 +37,8 @@ where
 /// 0025 left for later).
 #[cfg(feature = "alarm")]
 fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
-    ["downstream", "dataflows", "storage"]
+    use wyrm_gateway::reach::Section;
+    [Section::Downstream, Section::Dataflows, Section::Storage]
         .iter()
         .map(|s| (format!("wy/{site}/{s}"), wyrm_core::Perm::Read))
         .collect()
@@ -52,10 +53,11 @@ pub(super) fn dql_grants(
     peers: &wyrm_admin::acl::Peers,
 ) -> Vec<(String, wyrm_core::Perm)> {
     use wyrm_core::Perm;
+    use wyrm_gateway::reach::Section;
     // write first: a request token carries the first grant that covers its key
-    let mut g = vec![(format!("wy/{site}/downstream"), Perm::Write)];
+    let mut g = vec![(format!("wy/{site}/{}", Section::Downstream), Perm::Write)];
     g.extend(
-        ["dataflows", "storage", "upstream"]
+        [Section::Dataflows, Section::Storage, Section::Upstream]
             .iter()
             .map(|s| (format!("wy/{site}/{s}"), Perm::Read)),
     );
@@ -63,7 +65,7 @@ pub(super) fn dql_grants(
     others.sort();
     others.dedup();
     for o in others.iter().filter(|o| *o != site) {
-        for s in ["downstream", "dataflows", "storage"] {
+        for s in [Section::Downstream, Section::Dataflows, Section::Storage] {
             g.push((format!("wy/{o}/{s}"), Perm::Read));
         }
     }

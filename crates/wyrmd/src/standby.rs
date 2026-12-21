@@ -362,10 +362,7 @@ fn open_followers(cfg: &Config) -> Result<Vec<Followed>, Error> {
 /// The hold the active asks for in its registry page (`hold_until`, unix
 /// ms): the instant until which an absence does not count, or `None`.
 fn hold_of(v: &Value) -> Option<Instant> {
-    let Value::Map(m) = v else { return None };
-    let Some(Value::UInt(until)) = m.get(replication::HOLD_UNTIL) else {
-        return None;
-    };
+    let until = decode::hold_until_of(v)?;
     let now = wyrm_core::clock::now_ms();
     let left = Duration::from_millis(until.checked_sub(now)?).min(MAX_HOLD);
     Some(Instant::now() + left)

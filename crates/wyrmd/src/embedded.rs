@@ -2,6 +2,7 @@
 //! and the app components they run.
 
 use super::*;
+use wyrm_core::decode::Record;
 
 pub(super) struct Running<L: Link>(pub(super) LinkHandle<L>);
 
@@ -254,22 +255,20 @@ impl EmbeddedHost for Drivers {
 /// The params of a `pkg:<name>` app link: its component is the package's own (the world was
 /// told from `<name>.wasm`); another `component` is refused.
 pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkError> {
-    let mut m = match params {
-        Value::Map(m) => m,
-        Value::Null => Default::default(),
-        _ => return Err(LinkError::invalid_parameter("params: expected a map")),
+    let mut r = match params {
+        Value::Null => Record::default(),
+        v => Record::at("params", v)
+            .map_err(|_no_map| LinkError::invalid_parameter("params: expected a map"))?,
     };
-    match m.get("component") {
-        None | Some(Value::Null) => {
-            m.insert("component".into(), Value::Str(name.into()));
-        }
-        Some(Value::Str(c)) if c == name => {}
-        Some(other) => {
-            return Err(LinkError::invalid_parameter(format!(
-                "params.component: {other:?} is not this link's package {name}"
-            )))
-        }
+    let own = Value::Str(name.into());
+    // absent and `null` are the package's own; any other value must name it
+    if let Some(other) = r.any("component").filter(|c| *c != own) {
+        return Err(LinkError::invalid_parameter(format!(
+            "params.component: {other:?} is not this link's package {name}"
+        )));
     }
+    let mut m = r.rest();
+    m.insert("component".into(), own);
     Ok(Value::Map(m))
 }
 
