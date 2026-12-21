@@ -76,77 +76,45 @@ fn low16_signed(x: i128) -> u16 {
     u16::from_be_bytes([a, b])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DType {
-    Binary,
-    #[default]
-    U16,
-    U16BSwap,
-    I16,
-    I16BSwap,
-    U32,
-    U32WSwap,
-    U32BSwap,
-    U32WBSwap,
-    I32,
-    I32WSwap,
-    I32BSwap,
-    I32WBSwap,
-    U32M10k,
-    U32M10kWSwap,
-    I32M10k,
-    I32M10kWSwap,
-    F32,
-    F32WSwap,
-    F32WBSwap,
-    U64,
-    U64WSwap,
-    I64,
-    I64WSwap,
-    F64,
-    F64WSwap,
-    Bcd16,
-    Bcd32,
-    Bcd32WSwap,
-    Bits16,
-    Char,
-    VarChar,
+wyrm_core::name_enum! {
+    /// A point's data type, by its spec name, lowercase (`"u32_wswap"`).
+    #[derive(Default)]
+    pub enum DType as "data type" without codec {
+        Binary => "binary",
+        #[default]
+        U16 => "u16",
+        U16BSwap => "u16_bswap",
+        I16 => "i16",
+        I16BSwap => "i16_bswap",
+        U32 => "u32",
+        U32WSwap => "u32_wswap",
+        U32BSwap => "u32_bswap",
+        U32WBSwap => "u32_wbswap",
+        I32 => "i32",
+        I32WSwap => "i32_wswap",
+        I32BSwap => "i32_bswap",
+        I32WBSwap => "i32_wbswap",
+        U32M10k => "u32_m10k",
+        U32M10kWSwap => "u32_m10k_wswap",
+        I32M10k => "i32_m10k",
+        I32M10kWSwap => "i32_m10k_wswap",
+        F32 => "f32",
+        F32WSwap => "f32_wswap",
+        F32WBSwap => "f32_wbswap",
+        U64 => "u64",
+        U64WSwap => "u64_wswap",
+        I64 => "i64",
+        I64WSwap => "i64_wswap",
+        F64 => "f64",
+        F64WSwap => "f64_wswap",
+        Bcd16 => "bcd16",
+        Bcd32 => "bcd32",
+        Bcd32WSwap => "bcd32_wswap",
+        Bits16 => "bits16",
+        Char => "char",
+        VarChar => "varchar",
+    }
 }
-
-const NAMES: &[(DType, &str)] = &[
-    (DType::Binary, "binary"),
-    (DType::U16, "u16"),
-    (DType::U16BSwap, "u16_bswap"),
-    (DType::I16, "i16"),
-    (DType::I16BSwap, "i16_bswap"),
-    (DType::U32, "u32"),
-    (DType::U32WSwap, "u32_wswap"),
-    (DType::U32BSwap, "u32_bswap"),
-    (DType::U32WBSwap, "u32_wbswap"),
-    (DType::I32, "i32"),
-    (DType::I32WSwap, "i32_wswap"),
-    (DType::I32BSwap, "i32_bswap"),
-    (DType::I32WBSwap, "i32_wbswap"),
-    (DType::U32M10k, "u32_m10k"),
-    (DType::U32M10kWSwap, "u32_m10k_wswap"),
-    (DType::I32M10k, "i32_m10k"),
-    (DType::I32M10kWSwap, "i32_m10k_wswap"),
-    (DType::F32, "f32"),
-    (DType::F32WSwap, "f32_wswap"),
-    (DType::F32WBSwap, "f32_wbswap"),
-    (DType::U64, "u64"),
-    (DType::U64WSwap, "u64_wswap"),
-    (DType::I64, "i64"),
-    (DType::I64WSwap, "i64_wswap"),
-    (DType::F64, "f64"),
-    (DType::F64WSwap, "f64_wswap"),
-    (DType::Bcd16, "bcd16"),
-    (DType::Bcd32, "bcd32"),
-    (DType::Bcd32WSwap, "bcd32_wswap"),
-    (DType::Bits16, "bits16"),
-    (DType::Char, "char"),
-    (DType::VarChar, "varchar"),
-];
 
 /// Word layout of an integer-like type.
 #[derive(Clone, Copy)]
@@ -159,54 +127,6 @@ enum Layout {
 }
 
 impl DType {
-    pub const ALL: &'static [DType] = &[
-        DType::Binary,
-        DType::U16,
-        DType::U16BSwap,
-        DType::I16,
-        DType::I16BSwap,
-        DType::U32,
-        DType::U32WSwap,
-        DType::U32BSwap,
-        DType::U32WBSwap,
-        DType::I32,
-        DType::I32WSwap,
-        DType::I32BSwap,
-        DType::I32WBSwap,
-        DType::U32M10k,
-        DType::U32M10kWSwap,
-        DType::I32M10k,
-        DType::I32M10kWSwap,
-        DType::F32,
-        DType::F32WSwap,
-        DType::F32WBSwap,
-        DType::U64,
-        DType::U64WSwap,
-        DType::I64,
-        DType::I64WSwap,
-        DType::F64,
-        DType::F64WSwap,
-        DType::Bcd16,
-        DType::Bcd32,
-        DType::Bcd32WSwap,
-        DType::Bits16,
-        DType::Char,
-        DType::VarChar,
-    ];
-
-    /// Spec name, lowercase (`"u32_wswap"`).
-    pub fn parse(s: &str) -> Option<Self> {
-        NAMES.iter().find(|(_, n)| *n == s).map(|(d, _)| *d)
-    }
-
-    pub fn name(self) -> &'static str {
-        NAMES
-            .iter()
-            .find(|(d, _)| *d == self)
-            .map(|(_, n)| *n)
-            .unwrap_or("?")
-    }
-
     /// Registers per value; text types use `regs`.
     pub fn words(self, regs: u8) -> u16 {
         use DType::*;
@@ -650,9 +570,9 @@ mod tests {
     #[test]
     fn names_roundtrip() {
         for d in DType::ALL {
-            assert_eq!(DType::parse(d.name()), Some(*d));
+            assert_eq!(DType::from_name(d.name()), Some(*d));
         }
-        assert_eq!(DType::parse("U32"), None, "lowercase only");
+        assert_eq!(DType::from_name("U32"), None, "lowercase only");
         assert_eq!(Binary.type_code(), TypeCode::Bool);
         assert_eq!(Char.type_code(), TypeCode::String);
         assert_eq!(F64.type_code(), TypeCode::Number);
