@@ -226,16 +226,16 @@ impl Control {
             }
             // `pki/peers` below `data_dir`, never through a symlink (as `keys import`)
             let root = &self.cfg.data_dir;
-            let rel = |ext: &str| {
+            let rel = |ext: PeerFile| {
                 Path::new("pki")
                     .join("peers")
                     .join(format!("{}.{ext}", d.site))
             };
-            secret::write_private_under(root, &rel("pem"), d.ca_pem.as_bytes())?;
-            secret::write_private_under(root, &rel("cert.pem"), d.cert_pem.as_bytes())?;
+            secret::write_private_under(root, &rel(PeerFile::Ca), d.ca_pem.as_bytes())?;
+            secret::write_private_under(root, &rel(PeerFile::Cert), d.cert_pem.as_bytes())?;
             let key = self.secrets.for_link(&peer_secret(&d.site));
             if let Some(k) = key.get(PEER_KEY) {
-                secret::write_private_under(root, &rel("key"), k)?;
+                secret::write_private_under(root, &rel(PeerFile::Key), k)?;
             }
         }
         if tls {
