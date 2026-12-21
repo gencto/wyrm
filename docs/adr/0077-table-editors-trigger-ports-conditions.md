@@ -226,5 +226,5 @@ failed before its fix.
    Decided as it is: at a stop, a deploy or a reload every block of the run ends, so an
    `error` event would reach nothing. The table holds the operations that got `ok`.
 
-Spec 06 0.2.50. The catalog (`node_types`) is unchanged: no type, port, parameter or hint
+Spec 06 0.2.49. The catalog (`node_types`) is unchanged: no type, port, parameter or hint
 was added or removed.
