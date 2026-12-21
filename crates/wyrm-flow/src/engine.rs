@@ -478,8 +478,7 @@ impl State {
             meta = meta.display(d.clone());
         }
         self.ctx.declare_node(id, meta).await?;
-        // the actions that run or end the flow as it is: those a flow from above may run too
-        for a in FlowActionBelow::NAMES {
+        for a in RunAction::NAMES {
             self.ctx
                 .declare_action(id, a, ActionMeta::new().level(Perm::Config))
                 .await?;
@@ -1080,6 +1079,18 @@ wyrm_core::name_enum! {
         Downstream => "downstream",
         Storage => "storage",
         Dataflows => "dataflows",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The actions every deployed flow has that run or end it as it is. Not the set a flow
+    /// from above may run ([`FlowActionBelow`], a rule of ADR 0075): the two only happen to
+    /// hold the same names today.
+    enum RunAction as "flow action" without codec {
+        Start => "start",
+        Stop => "stop",
+        Reload => "reload",
+        Remove => "remove",
     }
 }
 

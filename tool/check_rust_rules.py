@@ -431,6 +431,8 @@ C3_OPEN: dict[tuple[str, str], str] = {
     ("crates/wyrm-admin/src/fetch.rs", "fn redirect"): "`location` is the URL of a Location header, read by `wyrm_core::weburl`",
     ("crates/wyrm-admin/src/history.rs", "fn query"): "`key` is a point key; the doc lists the columns of the rows it returns",
     ("crates/wyrm-flow/src/blocks.rs", "Block.range"): "`date_range`'s text: an ISO range, a named range or a relative one with a number (`last 7 days`), parsed by `date::range`",
+    ("crates/wyrm-flow/src/blocks/date.rs", "Range.next"): "a range text for `date_range`: a name here, elsewhere `current3days` or `<date>/<date>`",
+    ("crates/wyrm-flow/src/blocks/date.rs", "Range.previous"): "a range text like `Range.next`: a name, a relative range or `<date>/<date>`",
     ("crates/wyrm-flow/src/catalog.rs", "Param.display"): "a label for people; the doc gives two examples",
     ("crates/wyrm-flow/src/scope.rs", "Read.param"): "the name of a node type's parameter as its catalog entry declares it (125 types, each with its own names); the doc gives two examples",
     ("tools/wyrm-mcp/src/gateway.rs", "TreeParams.path"): "a node key; the doc gives examples for the model that calls the tool",

@@ -873,8 +873,8 @@ fn named_range(name: Named, today: Date, tz: &TimeZone, week_start: usize) -> Op
         start,
         end,
         // a range text: here a name, elsewhere `current3days` or `<date>/<date>`
-        next: next.to_string(),
-        previous: previous.to_string(),
+        next: next.name().into(),
+        previous: previous.name().into(),
         special: true,
     })
 }
