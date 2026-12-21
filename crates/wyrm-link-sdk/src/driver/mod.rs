@@ -138,12 +138,17 @@ pub struct Converted {
     /// the root.
     pub connections: Vec<branch::Node>,
     /// Keys of the reply beside the framework's `created` and `reenter`
-    /// ([`REPORT_KEYS`]), which it may not use.
+    /// ([`ReportKey`]), which it may not use.
     pub report: BTreeMap<String, Value>,
 }
 
-/// The keys the framework adds to the reply of a root import.
-pub const REPORT_KEYS: [&str; 2] = ["created", "reenter"];
+wyrm_core::name_enum! {
+    /// The keys the framework adds to the reply of a root import.
+    pub enum ReportKey as "import report key" without codec {
+        Created => "created",
+        Reenter => "reenter",
+    }
+}
 
 /// What a device import ([`Driver::device_imports`]) built from another
 /// system's export: one folder with the folders and points below it.
@@ -603,44 +608,37 @@ pub trait Driver: Sized + Send + Sync + 'static {
     }
 }
 
-/// Typed node state (ADR 0004), published in the branch's `status` leaf.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeState {
-    New,
-    Connecting,
-    Connected,
-    Failed,
-    Stopped,
-    StoppedByParent,
+wyrm_core::name_enum! {
+    /// Typed node state (ADR 0004), published in the branch's `status` leaf:
+    /// `~val.v` is the state's index in [`NodeState::ALL`].
+    pub enum NodeState as "node state" without codec {
+        New => "new",
+        Connecting => "connecting",
+        Connected => "connected",
+        Failed => "failed",
+        Stopped => "stopped",
+        StoppedByParent => "stopped_by_parent",
+    }
 }
 
 impl NodeState {
-    pub const NAMES: [&'static str; 6] = [
-        "new",
-        "connecting",
-        "connected",
-        "failed",
-        "stopped",
-        "stopped_by_parent",
-    ];
-
-    /// Values of the `status` enum leaf, by state (the DSA labels, plus
-    /// `Connecting`); `~val.v` is the index.
-    pub const LABELS: [&'static str; 6] = [
-        "Unknown",
-        "Connecting",
-        "Connected",
-        "Failed",
-        "Stopped",
-        "Stopped by Parent",
-    ];
-
-    pub fn name(self) -> &'static str {
-        Self::NAMES[self as usize]
+    /// The values of the `status` enum leaf, by state ([`Self::label`] of
+    /// [`Self::ALL`]); `~val.v` is the index.
+    pub fn labels() -> impl Iterator<Item = &'static str> {
+        Self::ALL.iter().map(|s| s.label())
     }
 
+    /// The state as the `status` leaf shows it (the DSA labels, plus
+    /// `Connecting`).
     pub fn label(self) -> &'static str {
-        Self::LABELS[self as usize]
+        match self {
+            Self::New => "Unknown",
+            Self::Connecting => "Connecting",
+            Self::Connected => "Connected",
+            Self::Failed => "Failed",
+            Self::Stopped => "Stopped",
+            Self::StoppedByParent => "Stopped by Parent",
+        }
     }
 }
 

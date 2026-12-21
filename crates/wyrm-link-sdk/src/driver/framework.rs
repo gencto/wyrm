@@ -72,7 +72,7 @@ use super::params::{all_secret_names, normalize, Kind, ParamSpec, Params};
 use super::persist::Persist;
 use super::{
     backoff, jitter, Changed, Converted, Driver, DriverError, FolderImport, Later, Level,
-    NodeState, Outcome, PointId, Reading, Remote, Served, Target, REPORT_KEYS,
+    NodeState, Outcome, PointId, Reading, Remote, ReportKey, Served, Target,
 };
 use crate::auth::Caller;
 use crate::ctx::{LinkCtx, PointPublisher};

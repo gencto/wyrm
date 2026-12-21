@@ -25,15 +25,17 @@ pub const INDEX_TAG: &str = "links-index";
 pub const KEYWORD: &str = "official";
 /// The manifest's place in the workspace.
 pub const PATH: &str = "links/official.json";
-/// Hosts a process package can be built for ([`package::host_of_triple`]).
-pub const HOSTS: [&str; 6] = [
-    "linux-aarch64",
-    "linux-armv6",
-    "linux-armv7",
-    "linux-x86_64",
-    "macos-aarch64",
-    "macos-x86_64",
-];
+wyrm_core::name_enum! {
+    /// Hosts a process package can be built for ([`package::host_of_triple`]).
+    pub enum Host as "official host" without codec {
+        LinuxAarch64 => "linux-aarch64",
+        LinuxArmv6 => "linux-armv6",
+        LinuxArmv7 => "linux-armv7",
+        LinuxX86_64 => "linux-x86_64",
+        MacosAarch64 => "macos-aarch64",
+        MacosX86_64 => "macos-x86_64",
+    }
+}
 
 /// What is wrong with one link of the manifest.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -102,7 +104,7 @@ pub enum OfficialError {
     Format { format: String },
     #[error("manifest: releases {0:?}: an https URL without a trailing '/'")]
     Releases(String),
-    #[error("manifest: host {host:?}: one of {}, once", HOSTS.join(", "))]
+    #[error("manifest: host {host:?}: one of {}, once", Host::NAMES.join(", "))]
     Host { host: String },
     #[error("manifest: id: {0}")]
     Id(#[source] package::NameError),
@@ -310,7 +312,7 @@ pub fn parse(bytes: &[u8]) -> Result<Official, OfficialError> {
     }
     let mut hosts = HashSet::new();
     for h in &o.hosts {
-        if !HOSTS.contains(&h.as_str()) || !hosts.insert(h.as_str()) {
+        if Host::from_name(h).is_none() || !hosts.insert(h.as_str()) {
             return Err(OfficialError::Host { host: h.clone() });
         }
     }

@@ -170,9 +170,22 @@ pub struct Changed {
     pub parent: Option<String>,
 }
 
-/// Attributes the broker may lay over a node (ADR 0016); others in an
-/// overlay are ignored, so a forged one cannot rewrite `display` or `cfg`.
-pub const OVERLAY_NAMES: [&str; 1] = ["history"];
+wyrm_core::name_enum! {
+    /// Attributes the broker may lay over a node (ADR 0016); others in an
+    /// overlay are ignored, so a forged one cannot rewrite `display` or `cfg`.
+    pub enum OverlayName as "overlay attribute" without codec {
+        /// The store keys of the node's history (`attr.history`).
+        History => "history",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The suffixes a node serves a document at ([`crate::LinkCtx::set_doc`]).
+    pub enum DocSuffix as "document suffix" without codec {
+        Def => "~def",
+        State => "~state",
+    }
+}
 
 /// Overlays by node path: attribute name → value.
 pub type Overlays = HashMap<String, BTreeMap<String, Value>>;
@@ -199,8 +212,8 @@ fn merge_attr(
     };
     let mut out = own.unwrap_or_default();
     for (name, v) in over {
-        match (name.as_str(), out.get(name), v) {
-            ("history", Some(Value::Array(mine)), Value::Array(theirs)) => {
+        match (OverlayName::from_name(name), out.get(name), v) {
+            (Some(OverlayName::History), Some(Value::Array(mine)), Value::Array(theirs)) => {
                 let mut all = mine.clone();
                 all.extend(theirs.iter().filter(|t| !mine.contains(t)).cloned());
                 out.insert(name.clone(), Value::Array(all));
@@ -215,7 +228,8 @@ fn merge_attr(
 
 /// `attr.history` holds at least one store key.
 fn has_history(attr: Option<&BTreeMap<String, Value>>) -> bool {
-    matches!(attr.and_then(|a| a.get("history")), Some(Value::Array(a)) if !a.is_empty())
+    let history = attr.and_then(|a| a.get(OverlayName::History.name()));
+    matches!(history, Some(Value::Array(a)) if !a.is_empty())
 }
 
 /// Parent path and last segment. `None` for the root.
@@ -274,7 +288,7 @@ impl NodeTree {
     }
 
     /// Replace the broker's overlays (ADR 0016): names outside
-    /// [`OVERLAY_NAMES`] and empty entries are dropped. Every declared node
+    /// [`OverlayName`] and empty entries are dropped. Every declared node
     /// whose overlay changed gets a new `rev`, and so does its parent (its
     /// `view=list` summary changed). Returns the paths to publish again.
     pub fn set_overlays(&mut self, new: Overlays) -> Vec<String> {
@@ -283,7 +297,7 @@ impl NodeTree {
             .map(|(path, attrs)| {
                 let attrs: BTreeMap<String, Value> = attrs
                     .into_iter()
-                    .filter(|(name, _)| OVERLAY_NAMES.contains(&name.as_str()))
+                    .filter(|(name, _)| OverlayName::from_name(name).is_some())
                     .collect();
                 (path, attrs)
             })
@@ -454,7 +468,8 @@ impl NodeTree {
     }
 
     /// Set (`Some`) or clear (`None`) a document under `suffix` (`~def`).
-    pub fn set_doc(&mut self, path: &str, suffix: &str, doc: Option<Vec<u8>>) -> Result<()> {
+    pub fn set_doc(&mut self, path: &str, suffix: DocSuffix, doc: Option<Vec<u8>>) -> Result<()> {
+        let suffix = suffix.name();
         let node = self
             .nodes
             .get_mut(path)

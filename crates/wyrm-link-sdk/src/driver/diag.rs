@@ -27,8 +27,31 @@ pub(crate) const PERIOD: Duration = Duration::from_secs(10);
 /// Profile of a diagnostics leaf.
 pub(crate) const PROFILE: &str = "wy:df-diag";
 
-const COUNTS: [&str; 4] = ["requests", "errors", "timeouts", "exceptions"];
-const RTT: [&str; 2] = ["last_rtt_ms", "avg_rtt_ms"];
+wyrm_core::name_enum! {
+    /// The framework's own counters, in leaf order.
+    enum Count as "diagnostics counter" without codec {
+        Requests => "requests",
+        Errors => "errors",
+        Timeouts => "timeouts",
+        Exceptions => "exceptions",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The round-trip time leaves, in leaf order (after every counter).
+    enum Rtt as "diagnostics time" without codec {
+        Last => "last_rtt_ms",
+        Avg => "avg_rtt_ms",
+    }
+}
+
+impl Count {
+    /// Where the counter is in [`Stats::counts`].
+    fn slot(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
+    }
+}
+
 const ALPHA: f64 = 0.1;
 
 /// The driver's own counters ([`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA)).
@@ -36,10 +59,10 @@ pub(crate) type Extra = &'static [&'static str];
 
 /// Leaf names, in order, for a driver with the counters `extra`.
 pub(crate) fn names(extra: Extra) -> Vec<&'static str> {
-    COUNTS
+    Count::NAMES
         .iter()
         .chain(extra)
-        .chain(RTT.iter())
+        .chain(Rtt::NAMES.iter())
         .copied()
         .collect()
 }
@@ -57,7 +80,7 @@ pub(crate) fn leaf_meta(name: &str) -> NodeMeta {
 /// The counters of one node.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Stats {
-    /// [`COUNTS`] then [`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA).
+    /// [`Count`] then [`Driver::DIAG_EXTRA`](super::Driver::DIAG_EXTRA).
     counts: Vec<u64>,
     last_rtt_ms: Option<f64>,
     avg_rtt_ms: Option<f64>,
@@ -84,24 +107,24 @@ impl Stats {
     fn apply(&mut self, o: Outcome, extra: &[&str]) {
         match o {
             Outcome::Reply(d) => {
-                self.bump(0);
+                self.bump(Count::Requests.slot());
                 self.rtt(d);
             }
             Outcome::Exception(d) => {
-                self.bump(0);
-                self.bump(3);
+                self.bump(Count::Requests.slot());
+                self.bump(Count::Exceptions.slot());
                 self.rtt(d);
             }
             Outcome::Timeout => {
-                self.bump(0);
-                self.bump(2);
+                self.bump(Count::Requests.slot());
+                self.bump(Count::Timeouts.slot());
             }
             Outcome::Error => {
-                self.bump(0);
-                self.bump(1);
+                self.bump(Count::Requests.slot());
+                self.bump(Count::Errors.slot());
             }
             Outcome::Count(name) => match extra.iter().position(|n| *n == name) {
-                Some(i) => self.bump(COUNTS.len() + i),
+                Some(i) => self.bump(Count::ALL.len() + i),
                 None => tracing::debug!("unknown diagnostics counter {name}"),
             },
         }
@@ -109,13 +132,14 @@ impl Stats {
 
     /// Leaf values in the order of [`names`]; no RTT yet = 0.
     fn values(&self, extra: Extra) -> Vec<Value> {
-        let n = COUNTS.len() + extra.len();
+        let n = Count::ALL.len() + extra.len();
+        let rtt = |r: &Rtt| match r {
+            Rtt::Last => self.last_rtt_ms,
+            Rtt::Avg => self.avg_rtt_ms,
+        };
         (0..n)
             .map(|i| Value::UInt(self.counts.get(i).copied().unwrap_or(0)))
-            .chain([
-                Value::Float(self.last_rtt_ms.unwrap_or(0.0)),
-                Value::Float(self.avg_rtt_ms.unwrap_or(0.0)),
-            ])
+            .chain(Rtt::ALL.iter().map(|r| Value::Float(rtt(r).unwrap_or(0.0))))
             .collect()
     }
 }

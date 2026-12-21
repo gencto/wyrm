@@ -470,7 +470,7 @@ impl Core {
             connections,
             mut report,
         } = self.drv.convert(action, args)?;
-        if let Some(k) = REPORT_KEYS.iter().find(|k| report.contains_key(**k)) {
+        if let Some(k) = ReportKey::NAMES.iter().find(|k| report.contains_key(**k)) {
             return Err(LinkError::internal(format!(
                 "{action}: the driver's report uses {k:?}, a key of the framework"
             )));
@@ -507,10 +507,10 @@ impl Core {
             node_keys(&n, "", &mut created);
             let reply = self.import_node(&At::Root, n, None, false).await?;
             // the reply of `import_node`: `{name, reenter}`
-            reenter.extend(Record::new(reply)?.list("reenter", |_, v| Ok(v))?);
+            reenter.extend(Record::new(reply)?.list(ReportKey::Reenter.name(), |_, v| Ok(v))?);
         }
-        report.insert("created".into(), Value::Array(created));
-        report.insert("reenter".into(), Value::Array(reenter));
+        report.insert(ReportKey::Created.name().into(), Value::Array(created));
+        report.insert(ReportKey::Reenter.name().into(), Value::Array(reenter));
         Ok(Value::Map(report))
     }
 

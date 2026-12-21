@@ -513,7 +513,7 @@ fn entry_meta(e: &Entry) -> NodeMeta {
 fn status_meta() -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
         .is("wy:df-status")
-        .enum_values(NodeState::LABELS)
+        .enum_values(NodeState::labels())
 }
 
 /// What a connection shows of its store.
