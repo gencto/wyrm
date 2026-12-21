@@ -344,6 +344,18 @@ void main() {
       expect(u.isLocal, isFalse);
       expect(u.sourceKind, SignInKind.oidc);
       expect(u.byHand.single.until, 999);
+      // a kind this client does not know: the user still reads (#269)
+      final newer = GatewayUserDetail.fromValue(
+        VMap({
+          'name': const VStr('ivan'),
+          'disabled': const VBool(false),
+          'roles': _strs(['viewer']),
+          'devices': const VInt(0),
+          'source': const VStr('badge'),
+          'source_kind': const VStr('saml'),
+        }),
+      );
+      expect((newer.source, newer.sourceKind), ('badge', null));
       final local = GatewayUserDetail.fromValue(
         VMap({
           'name': const VStr('admin'),

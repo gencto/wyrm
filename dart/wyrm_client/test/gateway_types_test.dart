@@ -301,6 +301,19 @@ void main() {
         ),
       );
       expect(company.isLocal, isFalse);
+      // A kind of method a newer gateway has is no kind here: the list of
+      // users still reads (#269).
+      final newer = GatewayUser.fromValue(
+        VMap({
+          'name': const VStr('ivan'),
+          'roles': VArray([const VStr('viewer')]),
+          'disabled': const VBool(false),
+          'source': const VStr('badge'),
+          'source_label': const VStr('Badge reader'),
+          'source_kind': const VStr('saml'),
+        }),
+      );
+      expect((newer.source, newer.sourceKind), ('badge', null));
       expect(
         () => GatewayUser.fromValue(
           VMap({

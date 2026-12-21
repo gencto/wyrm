@@ -758,7 +758,8 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
     required String source,
     String? sourceLabel,
 
-    /// Null for a local account, and for a method that was removed.
+    /// Null for a local account, for a method that was removed, and for a
+    /// kind this client does not know.
     SignInKind? sourceKind,
     String? subject,
     @Default(<String>[]) List<String> groups,
@@ -791,7 +792,9 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
       devices: m.integer('devices'),
       source: m.str('source'),
       sourceLabel: m.strOrNull('source_label'),
-      sourceKind: m.nameOrNull('source_kind', SignInKind.values),
+      // a kind this client does not know is no kind, as for a removed
+      // method
+      sourceKind: SignInKind.fromWire(m.strOr('source_kind', '')),
       subject: m.strOrNull('subject'),
       groups: m.stringsOr('groups'),
       groupRoles: m.stringsOr('group_roles'),

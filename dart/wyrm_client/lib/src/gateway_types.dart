@@ -305,7 +305,8 @@ abstract class GatewayUser with _$GatewayUser {
 
   /// `name`, `roles` and `disabled` are required; `devices` came with ADR
   /// 0050 (2026-11-14) and is 0 from an older gateway; `source` came with
-  /// ADR 0060 (2026-12-13) and is `local` from an older gateway.
+  /// ADR 0060 (2026-12-13) and is `local` from an older gateway;
+  /// `source_kind` of a kind this client does not know is null.
   factory GatewayUser.fromValue(Value v, [String path = 'GatewayUser']) {
     final m = WireMap.of(v, path);
     return GatewayUser(
@@ -315,7 +316,9 @@ abstract class GatewayUser with _$GatewayUser {
       devices: m.integerOr('devices', 0),
       source: m.strOr('source', GatewayUserDetail.localSource),
       sourceLabel: m.strOrNull('source_label'),
-      sourceKind: m.nameOrNull('source_kind', SignInKind.values),
+      // a kind of method this client does not know is no kind, as for a
+      // removed method: the list of users still reads
+      sourceKind: SignInKind.fromWire(m.strOr('source_kind', '')),
     );
   }
 
