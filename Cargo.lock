@@ -7757,6 +7757,7 @@ dependencies = [
  "hmac 0.12.1",
  "sha1",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "wyrm-core",

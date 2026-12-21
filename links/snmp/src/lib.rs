@@ -54,14 +54,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::Instant;
 use tracing::debug;
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
+use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
     Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
-use wyrm_link_sdk::LinkError;
+use wyrm_link_sdk::{Args, LinkError};
 use wyrm_link_sdk::{ParamEnum, Params};
 use zeroize::Zeroizing;
 
@@ -176,9 +176,18 @@ pub struct V3Conn {
     pub retries: u8,
 }
 
+/// Why a text is not an `snmpEngineID`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EngineIdError {
+    #[error("hex octets, e.g. 0x80001f8880…")]
+    NotHex,
+    #[error("{0} octets; an engine id has 5 to 32")]
+    Length(usize),
+}
+
 /// An `snmpEngineID` in hex (`0x8000…`, `80:00:…` or plain), 5 to 32
 /// octets (RFC 3411): its octets.
-pub fn parse_engine_id(s: &str) -> Result<Vec<u8>, String> {
+pub fn parse_engine_id(s: &str) -> Result<Vec<u8>, EngineIdError> {
     let t = s.trim();
     let t = t
         .strip_prefix("0x")
@@ -189,10 +198,9 @@ pub fn parse_engine_id(s: &str) -> Result<Vec<u8>, String> {
         .filter(|c| !matches!(c, ':' | ' ' | '-'))
         .collect();
     // the one decoder: a text that is not whole hex octets is refused, never read as 0
-    let octets =
-        wyrm_core::hex::decode(&digits).ok_or("hex octets, e.g. 0x80001f8880…".to_owned())?;
+    let octets = wyrm_core::hex::decode(&digits).ok_or(EngineIdError::NotHex)?;
     if !(5..=32).contains(&octets.len()) {
-        return Err(format!("{} octets; an engine id has 5 to 32", octets.len()));
+        return Err(EngineIdError::Length(octets.len()));
     }
     Ok(octets)
 }
@@ -883,33 +891,29 @@ fn value_of(
     convert::rate(old.raw, raw, bits, secs, m.point.linear()).map(Ok)
 }
 
+/// `walk {oid, max = 500}`.
+#[derive(Args)]
+struct Walk {
+    #[param(display = "OID", desc = "subtree to walk, e.g. 1.3.6.1.2.1.2.2.1")]
+    oid: String,
+    #[param(
+        display = "Max entries",
+        desc = "1…10000",
+        default = WALK_DEFAULT,
+        min = 1,
+        max = WALK_MAX
+    )]
+    max: u64,
+}
+
 /// Device action `walk {oid, max = 500}`: GETBULK from `oid` while the
 /// answers stay below it, at most `max` entries → `[{oid, type, value}]`.
-async fn walk(
-    s: &mut Session,
-    dev: &Device,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let root = match args.get("oid") {
-        Some(Value::Str(t)) => {
-            Oid::parse(t).map_err(|e| LinkError::invalid_parameter(format!("oid: {e}")))?
-        }
-        _ => return Err(LinkError::invalid_parameter("oid: required")),
-    };
-    let max = match args.get("max") {
-        None => WALK_DEFAULT,
-        Some(v) => {
-            let n: usize = v
-                .to_int()
-                .map_err(|e| LinkError::invalid_parameter(format!("max: {e}, a whole number")))?;
-            if !(1..=WALK_MAX).contains(&n) {
-                return Err(LinkError::invalid_parameter(format!(
-                    "max: {n} is not in 1…{WALK_MAX}"
-                )));
-            }
-            n
-        }
-    };
+async fn walk(s: &mut Session, dev: &Device, args: &Value) -> Result<Value, LinkError> {
+    let a = Walk::decode(args.clone())?;
+    let root = Oid::parse(&a.oid).map_err(|e| LinkError::invalid_parameter(format!("oid: {e}")))?;
+    // within 1…WALK_MAX by the declared bounds
+    let max =
+        usize::try_from(a.max).map_err(|e| LinkError::invalid_parameter(format!("max: {e}")))?;
     let started = Instant::now();
     let budget = Duration::from_millis(WALK_BUDGET_MS.into());
     let mut out = Vec::new();
@@ -960,8 +964,8 @@ const NEUTRAL: Linear = Linear {
     offset: 0.0,
 };
 
-const WALK_DEFAULT: usize = 500;
-const WALK_MAX: usize = 10_000;
+const WALK_DEFAULT: u64 = 500;
+const WALK_MAX: u64 = 10_000;
 /// Bound on `walk` (the action's `timeout_ms`); the walk itself stops
 /// before it with what it has.
 const WALK_ACTION_MS: u32 = 60_000;
@@ -1343,27 +1347,13 @@ impl Driver for SnmpDriver {
         if level != Level::Device {
             return Vec::new();
         }
-        let max = ParamMeta {
-            default: Some(Value::UInt(WALK_DEFAULT as u64)),
-            ..ParamMeta::of(TypeCode::Number)
-                .display("Max entries")
-                .description("1…10000")
-        };
         vec![(
             "walk",
-            ActionMeta::new()
+            Walk::action()
                 .level(Perm::Config)
                 .display("Walk")
                 .timeout_ms(WALK_ACTION_MS)
-                .result(ActionResult::Type(TypeCode::Array))
-                .param(
-                    "oid",
-                    ParamMeta::of(TypeCode::String)
-                        .display("OID")
-                        .description("subtree to walk, e.g. 1.3.6.1.2.1.2.2.1")
-                        .required(true),
-                )
-                .param("max", max),
+                .result(ActionResult::Type(TypeCode::Array)),
         )]
     }
 
@@ -1374,11 +1364,6 @@ impl Driver for SnmpDriver {
         action: &str,
         args: &Value,
     ) -> Result<Value, LinkError> {
-        let empty = BTreeMap::new();
-        let args = match args {
-            Value::Map(m) => m,
-            _ => &empty,
-        };
         match (target, action) {
             (Target::Device { dev, .. }, "walk") => walk(&mut t.s, dev, args).await,
             (Target::Connection, "reset_engine_clock") => {
