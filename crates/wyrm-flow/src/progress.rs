@@ -452,17 +452,44 @@ pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>
     Block::from_name(ty).map(|_| ports(ty, cfg))
 }
 
+/// The ports of a progress block type ([`crate::nodes::fixed_ports`]): no config changes them.
+/// `None` for any other type.
+pub(crate) fn fixed(ty: &str) -> Option<Ports> {
+    Block::from_name(ty).map(fixed_of)
+}
+
+fn fixed_of(block: Block) -> Ports {
+    let inputs = || -> Vec<(&str, PortType)> {
+        StepInput::NAMES
+            .iter()
+            .map(|n| (*n, PortType::Any))
+            .collect()
+    };
+    match block {
+        Block::Step => Ports::new(
+            &inputs(),
+            &[
+                (StepOutput::State.name(), PortType::Any),
+                (StepOutput::Changed.name(), PortType::Map),
+            ],
+        ),
+        Block::StepReport => Ports::new(&inputs(), &[]),
+        Block::Run => Ports::new(
+            &[("start", PortType::Any)],
+            &[
+                (RunOutput::State.name(), PortType::Any),
+                (RunOutput::Done.name(), PortType::Map),
+                (RunOutput::Failed.name(), PortType::Map),
+            ],
+        ),
+    }
+}
+
 /// Ports and config check of `step`, `step_report` and `run` (compiler step 3). The names are
 /// checked at step 7c ([`check`]).
 pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
-    let inputs = || {
-        StepInput::NAMES
-            .iter()
-            .map(|n| ((*n).to_owned(), PortType::Any))
-            .collect()
-    };
     let block = Block::from_name(ty).ok_or_else(|| ConfigError::UnknownType(ty.to_owned()))?;
-    Ok(match block {
+    match block {
         Block::Step => {
             only(cfg, StepParam::NAMES)?;
             req_s(cfg, StepParam::Id.name())?;
@@ -470,38 +497,17 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
             s(cfg, StepParam::Stage.name())?;
             s(cfg, StepParam::Pipeline.name())?;
             decode::total(cfg)?;
-            Ports {
-                inputs: inputs(),
-                outputs: vec![
-                    (StepOutput::State.name().to_owned(), PortType::Any),
-                    (StepOutput::Changed.name().to_owned(), PortType::Map),
-                ],
-                echoes: Vec::new(),
-            }
         }
         Block::StepReport => {
             only(cfg, &["step"])?;
             req_s(cfg, "step")?;
-            Ports {
-                inputs: inputs(),
-                outputs: Vec::new(),
-                echoes: Vec::new(),
-            }
         }
         Block::Run => {
             only(cfg, &["pipeline"])?;
             s(cfg, "pipeline")?;
-            Ports {
-                inputs: vec![("start".to_owned(), PortType::Any)],
-                outputs: vec![
-                    (RunOutput::State.name().to_owned(), PortType::Any),
-                    (RunOutput::Done.name().to_owned(), PortType::Map),
-                    (RunOutput::Failed.name().to_owned(), PortType::Map),
-                ],
-                echoes: Vec::new(),
-            }
         }
-    })
+    }
+    Ok(fixed_of(block))
 }
 
 /// A node of `step`, `step_report` or `run` (config checked by [`ports`]).

@@ -690,23 +690,43 @@ fn parts(ty: &str, cfg: &Map) -> Option<Result<Parts, ConfigError>> {
     })())
 }
 
+/// The ports of a table editor that no config changes ([`crate::nodes::fixed_ports`]); `None`:
+/// `ty` is none. The ports of `cells` and of the conditions come after them.
+pub(crate) fn fixed(ty: &str) -> Option<Ports> {
+    Kind::from_name(ty).map(fixed_of)
+}
+
+fn fixed_of(kind: Kind) -> Ports {
+    use PortType::*;
+    let field = match kind {
+        Kind::AddRow => (AddIn::Row.name(), Map),
+        Kind::EditRows | Kind::RemoveRows => (RowsIn::Match.name(), Any),
+    };
+    Ports::new(
+        &[
+            (RowsIn::Trigger.name(), Any),
+            field,
+            (RowsIn::Enabled.name(), Bool),
+        ],
+        &[
+            (crate::trigger::Answered::Ok.name(), Map),
+            (crate::trigger::Answered::Error.name(), Map),
+        ],
+    )
+}
+
 /// Ports and config check of a table editor; `None`: `ty` is none.
 pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    use PortType::*;
     Some(parts(ty, cfg)?.map(|p| {
-        let mut inputs: Vec<(String, PortType)> = vec![("trigger".into(), Any)];
-        match p.kind {
-            Kind::AddRow => inputs.push(("in.row".into(), Map)),
-            Kind::EditRows | Kind::RemoveRows => inputs.push(("in.match".into(), Any)),
-        }
-        inputs.push(("in.enabled".into(), Bool));
-        inputs.extend(p.cells.keys().map(|c| (format!("{CELL_PORT}{c}"), Any)));
-        inputs.extend((0..p.conds).map(|n| (format!("{}{n}", cond::VALUE_PORT), Any)));
-        Ports {
-            inputs,
-            outputs: vec![("ok".into(), Map), ("error".into(), Map)],
-            echoes: Vec::new(),
-        }
+        let mut ports = fixed_of(p.kind);
+        let any = |n: String| (n, PortType::Any);
+        ports
+            .inputs
+            .extend(p.cells.keys().map(|c| any(format!("{CELL_PORT}{c}"))));
+        ports
+            .inputs
+            .extend((0..p.conds).map(|n| any(format!("{}{n}", cond::VALUE_PORT))));
+        ports
     }))
 }
 

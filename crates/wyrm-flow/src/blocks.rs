@@ -371,6 +371,27 @@ fn kind(ty: &str) -> Option<Kind> {
 }
 
 impl Shape {
+    /// The ports the shape gives whatever the config: its inputs, then the port `in.<p>` of
+    /// each parameter that has one, and its outputs. The variable inputs (`in.<name>`) and the
+    /// ports of conditions and cases come from the config ([`check`]).
+    fn fixed(&self) -> Ports {
+        let inputs = self.inputs.iter().map(|n| (*n).to_owned());
+        let params = self
+            .params
+            .iter()
+            .filter(|p| p.port)
+            .map(|p| format!("in.{}", p.name));
+        Ports {
+            inputs: inputs.chain(params).map(|n| (n, PortType::Any)).collect(),
+            outputs: self
+                .outputs
+                .iter()
+                .map(|(n, t)| ((*n).to_owned(), *t))
+                .collect(),
+            echoes: Vec::new(),
+        }
+    }
+
     /// The shape of a block on `in` alone.
     fn one_in(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> Self {
         Self {
@@ -674,6 +695,12 @@ pub fn is_variable(ty: &str) -> bool {
 // rust-rules: allow(C6) the default value of the list parameter `inputs` (two port names), not a set
 pub const DEFAULT_ITEMS: &[&str] = &["0", "1"];
 
+/// The ports of a block type that no config changes ([`crate::nodes::fixed_ports`]); `None` for
+/// a type this module does not have.
+pub fn fixed_ports(ty: &str) -> Option<Ports> {
+    Some(shape(kind(ty)?).fixed())
+}
+
 /// Ports and config check of a block type; `None` for a type this module does not have.
 pub fn ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
     let k = kind(ty)?;
@@ -838,17 +865,11 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
         constants(k, &sh, cfg)?;
     }
     Ops::of_config(k, cfg)?;
-    let mut inputs: Vec<(String, PortType)> = sh
-        .inputs
-        .iter()
-        .map(|n| ((*n).to_owned(), PortType::Any))
-        .collect();
-    inputs.extend(
-        sh.params
-            .iter()
-            .filter(|p| p.port)
-            .map(|p| (format!("in.{}", p.name), PortType::Any)),
-    );
+    let Ports {
+        mut inputs,
+        outputs: fixed,
+        ..
+    } = sh.fixed();
     if sh.items {
         inputs.extend(
             items(cfg, &sh)?
@@ -871,7 +892,7 @@ fn check(k: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
                 .map(|n| (format!("out.{n}"), PortType::Any)),
         );
     }
-    outputs.extend(sh.outputs.iter().map(|(n, t)| ((*n).to_owned(), *t)));
+    outputs.extend(fixed);
     Ok(Ports {
         inputs,
         outputs,

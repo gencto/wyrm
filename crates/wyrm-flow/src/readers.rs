@@ -175,7 +175,6 @@ fn interval_ok(x: f64) -> bool {
 
 /// Ports and config check of `load_value` and `list_children`.
 pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
-    use PortType::*;
     let (key, key_scope) = field(ty);
     let mut known = vec![key, key_scope, "interval_ms", "auto_run", "enabled"];
     if what(ty) == What::History {
@@ -216,17 +215,26 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     if !interval_ok(f(cfg, "interval_ms")?.unwrap_or(0.0)) {
         return Err(ConfigError::Interval);
     }
-    let mut inputs: Vec<(String, PortType)> = vec![
-        ("trigger".into(), Any),
-        (format!("in.{key}"), Any),
-        ("in.interval_ms".into(), Number),
-        ("in.auto_run".into(), Bool),
-        ("in.enabled".into(), Bool),
-    ];
-    let mut outputs: Vec<(String, PortType)> = vec![("out".into(), Any)];
+    Ok(fixed(ty))
+}
+
+/// The ports of a reader type ([`crate::nodes::fixed_ports`]): no config changes them.
+pub(crate) fn fixed(ty: &str) -> Ports {
+    use PortType::*;
+    let (key, _) = field(ty);
+    let mut p = Ports::new(
+        &[
+            ("trigger", Any),
+            (&format!("in.{key}"), Any),
+            ("in.interval_ms", Number),
+            ("in.auto_run", Bool),
+            ("in.enabled", Bool),
+        ],
+        &[("out", Any)],
+    );
     match what(ty) {
         What::History => {
-            inputs.extend(HistoryParam::ALL.iter().map(|p| {
+            p.inputs.extend(HistoryParam::ALL.iter().map(|p| {
                 let t = if *p == HistoryParam::Limit {
                     Number
                 } else {
@@ -235,20 +243,16 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
                 (format!("in.{}", p.name()), t)
             }));
         }
-        What::Node => outputs.push(("actions".into(), Any)),
+        What::Node => p.outputs.push(("actions".into(), Any)),
         _ => {}
     }
-    outputs.extend([
+    p.outputs.extend([
         ("ok".into(), Map),
         ("error".into(), Map),
         ("running".into(), Bool),
         ("last_run".into(), Number),
     ]);
-    Ok(Ports {
-        inputs,
-        outputs,
-        echoes: Vec::new(),
-    })
+    p
 }
 
 pub(crate) struct Reader {

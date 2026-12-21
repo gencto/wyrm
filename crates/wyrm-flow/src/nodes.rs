@@ -131,7 +131,8 @@ pub struct Ports {
 }
 
 impl Ports {
-    fn new(inputs: &[(&str, PortType)], outputs: &[(&str, PortType)]) -> Self {
+    /// Ports of these names and types, with no echo output.
+    pub(crate) fn new(inputs: &[(&str, PortType)], outputs: &[(&str, PortType)]) -> Self {
         Self {
             inputs: inputs.iter().map(|(n, t)| ((*n).to_owned(), *t)).collect(),
             outputs: outputs.iter().map(|(n, t)| ((*n).to_owned(), *t)).collect(),
@@ -718,71 +719,107 @@ fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
         .or_else(|| crate::edits::ports_of(ty, cfg))
 }
 
-fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
+/// The ports a node of type `ty` has whatever its config says, with their types: the one
+/// declaration of them. The config check ([`ports`]) starts from it and adds the ports a
+/// parameter names (`inputs`, `args`, `cells`, …); the catalog lists it
+/// ([`crate::catalog::NodeType::fixed`]). `None`: no such type.
+pub fn fixed_ports(ty: &str) -> Option<Ports> {
+    crate::blocks::fixed_ports(ty)
+        .or_else(|| crate::progress::fixed(ty))
+        .or_else(|| crate::repeat::fixed(ty))
+        .or_else(|| crate::repeat::map::fixed(ty))
+        .or_else(|| crate::edits::fixed(ty))
+        .or_else(|| Core::from_name(ty).map(core_fixed))
+}
+
+/// [`fixed_ports`] of a type of this module.
+fn core_fixed(core: Core) -> Ports {
     use PortType::*;
-    if let Some(r) = module_ports(ty, cfg) {
-        return r;
-    }
-    Ok(match ty {
-        "subscribe" | "liveliness" => {
-            only(cfg, SourceParam::NAMES)?;
-            read_field(cfg, "key", "key_scope")?;
-            let out = if ty == "liveliness" { Bool } else { Any };
-            Ports::new(&[("in.key", Any)], &[("out", out), ("error", Any)])
-        }
-        "timer" => {
-            only(cfg, &["period_ms"])?;
-            let p = f(cfg, "period_ms")?.ok_or_else(|| ConfigError::required("period_ms"))?;
-            if p < 10.0 {
-                return Err(ConfigError::ShortPeriod);
-            }
-            Ports::new(&[("in.period_ms", Number)], &[("out", Number)])
-        }
-        "const" => {
-            only(cfg, &["value"])?;
-            const_value(cfg).ok_or_else(|| ConfigError::required("value"))?;
-            Ports::new(&[], &[("out", Any)])
-        }
-        "expression" => {
-            only(cfg, ExpressionParam::NAMES)?;
-            req_s(cfg, "expr")?;
-            pick_of(cfg, "trigger", Trigger::Any)?;
-            pick_of(cfg, "quality", QualityMode::Worst)?;
-            let ins: Vec<String> = names(cfg)?.into_iter().map(|n| format!("in.{n}")).collect();
-            Ports {
-                inputs: ins.into_iter().map(|n| (n, Any)).collect(),
-                outputs: vec![("out".into(), Any)],
-                echoes: Vec::new(),
-            }
-        }
-        "scale" => {
-            only(cfg, ScaleParam::NAMES)?;
-            for k in ScaleParam::NAMES {
-                f(cfg, k)?;
-            }
-            let mut ins = vec![("in".to_owned(), Number)];
-            ins.extend(
+    match core {
+        Core::Subscribe => Ports::new(&[("in.key", Any)], &[("out", Any), ("error", Any)]),
+        Core::Liveliness => Ports::new(&[("in.key", Any)], &[("out", Bool), ("error", Any)]),
+        Core::Timer => Ports::new(&[("in.period_ms", Number)], &[("out", Number)]),
+        Core::Const => Ports::new(&[], &[("out", Any)]),
+        // its inputs are the names of `inputs`
+        Core::Expression => Ports::new(&[], &[("out", Any)]),
+        Core::Scale => {
+            let mut p = Ports::new(
+                &[("in", Number)],
+                &[("out", Number), ("input_out_of_range", Bool)],
+            );
+            p.inputs.extend(
                 ScaleParam::NAMES
                     .iter()
                     .map(|r| (format!("in.{r}"), Number)),
             );
-            Ports {
-                inputs: ins,
-                outputs: vec![("out".into(), Number), ("input_out_of_range".into(), Bool)],
-                echoes: Vec::new(),
+            p
+        }
+        Core::Deadband => Ports::new(
+            &[("in", Number), ("in.abs", Number), ("in.pct", Number)],
+            &[("out", Number)],
+        ),
+        Core::Window => Ports::new(&[("in", Number), ("in.size_s", Number)], &[("out", Number)]),
+        Core::Latch => Ports::new(&[("in", Bool), ("reset", Bool)], &[("out", Bool)]),
+        Core::Delay => Ports::new(&[("in", Any), ("in.ms", Number)], &[("out", Any)]),
+        Core::Filter => Ports::new(&[("in", Any)], &[("out", Any)]),
+        Core::Publish => Ports::new(&[("in", Any)], &[]),
+        Core::Invoke | Core::Set => crate::commands::fixed(core),
+        Core::LoadValue | Core::ListChildren | Core::LoadHistory | Core::GetNode => {
+            crate::readers::fixed(core.name())
+        }
+        // every port of a component is named by `inputs` and `outputs`
+        Core::Wasm => Ports::default(),
+    }
+}
+
+fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
+    if let Some(r) = module_ports(ty, cfg) {
+        return r;
+    }
+    let Some(core) = Core::from_name(ty) else {
+        return Err(ConfigError::UnknownType(ty.to_owned()));
+    };
+    let mut p = core_fixed(core);
+    match core {
+        Core::Subscribe | Core::Liveliness => {
+            only(cfg, SourceParam::NAMES)?;
+            read_field(cfg, "key", "key_scope")?;
+        }
+        Core::Timer => {
+            only(cfg, &["period_ms"])?;
+            let period = f(cfg, "period_ms")?.ok_or_else(|| ConfigError::required("period_ms"))?;
+            if period < 10.0 {
+                return Err(ConfigError::ShortPeriod);
             }
         }
-        "deadband" => {
+        Core::Const => {
+            only(cfg, &["value"])?;
+            const_value(cfg).ok_or_else(|| ConfigError::required("value"))?;
+        }
+        Core::Expression => {
+            only(cfg, ExpressionParam::NAMES)?;
+            req_s(cfg, "expr")?;
+            pick_of(cfg, "trigger", Trigger::Any)?;
+            pick_of(cfg, "quality", QualityMode::Worst)?;
+            p.inputs.extend(
+                names(cfg)?
+                    .into_iter()
+                    .map(|n| (format!("in.{n}"), PortType::Any)),
+            );
+        }
+        Core::Scale => {
+            only(cfg, ScaleParam::NAMES)?;
+            for k in ScaleParam::NAMES {
+                f(cfg, k)?;
+            }
+        }
+        Core::Deadband => {
             only(cfg, DeadbandParam::NAMES)?;
             if f(cfg, "abs")?.is_none() && f(cfg, "pct")?.is_none() {
                 return Err(ConfigError::NoAbsOrPct);
             }
-            Ports::new(
-                &[("in", Number), ("in.abs", Number), ("in.pct", Number)],
-                &[("out", Number)],
-            )
         }
-        "window" => {
+        Core::Window => {
             only(cfg, WindowParam::NAMES)?;
             pick_of(cfg, "kind", WindowKind::Tumbling)?;
             pick_of(cfg, "fn", WindowFn::Avg)?;
@@ -791,41 +828,34 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
             if size <= 0.0 {
                 return Err(ConfigError::NoSize);
             }
-            Ports::new(&[("in", Number), ("in.size_s", Number)], &[("out", Number)])
         }
-        "latch" => {
+        Core::Latch => {
             only(cfg, &["reset"])?;
             pick_of(cfg, "reset", Reset::Manual)?;
-            Ports::new(&[("in", Bool), ("reset", Bool)], &[("out", Bool)])
         }
-        "delay" => {
+        Core::Delay => {
             only(cfg, &["ms"])?;
             f(cfg, "ms")?.ok_or_else(|| ConfigError::required("ms"))?;
-            Ports::new(&[("in", Any), ("in.ms", Number)], &[("out", Any)])
         }
-        "filter" => {
+        Core::Filter => {
             only(cfg, &["expr"])?;
             req_s(cfg, "expr")?;
-            Ports::new(&[("in", Any)], &[("out", Any)])
         }
-        "publish" => {
+        Core::Publish => {
             PublishCfg::of(cfg)?;
-            Ports::new(&[("in", Any)], &[])
         }
-        "invoke" | "set" => crate::commands::ports(ty, cfg)?,
-        "load_value" | "list_children" | "load_history" | "get_node" => {
-            crate::readers::ports(ty, cfg)?
+        Core::Invoke | Core::Set => return crate::commands::ports(core, cfg),
+        Core::LoadValue | Core::ListChildren | Core::LoadHistory | Core::GetNode => {
+            return crate::readers::ports(ty, cfg);
         }
-        "wasm" => {
+        Core::Wasm => {
             let w = WasmCfg::parse(cfg)?;
-            Ports {
-                inputs: w.inputs.into_iter().map(|n| (n, Any)).collect(),
-                outputs: w.outputs.into_iter().map(|n| (n, Any)).collect(),
-                echoes: Vec::new(),
-            }
+            let any = |names: Vec<String>| names.into_iter().map(|n| (n, PortType::Any));
+            p.inputs.extend(any(w.inputs));
+            p.outputs.extend(any(w.outputs));
         }
-        other => return Err(ConfigError::UnknownType(other.to_owned())),
-    })
+    }
+    Ok(p)
 }
 
 /// Compiler step 6: rhai compiles with only the declared names.

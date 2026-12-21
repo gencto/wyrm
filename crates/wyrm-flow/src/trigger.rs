@@ -221,10 +221,10 @@ mod tests {
     fn roles_name_ports_the_types_have() {
         for t in crate::catalog::types() {
             for i in inputs(t.ty) {
-                assert!(t.inputs.contains(i), "{}: trigger input {i}", t.ty);
+                assert!(t.has_input(i), "{}: trigger input {i}", t.ty);
             }
             for o in events(t.ty) {
-                assert!(t.outputs.contains(o), "{}: event output {o}", t.ty);
+                assert!(t.has_output(o), "{}: event output {o}", t.ty);
             }
         }
         assert_eq!(kind("add"), Kind::Binding);
