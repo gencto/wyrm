@@ -13,6 +13,18 @@
 
 #![forbid(unsafe_code)]
 
+/// The text of a typed error for a caller that still carries text: an MCP tool's answer is
+/// the error's words, and so is a line of `wyrm-agent`.
+macro_rules! as_text {
+    ($($error:ty),+ $(,)?) => {$(
+        impl From<$error> for String {
+            fn from(e: $error) -> Self {
+                e.to_string()
+            }
+        }
+    )+};
+}
+
 pub mod check;
 #[cfg(feature = "gateway")]
 mod decode;
