@@ -5,10 +5,10 @@
 //! before this type a `from` of `…Z..&limit=100000&x=` added its own `limit` to the gateway's
 //! selector (typing audit 2026-11-15, S2).
 
+use crate::decode::{DecodeError, Record};
 use crate::status::Status;
 use crate::time::{iso_us_exact, parse_interval, parse_iso, US_PER_S};
 use crate::Value;
-use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 /// Microseconds since the Unix epoch, UTC.
@@ -124,8 +124,16 @@ pub struct HistoryQuery {
     pub limit: Option<NonZeroUsize>,
 }
 
-/// The parameters of a history selector, in [`HistoryQuery::parse`] slot order.
-const KEYS: [&str; 5] = ["history", "since", "agg", "window", "limit"];
+crate::name_enum! {
+    /// A parameter of a history selector (spec 01).
+    pub enum Param as "history parameter" without codec {
+        History => "history",
+        Since => "since",
+        Agg => "agg",
+        Window => "window",
+        Limit => "limit",
+    }
+}
 
 impl HistoryQuery {
     /// Raw rows from `from` to now.
@@ -181,34 +189,31 @@ impl HistoryQuery {
     /// From the frame args of the gateway and the FFI: `{from, to?, agg?, window?, limit?}`,
     /// texts as [`Self::from_text`], `limit` a whole number. Other keys are not read.
     pub fn from_args(args: Option<&Value>) -> Result<Self, HistoryParamError> {
-        let empty = BTreeMap::new();
-        let m = match args {
-            None | Some(Value::Null) => &empty,
-            Some(Value::Map(m)) => m,
-            Some(_) => return Err(HistoryParamError::Args),
+        // the decoder's error says which type it expected; this error names the field
+        let mut r = match args.filter(|v| !matches!(v, Value::Null)) {
+            None => Record::default(),
+            Some(v) => {
+                Record::new(v.clone()).map_err(|DecodeError { .. }| HistoryParamError::Args)?
+            }
         };
-        let text = |k: &'static str| match m.get(k) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
-            Some(Value::Str(s)) => Ok(Some(s.as_str())),
-            Some(_) => Err(HistoryParamError::Text(k)),
+        let mut text = |k: &'static str| {
+            r.opt::<String>(k)
+                .map(|s| s.filter(|s| !s.trim().is_empty()))
+                .map_err(|DecodeError { .. }| HistoryParamError::Text(k))
         };
-        let limit = match m.get("limit") {
-            None | Some(Value::Null) => None,
-            // a whole number (a JSON client's `20.0` too); above `usize::MAX` the cap
-            // applies anyway
-            Some(v) => Some(
-                v.to_int::<u64>()
-                    .ok()
-                    .ok_or(HistoryParamError::Limit)
-                    .map(|n| usize::try_from(n).unwrap_or(usize::MAX))?,
-            ),
-        };
+        let (from, to) = (text("from")?, text("to")?);
+        let (agg, window) = (text("agg")?, text("window")?);
+        // a whole number (a JSON client's `20.0` too); above `usize::MAX` the cap
+        // applies anyway
+        let limit = r
+            .opt::<u64>("limit")
+            .map_err(|DecodeError { .. }| HistoryParamError::Limit)?
+            .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
         Self::from_text(
-            text("from")?.unwrap_or_default(),
-            text("to")?.unwrap_or_default(),
-            text("agg")?,
-            text("window")?,
+            from.as_deref().unwrap_or_default(),
+            to.as_deref().unwrap_or_default(),
+            agg.as_deref(),
+            window.as_deref(),
             limit,
         )
     }
@@ -244,23 +249,29 @@ impl HistoryQuery {
                 .filter(|kv| !kv.is_empty())
                 .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
         };
-        if !pairs().any(|(k, _)| k == "history" || k == "since") {
+        let asks = |k: &str| matches!(Param::from_name(k), Some(Param::History | Param::Since));
+        if !pairs().any(|(k, _)| asks(k)) {
             return Ok(None);
         }
-        let mut seen: [Option<&str>; 5] = [None; 5];
+        let (mut history, mut since, mut agg, mut window, mut limit) =
+            (None, None, None, None, None);
         for (k, v) in pairs() {
             if k.starts_with('_') {
                 continue;
             }
-            let i = KEYS
-                .iter()
-                .position(|n| *n == k)
+            let p = Param::from_name(k)
                 .ok_or_else(|| HistoryParamError::Unknown(k.chars().take(32).collect()))?;
-            if seen[i].replace(v).is_some() {
-                return Err(HistoryParamError::Duplicate(KEYS[i]));
+            let slot = match p {
+                Param::History => &mut history,
+                Param::Since => &mut since,
+                Param::Agg => &mut agg,
+                Param::Window => &mut window,
+                Param::Limit => &mut limit,
+            };
+            if slot.replace(v).is_some() {
+                return Err(HistoryParamError::Duplicate(p.name()));
             }
         }
-        let [history, since, agg, window, limit] = seen;
         let (from, to) = match (history, since) {
             (Some(_), Some(_)) => return Err(HistoryParamError::Both),
             (Some(h), None) => h
@@ -296,6 +307,7 @@ impl HistoryQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn t(s: &str) -> TimeUs {
         TimeUs::parse(s).unwrap()
