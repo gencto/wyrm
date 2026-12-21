@@ -6,7 +6,7 @@
 //! is not rewritten). A deleted file leaves the deployed flow alone.
 
 use crate::flow::{deploy_args, get_def, parse_def, root, validate};
-use crate::{fmt_value, Error};
+use crate::{decode, fmt_value, Error};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -68,45 +68,25 @@ impl Scanner {
     }
 }
 
-fn get_str<'a>(m: &'a BTreeMap<String, Value>, k: &str) -> Option<&'a str> {
-    match m.get(k) {
-        Some(Value::Str(s)) => Some(s),
-        _ => None,
-    }
-}
-
-fn version_of(def: &Value) -> u64 {
-    match def {
-        Value::Map(m) => match m.get("version") {
-            Some(Value::UInt(v)) => *v,
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
 /// Validate and deploy one definition text. Returns what happened.
 pub async fn apply(c: &WyrmClient, site: &str, text: &str) -> Result<String, Error> {
-    let mut def = parse_def(text)?;
-    let Value::Map(m) = &def else {
-        return Err("flow definition must be an object".into());
-    };
-    let id = get_str(m, "id").ok_or("id: required")?.to_owned();
-    validate(c, site, def.clone()).await?;
-    let file_version = version_of(&def);
+    let written = parse_def(text)?;
+    let mut def = decode::flow_def(written.clone())?;
+    let id = def.id.clone();
+    validate(c, site, written).await?;
+    let file_version = def.version.unwrap_or(0);
+    // a deployed definition without a version it can read counts as version 0
     let current = get_def(c, &format!("{}/{id}", root(site)))
         .await
         .ok()
-        .map(|d| version_of(&d));
+        .map(|d| decode::flow_def(d).map_or(0, |d| d.version.unwrap_or(0)));
     let mut note = String::new();
     if let Some(cur) = current.filter(|cur| file_version <= *cur) {
-        if let Value::Map(m) = &mut def {
-            m.insert("version".into(), Value::UInt(cur + 1));
-        }
+        def.version = Some(cur + 1);
         note = format!(" (file says v{file_version}, deployed v{cur})");
     }
-    let version = version_of(&def);
-    let args = deploy_args(def, site, &|k| c.proof(k))?;
+    let version = def.version.unwrap_or(0);
+    let args = deploy_args(def.into_value(), site, &|k| c.proof(k))?;
     match c.invoke_one(&root(site), "deploy", args).await? {
         None => {}
         Some(Value::Map(m)) if m.is_empty() => {}
@@ -243,7 +223,7 @@ mod tests {
         let d = get_def(&c, &format!("wy/{SITE}/dataflows/f1"))
             .await
             .unwrap();
-        assert_eq!(version_of(&d), 2);
+        assert_eq!(decode::flow_def(d).unwrap().version, Some(2));
         // a newer file version is kept
         let r = apply(&c, SITE, &def(7, "a.v")).await.unwrap();
         assert_eq!(r, "f1 v7 deployed");
@@ -253,7 +233,7 @@ mod tests {
         let d = get_def(&c, &format!("wy/{SITE}/dataflows/f1"))
             .await
             .unwrap();
-        assert_eq!(version_of(&d), 7);
+        assert_eq!(decode::flow_def(d).unwrap().version, Some(7));
         assert!(apply(&c, SITE, "{ broken").await.is_err());
 
         // the watcher path end to end: file → scan → apply
