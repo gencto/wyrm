@@ -83,7 +83,7 @@ pub enum ResolveError {
     Below {
         target: String,
         row: String,
-        error: KeyError,
+        error: Box<KeyError>,
     },
 }
 

@@ -197,7 +197,7 @@ pub fn resolve(row: &str, target: &str) -> Result<String, ResolveError> {
     check_key(&key).map_err(|error| ResolveError::Below {
         target: target.to_owned(),
         row: row.to_owned(),
-        error,
+        error: Box::new(error),
     })?;
     Ok(key)
 }
