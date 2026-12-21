@@ -141,7 +141,10 @@ async fn failed_polls_keep_the_device_failed() {
 
     POLL_DEAD.store(true, Ordering::SeqCst);
     wait("failed", || state(&h) == is(NodeState::Failed)).await;
-    assert_eq!(q(&h), Some(Quality::Bad));
+    // The owner publishes `Failed` first and then marks the points `bad`
+    // (`Owner::dev_miss`): so a reader never sees `Connected` over `bad`
+    // points, only `Failed` over points not yet marked.
+    wait("bad", || q(&h) == Some(Quality::Bad)).await;
     // Pings answer: the device stays failed, the point stays bad.
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(

@@ -581,6 +581,9 @@ async fn user_cli_offline_only() {
 
     // While the broker runs, the stores are locked.
     let cfg = Config::from_json5(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+    // Both opens read and clear the first admin's password of another test
+    // (issue #246): held as every test of a daemon with a gateway holds it.
+    let env_lock = GATEWAY_ENV.lock().await;
     let daemon = open_daemon(cfg.clone(), env!("CARGO_BIN_EXE_wyrmd").into()).unwrap();
     let gw = daemon.gateway().unwrap();
     assert!(gw.list_users().iter().any(|(n, _, _)| n == "bob"));
@@ -590,6 +593,7 @@ async fn user_cli_offline_only() {
         Ok(_) => panic!("a second daemon opened the held stores"),
         Err(e) => assert!(wyrmd::store_held(&*e), "{e}"),
     }
+    drop(env_lock);
     // the whole line, not a part of it (issue #180): the store, what holds
     // it and what to do instead, as the text `main` prints in quotes
     let out = wyrmd(&["user", "list"], None);
