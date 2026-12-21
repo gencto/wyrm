@@ -14,6 +14,7 @@
 //! [`COMPACT_AT`] records (at start and while running, see [`compact`]):
 //! removed tasks then also leave the disk.
 
+use crate::error::PlanError;
 use crate::tools::{Check, Finding, PlanOp, Refused, Suggestion};
 use crate::{Question, TaskState};
 use minicbor::{Decode, Encode};
@@ -345,12 +346,12 @@ pub fn encode_plan(plan: &[PlanOp], extras: &Extras) -> Vec<u8> {
     wyrm_core::codec::value_to_vec(&v)
 }
 
-pub fn decode_plan(b: &[u8]) -> Result<(Vec<PlanOp>, Extras), String> {
+pub fn decode_plan(b: &[u8]) -> Result<(Vec<PlanOp>, Extras), PlanError> {
     if b.is_empty() {
         return Ok((Vec::new(), Extras::default()));
     }
-    let v: Value = wyrm_core::codec::from_slice(b).map_err(|e| format!("plan: {e}"))?;
-    crate::decode::plan(v).map_err(|e| e.to_string())
+    let v: Value = wyrm_core::codec::from_slice(b)?;
+    Ok(crate::decode::plan(v)?)
 }
 
 /// `{<why>: <count>}` of the findings not noted (`~state.findings_refused`).

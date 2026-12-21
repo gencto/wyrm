@@ -43,6 +43,7 @@
 #[cfg(feature = "cli")]
 pub mod cli;
 mod decode;
+pub mod error;
 pub mod llm;
 pub mod store;
 pub mod tools;
@@ -51,7 +52,7 @@ use crate::llm::{AnthropicClient, LlmClient};
 use crate::store::{AgentStore, TaskRec};
 use crate::tools::{
     check_proposal, ApprovalMode, Finding, PlanOp, Policy, Reader, Refused, StepResult, StepStatus,
-    Suggestion,
+    Suggestion, Tool,
 };
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value as Json};
@@ -173,26 +174,29 @@ impl Default for AgentParams {
     }
 }
 
-const PARAM_NAMES: &[&str] = &[
-    "model",
-    "budget_tokens_day",
-    "allowed_prefixes",
-    "require_approval",
-    "api_key_ref",
-    "agent_key_ref",
-    "api_base",
-    "max_turns",
-    "max_tokens",
-    "fallbacks",
-    "llm_timeout_s",
-    "review_turns",
-];
+wyrm_core::name_enum! {
+    /// The params of the link; any other name is refused.
+    enum Param as "param" without codec {
+        Model => "model",
+        BudgetTokensDay => "budget_tokens_day",
+        AllowedPrefixes => "allowed_prefixes",
+        RequireApproval => "require_approval",
+        ApiKeyRef => "api_key_ref",
+        AgentKeyRef => "agent_key_ref",
+        ApiBase => "api_base",
+        MaxTurns => "max_turns",
+        MaxTokens => "max_tokens",
+        Fallbacks => "fallbacks",
+        LlmTimeoutS => "llm_timeout_s",
+        ReviewTurns => "review_turns",
+    }
+}
 
 impl AgentParams {
     pub fn from_value(v: &Value) -> Result<Self> {
         let empty = Value::Map(BTreeMap::new());
         let f = Fields::new(if matches!(v, Value::Null) { &empty } else { v })?;
-        f.only(PARAM_NAMES)?;
+        f.only(Param::NAMES)?;
         let d = Self::default();
         let s = |k: &str, d: &str| -> Result<String> {
             Ok(f.opt_str(k)?
@@ -1211,7 +1215,7 @@ impl Link for Agent {
                         Duration::from_secs(params.llm_timeout_s),
                         params.fallbacks,
                     )
-                    .map_err(LinkError::invalid_parameter)?,
+                    .map_err(|e| LinkError::invalid_parameter(e.to_string()))?,
                 )),
                 None => {
                     warn!(
@@ -2332,14 +2336,11 @@ async fn plan_loop(
                 continue;
             };
             let (name, input) = (name.as_str(), &input);
-            let r = if name == "propose" {
-                propose(sh, &policy, id, input).await
-            } else if name == "suggest" {
-                suggest(sh, &policy, id, input).await
-            } else if name == "found" {
-                found(sh, &policy, id, input).await
-            } else if name == "ask_user" {
-                match ask_user(sh, id, input, asked.len()).await {
+            let r = match Tool::from_name(name) {
+                Some(Tool::Propose) => propose(sh, &policy, id, input).await,
+                Some(Tool::Suggest) => suggest(sh, &policy, id, input).await,
+                Some(Tool::Found) => found(sh, &policy, id, input).await,
+                Some(Tool::AskUser) => match ask_user(sh, id, input, asked.len()).await {
                     Ok(q) => {
                         progress(sink, id, "question", &q.text).await;
                         asked.push((tool_id, q.id));
@@ -2347,12 +2348,12 @@ async fn plan_loop(
                         continue;
                     }
                     Err(e) => Err(e),
-                }
-            } else {
-                match reader.call(name, input).await {
+                },
+                Some(tool) => match reader.call(tool, input).await {
                     Some(r) => r,
                     None => Err(format!("unknown tool {name:?}")),
-                }
+                },
+                None => Err(format!("unknown tool {name:?}")),
             };
             progress(
                 sink,
@@ -2710,17 +2711,15 @@ async fn review_loop(
                 continue;
             };
             let name = name.as_str();
-            let r = if name == "suggest" {
-                suggest(sh, &policy, id, input).await
-            } else if name == "found" {
-                found(sh, &policy, id, input).await
-            } else if name == "propose" || name == "ask_user" {
-                Err(format!("{name} is not available after a run"))
-            } else {
-                match reader.call(name, input).await {
+            let r = match Tool::from_name(name) {
+                Some(Tool::Suggest) => suggest(sh, &policy, id, input).await,
+                Some(Tool::Found) => found(sh, &policy, id, input).await,
+                Some(tool) if tool.plans() => Err(format!("{name} is not available after a run")),
+                Some(tool) => match reader.call(tool, input).await {
                     Some(r) => r,
                     None => Err(format!("unknown tool {name:?}")),
-                }
+                },
+                None => Err(format!("unknown tool {name:?}")),
             };
             let (text, is_error) = match r {
                 Ok(Json::String(s)) => (s, false),

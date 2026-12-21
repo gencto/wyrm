@@ -1836,7 +1836,7 @@ async fn a_stopped_run_gets_ways_out_and_a_step_gets_fixes() {
                     m.iter()
                         .filter(|(k, _)| {
                             keep.contains(&k.as_str())
-                                || !wyrm_link_agent::tools::UNHASHED.contains(&k.as_str())
+                                || wyrm_link_agent::tools::Unhashed::from_name(k).is_none()
                         })
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),

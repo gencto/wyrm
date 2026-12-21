@@ -50,7 +50,7 @@ pub const MAX_DOC: usize = 1024 * 1024;
 pub const MAX_STEPS: usize = 64;
 wyrm_core::name_enum! {
     /// The keys of a step in `~state` that say something about it and are no part of what it
-    /// does (`links/agent` `tools::UNHASHED`): left out of the plan's hash.
+    /// does (`links/agent` `tools::Unhashed`): left out of the plan's hash.
     enum Unhashed as "step key left out of the plan hash" without codec {
         Approval => "approval",
         Check => "check",
