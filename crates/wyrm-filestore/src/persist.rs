@@ -15,12 +15,20 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use tracing::{info, warn};
+use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::Value;
 use wyrm_link_sdk::driver::persist::STORE_KEY;
 use wyrm_link_sdk::seal;
 
 const MAGIC: &[u8; 4] = b"WYF1";
 const FILE: &str = "filestore.conns";
+
+/// The stored document `{boot, conns}`: the hash of the bootstrap params it
+/// was saved for, and the connections by name.
+fn read_doc(doc: Value) -> Result<(Vec<u8>, BTreeMap<String, Value>), DecodeError> {
+    let mut r = Record::new(doc)?;
+    Ok((r.req("boot")?, r.req("conns")?))
+}
 
 pub struct Persist {
     path: PathBuf,
@@ -68,17 +76,19 @@ impl Persist {
             warn!(file = %self.path.display(), "stored connections do not open: bootstrap used");
             return None;
         };
-        let Ok(Value::Map(mut m)) = wyrm_core::codec::from_slice::<Value>(&plain) else {
-            return None;
+        let doc = wyrm_core::codec::from_slice::<Value>(&plain).ok()?;
+        let (boot, conns) = match read_doc(doc) {
+            Ok(d) => d,
+            Err(e) => {
+                warn!(file = %self.path.display(), "stored connections do not read ({e}): bootstrap used");
+                return None;
+            }
         };
-        if m.get("boot") != Some(&Value::Bytes(self.boot.clone())) {
+        if boot != self.boot {
             info!("bootstrap params changed: stored connections replaced");
             return None;
         }
-        match m.remove("conns") {
-            Some(Value::Map(c)) => Some(c),
-            _ => None,
-        }
+        Some(conns)
     }
 
     /// Save atomically (temp file, then rename), mode 0600.

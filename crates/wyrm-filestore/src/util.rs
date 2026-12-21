@@ -37,32 +37,37 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// The date of a day count since 1970-01-01.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
+/// `n` as a `u32`. Every caller passes a remainder or a day of the month, which
+/// fits; a number past the type would stay at its top and never wrap.
+fn narrow(n: u64) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// The date of a day count since 1970-01-01, the year as it is written.
+fn civil_from_days(days: u64) -> (u64, Month, u32) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let d = narrow(doy - (153 * mp + 2) / 5 + 1);
+    let m = Month::from_march(mp);
+    (if m.number() <= 2 { y + 1 } else { y }, m, d)
 }
 
 /// UTC civil time of `secs` since the epoch: `(y, mon, d, h, min, s)`.
-pub fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
-    let days = (secs / 86_400) as i64;
+pub fn civil(secs: u64) -> (u64, u32, u32, u32, u32, u32) {
     let rem = secs % 86_400;
-    let (y, m, d) = civil_from_days(days);
+    let (y, m, d) = civil_from_days(secs / 86_400);
     (
         y,
-        m,
+        m.number(),
         d,
-        (rem / 3600) as u32,
-        (rem % 3600 / 60) as u32,
-        (rem % 60) as u32,
+        narrow(rem / 3600),
+        narrow(rem % 3600 / 60),
+        narrow(rem % 60),
     )
 }
 
@@ -133,14 +138,97 @@ pub fn parse_rfc3339(s: &str) -> Option<u64> {
     if !frac.is_empty() {
         let digits: String = frac.chars().take(6).collect();
         let n = num::<i64>(&digits)?;
-        us += n * 10i64.pow(6 - digits.len() as u32);
+        us += n * FRACTION.get(digits.len())?;
     }
     u64::try_from(us - offset_s * 1_000_000).ok()
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+/// What one unit of a fraction of 0…6 digits is in microseconds.
+const FRACTION: [i64; 7] = [1_000_000, 100_000, 10_000, 1000, 100, 10, 1];
+
+wyrm_core::name_enum! {
+    /// The months as an HTTP date names them (RFC 9110 §5.6.7).
+    enum Month as "month" without codec {
+        Jan => "Jan",
+        Feb => "Feb",
+        Mar => "Mar",
+        Apr => "Apr",
+        May => "May",
+        Jun => "Jun",
+        Jul => "Jul",
+        Aug => "Aug",
+        Sep => "Sep",
+        Oct => "Oct",
+        Nov => "Nov",
+        Dec => "Dec",
+    }
+}
+
+impl Month {
+    /// 1 for January.
+    fn number(self) -> u32 {
+        match self {
+            Month::Jan => 1,
+            Month::Feb => 2,
+            Month::Mar => 3,
+            Month::Apr => 4,
+            Month::May => 5,
+            Month::Jun => 6,
+            Month::Jul => 7,
+            Month::Aug => 8,
+            Month::Sep => 9,
+            Month::Oct => 10,
+            Month::Nov => 11,
+            Month::Dec => 12,
+        }
+    }
+
+    /// The month `mp` months after March (0…11; the civil-date algorithm counts so).
+    fn from_march(mp: u64) -> Self {
+        match mp {
+            0 => Month::Mar,
+            1 => Month::Apr,
+            2 => Month::May,
+            3 => Month::Jun,
+            4 => Month::Jul,
+            5 => Month::Aug,
+            6 => Month::Sep,
+            7 => Month::Oct,
+            8 => Month::Nov,
+            9 => Month::Dec,
+            10 => Month::Jan,
+            _ => Month::Feb,
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The days of the week as an HTTP date names them.
+    enum Weekday as "weekday" without codec {
+        Thu => "Thu",
+        Fri => "Fri",
+        Sat => "Sat",
+        Sun => "Sun",
+        Mon => "Mon",
+        Tue => "Tue",
+        Wed => "Wed",
+    }
+}
+
+impl Weekday {
+    /// The weekday of a day count since 1970-01-01, a Thursday.
+    fn of_day(days: u64) -> Self {
+        match days % 7 {
+            0 => Weekday::Thu,
+            1 => Weekday::Fri,
+            2 => Weekday::Sat,
+            3 => Weekday::Sun,
+            4 => Weekday::Mon,
+            5 => Weekday::Tue,
+            _ => Weekday::Wed,
+        }
+    }
+}
 
 /// An HTTP date (`Sun, 06 Nov 1994 08:49:37 GMT`) → microseconds.
 pub fn parse_http_date(s: &str) -> Option<u64> {
@@ -148,7 +236,13 @@ pub fn parse_http_date(s: &str) -> Option<u64> {
     let mut p = rest.split_whitespace();
     let d = num::<u32>(p.next()?)?;
     let mon = p.next()?;
-    let mo = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(mon))? as u32 + 1;
+    // RFC 9110 writes `Nov`; a server's `NOV` or `nov` was read before, so the case is
+    // folded to the one name first
+    let mut name = mon.to_ascii_lowercase();
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let mo = Month::from_name(&name)?.number();
     let y = num::<i64>(p.next()?)?;
     let mut tp = p.next()?.split(':');
     let (h, mi, sec) = (
@@ -161,13 +255,17 @@ pub fn parse_http_date(s: &str) -> Option<u64> {
 
 /// An HTTP date of `us`.
 pub fn http_date(us: u64) -> String {
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
     let secs = us / 1_000_000;
-    let (y, mo, d, h, mi, s) = civil(secs);
-    let wd = DAYS[((secs / 86_400) % 7) as usize];
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (y, mo, d) = civil_from_days(days);
     format!(
-        "{wd}, {d:02} {} {y:04} {h:02}:{mi:02}:{s:02} GMT",
-        MONTHS[(mo - 1) as usize]
+        "{}, {d:02} {} {y:04} {:02}:{:02}:{:02} GMT",
+        Weekday::of_day(days).name(),
+        mo.name(),
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
     )
 }
 
@@ -184,23 +282,41 @@ pub fn fnv64(s: &str) -> u64 {
 /// Longest file or folder name taken from people (bytes).
 pub const MAX_NAME: usize = 255;
 
+/// Why [`check_name`] refuses a name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NameError {
+    #[error("empty name")]
+    Empty,
+    #[error("not . or ..")]
+    Dots,
+    #[error("longer than {MAX_NAME} bytes")]
+    TooLong,
+    #[error("character {0:?} is not allowed")]
+    Char(char),
+}
+
+/// `.` or `..`: the names a path gives the folder itself and its parent.
+pub fn is_dots(name: &str) -> bool {
+    matches!(name, "." | "..")
+}
+
 /// A file or folder name people enter: not empty, not `.` or `..`, no `/`,
 /// `\` or control characters, at most [`MAX_NAME`] bytes.
-pub fn check_name(name: &str) -> Result<(), String> {
+pub fn check_name(name: &str) -> Result<(), NameError> {
     if name.is_empty() || name.trim().is_empty() {
-        return Err("empty name".into());
+        return Err(NameError::Empty);
     }
-    if name == "." || name == ".." {
-        return Err("not . or ..".into());
+    if is_dots(name) {
+        return Err(NameError::Dots);
     }
     if name.len() > MAX_NAME {
-        return Err(format!("longer than {MAX_NAME} bytes"));
+        return Err(NameError::TooLong);
     }
     if let Some(c) = name
         .chars()
         .find(|c| matches!(c, '/' | '\\') || c.is_control())
     {
-        return Err(format!("character {c:?} is not allowed"));
+        return Err(NameError::Char(c));
     }
     Ok(())
 }

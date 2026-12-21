@@ -6966,6 +6966,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",

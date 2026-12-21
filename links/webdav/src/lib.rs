@@ -132,7 +132,7 @@ pub fn href_path(href: &str) -> Option<String> {
 
 /// The responses of a `207 Multi-Status`.
 pub fn parse_multistatus(body: &str) -> Result<Vec<Found>, String> {
-    let doc = xml::parse(body)?;
+    let doc = xml::parse(body).map_err(|e| e.to_string())?;
     if doc.name != "multistatus" {
         return Err(format!("<{}> is not a multistatus", doc.name));
     }

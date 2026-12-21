@@ -213,7 +213,7 @@ const WINDOWS_RESERVED: [&str; 26] = [
 #[derive(Debug, Clone, PartialEq)]
 pub enum NameError {
     /// Not a name on this host either ([`check_name`]'s reason).
-    Invalid(String),
+    Invalid(wyrm_filestore::util::NameError),
     /// A character Windows refuses in a name.
     Char(char),
     /// A `.` or a space at the end.
@@ -225,7 +225,7 @@ pub enum NameError {
 impl std::fmt::Display for NameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            NameError::Invalid(why) => f.write_str(why),
+            NameError::Invalid(why) => write!(f, "{why}"),
             NameError::Char(c) => write!(f, "character {c:?} is not allowed on Windows"),
             NameError::TrailingDotOrSpace => f.write_str("no '.' or space at the end (Windows)"),
             NameError::Reserved(stem) => write!(f, "{stem} is a reserved name on Windows"),

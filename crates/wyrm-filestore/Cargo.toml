@@ -19,6 +19,7 @@ wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
 tracing.workspace = true
+thiserror.workspace = true
 # HTTP/1.1 client as links/http: hyper over tokio-rustls (ring provider, never aws-lc).
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
