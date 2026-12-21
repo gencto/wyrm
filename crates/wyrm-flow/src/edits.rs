@@ -47,18 +47,15 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// The fixed inputs of `table_add_row`.
-    pub enum AddIn as "editor input" without codec {
+    /// The fixed inputs of the table editors: every editor has `trigger` and `in.enabled`,
+    /// `table_add_row` has `in.row`, `table_edit_rows` and `table_remove_rows` have `in.match`
+    /// ([`fixed_of`]).
+    pub enum EditorIn as "editor input" without codec {
+        /// Fires the editor.
         Trigger => "trigger",
+        /// The row `table_add_row` adds.
         Row => "in.row",
-        Enabled => "in.enabled",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The fixed inputs of `table_edit_rows` and `table_remove_rows`.
-    pub enum RowsIn as "editor input" without codec {
-        Trigger => "trigger",
+        /// How the conditions join.
         Match => "in.match",
         Enabled => "in.enabled",
     }
@@ -164,7 +161,7 @@ pub(crate) fn shown(name: &str) -> &str {
 
 /// Whether input `port` of an editor fires it (the trigger half) or only gives it data.
 fn fires(port: &str) -> bool {
-    port == "trigger"
+    EditorIn::from_name(port) == Some(EditorIn::Trigger)
 }
 
 /// The links of the cycle check for the table editors of `def`, given the links of its
@@ -185,7 +182,7 @@ pub(crate) fn cycle_links(def: &FlowDef, links: &mut Vec<(String, String)>) {
         }
         // `ok` and `error` leave the trigger half; an echo of a data input the passive one
         let port = e.from.port.as_str();
-        let echo = port != "trigger" && crate::trigger::Answered::from_name(port).is_none();
+        let echo = !fires(port) && crate::trigger::Answered::from_name(port).is_none();
         if editor(&e.from.node) && echo {
             link.0 = passive(&e.from.node);
         }
@@ -699,14 +696,14 @@ pub(crate) fn fixed(ty: &str) -> Option<Ports> {
 fn fixed_of(kind: Kind) -> Ports {
     use PortType::*;
     let field = match kind {
-        Kind::AddRow => (AddIn::Row.name(), Map),
-        Kind::EditRows | Kind::RemoveRows => (RowsIn::Match.name(), Any),
+        Kind::AddRow => (EditorIn::Row.name(), Map),
+        Kind::EditRows | Kind::RemoveRows => (EditorIn::Match.name(), Any),
     };
     Ports::new(
         &[
-            (RowsIn::Trigger.name(), Any),
+            (EditorIn::Trigger.name(), Any),
             field,
-            (RowsIn::Enabled.name(), Bool),
+            (EditorIn::Enabled.name(), Bool),
         ],
         &[
             (crate::trigger::Answered::Ok.name(), Map),
@@ -876,49 +873,52 @@ impl Node for Editor {
         match port {
             // the engine's `trigger` action: a person or a tool asked for a run
             "__trigger" => self.fire(0, io, out),
-            "trigger" => {
-                if self.trigger.take(&m) {
-                    self.fire(m.epoch, io, out);
-                }
-            }
             DONE => {
                 let Some((v, refused)) = crate::decode::edit_answer(m.v.into_value()) else {
                     return;
                 };
                 self.event(if refused { "error" } else { "ok" }, v, m.epoch, out);
             }
-            "in.enabled" => {
-                self.enabled = truthy(&m.v);
-                self.set_param("enabled", Value::Bool(self.enabled));
-            }
-            "in.row" => {
-                let v = m.v.into_value();
-                self.row = match &v {
-                    Value::Map(row) => row.clone(),
-                    _ => BTreeMap::new(),
-                };
-                self.set_param("row", v);
-            }
-            "in.match" => {
-                if let Ok(how) = cond::match_of(Some(&m.v)) {
-                    self.how = how;
-                    self.set_param("match", Value::from(how.name()));
-                }
-            }
-            p => {
-                if let Some(c) = p.strip_prefix(CELL_PORT) {
-                    if let Some(cell) = self.cells.get_mut(c) {
-                        *cell = m.v.into_value();
-                    }
-                } else if let Some(n) = p
-                    .strip_prefix(cond::VALUE_PORT)
-                    .and_then(|n| n.parse::<usize>().ok())
-                {
-                    if n < self.pick.conds.len() {
-                        self.values.insert(n, m.v.into_value());
+            p => match EditorIn::from_name(p) {
+                Some(EditorIn::Trigger) => {
+                    if self.trigger.take(&m) {
+                        self.fire(m.epoch, io, out);
                     }
                 }
-            }
+                Some(EditorIn::Enabled) => {
+                    self.enabled = truthy(&m.v);
+                    self.set_param("enabled", Value::Bool(self.enabled));
+                }
+                Some(EditorIn::Row) => {
+                    let v = m.v.into_value();
+                    self.row = match &v {
+                        Value::Map(row) => row.clone(),
+                        _ => BTreeMap::new(),
+                    };
+                    self.set_param("row", v);
+                }
+                Some(EditorIn::Match) => {
+                    if let Ok(how) = cond::match_of(Some(&m.v)) {
+                        self.how = how;
+                        self.set_param("match", Value::from(how.name()));
+                    }
+                }
+                // a cell's port, or a condition's
+                None => {
+                    if let Some(c) = p.strip_prefix(CELL_PORT) {
+                        if let Some(cell) = self.cells.get_mut(c) {
+                            *cell = m.v.into_value();
+                        }
+                    } else if let Some(n) = p
+                        .strip_prefix(cond::VALUE_PORT)
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        if n < self.pick.conds.len() {
+                            self.values.insert(n, m.v.into_value());
+                        }
+                    }
+                }
+            },
         }
     }
 
