@@ -566,7 +566,7 @@ impl Shape {
     /// `counter`: counts the samples on `in`; `reset` sets it back.
     fn counter() -> Self {
         Shape {
-            inputs: &["in", "reset"],
+            inputs: CountIn::NAMES,
             params: vec![
                 param("step", Value::Int(1), true),
                 param("initial", Value::Int(0), true),
@@ -579,7 +579,7 @@ impl Shape {
     /// `toggle`: flips on each sample on `in`; `reset` sets it back.
     fn toggle() -> Self {
         Shape {
-            inputs: &["in", "reset"],
+            inputs: CountIn::NAMES,
             params: vec![param("initial", Value::Bool(false), true)],
             items: false,
             outputs: &[("out", Bool)],
@@ -589,7 +589,7 @@ impl Shape {
     /// `sample_and_hold`: sends `in` on each sample on `trigger`.
     fn sample_and_hold() -> Self {
         Shape {
-            inputs: &["in", "trigger"],
+            inputs: HoldIn::NAMES,
             params: vec![],
             items: false,
             outputs: &[("out", Any)],
@@ -599,7 +599,7 @@ impl Shape {
     /// `router`: sends `in` to the output of the case value `condition` matches.
     fn router() -> Self {
         Shape {
-            inputs: &["in", "condition"],
+            inputs: RouterIn::NAMES,
             params: vec![
                 param("op", s("="), true),
                 param("single_output", Value::Bool(false), true),
@@ -624,10 +624,10 @@ impl Shape {
         Shape {
             inputs: &["reset"],
             params: vec![
-                param("enabled", Value::Bool(true), true),
-                param("buffer_size", Value::Int(1024), true),
-                param("time_window_s", Value::Int(0), true),
-                param("ignore_null", Value::Bool(false), true),
+                param(RecorderParam::Enabled.name(), Value::Bool(true), true),
+                param(RecorderParam::BufferSize.name(), Value::Int(1024), true),
+                param(RecorderParam::TimeWindowS.name(), Value::Int(0), true),
+                param(RecorderParam::IgnoreNull.name(), Value::Bool(false), true),
             ],
             items: true,
             outputs: &[("out", Any)],
@@ -1032,6 +1032,42 @@ wyrm_core::name_enum! {
         EndsWith => "ends_with",
         /// ADR 0044 §6: `in` as text contains a match of the case as a bounded pattern.
         Regexp => "regexp",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `counter` and `toggle`.
+    enum CountIn as "input" without codec {
+        In => "in",
+        /// A trigger: back to `initial`.
+        Reset => "reset",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `sample_and_hold`.
+    enum HoldIn as "input" without codec {
+        In => "in",
+        /// A trigger: sends `in`.
+        Trigger => "trigger",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `router`.
+    enum RouterIn as "input" without codec {
+        In => "in",
+        Condition => "condition",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `table_recorder`, each with the port `in.<p>`.
+    enum RecorderParam as "recorder parameter" without codec {
+        Enabled => "enabled",
+        BufferSize => "buffer_size",
+        TimeWindowS => "time_window_s",
+        IgnoreNull => "ignore_null",
     }
 }
 
@@ -2005,8 +2041,9 @@ impl Block {
         };
         let fresh = self.count.is_none();
         let mut n = self.count.unwrap_or(initial);
-        let hit = port == "in" && !self.born && *self.in_value() != Value::Null;
-        if port == "reset" && self.fired {
+        let on = CountIn::from_name(port);
+        let hit = on == Some(CountIn::In) && !self.born && *self.in_value() != Value::Null;
+        if on == Some(CountIn::Reset) && self.fired {
             n = initial;
         } else if hit && self.kind == Kind::Counter {
             let step = num(self.param("step")).unwrap_or(N::I(1));
@@ -2030,7 +2067,7 @@ impl Block {
 
     /// `sample_and_hold`: `in` each time `trigger` fires.
     fn sample_and_hold(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
-        if port == "trigger" && self.fired {
+        if HoldIn::from_name(port) == Some(HoldIn::Trigger) && self.fired {
             let v = self.in_sample().cloned().unwrap_or_default();
             self.send("out", v, q, t, out);
         }
@@ -2071,7 +2108,11 @@ impl Block {
 
     /// `router`: `in` to the output of the first case value `condition` matches.
     fn router(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let x = self.values.get("condition").cloned().unwrap_or_default();
+        let x = self
+            .values
+            .get(RouterIn::Condition.name())
+            .cloned()
+            .unwrap_or_default();
         let op = self.ops.case_op;
         let mut cache = self.re.take();
         let names = self.items.clone();
@@ -2194,16 +2235,22 @@ impl Block {
             Value::Str(w) => date::WeekStart::index_of(w),
             _ => 0,
         };
-        if port == "in" {
-            self.range = None;
-        }
-        let fired = |s: &Self, name: &str| port == name && s.fired;
-        if fired(self, "next") || fired(self, "previous") {
-            if let Some(r) = date::range(&self.range_text(), now as i64, &tz, ws) {
-                self.range = Some(if port == "next" { r.next } else { r.previous });
+        match date::RangeIn::from_name(port) {
+            Some(date::RangeIn::In) => self.range = None,
+            // a trigger port: only when it fires
+            Some(step @ (date::RangeIn::Next | date::RangeIn::Previous)) => {
+                if !self.fired {
+                    return;
+                }
+                if let Some(r) = date::range(&self.range_text(), now as i64, &tz, ws) {
+                    self.range = Some(if step == date::RangeIn::Next {
+                        r.next
+                    } else {
+                        r.previous
+                    });
+                }
             }
-        } else if port == "next" || port == "previous" {
-            return;
+            None => {}
         }
         let text = Value::Str(self.range_text());
         let outs = date::calc(
@@ -2251,10 +2298,7 @@ impl Block {
                 .collect();
             row.insert("t".into(), Value::UInt(t));
             self.rows.push_back(row);
-        } else if !matches!(
-            port,
-            "enabled" | "buffer_size" | "time_window_s" | "ignore_null"
-        ) {
+        } else if RecorderParam::from_name(port).is_none() {
             return;
         }
         let cap = whole(self.param("buffer_size"), table::MAX_ROWS)
@@ -2320,17 +2364,14 @@ impl Block {
             Some(p) if port != "page" => p.f() as i64,
             _ => num(self.param("page")).map_or(0, |p| p.f().clamp(0.0, 1e9) as i64),
         };
-        let fired = |s: &Self, p: &str| port == p && s.fired;
-        if fired(self, "next") {
-            page += 1;
-        } else if fired(self, "previous") {
-            page -= 1;
-        } else if fired(self, "first") {
-            page = 0;
-        } else if fired(self, "last") {
-            page = pages as i64 - 1;
-        } else if matches!(port, "next" | "previous" | "first" | "last") {
-            return;
+        match tables::PageIn::from_name(port) {
+            Some(tables::PageIn::In) | None => {}
+            // a trigger port: only when it fires
+            Some(_) if !self.fired => return,
+            Some(tables::PageIn::Next) => page += 1,
+            Some(tables::PageIn::Previous) => page -= 1,
+            Some(tables::PageIn::First) => page = 0,
+            Some(tables::PageIn::Last) => page = pages as i64 - 1,
         }
         let page = page.clamp(0, pages as i64 - 1);
         self.count = Some(N::I(page));

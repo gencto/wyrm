@@ -55,6 +55,16 @@ impl WeekStart {
 }
 
 wyrm_core::name_enum! {
+    /// The fixed inputs of `date_range`: the range text, and the triggers that move to a
+    /// neighbour of the range in use.
+    pub enum RangeIn as "date_range input" without codec {
+        In => "in",
+        Next => "next",
+        Previous => "previous",
+    }
+}
+
+wyrm_core::name_enum! {
     /// The parts of a date that `date_time` takes and `date_math` adds, largest first.
     pub enum Part as "date part" without codec {
         Year => "year",
@@ -183,7 +193,7 @@ pub(super) fn shape(op: Op) -> Shape {
             }
         }
         Op::Range => Shape {
-            inputs: &["in", "next", "previous"],
+            inputs: RangeIn::NAMES,
             params: vec![
                 param("format", s(DEFAULT_FORMAT), true),
                 param("range_delimiter", s("/"), true),

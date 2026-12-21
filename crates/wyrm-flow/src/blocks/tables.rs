@@ -152,6 +152,25 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
+    /// The fixed inputs of `table_page`: the table, and the triggers that move the page.
+    pub enum PageIn as "page input" without codec {
+        In => "in",
+        Next => "next",
+        Previous => "previous",
+        First => "first",
+        Last => "last",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The variables of a per-row script, in the order they are declared.
+    pub(super) enum RowVar as "row variable" without codec {
+        Row => "row",
+        Index => "index",
+    }
+}
+
+wyrm_core::name_enum! {
     /// The fixed inputs of `table_join`.
     pub enum JoinIn as "join input" without codec {
         Left => "left",
@@ -275,7 +294,7 @@ pub(super) fn shape(op: Op) -> Shape {
             outputs: OUT,
         },
         Op::Page => shape_of(
-            &["in", "next", "previous", "first", "last"],
+            PageIn::NAMES,
             vec![
                 param("page_size", Value::Int(10), true),
                 param("page", Value::Int(0), true),
@@ -349,9 +368,6 @@ enum From {
     Expr(rhai::AST, char),
     Nothing,
 }
-
-/// The variables a per-row script sees: the row as a map, its index.
-const ROW_VARS: &[&str] = &["row", "index"];
 
 /// Why the config of a table block was refused (`mapping`, `aggregates`, `expr`).
 #[derive(Debug, thiserror::Error)]
@@ -438,7 +454,7 @@ impl Pick {
         };
         let expr = match src.filter(|s| !s.trim().is_empty()) {
             Some(src) => {
-                Some(script::compile(engine, &src, ROW_VARS).map_err(TableConfigError::Expr)?)
+                Some(script::compile(engine, &src, RowVar::NAMES).map_err(TableConfigError::Expr)?)
             }
             None => None,
         };
@@ -467,7 +483,7 @@ impl Pick {
 
 /// The variables of a per-row script, for a block that runs a [`Pick`].
 pub(crate) fn row_vars() -> script::Vars {
-    script::Vars::new(ROW_VARS)
+    script::Vars::new(RowVar::NAMES)
 }
 
 /// What a block says on `error` about a column the table lacks.
@@ -612,7 +628,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                 pick,
                 rename: Vec::new(),
                 columns: Vec::new(),
-                vars: script::Vars::new(ROW_VARS),
+                vars: script::Vars::new(RowVar::NAMES),
             }))
         }
         Op::Join => {
@@ -622,7 +638,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                 pick: Pick::default(),
                 rename: rename(r.present("rename").as_ref())?,
                 columns: Vec::new(),
-                vars: script::Vars::new(ROW_VARS),
+                vars: script::Vars::new(RowVar::NAMES),
             }))
         }
         Op::MapColumns => {
@@ -635,7 +651,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                     _ => None,
                 };
                 let how = match src {
-                    Some((c, e)) => match script::compile(&engine, &e, ROW_VARS) {
+                    Some((c, e)) => match script::compile(&engine, &e, RowVar::NAMES) {
                         Ok(ast) => From::Expr(ast, c),
                         Err(source) => return Err(TableConfigError::Mapping { name, source }),
                     },
@@ -649,7 +665,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                 pick: Pick::default(),
                 rename: Vec::new(),
                 columns,
-                vars: script::Vars::new(ROW_VARS),
+                vars: script::Vars::new(RowVar::NAMES),
             }))
         }
         _ => Ok(None),
@@ -730,15 +746,18 @@ fn rows<T>(
         }
         // the row straight into the map the row before left there: no copy of the row, and
         // for rows of the same columns no new map
-        if let Some(row) = vars.var(0) {
-            script::set_map(
-                row,
-                r.keys().map(String::as_str),
-                r.values().map(script::to_dynamic),
-            );
-        }
-        if let Some(index) = vars.var(1) {
-            *index = rhai::Dynamic::from_int(i as i64);
+        for (place, name) in RowVar::ALL.iter().enumerate() {
+            let Some(var) = vars.var(place) else {
+                continue;
+            };
+            match name {
+                RowVar::Row => script::set_map(
+                    var,
+                    r.keys().map(String::as_str),
+                    r.values().map(script::to_dynamic),
+                ),
+                RowVar::Index => *var = rhai::Dynamic::from_int(i as i64),
+            }
         }
         let d = script::eval(engine, ast, vars)
             .map_err(|source| RowError::Script { row: i, source })?;
@@ -2093,7 +2112,7 @@ mod tests {
             let b = crate::cpu_clock::Budget::start(Duration::from_millis(ms.unsigned_abs()));
             while !b.spent() {}
         });
-        let ast = script::compile(&engine, expr, ROW_VARS).unwrap();
+        let ast = script::compile(&engine, expr, RowVar::NAMES).unwrap();
         Scripts {
             engine,
             pick: Pick {
@@ -2102,7 +2121,7 @@ mod tests {
             },
             rename: Vec::new(),
             columns: Vec::new(),
-            vars: script::Vars::new(ROW_VARS),
+            vars: script::Vars::new(RowVar::NAMES),
         }
     }
 
