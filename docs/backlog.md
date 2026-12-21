@@ -2173,7 +2173,9 @@ in-process publisher to the local subscribers of its session after a check
 against every subscriber of that session (`subscriber_callbacks`, a put by
 key string), so subscribers on the broker's session make each put of an
 embedded link dearer.~~ Done 2026-12-21: the gateway's streams are on
-sessions of their own (below).
+sessions of their own (below; measured on the board the same day: with 1 000 idle
+streams a framework driver got 3.5k of 14k samples/s out before and all of them after,
+and a delivered sample costs about 3.6 µs more CPU).
 
 ### Gateway streams on sessions of their own (2026-12-21)
 
@@ -2270,17 +2272,134 @@ finds no change with 255 idle subscribers on each receiving session. The old cos
 with the streams for each put, delivered or not, and the framework drivers and portable
 links all put by key string.
 
-On the board this needs its own run (as for ADR 0054, an M4 Max hides some costs that a
-Cortex-A72 shows): `perf_h_put_scan` and `perf_h_gateway_points` with the two builds
-alternated, and `perf_f_gateway` for the delivery cost. Not yet run. Not tested: a
-gateway stream of a downstream site's key through the pool (the e2e tests of peers use
-`WyrmClient`, not the gateway).
+On the board: the run below (2026-12-21). Not tested: a gateway stream of a downstream
+site's key through the pool (the e2e tests of peers use `WyrmClient`, not the gateway).
 
 Not done, an option: `LinkCtx::update_sample` could put through a declared key per
 point (a `KeyExpr` declared once and kept with the node). That would end the scan for
 every subscriber of the broker's session: the flow engine's, the admin's and small
 history groups. It changes the link SDK and adds a declaration per point, and each
 declaration checks the session's subscribers once.
+
+### Gateway streams on sessions of their own: the reference board (Raspberry Pi 4, 2026-12-21)
+
+The same board as the runs above (Pi 4 Model B, Cortex-A72 4 × 1.5 GHz, 4 GB, Ubuntu
+26.10). Before = `ceede3d3` (the perf tests, without the fix; the commit before
+`2aad8ddd`), after = `main` `5d6684bb` (0.4.1). Both test binaries were built on the Mac
+in `rust:1.100-trixie` (Rust 1.100.1, `aarch64-unknown-linux-gnu`, release profile,
+`-C target-feature=+crt-static`, `cargo test --release -p wyrmd --all-features --test
+perf --no-run`) from one tree: the before build has the six files of the fix put back,
+so the two differ in the fix alone. Nothing was compiled on the board.
+
+Method: `./perf-<build> --ignored --nocapture --exact <test> --test-threads=1`, one test
+at a time, 30 s apart, the builds alternated (before, after; then after, before; …).
+`perf_h_put_scan` ran 3 times with each build, `perf_h_gateway_points` and
+`perf_f_gateway` 6 times. The tests are in process and on loopback (ports from the
+kernel), so the board's Wi-Fi takes no part. The board's own broker service (0.3.0,
+mock of 50 points at 1 Hz) ran all the time and took 9.3–10.4 % of one core in every
+run; the figures below include that load on the board, not in the CPU of the test
+process. SoC 43–50 °C, `scaling_cur_freq` 1.5 GHz at every reading (the throttle flag
+of the firmware was not readable without root).
+
+`perf_h_put_scan` (Zenoh alone; the two builds give the same figures, as they must):
+
+| Subscribers on the session | Put by key string | Put on a declared publisher |
+|---|---|---|
+| 0 | 2.45–2.60 µs | 1.04–1.19 µs |
+| 1 000 | 237–241 µs | 1.04–1.10 µs |
+| 5 000 | 2.48–2.56 ms | 1.04–1.11 µs |
+| 10 000 | 5.14–5.22 ms | 1.04–1.11 µs |
+
+| Idle subscribers beside them on each receiving session | Put, delivered to the other session |
+|---|---|
+| 0 | 3.10–3.26 µs |
+| 255 | 3.09–3.21 µs |
+
+A subscriber costs each put by key string about 240 ns at 1 000 subscribers and about
+510 ns at 5 000 and 10 000 (the M4 Max: 30 ns at every count). So the scan is 8 times
+dearer on the A72 while it fits the caches and 17 times dearer past them; a plain put is
+11–12 times dearer. At 20 000 puts/s, 1 000 streams would need 4.8 s of CPU each second:
+more than the board has.
+
+`perf_h_gateway_points`, the idle streams (CPU = the whole test process in % of one
+core, 400 % = the board; ranges of the 6 runs):
+
+| Hot link | Streams | Before: CPU, samples/s, p99 | After: CPU, samples/s, p99 |
+|---|---|---|---|
+| `mockdev` (puts by key string) | 0 | 252–257 %, 13.9k–14.5k/s, 2.3–3.1 ms | 245–256 %, 13.2k–14.3k/s, 2.2–2.8 ms |
+| `mockdev` | 1 000 | 219–221 %, **3.4k–3.6k/s**, 2.5–2.8 ms | 250–256 %, 13.1k–14.3k/s, 2.3–3.4 ms |
+| `mockdev` | 5 000 | 216–218 %, **662–673/s**, 5.4–5.9 ms | 250–256 %, 13.0k–14.3k/s, 2.1–3.0 ms |
+| `mock` (declared publishers) | 0 | 56.1–58.4 %, 20.0k/s, 4.6–5.9 ms | 57.2–59.7 %, 20.0k/s, 4.4–6.5 ms |
+| `mock` | 1 000 | 58.7–61.9 %, 20.0k/s, 4.3–4.9 ms | 59.1–60.0 %, 20.0k/s, 4.3–7.9 ms |
+| `mock` | 5 000 | 66.8–69.3 %, 20.0k/s, 4.4–5.3 ms | 58.7–60.3 %, 20.0k/s, 4.6–5.6 ms |
+
+Opening the streams (the first 1 000; then 4 000 more):
+
+| Hot link | Before | After |
+|---|---|---|
+| `mockdev` | 31.8–35.0 s; 154–198 s | 16.0–17.3 s; 64.7–68.2 s |
+| `mock` | 22.6–24.0 s; 92.0–98.0 s (both builds) | |
+
+One gateway stream per hot point (1 000 streams on 16 sockets):
+
+| Hot link | Before: CPU, frames/s, p50 / p99 | After: CPU, frames/s, p50 / p99 |
+|---|---|---|
+| `mockdev` | 274–278 %, **2.6k–2.7k/s**, 1.6 / 3.4–3.6 ms (4 runs) | 264–270 %, **19.9k–20.0k/s**, 0.61–0.79 / 40.7–40.9 ms |
+| `mock` | 163–165 %, 20.0k/s, 0.87–0.91 / 41.0 ms | 162–166 %, 20.0k/s, 0.86–1.02 / 40.7–41.0 ms |
+
+`perf_f_gateway` (10 WebSockets, each a `subscribe` of the mock's whole tree, 100k
+frames/s; 6 runs of each build):
+
+| | Before | After |
+|---|---|---|
+| CPU | 259–262 % (mean 261 %) | 285–304 % (mean 297 %) |
+| p50 | 4.4–5.2 ms | 3.2–3.7 ms |
+| p95 | 12.3–14.6 ms | 8.7–11.5 ms |
+| p99 | 22.4–35.7 ms | 18.3–29.3 ms |
+| lost of 1M | 0, 0, 0, 0, 226, 1 346 | 0, 0, 92, 100, 201, 285 |
+
+Reading:
+
+- **What improved.** With the old build the idle streams of other points starve a
+  framework driver on this board: with 1 000 open streams the `mockdev` link gets a
+  quarter of its samples out, with 5 000 one in twenty, and with a stream per hot point
+  the gateway delivers 2.6k of 20k frames/s. With the fix the link's rate and CPU do not
+  depend on the open streams (the after rows are equal within the spread of the runs),
+  and the stream per point delivers every frame. The M4 Max showed this only as CPU
+  (30 % → 145 %) and at 5 000 streams; the board has no such reserve.
+- A stream opens in half the time (`mockdev`: 17 against 33 s for 1 000). It is still
+  slow: 16–24 ms a stream against the 10 ms of the per-user request limit, and the old
+  build's time grows with the streams already open (38–50 ms each for the last 4 000).
+- The `mock` link (declared publishers) never paid the scan. The old build's 8–10
+  points more CPU at 5 000 streams are gone too; no cause looked for.
+- **What the router hop costs.** In `perf_f_gateway` the fix takes 36 points more CPU
+  at 100k frames/s: about 3.6 µs for each delivered sample (the M4 Max: 0.5 µs), 14 %
+  more for this test, which is the worst case for the hop (every sample goes to 10
+  streams). That agrees with the microbench: 3.1–3.2 µs for a put delivered to another
+  session against 1.0–1.1 µs for a put with no subscriber. The latency did not get worse:
+  p50 and p95 are lower in every after run, p99 within the spread. The loss counts are a
+  few hundred of a million in both builds.
+- With per-point streams of the `mock` link the M4 Max showed 12 points more CPU after
+  the fix. The board shows none (163–165 % against 162–166 %).
+
+Seen in this run, not explained and not from the fix:
+
+- `mockdev` with 1 000 points at 20 Hz makes 13k–14.5k of its 20k samples/s at about
+  250 % CPU when nothing but the TCP client follows it, in both builds. With a gateway
+  stream per point the TCP client counts the full 20.0k/s. The framework driver's poll
+  of 1 000 points every 50 ms is at the board's limit; why the live phase gets the full
+  rate was not looked into.
+- The frame latency p99 of the per-point streams is 40.7–41.0 ms in every run that
+  delivers 20k frames/s, for both links and both builds (p95 2.4–5.8 ms): a fixed
+  40 ms wait on some frames, most likely a delayed TCP acknowledgement on the 16
+  loopback sockets. The M4 Max runs do not show it.
+- The before build's test panicked in 2 of its first 3 runs at the connect of the
+  live phase's sockets (`429 Too Many Requests`): after the 79 sockets with 5 000
+  streams were dropped the old build was still closing them. The test now tries a
+  refused connect again (`connect_again`); the later runs used that test in both builds.
+- One after run of `perf_f_gateway` printed `lost=0` with `lost_on_way=7393` (received
+  1 002 470 of 1 000 000 made): the window's edges, the split of `split_loss` is not
+  exact there.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 

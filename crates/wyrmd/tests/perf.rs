@@ -1145,6 +1145,23 @@ async fn perf_h_put_scan() {
     from.close().await.unwrap();
 }
 
+/// A gateway socket of `login`. A slow host has not closed the sockets dropped just before
+/// (thousands of streams each end a subscriber first), so a connect refused by the per-user
+/// limit is tried again.
+async fn connect_again(login: &wyrm_gateway_client::Gateway) -> wyrm_gateway_client::Conn {
+    let mut tries = 0;
+    loop {
+        match login.connect().await {
+            Ok(c) => return c,
+            Err(e) => {
+                tries += 1;
+                assert!(tries < 600, "connect: {e}");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
 /// `n` gateway `subscribe` streams of single points of `keys`, opened over `conns` (64
 /// streams a socket at most, `MAX_STREAMS`); a request refused by the per-user rate limit
 /// is sent again.
@@ -1284,7 +1301,7 @@ async fn perf_h_gateway_points() {
         };
         let mut conns = Vec::new();
         for j in 0..points.div_ceil(64) {
-            conns.push(logins[j % users].connect().await.unwrap());
+            conns.push(connect_again(&logins[j % users]).await);
         }
         let mut live = Vec::new();
         open_point_streams(&conns, &hot_keys, &mut live, points).await;
