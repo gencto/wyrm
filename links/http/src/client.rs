@@ -227,7 +227,9 @@ async fn connect(prep: &Prepared) -> Result<Live, String> {
     let o = &prep.origin;
     let target = (o.host.as_str(), o.port);
     // never link-local or metadata addresses, whatever the name resolves to (review LNK-1)
-    let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(target.0, target.1).await?;
+    let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(target.0, target.1)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut last = format!("resolve {}: no address", o.host);
     let mut tcp = None;
     for a in addrs {

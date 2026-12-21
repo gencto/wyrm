@@ -390,7 +390,7 @@ impl Client {
         // never link-local or metadata addresses, whatever the name resolves to (review LNK-1)
         let addrs = wyrm_link_sdk::outbound::resolve(&self.url.host, self.url.port)
             .await
-            .map_err(FetchError::Io)?;
+            .map_err(|e| FetchError::Io(e.to_string()))?;
         let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| FetchError::Io(format!("connect {a}: {e}")))?;

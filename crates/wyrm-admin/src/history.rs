@@ -788,7 +788,7 @@ pub(crate) async fn invoke(
             let a = GetHistory::decode(args)?;
             let (from, to) = a.range.us(ctl.history.now_us())?;
             let interval = parse_interval(a.interval.as_deref().unwrap_or("none"))
-                .map_err(LinkError::invalid_parameter)?;
+                .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
             let rollup = a.rollup.unwrap_or(Rollup::None);
             let limit = a.rows();
             let rows = query(ctl, &w.key, from, to, interval, rollup, limit).await?;

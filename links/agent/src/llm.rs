@@ -129,7 +129,9 @@ impl AnthropicClient {
         }
         let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
         // never link-local or metadata addresses (review AI-3)
-        let addrs = wyrm_link_sdk::outbound::resolve(&self.host, self.port).await?;
+        let addrs = wyrm_link_sdk::outbound::resolve(&self.host, self.port)
+            .await
+            .map_err(|e| e.to_string())?;
         let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| format!("connect {}: {e}", self.host))?;

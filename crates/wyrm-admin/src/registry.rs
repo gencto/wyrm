@@ -1205,7 +1205,7 @@ impl Registry {
     /// Why a profile is not put; a text of the registry's own refusals (the
     /// error of [`wyrm_state::State::apply`] is text by that trait).
     fn check_profile(&self, name: &str, def: &ProfileDef) -> Result<(), String> {
-        profile::validate_name(name)?;
+        profile::validate_name(name).map_err(|e| e.to_string())?;
         if profile::builtins().iter().any(|(n, _)| *n == name) {
             return Err(format!("profile {name} is built in"));
         }

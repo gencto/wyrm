@@ -519,7 +519,9 @@ impl Http {
     async fn connect(&self) -> Result<Live, String> {
         let e = &self.endpoint;
         // never link-local or metadata addresses, whatever the name resolves to (review FS-4)
-        let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(&e.host, e.port).await?;
+        let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(&e.host, e.port)
+            .await
+            .map_err(|e| e.to_string())?;
         let mut last = format!("resolve {}: no address", e.host);
         let mut tcp = None;
         for a in addrs {

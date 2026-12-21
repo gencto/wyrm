@@ -82,19 +82,35 @@ pub fn reachable(ip: IpAddr) -> bool {
 
 /// Resolve `host:port` and keep the addresses a link may reach; an error names the host when
 /// none is left.
-pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, ResolveError> {
     let all: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|e| format!("resolve {host}: {e}"))?
+        .map_err(|error| ResolveError::Lookup {
+            host: host.to_owned(),
+            error,
+        })?
         .collect();
     let ok: Vec<SocketAddr> = all.iter().copied().filter(|a| reachable(a.ip())).collect();
     if ok.is_empty() && !all.is_empty() {
-        return Err(format!(
-            "{host}: links do not connect to link-local, metadata, multicast or unspecified \
-             addresses"
-        ));
+        return Err(ResolveError::Refused(host.to_owned()));
     }
     Ok(ok)
+}
+
+/// Why a host gives no address a link may connect to.
+#[derive(Debug, thiserror::Error)]
+pub enum ResolveError {
+    #[error("resolve {host}: {error}")]
+    Lookup {
+        host: String,
+        #[source]
+        error: std::io::Error,
+    },
+    /// Every address of the host is one [`reachable`] refuses.
+    #[error(
+        "{0}: links do not connect to link-local, metadata, multicast or unspecified addresses"
+    )]
+    Refused(String),
 }
 
 #[cfg(test)]
@@ -146,7 +162,11 @@ mod tests {
     #[tokio::test]
     async fn a_name_that_resolves_only_to_metadata_is_refused() {
         let e = resolve("169.254.169.254", 80).await.unwrap_err();
-        assert!(e.contains("link-local"), "{e}");
+        assert!(
+            matches!(&e, ResolveError::Refused(h) if h == "169.254.169.254"),
+            "{e}"
+        );
+        assert!(e.to_string().contains("link-local"), "{e}");
         assert!(!resolve("127.0.0.1", 80).await.unwrap().is_empty());
     }
 }
