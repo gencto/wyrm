@@ -32,7 +32,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Rows of one `load_history` at most (its `limit`).
 pub const MAX_HISTORY_ROWS: usize = 10_000;
-/// `load_history.rollup`'s choices (spec 01 `agg`).
+/// `load_history.rollup`'s choices (spec 01 `agg`), in the order an editor offers them: the
+/// names of [`wyrm_client::Rollup`], which the checks read; its own order is another.
 pub const ROLLUPS: &[&str] = &[
     "none", "avg", "min", "max", "sum", "count", "first", "last", "delta", "and", "or",
 ];
@@ -801,6 +802,16 @@ impl Node for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The catalog's choices of `rollup` are the names the checks read, in another order.
+    #[test]
+    fn the_offered_rollups_are_the_rollups() {
+        let mut offered = ROLLUPS.to_vec();
+        let mut known = wyrm_client::Rollup::NAMES.to_vec();
+        offered.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(offered, known);
+    }
 
     fn params(kv: &[(&str, Value)]) -> BTreeMap<String, Value> {
         let cfg: BTreeMap<String, Value> = kv

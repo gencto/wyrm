@@ -330,7 +330,7 @@ pub const TYPES: &[NodeType] = &[
         dyn_outputs: Some(DynPorts {
             param: "inputs",
             prefix: "out.",
-            default: &["0", "1"],
+            default: crate::blocks::DEFAULT_ITEMS,
             keys: false,
             index: false,
         }),
@@ -343,7 +343,7 @@ pub const TYPES: &[NodeType] = &[
             db(p("single_output", ParamTy::Bool, "When the route changes, the output routed before goes back to null (default false: each output keeps its value)."), false),
             dl(
                 p("inputs", ParamTy::Array, "Names of the cases, [A-Za-z0-9_]+, at most 64 (default 0, 1): each is an input in.<name> (its case value, a constant in values) and an output out.<name>."),
-                &["0", "1"],
+                crate::blocks::DEFAULT_ITEMS,
             ),
         ],
     },

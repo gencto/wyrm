@@ -646,7 +646,8 @@ pub fn params_of(ty: &str) -> Option<Vec<(&'static str, Value, bool)>> {
 /// The variable inputs of a block: `inputs` (default `0`, `1`), each `[A-Za-z0-9_]+`, at most
 /// [`MAX_ITEMS`], none named like one of its parameters.
 fn items(cfg: &Map, sh: &Shape) -> Result<Vec<String>, ConfigError> {
-    let list = given_names(cfg)?.unwrap_or_else(|| vec!["0".into(), "1".into()]);
+    let list = given_names(cfg)?
+        .unwrap_or_else(|| DEFAULT_ITEMS.iter().copied().map(String::from).collect());
     if list.len() > MAX_ITEMS {
         return Err(ConfigError::ManyInputs);
     }
@@ -660,6 +661,18 @@ fn items(cfg: &Map, sh: &Shape) -> Result<Vec<String>, ConfigError> {
     }
     Ok(list)
 }
+
+/// Whether block type `ty` is a variable: its constant is its parameter `value`.
+pub fn is_variable(ty: &str) -> bool {
+    matches!(
+        kind(ty),
+        Some(Kind::Plain(Plain::Number | Plain::Text | Plain::Bool))
+    )
+}
+
+/// The variable inputs of a block whose config names none: `in.0` and `in.1`.
+// rust-rules: allow(C6) the default value of the list parameter `inputs` (two port names), not a set
+pub const DEFAULT_ITEMS: &[&str] = &["0", "1"];
 
 /// Ports and config check of a block type; `None` for a type this module does not have.
 pub fn ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {

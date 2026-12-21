@@ -783,7 +783,7 @@ pub const TYPES: &[NodeType] = &[
                     ParamTy::Array,
                     "Names of the variable inputs, in pairs: a case, then what it gives (default 0, 1). Give each its constant in values.",
                 ),
-                &["0", "1"],
+                crate::blocks::DEFAULT_ITEMS,
             ),
         ],
     },
@@ -1045,7 +1045,7 @@ pub(crate) const ENABLED: Param = db(
 pub(crate) const ITEMS: DynPorts = DynPorts {
     param: "inputs",
     prefix: "in.",
-    default: &["0", "1"],
+    default: crate::blocks::DEFAULT_ITEMS,
     keys: false,
     index: false,
 };
@@ -1056,7 +1056,7 @@ pub(crate) const INPUTS: Param = dl(
         ParamTy::Array,
         "Names of the variable inputs, [A-Za-z0-9_]+, at most 64 (default 0, 1): ports in.<name>.",
     ),
-    &["0", "1"],
+    crate::blocks::DEFAULT_ITEMS,
 );
 
 /// A block over its variable inputs with one number out.
@@ -1257,7 +1257,7 @@ pub(crate) fn const_at(ty: &str, port: &str) -> Option<ConstAt> {
         }
     }
     // a variable's constant is its `value`
-    if matches!(ty, "number" | "string" | "bool") && port == "in" {
+    if crate::blocks::is_variable(ty) && port == "in" {
         return Some(ConstAt::Param("value"));
     }
     (crate::blocks::takes_values(ty) && (port == "in" || port.starts_with("in.")))

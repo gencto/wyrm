@@ -531,6 +531,7 @@ fn add(ts: Timestamp, tz: &TimeZone, p: [i64; 7]) -> Option<Timestamp> {
         .ok()
 }
 
+// rust-rules: allow(C6) the English month names a format pattern prints, taken by the month's number: text, no set that is checked
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -545,6 +546,7 @@ const MONTHS: [&str; 12] = [
     "November",
     "December",
 ];
+// rust-rules: allow(C6) the English day names a format pattern prints, taken by the day of the week: text, no set that is checked
 const DAYS: [&str; 7] = [
     "Monday",
     "Tuesday",
