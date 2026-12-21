@@ -33,7 +33,8 @@
 //! * `perf_h_gateway_points`: 1000 points at 20 Hz from a `mockdev` (puts by key string)
 //!   or a `mock` (declared publishers) link, while 0, 1000 and 5000 gateway `subscribe`
 //!   streams of single points of an idle link are open (Studio's per-point streams): what
-//!   those streams cost each put of the embedded links.
+//!   those streams cost each put of the embedded links; then one stream per hot point,
+//!   every sample a frame to a client (what delivery to the streams costs).
 //!
 //! "lost" is expected (points × Hz × seconds) minus received. It is split in two: `not_made`
 //! are the samples of ticks the mock's ticker was late for and skipped
@@ -1187,6 +1188,68 @@ async fn perf_h_gateway_points() {
             );
         }
         drop(open);
+        drop(conns);
+        // live: one gateway stream per hot point, every sample delivered to a client
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let hot_keys: Vec<String> = if producer == "mockdev" {
+            (0..points)
+                .map(|k| format!("wy/{SITE}/downstream/hot/c1/d1/p{k}"))
+                .collect()
+        } else {
+            let (_, cfg) = mock(points, hz);
+            point_paths(&cfg)
+                .iter()
+                .map(|p| format!("wy/{SITE}/downstream/hot/{p}"))
+                .collect()
+        };
+        let mut conns = Vec::new();
+        for j in 0..points.div_ceil(64) {
+            conns.push(logins[j % users].connect().await.unwrap());
+        }
+        let mut live = Vec::new();
+        open_point_streams(&conns, &hot_keys, &mut live, points).await;
+        let n = Arc::new(AtomicU64::new(0));
+        let lat = Arc::new(Mutex::new(Lat::new()));
+        let mut readers = Vec::new();
+        for mut st in live {
+            let (n2, l2) = (n.clone(), lat.clone());
+            readers.push(tokio::spawn(async move {
+                while let Some(ev) = st.next().await {
+                    if let wyrm_gateway_client::Event::Sample { t, .. } = ev {
+                        let now = wyrm_core::clock::now_us();
+                        l2.lock().unwrap().push_us(now.saturating_sub(t) as f64);
+                        n2.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }));
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        *lat.lock().unwrap() = Lat::new();
+        let base = n.load(Ordering::Relaxed);
+        let tcp = c.reset();
+        let u0 = Usage::read();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let u1 = Usage::read();
+        let got = n.load(Ordering::Relaxed) - base;
+        let tcp_got = c.count() - tcp;
+        let wall = u1.wall_since(&u0).as_secs_f64();
+        let mut l = std::mem::take(&mut *lat.lock().unwrap());
+        println!(
+            "{}",
+            Perf::new(&format!(
+                "gateway/points/{producer}/{points}x{hz}hz/{points}_live_streams"
+            ))
+            .lat(&mut l)
+            .per_s(got as f64 / wall)
+            .cpu_pct(u1.cpu_pct_since(&u0))
+            .rss(u1.rss_bytes)
+            .num("tcp_per_s", tcp_got as f64 / wall)
+            .field("lost", tcp_got.saturating_sub(got))
+            .note("one gateway stream per hot point; lost = TCP client's samples - frames")
+        );
+        for r in readers {
+            r.abort();
+        }
         drop(conns);
         drop(logins);
         drop(c);
