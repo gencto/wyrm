@@ -26774,10 +26774,10 @@ class S {
     return Intl.message('To', name: 'condHigh', desc: '', args: []);
   }
 
-  /// `Between takes two numbers. No row matches this value.`
+  /// `Between takes two numbers. The broker refuses this value.`
   String get condPairBad {
     return Intl.message(
-      'Between takes two numbers. No row matches this value.',
+      'Between takes two numbers. The broker refuses this value.',
       name: 'condPairBad',
       desc: '',
       args: [],

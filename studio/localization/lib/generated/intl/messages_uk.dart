@@ -2681,7 +2681,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "condOpUnsuited": m134,
     "condOperator": MessageLookupByLibrary.simpleMessage("Оператор"),
     "condPairBad": MessageLookupByLibrary.simpleMessage(
-      "«Між» бере два числа. Цьому значенню не відповідає жоден рядок.",
+      "«Між» бере два числа. Брокер відхиляє це значення.",
     ),
     "condPort": m135,
     "condRemove": MessageLookupByLibrary.simpleMessage("Вилучити умову"),

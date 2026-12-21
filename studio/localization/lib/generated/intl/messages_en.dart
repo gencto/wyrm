@@ -2658,7 +2658,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "condOpUnsuited": m134,
     "condOperator": MessageLookupByLibrary.simpleMessage("Operator"),
     "condPairBad": MessageLookupByLibrary.simpleMessage(
-      "Between takes two numbers. No row matches this value.",
+      "Between takes two numbers. The broker refuses this value.",
     ),
     "condPort": m135,
     "condRemove": MessageLookupByLibrary.simpleMessage("Remove the condition"),

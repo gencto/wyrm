@@ -328,7 +328,7 @@ void main() {
       );
       expect(key('0.problem'), findsOneWidget);
       expect(
-        find.text('Between takes two numbers. No row matches this value.'),
+        find.text('Between takes two numbers. The broker refuses this value.'),
         findsOneWidget,
       );
     });

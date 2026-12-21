@@ -3375,7 +3375,7 @@
     "condModeRemove": "Remove them",
     "condLow": "From",
     "condHigh": "To",
-    "condPairBad": "Between takes two numbers. No row matches this value.",
+    "condPairBad": "Between takes two numbers. The broker refuses this value.",
     "condItemAdd": "New item, Enter",
     "condItemRemove": "Remove the item"
 }
