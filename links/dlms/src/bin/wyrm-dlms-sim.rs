@@ -34,6 +34,10 @@ struct Args {
     /// `DLMS_SIM_EK` and `DLMS_SIM_AK`, 32 hex digits each.
     #[arg(long)]
     hls: bool,
+    /// With --hls: discard a release (RLRQ) of a ciphered association
+    /// that does not carry the ciphered InitiateRequest.
+    #[arg(long)]
+    strict_release: bool,
     /// Send a data notification every this many seconds (0: none).
     #[arg(long, default_value_t = 0)]
     push_every: u64,
@@ -70,6 +74,7 @@ async fn main() -> std::io::Result<()> {
     if args.hls {
         meter = meter.with_hls(env_key("DLMS_SIM_EK")?, env_key("DLMS_SIM_AK")?);
     }
+    meter.strict_release = args.strict_release;
     if args.push_only {
         return push_only(args.dial, framing, meter, args.push_every).await;
     }
