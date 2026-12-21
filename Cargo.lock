@@ -7673,6 +7673,7 @@ name = "wyrm-link-s7"
 version = "0.4.1"
 dependencies = [
  "clap",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "wyrm-core",
