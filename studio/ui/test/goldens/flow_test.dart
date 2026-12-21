@@ -99,6 +99,18 @@ void main() {
   }
 
   testWidgets(
+    'trigger ports: triangles in, diamonds out, a mark on a trigger block',
+    (t) => shoot(t, 'flow_trigger_ports', flowTriggerPorts()),
+  );
+  testWidgets(
+    'a table editor of a fed variable: its line, its warning, its cells',
+    (t) => shoot(t, 'flow_table_editor', flowTableEditor()),
+  );
+  testWidgets(
+    'the condition builder of a filter, one value from a wire',
+    (t) => shoot(t, 'flow_conditions', flowConditions()),
+  );
+  testWidgets(
     'a large flow, laid out by its data flow and fitted when it opens',
     (t) => shoot(t, 'flow_large', flowLarge()),
   );

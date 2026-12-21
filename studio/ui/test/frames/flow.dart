@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:ui/flows/bind_refusal.dart';
 import 'package:ui/flows/block_palette.dart';
+import 'package:ui/flows/condition_builder.dart';
 import 'package:ui/flows/custom_block_dialog.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/field_word.dart';
@@ -239,6 +240,7 @@ FieldRowVm _r(
   String? label,
   GhostKindVm? ghost,
   bool locked = false,
+  PortRoleVm? role,
 }) {
   PortMark mark(String s) => switch (s) {
     'free' => PortMark.free,
@@ -259,6 +261,7 @@ FieldRowVm _r(
     dropTarget: target,
     ghost: ghost,
     locked: locked,
+    role: role,
   );
 }
 
@@ -3017,3 +3020,334 @@ FlowEditorPage flowLarge() {
     ),
   );
 }
+
+// ---------- the table blocks of ADR 0077 (flow-editor.md §27–§30) ----------
+
+/// A table variable, a table editor of it, a filter of its table and a
+/// counter: trigger ports are triangles, outputs of events diamonds, a
+/// trigger block has its mark, and a dashed line goes from the editor to
+/// its variable. [fed]: a wire feeds the variable, so the editor warns.
+List<FlowBlockVm> _tableBlocks(String selected, {bool fed = false}) => [
+  _var('src', 'number', '7', 30, 40),
+  FlowBlockVm(
+    id: 'rows',
+    icon: _signOf('table'),
+    title: 'rows',
+    caption: const ['table'],
+    x: 30 + _m,
+    y: 200 + _m,
+    width: 200,
+    selected: selected == 'rows',
+    rows: [
+      _r(
+        'in',
+        fed ? '3 rows' : '',
+        ins: fed ? 'bound' : 'free',
+        label: 'Input',
+      ),
+      _r('out', '3 rows', ins: '', outs: 'bound', label: 'Output'),
+    ],
+  ),
+  FlowBlockVm(
+    id: 'edit',
+    icon: _signOf('table_edit_rows'),
+    title: 'edit',
+    caption: const ['table_edit_rows'],
+    kind: BlockKindVm.action,
+    trigger: true,
+    ref: 'rows',
+    warn: fed ? BlockWarnVm.liveTable : null,
+    x: 330 + _m,
+    y: 230 + _m,
+    width: 220,
+    selected: selected == 'edit',
+    rows: [
+      _r('table', 'rows', ins: '', outs: '', label: 'Table'),
+      _r(
+        'trigger',
+        '',
+        outs: '',
+        label: 'Trigger',
+        role: PortRoleVm.trigger,
+      ),
+      _r('ok', '14:03:28', ins: '', label: 'Ok', role: PortRoleVm.event),
+      _r(
+        'error',
+        '',
+        ins: '',
+        outs: 'bound',
+        label: 'Error',
+        role: PortRoleVm.event,
+      ),
+    ],
+  ),
+  FlowBlockVm(
+    id: 'f',
+    icon: _signOf('table_filter'),
+    title: 'f',
+    caption: const ['table_filter'],
+    x: 330 + _m,
+    y: 40 + _m,
+    width: 220,
+    selected: selected == 'f',
+    rows: [
+      _r(
+        'in',
+        '3 rows',
+        ins: 'bound',
+        outs: '',
+        tone: ValueTone.bound,
+        label: 'Input',
+      ),
+      _r(
+        'value.0',
+        '7',
+        ins: 'bound',
+        outs: '',
+        tone: ValueTone.bound,
+        label: 'n <',
+      ),
+      _r('out', '2 rows', ins: '', label: 'Output'),
+      _r('count', '2', ins: '', label: 'Count'),
+    ],
+  ),
+  FlowBlockVm(
+    id: 'c',
+    icon: _signOf('counter'),
+    title: 'c',
+    caption: const ['counter'],
+    x: 660 + _m,
+    y: 40 + _m,
+    width: 200,
+    selected: selected == 'c',
+    rows: [
+      _r('in', '', label: 'Input'),
+      _r('reset', '', outs: '', label: 'Reset', role: PortRoleVm.trigger),
+      _r('out', '4', ins: '', label: 'Output'),
+    ],
+  ),
+  FlowBlockVm(
+    id: 'log',
+    icon: _signOf('publish'),
+    title: 'publish',
+    caption: const ['publish'],
+    kind: BlockKindVm.sink,
+    x: 660 + _m,
+    y: 260 + _m,
+    width: 200,
+    rows: [
+      _r('node', 'edit_error', ins: '', label: 'Value name'),
+      _r('value', '', ins: 'bound', outs: ''),
+    ],
+  ),
+];
+
+List<FlowWireVm> _tableWires({bool fed = false}) => [
+  const FlowWireVm('rows', 'out', 'f', 'in'),
+  const FlowWireVm('src', 'value', 'f', 'value.0'),
+  const FlowWireVm('edit', 'error', 'log', 'value'),
+  if (fed) const FlowWireVm('src', 'value', 'rows', 'in'),
+];
+
+/// Trigger ports on the canvas; the counter selected: its unbound `Reset`
+/// is a `Run` row whose tooltip says what fires it.
+FlowEditorPage flowTriggerPorts() => _wave2(
+  selected: 'c',
+  kind: 'Logic block',
+  note: 'Counts samples on in; reset sets it back to initial.',
+  blocks: _tableBlocks('c'),
+  wires: _tableWires(),
+  rows: const [
+    InspectorRowVm(
+      id: 'in',
+      name: 'Input',
+      engine: 'in',
+      editor: FieldEditorVm.sample,
+      inPort: 'in',
+      pinned: true,
+    ),
+    InspectorRowVm(
+      id: 'reset',
+      name: 'Reset',
+      engine: 'reset',
+      editor: FieldEditorVm.run,
+      inPort: 'reset',
+      role: PortRoleVm.trigger,
+      pinned: true,
+    ),
+    InspectorRowVm(
+      id: 'step',
+      name: 'Step',
+      engine: 'step',
+      editor: FieldEditorVm.text,
+      value: '1',
+      inPort: 'in.step',
+      pinned: false,
+    ),
+    InspectorRowVm(
+      id: 'out',
+      name: 'Output',
+      engine: 'out',
+      editor: FieldEditorVm.output,
+      value: '4',
+      pinned: true,
+    ),
+  ],
+);
+
+ConditionBuilderVm _conditions(String id, {required bool group}) {
+  const ops = [
+    OperatorVm('lt', '<'),
+    OperatorVm('gt', '>'),
+    OperatorVm('between', 'between'),
+    OperatorVm('starts with', 'starts with'),
+    OperatorVm('is_true', 'is true', takesValue: false),
+    OperatorVm('in', 'in', list: true),
+  ];
+  return ConditionBuilderVm(
+    id: id,
+    maxConditions: 32,
+    maxInItems: 256,
+    columns: const ['n', 'name', 'ok'],
+    operators: ops,
+    matchChoices: const ['all', 'any'],
+    match: const CompanionVm(row: 3, value: 'all', choices: ['all', 'any']),
+    mode: group
+        ? null
+        : const CompanionVm(row: 4, value: 'keep', choices: ['keep', 'remove']),
+    expr: '',
+    exprRow: 5,
+    count: group ? null : 2,
+    total: group ? null : 3,
+    items: [
+      const ConditionOneVm(
+        ConditionVm(
+          column: 'n',
+          op: 'lt',
+          value: '10',
+          operators: ops,
+          portRow: 2,
+          port: 'value.0',
+          portOn: true,
+          bound: true,
+          live: '7',
+        ),
+      ),
+      if (group)
+        const ConditionGroupVm('any', [
+          ConditionVm(
+            column: 'name',
+            op: 'in',
+            value: 'pump1, pump2',
+            operators: ops,
+            portRow: 2,
+            port: 'value.1',
+          ),
+          ConditionVm(column: 'ok', op: 'is_true', operators: ops),
+        ]),
+    ],
+  );
+}
+
+/// The filter selected: its conditions in the builder, one bound to a
+/// wire, and the rows that pass counted.
+FlowEditorPage flowConditions() => _wave2(
+  selected: 'f',
+  kind: 'Logic block',
+  note: 'The rows of in that pass the conditions.',
+  blocks: _tableBlocks('f'),
+  wires: _tableWires(),
+  rows: [
+    const InspectorRowVm(
+      id: 'in',
+      name: 'Input',
+      engine: 'in',
+      editor: FieldEditorVm.bound,
+      value: '3 rows',
+      sourceBlock: 'rows',
+      inPort: 'in',
+      pinned: true,
+      pinLocked: true,
+    ),
+    InspectorRowVm(
+      id: 'conditions',
+      name: 'Conditions',
+      engine: 'conditions',
+      editor: FieldEditorVm.conditions,
+      conditions: _conditions('f', group: false),
+      pinned: false,
+    ),
+    const InspectorRowVm(
+      id: 'out',
+      name: 'Output',
+      engine: 'out',
+      editor: FieldEditorVm.output,
+      value: '2 rows',
+      pinned: true,
+    ),
+  ],
+);
+
+/// The table editor selected, its variable fed by a wire: the warning in
+/// its header and under `Table`, the dashed line in amber, the cells as
+/// rows, and its conditions with a group.
+FlowEditorPage flowTableEditor() => _wave2(
+  selected: 'edit',
+  kind: 'Action',
+  note: 'Sets cells of the rows of a table variable that pass the conditions.',
+  blocks: _tableBlocks('edit', fed: true),
+  wires: _tableWires(fed: true),
+  rows: [
+    const InspectorRowVm(
+      id: 'table',
+      name: 'Table',
+      engine: 'table',
+      editor: FieldEditorVm.choice,
+      value: 'rows',
+      choices: ['rows'],
+      warn: RowWarnVm.liveTable,
+      pinned: true,
+    ),
+    const InspectorRowVm(
+      id: 'cells',
+      name: 'Cells',
+      engine: 'cells',
+      editor: FieldEditorVm.rows,
+      rows: RowsEditorVm(
+        id: 'cells',
+        columns: [
+          RowsColumnVm(
+            'column',
+            'Column',
+            choices: ['n', 'name', 'ok', 'state'],
+            suggest: true,
+          ),
+          RowsColumnVm('value', 'Value'),
+        ],
+        rows: [
+          {'column': 'state', 'value': 'done'},
+        ],
+      ),
+      pinned: false,
+    ),
+    InspectorRowVm(
+      id: 'conditions',
+      name: 'Conditions',
+      engine: 'conditions',
+      editor: FieldEditorVm.conditions,
+      conditions: _conditions('edit', group: true),
+      pinned: false,
+    ),
+    const InspectorRowVm(
+      id: 'trigger',
+      name: 'Trigger',
+      engine: 'trigger',
+      editor: FieldEditorVm.run,
+      off: FlowOff(.runDraft),
+      inPort: 'trigger',
+      role: PortRoleVm.trigger,
+      group: .behaviour,
+      pinned: true,
+    ),
+  ],
+);
