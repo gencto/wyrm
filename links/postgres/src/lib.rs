@@ -394,7 +394,7 @@ impl Pg {
                             let pw = password.ok_or_else(need)?;
                             let (fin, expected) =
                                 scram::client_final(pw, nonce, bare, &server_first)
-                                    .map_err(TargetError::Fatal)?;
+                                    .map_err(|e| TargetError::Fatal(e.to_string()))?;
                             *sig = Some(expected);
                             self.send(net, &frame(b'p', fin.as_bytes())?)?;
                         }
@@ -404,7 +404,7 @@ impl Pg {
                                 .and_then(|s| s.2.clone())
                                 .ok_or_else(|| lost("SASL final before continue"))?;
                             scram::check_server_final(&String::from_utf8_lossy(rest), &expected)
-                                .map_err(TargetError::Fatal)?;
+                                .map_err(|e| TargetError::Fatal(e.to_string()))?;
                         }
                         5 => {
                             return Err(TargetError::Fatal(

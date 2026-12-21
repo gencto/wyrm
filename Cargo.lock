@@ -7099,6 +7099,7 @@ version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
+ "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-link-api",
 ]

@@ -89,6 +89,14 @@ impl std::fmt::Display for TargetError {
     }
 }
 
+wyrm_core::name_enum! {
+    /// The counters of the link's root, since the link started.
+    enum Counter as "counter" without codec {
+        RowsSent => "rows_sent",
+        RowsRefused => "rows_refused",
+    }
+}
+
 /// A database the history goes to.
 pub trait Target: Sized {
     /// The package and the link's root: `influxdb`, `postgres`, …
@@ -359,7 +367,7 @@ impl<T: Target> SyncApp<T> {
         if refused > 0 {
             self.rows_refused += refused;
             let s = good(host, Value::UInt(self.rows_refused));
-            host.update("rows_refused", s);
+            host.update(Counter::RowsRefused.name(), s);
             let s = good(host, Value::from(format!("{refused} rows refused: {last}")));
             host.update("error", s);
         }
@@ -423,7 +431,7 @@ impl<T: Target> SyncApp<T> {
                 self.retry_ms = FIRST_RETRY_MS;
                 self.rows_sent += stored;
                 let s = good(host, Value::UInt(self.rows_sent));
-                host.update("rows_sent", s);
+                host.update(Counter::RowsSent.name(), s);
                 let s = good(host, Value::UInt(rows.len() as u64));
                 host.update("last_batch", s);
                 let s = good(host, Value::UInt(next));
@@ -462,12 +470,12 @@ impl<T: Target> App for SyncApp<T> {
             ),
             ("error", "The last error.", TypeCode::String),
             (
-                "rows_sent",
+                Counter::RowsSent.name(),
                 "Rows written since the link started.",
                 TypeCode::Number,
             ),
             (
-                "rows_refused",
+                Counter::RowsRefused.name(),
                 "Rows the target refused alone (a value it cannot take), skipped since the link started.",
                 TypeCode::Number,
             ),
@@ -532,9 +540,9 @@ impl<T: Target> App for SyncApp<T> {
             rows_sent: 0,
             rows_refused: 0,
         };
-        for path in ["rows_sent", "rows_refused"] {
+        for counter in Counter::ALL {
             let s = good(host, Value::UInt(0));
-            host.update(path, s);
+            host.update(counter.name(), s);
         }
         if paused {
             app.show(host, State::Paused, None);

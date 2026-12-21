@@ -211,19 +211,36 @@ fn read_response(
     })
 }
 
+/// Why a target's URL is refused ([`parse_url`]). The message never repeats the URL.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TargetUrlError {
+    #[error("the URL must start with http:// or https://")]
+    Scheme,
+    #[error("no credentials in the URL")]
+    Credentials,
+    #[error("url: {0}")]
+    Url(UrlError),
+    #[error("url: bad host or path")]
+    Place,
+}
+
+impl From<TargetUrlError> for String {
+    fn from(e: TargetUrlError) -> Self {
+        e.to_string()
+    }
+}
+
 /// `scheme://host[:port][/base]`: TLS or not, host, port, base path. Read by
 /// [`wyrm_core::weburl`]; no query or fragment. The message never repeats the URL.
-pub fn parse_url(url: &str) -> Result<(bool, String, u16, String), String> {
+pub fn parse_url(url: &str) -> Result<(bool, String, u16, String), TargetUrlError> {
     let u = HttpUrl::parse(url, SchemeCase::Lower).map_err(|e| match e {
-        UrlError::NoScheme | UrlError::Scheme => {
-            "the URL must start with http:// or https://".to_owned()
-        }
-        UrlError::Credentials => "no credentials in the URL".to_owned(),
-        e => format!("url: {e}"),
+        UrlError::NoScheme | UrlError::Scheme => TargetUrlError::Scheme,
+        UrlError::Credentials => TargetUrlError::Credentials,
+        e => TargetUrlError::Url(e),
     })?;
     let base = u.url.path.trim_end_matches('/');
     if u.url.query.is_some() || u.url.fragment.is_some() || !plain(base) {
-        return Err("url: bad host or path".into());
+        return Err(TargetUrlError::Place);
     }
     Ok((u.tls, u.url.host.text(), u.port, base.to_owned()))
 }
@@ -355,7 +372,7 @@ pub fn json_string(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
             c => out.push(c),
         }
     }

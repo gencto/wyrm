@@ -339,7 +339,7 @@ impl Mongo {
             &bare,
             &String::from_utf8_lossy(server_first),
         )
-        .map_err(TargetError::Fatal)?;
+        .map_err(|e| TargetError::Fatal(e.to_string()))?;
         let mut payload = fin.into_bytes();
         let mut checked = false;
         for _ in 0..3 {
@@ -358,7 +358,7 @@ impl Mongo {
                     return Err(lost("no server-final message"));
                 };
                 scram::check_server_final(&String::from_utf8_lossy(server_final), &expected)
-                    .map_err(TargetError::Fatal)?;
+                    .map_err(|e| TargetError::Fatal(e.to_string()))?;
                 checked = true;
             }
             if matches!(get(&r, "done"), Some(B::Bool(true))) {
