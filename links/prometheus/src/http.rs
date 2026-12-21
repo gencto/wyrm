@@ -32,19 +32,21 @@ use wyrm_link_sdk::Secret;
 pub const ACCEPT: &str = "application/openmetrics-text;version=1.0.0;q=0.75,\
                           text/plain;version=0.0.4;q=0.5,*/*;q=0.1";
 
-/// Headers the `headers` param may not set: credentials go in secret
-/// params, the rest belongs to the client.
-pub const RESERVED: [&str; 9] = [
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "host",
-    "content-length",
-    "transfer-encoding",
-    "connection",
-    "accept-encoding",
-    "te",
-];
+wyrm_core::name_enum! {
+    /// Headers the `headers` param may not set: credentials go in secret
+    /// params, the rest belongs to the client.
+    pub enum Reserved as "reserved header" without codec {
+        Authorization => "authorization",
+        ProxyAuthorization => "proxy-authorization",
+        Cookie => "cookie",
+        Host => "host",
+        ContentLength => "content-length",
+        TransferEncoding => "transfer-encoding",
+        Connection => "connection",
+        AcceptEncoding => "accept-encoding",
+        Te => "te",
+    }
+}
 
 /// A parsed `http(s)://host[:port][/path][?query]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -167,7 +169,7 @@ pub fn parse_headers(text: &str) -> Result<Vec<(HeaderName, HeaderValue)>, Heade
         let name = HeaderName::from_bytes(n.trim().as_bytes()).map_err(
             |hyper::header::InvalidHeaderName { .. }| HeaderError::Name(n.trim().to_owned()),
         )?;
-        if RESERVED.contains(&name.as_str()) {
+        if Reserved::from_name(name.as_str()).is_some() {
             return Err(HeaderError::Reserved(name));
         }
         let value = HeaderValue::from_str(v.trim())
