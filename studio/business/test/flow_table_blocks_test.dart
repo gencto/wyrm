@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/load_flow_action.dart';
+import 'package:business/redux/flow_editor/actions/pick_columns_action.dart';
 import 'package:business/redux/flow_editor/actions/run_block_action.dart';
 import 'package:business/redux/flow_editor/actions/select_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/type_field_action.dart';
@@ -72,6 +73,8 @@ Map<String, Object?> flowDef({bool fedTable = false}) => {
       ],
     },
     'c': {'type': 'counter'},
+    'sel': {'type': 'table_select_columns'},
+    'tr': {'type': 'table_transpose'},
   },
   'edges': [
     ['rows.out', 'f.in'],
@@ -360,6 +363,46 @@ void main() {
 
     test('Run of another trigger port puts an event on it', () async {
       expect(await run('c', 'reset'), {'node': 'c', 'port': 'reset'});
+    });
+
+    test('several columns are stored as the list the engine reads', () async {
+      const columns = FieldId.param('columns');
+      Object? stored(String block, String param) =>
+          s.state.flowEditor.draft!.blocks[block]!.cfg[param];
+      // Picked in the inspector: the names as they are.
+      await s.dispatchAndWait(
+        PickColumnsAction('sel', columns, ['a', 'b c', 'd,e'].lock),
+      );
+      expect(stored('sel', 'columns'), ['a', 'b c', 'd,e']);
+      await s.dispatchAndWait(SelectBlocksAction(['sel']));
+      final row = viewOf(s.state).inspector!.rows
+          .whereType<ParamRowView>()
+          .firstWhere((r) => r.id == columns);
+      expect(row.editor, ParamRowEditor.columns);
+      expect(row.selected, ['a', 'b c', 'd,e'], reason: 'read back the same');
+      // Typed whole (the value viewer): a JSON list is that list, a text
+      // is names with commas between, as the engine splits it.
+      await s.dispatchAndWait(
+        TypeFieldAction('sel', columns, '["a","b c"]', whole: true),
+      );
+      expect(stored('sel', 'columns'), ['a', 'b c']);
+      await s.dispatchAndWait(
+        TypeFieldAction('sel', columns, ' x, y ', whole: true),
+      );
+      expect(stored('sel', 'columns'), ['x', 'y']);
+      // Every parameter of several columns, by the catalog's hint.
+      const ignore = FieldId.param('ignore_columns');
+      await s.dispatchAndWait(PickColumnsAction('tr', ignore, ['n'].lock));
+      expect(stored('tr', 'ignore_columns'), ['n']);
+      await s.dispatchAndWait(
+        PickColumnsAction('tr', ignore, const IListConst([])),
+      );
+      expect(stored('tr', 'ignore_columns'), isNull, reason: 'none: default');
+      // A parameter that holds no columns takes none.
+      await s.dispatchAndWait(
+        PickColumnsAction('f', const FieldId.param('mode'), ['a'].lock),
+      );
+      expect(stored('f', 'mode'), isNull);
     });
 
     test('too many conditions are not written', () async {

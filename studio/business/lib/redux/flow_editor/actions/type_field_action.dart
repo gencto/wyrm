@@ -86,7 +86,7 @@ class TypeFieldAction extends Action {
           : isConditions(p)
           ? conditionsOfRows(value, p.items)
           : p.hint?.editor == HintEditor.columns
-          ? columnsValueOf(p, columnNamesOf(value))
+          ? columnsValueOf(columnNamesTyped(text))
           : value;
       // The engine refuses more conditions, or a longer list, at deploy
       // (ADR 0077 §3): they are not written.

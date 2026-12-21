@@ -408,15 +408,16 @@ JsonValue cellsOfRows(JsonValue rows) {
   return JsonMap.fields(out.lock);
 }
 
-/// Several columns as the parameter [p] holds them: a list when it is one,
-/// else a text of names joined with commas.
-JsonValue columnsValueOf(ParamSpec p, List<String> names) =>
-    p.defaultValue is JsonList
-    ? JsonList.items([for (final n in names) JsonText(n)].lock)
-    : JsonText(names.join(','));
+/// Several columns as their parameter holds them: the list of names the
+/// engine reads (`name_list`: a list of texts, or one text with commas
+/// between), so a name with a comma or a space stays one name. None is
+/// nothing: the parameter leaves the config.
+JsonValue columnsValueOf(Iterable<String> names) => names.isEmpty
+    ? const JsonNull()
+    : JsonList.items([for (final n in names) JsonText(n)].lock);
 
 /// The columns a parameter of several holds: the names of a list, or of a
-/// text joined with commas.
+/// text joined with commas (an older flow, a config written by hand).
 List<String> columnNamesOf(JsonValue v) => switch (v) {
   JsonList(:final names) => names,
   JsonText(:final text) => [
@@ -425,3 +426,13 @@ List<String> columnNamesOf(JsonValue v) => switch (v) {
   ],
   _ => const [],
 };
+
+/// The columns of a text typed whole (the value viewer): a JSON list is
+/// that list, any other text is names with commas between.
+List<String> columnNamesTyped(String text) =>
+    switch (typedText(text.trim(), FieldEdit.json)) {
+      final JsonList list when text.trim().startsWith('[') => columnNamesOf(
+        list,
+      ),
+      _ => columnNamesOf(JsonText(text)),
+    };
