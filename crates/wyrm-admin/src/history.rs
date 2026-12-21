@@ -5,6 +5,7 @@
 //! The settings live in the registry (`Registry::historian`); the rows in
 //! `data_dir/history` ([`wyrm_history::Store`]).
 
+use crate::acl::Section;
 use crate::audit::AuditOp;
 use crate::control::{disk_free_mib, rejected, Control};
 use crate::registry::{check_watch_key, Op, Registry, WatchDef, WatchGroupDef, FLUSH_MS};
@@ -561,10 +562,11 @@ fn apply_groups(ctl: &Control) {
 fn watch_key(ctl: &Control, path: &str) -> Result<String> {
     let path = path.trim().trim_matches('/');
     let site = &ctl.config().site;
-    let key = if ["downstream/", "dataflows/", "storage/"]
-        .iter()
-        .any(|s| path.starts_with(s))
-    {
+    let own = path
+        .split_once('/')
+        .and_then(|(root, _)| Section::from_name(root))
+        .is_some_and(Section::is_commanded);
+    let key = if own {
         format!("wy/{site}/{path}")
     } else {
         path.to_owned()

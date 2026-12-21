@@ -679,7 +679,7 @@ impl Admin {
             || self.check_new_site(&site).is_err()
             || reg.links.contains_key(&site)
             // `downstream/scheduler` and `downstream/dql` are built-in links (ADR 0022, 0025)
-            || BUILTIN_LINKS.contains(&site.as_str())
+            || OwnLink::builtin_id(&site)
             || reg.blocklist.contains(&cn)
         {
             return enroll_refused(NOT_HERE);

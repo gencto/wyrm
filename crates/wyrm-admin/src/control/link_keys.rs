@@ -65,7 +65,7 @@ impl Control {
     ) -> Result<LinkConfig, LinkError> {
         let mut lcfg = LinkConfig::new(self.cfg.site.clone(), id);
         let (admin_keys, mut limited_keys) = self.link_trust();
-        if BUILTIN_LINKS.contains(&id) {
+        if OwnLink::builtin_id(id) {
             // R21: its own writes never reach its own nodes (no schedule or query writes the
             // link itself in a loop); the app cannot tell its own subtree from a point key
             let own = self.requester_key_of(id);
@@ -98,7 +98,7 @@ impl Control {
         grants: &[(String, Perm)],
     ) -> Vec<wyrm_link_sdk::LimitedKey> {
         let reached = |scope: &str| {
-            BUILTIN_LINKS.contains(&id)
+            OwnLink::builtin_id(id)
                 || grants.iter().any(|(g, _)| {
                     g.strip_prefix(scope)
                         .is_some_and(|r| r.is_empty() || r.starts_with('/'))

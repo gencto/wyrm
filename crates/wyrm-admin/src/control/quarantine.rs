@@ -246,7 +246,7 @@ fn broker_admissible(reg: &Registry, peers: &acl::Peers, own: &str, site: &str) 
         || peers.reachable().iter().any(|r| r == site)
         || reg.peers.contains_key(site)
         || reg.links.contains_key(site)
-        || BUILTIN_LINKS.contains(&site)
+        || OwnLink::builtin_id(site)
         || reg.quarantine.contains_key(site)
         || reg.blocklist.contains(&crate::registry::broker_cn(site));
     !known

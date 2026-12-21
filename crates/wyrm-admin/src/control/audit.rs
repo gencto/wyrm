@@ -148,10 +148,7 @@ pub(super) async fn watch_audit(ctl: Arc<Control>, ctx: LinkCtx) {
         let limited = match remote.get(&link) {
             Some((r, at)) if now.duration_since(*at) < Duration::from_secs(60) => *r,
             _ => {
-                let r = if link == FLOWS_LINK
-                    || link == STORAGE_LINK
-                    || BUILTIN_LINKS.contains(&link.as_str())
-                {
+                let r = if OwnLink::from_name(&link).is_some() {
                     false
                 } else {
                     // unknown ids count as remote
