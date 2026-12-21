@@ -376,7 +376,11 @@ pub fn start(
         };
         wires.add(&e.from, from, (to.clone(), Arc::from(e.to.port.as_str())));
     }
-    let states: States = Arc::new(Mutex::new(BTreeMap::new()));
+    // The run starts with the states it restores in hand: a snapshot taken before a node
+    // reported (it is busy, or was cut at a stop) still holds what the store held for it, so
+    // a flush never drops the record of a node that only was slow to answer. A node that has
+    // no state any more says so itself (`run_node`).
+    let mut seed = BTreeMap::new();
     let wired: HashSet<&str> = def.edges.iter().map(|e| e.to.node.as_str()).collect();
     let mut built: Vec<Built> = Vec::new();
     for (id, n) in &running {
@@ -384,6 +388,9 @@ pub fn start(
             .get(*id)
             .filter(|(hash, _)| *hash == n.hash)
             .map(|(_, st)| st);
+        if let Some(st) = restore {
+            seed.insert((*id).clone(), (n.hash, st.clone()));
+        }
         let (mut node, counted) =
             ctx.build(id, n, wired.contains(id.as_str()), restore, artifacts)?;
         if let Some(r) = def.repeats.get(*id) {
@@ -399,6 +406,7 @@ pub fn start(
             counted,
         });
     }
+    let states: States = Arc::new(Mutex::new(seed));
     let mut tasks = Vec::new();
     for b in built {
         let inbox = inboxes[&b.id].clone();
@@ -880,11 +888,18 @@ async fn run_node(
     let stats = &counted.stats;
     let save = |node: &dyn Node| {
         let state = std::panic::catch_unwind(AssertUnwindSafe(|| node.state()));
-        if let Ok(Some(st)) = state {
-            states
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(id.clone(), (hash, st));
+        let mut states = states.lock().unwrap_or_else(|p| p.into_inner());
+        match state {
+            Ok(Some(st)) => {
+                states.insert(id.clone(), (hash, st));
+            }
+            // no state now: what the run restored for the node is no more its state (a
+            // table variable that became live)
+            Ok(None) => {
+                states.remove(&id);
+            }
+            // a panic says nothing: what was there stays
+            Err(_) => {}
         }
     };
     if std::panic::catch_unwind(AssertUnwindSafe(|| node.start(&io))).is_err() {

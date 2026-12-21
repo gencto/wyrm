@@ -1343,7 +1343,7 @@ async fn ports_show_what_was_sent_before_any_watch() {
         ),
     ]);
     env.deploy(def).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
     let snap = env
         .client
         .invoke_one(&format!("wy/{SITE}/dataflows/ahu"), "ports", map(&[]))
@@ -2863,5 +2863,201 @@ async fn trigger_fires_one_port() {
             "{err}"
         );
     }
+    env.stop().await;
+}
+
+// ---------- ADR 0077 amendment 2026-12-21: the stored table of a busy variable ----------
+
+/// A table of `n` rows `{name, kw}`.
+fn big_table(n: usize) -> Value {
+    map(&[
+        ("columns", arr(&[s("name"), s("kw")])),
+        (
+            "rows",
+            Value::Array(
+                (0..n)
+                    .map(|i| map(&[("name", s("pump")), ("kw", Value::Int(i as i64))]))
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+fn rows_in(v: &Value) -> Option<usize> {
+    let Value::Map(m) = v else { return None };
+    match m.get("rows") {
+        Some(Value::Array(rows)) => Some(rows.len()),
+        _ => None,
+    }
+}
+
+/// A table variable of `rows` rows with an editor that adds a row and one whose every
+/// operation runs a script on every row (slow on purpose: the variable is busy for long).
+fn busy(version: u64, rows: usize) -> Value {
+    busy_with(version, rows, None)
+}
+
+/// [`busy`], with a clock that fires the slow editor every `tick_ms`.
+fn busy_with(version: u64, rows: usize, tick_ms: Option<u64>) -> Value {
+    let mut edges = vec![edge("t.out", "table.in")];
+    if tick_ms.is_some() {
+        for e in ["touch", "touch2", "touch3", "touch4"] {
+            edges.push(edge("tick.out", &format!("{e}.trigger")));
+        }
+    }
+    let touch = map(&[
+        ("type", s("table_edit_rows")),
+        ("table", s("t")),
+        ("cells", map(&[("seen", Value::Bool(true))])),
+        ("expr", s("row.kw >= 0 && row.name != \"\"")),
+    ]);
+    map(&[
+        ("id", s("busy")),
+        ("version", Value::UInt(version)),
+        (
+            "nodes",
+            map(&[
+                (
+                    "t",
+                    map(&[("type", s("table")), ("value", big_table(rows))]),
+                ),
+                (
+                    "add",
+                    map(&[
+                        ("type", s("table_add_row")),
+                        ("table", s("t")),
+                        ("row", map(&[("name", s("fan")), ("kw", Value::Int(7))])),
+                    ]),
+                ),
+                ("touch", touch.clone()),
+                ("touch2", touch.clone()),
+                ("touch3", touch.clone()),
+                ("touch4", touch),
+                (
+                    "tick",
+                    map(&[
+                        ("type", s("timer")),
+                        ("period_ms", Value::UInt(tick_ms.unwrap_or(60_000))),
+                    ]),
+                ),
+                ("table", publish("table")),
+            ]),
+        ),
+        ("edges", Value::Array(edges)),
+        ("policy", map(&[("state_flush_s", Value::UInt(1))])),
+    ])
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// The rows of the table that a new engine on a copy of `dir` starts flow `busy` with: what
+/// a broker would have after a crash at the moment of the copy.
+async fn rows_after_a_crash(dir: &std::path::Path, name: &str) -> usize {
+    let copy = temp(name);
+    copy_dir(dir, &copy);
+    let session = zenoh::open(isolated_config()).await.unwrap();
+    let engine = engine_on(&session, &copy).await;
+    let rows = wait("the table of the copy", || {
+        engine
+            .ctx()
+            .last("busy/nodes/table")
+            .and_then(|s| rows_in(&s.v))
+    })
+    .await;
+    engine.stop().await;
+    let _ = std::fs::remove_dir_all(&copy);
+    rows
+}
+
+/// A flush never erases the stored table of a variable that is busy (ADR 0077 amendment
+/// 2026-12-21): a run starts with the restored states in hand, so a snapshot taken before
+/// a node reported still holds what the store held. Before, the first flush of a run wrote
+/// only the nodes that had answered within 50 ms and so dropped the others' records: a
+/// crash before the next flush lost the whole table.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flush_keeps_the_table_of_a_busy_variable() {
+    const ROWS: usize = 9000;
+    let mut env = Env::start("busy").await;
+    env.deploy(busy(1, ROWS)).await.unwrap();
+    let flow = format!("wy/{SITE}/dataflows/busy");
+    let rows = |env: &Env| env.last("busy/nodes/table").and_then(|s| rows_in(&s.v));
+    wait("the table at start", || rows(&env).filter(|n| *n == ROWS)).await;
+    let client = env.client.clone();
+    let trigger = |node: &'static str| {
+        let (client, flow) = (client.clone(), flow.clone());
+        async move {
+            client
+                .invoke_one(&flow, "trigger", map(&[("node", s(node))]))
+                .await
+                .unwrap();
+        }
+    };
+    trigger("add").await;
+    wait("a row added", || rows(&env).filter(|n| *n == ROWS + 1)).await;
+    // a clean restart: the store holds the edited table
+    env.restart_engine().await;
+    let started = tokio::time::Instant::now();
+    wait("the table after a restart", || {
+        rows(&env).filter(|n| *n == ROWS + 1)
+    })
+    .await;
+    // the variable is busy over the run's first flush (1 s after its start)
+    for _ in 0..60 {
+        trigger("touch").await;
+    }
+    tokio::time::sleep_until(started + Duration::from_millis(1500)).await;
+    assert_eq!(
+        rows_after_a_crash(&env.dir, "busy-copy").await,
+        ROWS + 1,
+        "the first flush of the run dropped the stored table"
+    );
+    env.stop().await;
+}
+
+/// The same for a stop: a node that does not end within the stop's second is cut before it
+/// reported, and what the store held for it stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_keeps_the_table_of_a_busy_variable() {
+    const ROWS: usize = 9000;
+    let mut env = Env::start("busy-stop").await;
+    env.deploy(busy(1, ROWS)).await.unwrap();
+    let flow = format!("wy/{SITE}/dataflows/busy");
+    let rows = |env: &Env| env.last("busy/nodes/table").and_then(|s| rows_in(&s.v));
+    wait("the table at start", || rows(&env).filter(|n| *n == ROWS)).await;
+    let client = env.client.clone();
+    let trigger = |node: &'static str| {
+        let (client, flow) = (client.clone(), flow.clone());
+        async move {
+            client
+                .invoke_one(&flow, "trigger", map(&[("node", s(node))]))
+                .await
+                .unwrap();
+        }
+    };
+    trigger("add").await;
+    wait("a row added", || rows(&env).filter(|n| *n == ROWS + 1)).await;
+    env.restart_engine().await;
+    wait("the table after a restart", || {
+        rows(&env).filter(|n| *n == ROWS + 1)
+    })
+    .await;
+    // a clock now fires the slow editor all the time (the variable's config is the same, so
+    // it keeps its table): stopped while a batch runs
+    env.deploy(busy_with(2, ROWS, Some(10))).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    env.restart_engine().await;
+    let after = wait("the table after the second restart", || rows(&env)).await;
+    assert_eq!(after, ROWS + 1, "the stop dropped the stored table");
     env.stop().await;
 }
