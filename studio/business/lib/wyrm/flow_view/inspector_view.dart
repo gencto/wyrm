@@ -28,6 +28,7 @@ import '../mappers/table_blocks.dart';
 import '../mappers/value_text.dart';
 import '../rights.dart';
 import 'block_view.dart';
+import 'each_view.dart';
 import 'off.dart';
 
 /// What the inspector says the selected block is.
@@ -663,7 +664,12 @@ final class InspectorView extends Equatable {
     this.description = '',
     this.openInside = false,
     this.opensRow = false,
+    this.each,
   });
+
+  /// The `Each` section of an instance of a custom block (spec §31); null
+  /// for any other block.
+  final EachSectionView? each;
 
   /// The block's id: the title, unless it is a [boundary] block.
   final String id;
@@ -696,6 +702,7 @@ final class InspectorView extends Equatable {
     description: description,
     openInside: openInside,
     opensRow: opensRow,
+    each: each,
   );
 
   /// The field of the inspector's row [row] (its index, as the inspector
@@ -713,6 +720,7 @@ final class InspectorView extends Equatable {
     openInside,
     opensRow,
     rows,
+    each,
   ];
 }
 
@@ -759,6 +767,7 @@ InspectorView inspectorViewOf(
   required ScopeProblem? Function(String scope) scopeProblemOf,
   bool triggerPorts = false,
   LiveValue? Function(String) Function(FlowBlock)? liveOf,
+  EachSectionView? each,
 }) {
   final edges = d.edges;
   // The table a hint names, read once per name.
@@ -797,6 +806,7 @@ InspectorView inspectorViewOf(
     description: t?.description ?? '',
     openInside: customBlocks && opensInside(d, b),
     opensRow: customBlocks && opensRow(d, b),
+    each: each,
     rows: [
       if (formOf(b, edges) case final form?)
         FormRowView(

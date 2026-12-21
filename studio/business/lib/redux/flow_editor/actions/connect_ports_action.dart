@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/flow_edge.dart';
 
+import '../../../wyrm/flow_each.dart';
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../app_state.dart';
@@ -40,6 +41,12 @@ class ConnectPortsAction extends Action {
                   fromPort: fromPort,
                   to: to,
                   toPort: toPort,
+                  // An instance made once per item has outputs per copy
+                  // only: the wire reads the copy the block shows.
+                  fromCopy: sendingCopyOf(
+                    d.blocks[from],
+                    flowEditor.shownCopies,
+                  ),
                 ),
               ),
         ),

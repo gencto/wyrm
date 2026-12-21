@@ -19,6 +19,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 import '../decode/block_config.dart';
 import '../decode/block_def.dart';
 import '../decode/flow_rows.dart';
+import '../flow_each.dart';
 import 'block_cfg.dart';
 import 'flow_canvas.dart';
 import 'flow_mapper.dart';
@@ -509,11 +510,15 @@ JsonValue instanceValueOf(FlowDraft d, FlowBlock b, String port) {
 /// output sends (`from`), under the instance's id (`m1/sum`). Rows of
 /// `watch`, `ports` and `preview` carry the inner nodes under these ids; an
 /// instance has no row of its own.
+///
+/// An instance made once per item (`each`, spec 06 0.2.47) has no nodes of
+/// its own: [copy] names the copy read (`m1/2/sum`).
 PortEnd? instanceEnd(
   FlowDraft d,
   FlowBlock b,
   String port, {
   required bool output,
+  int? copy,
 }) {
   final read = switch (blockNameOf(b.type)) {
     final name? => d.defs[name],
@@ -524,15 +529,23 @@ PortEnd? instanceEnd(
   }
   final ports = output ? read.outputs : read.inputs;
   final end = ports.where((p) => p.name == port).firstOrNull?.ends.firstOrNull;
-  return end == null ? null : PortEnd('${b.id}/${end.block}', end.port);
+  final under = copy == null ? b.id : '${b.id}/$copy';
+  return end == null ? null : PortEnd('$under/${end.block}', end.port);
 }
 
 /// The key in the engine's rows of the live value [key] ([portKey]) of
 /// block [b], which runs as node [eid]: the block's own node, or, for an
 /// instance of a custom block, the inner node its port stands for (an
 /// input: the first inner input it feeds, as its echo too). Null when the
-/// instance has no such port.
-String? engineKeyOf(FlowDraft? d, FlowBlock b, String eid, String key) {
+/// instance has no such port. [copy]: the copy read of an instance made
+/// once per item.
+String? engineKeyOf(
+  FlowDraft? d,
+  FlowBlock b,
+  String eid,
+  String key, {
+  int? copy,
+}) {
   final (side, port) = switch (sideOfKey(key, b.id)) {
     final at? => at,
     null => (PortSide.param, key),
@@ -542,9 +555,9 @@ String? engineKeyOf(FlowDraft? d, FlowBlock b, String eid, String key) {
   }
   final up = eid.substring(0, eid.length - b.id.length);
   final out = side == PortSide.output
-      ? instanceEnd(d, b, port, output: true)
+      ? instanceEnd(d, b, port, output: true, copy: copy)
       : null;
-  final end = out ?? instanceEnd(d, b, port, output: false);
+  final end = out ?? instanceEnd(d, b, port, output: false, copy: copy);
   return end == null
       ? null
       : portKey(
@@ -990,7 +1003,9 @@ FlowDraft foldInside(FlowDraft outer, String name, FlowDraft inner) {
         (id, b) => MapEntry(id, switch (b) {
           _ when b.type == type => b.copyWith(
             cfg: cfgWithoutOperands(
-              b.cfg,
+              // The `input` of its `each` goes with an input the block no
+              // longer has, or one that is read-only now.
+              eachCfgKeeping(b, bindable),
               operandValuesOf(b).keys.where((k) => !ins.contains(k)).toList(),
             ),
           ),
@@ -1065,9 +1080,10 @@ String? insidePath(IList<FlowFrame> frames) {
   return parts.join('/');
 }
 
-/// A frame opened at a row of a `repeat` ([rowFrameOf]): where it is in
-/// the frames ([at]), the frame, and the engine id of the repeat
-/// ([repeat]: `r`, `m1/r`).
+/// A frame opened at a row of a `repeat`, or at a copy of an instance made
+/// once per item ([rowFrameOf]): where it is in the frames ([at]), the
+/// frame, and the engine id of the repeat or of the instance ([repeat]:
+/// `r`, `m1/r`).
 final class RowFrame {
   const RowFrame(this.at, this.frame, this.repeat);
 
@@ -1076,9 +1092,9 @@ final class RowFrame {
   final String repeat;
 }
 
-/// The frame of [frames] opened at a row of a `repeat` (the first one:
-/// the block a repeat runs holds no repeat); null when none is, or when a
-/// frame before it was opened from the palette.
+/// The frame of [frames] opened at a row of a `repeat` or at a copy of an
+/// instance with `each` (the first one: the watch follows one row); null
+/// when none is, or when a frame before it was opened from the palette.
 RowFrame? rowFrameOf(IList<FlowFrame> frames) {
   for (final (at, f) in frames.indexed) {
     if (f case FlowFrame(:final instance?, row: _?)) {

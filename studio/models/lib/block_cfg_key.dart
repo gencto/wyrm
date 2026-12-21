@@ -69,6 +69,8 @@ enum BlockCfgKey {
   step('step'),
   block('block'),
   columns('columns'),
+  // An instance made once per item (spec 06 0.2.47).
+  each('each'),
   // The companions of a list of conditions (ADR 0077 §3): the editor
   // draws them inside the condition builder.
   match('match'),

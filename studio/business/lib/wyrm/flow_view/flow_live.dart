@@ -7,6 +7,7 @@ import 'package:models/flow_frame.dart';
 import 'package:models/live_value.dart';
 
 import '../decode/plain_value.dart';
+import '../flow_each.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
@@ -97,8 +98,13 @@ final class FlowLive {
     required this.values,
     required this.previewing,
     required this.differs,
+    this.shownCopies = const IMapConst({}),
     this.reads,
   });
+
+  /// The copy each instance made once per item shows, by block id
+  /// ([shownCopyOf]).
+  final IMap<String, int> shownCopies;
 
   /// `wy/<site>`.
   final String root;
@@ -156,7 +162,10 @@ final class FlowLive {
   /// value of its source field; a field's echo (a variable's `Value`, a
   /// parameter) what comes into it, else its typed value; an input's echo
   /// what came in.
-  LiveValue? Function(String) of(FlowBlock b, {int hops = 0}) {
+  ///
+  /// An instance made once per item reads the nodes of one copy: [copy]
+  /// (the copy a wire names), else the copy it shows.
+  LiveValue? Function(String) of(FlowBlock b, {int hops = 0, int? copy}) {
     final d = draft;
     final inside = frames.isNotEmpty;
     // Inside a custom block the nodes run under an instance: their rows
@@ -195,8 +204,9 @@ final class FlowLive {
     final inPrefix = portKey(PortSide.input, b.id, '');
     final outPrefix = portKey(PortSide.output, b.id, '');
     final instance = d != null && isInstance(b.type);
+    final read = copy ?? shownCopyOf(b, shownCopies);
     LiveValue? look(String k) {
-      final at = eid == null ? null : engineKeyOf(d, b, eid, k);
+      final at = eid == null ? null : engineKeyOf(d, b, eid, k, copy: read);
       final v = at == null ? null : portAt(at);
       if (v != null) {
         return v;
@@ -238,6 +248,7 @@ final class FlowLive {
         return of(
           src,
           hops: hops + 1,
+          copy: wire.fromCopy,
         )(portKey(PortSide.output, src.id, wire.fromPort));
       }
       if (!k.startsWith(outPrefix)) {

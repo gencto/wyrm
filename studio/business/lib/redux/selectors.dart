@@ -2973,6 +2973,9 @@ extension type SelectFlowEditor(AppState _state) {
   /// The bar over the canvas while a `repeat`'s block is open at a row
   /// (flow-editor.md §20); null otherwise.
   RowBarView? get rowBar => rowBarViewOf(_state);
+
+  /// Returns shownCopies
+  IMap<String, int> get shownCopies => _state.flowEditor.shownCopies;
 }
 
 extension type SelectTasks(AppState _state) {

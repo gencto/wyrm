@@ -39,7 +39,11 @@ mixin _$SiteState {
 /// failure); a site leaves it when an answer of its own comes.
  IMap<String, DateTime> get unreached;/// The sites whose tables were filled from the answer cache and not
 /// answered since, and when the cache took them (§3).
- IMap<String, DateTime> get cachedAt; String? get method;
+ IMap<String, DateTime> get cachedAt;/// The sign-in method of this session's account, by its id: `/api/me`
+/// `source` (ADR 0060), `local` for a local account. The account's
+/// own, not the button last used on this gateway (`session.lastKind`),
+/// which another person on this computer may have pressed.
+ String? get method;
 /// Create a copy of SiteState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -202,6 +206,10 @@ class _SiteState implements SiteState {
 /// The sites whose tables were filled from the answer cache and not
 /// answered since, and when the cache took them (§3).
 @override@JsonKey() final  IMap<String, DateTime> cachedAt;
+/// The sign-in method of this session's account, by its id: `/api/me`
+/// `source` (ADR 0060), `local` for a local account. The account's
+/// own, not the button last used on this gateway (`session.lastKind`),
+/// which another person on this computer may have pressed.
 @override final  String? method;
 
 /// Create a copy of SiteState

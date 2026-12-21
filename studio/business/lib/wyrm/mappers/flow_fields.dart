@@ -1924,14 +1924,17 @@ FieldValue fieldValue(
     case FieldKind.input:
       // An operand's typed constant, until a binding replaces it (ADR 0038
       // §7): bound, the value that comes in; else the constant.
+      // A read-only input of an instance has no left port ([FlowField.
+      // inPort] null): its value is still the input's, by its name.
+      final port = f.inPort ?? f.name;
       final constant = f.operand && !bound
-          ? operandValueOf(b, f.inPort!)
+          ? operandValueOf(b, port)
           : const JsonNull();
       if (constant is! JsonNull) {
         showTyped(constant);
         break;
       }
-      sample = live(portKey(PortSide.input, b.id, f.inPort!));
+      sample = live(portKey(PortSide.input, b.id, port));
       showLive(sample);
       if (sample == null) {
         return FieldValue('', bound: bound);

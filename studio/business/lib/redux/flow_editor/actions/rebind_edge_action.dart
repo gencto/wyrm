@@ -75,6 +75,7 @@ class RebindEdgeAction extends Action {
                 FlowEdge(
                   from: wire.from,
                   fromPort: wire.fromPort,
+                  fromCopy: wire.fromCopy,
                   to: to,
                   toPort: toPort,
                 ),
