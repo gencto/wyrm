@@ -598,7 +598,7 @@ impl Admin {
         self.drop_peer_secrets(&peer_secret(site), site, "the upstream was removed");
         // the registry entry is gone already: the files go after it, and one that
         // stays (our key for that upstream) is named in the log and the audit
-        for ext in ["pem", "cert.pem", "key"] {
+        for ext in PeerFile::ALL.iter().copied() {
             self.ctl.remove_left(
                 sub,
                 AuditOp::PeerRemove,

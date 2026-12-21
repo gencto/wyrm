@@ -28,6 +28,7 @@ use super::*;
 use crate::backup::{
     self as format, Head, How, Kind, LinkInfo, MasterKey, SectionName, Staged, StagedSection,
 };
+use crate::keys::KeyFile;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
@@ -768,9 +769,9 @@ pub(super) fn wal_stores() -> Vec<(&'static str, &'static str, &'static str, &'s
 }
 
 /// Key files of the `keys` section, relative to `data_dir`: the key bundle
-/// of a standby ([`crate::keys::FILES`]) and the flow engine's signing key.
+/// of a standby ([`KeyFile`]) and the flow engine's signing key.
 pub(super) fn key_files() -> Vec<&'static str> {
-    let mut v = crate::keys::FILES.to_vec();
+    let mut v = KeyFile::NAMES.to_vec();
     v.push("flows/flow.key");
     v
 }
@@ -1460,9 +1461,9 @@ impl Control {
             }
             s.files.push(st.sealed_file(&format!("keys/{name}"), &src)?);
         }
-        for must in ["pki/ca.key", "state.key", "secrets.key"] {
+        for must in [KeyFile::CaKey, KeyFile::State, KeyFile::Secrets] {
             if !s.files.iter().any(|f| f.path == format!("keys/{must}")) {
-                return Err(BackupError::KeyMissing { file: must });
+                return Err(BackupError::KeyMissing { file: must.name() });
             }
         }
         Ok(s)

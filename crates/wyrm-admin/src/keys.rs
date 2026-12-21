@@ -22,18 +22,20 @@ const SALT_LEN: usize = 16;
 /// Shortest passphrase taken: the bundle is the site.
 pub const MIN_PASSPHRASE: usize = 12;
 
-/// What the bundle carries, relative to `data_dir`: the CA and its key,
-/// the HMAC keys of the control-plane WALs, the secret store key, the flow
-/// and gateway signing keys. The gateway files exist only with a gateway.
-pub const FILES: [&str; 7] = [
-    "pki/ca.pem",
-    "pki/ca.key",
-    "state.key",
-    "secrets.key",
-    "flows.key",
-    "gateway/hmac.key",
-    "gateway/gateway.key",
-];
+wyrm_core::name_enum! {
+    /// What the bundle carries, by its path in `data_dir`: the CA and its key,
+    /// the HMAC keys of the control-plane WALs, the secret store key, the flow
+    /// and gateway signing keys. The gateway files exist only with a gateway.
+    pub enum KeyFile as "key file" without codec {
+        CaCert => "pki/ca.pem",
+        CaKey => "pki/ca.key",
+        State => "state.key",
+        Secrets => "secrets.key",
+        Flows => "flows.key",
+        GatewayHmac => "gateway/hmac.key",
+        Gateway => "gateway/gateway.key",
+    }
+}
 
 fn derive(passphrase: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     if passphrase.len() < MIN_PASSPHRASE {
@@ -51,7 +53,7 @@ fn derive(passphrase: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> 
 /// hand over).
 pub fn export(data_dir: &Path, passphrase: &[u8]) -> Result<Vec<u8>, Error> {
     let mut files = BTreeMap::new();
-    for name in FILES {
+    for name in KeyFile::NAMES.iter().copied() {
         let path = data_dir.join(name);
         match std::fs::read(&path) {
             Ok(bytes) => {
@@ -61,11 +63,11 @@ pub fn export(data_dir: &Path, passphrase: &[u8]) -> Result<Vec<u8>, Error> {
             Err(e) => return Err(format!("{}: {e}", path.display()).into()),
         }
     }
-    for must in ["pki/ca.key", "state.key"] {
-        if !files.contains_key(must) {
+    for must in [KeyFile::CaKey, KeyFile::State] {
+        if !files.contains_key(must.name()) {
             return Err(format!(
                 "{}: not found; run the broker once before exporting its keys",
-                data_dir.join(must).display()
+                data_dir.join(must.name()).display()
             )
             .into());
         }
@@ -108,7 +110,7 @@ pub fn import(data_dir: &Path, bundle: &[u8], passphrase: &[u8]) -> Result<Vec<S
         .collect();
     let mut names = Vec::new();
     for (name, _) in &files {
-        if !FILES.contains(&name.as_str()) {
+        if KeyFile::from_name(name).is_none() {
             return Err(format!("bundle: unexpected file {name}").into());
         }
         if data_dir.join(name).exists() {
@@ -121,7 +123,7 @@ pub fn import(data_dir: &Path, bundle: &[u8], passphrase: &[u8]) -> Result<Vec<S
         names.push(name.clone());
     }
     for (name, bytes) in files {
-        // `name` is one of FILES: plain segments
+        // `name` is a `KeyFile`: plain segments
         let rel = Path::new(&name);
         let (Some(dir), Some(file)) = (rel.parent(), rel.file_name().and_then(|f| f.to_str()))
         else {

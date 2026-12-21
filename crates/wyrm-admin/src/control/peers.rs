@@ -3,6 +3,16 @@
 
 use super::*;
 
+wyrm_core::name_enum! {
+    /// The files of a runtime upstream site in `data_dir/pki/peers`, by what follows
+    /// `<site>.`: its CA, and our certificate from it with its key.
+    pub(super) enum PeerFile as "peer file" without codec {
+        Ca => "pem",
+        Cert => "cert.pem",
+        Key => "key",
+    }
+}
+
 /// `(path, peer site)` reference nodes of one peer link.
 type PeerNodes = Vec<(String, String)>;
 
@@ -485,10 +495,9 @@ impl Control {
         p
     }
 
-    /// Files of a runtime upstream site (written from the registry and the
-    /// secret store at each broker build): `<site>.pem` its CA,
-    /// `<site>.cert.pem` and `<site>.key` our certificate from it.
-    pub(super) fn peer_file(&self, site: &str, ext: &str) -> PathBuf {
+    /// A file of a runtime upstream site (written from the registry and the
+    /// secret store at each broker build): `<site>.<ext>`.
+    pub(super) fn peer_file(&self, site: &str, ext: PeerFile) -> PathBuf {
         self.cfg
             .data_dir
             .join("pki")
@@ -497,7 +506,7 @@ impl Control {
     }
 
     pub(super) fn peer_ca_path(&self, site: &str) -> PathBuf {
-        self.peer_file(site, "pem")
+        self.peer_file(site, PeerFile::Ca)
     }
 
     /// The certificate this broker issued for downstream site `site`
@@ -588,8 +597,8 @@ impl Control {
                     site: d.site.clone(),
                     endpoint: d.endpoint.clone(),
                     ca: self.peer_ca_path(&d.site),
-                    cert: self.peer_file(&d.site, "cert.pem"),
-                    key: self.peer_file(&d.site, "key"),
+                    cert: self.peer_file(&d.site, PeerFile::Cert),
+                    key: self.peer_file(&d.site, PeerFile::Key),
                     allow_config: d.allow_config,
                     allow_flow_config: d.allow_flow_config,
                 });
