@@ -16,6 +16,7 @@ on:
     paths:
       - "packaging/openwrt/**"
       - "packaging/images/**"
+      - "packaging/licenses/**"
       - "crates/wyrm-image/**"
       - "tools/wyr/src/image*.rs"
       - "tools/wyr/src/setup.rs"
@@ -64,10 +65,16 @@ jobs:
           v="$(target/aarch64-unknown-linux-gnu/release/wyrmd release-info | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
           test -n "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
+      # the binary and, beside it, the notice of the glibc this host linked in (ADR 0055):
+      # the image carries it (`wyr image base --licenses`)
+      - run: |
+          mkdir stage
+          cp target/aarch64-unknown-linux-gnu/release/wyrmd stage/
+          packaging/licenses/glibc-notice.sh aarch64-unknown-linux-gnu stage/licenses
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wyrmd-aarch64
-          path: target/aarch64-unknown-linux-gnu/release/wyrmd
+          path: stage/
           retention-days: 1
           if-no-files-found: error
 

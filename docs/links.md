@@ -597,7 +597,12 @@ wyr link pack --component register.wasm --name register --version 1.0.0
 Each build is one zip, `<name>-<version>-<host>.zip`, in
 `<target dir>/wyrm-link` (or `--out`); the same input gives the same bytes.
 Unknown fields in the section are refused. `--no-build` packs the binaries
-built before; `--name` packs the crate under another package name. The
+built before; `--name` packs the crate under another package name.
+`--licenses <dir>` puts every file of the directory into each package of a
+binary as `licenses/<name>`: a binary linked statically with glibc carries
+the notice of that glibc (`packaging/licenses/glibc-notice.sh <target>
+<dir>` writes it on the host that links the binary; ADR 0055).
+`wyr repo build --licenses` does the same for the official packages. The
 format lives in `wyrm-link-sdk` (feature `package`): the broker checks a
 package with the same code that `wyr` writes it with.
 

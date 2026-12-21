@@ -7,7 +7,11 @@
 # (`wyrm-images/1`, every board in one file) and `catalog.json` (the links the images
 # offer: packaging/images/catalog.py from links/official.json and the seed packages the
 # images carry), with `SHA256SUMS`. The raw images are not published: the index names
-# them, and `download` names the gzip a reader takes.
+# them, and `download` names the gzip a reader takes. The broker of the images is linked
+# statically with glibc (ADR 0055): every image carries the notice of that glibc in
+# /usr/share/licenses/wyrmd (the OpenWrt package installs it), and the release has the same
+# files as assets: `NOTICE-glibc.txt` (which glibc, where its source is), `LGPL-2.1.txt`
+# and `glibc-copyright.txt`.
 # No seed packages yet: an image carries none until the owner names them. SEED_DIR below is
 # the one place for that directory: `wyr image base --seed-dir` puts its packages into every
 # image and catalog.py reads the same directory, so the catalog offers what the images carry.
@@ -82,10 +86,16 @@ jobs:
             ;;
           esac
           echo "version=$v" >> "$GITHUB_OUTPUT"
+      # the binary and, beside it, the notice of the glibc this host linked in (ADR 0055,
+      # amendment 2026-12-21): the images carry it, the release publishes it
+      - run: |
+          mkdir stage
+          cp target/aarch64-unknown-linux-gnu/release/wyrmd stage/
+          packaging/licenses/glibc-notice.sh aarch64-unknown-linux-gnu stage/licenses
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wyrmd-aarch64
-          path: target/aarch64-unknown-linux-gnu/release/wyrmd
+          path: stage/
           retention-days: 1
           if-no-files-found: error
 
@@ -115,7 +125,8 @@ jobs:
           for b in $boards; do
             echo "::group::$b"
             target/release/wyr image base --board "$b" --wyrmd bin/wyrmd \
-              --wyrmd-version "$VERSION" --out dist --cache "$RUNNER_TEMP/cache" \
+              --wyrmd-version "$VERSION" --licenses bin/licenses \
+              --out dist --cache "$RUNNER_TEMP/cache" \
               ${SEED_DIR:+--seed-dir "$SEED_DIR"}
             echo "::endgroup::"
           done
@@ -159,7 +170,14 @@ jobs:
           set -eu
           mkdir out
           cp dist/*.img.gz dist/*.manifest dist/*.partitions.txt dist/index.json dist/catalog.json out/
-          (cd out && sha256sum ./*.img.gz ./*.manifest ./*.partitions.txt index.json catalog.json) > SHA256SUMS
+          # the glibc notice of the images' broker (ADR 0055): no release without it
+          for f in NOTICE-glibc.txt LGPL-2.1.txt glibc-copyright.txt; do
+            test -s "bin/licenses/$f" || { echo "no glibc notice bin/licenses/$f"; exit 1; }
+            cp "bin/licenses/$f" out/
+          done
+          grep -q '^  package  *libc6-dev' out/NOTICE-glibc.txt
+          (cd out && sha256sum ./*.img.gz ./*.manifest ./*.partitions.txt index.json catalog.json \
+            NOTICE-glibc.txt LGPL-2.1.txt glibc-copyright.txt) > SHA256SUMS
           mv SHA256SUMS out/
           ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -205,7 +223,7 @@ jobs:
           set -eu
           gh release create "$TAG" out/* --repo "$REPO" --verify-tag --latest=false \
             --title "Board images $TAG" \
-            --notes "Base images of the boards (ADR 0051): build a card on https://wyrm.gencto.uk/install/#image, or write one with \`wyr image build\` (docs/operations.md, \"Board images\"). index.json binds each image to its config region; catalog.json lists the links the images offer."
+            --notes "Base images of the boards (ADR 0051): build a card on https://wyrm.gencto.uk/install/#image, or write one with \`wyr image build\` (docs/operations.md, \"Board images\"). index.json binds each image to its config region; catalog.json lists the links the images offer. The broker in the images is linked statically with the GNU C Library (LGPL 2.1 or later): NOTICE-glibc.txt names that glibc and where its source is, LGPL-2.1.txt is the licence; each image carries both in /usr/share/licenses/wyrmd."
       - name: Deploy the site with the images
         # the install page takes the listed boards of the latest images-v* release
         env:

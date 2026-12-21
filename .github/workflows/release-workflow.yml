@@ -80,6 +80,9 @@ jobs:
     # architecture; `hosts` in links/official.json must list exactly these. glibc is linked in
     # (`+crt-static`, ADR 0055), ARMv7 with Ubuntu's armhf cross toolchain; ARMv6 has no glibc
     # toolchain of its level and stays musl, built with cargo-zigbuild (`wyr repo build --zig`).
+    # A glibc package carries the notice of the glibc this runner linked in, as `licenses/*`
+    # (packaging/licenses/glibc-notice.sh, `wyr repo build --licenses`; ADR 0055 amendment
+    # 2026-12-21), and the same notice goes to the release as `NOTICE-glibc-<host>.txt`.
     needs: check
     strategy:
       fail-fast: true
@@ -123,20 +126,39 @@ jobs:
           python3 -m pip install --user --break-system-packages ziglang==0.17.1
           cargo install --locked cargo-zigbuild --version 0.24.1
       - run: cargo build --locked --release -p wyr
+      # the glibc of this runner, which the static build below links in
+      - if: runner.os == 'Linux' && matrix.build != 'zig'
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          set -eu
+          packaging/licenses/glibc-notice.sh "$TARGET" "$RUNNER_TEMP/licenses"
+          mkdir -p dist
+          cp "$RUNNER_TEMP/licenses/NOTICE-glibc.txt" "dist/NOTICE-glibc-$HOST.txt"
+          cp "$RUNNER_TEMP/licenses/glibc-copyright.txt" "dist/glibc-copyright-$HOST.txt"
       # a static Linux build: only the step with `--target` gets the flag (the host's own build of
       # wyr above and every proc-macro stay dynamic)
       - if: matrix.build != 'zig'
         env:
           BUILD: ${{ matrix.build }}
         run: |
+          licenses=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            licenses=(--licenses "$RUNNER_TEMP/licenses")
+          fi
           if [ "$RUNNER_OS" = Linux ] && [ "$BUILD" = native ]; then
             export "CARGO_TARGET_$(echo "$TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-C target-feature=+crt-static"
           fi
-          target/release/wyr repo build --form process --target "$TARGET" --out dist
+          target/release/wyr repo build --form process --target "$TARGET" --out dist "${licenses[@]}"
       - if: matrix.build == 'zig'
         run: target/release/wyr repo build --form process --target "$TARGET" --zig --out dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "links-${{ matrix.host }}", path: dist/*.zip, if-no-files-found: error }
+        with:
+          name: "links-${{ matrix.host }}"
+          path: |
+            dist/*.zip
+            dist/*.txt
+          if-no-files-found: error
 
   publish:
     # The only job that writes: the release of the tag and the asset of release `links-index`.
@@ -159,12 +181,34 @@ jobs:
         with: { name: wyr-linux-x86_64, path: bin }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "links-*", path: dist, merge-multiple: true }
+      - name: The glibc notice of every glibc package
+        # ADR 0055: a package of a glibc host (static glibc) carries licenses/NOTICE-glibc.txt,
+        # licenses/LGPL-2.1.txt and licenses/glibc-copyright.txt, and the release names the
+        # glibc of each host; linux-armv6 is musl, macOS links no glibc
+        run: |
+          set -eu
+          n=0
+          for z in dist/*-linux-x86_64.zip dist/*-linux-aarch64.zip dist/*-linux-armv7.zip; do
+            [ -e "$z" ] || continue
+            have="$(unzip -Z1 "$z")"
+            for f in NOTICE-glibc.txt LGPL-2.1.txt glibc-copyright.txt; do
+              grep -qx "licenses/$f" <<<"$have" || { echo "$z: no licenses/$f"; exit 1; }
+            done
+            n=$((n + 1))
+          done
+          test "$n" -gt 0
+          for h in linux-x86_64 linux-aarch64 linux-armv7; do
+            test -s "dist/NOTICE-glibc-$h.txt" && test -s "dist/glibc-copyright-$h.txt" ||
+              { echo "no glibc notice of $h"; exit 1; }
+          done
+          echo "$n glibc packages carry their notice"
       - name: index
         # Every form and every host or nothing (no --partial); URLs point into release $TAG.
         run: |
           chmod +x bin/wyr
           bin/wyr repo index --zips dist --tag "$TAG" --out links-index.json
           cp links/official.json official.json
+          cp packaging/licenses/LGPL-2.1.txt LGPL-2.1.txt
           (cd dist && sha256sum *.zip) > SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -174,8 +218,9 @@ jobs:
       - name: release of the tag
         run: |
           gh release create "$TAG" dist/*.zip links-index.json official.json SHA256SUMS \
+            dist/NOTICE-glibc-*.txt dist/glibc-copyright-*.txt LGPL-2.1.txt \
             --verify-tag --latest=false --title "Official links $TAG" \
-            --notes "Official link packages (ADR 0043). Brokers read the index through release links-index; this release keeps the files."
+            --notes "Official link packages (ADR 0043). Brokers read the index through release links-index; this release keeps the files. The Linux packages of linux-x86_64, linux-aarch64 and linux-armv7 are linked statically with the GNU C Library (LGPL 2.1 or later): each carries licenses/ with the notice, and NOTICE-glibc-<host>.txt here names the glibc of each host and where its source is."
       - name: the index brokers read
         run: |
           gh release view links-index >/dev/null 2>&1 || \

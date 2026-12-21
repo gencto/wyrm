@@ -3,6 +3,9 @@
 # Minimal container images of WYRM (deploy/docker/README.md): one static build per platform
 # (glibc linked in, ADR 0055; musl on linux/arm/v6; the release profile: thin LTO, one codegen
 # unit, stripped), then one `scratch` image per binary: no shell, no libc, no package manager.
+# Each image carries the notice of the glibc linked into its binaries in
+# /usr/share/licenses/wyrm (ADR 0055: NOTICE-glibc.txt, LGPL-2.1.txt, glibc-copyright.txt;
+# empty on linux/arm/v6, which links musl).
 #
 #   docker build -f deploy/docker/Dockerfile --target wyrmd -t wyrm/wyrmd:local .
 #   docker build -f deploy/docker/Dockerfile --target link --build-arg LINK=modbus -t wyrm/wyrm-link-modbus:local .
@@ -98,6 +101,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     for s in $SIMS; do cp "$o/wyrm-$s-sim" /out/; done; \
     ls -l /out
 
+# ---- the notice of the glibc in the binaries (ADR 0055, amendment 2026-12-21) ----------------
+# Which glibc the build took (`libc6-dev`, or `libc6-dev-<arch>-cross` of a cross build: the
+# toolchain's package database), where its source is, the LGPL text and the package's
+# copyright file. The script fails when it cannot name them, so no glibc image is built
+# without them. A stage of its own: the binaries' build does not wait on it.
+FROM toolchain AS licenses
+COPY Cargo.toml /src/Cargo.toml
+COPY packaging/licenses/ /src/packaging/licenses/
+# hadolint ignore=SC1091
+RUN set -eu; . /etc/wyrm-build; mkdir -p /out/licenses; \
+    sh /src/packaging/licenses/glibc-notice.sh "$TRIPLE" /out/licenses; \
+    ls -l /out/licenses
+
 # ---- what every image needs besides its binary -----------------------------------------------
 # The CA roots (TLS to platforms and repositories), an unprivileged user, and writable
 # directories owned by it (a named volume mounted there takes their owner). Nothing here
@@ -113,6 +129,7 @@ RUN set -eu; mkdir -p /rootfs/etc/ssl/certs /rootfs/data /rootfs/state /rootfs/t
 # ---- the broker -----------------------------------------------------------------------------
 FROM scratch AS wyrmd
 COPY --from=rootfs /rootfs/ /
+COPY --from=licenses /out/licenses/ /usr/share/licenses/wyrm/
 COPY --from=build /out/wyrmd /wyrmd
 USER 65532:65532
 ENV TZ=UTC
@@ -126,6 +143,7 @@ CMD ["-c", "/etc/wyrm/wyrmd.json5"]
 FROM scratch AS link
 ARG LINK=modbus
 COPY --from=rootfs /rootfs/ /
+COPY --from=licenses /out/licenses/ /usr/share/licenses/wyrm/
 COPY --from=build /out/wyrm-link-${LINK} /wyrm-link
 USER 65532:65532
 ENV TZ=UTC WYRM_DATA_DIR=/state
@@ -136,6 +154,7 @@ ENTRYPOINT ["/wyrm-link"]
 FROM scratch AS sim
 ARG SIM=modbus
 COPY --from=rootfs /rootfs/ /
+COPY --from=licenses /out/licenses/ /usr/share/licenses/wyrm/
 COPY --from=build /out/wyrm-${SIM}-sim /wyrm-sim
 USER 65532:65532
 ENTRYPOINT ["/wyrm-sim"]
@@ -144,6 +163,7 @@ ENTRYPOINT ["/wyrm-sim"]
 FROM alpine:${ALPINE} AS tools
 # hadolint ignore=DL3018
 RUN apk add --no-cache jq ca-certificates
+COPY --from=licenses /out/licenses/ /usr/share/licenses/wyrm/
 COPY --from=build /out/wyr /out/wyrm-agent /usr/local/bin/
 USER 65532:65532
 ENTRYPOINT ["/bin/sh"]

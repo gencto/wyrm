@@ -81,7 +81,8 @@ target "_common" {
   labels = {
     "org.opencontainers.image.source"   = "https://github.com/gencto/wyrm"
     "org.opencontainers.image.url"      = "https://github.com/gencto/wyrm/tree/main/deploy/docker"
-    "org.opencontainers.image.licenses" = "Apache-2.0"
+    # glibc is linked in statically (ADR 0055; /usr/share/licenses/wyrm); linux/arm/v6 has musl (MIT)
+    "org.opencontainers.image.licenses" = "Apache-2.0 AND LGPL-2.1-or-later"
     "org.opencontainers.image.vendor"   = "WYRM"
     "org.opencontainers.image.version"  = VERSION
     "org.opencontainers.image.revision" = REVISION

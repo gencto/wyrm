@@ -461,6 +461,12 @@ pub struct BaseArgs {
     /// the version.
     #[arg(long, value_name = "VERSION")]
     pub wyrmd_version: String,
+    /// The notice of the glibc linked into that binary: the directory that
+    /// `packaging/licenses/glibc-notice.sh aarch64-unknown-linux-gnu <dir>` wrote on the host
+    /// that built it (`NOTICE-glibc.txt`, `LGPL-2.1.txt`, `glibc-copyright.txt`). The
+    /// package installs its files beside the binary (`$(WYRMD_LICENSES)`, ADR 0055).
+    #[arg(long)]
+    pub licenses: PathBuf,
     /// A directory with the link packages the image carries (`*.wyrm-link`, zip). They go
     /// to the seed directory of the image; which of them are installed is the person's
     /// `seed.json`. Without it the image carries none.
@@ -730,9 +736,9 @@ pub enum PackageError {
     /// INSTALL_CONF) <source> $(1)/<place>`.
     #[error("`{0}` is no line of the install section: it holds `$(INSTALL_DIR) $(1)/<dir>…` and `$(INSTALL_BIN|INSTALL_DATA|INSTALL_CONF) <source> $(1)/<place>`")]
     Line(String),
-    /// A source that is neither `$(WYRMD_BIN)` nor a plain path below `./files/`, or a
-    /// place that is no plain path below `$(1)/`.
-    #[error("`{0}` is no plain path below `./files/` (a source) or `$(1)/` (a place)")]
+    /// A source that is neither `$(WYRMD_BIN)`, a plain name below `$(WYRMD_LICENSES)/` nor
+    /// a plain path below `./files/`, or a place that is no plain path below `$(1)/`.
+    #[error("`{0}` is no plain path below `./files/` or `$(WYRMD_LICENSES)/` (a source) or `$(1)/` (a place)")]
     Path(String),
     /// One place is installed twice.
     #[error("`{0}` is installed twice")]
@@ -750,12 +756,23 @@ pub enum PackageError {
     NoBinary,
 }
 
+/// Where a file the package installs comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The broker's binary (`$(WYRMD_BIN)`).
+    Binary,
+    /// A file of the directory of the binary's licence notice (`$(WYRMD_LICENSES)/<name>`,
+    /// `wyr image base --licenses`): it names the glibc of that build (ADR 0055).
+    Licenses(String),
+    /// A path below the package's `files` (`./files/<path>`).
+    Files(String),
+}
+
 /// One file the package installs: where it comes from, where it goes, with which mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Install {
-    /// The path below the package's `files`; `None` for the broker's binary
-    /// (`$(WYRMD_BIN)`).
-    pub source: Option<String>,
+    /// Where the file comes from.
+    pub source: Source,
     /// The path on the device, absolute.
     pub to: String,
     /// The mode: 0755 for `INSTALL_BIN`, 0644 for `INSTALL_DATA`, 0600 for `INSTALL_CONF`.
@@ -769,8 +786,9 @@ pub struct Install {
 ///
 /// The section is read as its lines, not as `make` reads it: each line is
 /// `$(INSTALL_DIR) $(1)/<dir>…` or `$(INSTALL_BIN|INSTALL_DATA|INSTALL_CONF) <source>
-/// $(1)/<to>`, where `<source>` is `./files/<path>` or `$(WYRMD_BIN)` and `<to>` names a
-/// directory when it ends with `/`. Any other line is refused.
+/// $(1)/<to>`, where `<source>` is `./files/<path>`, `$(WYRMD_LICENSES)/<name>` or
+/// `$(WYRMD_BIN)` and `<to>` names a directory when it ends with `/`. Any other line is
+/// refused.
 pub fn package_installs(makefile: &str) -> Result<(Vec<String>, Vec<Install>), PackageError> {
     let path_ok = |path: &str| {
         !path.is_empty()
@@ -814,20 +832,29 @@ pub fn package_installs(makefile: &str) -> Result<(Vec<String>, Vec<Install>), P
             return Err(PackageError::Line(line.to_owned()));
         };
         let source = if from == "$(WYRMD_BIN)" {
-            None
+            Source::Binary
+        } else if let Some(name) = from.strip_prefix("$(WYRMD_LICENSES)/") {
+            // one plain file name, capitals allowed (`NOTICE-glibc.txt`, `LGPL-2.1.txt`)
+            let name_ok =
+                !name.starts_with('.') && plain(&name.to_ascii_lowercase(), &['.', '-', '_']);
+            if !name_ok {
+                return Err(PackageError::Path(from.to_owned()));
+            }
+            Source::Licenses(name.to_owned())
         } else {
             let path = from
                 .strip_prefix("./files/")
                 .filter(|path| path_ok(path))
                 .ok_or_else(|| PackageError::Path(from.to_owned()))?;
-            Some(path.to_owned())
+            Source::Files(path.to_owned())
         };
         let mut to = on_device(to)?;
         if to.ends_with('/') {
-            let name = source
-                .as_deref()
-                .and_then(|path| path.rsplit('/').next())
-                .ok_or_else(|| PackageError::Line(line.to_owned()))?;
+            let name = match &source {
+                Source::Binary => return Err(PackageError::Line(line.to_owned())),
+                Source::Licenses(name) => name.as_str(),
+                Source::Files(path) => path.rsplit('/').next().unwrap_or(path),
+            };
             to.push_str(name);
         }
         if files.iter().any(|file| file.to == to) {
@@ -868,11 +895,11 @@ fn files_below(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<()> {
 }
 
 /// Stages the package `wyrmd` as its `Makefile` installs it: every directory, every file
-/// with its mode, the binary. The `files` directory and the `Makefile` must say the same:
-/// a file that is not installed, or one that is installed to another place than its path
-/// below `files`, is refused.
+/// with its mode, the binary and its licence notice (from `licenses`). The `files`
+/// directory and the `Makefile` must say the same: a file that is not installed, or one
+/// that is installed to another place than its path below `files`, is refused.
 #[cfg(unix)]
-fn stage_package(package: &Path, wyrmd: &Path, overlay: &Path) -> Result<()> {
+fn stage_package(package: &Path, licenses: &Path, wyrmd: &Path, overlay: &Path) -> Result<()> {
     let makefile = package.join("Makefile");
     let refuse = |source: PackageError| BaseError::Package {
         path: makefile.clone(),
@@ -886,7 +913,7 @@ fn stage_package(package: &Path, wyrmd: &Path, overlay: &Path) -> Result<()> {
     for file in &there {
         let installed = installs
             .iter()
-            .any(|install| install.source.as_deref() == Some(file.as_str()));
+            .any(|install| matches!(&install.source, Source::Files(path) if path == file));
         if !installed {
             return Err(refuse(PackageError::NotInstalled(file.clone())));
         }
@@ -901,11 +928,20 @@ fn stage_package(package: &Path, wyrmd: &Path, overlay: &Path) -> Result<()> {
             image_dir(dir)?;
         }
         match &install.source {
-            None => {
+            Source::Binary => {
                 binary = true;
                 image_file(wyrmd, &to, install.mode)?;
             }
-            Some(source) => {
+            Source::Licenses(name) => {
+                let from = licenses.join(name);
+                // a file the notice script wrote, not a link to one
+                let meta = std::fs::symlink_metadata(&from).map_err(io_err("read", &from))?;
+                if !meta.is_file() {
+                    return Err(BaseError::NotPlain(from));
+                }
+                image_file(&from, &to, install.mode)?;
+            }
+            Source::Files(source) => {
                 // an image is the package's files at their own paths
                 if install.to.trim_start_matches('/') != source {
                     return Err(refuse(PackageError::Elsewhere {
@@ -963,7 +999,12 @@ fn stage(
     record: &Record<'_>,
 ) -> Result<()> {
     image_dir(overlay)?;
-    stage_package(&args.packaging.join("openwrt/wyrmd"), &args.wyrmd, overlay)?;
+    stage_package(
+        &args.packaging.join("openwrt/wyrmd"),
+        &args.licenses,
+        &args.wyrmd,
+        overlay,
+    )?;
     let seed = staged(overlay, SEED_DIR);
     image_dir(&seed)?;
     if let Some(dir) = &args.seed_dir {
@@ -1750,11 +1791,18 @@ mod tests {
         std::fs::write(seeds.join("telegram.wyrm-link"), b"zip").unwrap();
         let wyrmd = dir.join("wyrmd");
         std::fs::write(&wyrmd, b"binary").unwrap();
+        // what packaging/licenses/glibc-notice.sh writes
+        let licenses = dir.join("licenses");
+        std::fs::create_dir_all(&licenses).unwrap();
+        for name in ["NOTICE-glibc.txt", "LGPL-2.1.txt", "glibc-copyright.txt"] {
+            std::fs::write(licenses.join(name), name.as_bytes()).unwrap();
+        }
         let packaging = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging");
         let args = BaseArgs {
             board: "qemu-armsr".to_owned(),
             wyrmd,
             wyrmd_version: "0.9.0".to_owned(),
+            licenses: licenses.clone(),
             seed_dir: Some(seeds.clone()),
             out: dir.join("out"),
             packaging,
@@ -1790,6 +1838,12 @@ mod tests {
         assert_eq!(mode("etc/wyrm/wyrmd.json5"), 0o600);
         assert_eq!(mode("usr/share/wyrm/seed/telegram.wyrm-link"), 0o644);
         assert_eq!(mode("srv/wyrm"), 0o755);
+        // the glibc notice of the binary, beside it (ADR 0055)
+        for name in ["NOTICE-glibc.txt", "LGPL-2.1.txt", "glibc-copyright.txt"] {
+            let path = format!("usr/share/licenses/wyrmd/{name}");
+            assert_eq!(mode(&path), 0o644);
+            assert_eq!(std::fs::read(overlay.join(&path)).unwrap(), name.as_bytes());
+        }
         let written: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(overlay.join("etc/wyrm/image.json")).unwrap(),
         )
@@ -1817,6 +1871,17 @@ mod tests {
             Err(BaseError::SeedList(_))
         ));
         std::fs::remove_file(seeds.join("seed.json")).unwrap();
+        // an image without the notice of its binary is not made
+        std::fs::remove_file(licenses.join("LGPL-2.1.txt")).unwrap();
+        assert!(matches!(
+            stage(&args, &boards, board, &dir.join("overlay4"), &record),
+            Err(BaseError::Io { .. })
+        ));
+        std::os::unix::fs::symlink("/etc/passwd", licenses.join("LGPL-2.1.txt")).unwrap();
+        assert!(matches!(
+            stage(&args, &boards, board, &dir.join("overlay5"), &record),
+            Err(BaseError::NotPlain(_))
+        ));
         // a link in a directory of files is refused, not followed
         std::os::unix::fs::symlink("/etc/passwd", seeds.join("passwd")).unwrap();
         let again = dir.join("overlay3");
@@ -1837,16 +1902,30 @@ mod tests {
         assert_eq!(
             of("/usr/bin/wyrmd"),
             &Install {
-                source: None,
+                source: Source::Binary,
                 to: "/usr/bin/wyrmd".to_owned(),
                 mode: 0o755
             }
         );
         let first_boot = of("/usr/libexec/wyrm/first-boot.sh");
         assert_eq!(
-            (first_boot.source.as_deref(), first_boot.mode),
-            (Some("usr/libexec/wyrm/first-boot.sh"), 0o755)
+            (&first_boot.source, first_boot.mode),
+            (
+                &Source::Files("usr/libexec/wyrm/first-boot.sh".to_owned()),
+                0o755
+            )
         );
+        // the glibc notice of the binary goes beside it (ADR 0055)
+        for name in ["NOTICE-glibc.txt", "LGPL-2.1.txt", "glibc-copyright.txt"] {
+            assert_eq!(
+                of(&format!("/usr/share/licenses/wyrmd/{name}")),
+                &Install {
+                    source: Source::Licenses(name.to_owned()),
+                    to: format!("/usr/share/licenses/wyrmd/{name}"),
+                    mode: 0o644
+                }
+            );
+        }
         assert_eq!(of("/etc/wyrm/wyrmd.json5").mode, 0o600);
         assert_eq!(of("/lib/upgrade/keep.d/wyrm").mode, 0o644);
 
@@ -1863,6 +1942,9 @@ mod tests {
             "\t$(INSTALL_BIN) ./files/x /usr/bin/",
             "\t$(INSTALL_BIN) ./files/x $(1)/usr/bin/ more",
             "\t$(INSTALL_DIR) /usr/bin",
+            "\t$(INSTALL_DATA) $(WYRMD_LICENSES)/../x $(1)/usr/share/",
+            "\t$(INSTALL_DATA) $(WYRMD_LICENSES)/a/x $(1)/usr/share/",
+            "\t$(INSTALL_BIN) $(WYRMD_BIN) $(1)/usr/bin/",
             // one place twice
             "\t$(INSTALL_BIN) ./files/a/x $(1)/usr/bin/\n\t$(INSTALL_DATA) ./files/b/x $(1)/usr/bin/",
         ] {
@@ -1890,7 +1972,7 @@ mod tests {
             .unwrap();
         };
         let bin = "\t$(INSTALL_BIN) $(WYRMD_BIN) $(1)/usr/bin/wyrmd";
-        let stage = |n: u8| stage_package(&package, &wyrmd, &dir.join(format!("overlay{n}")));
+        let stage = |n: u8| stage_package(&package, &dir, &wyrmd, &dir.join(format!("overlay{n}")));
         makefile(&format!(
             "{bin}\n\t$(INSTALL_BIN) ./files/usr/bin/tool $(1)/usr/bin/"
         ));

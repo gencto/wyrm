@@ -12,6 +12,8 @@ is brought to it (`docs/operations.md` §2, "A broker that updates itself").
 | `wyrmd-<version>-<target>.tar.gz` | the binary `wyrmd`, nothing else; `<target>` is the Rust target triple the binary was built for, as it says (`wyrmd release-info`) |
 | `wyrmd-<version>.release.json` | the release document: version, date, notes URL, `min_from`, the SCHEMA of each control-plane store, the replication protocol, and per target the archive's name, size, SHA-256 and URL, and the SHA-256 of the binary in it (`bin_sha256`: what a host checks before every start) |
 | `wyrmd-<version>.release.json.sig` | Ed25519 signature (hex) over `wyrmd-release-v1\n` + the document's bytes |
+| `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt` | for each static glibc build (every Linux target but `arm-unknown-linux-musleabihf`): which glibc the runner linked in, where its source is, how to link the binary again, and the copyright file of the glibc package ("The C library's licence" below) |
+| `LGPL-2.1.txt` | the GNU Lesser General Public License 2.1, once |
 | `releases.json` | the channel file (`updates.channel` is its URL): `{wyrmd_channel, index, signature}`. `index` is the text of the index: `wyrmd_releases`, `sequence` (one higher with every index published), `created`, and the entries `{release, signature}`, each a release document as text with its own signature. `signature` signs that text (over `wyrmd-releases-v1\n` + the bytes). One file: a reader never has the index without its signature |
 
 ## Targets
@@ -91,11 +93,26 @@ A static glibc build carries code of glibc, which is under the GNU LGPL 2.1
 or later. WYRM's own source is public (Apache-2.0), so a user can link the
 program again against another glibc. The ARMv6 build carries musl (MIT).
 
-Not done yet (#256): the releases (`wyrmd-v*`, `links-v*`, `images-v*`,
-`docker-v*`) are to name the glibc of the build (the `libc6-dev` package of
-the runner, or of `rust:<version>-trixie` for the images) and where its
-source is, and the Docker images and the OpenWrt package are to carry the
-LGPL text and glibc's copyright file.
+`packaging/licenses/glibc-notice.sh <target> <dir>`, run on the host that
+links the binary, writes the notice (ADR 0055, amendment 2026-12-21):
+`NOTICE-glibc.txt` names the glibc package of that host as dpkg names it
+(`libc6-dev`, or `libc6-dev-armhf-cross` of a cross build, with its
+version), its source package and the page of that source in the
+distribution's archive (Launchpad for Ubuntu, snapshot.debian.org for
+Debian), and the source of WYRM and the build command to link again;
+beside it `LGPL-2.1.txt` (the one copy is `packaging/licenses/LGPL-2.1.txt`)
+and the package's copyright file. The script fails when it cannot name a
+value, so a release job cannot publish a glibc build without its notice.
+
+| Artifact | Where the notice is |
+|---|---|
+| `wyrmd-v*` | release assets `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt`, `LGPL-2.1.txt`; the job `sign` refuses a glibc archive without them. The archive holds only the binary |
+| `links-v*` | in each package of `linux-x86_64`, `linux-aarch64`, `linux-armv7` as `licenses/*` (`wyr repo build --licenses`), and release assets `NOTICE-glibc-<host>.txt`, `glibc-copyright-<host>.txt`, `LGPL-2.1.txt`; the job `publish` checks every such zip |
+| `images-v*` | in every image at `/usr/share/licenses/wyrmd/` (the OpenWrt package, `WYRMD_LICENSES`; `wyr image base --licenses` is required), and release assets `NOTICE-glibc.txt`, `LGPL-2.1.txt`, `glibc-copyright.txt` |
+| `docker-v*` (`genctouk/*`) | in every image at `/usr/share/licenses/wyrm/` (stage `licenses` of `deploy/docker/Dockerfile`; empty on linux/arm/v6) |
+
+The CI job `armv7` runs the script on every pull request for the native
+and the armhf cross package of an Ubuntu runner.
 
 ## Checks
 

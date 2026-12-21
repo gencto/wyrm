@@ -156,6 +156,13 @@ Runtime notes:
   system call on kernels whose vDSO has no SysV hash table (about 1 µs a call instead of
   70 ns), and its allocator takes one global lock. On a Raspberry Pi 4 the broker at 50 000
   samples/s took 118 % of a core as musl and 61 % as static glibc.
+- glibc is under the LGPL 2.1 or later. Every image carries the notice of the glibc linked
+  into its binaries in `/usr/share/licenses/wyrm/` (ADR 0055): `NOTICE-glibc.txt` names the
+  package of the build stage (`libc6-dev`, or `libc6-dev-<arch>-cross`), its source package
+  and where that source is, and how to link the programs again; beside it `LGPL-2.1.txt` and
+  the package's `glibc-copyright.txt`. The stage `licenses` writes it with
+  `packaging/licenses/glibc-notice.sh` and fails when it cannot name the glibc. On
+  linux/arm/v6 (musl) the directory is empty.
 - The runtime runs on a thread with an 8 MiB stack (`wyrm_link_sdk::process::run_on_big_stack`):
   with musl (linux/arm/v6) `stacker` cannot tell the main thread's stack bounds, and the JSON5
   parser of the Zenoh config then refuses every input ("stack limit reached").

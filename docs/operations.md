@@ -801,8 +801,13 @@ a board of `packaging/images/boards.json`:
 
 ```
 wyr image base --board rpi4 --wyrmd <wyrmd for aarch64, static> \
-    --wyrmd-version 0.9.0 --out dist/images
+    --wyrmd-version 0.9.0 --licenses <its glibc notice> --out dist/images
 ```
+
+`--licenses` is the notice of the glibc in that binary (ADR 0055): run
+`packaging/licenses/glibc-notice.sh aarch64-unknown-linux-gnu <dir>` on the
+Debian or Ubuntu host that built it; the image carries it in
+`/usr/share/licenses/wyrmd`.
 
 It leaves the raw image, its gzip (one member, as published), the package
 manifest and `index.json` in `--out`: `wyr image build` takes the image and

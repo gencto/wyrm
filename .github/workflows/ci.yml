@@ -91,6 +91,18 @@ jobs:
           sudo apt-get install -y -q qemu-user-static gcc-arm-linux-gnueabihf libc6-dev-armhf-cross lld
           # a cross gcc looks for lld under its target prefix (Ubuntu 24.04: "cannot find 'ld'")
           sudo ln -sf "$(command -v ld.lld)" /usr/local/bin/arm-linux-gnueabihf-ld.lld
+      # the glibc notice the release jobs write (ADR 0055), on a runner of theirs: the native
+      # package and the armhf cross one must both be named, or a release would fail there
+      - name: the glibc notices of this runner
+        run: |
+          set -eu
+          for t in x86_64-unknown-linux-gnu armv7-unknown-linux-gnueabihf; do
+            packaging/licenses/glibc-notice.sh "$t" "$RUNNER_TEMP/notice-$t"
+            cat "$RUNNER_TEMP/notice-$t/NOTICE-glibc.txt"
+            cmp packaging/licenses/LGPL-2.1.txt "$RUNNER_TEMP/notice-$t/LGPL-2.1.txt"
+          done
+          packaging/licenses/glibc-notice.sh arm-unknown-linux-musleabihf "$RUNNER_TEMP/notice-musl"
+          test ! -e "$RUNNER_TEMP/notice-musl"
       - run: cargo build --locked --release -p wyrmd --target "$TARGET"
       - run: qemu-arm-static -cpu cortex-a7 "target/$TARGET/release/wyrmd" release-info
       - name: the binary is static (no program interpreter)
@@ -125,7 +137,7 @@ jobs:
           run=true
           if git fetch -q --depth=1 origin "$BASE" 2>/dev/null &&
             files=$(git diff --name-only "$BASE" HEAD); then
-            echo "$files" | grep -qE '^(packaging/openwrt/|packaging/images/|crates/wyrm-image/|tools/wyr/src/image|\.github/workflows/ci\.yml)' || run=false
+            echo "$files" | grep -qE '^(packaging/openwrt/|packaging/images/|packaging/licenses/|crates/wyrm-image/|tools/wyr/src/image|\.github/workflows/ci\.yml)' || run=false
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - if: steps.changed.outputs.run == 'true'
@@ -144,7 +156,7 @@ jobs:
             packaging/openwrt/wyrmd/files/etc/init.d/wyrmd \
             packaging/openwrt/wyrmd/files/etc/uci-defaults/* \
             packaging/openwrt/wyrmd/files/etc/hotplug.d/ntp/20-wyrm-time \
-            packaging/images/*.sh tools/wyr/tests/vectors/make.sh
+            packaging/images/*.sh packaging/licenses/*.sh tools/wyr/tests/vectors/make.sh
       - if: steps.changed.outputs.run == 'true'
         run: cargo build -p wyr
       - if: steps.changed.outputs.run == 'true'

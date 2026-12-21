@@ -4,6 +4,9 @@
 #
 #   smoke.sh --wyrmd <static aarch64 wyrmd> --wyrmd-version <version> [options]
 #
+#   --licenses <dir>    the notice of the glibc in that wyrmd (`wyr image base --licenses`,
+#                       written by packaging/licenses/glibc-notice.sh on the host that built
+#                       it; default: `licenses` beside the binary)
 #   --wyr <path>        the `wyr` that builds and assembles (default: target/debug/wyr,
 #                       else `wyr` on PATH)
 #   --work <dir>        where everything goes (default: a new directory under $TMPDIR);
@@ -80,13 +83,14 @@ die() {
 }
 client() { python3 -I "$here/smoke_client.py" "$@"; }
 
-wyr='' wyrmd='' version='' work='' base='' cache='' timeout='' assembled='' catalog='' network=dhcp
+wyr='' wyrmd='' version='' licenses='' work='' base='' cache='' timeout='' assembled='' catalog='' network=dhcp
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || die "$1 needs a value"
     case $1 in
     --wyr) wyr=$2 ;;
     --wyrmd) wyrmd=$2 ;;
     --wyrmd-version) version=$2 ;;
+    --licenses) licenses=$2 ;;
     --work) work=$2 ;;
     --base) base=$2 ;;
     --assembled) assembled=$2 ;;
@@ -99,7 +103,7 @@ while [ $# -gt 0 ]; do
     shift 2
 done
 if [ -z "$base" ] && { [ -z "$wyrmd" ] || [ -z "$version" ]; }; then
-    die "usage: smoke.sh --wyrmd <static aarch64 wyrmd> --wyrmd-version <version> [--base <dir>] [--assembled <img.gz> [--network dhcp|static]] [--catalog <file>] [--wyr <path>] [--work <dir>] [--cache <dir>] [--timeout <s>]"
+    die "usage: smoke.sh --wyrmd <static aarch64 wyrmd> --wyrmd-version <version> [--licenses <dir>] [--base <dir>] [--assembled <img.gz> [--network dhcp|static]] [--catalog <file>] [--wyr <path>] [--work <dir>] [--cache <dir>] [--timeout <s>]"
 fi
 case $network in
 dhcp) ;;
@@ -340,7 +344,7 @@ if [ -z "$base" ]; then
     base=$work/base
     say "1. wyr image base --board $BOARD (wyrmd $version)"
     set -- --board "$BOARD" --wyrmd "$wyrmd" --wyrmd-version "$version" --out "$base" \
-        --packaging "$repo/packaging"
+        --licenses "${licenses:-$(dirname "$wyrmd")/licenses}" --packaging "$repo/packaging"
     [ -z "$cache" ] || set -- "$@" --cache "$cache"
     "$wyr" image base "$@"
 fi

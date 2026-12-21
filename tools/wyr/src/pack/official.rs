@@ -113,18 +113,34 @@ pub fn check_cmd(src: &Source) -> Result<(), Error> {
     Ok(())
 }
 
+/// How `wyr repo build` builds and packs each link (the flags of `wyr link pack`).
+pub struct Packing<'a> {
+    pub no_build: bool,
+    pub zig: bool,
+    pub out: &'a Path,
+    /// `--licenses`: the notice files every process package carries.
+    pub licenses: Option<&'a Path>,
+}
+
 pub fn build_cmd(
     src: &Source,
     form: PackageForm,
     targets: &[String],
     only: &[String],
-    no_build: bool,
-    zig: bool,
-    out: &Path,
+    how: &Packing<'_>,
 ) -> Result<(), Error> {
+    let &Packing {
+        no_build,
+        zig,
+        out,
+        licenses,
+    } = how;
     let o = checked(src)?;
     if form == PackageForm::Wasm && !targets.is_empty() {
         return Err("a wasm form runs on every host: no --target".into());
+    }
+    if form == PackageForm::Wasm && licenses.is_some() {
+        return Err("a wasm form carries no C library: no --licenses".into());
     }
     for t in targets {
         match package::host_of_triple(t) {
@@ -154,6 +170,7 @@ pub fn build_cmd(
             zig,
             kind: Some(form),
             out: Some(out.to_owned()),
+            licenses: licenses.map(Path::to_owned),
             component: None,
             name: Some(name.clone()),
             version: None,

@@ -57,6 +57,11 @@ pub enum LinkCmd {
         /// Where the zips go (default `<target dir>/wyrm-link`).
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Put every file of this directory into each package of a binary, as
+        /// `licenses/<name>`: the notice of a C library the binary carries (a static glibc
+        /// build: `packaging/licenses/glibc-notice.sh`, ADR 0055).
+        #[arg(long, conflicts_with = "component")]
+        licenses: Option<PathBuf>,
         /// Pack this WASM component instead of a crate (with --name and
         /// --version).
         #[arg(long, requires_all = ["name", "version"])]
@@ -115,6 +120,10 @@ pub enum RepoCmd {
         zig: bool,
         #[arg(long)]
         out: PathBuf,
+        /// The files of this directory go into every package as `licenses/<name>` (see
+        /// `wyr link pack --licenses`); a process form only.
+        #[arg(long)]
+        licenses: Option<PathBuf>,
     },
     /// Write the repository index of the official links from the zips in
     /// `--zips`: one entry per form, files at `<releases>/download/<tag>/`
@@ -478,6 +487,7 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
         zig,
         kind,
         out,
+        licenses,
         component,
         name,
         version,
@@ -530,6 +540,9 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
             if !targets.is_empty() {
                 return Err("a wasm package runs on every host: no --target".into());
             }
+            if licenses.is_some() {
+                return Err("a wasm package carries no C library: no --licenses".into());
+            }
             pack_component(
                 &plan,
                 lib,
@@ -541,6 +554,11 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
             return Ok(());
         }
         Artifact::Bin(bin) => bin.clone(),
+    };
+    // read before a long build: a missing notice fails at once
+    let notices = match &licenses {
+        Some(dir) => license_files(dir)?,
+        None => Vec::new(),
     };
     // before a long build: the manifest as it will be, with one entry
     let mut probe = plan.manifest.clone();
@@ -584,17 +602,51 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
         let entry = format!("bin/{host}/{bin}");
         let mut m = plan.manifest.clone();
         m.entries.insert(host.clone(), entry.clone());
-        let zip = package::pack(
-            &m,
-            &[PackFile {
-                path: entry,
-                data,
-                mode: 0o755,
-            }],
-        )?;
+        let mut files = vec![PackFile {
+            path: entry,
+            data,
+            mode: 0o755,
+        }];
+        files.extend(notices.iter().cloned());
+        let zip = package::pack(&m, &files)?;
         write_zip(&out, &format!("{}-{}-{host}.zip", m.name, m.version), &zip)?;
     }
     Ok(())
+}
+
+/// The directory of `--licenses` as the files of a package: each regular file at
+/// `licenses/<name>`, in name order. A link, a subdirectory or a name that is not plain is
+/// refused, and so is an empty directory (a notice that was not written).
+fn license_files(dir: &Path) -> Result<Vec<PackFile>, Error> {
+    let mut entries = std::fs::read_dir(dir)
+        .and_then(|d| d.collect::<std::io::Result<Vec<_>>>())
+        .map_err(|e| format!("--licenses {}: {e}", dir.display()))?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        let meta =
+            std::fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let name = entry.file_name();
+        let plain = name.to_str().filter(|n| {
+            !n.starts_with('.')
+                && n.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        });
+        let (Some(name), true) = (plain, meta.is_file()) else {
+            return Err(format!("--licenses: {} is no plain file", path.display()).into());
+        };
+        let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        files.push(PackFile {
+            path: format!("licenses/{name}"),
+            data,
+            mode: 0o644,
+        });
+    }
+    if files.is_empty() {
+        return Err(format!("--licenses {}: no file in it", dir.display()).into());
+    }
+    Ok(files)
 }
 
 /// `index` with the zip `file` (manifest `m`, `sha256`) added: published as
@@ -654,7 +706,16 @@ pub fn run_repo(cmd: RepoCmd) -> Result<(), Error> {
             no_build,
             zig,
             out,
-        } => return official::build_cmd(&src, form, &targets, &only, no_build, zig, &out),
+            licenses,
+        } => {
+            let how = official::Packing {
+                no_build,
+                zig,
+                out: &out,
+                licenses: licenses.as_deref(),
+            };
+            return official::build_cmd(&src, form, &targets, &only, &how);
+        }
         RepoCmd::Index {
             src,
             zips,
@@ -924,6 +985,52 @@ pub(crate) mod tests {
         assert!(index[0].reads(1) && !index[0].reads(3));
         let text = serde_json::to_string(&index).unwrap();
         assert_eq!(package::parse_index(text.as_bytes()).unwrap(), index);
+    }
+
+    #[test]
+    fn licenses_go_into_the_package_as_plain_files() {
+        let dir = std::env::temp_dir().join(format!("wyr-licenses-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // what packaging/licenses/glibc-notice.sh writes
+        for name in ["NOTICE-glibc.txt", "LGPL-2.1.txt", "glibc-copyright.txt"] {
+            std::fs::write(dir.join(name), name.as_bytes()).unwrap();
+        }
+        let files = license_files(&dir).unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "licenses/LGPL-2.1.txt",
+                "licenses/NOTICE-glibc.txt",
+                "licenses/glibc-copyright.txt"
+            ]
+        );
+        assert!(files.iter().all(|f| f.mode == 0o644));
+        assert_eq!(files[1].data, b"NOTICE-glibc.txt");
+        // beside the binary, in the zip a broker unpacks
+        let mut all = vec![PackFile {
+            path: "bin/linux-x86_64/acme".into(),
+            data: b"x".to_vec(),
+            mode: 0o755,
+        }];
+        all.extend(files);
+        let zip = package::pack(&manifest("1.0.0", &["linux-x86_64"]), &all).unwrap();
+        assert_eq!(package::read_manifest(&zip).unwrap().version, "1.0.0");
+        // a notice that was not written, a link or a directory is refused
+        let empty = dir.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(license_files(&empty).is_err());
+        assert!(license_files(&dir.join("none")).is_err());
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        assert!(license_files(&dir).is_err());
+        std::fs::remove_dir(dir.join("sub")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/passwd", dir.join("passwd")).unwrap();
+            assert!(license_files(&dir).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -18,8 +18,9 @@ boot.
 ## Build a base image
 
 ```
+packaging/licenses/glibc-notice.sh aarch64-unknown-linux-gnu dist/licenses   # on the build host
 wyr image base --board qemu-armsr --wyrmd target/aarch64-unknown-linux-gnu/release/wyrmd \
-    --wyrmd-version 0.9.0 --seed-dir dist/seed --out dist/images
+    --wyrmd-version 0.9.0 --licenses dist/licenses --seed-dir dist/seed --out dist/images
 ```
 
 Run it from the repository root (`--packaging` names the `packaging`
@@ -28,7 +29,11 @@ and about 2 GB of disk. With `podman` it is not tried yet. `--wyrmd` is the stat
 (`aarch64-unknown-linux-gnu` with `-C target-feature=+crt-static`: glibc is linked in, the
 board's musl is not used, ADR 0055; `images-release.yml` builds it); a file that is no ELF for
 aarch64 is refused. `--wyrmd-version` is required: it goes into the names,
-the index and `/etc/wyrm/image.json`. The binary is not run to ask it (it
+the index and `/etc/wyrm/image.json`. `--licenses` is required: the
+directory with the notice of the glibc linked into that binary, which
+`packaging/licenses/glibc-notice.sh` writes on the host (Debian or Ubuntu)
+that built it; the package installs it in `/usr/share/licenses/wyrmd`
+(ADR 0055), and `smoke.sh` takes `licenses` beside `--wyrmd`. The binary is not run to ask it (it
 is built for the board, not for this host); its SHA-256 is recorded beside
 the version (`wyrmd_sha256`), so the index says which build it is.
 

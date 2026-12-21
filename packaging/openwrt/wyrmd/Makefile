@@ -1,9 +1,12 @@
 # OpenWrt package `wyrmd`: the WYRM broker as a prebuilt binary (ADR 0051 §1).
 #
 # Nothing is compiled here. CI builds one static `aarch64-unknown-linux-gnu` binary
-# (glibc linked in, ADR 0055) and packs it once per package architecture of the boards:
+# (glibc linked in, ADR 0055) and packs it once per package architecture of the boards,
+# with the notice of that glibc, which packaging/licenses/glibc-notice.sh writes on the
+# host that built the binary:
 #
-#   make package/wyrmd/compile WYRMD_BIN=/path/to/wyrmd WYRMD_VERSION=0.9.0
+#   make package/wyrmd/compile WYRMD_BIN=/path/to/wyrmd WYRMD_VERSION=0.9.0 \
+#     WYRMD_LICENSES=/path/to/notice-dir
 #
 # See ../README.md for what the files do.
 
@@ -12,7 +15,8 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=wyrmd
 PKG_VERSION:=$(if $(WYRMD_VERSION),$(WYRMD_VERSION),0.4.0)
 PKG_RELEASE:=1
-PKG_LICENSE:=Apache-2.0
+# the broker carries glibc, linked in statically (ADR 0055)
+PKG_LICENSE:=Apache-2.0 LGPL-2.1-or-later
 PKG_MAINTAINER:=WYRM <https://github.com/gencto/wyrm>
 
 # a static binary that is stripped where it is built: OpenWrt's strip leaves it alone
@@ -29,7 +33,8 @@ include $(INCLUDE_DIR)/package.mk
 #
 # `wyr image base` reads the section Package/wyrmd/install below, line by line, and stages
 # an image's files from it with the modes it states: keep each line as `$(INSTALL_DIR)
-# $(1)/<dir>…` or `$(INSTALL_BIN|INSTALL_DATA|INSTALL_CONF) <source> $(1)/<place>`.
+# $(1)/<dir>…` or `$(INSTALL_BIN|INSTALL_DATA|INSTALL_CONF) <source> $(1)/<place>`, where
+# a source is `./files/<path>`, `$(WYRMD_BIN)` or `$(WYRMD_LICENSES)/<name>`.
 define Package/wyrmd
   SECTION:=net
   CATEGORY:=Network
@@ -53,6 +58,11 @@ define Build/Prepare
 		echo "wyrmd: set WYRMD_BIN to the built binary (static aarch64-unknown-linux-gnu)" >&2; \
 		exit 1; \
 	}
+	@[ -s "$(WYRMD_LICENSES)/NOTICE-glibc.txt" ] && [ -s "$(WYRMD_LICENSES)/LGPL-2.1.txt" ] && \
+		[ -s "$(WYRMD_LICENSES)/glibc-copyright.txt" ] || { \
+		echo "wyrmd: set WYRMD_LICENSES to the notice of the binary's glibc (packaging/licenses/glibc-notice.sh)" >&2; \
+		exit 1; \
+	}
 endef
 
 define Build/Configure
@@ -65,7 +75,11 @@ define Package/wyrmd/install
 	$(INSTALL_DIR) $(1)/usr/bin $(1)/usr/libexec/wyrm $(1)/usr/share/wyrm/seed
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/wyrm
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/ntp $(1)/lib/upgrade/keep.d $(1)/srv/wyrm
+	$(INSTALL_DIR) $(1)/usr/share/licenses/wyrmd
 	$(INSTALL_BIN) $(WYRMD_BIN) $(1)/usr/bin/wyrmd
+	$(INSTALL_DATA) $(WYRMD_LICENSES)/NOTICE-glibc.txt $(1)/usr/share/licenses/wyrmd/
+	$(INSTALL_DATA) $(WYRMD_LICENSES)/LGPL-2.1.txt $(1)/usr/share/licenses/wyrmd/
+	$(INSTALL_DATA) $(WYRMD_LICENSES)/glibc-copyright.txt $(1)/usr/share/licenses/wyrmd/
 	$(INSTALL_BIN) ./files/usr/libexec/wyrm/first-boot.sh $(1)/usr/libexec/wyrm/
 	$(INSTALL_BIN) ./files/usr/libexec/wyrm/run.sh $(1)/usr/libexec/wyrm/
 	$(INSTALL_BIN) ./files/usr/libexec/wyrm/data-part.sh $(1)/usr/libexec/wyrm/
