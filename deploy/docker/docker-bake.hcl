@@ -77,6 +77,8 @@ target "_common" {
     LINKS = LINKS
     SIMS  = SIMS
     JOBS  = JOBS
+    # the commit the glibc notice names (stage `licenses` only: the Rust build does not read it)
+    REVISION = REVISION
   }
   labels = {
     "org.opencontainers.image.source"   = "https://github.com/gencto/wyrm"

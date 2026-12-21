@@ -103,6 +103,8 @@ Debian), and the source of WYRM and the build command to link again;
 beside it `LGPL-2.1.txt` (the one copy is `packaging/licenses/LGPL-2.1.txt`)
 and the package's copyright file. The script fails when it cannot name a
 value, so a release job cannot publish a glibc build without its notice.
+The glibc source is offered by that pointer to the distribution's archive
+(#256); the releases do not carry it.
 
 | Artifact | Where the notice is |
 |---|---|

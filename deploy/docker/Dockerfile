@@ -109,9 +109,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 FROM toolchain AS licenses
 COPY Cargo.toml /src/Cargo.toml
 COPY packaging/licenses/ /src/packaging/licenses/
+# the commit the notice names (docker-bake.hcl; empty: the version only)
+ARG REVISION=""
 # hadolint ignore=SC1091
 RUN set -eu; . /etc/wyrm-build; mkdir -p /out/licenses; \
-    sh /src/packaging/licenses/glibc-notice.sh "$TRIPLE" /out/licenses; \
+    WYRM_REVISION="$REVISION" sh /src/packaging/licenses/glibc-notice.sh "$TRIPLE" /out/licenses; \
     ls -l /out/licenses
 
 # ---- what every image needs besides its binary -----------------------------------------------
