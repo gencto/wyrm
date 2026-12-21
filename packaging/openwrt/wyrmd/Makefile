@@ -13,7 +13,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wyrmd
-PKG_VERSION:=$(if $(WYRMD_VERSION),$(WYRMD_VERSION),0.4.0)
+PKG_VERSION:=$(if $(WYRMD_VERSION),$(WYRMD_VERSION),0.4.1)
 PKG_RELEASE:=1
 # the broker carries glibc, linked in statically (ADR 0055)
 PKG_LICENSE:=Apache-2.0 LGPL-2.1-or-later
