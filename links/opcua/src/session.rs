@@ -18,7 +18,7 @@ use opcua::client::{
 };
 use opcua::crypto::{PrivateKey, SecurityPolicy, X509};
 use opcua::types::{
-    AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask, DataChangeFilter,
+    AttributeId, BrowseDescription, BrowseDirection, BrowseResultMaskFlags, DataChangeFilter,
     DataChangeTrigger, DataValue, EndpointDescription, ExtensionObject, MessageSecurityMode,
     MonitoredItemCreateRequest, MonitoringMode, MonitoringParameters, NamespaceMap, NodeClass,
     NodeId, ReadValueId, ReferenceTypeId, StatusChangeNotification, StatusCode, SubStatusCode,
@@ -914,7 +914,8 @@ impl ClientSession {
                 reference_type_id: ReferenceTypeId::HierarchicalReferences.into(),
                 include_subtypes: true,
                 node_class_mask: 0,
-                result_mask: BrowseResultMask::All as u32,
+                // every field of a reference: the six flags, 63 as `BrowseResultMask::All`
+                result_mask: BrowseResultMaskFlags::all().bits(),
             };
             let t0 = Instant::now();
             let mut results = self
