@@ -58,7 +58,6 @@ class SearchPalette<T> extends StatefulWidget {
     String hint = 'Go to a node, action or link',
   }) => showDialog<T>(
     context: context,
-    barrierColor: Colors.black54,
     builder: (context) => Align(
       alignment: const Alignment(0, -0.6),
       child: SearchPalette<T>(entries: entries, goTo: goTo, hint: hint),

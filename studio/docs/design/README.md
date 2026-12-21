@@ -30,3 +30,15 @@ The boards do not render on their own (they run inside the canvas). Read them as
 | App icon | `AppIcon` (variants, every platform; its images are canvas uploads, `/_blob/<id>`, copied here by name to `canvas/icon/`) | `specs/app-icon.md` |
 
 Each frame is one golden test (`docs/studio.md` §9). When the canvas changes, refresh this folder in the same pull request as the code that follows it.
+
+## The ground under a dialog (decided 2026-12-21, #269)
+
+Every modal dialog dims the window with one token, `Shades.barrier` (ground/0 at 60 %). The theme names it (`dialogTheme.barrierColor` in `ui/lib/theme/common.dart`), and `showDialog` falls back to the theme, so an opener passes no `barrierColor` of its own. A colour passed by hand is a second copy that drifts when the token changes.
+
+Not a modal dialog, and so not this rule:
+
+- a menu opened as a dialog (account menu, node menu, flow menu) is anchored to what opened it and keeps the window visible: `Colors.transparent`;
+- the error dialog has the scrim of its board, `Shades.errorBarrier` (`specs/errors.md`);
+- the idle lock has the dimmer and blur of its board `UnlockLock` (`LockOverlay.dimmer`, `specs/unlock-discover.md`).
+
+A drawn stand-in of a dialog that is not a route (the step-up over the shell, the flow progress popup) paints the same `Shades.barrier`.
