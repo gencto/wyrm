@@ -622,38 +622,58 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// Write the states of `id` that differ from what the store holds, each node alone
+    /// (ADR 0077 amendment 2026-12-21). `states` is the run's whole map: it started with
+    /// what the run restored, so a node it lacks has no state any more and its record goes.
+    /// A record is written again when its state or config changed, or when it is older
+    /// than a quarter of the age limit; the table of a `table` variable has no age limit
+    /// and is written only when it changed. Nothing differs: nothing is written.
     fn persist_states(&self, id: &str, states: &BTreeMap<String, (u32, Value)>) {
         let t = now_us();
-        let recs: Vec<NodeStateRec> = states
-            .iter()
-            .map(|(node, (hash, v))| NodeStateRec {
-                node: node.clone(),
-                hash: *hash,
-                t,
-                cbor: wyrm_core::codec::value_to_vec(v),
+        let ageless = |node: &str| {
+            self.flows.get(id).is_some_and(|f| {
+                f.def
+                    .nodes
+                    .get(node)
+                    .is_some_and(|n| n.ty == crate::edits::TABLE)
             })
-            .collect();
-        // The same states as the store holds, written not long ago: nothing to write. A table
-        // variable's state is a whole table (ADR 0077 §1), and a flush of it every time would
-        // grow the journal by that table; the time is still renewed well within the TTL.
-        {
+        };
+        let (put, gone) = {
             let store = self.host.store();
             let st = store.state();
             let held = st.states.get(id).map(Vec::as_slice).unwrap_or_default();
-            let same = held.len() == recs.len()
-                && held.iter().zip(&recs).all(|(a, b)| {
-                    a.node == b.node
-                        && a.hash == b.hash
-                        && a.cbor == b.cbor
-                        && t.saturating_sub(a.t) < STATE_TTL_US / 4
-                });
-            if same {
-                return;
-            }
+            let put: Vec<NodeStateRec> = states
+                .iter()
+                .filter_map(|(node, (hash, v))| {
+                    let cbor = wyrm_core::codec::value_to_vec(v);
+                    let same = held.iter().any(|h| {
+                        h.node == *node
+                            && h.hash == *hash
+                            && h.cbor == cbor
+                            && (ageless(node) || t.saturating_sub(h.t) < STATE_TTL_US / 4)
+                    });
+                    (!same).then(|| NodeStateRec {
+                        node: node.clone(),
+                        hash: *hash,
+                        t,
+                        cbor,
+                    })
+                })
+                .collect();
+            let gone: Vec<String> = held
+                .iter()
+                .filter(|h| !states.contains_key(&h.node))
+                .map(|h| h.node.clone())
+                .collect();
+            (put, gone)
+        };
+        if put.is_empty() && gone.is_empty() {
+            return;
         }
-        if let Err(e) = self.host.apply(Op::PutStates {
+        if let Err(e) = self.host.apply(Op::PutNodeStates {
             id: id.to_owned(),
-            states: recs,
+            put,
+            gone,
         }) {
             warn!(flow = %id, "state flush: {e}");
         }

@@ -3061,3 +3061,88 @@ async fn a_stop_keeps_the_table_of_a_busy_variable() {
     assert_eq!(after, ROWS + 1, "the stop dropped the stored table");
     env.stop().await;
 }
+
+/// The bytes of the write-ahead log of the flow store under `dir`.
+fn wal_bytes(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir.join("state"))
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("wal."))
+        .map(|e| e.metadata().unwrap().len())
+        .sum()
+}
+
+/// A flush writes the states that changed, each alone (ADR 0077 amendment 2026-12-21): a
+/// counter that moves does not write the table beside it again. Before, the states of a
+/// flow were one record, so every flush wrote the whole table.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flush_writes_only_the_states_that_changed() {
+    const ROWS: usize = 5000;
+    let env = Env::start("per-node").await;
+    let def = map(&[
+        ("id", s("busy")),
+        ("version", Value::UInt(1)),
+        (
+            "nodes",
+            map(&[
+                (
+                    "t",
+                    map(&[("type", s("table")), ("value", big_table(ROWS))]),
+                ),
+                (
+                    "add",
+                    map(&[
+                        ("type", s("table_add_row")),
+                        ("table", s("t")),
+                        ("row", map(&[("name", s("fan")), ("kw", Value::Int(7))])),
+                    ]),
+                ),
+                (
+                    "tick",
+                    map(&[("type", s("timer")), ("period_ms", Value::UInt(50))]),
+                ),
+                ("n", map(&[("type", s("counter"))])),
+                ("table", publish("table")),
+                ("count", publish("count")),
+            ]),
+        ),
+        (
+            "edges",
+            arr(&[
+                edge("t.out", "table.in"),
+                edge("tick.out", "n.in"),
+                edge("n.out", "count.in"),
+            ]),
+        ),
+        ("policy", map(&[("state_flush_s", Value::UInt(1))])),
+    ]);
+    env.deploy(def).await.unwrap();
+    let flow = format!("wy/{SITE}/dataflows/busy");
+    let rows = |env: &Env| env.last("busy/nodes/table").and_then(|s| rows_in(&s.v));
+    wait("the table at start", || rows(&env).filter(|n| *n == ROWS)).await;
+    env.client
+        .invoke_one(&flow, "trigger", map(&[("node", s("add"))]))
+        .await
+        .unwrap();
+    wait("a row added", || rows(&env).filter(|n| *n == ROWS + 1)).await;
+    // the table is in the store after the next flush
+    let before = wal_bytes(&env.dir);
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let with_table = wal_bytes(&env.dir);
+    let table = with_table - before;
+    assert!(table > 50_000, "the table was written: {table} B");
+    // three more flushes: the counter moved each time, the table never
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    let grew = wal_bytes(&env.dir) - with_table;
+    assert!(grew > 0, "the counter's state was written");
+    assert!(
+        grew < 4096,
+        "three flushes of a counter wrote {grew} B beside a table of {table} B"
+    );
+    // and both states are there for the next run
+    assert_eq!(
+        rows_after_a_crash(&env.dir, "per-node-copy").await,
+        ROWS + 1
+    );
+    env.stop().await;
+}
