@@ -6,7 +6,9 @@ import 'dart:io';
 
 import 'package:ui/flows/bind_refusal.dart';
 import 'package:ui/flows/block_palette.dart';
+import 'package:ui/flows/columns_field.dart';
 import 'package:ui/flows/condition_builder.dart';
+import 'package:ui/flows/condition_words.dart';
 import 'package:ui/flows/custom_block_dialog.dart';
 import 'package:ui/flows/each_section.dart';
 import 'package:ui/flows/field_inspector.dart';
@@ -18,6 +20,7 @@ import 'package:ui/flows/flow_menu.dart';
 import 'package:ui/flows/flow_row_bar.dart';
 import 'package:ui/flows/flow_status.dart';
 import 'package:ui/flows/flow_viewer.dart';
+import 'package:ui/flows/row_value.dart';
 import 'package:ui/flows/rows_editor.dart';
 import 'package:ui/flows/scope_prompt.dart';
 import 'package:ui/flows/shortcut_card.dart';
@@ -3206,7 +3209,11 @@ FlowEditorPage flowLarge() {
 /// counter: trigger ports are triangles, outputs of events diamonds, a
 /// trigger block has its mark, and a dashed line goes from the editor to
 /// its variable. [fed]: a wire feeds the variable, so the editor warns.
-List<FlowBlockVm> _tableBlocks(String selected, {bool fed = false}) => [
+List<FlowBlockVm> _tableBlocks(
+  String selected, {
+  bool fed = false,
+  String table = 'rows',
+}) => [
   _var('src', 'number', '7', 30, 40),
   FlowBlockVm(
     id: 'rows',
@@ -3234,14 +3241,14 @@ List<FlowBlockVm> _tableBlocks(String selected, {bool fed = false}) => [
     caption: const ['table_edit_rows'],
     kind: BlockKindVm.action,
     trigger: true,
-    ref: 'rows',
+    ref: table == 'rows' ? 'rows' : null,
     warn: fed ? BlockWarnVm.liveTable : null,
     x: 330 + _m,
     y: 230 + _m,
     width: 220,
     selected: selected == 'edit',
     rows: [
-      _r('table', 'rows', ins: '', outs: '', label: 'Table'),
+      _r('table', table, ins: '', outs: '', label: 'Table'),
       _r(
         'trigger',
         '',
@@ -3374,63 +3381,89 @@ FlowEditorPage flowTriggerPorts() => _wave2(
   ],
 );
 
-ConditionBuilderVm _conditions(String id, {required bool group}) {
-  const ops = [
-    OperatorVm('lt', '<'),
-    OperatorVm('gt', '>'),
-    OperatorVm('between', 'between'),
-    OperatorVm('starts with', 'starts with'),
-    OperatorVm('is_true', 'is true', takesValue: false),
-    OperatorVm('in', 'in', list: true),
-  ];
+const _lt = OperatorRef(ConditionOp.lt);
+const _oneOf = OperatorRef(ConditionOp.oneOf);
+const _isTrue = OperatorRef(ConditionOp.isTrue);
+const _between = OperatorRef(ConditionOp.between);
+const _startsWith = OperatorRef(ConditionOp.startsWith);
+
+const _condOps = [
+  OperatorVm(_lt),
+  OperatorVm(OperatorRef(ConditionOp.gt)),
+  OperatorVm(_between, takes: ConditionTakes.pair),
+  OperatorVm(_startsWith),
+  OperatorVm(_isTrue, takes: ConditionTakes.nothing),
+  OperatorVm(_oneOf, takes: ConditionTakes.list),
+];
+
+ConditionBuilderVm _conditions(
+  String id, {
+  required bool group,
+  List<ConditionItemVm>? items,
+  String expr = '',
+}) {
+  const ops = _condOps;
   return ConditionBuilderVm(
     id: id,
     maxConditions: 32,
     maxInItems: 256,
     columns: const ['n', 'name', 'ok'],
     operators: ops,
-    matchChoices: const ['all', 'any'],
-    match: const CompanionVm(row: 3, value: 'all', choices: ['all', 'any']),
+    matchChoices: ConditionMatch.values,
+    match: const CompanionVm(
+      row: 3,
+      value: ConditionMatch.all,
+      choices: ConditionMatch.values,
+    ),
     mode: group
         ? null
-        : const CompanionVm(row: 4, value: 'keep', choices: ['keep', 'remove']),
-    expr: '',
+        : const CompanionVm(
+            row: 4,
+            value: PassMode.keep,
+            choices: PassMode.values,
+          ),
+    expr: expr,
     exprRow: 5,
     count: group ? null : 2,
     total: group ? null : 3,
-    items: [
-      const ConditionOneVm(
-        ConditionVm(
-          column: 'n',
-          op: 'lt',
-          value: '10',
-          operators: ops,
-          portRow: 2,
-          port: 'value.0',
-          portOn: true,
-          bound: true,
-          live: '7',
-        ),
-      ),
-      if (group)
-        const ConditionGroupVm('any', [
-          ConditionVm(
-            column: 'name',
-            op: 'in',
-            value: 'pump1, pump2',
-            operators: ops,
-            portRow: 2,
-            port: 'value.1',
+    items:
+        items ??
+        [
+          const ConditionOneVm(
+            ConditionVm(
+              column: 'n',
+              op: _lt,
+              value: '10',
+              operators: ops,
+              portRow: 2,
+              port: 'value.0',
+              portOn: true,
+              bound: true,
+              live: '7',
+            ),
           ),
-          ConditionVm(column: 'ok', op: 'is_true', operators: ops),
-        ]),
-    ],
+          if (group)
+            const ConditionGroupVm(ConditionMatch.any, [
+              ConditionVm(
+                column: 'name',
+                op: _oneOf,
+                items: ['pump1', 'pump2'],
+                operators: ops,
+                portRow: 2,
+                port: 'value.1',
+              ),
+              ConditionVm(column: 'ok', op: _isTrue, operators: ops),
+            ]),
+        ],
   );
 }
 
 /// The filter selected: its conditions in the builder, one bound to a
 /// wire, and the rows that pass counted.
-FlowEditorPage flowConditions() => _wave2(
+FlowEditorPage flowConditions({
+  List<ConditionItemVm>? items,
+  String expr = '',
+}) => _wave2(
   selected: 'f',
   kind: 'Logic block',
   note: 'The rows of in that pass the conditions.',
@@ -3453,7 +3486,7 @@ FlowEditorPage flowConditions() => _wave2(
       name: 'Conditions',
       engine: 'conditions',
       editor: FieldEditorVm.conditions,
-      conditions: _conditions('f', group: false),
+      conditions: _conditions('f', group: false, items: items, expr: expr),
       pinned: false,
     ),
     const InspectorRowVm(
@@ -3463,6 +3496,169 @@ FlowEditorPage flowConditions() => _wave2(
       editor: FieldEditorVm.output,
       value: '2 rows',
       pinned: true,
+    ),
+  ],
+);
+
+/// The filter with no condition yet: every row passes, and it says so.
+FlowEditorPage flowConditionsEmpty() => flowConditions(items: const []);
+
+/// The filter in `Advanced`: its expression instead of the conditions.
+FlowEditorPage flowConditionsAdvanced() =>
+    flowConditions(expr: 'row.n < 10 && row.name != "spare"');
+
+/// Every form of a value: two ends (one that is none, said), a list as
+/// chips, an operator that does not suit its column, one this Studio has
+/// no words for.
+FlowEditorPage flowConditionForms() => flowConditions(
+  items: const [
+    ConditionOneVm(
+      ConditionVm(
+        column: 'n',
+        op: _between,
+        low: '1',
+        high: '5',
+        operators: _condOps,
+      ),
+    ),
+    ConditionOneVm(
+      ConditionVm(
+        column: 'n',
+        op: _between,
+        low: '1,2,3',
+        problem: ConditionProblem.pair,
+        operators: _condOps,
+      ),
+    ),
+    ConditionOneVm(
+      ConditionVm(
+        column: 'name',
+        op: _oneOf,
+        items: ['pump 1', 'pump 2', 'spare, cold'],
+        operators: _condOps,
+      ),
+    ),
+    ConditionOneVm(
+      ConditionVm(
+        column: 'n',
+        op: _startsWith,
+        value: '1',
+        operators: [
+          OperatorVm(_lt),
+          OperatorVm(_between, takes: ConditionTakes.pair),
+          OperatorVm(_startsWith, suits: false),
+        ],
+      ),
+    ),
+    ConditionOneVm(
+      ConditionVm(
+        column: 'ok',
+        op: OperatorRef.named('near'),
+        value: '0.5',
+        operators: _condOps,
+      ),
+    ),
+  ],
+);
+
+/// A table editor that names no table variable: the warning under `Table`,
+/// and no line on the canvas.
+FlowEditorPage flowTableNoTable() => _wave2(
+  selected: 'edit',
+  kind: 'Action',
+  note: 'Sets cells of the rows of a table variable that pass the conditions.',
+  blocks: _tableBlocks('edit', table: 'stock'),
+  wires: _tableWires(),
+  rows: const [
+    InspectorRowVm(
+      id: 'table',
+      name: 'Table',
+      engine: 'table',
+      editor: FieldEditorVm.choice,
+      value: 'stock',
+      choices: ['rows', 'stock'],
+      warn: RowWarnVm.noTable,
+      pinned: true,
+    ),
+    InspectorRowVm(
+      id: 'cells',
+      name: 'Cells',
+      engine: 'cells',
+      editor: FieldEditorVm.rows,
+      rows: RowsEditorVm(
+        id: 'cells',
+        columns: [
+          RowsColumnVm('column', 'Column'),
+          RowsColumnVm('value', 'Value'),
+        ],
+        rows: [
+          {'column': 'state', 'value': 'done'},
+        ],
+      ),
+      pinned: false,
+    ),
+  ],
+);
+
+/// Several columns picked, in their order: one the live table does not
+/// have in amber, the others of the table in the menu; and the rows of a
+/// rename with their required keys marked.
+FlowEditorPage flowColumnsField() => _wave2(
+  selected: 'f',
+  title: 'select',
+  kind: 'Logic block',
+  note: 'The named columns of in, in that order.',
+  blocks: _tableBlocks('f'),
+  wires: _tableWires(),
+  rows: const [
+    InspectorRowVm(
+      id: 'columns',
+      name: 'Columns',
+      engine: 'columns',
+      editor: FieldEditorVm.columns,
+      columns: ColumnsFieldVm(
+        id: 'columns',
+        selected: ['name', 'Flow rate, m3/h', 'n'],
+        choices: ['n', 'name', 'ok', 'state'],
+      ),
+      pinned: false,
+    ),
+    InspectorRowVm(
+      id: 'ignore',
+      name: 'Ignore columns',
+      engine: 'ignore_columns',
+      editor: FieldEditorVm.columns,
+      columns: ColumnsFieldVm(id: 'ignore', selected: []),
+      pinned: false,
+    ),
+    InspectorRowVm(
+      id: 'rename',
+      name: 'Rename',
+      engine: 'rename',
+      editor: FieldEditorVm.rows,
+      rows: RowsEditorVm(
+        id: 'rename',
+        columns: [
+          RowsColumnVm(
+            'from',
+            'From',
+            choices: ['n', 'name', 'ok'],
+            suggest: true,
+            required: true,
+            about: 'A column of right.',
+          ),
+          RowsColumnVm(
+            'to',
+            'To',
+            required: true,
+            about: 'Its name in the result.',
+          ),
+        ],
+        rows: [
+          {'from': 'n', 'to': 'right_n'},
+        ],
+      ),
+      pinned: false,
     ),
   ],
 );

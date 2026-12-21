@@ -24,6 +24,7 @@ import 'field_drop_zone.dart';
 import 'field_word.dart';
 import 'flow_block_view.dart';
 import 'flow_intents.dart';
+import 'row_value.dart';
 import 'rows_editor.dart';
 import 'scope_prompt.dart';
 import 'suggest_field.dart';
@@ -1416,7 +1417,8 @@ class _Row extends StatelessWidget {
             key: ValueKey('conditions-${vm.id}'),
             vm: conditions,
             decoration: box,
-            onChanged: _typed,
+            onChanged: (items) =>
+                onChanged(RowTyped.value(index, RowConditions(items))),
             onTyped: onChanged,
             onPin: onPin,
           ),
@@ -1432,7 +1434,8 @@ class _Row extends StatelessWidget {
             key: ValueKey('columns-${vm.id}'),
             vm: columns,
             decoration: box,
-            onChanged: (list) => _typed(jsonEncode(list)),
+            onChanged: (names) =>
+                onChanged(RowTyped.value(index, RowColumns(names))),
           ),
         );
       case FieldEditorVm.sample:

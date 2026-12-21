@@ -4,11 +4,15 @@ import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/block_glyph.dart';
 import 'package:models/block_type.dart';
+import 'package:models/cond_match.dart';
+import 'package:models/cond_op.dart';
 import 'package:models/field_hint.dart';
 import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
+import 'package:models/filter_mode.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
+import 'package:models/flow_frame.dart';
 import 'package:models/hint_editor.dart';
 import 'package:models/live_value.dart';
 import 'package:models/node_type.dart';
@@ -106,9 +110,17 @@ final class RowsColumn extends Equatable {
     this.label, {
     this.choices = const IListConst([]),
     this.suggest = false,
+    this.required = false,
+    this.about = '',
   });
 
   final String key;
+
+  /// Every item must have it.
+  final bool required;
+
+  /// What the key is, in the catalog's words; empty: nothing said.
+  final String about;
 
   /// [choices] are the usual values (the columns of the live table): any
   /// other text may be typed.
@@ -119,7 +131,7 @@ final class RowsColumn extends Equatable {
   final IList<String> choices;
 
   @override
-  List<Object?> get props => [key, label, choices, suggest];
+  List<Object?> get props => [key, label, choices, suggest, required, about];
 }
 
 /// A list of maps typed a line per item.
@@ -348,26 +360,21 @@ final class ParamRowView extends InspectorRow {
   ];
 }
 
-/// One operator of a condition: its name in the config and what it reads.
+/// One operator a condition may pick.
 final class OperatorView extends Equatable {
-  const OperatorView(
-    this.op,
-    this.label, {
-    this.takesValue = true,
-    this.list = false,
-  });
+  const OperatorView(this.op, {required this.takes, this.suits = true});
 
-  final String op;
+  final CondOperator op;
 
-  /// Its value is a list (`a,b,c`), bounded by [maxInItems].
-  final bool list;
+  /// What it compares with.
+  final CondTakes takes;
 
-  /// [operatorLabel] of [op]: data, as the catalog's choices are.
-  final String label;
-  final bool takesValue;
+  /// False: the live table says the column's kind does not suit it. A
+  /// condition's own operator is offered all the same, with this said.
+  final bool suits;
 
   @override
-  List<Object?> get props => [op, label, takesValue, list];
+  List<Object?> get props => [op, takes, suits];
 }
 
 /// One condition of a builder.
@@ -376,8 +383,12 @@ final class ConditionView extends Equatable {
     required this.index,
     required this.column,
     required this.op,
-    required this.value,
     required this.operators,
+    this.value = '',
+    this.items = const IListConst([]),
+    this.low = '',
+    this.high = '',
+    this.problem,
     this.portRow,
     this.port = '',
     this.portOn = false,
@@ -391,12 +402,20 @@ final class ConditionView extends Equatable {
   /// Its number: `value.<index>` is its port.
   final int index;
   final String column;
-  final String op;
+  final CondOperator op;
 
-  /// Its constant, as its field reads it.
+  /// Its constant as each form of field reads it: one value's text
+  /// ([CondTakes.value]), the items of a list ([CondTakes.list]), the two
+  /// ends of a pair ([CondTakes.pair]).
   final String value;
+  final IList<String> items;
+  final String low;
+  final String high;
 
-  /// The operators that suit its column.
+  /// What is wrong with the constant; null: nothing.
+  final CondProblem? problem;
+
+  /// The operators it may pick: those that suit its column, and its own.
   final IList<OperatorView> operators;
 
   /// The inspector's row of its port `value.<index>`; null: the catalog
@@ -418,6 +437,10 @@ final class ConditionView extends Equatable {
     column,
     op,
     value,
+    items,
+    low,
+    high,
+    problem,
     operators,
     portRow,
     port,
@@ -444,7 +467,7 @@ final class ConditionOneView extends ConditionItemView {
 final class ConditionGroupView extends ConditionItemView {
   const ConditionGroupView(this.match, this.conditions);
 
-  final String match;
+  final CondMatch match;
   final IList<ConditionView> conditions;
 
   @override
@@ -454,7 +477,7 @@ final class ConditionGroupView extends ConditionItemView {
 /// A choice the builder writes into another parameter of the block
 /// (`match`, `mode`): its value, its choices and the inspector's row it is
 /// typed into.
-final class CompanionView extends Equatable {
+final class CompanionView<T extends Enum> extends Equatable {
   const CompanionView({
     required this.row,
     required this.value,
@@ -462,8 +485,8 @@ final class CompanionView extends Equatable {
   });
 
   final int row;
-  final String value;
-  final IList<String> choices;
+  final T value;
+  final IList<T> choices;
 
   @override
   List<Object?> get props => [row, value, choices];
@@ -501,16 +524,16 @@ final class ConditionsRowView extends InspectorRow {
   /// Every operator: what a condition with no column yet offers.
   final IList<OperatorView> operators;
 
-  /// How a group's conditions join (`all`, `any`).
-  final IList<String> matchChoices;
+  /// How a group's conditions join.
+  final IList<CondMatch> matchChoices;
 
   /// How the list joins; null: the block has no such parameter, or a wire
   /// feeds it.
-  final CompanionView? match;
+  final CompanionView<CondMatch>? match;
 
-  /// What the filter does with the rows that pass (`keep`, `remove`); null
-  /// for a block without it.
-  final CompanionView? mode;
+  /// What the filter does with the rows that pass; null for a block
+  /// without it.
+  final CompanionView<FilterMode>? mode;
 
   /// The advanced expression (`expr`): when not empty it picks the rows and
   /// the conditions are not used.
@@ -768,6 +791,7 @@ InspectorView inspectorViewOf(
   bool triggerPorts = false,
   LiveValue? Function(String) Function(FlowBlock)? liveOf,
   EachSectionView? each,
+  OuterLevels outer = const OuterLevels.none(),
 }) {
   final edges = d.edges;
   // The table a hint names, read once per name.
@@ -828,6 +852,7 @@ InspectorView inspectorViewOf(
           pinned: fieldPinned(b, f, edges),
           locked: fieldBound(b, f, edges),
           triggerPorts: triggerPorts,
+          outer: outer,
           tableOf: tableOf,
           builder: builder,
         ),
@@ -862,16 +887,112 @@ TableValue? hintTableOf(
   return tableValueOf(v?.value, rowsOfMaps: true);
 }
 
+/// The levels around the draft on the canvas, the nearest first: the draft
+/// each open custom block was entered from. [whole] is false when a level
+/// is not known (a block opened from the palette stands in no flow), so a
+/// name that is not found may still be one further out.
+final class OuterLevels {
+  const OuterLevels(this.drafts, {this.whole = true});
+
+  const OuterLevels.none() : drafts = const [], whole = true;
+
+  final List<FlowDraft> drafts;
+  final bool whole;
+}
+
+/// The levels around the canvas's draft, of the frames it was reached by
+/// ([FlowFrame], the outermost first).
+OuterLevels outerLevelsOf(Iterable<FlowFrame> frames) {
+  final drafts = <FlowDraft>[];
+  for (final f in frames.toList().reversed) {
+    if (f.instance == null) {
+      return OuterLevels(drafts, whole: false);
+    }
+    drafts.add(f.draft);
+  }
+  return OuterLevels(drafts);
+}
+
+/// A block a parameter names, and the level that has it ([outer]: not the
+/// draft on the canvas).
+final class NamedBlock {
+  const NamedBlock(this.block, this.level, {required this.outer});
+
+  final FlowBlock block;
+  final FlowDraft level;
+  final bool outer;
+}
+
+/// The block the id [id] names from the draft [d]: the nearest one of that
+/// id, from [d] outwards through [outer], whatever its type, as the engine
+/// resolves a table editor's `table` (`edits::check`, ADR 0077 §1).
+NamedBlock? nearestBlock(String id, FlowDraft d, OuterLevels outer) {
+  if (d.blocks[id] case final x?) {
+    return NamedBlock(x, d, outer: false);
+  }
+  for (final level in outer.drafts) {
+    if (level.blocks[id] case final x?) {
+      return NamedBlock(x, level, outer: true);
+    }
+  }
+  return null;
+}
+
+/// The ids a `node_ref` parameter [hint] of [b] may name: the blocks of
+/// its type on the canvas, then those of the outer levels that no nearer
+/// block of the same id hides.
+List<String> namedChoices(
+  FlowBlock b,
+  FieldHint hint,
+  FlowDraft d,
+  OuterLevels outer,
+) {
+  final seen = <String>{};
+  final out = <String>[];
+  for (final level in [d, ...outer.drafts]) {
+    final here = [
+      for (final x in level.blocks.values)
+        if (!(identical(level, d) && x.id == b.id) &&
+            !seen.contains(x.id) &&
+            (hint.ofType == null || x.type.wire == hint.ofType))
+          x.id,
+    ]..sort();
+    out.addAll(here);
+    seen.addAll(level.blocks.keys);
+  }
+  return out;
+}
+
+/// What is wrong with the table variable [id] a `node_ref` parameter
+/// [hint] names; null: nothing, or it cannot be known (the name is not on
+/// the canvas and the outer levels are not known).
+RowWarn? namedWarn(String id, FieldHint hint, FlowDraft d, OuterLevels outer) {
+  final found = nearestBlock(id, d, outer);
+  if (found == null) {
+    return outer.whole ? RowWarn.noTable : null;
+  }
+  if (hint.ofType != null && found.block.type.wire != hint.ofType) {
+    return RowWarn.noTable;
+  }
+  return isFed(found.level, id) ? RowWarn.liveTable : null;
+}
+
 /// The table variable the parameter [p] of [b] names (`editor: node_ref`),
-/// when [d] has it.
-FlowBlock? referencedBlock(FlowBlock b, ParamSpec p, FlowDraft d) {
+/// when [d] or a level around it has it.
+NamedBlock? referencedBlock(
+  FlowBlock b,
+  ParamSpec p,
+  FlowDraft d, [
+  OuterLevels outer = const OuterLevels.none(),
+]) {
   final hint = p.hint;
   if (hint == null || hint.editor != HintEditor.nodeRef) {
     return null;
   }
   return switch (b.param(p.name)) {
-    JsonText(:final text) => switch (d.blocks[text]) {
-      final x? when hint.ofType == null || x.type.wire == hint.ofType => x,
+    JsonText(:final text) => switch (nearestBlock(text, d, outer)) {
+      final x? when hint.ofType == null || x.block.type.wire == hint.ofType =>
+        x,
       _ => null,
     },
     _ => null,
@@ -911,12 +1032,8 @@ InspectorView _withConditions(
   final kinds = table == null
       ? const <String, ColumnKind>{}
       : columnKindsOf(table);
-  OperatorView operator(String op) => OperatorView(
-    op,
-    operatorLabel(op),
-    takesValue: !(ops?.noValue.contains(op) ?? false),
-    list: op == listOperator,
-  );
+  OperatorView operator(CondOperator op, {bool suits = true}) =>
+      OperatorView(op, takes: condTakesOf(op, ops), suits: suits);
   int? rowOf(RowId id) => switch (view.rows.indexWhere((r) => r.id == id)) {
     final i when i >= 0 => i,
     _ => null,
@@ -930,18 +1047,27 @@ InspectorView _withConditions(
     final row = id == null ? null : rowOf(id);
     final bound =
         port != null && d.edges.any((e) => e.to == b.id && e.toPort == port);
+    final suited = ops == null
+        ? const <CondOperator>[]
+        : operatorsFor(ops, kinds[c.column] ?? ColumnKind.unknown);
+    final pair = condPairTexts(c.value);
     return ConditionView(
       index: c.index,
       column: c.column,
       op: c.op,
       value: condValueText(c.value),
+      items: condListTexts(c.value).lock,
+      low: pair.low,
+      high: pair.high,
+      // A wire replaces the constant: what is wrong with it does not
+      // matter then.
+      problem: bound ? null : condProblemOf(c, ops),
       operators: [
-        if (ops != null)
-          for (final o in operatorsFor(
-            ops,
-            kinds[c.column] ?? ColumnKind.unknown,
-          ))
-            operator(o),
+        for (final o in suited) operator(o),
+        // Its own operator is always there: one the column's kind does
+        // not suit, or one this Studio does not know, with that said.
+        if (!c.op.isNone && !suited.contains(c.op))
+          operator(c.op, suits: false),
       ].lock,
       portRow: row,
       port: port ?? '',
@@ -956,19 +1082,23 @@ InspectorView _withConditions(
     );
   }
 
-  CompanionView? companion(BlockCfgKey key) {
+  // A companion parameter of the builder: its row, while it is typed (no
+  // wire feeds it), its value and its choices, each read by [of]; a choice
+  // this Studio does not know is left out.
+  CompanionView<T>? companion<T extends Enum>(
+    BlockCfgKey key,
+    T Function(JsonValue? v) valueOf,
+    T? Function(String wire) of,
+  ) {
     final spec = t.params.where((x) => x.key == key).firstOrNull;
     final row = spec == null ? null : rowOf(FieldId.param(spec.name));
     if (spec == null || row == null || view.rows[row] is! ParamRowView) {
       return null;
     }
-    return CompanionView(
+    return CompanionView<T>(
       row: row,
-      value: switch (b.paramOr(spec.name, spec.defaultValue)) {
-        JsonText(:final text) => text,
-        _ => '',
-      },
-      choices: spec.choices,
+      value: valueOf(b.paramOr(spec.name, spec.defaultValue)),
+      choices: [for (final c in spec.choices) ?of(c)].lock,
     );
   }
 
@@ -998,13 +1128,18 @@ InspectorView _withConditions(
         },
     ].lock,
     columns: (table?.columns ?? const <String>[]).lock,
-    operators: [for (final o in ops?.choices ?? const <String>[]) operator(o)]
-        .lock,
-    matchChoices:
-        p.items.where((i) => i.key == condMatchKey).firstOrNull?.choices ??
-        const IListConst([]),
-    match: companion(BlockCfgKey.match),
-    mode: companion(BlockCfgKey.mode),
+    operators: [
+      for (final o in ops?.choices ?? const <String>[])
+        operator(CondOperator(o)),
+    ].lock,
+    matchChoices: [
+      for (final m
+          in p.items.where((i) => i.key == condMatchKey).firstOrNull?.choices ??
+              const IListConst<String>([]))
+        ?CondMatch.fromWire(m),
+    ].lock,
+    match: companion(BlockCfgKey.match, condMatchOf, CondMatch.fromWire),
+    mode: companion(BlockCfgKey.mode, filterModeOf, FilterMode.fromWire),
     expr: exprSpec == null
         ? null
         : switch (b.param(exprSpec.name)) {
@@ -1032,6 +1167,7 @@ InspectorRow _row(
   required bool pinned,
   required bool locked,
   required bool triggerPorts,
+  required OuterLevels outer,
   required TableValue? Function(String? of) tableOf,
   required bool builder,
 }) {
@@ -1128,7 +1264,11 @@ InspectorRow _row(
         : const [];
     final cells = isCellMap(p);
     final items = bindable != null
-        ? repeatBindingColumns(p.key!, bindable)
+        ? repeatBindingColumns(
+            p.key!,
+            bindable,
+            columns: columnsOf(p.valuesHint),
+          )
         : cells
         ? [
             ListColumn(
@@ -1142,12 +1282,19 @@ InspectorRow _row(
         ? [
             for (final i in p.items)
               if (i.choices.isNotEmpty)
-                ListColumn(i.key, choices: i.choices.unlock)
+                ListColumn(
+                  i.key,
+                  choices: i.choices.unlock,
+                  required: i.required,
+                  about: i.description,
+                )
               else
                 ListColumn(
                   i.key,
                   choices: columnsOf(i.hint),
                   suggest: true,
+                  required: i.required,
+                  about: i.description,
                 ),
           ]
         : listItemsOf(t, p);
@@ -1155,19 +1302,24 @@ InspectorRow _row(
     final pick = p.hint;
     final columns = columnsOf(pick);
     final several = pick?.editor == HintEditor.columns;
-    // A block of this flow of the type the hint names (a table variable).
-    final refs = pick?.editor == HintEditor.nodeRef
-        ? ([
-            for (final x in d.blocks.values)
-              if (x.id != b.id &&
-                  (pick!.ofType == null || x.type.wire == pick.ofType))
-                x.id,
-          ]..sort())
-        : null;
     final named = switch (v) {
       JsonText(:final text) => text,
       _ => '',
     };
+    // A block of this flow of the type the hint names (a table variable):
+    // one on the canvas, or one of a level around it. The name the block
+    // holds stays in the menu when no such variable is found, so it is
+    // read beside its warning.
+    final List<String>? refs;
+    if (pick != null && pick.editor == HintEditor.nodeRef) {
+      final found = namedChoices(b, pick, d, outer);
+      refs = [
+        ...found,
+        if (named.isNotEmpty && !found.contains(named)) named,
+      ];
+    } else {
+      refs = null;
+    }
     // A time zone or a range text: a text with the usual ones in a menu.
     final suggested = isTimeZoneParam(b.type, p)
         ? timeZoneChoicesOf(b.type)
@@ -1183,11 +1335,9 @@ InspectorRow _row(
       role: f.role,
       folded: folded,
       selected: several ? columnNamesOf(v).lock : const IListConst([]),
-      warn: refs == null || named.isEmpty
+      warn: refs == null || pick == null || named.isEmpty
           ? null
-          : (!refs.contains(named)
-                ? RowWarn.noTable
-                : (isFed(d, named) ? RowWarn.liveTable : null)),
+          : namedWarn(named, pick, d, outer),
       rows: items == null
           ? null
           : RowsEditorView(
@@ -1198,6 +1348,8 @@ InspectorRow _row(
                     humanize(c.key),
                     choices: c.choices.lock,
                     suggest: c.suggest,
+                    required: c.required,
+                    about: c.about,
                   ),
               ].lock,
               rows: [

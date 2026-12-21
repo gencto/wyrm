@@ -747,13 +747,19 @@ String repeatBoundKey(BlockCfgKey key) =>
 
 /// The rows of a repeat binding [key]: the input picked from [inputs] (the
 /// block's inputs that are not read-only; a read-only one is never
-/// offered), and its column or constant typed.
+/// offered), and its column or constant typed. A column is typed with the
+/// [columns] of the repeat's live table in a menu, when one is known
+/// (catalog `values: {editor: column, of: in}`).
 List<ListColumn> repeatBindingColumns(
   BlockCfgKey key,
-  List<String> inputs,
-) => [
+  List<String> inputs, {
+  List<String> columns = const [],
+}) => [
   ListColumn(repeatInputKey, choices: inputs),
-  ListColumn(repeatBoundKey(key)),
+  if (key == BlockCfgKey.columns && columns.isNotEmpty)
+    ListColumn(repeatBoundKey(key), choices: columns, suggest: true)
+  else
+    ListColumn(repeatBoundKey(key)),
 ];
 
 /// The map [v] of a repeat binding [key] as its rows, in its order: a text
@@ -814,7 +820,19 @@ JsonValue _constantOf(String cell) =>
 /// One key of the items of a list parameter ([listItemsOf]): the key each
 /// item map holds (`column`, `method`) and, for a choice, its choices.
 final class ListColumn {
-  const ListColumn(this.key, {this.choices = const [], this.suggest = false});
+  const ListColumn(
+    this.key, {
+    this.choices = const [],
+    this.suggest = false,
+    this.required = false,
+    this.about = '',
+  });
+
+  /// Every item must have it (catalog `items[].required`).
+  final bool required;
+
+  /// What the key is, in the catalog's words (`items[].description`).
+  final String about;
 
   /// The key in each item's map, as the engine reads it.
   final String key;
@@ -831,6 +849,8 @@ final class ListColumn {
       other is ListColumn &&
       other.key == key &&
       other.suggest == suggest &&
+      other.required == required &&
+      other.about == about &&
       other.choices.length == choices.length &&
       [
         for (var i = 0; i < choices.length; i++) other.choices[i] == choices[i],
@@ -1483,7 +1503,11 @@ List<FlowField> fieldsOf(
         name: port,
         label: c.column.isEmpty
             ? FieldLabel.numbered(FieldWord.value, c.index + 1)
-            : FieldLabel.text('${c.column} ${operatorLabel(c.op)}'.trim()),
+            // A comparison's sign is no word of a language; an operator
+            // said in words is said by the builder, the port by its column.
+            : FieldLabel.text(
+                [c.column, ?c.op.known?.sign].join(' '),
+              ),
         kind: .input,
         inPort: port,
         onBlock: false,

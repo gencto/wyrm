@@ -8957,6 +8957,11 @@ class S {
     return Intl.message('No rows yet', name: 'rowsEmpty', desc: '', args: []);
   }
 
+  /// ` *`
+  String get rowsRequiredMark {
+    return Intl.message(' *', name: 'rowsRequiredMark', desc: '', args: []);
+  }
+
   /// `A trigger port. An event fires it, or a value that differs from the one before. A start value, a constant and null never fire it.`
   String get triggerFires {
     return Intl.message(
@@ -9050,16 +9055,6 @@ class S {
   /// `Value`
   String get condValue {
     return Intl.message('Value', name: 'condValue', desc: '', args: []);
-  }
-
-  /// `Match {choice}`
-  String condMatch(String choice) {
-    return Intl.message(
-      'Match $choice',
-      name: 'condMatch',
-      desc: '',
-      args: [choice],
-    );
   }
 
   /// `Rows that pass`
@@ -9205,16 +9200,6 @@ class S {
   /// `Column name`
   String get columnsName {
     return Intl.message('Column name', name: 'columnsName', desc: '', args: []);
-  }
-
-  /// `Edits the table of {block}`
-  String blockRefTable(String block) {
-    return Intl.message(
-      'Edits the table of $block',
-      name: 'blockRefTable',
-      desc: '',
-      args: [block],
-    );
   }
 
   /// `Choose a value`
@@ -26654,6 +26639,166 @@ class S {
     return Intl.message(
       'An edit here changes the block for every copy',
       name: 'rowBarEditsAllCopies',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `between`
+  String get condOpBetween {
+    return Intl.message('between', name: 'condOpBetween', desc: '', args: []);
+  }
+
+  /// `equals`
+  String get condOpEquals {
+    return Intl.message('equals', name: 'condOpEquals', desc: '', args: []);
+  }
+
+  /// `contains`
+  String get condOpContains {
+    return Intl.message('contains', name: 'condOpContains', desc: '', args: []);
+  }
+
+  /// `starts with`
+  String get condOpStartsWith {
+    return Intl.message(
+      'starts with',
+      name: 'condOpStartsWith',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `ends with`
+  String get condOpEndsWith {
+    return Intl.message(
+      'ends with',
+      name: 'condOpEndsWith',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `matches pattern`
+  String get condOpMatches {
+    return Intl.message(
+      'matches pattern',
+      name: 'condOpMatches',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `is one of`
+  String get condOpOneOf {
+    return Intl.message('is one of', name: 'condOpOneOf', desc: '', args: []);
+  }
+
+  /// `is true`
+  String get condOpIsTrue {
+    return Intl.message('is true', name: 'condOpIsTrue', desc: '', args: []);
+  }
+
+  /// `is false`
+  String get condOpIsFalse {
+    return Intl.message('is false', name: 'condOpIsFalse', desc: '', args: []);
+  }
+
+  /// `is empty`
+  String get condOpIsEmpty {
+    return Intl.message('is empty', name: 'condOpIsEmpty', desc: '', args: []);
+  }
+
+  /// `has a value`
+  String get condOpHasValue {
+    return Intl.message(
+      'has a value',
+      name: 'condOpHasValue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `before`
+  String get condOpBefore {
+    return Intl.message('before', name: 'condOpBefore', desc: '', args: []);
+  }
+
+  /// `after`
+  String get condOpAfter {
+    return Intl.message('after', name: 'condOpAfter', desc: '', args: []);
+  }
+
+  /// `{op} (does not suit this column)`
+  String condOpUnsuited(String op) {
+    return Intl.message(
+      '$op (does not suit this column)',
+      name: 'condOpUnsuited',
+      desc: '',
+      args: [op],
+    );
+  }
+
+  /// `Match all`
+  String get condMatchAll {
+    return Intl.message('Match all', name: 'condMatchAll', desc: '', args: []);
+  }
+
+  /// `Match any`
+  String get condMatchAny {
+    return Intl.message('Match any', name: 'condMatchAny', desc: '', args: []);
+  }
+
+  /// `Keep them`
+  String get condModeKeep {
+    return Intl.message('Keep them', name: 'condModeKeep', desc: '', args: []);
+  }
+
+  /// `Remove them`
+  String get condModeRemove {
+    return Intl.message(
+      'Remove them',
+      name: 'condModeRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From`
+  String get condLow {
+    return Intl.message('From', name: 'condLow', desc: '', args: []);
+  }
+
+  /// `To`
+  String get condHigh {
+    return Intl.message('To', name: 'condHigh', desc: '', args: []);
+  }
+
+  /// `Between takes two numbers. No row matches this value.`
+  String get condPairBad {
+    return Intl.message(
+      'Between takes two numbers. No row matches this value.',
+      name: 'condPairBad',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New item, Enter`
+  String get condItemAdd {
+    return Intl.message(
+      'New item, Enter',
+      name: 'condItemAdd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the item`
+  String get condItemRemove {
+    return Intl.message(
+      'Remove the item',
+      name: 'condItemRemove',
       desc: '',
       args: [],
     );

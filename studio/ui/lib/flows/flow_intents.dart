@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show Offset;
 
 import 'block_palette.dart';
 import 'flow_block_view.dart';
+import 'row_value.dart';
 import 'shortcut_card.dart';
 
 /// Where a palette entry is placed (spec §2, §18): one intent, carried by
@@ -173,15 +174,19 @@ final class CopyPicked extends Equatable {
 // ---- the inspector: a row is named by its place in the inspector's rows ----
 
 /// The inspector's row [row] (its index) was typed to [text]: a parameter,
-/// an argument, an operand, a default.
+/// an argument, an operand, a default. A row whose editor has a typed
+/// value of its own (several columns, a list of conditions) hands that on
+/// instead ([RowTyped.value]): [value] is then what it is set to.
 final class RowTyped extends Equatable {
-  const RowTyped(this.row, this.text);
+  const RowTyped(this.row, this.text) : value = null;
+  const RowTyped.value(this.row, RowValue this.value) : text = '';
 
   final int row;
   final String text;
+  final RowValue? value;
 
   @override
-  List<Object?> get props => [row, text];
+  List<Object?> get props => [row, text, value];
 }
 
 /// The output [from] was dropped on the inspector's row [row].

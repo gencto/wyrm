@@ -23,10 +23,7 @@ class PickColumnsAction extends Action {
   AppState? reduce() {
     final base = flowEditor.base;
     final b = base.draft?.blocks[block];
-    final p = base.fields[block]
-        ?.where((x) => x.id == field)
-        .firstOrNull
-        ?.spec;
+    final p = base.fields[block]?.where((x) => x.id == field).firstOrNull?.spec;
     if (b == null || p == null || p.hint?.editor != HintEditor.columns) {
       return null;
     }

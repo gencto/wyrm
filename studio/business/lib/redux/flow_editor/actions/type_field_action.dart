@@ -5,11 +5,14 @@ import '../../../wyrm/mappers/block_cfg.dart';
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../../wyrm/mappers/flow_fields.dart';
+import '../../../wyrm/mappers/flow_mapper.dart';
 import '../../../wyrm/mappers/table_blocks.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'set_block_param_action.dart';
+import 'set_conditions_action.dart';
 import 'set_operand_value_action.dart';
+import 'set_param_ports_action.dart';
 
 /// [text] typed into the field [field] of block [block]: what an inspector
 /// row and the value viewer's Save both do (spec §15). The field's kind
@@ -75,24 +78,49 @@ class TypeFieldAction extends Action {
         SetBlockParamAction(b.id, BlockCfgKey.args.wire, JsonMap.fields(args)),
       );
     } else if (f.spec case final p?) {
+      // A list of conditions typed whole (the builder hands its own
+      // edits on, `SetConditionsAction`): its ports follow it.
+      if (isConditions(p)) {
+        dispatchSync(
+          SetConditionsAction.typed(b.id, field, value, whole: whole),
+        );
+        return null;
+      }
+      // A map of cells comes as rows of a column and its value. Each
+      // column has a port: a wire follows its column to its new name, and
+      // leaves with it.
+      if (isCellMap(p)) {
+        final cells = cellsOfRows(value);
+        final t = base.types[b.type];
+        final prefix = t == null
+            ? null
+            : dynFamiliesOf(
+                t,
+              ).where((x) => x.keys && x.param == p.name).firstOrNull?.prefix;
+        final moved = movedKeys(
+          b.portNamesOf(p.name) ?? const [],
+          switch (cells) {
+            JsonMap(:final fields) => fields.keys,
+            _ => const [],
+          },
+        );
+        dispatchSync(
+          SetParamPortsAction(
+            b.id,
+            p.name,
+            cells,
+            (port) => prefix == null ? port : movedKeyPort(port, prefix, moved),
+          ),
+        );
+        return null;
+      }
       // A repeat's `columns` and `values` come as rows of an input and
       // what binds it: the engine reads them as a map.
-      // A map of cells comes as rows too; a list of conditions with every
-      // value a text, typed here by its operator.
       final v = isRepeatBinding(b.type, p.key)
           ? repeatBindingOf(value, p.key!)
-          : isCellMap(p)
-          ? cellsOfRows(value)
-          : isConditions(p)
-          ? conditionsOfRows(value, p.items)
           : p.hint?.editor == HintEditor.columns
           ? columnsValueOf(columnNamesTyped(text))
           : value;
-      // The engine refuses more conditions, or a longer list, at deploy
-      // (ADR 0077 §3): they are not written.
-      if (isConditions(p) && condRefusalOf(v) != null) {
-        return null;
-      }
       dispatchSync(SetBlockParamAction(b.id, p.name, v));
     }
     return null;

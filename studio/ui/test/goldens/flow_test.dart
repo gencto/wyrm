@@ -111,6 +111,31 @@ void main() {
     (t) => shoot(t, 'flow_conditions', flowConditions()),
   );
   testWidgets(
+    'the condition builder with no condition yet',
+    (t) => shoot(t, 'flow_conditions_empty', flowConditionsEmpty()),
+  );
+  testWidgets(
+    'the condition builder in Advanced: the expression',
+    (t) => shoot(t, 'flow_conditions_advanced', flowConditionsAdvanced()),
+  );
+  testWidgets(
+    'the forms of a condition value: two ends, chips, an unsuited operator',
+    (t) => shoot(t, 'flow_condition_forms', flowConditionForms()),
+  );
+  testWidgets(
+    'a table editor that names no table variable',
+    (t) => shoot(t, 'flow_table_no_table', flowTableNoTable()),
+  );
+  testWidgets(
+    'several columns picked, and the required keys of a list of maps',
+    (t) => shoot(t, 'flow_columns_field', flowColumnsField()),
+  );
+  testWidgets('the condition builder in Ukrainian', (t) async {
+    await S.load(const Locale('uk'));
+    addTearDown(() => S.load(const Locale('en')));
+    await shoot(t, 'flow_condition_forms_uk', flowConditionForms());
+  });
+  testWidgets(
     'a large flow, laid out by its data flow and fitted when it opens',
     (t) => shoot(t, 'flow_large', flowLarge()),
   );

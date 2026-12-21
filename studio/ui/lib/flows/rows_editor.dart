@@ -19,10 +19,18 @@ final class RowsColumnVm extends Equatable {
     this.label, {
     this.choices = const [],
     this.suggest = false,
+    this.required = false,
+    this.about = '',
   });
 
   final String key;
   final String label;
+
+  /// Every row must have it: its header carries the mark.
+  final bool required;
+
+  /// What the key is, shown over its header; empty: nothing.
+  final String about;
   final List<String> choices;
 
   /// [choices] are the usual values (the columns of a live table), not the
@@ -30,7 +38,7 @@ final class RowsColumnVm extends Equatable {
   final bool suggest;
 
   @override
-  List<Object?> get props => [key, label, choices, suggest];
+  List<Object?> get props => [key, label, choices, suggest, required, about];
 }
 
 /// What [RowsEditor] draws: a list parameter of maps (`table_map_columns`
@@ -227,11 +235,30 @@ class _RowsEditorState extends State<RowsEditor> {
               children: [
                 for (final col in cols)
                   Expanded(
-                    child: Text(
-                      col.label,
-                      maxLines: 1,
-                      overflow: .ellipsis,
-                      style: TextStyle(fontSize: FontSizes.xs, color: c.text4),
+                    child: Tooltip(
+                      key: ValueKey('rows-${widget.vm.id}-head-${col.key}'),
+                      message: [
+                        if (col.required) S.current.requiredField,
+                        if (col.about.isNotEmpty) col.about,
+                      ].join('\n'),
+                      child: Text.rich(
+                        TextSpan(
+                          text: col.label,
+                          children: [
+                            if (col.required)
+                              TextSpan(
+                                text: S.current.rowsRequiredMark,
+                                style: TextStyle(color: c.ember),
+                              ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                        style: TextStyle(
+                          fontSize: FontSizes.xs,
+                          color: c.text4,
+                        ),
+                      ),
                     ),
                   ),
                 Gaps.hLg,

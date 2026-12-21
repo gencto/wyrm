@@ -21,7 +21,7 @@ import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
 import '../mappers/value_text.dart';
-import 'inspector_view.dart' show isFed, referencedBlock;
+import 'inspector_view.dart' show isFed, outerLevelsOf, referencedBlock;
 
 /// The two blocks of the inside of a custom block: its inputs and its
 /// outputs ([blockInputsId], [blockOutputsId]).
@@ -367,8 +367,9 @@ BlockView blockViewOf(
   final v = variadicOf(t, b);
   final boundary = Boundary.of(b.id);
   // The block a parameter names (`editor: node_ref`).
+  final outer = outerLevelsOf(frames);
   final ref = t?.params
-      .map((p) => referencedBlock(b, p, d))
+      .map((p) => referencedBlock(b, p, d, outer))
       .nonNulls
       .firstOrNull;
   // An `error` output that is no event says why there is no result.
@@ -384,8 +385,11 @@ BlockView blockViewOf(
       : valueText(says.value);
   return BlockView(
     nature: t?.nature,
-    ref: ref?.id,
-    warn: ref != null && isFed(d, ref.id) ? BlockWarn.liveTable : null,
+    // The reference line is drawn to a block of this canvas.
+    ref: ref == null || ref.outer ? null : ref.block.id,
+    warn: ref != null && isFed(ref.level, ref.block.id)
+        ? BlockWarn.liveTable
+        : null,
     error: error.isEmpty ? null : error,
     id: b.id,
     boundary: boundary,
