@@ -23,6 +23,7 @@ process = ["dep:wyrm-link-sdk", "wyrm-link-sdk/process", "dep:wyrm-link-portable
 wasm = ["dep:wyrm-link-guest"]
 
 [dependencies]
+wyrm-core.workspace = true
 wyrm-messenger.workspace = true
 wyrm-link-api.workspace = true
 serde_json.workspace = true

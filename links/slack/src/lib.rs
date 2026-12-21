@@ -249,18 +249,44 @@ pub fn slack_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
     }
     let err = j["error"].as_str().unwrap_or("unknown_error").to_owned();
     let msg = format!("slack: {err}");
-    Err(match err.as_str() {
-        "invalid_auth" | "not_authed" | "token_revoked" | "token_expired" | "account_inactive"
-        | "missing_scope" => Fail::Auth(msg),
-        "ratelimited" => Fail::Retry {
+    use self::SlackError as E;
+    Err(match E::from_name(&err) {
+        Some(
+            E::InvalidAuth
+            | E::NotAuthed
+            | E::TokenRevoked
+            | E::TokenExpired
+            | E::AccountInactive
+            | E::MissingScope,
+        ) => Fail::Auth(msg),
+        Some(E::Ratelimited) => Fail::Retry {
             after_ms: 30_000,
             msg,
         },
-        "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" => {
+        Some(E::InternalError | E::FatalError | E::ServiceUnavailable | E::RequestTimeout) => {
             Fail::Transient(msg)
         }
-        _ => Fail::Rejected(msg),
+        // every other error is about this request
+        None => Fail::Rejected(msg),
     })
+}
+
+wyrm_core::name_enum! {
+    /// The Web API errors that are not about the request itself: the token,
+    /// the rate limit, the service.
+    enum SlackError as "slack error" without codec {
+        InvalidAuth => "invalid_auth",
+        NotAuthed => "not_authed",
+        TokenRevoked => "token_revoked",
+        TokenExpired => "token_expired",
+        AccountInactive => "account_inactive",
+        MissingScope => "missing_scope",
+        Ratelimited => "ratelimited",
+        InternalError => "internal_error",
+        FatalError => "fatal_error",
+        ServiceUnavailable => "service_unavailable",
+        RequestTimeout => "request_timeout",
+    }
 }
 
 // Only on wasm32: natively the exports would be bare global symbols.
