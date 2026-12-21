@@ -140,7 +140,9 @@ pub enum DefError {
          (does {block} contain itself?)"
     )]
     TooDeep { node: String, block: String },
-    #[error("nodes.{node}.{field}: unknown field (an instance of a custom block takes values)")]
+    #[error(
+        "nodes.{node}.{field}: unknown field (an instance of a custom block takes values and each)"
+    )]
     InstanceField { node: String, field: String },
     #[error("nodes.{node}.values: expected a map {{<input>: <value>}}")]
     InstanceValues { node: String },
@@ -188,6 +190,30 @@ pub enum DefError {
         block: String,
         input: String,
     },
+
+    // ----- an instance with `each` (ADR 0076 amendment 2026-12-21); `node` is its id -----
+    #[error("nodes.{node}.each{error}")]
+    Each {
+        node: String,
+        error: crate::each::EachError,
+    },
+    /// An edge from an instance with `each`: its copies have one output each.
+    #[error(
+        "{at}: {node} is made once per item of each: wire the output of one copy \
+         ({node}/<n>.{port}), or follow the copies by their steps"
+    )]
+    EachOutput {
+        at: String,
+        node: String,
+        port: String,
+    },
+    /// A command path that still holds `{item}` after the expansion: outside a copy, or not a
+    /// whole segment.
+    #[error(
+        "nodes.{node}.path: {target}: {{item}} stands for a whole segment, and only inside an \
+         instance with each"
+    )]
+    Unexpanded { node: String, target: String },
 
     // ----- a `repeat` (ADR 0076 §1); `node` is its id -----
     #[error("nodes.{node}.block: required, the name of a custom block in blocks")]
@@ -1002,6 +1028,9 @@ struct Instance {
     outputs: BTreeMap<String, Endpoint>,
     /// Its block's read-only inputs: no edge from outside feeds them (ADR 0076 §1).
     read_only: BTreeSet<String>,
+    /// Made once per item (`each`): its inputs feed every copy `<instance>/<n>`, and no edge
+    /// reads from it (each copy has outputs of its own).
+    each: bool,
 }
 
 /// Replaces the instances of custom blocks by their inner nodes.
@@ -1013,6 +1042,10 @@ struct Expander<'a> {
     /// Every edge as written, with full node ids, and where it was written.
     edges: Vec<(Edge, String)>,
     instances: BTreeMap<String, Instance>,
+    /// The `repeat`s whose models the expansion is inside: an instance there takes no `each`.
+    in_repeat: Vec<String>,
+    /// What one instance of a block places, by block ([`Expander::charge`]).
+    charges: BTreeMap<String, usize>,
     /// The work done: one step per node or instance placed, per edge written, per edge
     /// resolved, per step of a walk to a plain output and per call of the walk to plain
     /// inputs. The limits bound it; the tests check that a refusal stays within them
@@ -1098,6 +1131,8 @@ impl<'a> Expander<'a> {
             repeats: Vec::new(),
             edges: Vec::new(),
             instances: BTreeMap::new(),
+            in_repeat: Vec::new(),
+            charges: BTreeMap::new(),
             steps: std::cell::Cell::new(0),
         }
     }
@@ -1113,7 +1148,7 @@ impl<'a> Expander<'a> {
         top: BTreeMap<String, RawNode>,
         top_edges: &[Edge],
     ) -> Result<(Vec<Edge>, Vec<String>)> {
-        self.graph("", top, top_edges, "edges", 0)?;
+        self.graph("", top, top_edges, "edges", 0, None)?;
         let (mut edges, mut edge_at) = (Vec::new(), Vec::new());
         for (e, at) in &self.edges {
             self.step();
@@ -1167,12 +1202,13 @@ impl<'a> Expander<'a> {
         edges: &[Edge],
         edges_at: &str,
         depth: usize,
+        copy_of: Option<&str>,
     ) -> Result<()> {
         let within = |e: &Endpoint| Endpoint {
             node: format!("{prefix}{}", e.node),
             port: e.port.clone(),
         };
-        for (id, (ty, cfg)) in nodes {
+        for (id, (ty, mut cfg)) in nodes {
             self.step();
             let path = format!("{prefix}{id}");
             // every node and every instance, at every depth, is charged against the limit
@@ -1181,10 +1217,14 @@ impl<'a> Expander<'a> {
                 return Err(DefError::ExpandedNodes);
             }
             if ty == REPEAT {
-                self.repeat(path, cfg, depth)?;
+                self.repeat(path, cfg, depth, copy_of)?;
                 continue;
             }
             let Some(name) = ty.strip_prefix(BLOCK_PREFIX) else {
+                // inside a copy of an instance with `each`: its item fills the command path
+                if let Some(it) = copy_of {
+                    crate::each::decode::fill(&ty, &mut cfg, it);
+                }
                 self.nodes.insert(path, (ty, cfg));
                 continue;
             };
@@ -1199,85 +1239,37 @@ impl<'a> Expander<'a> {
                     block: name.to_owned(),
                 });
             }
-            if let Some(k) = cfg.keys().find(|k| *k != "values") {
+            if let Some(k) = cfg
+                .keys()
+                .find(|k| *k != "values" && *k != crate::each::KEY)
+            {
                 return Err(DefError::InstanceField {
                     node: path,
                     field: k.clone(),
                 });
             }
-            let values = match Record::of(cfg).present("values") {
+            let mut rec = Record::of(cfg);
+            let values = match rec.present("values") {
                 None => Map::new(),
                 Some(v) => item::<Map>("", v).map_err(|e| {
                     DefError::typed(e, DefError::InstanceValues { node: path.clone() })
                 })?,
             };
-            if let Some(k) = values
-                .keys()
-                .find(|k| def.inputs.iter().all(|i| i.name != **k))
-            {
-                return Err(DefError::NoBlockInput {
-                    node: path,
-                    block: name.to_owned(),
-                    input: k.clone(),
-                });
-            }
-            if let Some(k) = values.keys().find(|k| def.read_only(k)) {
-                return Err(DefError::ReadOnlyInput {
-                    at: format!("nodes.{path}.values.{k}"),
-                    block: name.to_owned(),
-                    input: k.clone(),
-                });
-            }
-            // an input's constant becomes the constant of every inner input it feeds
-            let mut inner = def.nodes.clone();
-            for input in &def.inputs {
-                let constant = values
-                    .get(&input.name)
-                    .filter(|v| **v != Value::Null)
-                    .or(input.default.as_ref());
-                let Some(v) = constant else { continue };
-                for t in &input.to {
-                    constant_into(&mut inner, t, v).map_err(|error| DefError::Constant {
+            match rec.present(crate::each::KEY) {
+                None => self.instance(&path, name, def, values, depth, copy_of)?,
+                Some(each) => {
+                    let refuse = |error| DefError::Each {
                         node: path.clone(),
-                        input: input.name.clone(),
                         error,
-                    })?;
+                    };
+                    let each = crate::each::decode::parse(&each).map_err(refuse)?;
+                    // `{item}` inside a copy names its item: a second list would name two
+                    if copy_of.is_some() {
+                        return Err(refuse(crate::each::EachError::Nested));
+                    }
+                    self.each(&path, name, def, values, each, depth)?;
                 }
             }
-            let inside = format!("{path}/");
-            let full = |e: &Endpoint| Endpoint {
-                node: format!("{inside}{}", e.node),
-                port: e.port.clone(),
-            };
-            self.instances.insert(
-                path.clone(),
-                Instance {
-                    block: name.to_owned(),
-                    inputs: def
-                        .inputs
-                        .iter()
-                        .map(|i| (i.name.clone(), i.to.iter().map(full).collect()))
-                        .collect(),
-                    outputs: def
-                        .outputs
-                        .iter()
-                        .map(|o| (o.name.clone(), full(&o.from)))
-                        .collect(),
-                    read_only: def
-                        .inputs
-                        .iter()
-                        .filter(|i| i.read_only)
-                        .map(|i| i.name.clone())
-                        .collect(),
-                },
-            );
-            self.graph(
-                &inside,
-                inner,
-                &def.edges,
-                &format!("blocks.{name}.edges"),
-                depth + 1,
-            )?;
         }
         if self.edges.len() + edges.len() > MAX_EDGES {
             return Err(DefError::ExpandedEdges);
@@ -1300,9 +1292,212 @@ impl<'a> Expander<'a> {
         Ok(())
     }
 
+    /// One instance of the custom block `name` at `path` with the constants `values`: its
+    /// inner nodes under `<path>/`, inside a copy of `each` when `copy_of` (its item) is there.
+    fn instance(
+        &mut self,
+        path: &str,
+        name: &str,
+        def: &'a BlockDef,
+        values: Map,
+        depth: usize,
+        copy_of: Option<&str>,
+    ) -> Result<()> {
+        let path = path.to_owned();
+        check_values(&path, name, def, &values)?;
+        // an input's constant becomes the constant of every inner input it feeds
+        let mut inner = def.nodes.clone();
+        for input in &def.inputs {
+            let constant = values
+                .get(&input.name)
+                .filter(|v| **v != Value::Null)
+                .or(input.default.as_ref());
+            let Some(v) = constant else { continue };
+            for t in &input.to {
+                constant_into(&mut inner, t, v).map_err(|error| DefError::Constant {
+                    node: path.clone(),
+                    input: input.name.clone(),
+                    error,
+                })?;
+            }
+        }
+        let inside = format!("{path}/");
+        let full = |e: &Endpoint| Endpoint {
+            node: format!("{inside}{}", e.node),
+            port: e.port.clone(),
+        };
+        self.instances.insert(
+            path.clone(),
+            Instance {
+                block: name.to_owned(),
+                inputs: def
+                    .inputs
+                    .iter()
+                    .map(|i| (i.name.clone(), i.to.iter().map(full).collect()))
+                    .collect(),
+                outputs: def
+                    .outputs
+                    .iter()
+                    .map(|o| (o.name.clone(), full(&o.from)))
+                    .collect(),
+                read_only: def
+                    .inputs
+                    .iter()
+                    .filter(|i| i.read_only)
+                    .map(|i| i.name.clone())
+                    .collect(),
+                each: false,
+            },
+        );
+        self.graph(
+            &inside,
+            inner,
+            &def.edges,
+            &format!("blocks.{name}.edges"),
+            depth + 1,
+            copy_of,
+        )
+    }
+
+    /// An instance with `each` (ADR 0076 amendment 2026-12-21): one copy `<path>/<n>` per
+    /// item, each an instance with the constants `values` (and the item for `each.input`),
+    /// whose command paths the item fills. `<path>` itself is an instance whose inputs feed
+    /// every copy; nothing reads from it.
+    fn each(
+        &mut self,
+        path: &str,
+        name: &str,
+        def: &'a BlockDef,
+        values: Map,
+        each: crate::each::Each,
+        depth: usize,
+    ) -> Result<()> {
+        use crate::each::EachError;
+        let refuse = |error| DefError::Each {
+            node: path.to_owned(),
+            error,
+        };
+        // the constants as written are checked once, under the instance's own id
+        check_values(path, name, def, &values)?;
+        // a list whose copies cannot fit in step 8's node bound is refused before any is made
+        let need = each.items.len().saturating_mul(self.charge(name));
+        if (self.nodes.len() + self.instances.len())
+            .saturating_add(need)
+            .saturating_add(1)
+            > MAX_NODES
+        {
+            return Err(DefError::ExpandedNodes);
+        }
+        if let Some(repeat) = self.in_repeat.last() {
+            return Err(refuse(EachError::InRepeat {
+                repeat: repeat.clone(),
+            }));
+        }
+        if let Some(input) = &each.input {
+            let block = name.to_owned();
+            if def.inputs.iter().all(|i| i.name != *input) {
+                return Err(refuse(EachError::NoInput {
+                    block,
+                    input: input.clone(),
+                }));
+            }
+            if def.read_only(input) {
+                return Err(refuse(EachError::ReadOnly {
+                    block,
+                    input: input.clone(),
+                }));
+            }
+            if values.contains_key(input) {
+                return Err(refuse(EachError::InValues {
+                    input: input.clone(),
+                }));
+            }
+        }
+        let copies: Vec<String> = (0..each.items.len())
+            .map(|n| format!("{path}/{n}"))
+            .collect();
+        self.instances.insert(
+            path.to_owned(),
+            Instance {
+                block: name.to_owned(),
+                inputs: def
+                    .inputs
+                    .iter()
+                    .map(|i| {
+                        let to = copies
+                            .iter()
+                            .map(|c| Endpoint {
+                                node: c.clone(),
+                                port: i.name.clone(),
+                            })
+                            .collect();
+                        (i.name.clone(), to)
+                    })
+                    .collect(),
+                outputs: BTreeMap::new(),
+                read_only: def
+                    .inputs
+                    .iter()
+                    .filter(|i| i.read_only)
+                    .map(|i| i.name.clone())
+                    .collect(),
+                each: true,
+            },
+        );
+        for (copy, it) in copies.iter().zip(&each.items) {
+            self.step();
+            // every copy is charged against the node bound, as every instance is
+            if self.nodes.len() + self.instances.len() >= MAX_NODES {
+                return Err(DefError::ExpandedNodes);
+            }
+            let mut values = values.clone();
+            if let Some(input) = &each.input {
+                values.insert(input.clone(), Value::Str(it.clone()));
+            }
+            self.instance(copy, name, def, values, depth, Some(it))?;
+        }
+        Ok(())
+    }
+
+    /// How many nodes and instances one instance of the block `name` places, itself included:
+    /// what it is charged against step 8's node bound. Remembered per block, so a block used
+    /// many times is walked once; a block holds no loop ([`check_no_recursion`]), and an
+    /// unknown block counts 1 (it is refused where it is placed).
+    fn charge(&mut self, name: &str) -> usize {
+        if let Some(n) = self.charges.get(name) {
+            return *n;
+        }
+        let blocks = self.blocks;
+        let Some(def) = blocks.get(name) else {
+            return 1;
+        };
+        let mut n: usize = 1;
+        for (ty, cfg) in def.nodes.values() {
+            self.step();
+            let one = if let Some(inner) = ty.strip_prefix(BLOCK_PREFIX) {
+                self.charge(inner)
+            } else if ty == REPEAT {
+                // the repeat node and its model, which is the block's inside
+                crate::repeat::decode::block(cfg).map_or(1, |b| self.charge(b))
+            } else {
+                1
+            };
+            n = n.saturating_add(one);
+        }
+        self.charges.insert(name.to_owned(), n);
+        n
+    }
+
     /// A `repeat` node at `path`: the node itself, and its block once as the model under
     /// `<path>/`, with the constants of its `values` (ADR 0076 §1).
-    fn repeat(&mut self, path: String, cfg: Map, depth: usize) -> Result<()> {
+    /// Inside a copy of `each`, its item (`copy_of`) fills the model's command paths too.
+    fn repeat(
+        &mut self,
+        path: String,
+        cfg: Map,
+        depth: usize,
+        copy_of: Option<&str>,
+    ) -> Result<()> {
         use crate::repeat::decode;
         let blocks = self.blocks;
         let name = decode::block(&cfg)
@@ -1400,14 +1595,18 @@ impl<'a> Expander<'a> {
                 columns,
             },
         ));
-        self.nodes.insert(path, (REPEAT.to_owned(), cfg));
-        self.graph(
+        self.nodes.insert(path.clone(), (REPEAT.to_owned(), cfg));
+        self.in_repeat.push(path);
+        let placed = self.graph(
             &inside,
             inner,
             &def.edges,
             &format!("blocks.{name}.edges"),
             depth + 1,
-        )
+            copy_of,
+        );
+        self.in_repeat.pop();
+        placed
     }
 
     /// The plain output an edge from `e` reads: an instance's output is the inner output
@@ -1420,6 +1619,14 @@ impl<'a> Expander<'a> {
             let Some(inst) = self.instances.get(&e.node) else {
                 return Ok(e);
             };
+            // each copy has its outputs: an edge reads one copy's (`<instance>/<n>.<port>`)
+            if inst.each {
+                return Err(DefError::EachOutput {
+                    at: at.into(),
+                    node: e.node,
+                    port: e.port,
+                });
+            }
             if let Some(o) = inst.outputs.get(&e.port) {
                 e = o.clone();
             } else if let Some(t) = inst.inputs.get(&e.port).and_then(|to| to.first()) {
@@ -1477,6 +1684,29 @@ impl<'a> Expander<'a> {
         }
         Ok(())
     }
+}
+
+/// The constants `values` of the instance `path` of block `name`: each one an input of the
+/// block, none a read-only one.
+fn check_values(path: &str, name: &str, def: &BlockDef, values: &Map) -> Result<()> {
+    if let Some(k) = values
+        .keys()
+        .find(|k| def.inputs.iter().all(|i| i.name != **k))
+    {
+        return Err(DefError::NoBlockInput {
+            node: path.to_owned(),
+            block: name.to_owned(),
+            input: k.clone(),
+        });
+    }
+    if let Some(k) = values.keys().find(|k| def.read_only(k)) {
+        return Err(DefError::ReadOnlyInput {
+            at: format!("nodes.{path}.values.{k}"),
+            block: name.to_owned(),
+            input: k.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// Why a constant of a custom block's input does not go into an inner input.
@@ -1624,6 +1854,17 @@ pub fn parse(v: &Value) -> Result<FlowDef> {
     }
     let mut x = Expander::new(&blocks);
     let (edges, edge_at) = x.run(top, &top_edges)?;
+    // `{item}` is filled inside the copies of `each`; one left anywhere is refused
+    for (id, (ty, cfg)) in &x.nodes {
+        if let Some(target) = nodes::command_target(ty, cfg) {
+            if target.contains(crate::each::ITEM) {
+                return Err(DefError::Unexpanded {
+                    node: id.clone(),
+                    target,
+                });
+            }
+        }
+    }
     let repeats = models(std::mem::take(&mut x.repeats), &x.nodes, &edges)?;
     let instances = x
         .instances
@@ -2134,6 +2375,7 @@ mod tests {
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::from([("o".to_owned(), a.clone())]),
                 read_only: BTreeSet::new(),
+                each: false,
             },
         )]);
         let e = x.source(&a, "edges[0]").map_err(|e| e.to_string());

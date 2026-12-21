@@ -1121,6 +1121,61 @@ ADR 0040 §3). The definition carries it in `blocks`; a node of type
   an operand of a logic block, an argument of `invoke`, `in` of a variable.
 - A block with a `publish` inside can be used once in a flow.
 
+### One copy per item: `each` (spec 06 0.2.47, ADR 0076 §1)
+
+A job whose targets differ per item (one broker below per item, one device
+per item) is an instance with `each`. The compiler makes one copy of the
+block per item and writes the item into the copies' command paths. Every
+copy then has static targets, as if you wrote each copy by hand.
+
+```json
+{
+  "blocks": {
+    "install": {
+      "inputs": [{"name": "site", "to": "go.arg.site"}],
+      "nodes": {
+        "work": {"type": "step", "id": "work", "title": "Install the link"},
+        "go": {"type": "invoke", "path": "wy/{item}/sys/links",
+               "action": "install", "step": "work"}
+      }
+    }
+  },
+  "nodes": {
+    "fleet": {"type": "block:install",
+              "each": {"items": ["edge", "plant-1"], "input": "site"}}
+  },
+  "permissions": {"maxperm": "config"}
+}
+```
+
+- `items`: 0 to 1000 texts, each one key segment (`[A-Za-z0-9_.-]`, not
+  starting with `~`, 1 to 128 bytes), unique in the list.
+- `input` (optional): the block input that gets the item as its constant in
+  each copy (here the argument `site`). It may not be `read_only` or be in
+  `values` too.
+- `{item}` is a whole segment of the `path` of an `invoke` or `set` in the
+  block (also in blocks and repeats inside it). Nothing else is filled: not
+  `action`, not a source key, not `key_scope`. The compiler refuses a
+  `{item}` that is left over (outside a copy, or inside a segment such as
+  `plc_{item}`).
+- Copy `n` (the item's position, from 0) is `fleet/<n>`: its nodes are
+  `fleet/0/go`, `fleet/1/go`, its steps `fleet/0/work`, `fleet/1/work`.
+- A wire into `fleet.<input>` feeds every copy. `fleet/1.<port>` is one
+  copy's port. A wire from `fleet.<output>` is refused: follow the copies by
+  their steps (the `run` block's `done`), or wire one copy.
+- `watch` and `ports` take `fleet` (all copies), `fleet/1` (one copy) and
+  `fleet/1/go`. `~act/trigger` takes a copy's node.
+- Deploy needs a proof for the target of every copy, and a target on a site
+  below follows the rules of step 7b for every copy (spec 06 0.2.41).
+  `wyrm_flow::command_targets` and the gateway list every copy's target. To
+  add or remove an item, deploy again with the new proofs.
+- Every copy counts against the 1000 nodes and 4000 edges of a flow; a list
+  whose copies cannot fit is refused before the first copy is made. A copy
+  is one block level (at most 4). `each` inside a copy, or inside a block that
+  a `repeat` runs, is refused; a `repeat` inside a copy is allowed.
+- On a hot swap a copy keeps its state while its position and item stay. Add
+  new items at the end.
+
 The library keeps blocks for every flow of the site:
 
 1. Store a block: `dataflows/~act/put_block {name, def}` (level `config`).

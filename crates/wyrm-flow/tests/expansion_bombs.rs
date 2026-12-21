@@ -249,6 +249,35 @@ fn expansion_bombs_are_refused_after_bounded_work() {
         &bomb,
         "more than 4000 edges",
     );
+    // a list expansion (ADR 0076 amendment 2026-12-21): 1000 copies of the block of
+    // instances in instances, and of the block whose input fans out at every level
+    let list = arr(&(0..1000).map(|k| s(&format!("i{k}"))).collect::<Vec<_>>());
+    let with_each = [("each", map(&[("items", list)]))];
+    let bomb = with_blocks(
+        flow("f", &[("u", node("block:b4", &with_each))], &[]),
+        &blocks,
+    );
+    quick(
+        "copies of a block of instances",
+        &bomb,
+        "more than 1000 nodes",
+    );
+    let bomb = with_blocks(
+        flow(
+            "f",
+            &[
+                ("v", node("number", &[])),
+                ("u", node("block:e4", &with_each)),
+            ],
+            &[("v.out", "u.x")],
+        ),
+        &fan,
+    );
+    quick(
+        "copies of a block whose input fans out",
+        &bomb,
+        "more than 1000 nodes",
+    );
     // more than 64 instances inside one block
     let inner: Vec<(String, Value)> = (0..65)
         .map(|k| (format!("i{k}"), node("block:b1", &[])))

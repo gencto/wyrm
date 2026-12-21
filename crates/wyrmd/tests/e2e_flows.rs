@@ -652,6 +652,170 @@ async fn flow_progress_steps_follow_action_blocks() {
     env.stop().await;
 }
 
+/// The flow of the list expansion tests (ADR 0076 §1, amendment 2026-12-21): the block `job`
+/// writes 7301 to `downstream/mock/g1/{item}` at its start (`run_on_start`) and reports into
+/// its step `write`; the instance `j` takes `each: {items: [p1, p3]}`.
+fn each_def(id: &str) -> Value {
+    let m = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let s = |x: &str| Value::from(x);
+    let block = m(&[
+        (
+            "nodes",
+            m(&[
+                (
+                    "v",
+                    m(&[("type", s("const")), ("value", Value::UInt(7301))]),
+                ),
+                ("write", m(&[("type", s("step")), ("id", s("write"))])),
+                (
+                    "w",
+                    m(&[
+                        ("type", s("set")),
+                        ("path", s("downstream/mock/g1/{item}")),
+                        ("run_on_start", Value::Bool(true)),
+                        ("step", s("write")),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "edges",
+            Value::Array(vec![Value::Array(vec![s("v.out"), s("w.in")])]),
+        ),
+    ]);
+    m(&[
+        ("id", s(id)),
+        ("version", Value::UInt(1)),
+        ("blocks", m(&[("job", block)])),
+        (
+            "nodes",
+            m(&[(
+                "j",
+                m(&[
+                    ("type", s("block:job")),
+                    (
+                        "each",
+                        m(&[("items", Value::Array(vec![s("p1"), s("p3")]))]),
+                    ),
+                ]),
+            )]),
+        ),
+        ("permissions", m(&[("maxperm", s("write"))])),
+    ])
+}
+
+/// ADR 0076 §1, amendment 2026-12-21: a list expansion through wyrmd. Two items are two
+/// copies with two targets (`command_targets`) and two proofs; each copy writes its own point
+/// and `progress/main` has the steps `j/0/write` and `j/1/write`.
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_each_copy_commands_its_own_target() {
+    let env = Env::start("flow-each", MOCK).await;
+    let c = env.client().await;
+    let s = |x: &str| Value::from(x);
+    let at = |v: &Value, path: &[&str]| {
+        path.iter().try_fold(v.clone(), |v, k| match v {
+            Value::Map(mm) => mm.get(*k).cloned(),
+            _ => None,
+        })
+    };
+    let def = each_def("each");
+    let targets = wyrm_flow::command_targets(&def, SITE).unwrap();
+    assert_eq!(
+        targets,
+        [
+            format!("wy/{SITE}/downstream/mock/g1/p1/~set"),
+            format!("wy/{SITE}/downstream/mock/g1/p3/~set"),
+        ]
+    );
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<(usize, f64)>::new()));
+    let mut spies = Vec::new();
+    for (i, point) in ["g1/p1", "g1/p3"].iter().enumerate() {
+        let (seen2, c2) = (seen.clone(), c.clone());
+        let key = format!("wy/{SITE}/downstream/mock/{point}");
+        spies.push(tokio::spawn(async move {
+            let mut vals = c2.subscribe(&key).await.unwrap();
+            while let Some(ev) = vals.next().await {
+                if let wyrm_client::ValEvent::Sample { sample, .. } = ev {
+                    if let Some(v) = sample.v.as_f64() {
+                        seen2.lock().unwrap().push((i, v));
+                    }
+                }
+            }
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // one proof per copy's target
+    let proofs: std::collections::BTreeMap<String, Value> = targets
+        .iter()
+        .map(|t| (t.clone(), Value::Bytes(c.proof(t).unwrap())))
+        .collect();
+    assert_eq!(proofs.len(), 2);
+    let args = Value::Map(
+        [
+            ("def".to_owned(), def),
+            ("proofs".to_owned(), Value::Map(proofs)),
+        ]
+        .into(),
+    );
+    let flows = format!("wy/{SITE}/dataflows");
+    c.invoke_one(&flows, "deploy", args).await.unwrap();
+    // each copy writes its own point
+    eventually("7301 at both points", 15, || async {
+        let v = seen.lock().unwrap().clone();
+        (v.contains(&(0, 7301.0)) && v.contains(&(1, 7301.0))).then_some(())
+    })
+    .await;
+    // one step per copy
+    let progress = format!("{flows}/each/progress/main");
+    let done = eventually("both copies' steps done", 10, || async {
+        last_val(&c, &progress).await.filter(|v| {
+            at(v, &["steps", "j/0/write", "state"]) == Some(s("done"))
+                && at(v, &["steps", "j/1/write", "state"]) == Some(s("done"))
+        })
+    })
+    .await;
+    assert_eq!(at(&done, &["state"]), Some(s("done")));
+    for spy in spies {
+        spy.abort();
+    }
+    env.stop().await;
+}
+
+/// ADR 0076 §1, amendment 2026-12-21: the proof of one copy is missing, so the deploy is
+/// refused with `permission_denied` naming that copy's target, and nothing is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_each_without_the_proof_of_one_copy_is_refused() {
+    let env = Env::start("flow-each-proof", MOCK).await;
+    let c = env.client().await;
+    let def = each_def("each_short");
+    let (t1, t3) = (
+        format!("wy/{SITE}/downstream/mock/g1/p1/~set"),
+        format!("wy/{SITE}/downstream/mock/g1/p3/~set"),
+    );
+    assert_eq!(
+        wyrm_flow::command_targets(&def, SITE).unwrap(),
+        [t1.clone(), t3.clone()]
+    );
+    let one = Value::Map([(t1.clone(), Value::Bytes(c.proof(&t1).unwrap()))].into());
+    let args = Value::Map([("def".to_owned(), def), ("proofs".to_owned(), one)].into());
+    let flows = format!("wy/{SITE}/dataflows");
+    let e = c.invoke_one(&flows, "deploy", args).await.unwrap_err();
+    assert!(e.is(wyrm_core::Status::PermissionDenied), "{e}");
+    assert!(e.to_string().contains(&t3), "{e}");
+    assert!(!e.to_string().contains(&t1), "{e}");
+    assert!(
+        last_val(&c, &format!("{flows}/each_short")).await.is_none(),
+        "a refused deploy stores nothing"
+    );
+    env.stop().await;
+}
+
 /// ADR 0076 §1: `repeat` through wyrmd. A flow `src` publishes a 3-row table; the flow `rep`
 /// repeats a block whose action block reports into its step `work` and commands the mock with
 /// its row's `n`. An instance is its row number (owner 2026-12-20): `progress/main` shows the

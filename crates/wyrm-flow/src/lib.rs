@@ -15,6 +15,7 @@ mod commands;
 mod cpu_clock;
 pub mod decode;
 pub mod def;
+pub mod each;
 pub mod edits;
 pub mod engine;
 pub mod modes;

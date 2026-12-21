@@ -2445,6 +2445,114 @@ mod tests {
         assert!(e.message.contains("not a site below"), "{e}");
     }
 
+    /// A fleet job: an instance of `job` (an action on `wy/{item}/sys/links`) once per item.
+    fn fleet_def(items: &[&str]) -> Value {
+        let m = |kv: &[(&str, Value)]| {
+            Value::Map(
+                kv.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        let job = m(&[(
+            "nodes",
+            m(&[(
+                "go",
+                m(&[
+                    ("type", Value::from("invoke")),
+                    ("path", Value::from("wy/{item}/sys/links")),
+                    ("action", Value::from("install")),
+                ]),
+            )]),
+        )]);
+        let list = Value::Array(items.iter().map(|i| Value::from(*i)).collect());
+        m(&[
+            ("id", Value::from("fleet")),
+            ("blocks", m(&[("job", job)])),
+            (
+                "nodes",
+                m(&[(
+                    "j",
+                    m(&[
+                        ("type", Value::from("block:job")),
+                        ("each", m(&[("items", list)])),
+                    ]),
+                )]),
+            ),
+            ("permissions", m(&[("maxperm", Value::from("config"))])),
+        ])
+    }
+
+    /// ADR 0076 amendment 2026-12-21: each copy of a list expansion has its own target, its
+    /// own step 7b check and its own proof; an item never reaches a target no proof covers.
+    #[test]
+    fn each_copy_is_proved_and_checked_on_its_own() {
+        use wyrm_client::TokenSource as _;
+        let gateway = SigningKey::from_bytes(&[4; 32]);
+        let own = vec![gateway.verifying_key()];
+        let verifier = Verifier::new(own.clone(), "s");
+        let below = vec!["d".to_owned(), "p".to_owned()];
+        let trust = ProofTrust {
+            verifier: &verifier,
+            own_keys: &own,
+            below: &below,
+        };
+        let tok = |site: &str, t: &str| {
+            SigningTokens::new(gateway.clone(), site)
+                .subject("user:u@s")
+                .max(Perm::Config)
+                .grants(vec![Grant {
+                    k: "wy/**".into(),
+                    p: Perm::Config,
+                }])
+                .token(t)
+                .unwrap()
+        };
+        let user = deployer_caller("user:u", false);
+        let (td, tp) = ("wy/d/sys/links/~act/install", "wy/p/sys/links/~act/install");
+        let def = fleet_def(&["d", "p"]);
+        assert_eq!(command_targets(&def, "s").unwrap(), [td, tp]);
+        // a proof per copy: accepted
+        let args = proof_args(&[(td, tok("d", td)), (tp, tok("p", tp))]);
+        assert_eq!(
+            proves_targets(&def, Some(&args), &user, "s", &trust).unwrap(),
+            Some(gateway.verifying_key())
+        );
+        // the proof of one copy is missing: refused, naming that copy's target
+        let args = proof_args(&[(td, tok("d", td))]);
+        let e = proves_targets(&def, Some(&args), &user, "s", &trust).unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        assert!(
+            e.message.starts_with(tp) && e.message.contains("no proof"),
+            "{e}"
+        );
+        // one copy's proof given for the other copy's key proves nothing there
+        let args = proof_args(&[(td, tok("d", td)), (tp, tok("d", td))]);
+        assert!(proves_targets(&def, Some(&args), &user, "s", &trust).is_err());
+        // an item that is not a site below: step 7b refuses that copy's target
+        let elsewhere = fleet_def(&["d", "x"]);
+        let e = proves_targets(&elsewhere, Some(&proof_args(&[])), &user, "s", &trust).unwrap_err();
+        assert_eq!(e.status, Status::InvalidParameter);
+        assert!(
+            e.message.contains("wy/x/sys/links/~act/install")
+                && e.message.contains("not a site below"),
+            "{e}"
+        );
+        // an item that is the own site: no config on the broker that runs the flow
+        let own_site = fleet_def(&["s"]);
+        let parsed = def::parse(&own_site).unwrap();
+        assert!(matches!(
+            check_below(&parsed, "s", &below),
+            Err(def::DefError::MaxPermConfig)
+        ));
+        let args = proof_args(&[(
+            "wy/s/sys/links/~act/install",
+            tok("s", "wy/s/sys/links/~act/install"),
+        )]);
+        let e = proves_targets(&own_site, Some(&args), &user, "s", &trust).unwrap_err();
+        assert_eq!(e.status, Status::InvalidParameter);
+    }
+
     /// A flow's tokens carry, per target, the target's site and level (ADR 0075): `write` on
     /// its own site as `flow:<id>`, `config` below as `flow:<id>@<site>`.
     #[test]
