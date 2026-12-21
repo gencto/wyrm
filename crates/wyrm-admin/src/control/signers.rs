@@ -7,8 +7,9 @@
 //! sites it allows `config`, so a site below never trusts at `config` a key
 //! that some hop on the way does not. `flow_config` (ADR 0075) holds flow keys: its own while
 //! one of its flows has config targets below, and those of upstream sites it allows
-//! `allow_flow_config`; a site below trusts them at `config` on its `sys` and `downstream`
-//! only, and only from an upstream it allows the same.
+//! `allow_flow_config`; a site below trusts them at `config` on its `sys`, `downstream`,
+//! `storage` and `dataflows` only (ADR 0075, amendment 2026-12-21), and only from an upstream it
+//! allows the same.
 
 use super::*;
 use crate::registry::{check_signers, MAX_SIGNER_KEYS, MAX_SIGNER_SITES};
@@ -98,12 +99,13 @@ impl Control {
         }
     }
 
-    /// The flow keys of upstream sites trusted on our `section` (ADR 0075): only `sys` and
-    /// `downstream`, at `config`, scoped to `wy/<site>/<section>`, and only the `flow_config`
-    /// keys of upstream sites with both `allow_config` and `allow_flow_config` (a relayed
-    /// site's key reaches us only if every hop passed it on). Apart from
-    /// [`Control::upstream_trust`], which the flow engine, the storage and the readers of
-    /// `auth` also take: a flow key from above reaches the admin and the links, nothing else.
+    /// The flow keys of upstream sites trusted on our `section` (ADR 0075, amendment
+    /// 2026-12-21): only `sys`, `downstream`, `storage` and `dataflows`, at `config`, scoped to
+    /// `wy/<site>/<section>`, and only the `flow_config` keys of upstream sites with both
+    /// `allow_config` and `allow_flow_config` (a relayed site's key reaches us only if every hop
+    /// passed it on). Apart from [`Control::upstream_trust`], which the engine's proof keys and
+    /// the readers of `auth` also take: a flow key from above reaches the admin, the links, the
+    /// storage and the engine's own actions, never a deploy proof or a caller's `auth`.
     pub fn upstream_flow_trust(&self, section: &str) -> Vec<wyrm_link_sdk::LimitedKey> {
         if SectionOfFlowConfig::from_name(section).is_none() {
             return Vec::new();
@@ -178,10 +180,13 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// The sections of this site where an upstream's flow key is trusted (ADR 0075).
+    /// The sections of this site where an upstream's flow key is trusted (ADR 0075; `storage`
+    /// and `dataflows` since the amendment of 2026-12-21).
     enum SectionOfFlowConfig as "flow config section" without codec {
         Sys => "sys",
         Downstream => "downstream",
+        Storage => "storage",
+        Dataflows => "dataflows",
     }
 }
 
@@ -447,7 +452,8 @@ mod tests {
 
     /// ADR 0075: a broker's own flow key is published under `flow_config` only while a flow
     /// uses it; an upstream's flow keys are passed on and trusted only with `allow_config` and
-    /// `allow_flow_config` on that upstream, at `config`, on `sys` and `downstream` alone.
+    /// `allow_flow_config` on that upstream, at `config`, on `sys`, `downstream`, `storage` and
+    /// `dataflows` alone.
     #[test]
     fn flow_keys_from_above_need_both_switches() {
         let ctl = control("flow-config-trust", false, |_| {});
@@ -471,15 +477,18 @@ mod tests {
                 .collect()
         };
         // allow_config alone: no flow key is trusted or passed on
-        assert!(trusted("sys").is_empty() && trusted("downstream").is_empty());
+        for section in ["sys", "downstream", "storage", "dataflows"] {
+            assert!(trusted(section).is_empty(), "{section}");
+        }
         assert!(ctl.signing_keys().flow_config.is_empty());
-        // both switches: trusted at config, scoped to this site's sys and downstream
+        // both switches: trusted at config, scoped to this site's sys, downstream, storage and
+        // dataflows
         ctl.apply(Op::SetPeerAllowFlowConfig {
             site: "central".into(),
             on: true,
         })
         .unwrap();
-        for section in ["sys", "downstream"] {
+        for section in ["sys", "downstream", "storage", "dataflows"] {
             let keys = ctl.upstream_flow_trust(section);
             assert_eq!(keys.len(), 2, "{section}");
             for k in &keys {
@@ -487,8 +496,9 @@ mod tests {
                 assert_eq!(k.scopes, [format!("wy/s/{section}")]);
             }
         }
-        // never where the engine, the storage or a reader of `auth` looks
-        for section in ["dataflows", "storage", "upstream", "pub"] {
+        // never on another section, never as a deploy proof (the engine's proof keys are
+        // `upstream_trust`) or a reader of `auth` (`section_keys`)
+        for section in ["upstream", "pub", "", "storage/x", "dataflows/f"] {
             assert!(trusted(section).is_empty(), "{section}");
         }
         for section in ["sys", "downstream", "dataflows", "storage"] {
@@ -499,10 +509,18 @@ mod tests {
                 "{section}"
             );
         }
-        assert!(!ctl
-            .section_keys("x", &[("wy/s/dataflows".into(), Perm::Config)])
-            .iter()
-            .any(|k| k.key == central_flow));
+        for id in ["x", crate::control::SCHEDULER_LINK] {
+            assert!(!ctl
+                .section_keys(
+                    id,
+                    &[
+                        ("wy/s/dataflows".into(), Perm::Config),
+                        ("wy/s/storage".into(), Perm::Config)
+                    ]
+                )
+                .iter()
+                .any(|k| k.key == central_flow || k.key == top_flow));
+        }
         // the links' trust and the admin's take them
         assert!(ctl.link_trust().1.iter().any(|k| k.key == central_flow));
         // passed on below: the upstream's flow keys (every hop allows them so far); no own key
@@ -523,7 +541,9 @@ mod tests {
             on: false,
         })
         .unwrap();
-        assert!(trusted("sys").is_empty());
+        for section in ["sys", "downstream", "storage", "dataflows"] {
+            assert!(trusted(section).is_empty(), "{section}");
+        }
         assert!(ctl.signing_keys().flow_config.is_empty());
     }
 

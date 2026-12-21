@@ -413,12 +413,20 @@ pub enum BelowError {
     /// The site is not one this broker reaches below it (or it is no site at all).
     #[error("not a site below this broker")]
     NotBelow,
-    /// Not an exact `wy/<site>/sys/…/~act/<a>` or `wy/<site>/downstream/…/~act/<a>`.
+    /// Not an exact `wy/<site>/{sys,downstream,storage}/…/~act/<a>` or
+    /// `wy/<site>/dataflows/<id>/~act/<a>`.
     #[error(
-        "on a site below, only an action of sys or downstream \
-         (wy/<site>/sys/…/~act/<a>, wy/<site>/downstream/…/~act/<a>), as an exact key"
+        "on a site below, only an action of sys, downstream, storage or one flow \
+         (wy/<site>/<section>/…/~act/<a>), as an exact key"
     )]
     NotAnAction,
+    /// A target in `dataflows` of a site below that is not `start`, `stop`, `reload` or
+    /// `remove` of one flow (amendment 2026-12-21): a flow never deploys a flow below.
+    #[error(
+        "on a site below, a flow only starts, stops, reloads or removes a flow \
+         (wy/<site>/dataflows/<id>/~act/<a>); it never deploys, rolls back or triggers one"
+    )]
+    NotAFlowAction,
 }
 
 pub type Result<T> = core::result::Result<T, DefError>;

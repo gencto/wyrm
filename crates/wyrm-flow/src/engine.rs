@@ -1052,38 +1052,88 @@ fn target_level(full: &str, site: &str) -> Perm {
 }
 
 wyrm_core::name_enum! {
-    /// The sections of a site below where a flow may run actions (ADR 0075).
+    /// The sections of a site below where a flow may run actions (ADR 0075; `storage` and
+    /// `dataflows` since the amendment of 2026-12-21).
     enum SectionBelow as "section below" without codec {
         Sys => "sys",
         Downstream => "downstream",
+        Storage => "storage",
+        Dataflows => "dataflows",
     }
 }
 
-/// `t` is an exact `wy/<d>/sys/…/~act/<a>` or `wy/<d>/downstream/…/~act/<a>` (ADR 0075).
-fn is_action_below(t: &str, d: &str) -> bool {
-    if t.contains(['*', '$']) || zenoh::key_expr::keyexpr::new(t).is_err() {
-        return false;
+wyrm_core::name_enum! {
+    /// The actions of a flow of a site below that a flow from above may run (ADR 0075,
+    /// amendment 2026-12-21): never `deploy`, `rollback`, `trigger` or the library's. A deploy
+    /// needs fresh proofs of the deployer and a trigger the caller's own `auth`, which a flow
+    /// has neither of; so a flow from above runs a flow below only as its own deployer made it.
+    enum FlowActionBelow as "flow action below" without codec {
+        Start => "start",
+        Stop => "stop",
+        Reload => "reload",
+        Remove => "remove",
     }
-    let Some(rest) = t
+}
+
+/// `t` is an exact action of the site below `d` that a config flow may run (ADR 0075, amendment
+/// 2026-12-21): `wy/<d>/{sys,downstream,storage}/…/~act/<a>`, or `wy/<d>/dataflows/<id>/~act/<a>`
+/// with `<a>` one of [`FlowActionBelow`]. No `~set`, no pattern.
+fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
+    use def::BelowError::{NotAFlowAction, NotAnAction};
+    if t.contains(['*', '$']) || zenoh::key_expr::keyexpr::new(t).is_err() {
+        return Err(NotAnAction);
+    }
+    let rest = t
         .strip_prefix("wy/")
         .and_then(|r| r.strip_prefix(d))
         .and_then(|r| r.strip_prefix('/'))
-    else {
-        return false;
-    };
-    let Some((node, action)) = rest.rsplit_once("/~act/") else {
-        return false;
-    };
-    let section = node.split('/').next().unwrap_or_default();
-    SectionBelow::from_name(section).is_some()
-        && !node.contains('~')
-        && !action.is_empty()
-        && !action.contains(['/', '~'])
+        .ok_or(NotAnAction)?;
+    let (node, action) = rest.rsplit_once("/~act/").ok_or(NotAnAction)?;
+    let (section, inside) = node.split_once('/').unwrap_or((node, ""));
+    let section = SectionBelow::from_name(section).ok_or(NotAnAction)?;
+    if node.contains('~') || action.is_empty() || action.contains(['/', '~']) {
+        return Err(NotAnAction);
+    }
+    match section {
+        SectionBelow::Dataflows
+            if inside.is_empty()
+                || inside.contains('/')
+                || FlowActionBelow::from_name(action).is_none() =>
+        {
+            Err(NotAFlowAction)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether a caller of this engine may run `action` on `path` (ADR 0075, amendment
+/// 2026-12-21): a flow of an upstream site (`flow:…`, by a key this engine trusts only within
+/// its limits) only starts, stops, reloads or removes a flow; every other caller as its level
+/// says. A flow token never carries a person's `auth` and its signer is never a proof key, so a
+/// deploy, a rollback or a trigger from it would be refused further on all the same; this says
+/// so first, and keeps it from the library and the artifacts as well.
+fn flow_from_above_may(path: &str, action: &str, who: &Caller) -> Result<(), LinkError> {
+    let from_flow = who.signer.is_some()
+        && who
+            .claims
+            .as_ref()
+            .is_some_and(|c| c.sub.starts_with("flow:"));
+    if !from_flow || (!path.is_empty() && FlowActionBelow::from_name(action).is_some()) {
+        return Ok(());
+    }
+    Err(LinkError::new(
+        Status::PermissionDenied,
+        format!(
+            "{path}/~act/{action}: a flow of an upstream site only starts, stops, reloads or \
+             removes a flow here (ADR 0075)"
+        ),
+    ))
 }
 
 /// Spec 06 step 7 with the sites this broker reaches (ADR 0075): a command target on another
-/// site needs `maxperm` `config`, a site in `below` and an exact action of its `sys` or
-/// `downstream`; a flow at `config` has at least one such target (on its own site a flow
+/// site needs `maxperm` `config`, a site in `below` and an exact action of its `sys`,
+/// `downstream` or `storage`, or a start, stop, reload or remove of one of its flows
+/// ([`action_below`]); a flow at `config` has at least one such target (on its own site a flow
 /// never does config). Checked at deploy, at validate and when a stored flow starts again.
 fn check_below(def: &FlowDef, site: &str, below: &[String]) -> def::Result<()> {
     let mut reaches = false;
@@ -1096,10 +1146,8 @@ fn check_below(def: &FlowDef, site: &str, below: &[String]) -> def::Result<()> {
             Some(def::BelowError::NeedsConfig)
         } else if !below.iter().any(|b| b == d) {
             Some(def::BelowError::NotBelow)
-        } else if !is_action_below(&t, d) {
-            Some(def::BelowError::NotAnAction)
         } else {
-            None
+            action_below(&t, d).err()
         };
         if let Some(error) = error {
             return Err(def::DefError::Below { target: t, error });
@@ -2070,6 +2118,7 @@ impl Link for Engine {
         who: &Caller,
         out: ReplySink,
     ) -> wyrm_link_sdk::Result<()> {
+        flow_from_above_may(path, action, who)?;
         let call = Call {
             who,
             site: &self.site,
@@ -2291,8 +2340,9 @@ mod tests {
         ]))
     }
 
-    /// ADR 0075 (spec 06 step 7): a target on another site is an exact action of `sys` or
-    /// `downstream` of a site below, in a flow at `config`; a flow at `config` reaches below.
+    /// ADR 0075 (spec 06 step 7): a target on another site is an exact action of `sys`,
+    /// `downstream` or `storage`, or a start, stop, reload or remove of one flow, of a site
+    /// below, in a flow at `config`; a flow at `config` reaches below.
     #[test]
     fn targets_below_follow_adr_0075() {
         let below = ["d".to_owned(), "p".to_owned()];
@@ -2323,19 +2373,143 @@ mod tests {
             .contains("config only for actions on sites below"));
         assert!(said(&[("downstream/mock/p0", "")], "config")
             .contains("config only for actions on sites below"));
-        // only an exact action of sys or downstream: no ~set, no other section, no pattern
+        // only an exact action of sys, downstream, storage or one flow: no ~set, no other
+        // section, no pattern
         for t in [
             ("wy/d/downstream/mock/p0", ""),
-            ("wy/d/dataflows/f", "start"),
-            ("wy/d/storage/x", "remove"),
+            ("wy/d/storage/x", ""),
+            ("wy/d/upstream/s", "remove"),
+            ("wy/d/pub/m", "edit"),
             ("wy/d/sys/*", "install"),
             ("wy/d/sys/**", "install"),
+            ("wy/d/storage/**", "publish"),
         ] {
             assert!(
-                said(&[t], "config").contains("only an action of sys or downstream"),
+                said(&[t], "config").contains("only an action of sys, downstream, storage"),
                 "{t:?}"
             );
         }
+        // amendment 2026-12-21: any action of storage below, and start, stop, reload or remove
+        // of one flow below
+        check(&[("wy/d/storage", "publish")], "config").unwrap();
+        check(&[("wy/p/storage/plant/limits", "delete")], "config").unwrap();
+        for a in ["start", "stop", "reload", "remove"] {
+            check(&[("wy/d/dataflows/f", a)], "config").unwrap();
+        }
+        // never a deploy below, nor anything that deploys, triggers or writes the library
+        for (path, action) in [
+            ("wy/d/dataflows", "deploy"),
+            ("wy/d/dataflows", "put_artifact"),
+            ("wy/d/dataflows", "put_block"),
+            ("wy/d/dataflows", "remove_block"),
+            ("wy/d/dataflows", "start"),
+            ("wy/d/dataflows/f", "rollback"),
+            ("wy/d/dataflows/f", "trigger"),
+            ("wy/d/dataflows/f", "watch"),
+            ("wy/d/dataflows/f/nodes/n", "start"),
+        ] {
+            assert!(
+                said(&[(path, action)], "config").contains("only starts, stops, reloads"),
+                "{path} {action}"
+            );
+        }
+        // the own site stays out of config in every section
+        for path in ["wy/s/storage", "wy/s/dataflows/f"] {
+            assert!(said(&[(path, "remove")], "config")
+                .contains("config only for actions on sites below"));
+        }
+        // and a target below in the new sections still needs a config flow on a site below
+        assert!(said(&[("wy/d/storage", "publish")], "write")
+            .contains("needs permissions.maxperm config"));
+        assert!(said(&[("wy/x/dataflows/f", "stop")], "config").contains("not a site below"));
+    }
+
+    /// ADR 0075, amendment 2026-12-21: a flow of an upstream site (a `flow:` subject whose
+    /// token a limited key signed) runs only `start`, `stop`, `reload` and `remove` of a flow
+    /// here; a person, the gateway or an admin key as their level says.
+    #[test]
+    fn flows_from_above_only_start_stop_reload_remove() {
+        let flow = deployer_caller("flow:fleet@top", true);
+        for a in ["start", "stop", "reload", "remove"] {
+            flow_from_above_may("f", a, &flow).unwrap();
+        }
+        for (path, a) in [
+            ("", "deploy"),
+            ("", "put_artifact"),
+            ("", "put_block"),
+            ("", "remove_block"),
+            ("", "validate"),
+            ("", "start"),
+            ("f", "rollback"),
+            ("f", "trigger"),
+            ("f", "watch"),
+            ("f", "history"),
+        ] {
+            let e = flow_from_above_may(path, a, &flow).unwrap_err();
+            assert_eq!(e.status, Status::PermissionDenied, "{path} {a}");
+        }
+        // a person from above, and anyone of this site, are not held back here
+        for who in [
+            deployer_caller("user:u@top", true),
+            deployer_caller("flow:x", false),
+            deployer_caller("user:u", false),
+        ] {
+            flow_from_above_may("", "deploy", &who).unwrap();
+            flow_from_above_may("f", "trigger", &who).unwrap();
+        }
+    }
+
+    /// ADR 0075, amendment 2026-12-21: what keeps a flow from above from giving a flow here
+    /// rights its own proofs would not: a caller whose token a limited key signed (as a flow
+    /// key from above is trusted on `dataflows`) and that carries no `auth` proves no command
+    /// target here with its own token and reads no source; and its key is no proof key, so a
+    /// proof it signs is rejected.
+    #[test]
+    fn a_limited_caller_without_auth_proves_no_target_here() {
+        use wyrm_client::TokenSource as _;
+        let flow_key = SigningKey::from_bytes(&[41; 32]);
+        let admin = SigningKey::from_bytes(&[42; 32]);
+        // the engine checks proofs with its admin keys and its proof keys (`upstream_trust`);
+        // a flow key from above is in neither: the SDK trusts it on requests only
+        let verifier = Verifier::new(vec![admin.verifying_key()], "s");
+        let trust = ProofTrust {
+            verifier: &verifier,
+            own_keys: &[admin.verifying_key()],
+            below: &[],
+        };
+        let target = "wy/s/downstream/mock/p0/~act/edit";
+        let def = below_def(&[("downstream/mock/p0", "edit")], "write");
+        let who = deployer_caller("flow:fleet@top", true);
+        // no proofs at all
+        let e = proves_targets(&def, None, &who, "s", &trust).unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        // a proof the flow key signs for the target: not a key the proofs are checked with
+        let tok = SigningTokens::new(flow_key, "s")
+            .subject("flow:fleet@top")
+            .max(Perm::Config)
+            .grants(vec![Grant {
+                k: target.into(),
+                p: Perm::Config,
+            }])
+            .token(target)
+            .unwrap();
+        let proofs = proof_args(&[(target, tok)]);
+        let e = proves_targets(&def, Some(&proofs), &who, "s", &trust).unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        // and a flow with a source needs the caller's `auth`, which a flow token never has
+        let Value::Map(mut m) = below_def(&[], "read") else {
+            panic!("a map")
+        };
+        let src = Value::Map(BTreeMap::from([
+            ("type".to_owned(), Value::from("subscribe")),
+            ("key".to_owned(), Value::from("downstream/mock/p0")),
+        ]));
+        m.insert(
+            "nodes".into(),
+            Value::Map(BTreeMap::from([("src".to_owned(), src)])),
+        );
+        let e = reads_sources(&Value::Map(m), &who, "s").unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
     }
 
     fn proof_args(proofs: &[(&str, Vec<u8>)]) -> actions::Proofs {

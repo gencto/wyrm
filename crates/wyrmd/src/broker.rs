@@ -105,8 +105,8 @@ impl Embed<'_> {
         host: &Arc<FlowHost>,
     ) -> Result<LinkHandle<Engine>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
-        // The engine trusts admin keys and the gateway's (user requests),
-        // never the flow key: flow tokens do not command flows.
+        // The engine trusts admin keys and the gateway's (user requests), never this site's
+        // flow key: its own flow tokens do not command flows.
         let mut engine_keys = ctl.config().admin_keys.clone();
         engine_keys.extend(self.gateway.map(|g| g.verifying_key()));
         let mut lcfg = LinkConfig::new(cfg.site.clone(), wyrm_admin::control::FLOWS_LINK);
@@ -116,10 +116,15 @@ impl Embed<'_> {
         // with the scopes the links and storage give them: a request here is still only
         // within `dataflows`, but a deployer's rights (`auth`) on the flow's sources and
         // targets are kept as far as those sections trust the key (ADR 0033).
+        // The flow keys of upstream sites with `allow_flow_config` (ADR 0075, amendment
+        // 2026-12-21) at config on `dataflows` alone: they start, stop, reload and remove flows
+        // here (the engine refuses them every other action), and they are never proof keys, so
+        // no flow from above deploys a flow or gives one its rights.
         lcfg.limited_keys = [
             ctl.upstream_trust("dataflows"),
             ctl.upstream_trust("downstream"),
             ctl.upstream_trust("storage"),
+            ctl.upstream_flow_trust("dataflows"),
         ]
         .concat();
         wyrm_link_sdk::spawn::<Engine>(
@@ -148,8 +153,9 @@ impl Embed<'_> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         // Storage (ADR 0017): the admin keys, users through the gateway and
         // flows at write, each only under `storage`; upstream sites at
-        // write (ADR 0018); a link with a grant under `storage` within it
-        // (ADR 0046; a grant change rebuilds the router, and this with it).
+        // write (ADR 0018) and their flows where this site allows them (ADR 0075); a link
+        // with a grant under `storage` within it (ADR 0046; a grant change rebuilds the
+        // router, and this with it).
         let root = format!("wy/{}/storage", cfg.site);
         let mut lcfg = LinkConfig::new(cfg.site.clone(), STORAGE_LINK);
         lcfg.root = Some(root.clone());
@@ -166,6 +172,9 @@ impl Embed<'_> {
                 subject: None,
             })
             .chain(ctl.upstream_trust("storage"))
+            // the flow keys of upstream sites with `allow_flow_config`, at config (ADR 0075,
+            // amendment 2026-12-21)
+            .chain(ctl.upstream_flow_trust("storage"))
             .chain(ctl.requester_keys_under(&root))
             .collect();
         wyrm_link_sdk::spawn::<Storage>(

@@ -2272,6 +2272,122 @@ async fn flows_configure_brokers_below() {
     .await
     .expect("side's sys from central's admin");
 
+    // amendment 2026-12-21: with both switches the flow also runs actions of the storage and
+    // starts, stops, reloads or removes flows of the site below; side (allow_config only)
+    // refuses both. A flow of each site below to stop, deployed by central's admin.
+    let local = Value::Map(BTreeMap::from([
+        ("id".to_owned(), Value::from("local")),
+        ("version".to_owned(), Value::UInt(1)),
+        (
+            "nodes".to_owned(),
+            Value::Map(BTreeMap::from([(
+                "t".to_owned(),
+                Value::Map(BTreeMap::from([("type".to_owned(), Value::from("now"))])),
+            )])),
+        ),
+    ]));
+    let flow_state = |site: &'static str| {
+        let c = &c;
+        async move {
+            match last_val(c, &format!("wy/{site}/dataflows/local")).await {
+                Some(Value::Map(v)) => v.get("state").cloned(),
+                _ => None,
+            }
+        }
+    };
+    for site in ["edge", "side"] {
+        let args = Value::Map(BTreeMap::from([("def".to_owned(), local.clone())]));
+        root.invoke(&format!("wy/{site}/dataflows"), "deploy", args)
+            .await
+            .unwrap_or_else(|e| panic!("deploy local on {site}: {e}"));
+        eventually(&format!("{site}'s local flow runs"), 20, || async {
+            (flow_state(site).await == Some(Value::UInt(0))).then_some(())
+        })
+        .await;
+    }
+    let publish = |v: u64| {
+        Value::Map(BTreeMap::from([
+            ("path".to_owned(), Value::from("fleet/limit")),
+            ("value".to_owned(), Value::UInt(v)),
+        ]))
+    };
+    for (id, site, v) in [("se", "edge", 7), ("ss", "side", 8)] {
+        let def = action_flow(id, &format!("wy/{site}/storage"), "publish", publish(v));
+        deploy(&root, def)
+            .await
+            .unwrap_or_else(|e| panic!("deploy {id}: {e}"));
+        let df = format!("d{id}");
+        let def = action_flow(
+            &df,
+            &format!("wy/{site}/dataflows/local"),
+            "stop",
+            Value::Map(BTreeMap::new()),
+        );
+        deploy(&root, def)
+            .await
+            .unwrap_or_else(|e| panic!("deploy {df}: {e}"));
+    }
+    eventually("central's flow publishes in edge's storage", 30, || async {
+        (last_val(&c, "wy/edge/storage/fleet/limit").await == Some(Value::UInt(7))).then_some(())
+    })
+    .await;
+    eventually("central's flow stops edge's local flow", 30, || async {
+        (flow_state("edge").await == Some(Value::UInt(1))).then_some(())
+    })
+    .await;
+    for id in ["se", "dse"] {
+        eventually(&format!("{id}'s commands answered"), 20, || async {
+            (flow_commands(&c, id, "ok").await > 0).then_some(())
+        })
+        .await;
+    }
+    for id in ["ss", "dss"] {
+        eventually(&format!("side refuses {id}"), 20, || async {
+            (flow_commands(&c, id, "error").await > 0).then_some(())
+        })
+        .await;
+        assert_eq!(flow_commands(&c, id, "ok").await, 0, "{id}");
+        assert_eq!(flow_commands(&c, id, "refused").await, 0, "{id}");
+    }
+    assert_eq!(last_val(&c, "wy/side/storage/fleet/limit").await, None);
+    assert_eq!(flow_state("side").await, Some(Value::UInt(0)));
+    // never a deploy below, nor another section of it; and still no config on the own site,
+    // in the storage and the flows too
+    for (id, target, action, why) in [
+        (
+            "x1",
+            "wy/edge/dataflows",
+            "deploy",
+            "only starts, stops, reloads",
+        ),
+        (
+            "x2",
+            "wy/edge/dataflows/local",
+            "trigger",
+            "only starts, stops, reloads",
+        ),
+        (
+            "x3",
+            "wy/edge/dataflows/local",
+            "rollback",
+            "only starts, stops, reloads",
+        ),
+        (
+            "x4",
+            "wy/edge/upstream/central",
+            "remove",
+            "only an action of sys",
+        ),
+        ("x5", "wy/edge/pub/m", "edit", "only an action of sys"),
+        ("x6", "wy/central/storage", "publish", "sites below"),
+        ("x7", "wy/central/dataflows/fe", "stop", "sites below"),
+    ] {
+        let e = deploy(&root, action_flow(id, target, action, publish(1)))
+            .await
+            .expect_err(id);
+        assert!(e.to_string().contains(why), "{id}: {e}");
+    }
+
     // the deployer's re-check: a user deploys, then loses config on edge
     let ops = login("ops", "ops-password-2026").await;
     deploy(&ops, config_flow("fr", "wy/edge/sys/history", "g_ops"))
@@ -2309,7 +2425,7 @@ async fn flows_configure_brokers_below() {
     .await;
     // the key leaves `flow_config` with the last such flow: the others removed, `fe`
     // redeployed without config targets
-    for id in ["fp", "fs", "ff", "le", "ls", "fr"] {
+    for id in ["fp", "fs", "ff", "le", "ls", "fr", "se", "ss", "dse", "dss"] {
         root.invoke(
             &format!("wy/central/dataflows/{id}"),
             "remove",
