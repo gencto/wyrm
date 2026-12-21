@@ -699,6 +699,21 @@ fn parse_attach(
 }
 
 impl Template {
+    /// A template's `title`: only on a platform that has titles, and bounded.
+    fn title_of(f: &Form, kind: Kind) -> Result<String, ModelError> {
+        let title = f.text("title")?.unwrap_or_default();
+        if !title.is_empty() && !kind.titles {
+            return Err(ModelError::NotFor {
+                field: "title",
+                platform: kind.display,
+            });
+        }
+        if title.len() > MAX_TITLE {
+            return Err(ModelError::TitleLong);
+        }
+        Ok(title)
+    }
+
     pub fn parse(name: &str, kind: Kind, m: &Map) -> Result<Self, ModelError> {
         check_name(name, "name")?;
         let f = Form(m);
@@ -714,16 +729,7 @@ impl Template {
                 .filter(|x| kind.formats().contains(x))
                 .ok_or(ModelError::FormatOfPlatform)?,
         };
-        let title = f.text("title")?.unwrap_or_default();
-        if !title.is_empty() && !kind.titles {
-            return Err(ModelError::NotFor {
-                field: "title",
-                platform: kind.display,
-            });
-        }
-        if title.len() > MAX_TITLE {
-            return Err(ModelError::TitleLong);
-        }
+        let title = Self::title_of(&f, kind)?;
         let text = f.text("text")?.unwrap_or_default();
         if text.len() > MAX_TEMPLATE_TEXT {
             return Err(ModelError::TextLong);
