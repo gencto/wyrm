@@ -7,8 +7,16 @@
 
 use wyrm_core::Value;
 
-/// Names a template may use without passing them.
-pub const BUILTINS: [&str; 3] = ["site", "bot", "now"];
+use crate::error::{MapError, RenderError};
+
+wyrm_core::name_enum! {
+    /// Names a template may use without passing them.
+    pub enum Builtin as "built-in" without codec {
+        Site => "site",
+        Bot => "bot",
+        Now => "now",
+    }
+}
 
 /// How a filled-in value is escaped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +74,7 @@ pub fn escape(s: &str, how: Escape) -> String {
 }
 
 /// A variable name: `[a-z_][a-z0-9_]*`, at most 32 bytes.
-pub fn check_var(n: &str) -> Result<(), String> {
+pub fn check_var(n: &str) -> Result<(), RenderError> {
     let ok = !n.is_empty()
         && n.len() <= 32
         && n.bytes()
@@ -75,7 +83,7 @@ pub fn check_var(n: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!("{n:?}: a name of a-z, 0-9 and _"))
+        Err(RenderError::Var(n.to_owned()))
     }
 }
 
@@ -102,36 +110,30 @@ pub const MAX_MAP_PAIRS: usize = 16;
 pub const MAX_MAP_BYTES: usize = 256;
 
 impl ValueMap {
-    fn parse(spec: &str, whole: &str) -> Result<Self, String> {
-        let bad = |why: &str| format!("{{{{{whole}}}}}: {why}");
+    fn parse(spec: &str, whole: &str) -> Result<Self, RenderError> {
+        let bad = |why: MapError| RenderError::Map(whole.to_owned(), why);
         if spec.len() > MAX_MAP_BYTES {
-            return Err(bad(&format!(
-                "a value map is at most {MAX_MAP_BYTES} bytes"
-            )));
+            return Err(bad(MapError::Bytes));
         }
         let mut m = ValueMap::default();
         for pair in spec.split(',') {
-            let (k, v) = pair
-                .split_once('=')
-                .ok_or_else(|| bad("a value map is key=value pairs, comma separated"))?;
+            let (k, v) = pair.split_once('=').ok_or_else(|| bad(MapError::Pair))?;
             let (k, v) = (k.trim(), v.trim());
             if k.is_empty() || v.contains(['=', '{', '}']) || k.contains(['{', '}']) {
-                return Err(bad("a key and a value without = or braces"));
+                return Err(bad(MapError::Chars));
             }
             if k == "*" {
                 if m.other.replace(v.to_owned()).is_some() {
-                    return Err(bad("one * in a value map"));
+                    return Err(bad(MapError::Stars));
                 }
             } else if m.pairs.iter().any(|(x, _)| x == k) {
-                return Err(bad(&format!("{k} twice in a value map")));
+                return Err(bad(MapError::Twice(k.to_owned())));
             } else {
                 m.pairs.push((k.to_owned(), v.to_owned()));
             }
         }
         if m.pairs.len() + usize::from(m.other.is_some()) > MAX_MAP_PAIRS {
-            return Err(bad(&format!(
-                "at most {MAX_MAP_PAIRS} pairs in a value map"
-            )));
+            return Err(bad(MapError::Pairs));
         }
         Ok(m)
     }
@@ -145,7 +147,7 @@ impl ValueMap {
     }
 }
 
-fn parse_full(inner: &str) -> Result<(String, Modifier, Option<ValueMap>), String> {
+fn parse_full(inner: &str) -> Result<(String, Modifier, Option<ValueMap>), RenderError> {
     let whole = inner.trim();
     let (base, map) = match whole.split_once('|') {
         Some((b, m)) => (b, Some(ValueMap::parse(m, whole)?)),
@@ -155,14 +157,14 @@ fn parse_full(inner: &str) -> Result<(String, Modifier, Option<ValueMap>), Strin
     Ok((name, m, map))
 }
 
-fn parse_one(inner: &str) -> Result<(String, Modifier), String> {
+fn parse_one(inner: &str) -> Result<(String, Modifier), RenderError> {
     let inner = inner.trim();
     let (name, m) = if let Some((n, d)) = inner.split_once(":.") {
         let d: u8 = d
             .parse()
             .ok()
             .filter(|d| *d <= 9)
-            .ok_or_else(|| format!("{{{{{inner}}}}}: :.N with N 0…9"))?;
+            .ok_or_else(|| RenderError::Decimals(inner.to_owned()))?;
         (n, Modifier::Decimals(d))
     } else if let Some(n) = inner.strip_suffix(".q") {
         (n, Modifier::Quality)
@@ -171,17 +173,19 @@ fn parse_one(inner: &str) -> Result<(String, Modifier), String> {
     } else {
         (inner, Modifier::None)
     };
-    check_var(name).map_err(|e| format!("placeholder {e}"))?;
+    if check_var(name).is_err() {
+        return Err(RenderError::Placeholder(name.to_owned()));
+    }
     Ok((name.to_owned(), m))
 }
 
 /// The placeholders of `text`, in order.
-pub fn placeholders(text: &str) -> Result<Vec<(String, Modifier)>, String> {
+pub fn placeholders(text: &str) -> Result<Vec<(String, Modifier)>, RenderError> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(i) = rest.find("{{") {
         let after = &rest[i + 2..];
-        let j = after.find("}}").ok_or("a {{ without its }}")?;
+        let j = after.find("}}").ok_or(RenderError::Open)?;
         let (name, m, _) = parse_full(&after[..j])?;
         out.push((name, m));
         rest = &after[j + 2..];
@@ -195,13 +199,13 @@ pub fn render(
     text: &str,
     how: Escape,
     lookup: &dyn Fn(&str, &Modifier) -> Option<String>,
-) -> Result<String, String> {
+) -> Result<String, RenderError> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("{{") {
         out.push_str(&rest[..i]);
         let after = &rest[i + 2..];
-        let j = after.find("}}").ok_or("a {{ without its }}")?;
+        let j = after.find("}}").ok_or(RenderError::Open)?;
         let (name, m, map) = parse_full(&after[..j])?;
         if let Some(v) = lookup(&name, &m) {
             let v = match &map {

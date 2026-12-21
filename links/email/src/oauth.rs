@@ -55,7 +55,7 @@ pub fn access_token(host: &mut dyn Host, s: &mut Session<'_>) -> Result<(String,
         .map(|(k, v)| format!("{k}={}", percent_encode(v)))
         .collect::<Vec<_>>()
         .join("&");
-    let ep = parse_api(&field("token_url")).map_err(Fail::Auth)?;
+    let ep = parse_api(&field("token_url")).map_err(|e| Fail::Auth(e.to_string()))?;
     // the identity provider is trusted by the system roots, not the SMTP server's CA
     let mut http = HttpClient::new(ep.tls, ep.host.clone(), ep.port, None, s.timeout_ms);
     let path = if ep.base.is_empty() { "/" } else { &ep.base };

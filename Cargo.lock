@@ -7962,6 +7962,7 @@ name = "wyrm-messenger"
 version = "0.4.1"
 dependencies = [
  "serde_json",
+ "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-history-sync",
  "wyrm-link-api",

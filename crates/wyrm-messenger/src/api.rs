@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 use wyrm_core::Value;
 use wyrm_link_api::Host;
 
+use crate::error::{ModelError, RawError};
 use crate::model::{BotDef, Button, Endpoint, Format, Map};
 use crate::render::Escape;
 
@@ -350,7 +351,7 @@ pub struct Platform {
     /// Bots have a login `user` and a sender `from` (email).
     pub sender: bool,
     /// The bot's `api_url` as an endpoint (`model::parse_api` for HTTPS APIs).
-    pub parse_api: fn(&str) -> Result<Endpoint, String>,
+    pub parse_api: fn(&str) -> Result<Endpoint, ModelError>,
     /// The platform's own transport; `None` is the core's HTTPS client (JSON `POST`).
     pub deliver: Option<Deliver>,
     /// Templates' `blocks`: what they are, how values are escaped in them, the JSON's shape.
@@ -441,39 +442,40 @@ impl Platform {
     }
 
     /// `send_raw`'s check of the name: a plain name the platform lists.
-    pub fn raw_method_allowed(&self, method: &str) -> Result<&'static RawMethod, String> {
+    pub fn raw_method_allowed(&self, method: &str) -> Result<&'static RawMethod, RawError> {
         let plain = !method.is_empty()
             && method.len() <= 64
             && method
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_');
         if !plain {
-            return Err(format!("method {method:?}: a plain method name"));
+            return Err(RawError::MethodName(method.to_owned()));
         }
         self.raw_methods
             .iter()
             .find(|m| m.name == method)
-            .ok_or_else(|| format!("method {method}: not offered by send_raw (ADR 0039)"))
+            .ok_or_else(|| RawError::Method(method.to_owned()))
     }
 
     /// The chats a raw request of `m` names, each to be checked against the known chats: every
     /// chat param `m` needs must be there, every other chat param that is there is named too,
     /// and a refused param or a chat param that is no string or number refuses the request.
-    pub fn raw_chats(&self, m: &RawMethod, params: &Json) -> Result<Vec<String>, String> {
+    pub fn raw_chats(&self, m: &RawMethod, params: &Json) -> Result<Vec<String>, RawError> {
         let Json::Object(o) = params else {
-            return Err("params: a JSON object".into());
+            return Err(RawError::Params);
         };
         if let Some(p) = self.raw_refused_params.iter().find(|p| o.contains_key(**p)) {
-            return Err(format!(
-                "params: {p} is not offered by send_raw (its chat cannot be checked)"
-            ));
+            return Err(RawError::Refused(p));
         }
         if let Some(p) = m
             .chats
             .iter()
             .find(|p| matches!(o.get(**p), None | Some(Json::Null)))
         {
-            return Err(format!("params: {} needs {p} (a recipient's chat)", m.name));
+            return Err(RawError::Needs {
+                method: m.name,
+                param: p,
+            });
         }
         let mut chats = Vec::new();
         for p in self.raw_chat_params.iter().chain(m.chats) {
@@ -481,7 +483,7 @@ impl Platform {
             match text_of(v) {
                 Some(c) if !chats.contains(&c) => chats.push(c),
                 Some(_) => {}
-                None => return Err(format!("params: {p}: one chat, a string or a number")),
+                None => return Err(RawError::Chat(p)),
             }
         }
         Ok(chats)

@@ -29,6 +29,7 @@ use wyrm_core::weburl::Url;
 use wyrm_messenger::api::{
     BlocksShape, BotField, Chat, Extra, Fail, Platform, SecretField, Update,
 };
+use wyrm_messenger::error::ModelError;
 use wyrm_messenger::model::{check_net, loopback, parse_api, BotDef, Endpoint, Format, Map};
 use wyrm_messenger::render::Escape;
 use wyrm_messenger::Messenger;
@@ -64,7 +65,7 @@ pub const EMAIL: Platform = Platform {
     url_token: false,
     titles: true,
     sender: true,
-    parse_api: parse_smtp,
+    parse_api: |url| parse_smtp(url).map_err(ModelError::Platform),
     deliver: Some(smtp::deliver),
     blocks_about: "",
     blocks_escape: Escape::None,
@@ -193,7 +194,7 @@ fn check_bot(def: &BotDef, net: Option<&str>, params: &Map) -> Result<(), String
             if url.is_empty() {
                 return Err("token_url: required for xoauth2".into());
             }
-            let ep = parse_api(url).map_err(|e| e.replace("api_url", "token_url"))?;
+            let ep = parse_api(url).map_err(|e| e.to_string().replace("api_url", "token_url"))?;
             if let Some(net) = net {
                 check_net(net, &ep)?;
             }

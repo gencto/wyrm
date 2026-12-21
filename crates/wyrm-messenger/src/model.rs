@@ -11,6 +11,7 @@ use wyrm_link_api::net::NetPolicy;
 
 use crate::api::Platform;
 use crate::decode;
+use crate::error::{FieldError, KeyError, ModelError};
 use crate::render;
 
 pub type Map = BTreeMap<String, Value>;
@@ -81,71 +82,76 @@ pub struct Form<'a>(pub &'a Map);
 
 impl Form<'_> {
     /// Text, `None` when absent, null or empty.
-    pub fn text(&self, k: &str) -> Result<Option<String>, String> {
+    pub fn text(&self, k: &str) -> Result<Option<String>, FieldError> {
         match decode::field::<decode::FormText>(self.0, k) {
             Ok(t) => Ok(t.and_then(|t| t.0)),
-            Err(_) => Err(format!("{k}: text")),
+            Err(_) => Err(FieldError::Text(k.to_owned())),
         }
     }
 
     /// A typed enum (spec 02): its index in [names], the list the action's
     /// meta declares in that order, or the name itself (a store, an import,
     /// a hand-written plan). `None` when absent, null or empty.
-    pub fn choice(&self, k: &str, names: &[&str]) -> Result<Option<String>, String> {
+    pub fn choice(&self, k: &str, names: &[&str]) -> Result<Option<String>, FieldError> {
         wyrm_link_api::args::enum_name(self.0.get(k), names)
             .map(|n| n.map(str::to_owned))
-            .map_err(|e| format!("{k}: {e}"))
+            .map_err(|e| FieldError::Choice(k.to_owned(), e))
     }
 
-    pub fn required(&self, k: &str) -> Result<String, String> {
-        self.text(k)?.ok_or_else(|| format!("{k}: required"))
+    pub fn required(&self, k: &str) -> Result<String, FieldError> {
+        self.text(k)?
+            .ok_or_else(|| FieldError::Required(k.to_owned()))
     }
 
-    pub fn uint(&self, k: &str, default: u64, lo: u64, hi: u64) -> Result<u64, String> {
+    pub fn uint(&self, k: &str, default: u64, lo: u64, hi: u64) -> Result<u64, FieldError> {
         let v = match decode::field::<decode::FormUint>(self.0, k) {
             Ok(n) => n.and_then(|n| n.0).unwrap_or(default),
-            Err(Fault::Int(e)) => return Err(format!("{k}: a whole number ({e})")),
-            Err(_) => return Err(format!("{k}: a whole number")),
+            Err(Fault::Int(e)) => return Err(FieldError::Int(k.to_owned(), e)),
+            Err(_) => return Err(FieldError::Whole(k.to_owned())),
         };
         if v < lo || v > hi {
-            return Err(format!("{k}: {lo}…{hi}"));
+            return Err(FieldError::Range {
+                key: k.to_owned(),
+                lo,
+                hi,
+            });
         }
         Ok(v)
     }
 
-    pub fn flag(&self, k: &str, default: bool) -> Result<bool, String> {
+    pub fn flag(&self, k: &str, default: bool) -> Result<bool, FieldError> {
         match decode::field::<decode::Flag>(self.0, k) {
             Ok(f) => Ok(f.and_then(|f| f.0).unwrap_or(default)),
-            Err(_) => Err(format!("{k}: true or false")),
+            Err(_) => Err(FieldError::Flag(k.to_owned())),
         }
     }
 
     /// A list given as an array of text or as text with one item per line or comma.
-    pub fn list(&self, k: &str) -> Result<Vec<String>, String> {
+    pub fn list(&self, k: &str) -> Result<Vec<String>, FieldError> {
         match decode::field::<decode::TextList>(self.0, k) {
             Ok(l) => Ok(l.map(|l| l.0).unwrap_or_default()),
-            Err(_) => Err(format!("{k}: a list of text")),
+            Err(_) => Err(FieldError::List(k.to_owned())),
         }
     }
 
     /// Lines of text (empty ones dropped), for buttons and value bindings.
-    pub fn lines(&self, k: &str) -> Result<Vec<String>, String> {
+    pub fn lines(&self, k: &str) -> Result<Vec<String>, FieldError> {
         match decode::field::<decode::Lines>(self.0, k) {
             Ok(l) => Ok(l.map(|l| l.0).unwrap_or_default()),
-            Err(_) => Err(format!("{k}: lines of text")),
+            Err(_) => Err(FieldError::Lines(k.to_owned())),
         }
     }
 
-    pub fn reject_unknown(&self, known: &[&str]) -> Result<(), String> {
+    pub fn reject_unknown(&self, known: &[&str]) -> Result<(), FieldError> {
         match self.0.keys().find(|k| !known.contains(&k.as_str())) {
-            Some(k) => Err(format!("{k}: unknown")),
+            Some(k) => Err(FieldError::Unknown(k.clone())),
             None => Ok(()),
         }
     }
 }
 
 /// A node name: one lowercase segment.
-pub fn check_name(n: &str, what: &str) -> Result<(), String> {
+pub fn check_name(n: &str, what: &str) -> Result<(), ModelError> {
     let ok = !n.is_empty()
         && n.len() <= 48
         && n.bytes()
@@ -154,29 +160,30 @@ pub fn check_name(n: &str, what: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!(
-            "{what} {n:?}: 1–48 of a-z, 0-9, _ and -, starting with a letter or a digit"
-        ))
+        Err(ModelError::Name {
+            what: what.to_owned(),
+            name: n.to_owned(),
+        })
     }
 }
 
 /// A full node key, `wy/<site>/<section>[/…]`, no wildcards.
-pub fn check_key(k: &str) -> Result<(), String> {
+pub fn check_key(k: &str) -> Result<(), KeyError> {
     let rest = k
         .strip_prefix("wy/")
-        .ok_or_else(|| format!("{k}: a full key, wy/<site>/…"))?;
+        .ok_or_else(|| KeyError::NotFull(k.to_owned()))?;
     let segs: Vec<&str> = rest.split('/').collect();
     if segs.len() < 2 {
-        return Err(format!("{k}: at least wy/<site>/<section>"));
+        return Err(KeyError::NoSection(k.to_owned()));
     }
     if segs
         .iter()
         .any(|s| s.is_empty() || s.contains(['*', '$', '~', '?', '#']) || *s == "." || *s == "..")
     {
-        return Err(format!("{k}: a plain node key"));
+        return Err(KeyError::NotPlain(k.to_owned()));
     }
     if k.len() > 512 {
-        return Err("a key over 512 bytes".into());
+        return Err(KeyError::TooLong);
     }
     Ok(())
 }
@@ -195,13 +202,11 @@ pub fn loopback(host: &str) -> bool {
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-pub fn parse_api(url: &str) -> Result<Endpoint, String> {
+pub fn parse_api(url: &str) -> Result<Endpoint, ModelError> {
     let (tls, host, port, base) =
-        wyrm_history_sync::http::parse_url(url).map_err(|e| format!("api_url: {e}"))?;
+        wyrm_history_sync::http::parse_url(url).map_err(ModelError::ApiUrl)?;
     if !tls && !loopback(&host) {
-        return Err(
-            "api_url: https only (http only to loopback, for a local Bot API server)".into(),
-        );
+        return Err(ModelError::ApiPlain);
     }
     Ok(Endpoint {
         tls,
@@ -212,8 +217,8 @@ pub fn parse_api(url: &str) -> Result<Endpoint, String> {
 }
 
 /// The endpoint is in the link's `net` allowlist (text, ADR 0012 syntax).
-pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), String> {
-    let policy = NetPolicy::parse(net).map_err(|e| format!("net: {e}"))?;
+pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), ModelError> {
+    let policy = NetPolicy::parse(net).map_err(ModelError::NetPolicy)?;
     let ok = match ep.host.parse::<IpAddr>() {
         Ok(ip) => policy.allows(ip, ep.port),
         Err(_) if ep.host == "localhost" => {
@@ -228,10 +233,10 @@ pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!(
-            "{}:{} is not in the link's net allowlist: add `{}:{}` to the link's net",
-            ep.host, ep.port, ep.host, ep.port
-        ))
+        Err(ModelError::NetNotAllowed {
+            host: ep.host.clone(),
+            port: ep.port,
+        })
     }
 }
 
@@ -263,20 +268,24 @@ pub struct BotDef {
     pub more: BTreeMap<String, String>,
 }
 
-pub const BOT_FIELDS: [&str; 12] = [
-    "enabled",
-    "api_url",
-    "ca_pem",
-    "timeout_ms",
-    "format",
-    "commands",
-    "poll_s",
-    "leave_unknown",
-    "rate_per_min",
-    "queue_max",
-    "user",
-    "from",
-];
+wyrm_core::name_enum! {
+    /// The fields of a bot's form that every platform has; a platform adds
+    /// [`crate::api::Extra::bot_fields`].
+    pub enum BotFormField as "bot field" without codec {
+        Enabled => "enabled",
+        ApiUrl => "api_url",
+        CaPem => "ca_pem",
+        TimeoutMs => "timeout_ms",
+        Format => "format",
+        Commands => "commands",
+        PollS => "poll_s",
+        LeaveUnknown => "leave_unknown",
+        RatePerMin => "rate_per_min",
+        QueueMax => "queue_max",
+        User => "user",
+        From => "from",
+    }
+}
 
 /// An email address as a recipient or a sender may name it: `local@domain`, printable ASCII,
 /// nothing that could end a header or an SMTP command (no space, `<`, `>`, `,`, `;`, `"`).
@@ -307,11 +316,11 @@ pub fn file_name_ok(n: &str) -> bool {
 }
 
 /// The error of a file name that is not [`file_name_ok`].
-pub fn file_name_error(n: &str) -> String {
-    format!("file name {n:?}: 1–100 letters, digits, ., _ or -, not starting with a dot")
+pub fn file_name_error(n: &str) -> ModelError {
+    ModelError::FileName(n.to_owned())
 }
 
-fn check_file_name(n: &str) -> Result<(), String> {
+fn check_file_name(n: &str) -> Result<(), ModelError> {
     if file_name_ok(n) {
         Ok(())
     } else {
@@ -357,12 +366,12 @@ impl BotDef {
         kind: Kind,
         m: &Map,
         link: Option<&LinkCtx<'_>>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ModelError> {
         check_name(name, "name")?;
         let net = link.and_then(|l| l.net);
         let f = Form(m);
         let extra = &kind.extra;
-        let known: Vec<&str> = BOT_FIELDS
+        let known: Vec<&str> = BotFormField::NAMES
             .iter()
             .copied()
             .chain(extra.bot_fields.iter().map(|b| b.name))
@@ -381,7 +390,7 @@ impl BotDef {
             if let Some(v) = v {
                 let ok = v.len() <= MAX_FIELD && !v.chars().any(char::is_control);
                 if !ok {
-                    return Err(format!("{}: one line of at most {MAX_FIELD} bytes", b.name));
+                    return Err(ModelError::FieldLine(b.name));
                 }
                 more.insert(b.name.to_owned(), v);
             }
@@ -399,33 +408,32 @@ impl BotDef {
                 .filter(|x| kind.formats().contains(x))
                 .ok_or_else(|| {
                     let names: Vec<&str> = kind.formats().iter().map(|x| x.name()).collect();
-                    format!("format: one of {}", names.join(", "))
+                    ModelError::FormatOneOf(names.join(", "))
                 })?,
         };
         let commands = f.flag("commands", kind.inbound)?;
         if commands && !kind.inbound {
-            return Err(format!(
-                "commands: {} bots only send (ADR 0039)",
-                kind.display
-            ));
+            return Err(ModelError::SendOnly(kind.display));
         }
         let user = f.text("user")?.map(|u| u.trim().to_owned());
         let from = f.text("from")?.map(|u| u.trim().to_owned());
         if kind.sender {
             match &from {
                 Some(a) if is_address(a) => {}
-                Some(_) => return Err("from: an email address (name@example.com)".into()),
-                None => return Err("from: required (the sender's address)".into()),
+                Some(_) => return Err(ModelError::FromAddress),
+                None => return Err(ModelError::FromRequired),
             }
             if let Some(u) = &user {
                 let ok = !u.is_empty() && u.len() <= 256 && u.bytes().all(|b| b.is_ascii_graphic());
                 if !ok {
-                    return Err("user: the login, printable, no spaces".into());
+                    return Err(ModelError::UserLogin);
                 }
             }
         } else if user.is_some() || from.is_some() {
-            return Err(format!("user, from: not for {}", kind.display));
+            return Err(ModelError::NoSender(kind.display));
         }
+        let timeout_ms = u32::try_from(f.uint("timeout_ms", 3000, 500, 8000)?)
+            .map_err(|_range| FieldError::Whole("timeout_ms".to_owned()))?;
         Ok(Self {
             name: name.to_owned(),
             kind,
@@ -435,7 +443,7 @@ impl BotDef {
             api_url,
             endpoint,
             ca_pem: f.text("ca_pem")?,
-            timeout_ms: f.uint("timeout_ms", 3000, 500, 8000)? as u32,
+            timeout_ms,
             format,
             commands,
             poll_s: f.uint("poll_s", 3, 1, 300)?,
@@ -444,9 +452,9 @@ impl BotDef {
             queue_max: f.uint("queue_max", 500, 1, 5000)?,
             more,
         })
-        .and_then(|def| {
+        .and_then(|def: Self| {
             if let Some(l) = link {
-                (extra.check_bot)(&def, l.net, l.params)?;
+                (extra.check_bot)(&def, l.net, l.params).map_err(ModelError::Platform)?;
             }
             Ok(def)
         })
@@ -456,6 +464,12 @@ impl BotDef {
         let mut m = Map::new();
         m.insert("name".into(), Value::Str(self.name.clone()));
         m.insert("kind".into(), Value::Str(self.kind.name.into()));
+        self.put_fields(&mut m);
+        Value::Map(m)
+    }
+
+    /// The fields of a form into `m`.
+    fn put_fields(&self, m: &mut Map) {
         m.insert("enabled".into(), Value::Bool(self.enabled));
         m.insert("api_url".into(), Value::Str(self.api_url.clone()));
         if let Some(c) = &self.ca_pem {
@@ -476,32 +490,21 @@ impl BotDef {
         for (k, v) in &self.more {
             m.insert(k.clone(), Value::Str(v.clone()));
         }
-        Value::Map(m)
     }
 
     /// The editable fields (what an Edit form starts from).
     pub fn fields(&self) -> Map {
-        let Value::Map(mut m) = self.to_value() else {
-            return Map::new();
-        };
-        m.remove("name");
-        m.remove("kind");
+        let mut m = Map::new();
+        self.put_fields(&mut m);
         m
     }
 
-    pub fn from_value(v: &Value, kind: Kind) -> Result<Self, String> {
-        let Value::Map(m) = v else {
-            return Err("bot: not a map".into());
-        };
-        let f = Form(m);
-        let name = f.required("name")?;
-        if f.required("kind")? != kind.name {
-            return Err(format!("bot: not a {} bot", kind.display));
+    pub fn from_value(v: &Value, kind: Kind) -> Result<Self, ModelError> {
+        let (s, platform) = decode::stored_bot(v)?;
+        if platform != kind.name {
+            return Err(ModelError::OtherPlatform(kind.display));
         }
-        let mut rest = m.clone();
-        rest.remove("name");
-        rest.remove("kind");
-        Self::parse(&name, kind, &rest, None)
+        Self::parse(&s.name, kind, &s.fields, None)
     }
 }
 
@@ -519,25 +522,30 @@ pub struct Recipient {
     pub silent: bool,
 }
 
-pub const RECIPIENT_FIELDS: [&str; 4] = ["chat", "thread", "commands", "silent"];
+wyrm_core::name_enum! {
+    /// The fields of a recipient's form.
+    pub enum RecipientField as "recipient field" without codec {
+        Chat => "chat",
+        Thread => "thread",
+        Commands => "commands",
+        Silent => "silent",
+    }
+}
 
 impl Recipient {
-    pub fn parse(name: &str, kind: Kind, m: &Map) -> Result<Self, String> {
+    pub fn parse(name: &str, kind: Kind, m: &Map) -> Result<Self, ModelError> {
         check_name(name, "name")?;
         let f = Form(m);
-        f.reject_unknown(&RECIPIENT_FIELDS)?;
+        f.reject_unknown(RecipientField::NAMES)?;
         let chat = f.required("chat")?.trim().to_owned();
         check_chat(kind, &chat)?;
         let thread = f.text("thread")?.map(|t| t.trim().to_owned());
         if let Some(t) = &thread {
-            (kind.check_thread)(t)?;
+            (kind.check_thread)(t).map_err(ModelError::Platform)?;
         }
         let commands = f.flag("commands", false)?;
         if commands && !kind.inbound {
-            return Err(format!(
-                "commands: {} bots only send (ADR 0039)",
-                kind.display
-            ));
+            return Err(ModelError::SendOnly(kind.display));
         }
         Ok(Self {
             name: name.to_owned(),
@@ -564,14 +572,9 @@ impl Recipient {
         Value::Map(self.to_map())
     }
 
-    pub fn from_value(v: &Value, kind: Kind) -> Result<Self, String> {
-        let Value::Map(m) = v else {
-            return Err("recipient: not a map".into());
-        };
-        let name = Form(m).required("name")?;
-        let mut rest = m.clone();
-        rest.remove("name");
-        Self::parse(&name, kind, &rest)
+    pub fn from_value(v: &Value, kind: Kind) -> Result<Self, ModelError> {
+        let s = decode::stored("recipient", v)?;
+        Self::parse(&s.name, kind, &s.fields)
     }
 
     /// The paired user a `user:<name>` recipient names.
@@ -580,17 +583,14 @@ impl Recipient {
     }
 }
 
-pub fn check_chat(kind: Kind, chat: &str) -> Result<(), String> {
+pub fn check_chat(kind: Kind, chat: &str) -> Result<(), ModelError> {
     if let Some(u) = chat.strip_prefix("user:") {
         if !kind.inbound {
-            return Err(format!(
-                "chat: user:<name> is for paired users; {} bots have none",
-                kind.display
-            ));
+            return Err(ModelError::NoPairedUsers(kind.display));
         }
         return check_name(u, "chat user");
     }
-    (kind.check_chat)(chat)
+    (kind.check_chat)(chat).map_err(ModelError::Platform)
 }
 
 // ---------- template ----------
@@ -639,10 +639,26 @@ pub struct Template {
     pub attach: Vec<(String, String)>,
 }
 
-pub const TEMPLATE_FIELDS: [&str; 15] = [
-    "kind", "format", "title", "text", "media", "lat", "lon", "buttons", "blocks", "to", "silent",
-    "protect", "preview", "values", "attach",
-];
+wyrm_core::name_enum! {
+    /// The fields of a template's form.
+    pub enum TemplateField as "template field" without codec {
+        Kind => "kind",
+        Format => "format",
+        Title => "title",
+        Text => "text",
+        Media => "media",
+        Lat => "lat",
+        Lon => "lon",
+        Buttons => "buttons",
+        Blocks => "blocks",
+        To => "to",
+        Silent => "silent",
+        Protect => "protect",
+        Preview => "preview",
+        Values => "values",
+        Attach => "attach",
+    }
+}
 
 wyrm_core::name_enum! {
     /// The arguments of a send that carry a file on platforms with attachments.
@@ -657,59 +673,60 @@ fn parse_attach(
     f: &Form<'_>,
     kind: Kind,
     values: &[(String, String)],
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String)>, ModelError> {
     let mut attach = Vec::new();
     for line in f.lines("attach")? {
         if !kind.extra.attachments {
-            return Err(format!("attach: {} messages carry no files", kind.display));
+            return Err(ModelError::NoFiles(kind.display));
         }
         let (file, alias) = line
             .split_once('=')
-            .ok_or_else(|| format!("attach: {line:?}: file name = alias"))?;
+            .ok_or_else(|| ModelError::AttachLine(line.clone()))?;
         let (file, alias) = (file.trim(), alias.trim());
-        check_file_name(file).map_err(|e| format!("attach: {e}"))?;
+        check_file_name(file).map_err(|e| e.within("attach"))?;
         if !values.iter().any(|(a, _)| a == alias) {
-            return Err(format!(
-                "attach: {alias} is none of the template's values (alias = wy/<site>/…)"
-            ));
+            return Err(ModelError::AttachAlias(alias.to_owned()));
         }
         if attach.iter().any(|(f, _): &(String, String)| f == file) {
-            return Err(format!("attach: {file} twice"));
+            return Err(ModelError::AttachTwice(file.to_owned()));
         }
         attach.push((file.to_owned(), alias.to_owned()));
     }
     if attach.len() > MAX_ATTACHMENTS {
-        return Err(format!("attach: at most {MAX_ATTACHMENTS} files"));
+        return Err(ModelError::AttachMany);
     }
     Ok(attach)
 }
 
 impl Template {
-    pub fn parse(name: &str, kind: Kind, m: &Map) -> Result<Self, String> {
+    pub fn parse(name: &str, kind: Kind, m: &Map) -> Result<Self, ModelError> {
         check_name(name, "name")?;
         let f = Form(m);
-        f.reject_unknown(&TEMPLATE_FIELDS)?;
+        f.reject_unknown(TemplateField::NAMES)?;
         let kinds: Vec<&str> = MsgKind::ALL.iter().map(|k| k.name()).collect();
         let msg = match f.choice("kind", &kinds)? {
             None => MsgKind::Text,
-            Some(s) => MsgKind::from_name(&s).ok_or("kind: text, photo, document or location")?,
+            Some(s) => MsgKind::from_name(&s).ok_or(ModelError::MsgKind)?,
         };
         let format = match f.choice("format", &kind.format_names())? {
             None => kind.default_format(),
             Some(s) => Format::from_name(&s)
                 .filter(|x| kind.formats().contains(x))
-                .ok_or("format: not for this bot's platform")?,
+                .ok_or(ModelError::FormatOfPlatform)?,
         };
         let title = f.text("title")?.unwrap_or_default();
         if !title.is_empty() && !kind.titles {
-            return Err(format!("title: not for {}", kind.display));
+            return Err(ModelError::NotFor {
+                field: "title",
+                platform: kind.display,
+            });
         }
         if title.len() > MAX_TITLE {
-            return Err(format!("title: at most {MAX_TITLE} bytes"));
+            return Err(ModelError::TitleLong);
         }
         let text = f.text("text")?.unwrap_or_default();
         if text.len() > MAX_TEMPLATE_TEXT {
-            return Err(format!("text: at most {MAX_TEMPLATE_TEXT} bytes"));
+            return Err(ModelError::TextLong);
         }
         let media = f.text("media")?.unwrap_or_default();
         let lat = f.text("lat")?.unwrap_or_default();
@@ -717,87 +734,94 @@ impl Template {
         let blocks = f.text("blocks")?.unwrap_or_default();
         match msg {
             MsgKind::Text if text.is_empty() && blocks.is_empty() => {
-                return Err("text: required".into())
+                return Err(ModelError::NoText)
             }
             // with attachments a send's `file` may be the photo or document
             MsgKind::Photo | MsgKind::Document if media.is_empty() && !kind.extra.attachments => {
-                return Err("media: a URL or a file_id".into())
+                return Err(ModelError::NoMedia)
             }
             MsgKind::Location if lat.is_empty() || lon.is_empty() => {
-                return Err("lat, lon: required for a location".into())
+                return Err(ModelError::NoLocation)
             }
             _ => {}
         }
         if !blocks.is_empty() {
             if !kind.blocks {
-                return Err(format!("blocks: not for {}", kind.display));
+                return Err(ModelError::NotFor {
+                    field: "blocks",
+                    platform: kind.display,
+                });
             }
             if blocks.len() > MAX_BLOCKS {
-                return Err(format!("blocks: at most {MAX_BLOCKS} bytes"));
+                return Err(ModelError::BlocksLong);
             }
             // placeholders render to JSON string content: the template must be JSON already
             let probe = render::render(&blocks, kind.blocks_escape, &|_, _| Some(String::new()))
-                .map_err(|e| format!("blocks: {e}"))?;
-            let json = serde_json::from_str::<serde_json::Value>(&probe)
-                .map_err(|e| format!("blocks: {} ({e})", kind.blocks_about))?;
+                .map_err(|e| ModelError::from(e).within("blocks"))?;
+            let json = serde_json::from_str::<serde_json::Value>(&probe).map_err(|e| {
+                ModelError::BlocksJson {
+                    about: kind.blocks_about,
+                    why: e.to_string(),
+                }
+            })?;
             if !kind.blocks_shape.fits(&json) {
-                return Err(format!("blocks: {}", kind.blocks_about));
+                return Err(ModelError::BlocksShape(kind.blocks_about));
             }
         }
         let mut buttons = Vec::new();
         for line in f.lines("buttons")? {
             let mut row = Vec::new();
             for b in line.split(";;") {
-                let (label, target) = b.split_once('|').ok_or_else(|| {
-                    format!("buttons: {b:?}: Label | https://… or Label | /command")
-                })?;
+                let (label, target) = b
+                    .split_once('|')
+                    .ok_or_else(|| ModelError::ButtonLine(b.to_owned()))?;
                 let (label, target) = (label.trim(), target.trim());
                 let button = Button {
                     label: label.to_owned(),
                     target: target.to_owned(),
                 };
                 if label.is_empty() || label.len() > 64 {
-                    return Err("buttons: a label of 1–64 bytes".into());
+                    return Err(ModelError::ButtonLabel);
                 }
                 if button.is_url() {
                 } else if target.starts_with('/') {
                     if !kind.command_buttons {
-                        return Err(format!("buttons: {} buttons are links only", kind.display));
+                        return Err(ModelError::LinkButtonsOnly(kind.display));
                     }
                     if target.len() > 64 {
-                        return Err("buttons: a command of at most 64 bytes".into());
+                        return Err(ModelError::ButtonCommand);
                     }
                 } else {
-                    return Err(format!("buttons: {target:?}: https://… or /command"));
+                    return Err(ModelError::ButtonTarget(target.to_owned()));
                 }
                 row.push(button);
             }
             if row.len() > 8 {
-                return Err("buttons: at most 8 per row".into());
+                return Err(ModelError::ButtonRow);
             }
             buttons.push(row);
         }
         if buttons.len() > 10 {
-            return Err("buttons: at most 10 rows".into());
+            return Err(ModelError::ButtonRows);
         }
         let mut values = Vec::new();
         for line in f.lines("values")? {
             let (alias, key) = line
                 .split_once('=')
-                .ok_or_else(|| format!("values: {line:?}: alias = wy/<site>/…"))?;
+                .ok_or_else(|| ModelError::ValueLine(line.clone()))?;
             let (alias, key) = (alias.trim(), key.trim());
-            render::check_var(alias).map_err(|e| format!("values: {e}"))?;
-            if render::BUILTINS.contains(&alias) {
-                return Err(format!("values: {alias} is a built-in"));
+            render::check_var(alias).map_err(|e| ModelError::from(e).within("values"))?;
+            if render::Builtin::from_name(alias).is_some() {
+                return Err(ModelError::ValueBuiltin(alias.to_owned()));
             }
-            check_key(key).map_err(|e| format!("values: {e}"))?;
+            check_key(key).map_err(|e| ModelError::from(e).within("values"))?;
             if values.iter().any(|(a, _): &(String, String)| a == alias) {
-                return Err(format!("values: {alias} twice"));
+                return Err(ModelError::ValueTwice(alias.to_owned()));
             }
             values.push((alias.to_owned(), key.to_owned()));
         }
         if values.len() > MAX_VALUES {
-            return Err(format!("values: at most {MAX_VALUES}"));
+            return Err(ModelError::ValuesMany);
         }
         let attach = parse_attach(&f, kind, &values)?;
         let to = f.list("to")?;
@@ -826,9 +850,7 @@ impl Template {
         let vars = t.vars()?;
         if kind.extra.attachments {
             if let Some(v) = vars.iter().find(|v| FileArg::from_name(v).is_some()) {
-                return Err(format!(
-                    "{{{{{v}}}}}: a name the Send form keeps for the file"
-                ));
+                return Err(ModelError::FileVar(v.clone()));
             }
         }
         Ok(t)
@@ -854,21 +876,19 @@ impl Template {
     }
 
     /// The variables a send passes: the placeholders that are neither values nor built-ins.
-    pub fn vars(&self) -> Result<Vec<String>, String> {
+    pub fn vars(&self) -> Result<Vec<String>, ModelError> {
         let mut out: Vec<String> = Vec::new();
         for p in self.parts() {
             for (name, _) in render::placeholders(p)? {
-                if render::BUILTINS.contains(&name.as_str())
+                if render::Builtin::from_name(&name).is_some()
                     || self.values.iter().any(|(a, _)| *a == name)
                     || out.contains(&name)
                 {
                     continue;
                 }
                 // the Send form's own fields
-                if matches!(name.as_str(), "to" | "update" | "vars") {
-                    return Err(format!(
-                        "{{{{{name}}}}}: a name the Send form keeps for itself"
-                    ));
+                if decode::SendField::from_name(&name).is_some() {
+                    return Err(ModelError::SendVar(name));
                 }
                 out.push(name);
             }
@@ -936,14 +956,9 @@ impl Template {
         Value::Map(self.to_map())
     }
 
-    pub fn from_value(v: &Value, kind: Kind) -> Result<Self, String> {
-        let Value::Map(m) = v else {
-            return Err("template: not a map".into());
-        };
-        let name = Form(m).required("name")?;
-        let mut rest = m.clone();
-        rest.remove("name");
-        Self::parse(&name, kind, &rest)
+    pub fn from_value(v: &Value, kind: Kind) -> Result<Self, ModelError> {
+        let s = decode::stored("template", v)?;
+        Self::parse(&s.name, kind, &s.fields)
     }
 }
 
@@ -975,7 +990,13 @@ pub struct User {
     pub paired_us: u64,
 }
 
-pub const USER_FIELDS: [&str; 2] = ["level", "select"];
+wyrm_core::name_enum! {
+    /// The fields of an Invite or Edit form of a chat user.
+    pub enum UserField as "user field" without codec {
+        Level => "level",
+        Select => "select",
+    }
+}
 
 wyrm_core::name_enum! {
     /// The levels a chat user may have, in the order the forms declare them: the `read`
@@ -999,25 +1020,23 @@ impl UserLevel {
 
 impl User {
     /// The level and selection of an Invite or Edit form.
-    pub fn parse_rights(m: &Map, site: Option<&str>) -> Result<(Perm, Vec<String>), String> {
+    pub fn parse_rights(m: &Map, site: Option<&str>) -> Result<(Perm, Vec<String>), ModelError> {
         let f = Form(m);
-        f.reject_unknown(&USER_FIELDS)?;
+        f.reject_unknown(UserField::NAMES)?;
         let level = match f.choice("level", UserLevel::NAMES)? {
             None => Perm::Read,
-            Some(n) => UserLevel::from_name(&n)
-                .ok_or("level: read or write")?
-                .perm(),
+            Some(n) => UserLevel::from_name(&n).ok_or(ModelError::Level)?.perm(),
         };
         let mut select = f.list("select")?;
         if select.is_empty() {
-            let site = site.ok_or("select: required (full keys)")?;
+            let site = site.ok_or(ModelError::NoSelect)?;
             select = vec![format!("wy/{site}/downstream")];
         }
         for k in &select {
-            check_key(k).map_err(|e| format!("select: {e}"))?;
+            check_key(k).map_err(|e| ModelError::from(e).within("select"))?;
         }
         if select.len() > MAX_SELECT {
-            return Err(format!("select: at most {MAX_SELECT} keys"));
+            return Err(ModelError::SelectMany);
         }
         Ok((level, select))
     }
@@ -1042,29 +1061,22 @@ impl User {
         Value::Map(m)
     }
 
-    pub fn from_value(v: &Value) -> Result<Self, String> {
-        let Value::Map(m) = v else {
-            return Err("user: not a map".into());
-        };
-        let f = Form(m);
-        let name = f.required("name")?;
-        check_name(&name, "name")?;
+    pub fn from_value(v: &Value) -> Result<Self, ModelError> {
+        let s = decode::stored("user", v)?;
+        let f = Form(&s.fields);
+        check_name(&s.name, "name")?;
         let level = Perm::from_name(&f.required("level")?)
             .filter(|p| matches!(p, Perm::Read | Perm::Write))
-            .ok_or("user: bad level")?;
+            .ok_or(ModelError::StoredLevel)?;
         let select = f.list("select")?;
-        let status = UserStatus::from_name(&f.required("status")?).ok_or("user: bad status")?;
-        let chat_id = match m.get("chat_id") {
-            Some(Value::Int(i)) => Some(*i),
-            Some(Value::UInt(u)) => i64::try_from(*u).ok(),
-            _ => None,
-        };
+        let status =
+            UserStatus::from_name(&f.required("status")?).ok_or(ModelError::StoredStatus)?;
         Ok(Self {
-            name,
+            name: s.name,
             level,
             select,
             status,
-            chat_id,
+            chat_id: decode::whole(&s.fields, "chat_id")?,
             code_hash: f.text("code_hash")?,
             code_expires_us: f.uint("code_expires_us", 0, 0, u64::MAX)?,
             paired_us: f.uint("paired_us", 0, 0, u64::MAX)?,
@@ -1105,9 +1117,12 @@ mod tests {
         let b = BotDef::parse("ops", &CHATTY, &with("format", Value::UInt(2)), None).unwrap();
         assert_eq!(b.format, Format::Plain);
         let e = BotDef::parse("ops", &CHATTY, &with("format", Value::UInt(3)), None);
-        assert_eq!(e.unwrap_err(), "format: one of html, markdown, plain");
+        assert_eq!(
+            e.unwrap_err().to_string(),
+            "format: one of html, markdown, plain"
+        );
         let e = BotDef::parse("ops", &CHATTY, &with("format", Value::Int(-1)), None);
-        assert!(e.unwrap_err().starts_with("format: one of"));
+        assert!(e.unwrap_err().to_string().starts_with("format: one of"));
         // QUIET declares mrkdwn, plain: index 0 is mrkdwn there
         let b = BotDef::parse("ops", &QUIET, &with("format", Value::UInt(0)), None).unwrap();
         assert_eq!(b.format, Format::Mrkdwn);
@@ -1157,7 +1172,7 @@ mod tests {
                 params: &Map::new(),
             }),
         );
-        assert!(e.unwrap_err().contains("not in the link's net"));
+        assert!(e.unwrap_err().to_string().contains("not in the link's net"));
         let e = BotDef::parse("ops", &QUIET, &m(&[("format", "html")]), None);
         assert!(e.is_err());
         let e = BotDef::parse(
@@ -1166,7 +1181,7 @@ mod tests {
             &m(&[("api_url", "http://example.com")]),
             None,
         );
-        assert!(e.unwrap_err().contains("https only"));
+        assert!(e.unwrap_err().to_string().contains("https only"));
         assert!(BotDef::parse("Ops", &CHATTY, &Map::new(), None).is_err());
         let b2 = BotDef::from_value(&b.to_value(), &CHATTY).unwrap();
         assert_eq!(b, b2);
