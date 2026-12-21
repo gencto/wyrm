@@ -1,6 +1,6 @@
 # ADR 0077 — Table editors as trigger blocks, one firing rule, conditions, join and append
 
-**Status:** proposed · 2026-12-20 (owner decisions of that day; engine built, Studio follows)
+**Status:** proposed · 2026-12-20 (owner decisions of that day; engine built; Studio built 2026-12-21, `studio/docs/design/specs/flow-editor.md` §27–§30)
 
 Amends ADR 0044 §2 (its rule "table mutators are pure transforms") and ADR 0040 §2 (the
 firing rule of `trigger` now holds for every trigger port).
@@ -166,7 +166,7 @@ deployed again:
 
 - 130 node types (`table_append` added); 81 pure blocks (the three editors left the set).
 - Clients read `kind`, `roles` and the hints from `node_types`; an older client ignores
-  them. Studio's editor follows in its own change.
+  them. Studio's editor came in its own change (2026-12-21).
 - The write-ahead log of flow states grows by one record per flush only when a state
   changed or is older than a quarter of its age limit: a table variable does not write its
   table every 30 s for nothing.
