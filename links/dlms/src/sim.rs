@@ -139,6 +139,14 @@ pub struct Meter {
     pub refuse_lists: bool,
     /// Read every request and answer none.
     pub silent: bool,
+    /// The answers to this many next requests of an open association are
+    /// lost: each request is taken (and counted), nothing is sent. An AARQ
+    /// and an RLRQ are answered as ever.
+    pub lose_answers: u32,
+    /// The answers to this many next requests of an open association come
+    /// late: each is sent just before the answer to the next APDU of its
+    /// association (over the wrapper; over HDLC it is lost).
+    pub hold_answers: u32,
     /// The longest APDU it sends (longer answers go in blocks).
     pub max_pdu: u16,
     /// The longest HDLC information field it sends and takes.
@@ -210,132 +218,139 @@ fn epoch_secs() -> i64 {
     i64::try_from(wyrm_core::clock::since_epoch().as_secs()).unwrap_or(i64::MAX)
 }
 
+/// The objects of [`Meter::standard`].
+fn standard_objects() -> Vec<Object> {
+    let text = |s: &str| Data::OctetString(s.as_bytes().to_vec());
+    let capture = |class: u16, ln: [u8; 6]| {
+        Data::Structure(vec![
+            Data::LongUnsigned(class),
+            Data::OctetString(ln.to_vec()),
+            Data::Integer(2),
+            Data::LongUnsigned(0),
+        ])
+    };
+    let at = |t: i64| Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec());
+    let objects = vec![
+        Object::new(15, [0, 0, 40, 0, 0, 255], Vec::new()),
+        Object::new(
+            8,
+            [0, 0, 1, 0, 0, 255],
+            vec![(3, Data::Long(DEVIATION)), (4, Data::Unsigned(0))],
+        ),
+        Object::new(1, [0, 0, 42, 0, 0, 255], vec![(2, text(LDN))]),
+        Object::new(
+            1,
+            [0, 0, 96, 1, 0, 255],
+            vec![(2, Data::VisibleString(SERIAL.into()))],
+        ),
+        Object::new(
+            1,
+            [1, 0, 0, 2, 0, 255],
+            vec![(2, Data::VisibleString("1.2.3".into()))],
+        ),
+        Object::new(1, [0, 0, 96, 14, 0, 255], vec![(2, Data::Unsigned(1))]).writable(2),
+        Object::new(1, [0, 0, 96, 7, 21, 255], vec![(2, Data::LongUnsigned(3))]),
+        Object::new(
+            3,
+            [1, 0, 32, 7, 0, 255],
+            vec![(2, Data::LongUnsigned(2301)), (3, su(-1, 35))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 31, 7, 0, 255],
+            vec![(2, Data::LongUnsigned(512)), (3, su(-2, 33))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 8, 0, 255],
+            vec![(2, Data::DoubleLongUnsigned(1_234_567)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 8, 1, 255],
+            vec![(2, Data::DoubleLongUnsigned(800_000)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 8, 2, 255],
+            vec![(2, Data::DoubleLongUnsigned(434_567)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 2, 8, 0, 255],
+            vec![(2, Data::DoubleLongUnsigned(12_000)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 7, 0, 255],
+            vec![(2, Data::DoubleLong(1520)), (3, su(0, 27))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 14, 7, 0, 255],
+            vec![(2, Data::LongUnsigned(5001)), (3, su(-2, 44))],
+        ),
+        Object::new(
+            4,
+            [1, 0, 1, 6, 0, 255],
+            vec![
+                (2, Data::DoubleLongUnsigned(4200)),
+                (3, su(0, 27)),
+                (4, Data::Unsigned(0)),
+                (5, at(PROFILE_START)),
+            ],
+        ),
+        Object::new(
+            5,
+            [1, 0, 1, 4, 0, 255],
+            vec![
+                (2, Data::DoubleLongUnsigned(1480)),
+                (3, Data::DoubleLongUnsigned(1500)),
+                (4, su(0, 27)),
+                (8, Data::DoubleLongUnsigned(900)),
+            ],
+        ),
+        Object::new(
+            70,
+            [0, 0, 96, 3, 10, 255],
+            vec![
+                (2, Data::Bool(true)),
+                (3, Data::Enum(1)),
+                (4, Data::Enum(2)),
+            ],
+        ),
+        push_setup_object(),
+        Object::new(1, BLOB.0, vec![(2, Data::OctetString(Vec::new()))]).writable(2),
+        Object::new(
+            7,
+            PROFILE.0,
+            vec![
+                (
+                    3,
+                    Data::Array(vec![
+                        capture(8, Obis::CLOCK.0),
+                        capture(3, [1, 0, 1, 8, 0, 255]),
+                    ]),
+                ),
+                (4, Data::DoubleLongUnsigned(900)),
+                (7, Data::DoubleLongUnsigned(96)),
+            ],
+        ),
+    ];
+    objects
+}
+
 impl Meter {
     /// The meter of the tests and the demo.
     pub fn standard() -> Meter {
-        let text = |s: &str| Data::OctetString(s.as_bytes().to_vec());
-        let capture = |class: u16, ln: [u8; 6]| {
-            Data::Structure(vec![
-                Data::LongUnsigned(class),
-                Data::OctetString(ln.to_vec()),
-                Data::Integer(2),
-                Data::LongUnsigned(0),
-            ])
-        };
-        let at = |t: i64| Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec());
-        let objects = vec![
-            Object::new(15, [0, 0, 40, 0, 0, 255], Vec::new()),
-            Object::new(
-                8,
-                [0, 0, 1, 0, 0, 255],
-                vec![(3, Data::Long(DEVIATION)), (4, Data::Unsigned(0))],
-            ),
-            Object::new(1, [0, 0, 42, 0, 0, 255], vec![(2, text(LDN))]),
-            Object::new(
-                1,
-                [0, 0, 96, 1, 0, 255],
-                vec![(2, Data::VisibleString(SERIAL.into()))],
-            ),
-            Object::new(
-                1,
-                [1, 0, 0, 2, 0, 255],
-                vec![(2, Data::VisibleString("1.2.3".into()))],
-            ),
-            Object::new(1, [0, 0, 96, 14, 0, 255], vec![(2, Data::Unsigned(1))]).writable(2),
-            Object::new(1, [0, 0, 96, 7, 21, 255], vec![(2, Data::LongUnsigned(3))]),
-            Object::new(
-                3,
-                [1, 0, 32, 7, 0, 255],
-                vec![(2, Data::LongUnsigned(2301)), (3, su(-1, 35))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 31, 7, 0, 255],
-                vec![(2, Data::LongUnsigned(512)), (3, su(-2, 33))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 8, 0, 255],
-                vec![(2, Data::DoubleLongUnsigned(1_234_567)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 8, 1, 255],
-                vec![(2, Data::DoubleLongUnsigned(800_000)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 8, 2, 255],
-                vec![(2, Data::DoubleLongUnsigned(434_567)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 2, 8, 0, 255],
-                vec![(2, Data::DoubleLongUnsigned(12_000)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 7, 0, 255],
-                vec![(2, Data::DoubleLong(1520)), (3, su(0, 27))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 14, 7, 0, 255],
-                vec![(2, Data::LongUnsigned(5001)), (3, su(-2, 44))],
-            ),
-            Object::new(
-                4,
-                [1, 0, 1, 6, 0, 255],
-                vec![
-                    (2, Data::DoubleLongUnsigned(4200)),
-                    (3, su(0, 27)),
-                    (4, Data::Unsigned(0)),
-                    (5, at(PROFILE_START)),
-                ],
-            ),
-            Object::new(
-                5,
-                [1, 0, 1, 4, 0, 255],
-                vec![
-                    (2, Data::DoubleLongUnsigned(1480)),
-                    (3, Data::DoubleLongUnsigned(1500)),
-                    (4, su(0, 27)),
-                    (8, Data::DoubleLongUnsigned(900)),
-                ],
-            ),
-            Object::new(
-                70,
-                [0, 0, 96, 3, 10, 255],
-                vec![
-                    (2, Data::Bool(true)),
-                    (3, Data::Enum(1)),
-                    (4, Data::Enum(2)),
-                ],
-            ),
-            push_setup_object(),
-            Object::new(1, BLOB.0, vec![(2, Data::OctetString(Vec::new()))]).writable(2),
-            Object::new(
-                7,
-                PROFILE.0,
-                vec![
-                    (
-                        3,
-                        Data::Array(vec![
-                            capture(8, Obis::CLOCK.0),
-                            capture(3, [1, 0, 1, 8, 0, 255]),
-                        ]),
-                    ),
-                    (4, Data::DoubleLongUnsigned(900)),
-                    (7, Data::DoubleLongUnsigned(96)),
-                ],
-            ),
-        ];
         Meter {
-            objects,
+            objects: standard_objects(),
             password: None,
             lists: true,
             refuse_lists: false,
             silent: false,
+            lose_answers: 0,
+            hold_answers: 0,
             max_pdu: 512,
             hdlc_info: hdlc::DEFAULT_INFO,
             clock_offset: 0,
@@ -646,6 +661,8 @@ struct Conn {
     hls: Option<ConnHls>,
     /// A long Set or Action being taken block by block.
     incoming: Option<Incoming>,
+    /// An answer that comes late ([`Meter::hold_answers`]).
+    held: Option<Vec<u8>>,
 }
 
 /// A long request being taken.
@@ -1013,17 +1030,28 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
             ExceptionService::PduTooLong,
         ));
     }
-    if conn.hls.is_none() {
-        return Some(serve_request(&mut m, conn, apdu));
-    }
-    let Some(plain) = unseal(&mut m, conn, apdu) else {
-        return Some(xdlms::exception(
-            StateError::ServiceNotAllowed,
-            ExceptionService::OperationNotPossible,
-        ));
+    let out = if conn.hls.is_none() {
+        serve_request(&mut m, conn, apdu)
+    } else {
+        let Some(plain) = unseal(&mut m, conn, apdu) else {
+            return Some(xdlms::exception(
+                StateError::ServiceNotAllowed,
+                ExceptionService::OperationNotPossible,
+            ));
+        };
+        let out = serve_request(&mut m, conn, &plain);
+        seal_answer(&mut m, conn, out)
     };
-    let out = serve_request(&mut m, conn, &plain);
-    Some(seal_answer(&mut m, conn, out))
+    if m.lose_answers > 0 {
+        m.lose_answers -= 1;
+        return None;
+    }
+    if m.hold_answers > 0 {
+        m.hold_answers -= 1;
+        conn.held = Some(out);
+        return None;
+    }
+    Some(out)
 }
 
 /// The plain answer to one plain request of an open association.
@@ -1422,9 +1450,14 @@ where
             };
             pending.drain(..end);
             let conn = conns.entry((h.source, h.dest)).or_default();
-            let out = answer(&meter, conn, &apdu).and_then(|a| wrapper::wrap(h.dest, h.source, &a));
-            if let Some(out) = out {
-                if io.write_all(&out).await.is_err() {
+            // an answer that was held goes out before this APDU's
+            let late = conn.held.take();
+            let out = answer(&meter, conn, &apdu);
+            for a in late.into_iter().chain(out) {
+                let Some(frame) = wrapper::wrap(h.dest, h.source, &a) else {
+                    continue;
+                };
+                if io.write_all(&frame).await.is_err() {
                     return;
                 }
             }

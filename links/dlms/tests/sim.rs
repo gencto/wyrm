@@ -1855,3 +1855,313 @@ async fn a_meter_without_long_sets_refuses_a_long_value() {
     assert_eq!(sent, (0, 0));
     h.stop().await;
 }
+
+/// The timeout of the sessions whose requests go unanswered.
+const SHORT: Duration = Duration::from_millis(300);
+
+async fn short_session(sim: &Sim, framing: Framing) -> wyrm_link_dlms::session::Session {
+    let stream = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+    wyrm_link_dlms::session::Session::new(Box::new(stream), framing, SHORT)
+}
+
+/// A login of the management client (1) with an LLS password.
+fn lls_login(password: &str) -> wyrm_link_dlms::session::Login {
+    wyrm_link_dlms::session::Login {
+        key: wyrm_link_dlms::session::Key {
+            client: 1,
+            server: 1,
+            physical: 0,
+        },
+        auth: wyrm_link_dlms::acse::Auth::low(password.as_bytes().to_vec()),
+        max_pdu: 1024,
+    }
+}
+
+fn timed_out(r: &Result<impl std::fmt::Debug, wyrm_link_dlms::session::SessionError>) -> bool {
+    matches!(r, Err(wyrm_link_dlms::session::SessionError::Timeout(_)))
+}
+
+/// A request that goes unanswered leaves its association in doubt: the
+/// meter may still hold it. Over the wrapper nothing else ends it, so the
+/// link releases it (one try, protected for a ciphered one) before it
+/// forgets it, and the next request's AARQ finds no association open.
+/// Over HDLC the next SNRM resets the link, as before.
+#[tokio::test]
+async fn an_unanswered_request_releases_its_association() {
+    use wyrm_link_dlms::cipher::Protection;
+
+    let (ek, ak, _, _) = test_keys();
+    let (password, _) = test_passwords();
+    let cases = [
+        ("none", Meter::standard(), public_login()),
+        (
+            "lls",
+            Meter::standard().with_password(&password),
+            lls_login(&password),
+        ),
+        (
+            "hls",
+            Meter::standard().with_hls(ek, ak),
+            hls_login(ek, ak, Protection::AuthenticatedEncrypted),
+        ),
+    ];
+    for (name, mut meter, l) in cases {
+        let ciphered = meter.hls.is_some();
+        meter.strict_release = true;
+        let sim = start(meter, Framing::Wrapper).await;
+        let mut s = short_session(&sim, Framing::Wrapper).await;
+        assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+        for round in 1..=2u64 {
+            let (releases, protected) = {
+                let m = sim.meter();
+                (m.releases, m.protected_releases)
+            };
+            sim.meter().lose_answers = 1;
+            let r = s.get(&l, &clock_attr(), None).await;
+            assert!(timed_out(&r), "{name}: {r:?}");
+            assert!(!s.associated(&l.key), "{name}");
+            assert!(s.dead().is_none(), "{name}: the stream stays");
+            {
+                let m = sim.meter();
+                assert_eq!(m.releases, releases + 1, "{name}");
+                assert_eq!(
+                    m.protected_releases,
+                    protected + u64::from(ciphered),
+                    "{name}"
+                );
+                assert_eq!(m.releases_refused, 0, "{name}");
+            }
+            assert_eq!(s.stats.doubt_releases, round, "{name}");
+            assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+            assert_eq!(sim.meter().reassociations, 0, "{name} round {round}");
+        }
+    }
+
+    // HDLC: the SNRM of the next request ends what the meter held
+    for (mut meter, l) in [
+        (Meter::standard(), public_login()),
+        (
+            Meter::standard().with_hls(ek, ak),
+            hls_login(ek, ak, Protection::AuthenticatedEncrypted),
+        ),
+    ] {
+        meter.strict_release = true;
+        let sim = start(meter, Framing::Hdlc).await;
+        let mut s = short_session(&sim, Framing::Hdlc).await;
+        assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+        sim.meter().lose_answers = 1;
+        let r = s.get(&l, &clock_attr(), None).await;
+        assert!(timed_out(&r), "{r:?}");
+        assert_eq!(s.stats.doubt_releases, 0);
+        assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+        assert_eq!(sim.meter().reassociations, 0);
+    }
+}
+
+/// The answer of the request that timed out comes late, while the link
+/// releases the association: it is not the RLRE, not the AARE of the next
+/// association and not the answer to the next request.
+#[tokio::test]
+async fn a_late_answer_is_not_the_answer_to_the_release() {
+    use wyrm_link_dlms::cipher::Protection;
+
+    let (ek, ak, _, _) = test_keys();
+    for (name, mut meter, l) in [
+        ("none", Meter::standard(), public_login()),
+        (
+            "hls",
+            Meter::standard().with_hls(ek, ak),
+            hls_login(ek, ak, Protection::AuthenticatedEncrypted),
+        ),
+    ] {
+        meter.strict_release = true;
+        let sim = start(meter, Framing::Wrapper).await;
+        let mut s = short_session(&sim, Framing::Wrapper).await;
+        assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+        let releases = sim.meter().releases;
+        sim.meter().hold_answers = 1;
+        let late = s.stats.late;
+        let r = s.get(&l, &clock_attr(), None).await;
+        assert!(timed_out(&r), "{name}: {r:?}");
+        // the held answer came before the RLRE and was skipped
+        assert_eq!(s.stats.late, late + 1, "{name}");
+        assert_eq!(sim.meter().releases, releases + 1, "{name}");
+        // the next request reads the serial number, not the late clock
+        let serial = wyrm_link_dlms::xdlms::AttrRef::new(
+            wyrm_link_dlms::obis::ClassId::DATA,
+            obis(SERIAL),
+            2,
+        );
+        let got = s.get(&l, &serial, None).await.unwrap().unwrap();
+        assert_eq!(Some(&got), sim.meter().value(obis(SERIAL), 2), "{name}");
+        assert_eq!(sim.meter().reassociations, 0, "{name}");
+    }
+}
+
+/// The public client's association that reads the invocation counter is
+/// in doubt like any other when its read goes unanswered: one the read
+/// opened for itself and one a meter of the connection holds are both
+/// released, and the next read opens one the meter does not hold.
+#[tokio::test]
+async fn an_unanswered_counter_read_releases_the_public_association() {
+    use wyrm_link_dlms::cipher::Protection;
+
+    let counter = wyrm_link_dlms::xdlms::AttrRef::new(
+        wyrm_link_dlms::obis::ClassId::DATA,
+        sim::INVOCATION_COUNTER,
+        2,
+    );
+    for shared in [false, true] {
+        let (ek, ak, _, _) = test_keys();
+        let mut meter = Meter::standard().with_hls(ek, ak);
+        meter.strict_release = true;
+        let sim = start(meter, Framing::Wrapper).await;
+        let mut s = short_session(&sim, Framing::Wrapper).await;
+        let (public, hls) = (
+            public_login(),
+            hls_login(ek, ak, Protection::AuthenticatedEncrypted),
+        );
+        if shared {
+            assert!(s.get(&public, &counter, None).await.unwrap().is_ok());
+        }
+        sim.meter().lose_answers = 1;
+        let r = s.get(&hls, &clock_attr(), None).await;
+        assert!(timed_out(&r), "shared {shared}: {r:?}");
+        assert!(!s.associated(&public.key), "shared {shared}");
+        {
+            let m = sim.meter();
+            assert_eq!(m.releases, 1, "shared {shared}");
+            assert_eq!(m.authenticated, 0, "shared {shared}");
+        }
+        assert_eq!(s.stats.doubt_releases, 1, "shared {shared}");
+        assert!(s.get(&hls, &clock_attr(), None).await.unwrap().is_ok());
+        if shared {
+            assert!(s.get(&public, &counter, None).await.unwrap().is_ok());
+        }
+        assert_eq!(sim.meter().reassociations, 0, "shared {shared}");
+    }
+}
+
+/// An answer that does not fit (here: a ciphered answer whose tag does
+/// not match) leaves the association in doubt as a timeout does.
+#[tokio::test]
+async fn a_protocol_error_releases_the_association() {
+    use wyrm_link_dlms::cipher::Protection;
+    use wyrm_link_dlms::sim::HlsFault;
+
+    let (ek, ak, _, _) = test_keys();
+    let mut meter = Meter::standard().with_hls(ek, ak);
+    meter.strict_release = true;
+    let sim = start(meter, Framing::Wrapper).await;
+    let mut s = short_session(&sim, Framing::Wrapper).await;
+    let l = hls_login(ek, ak, Protection::AuthenticatedEncrypted);
+    assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+    sim.meter().hls_fault = Some(HlsFault::BadTag);
+    let err = s.get(&l, &clock_attr(), None).await.unwrap_err();
+    assert!(err.to_string().contains("tag does not match"), "{err}");
+    sim.meter().hls_fault = None;
+    // the meter took the protected RLRQ (its RLRE was as broken as the
+    // answer: that is logged, the first error is the request's)
+    assert_eq!(sim.meter().protected_releases, 1);
+    assert_eq!(s.stats.doubt_releases, 1);
+    assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+    assert_eq!(sim.meter().reassociations, 0);
+}
+
+/// A meter that answers neither the request nor the release: one try
+/// within the timeout, then the association is forgotten and the stream
+/// stays open for the other meters of the connection. The meter still
+/// holds the association, so the next AARQ finds it.
+#[tokio::test]
+async fn a_release_that_goes_unanswered_keeps_the_stream() {
+    let sim = start(Meter::standard(), Framing::Wrapper).await;
+    let mut s = short_session(&sim, Framing::Wrapper).await;
+    let l = public_login();
+    assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+    sim.meter().silent = true;
+    let started = tokio::time::Instant::now();
+    let r = s.get(&l, &clock_attr(), None).await;
+    let took = started.elapsed();
+    assert!(timed_out(&r), "{r:?}");
+    // the request and one release, each within the timeout
+    assert!(took >= SHORT * 2 && took < SHORT * 3, "{took:?}");
+    assert!(s.dead().is_none());
+    assert!(!s.associated(&l.key));
+    assert_eq!(s.stats.doubt_releases, 1);
+    // a meter that stays silent is not asked to release again: the AARQ
+    // is not an association in doubt
+    let started = tokio::time::Instant::now();
+    assert!(timed_out(&s.get(&l, &clock_attr(), None).await));
+    assert!(started.elapsed() < SHORT * 2);
+    assert_eq!(s.stats.doubt_releases, 1);
+    sim.meter().silent = false;
+    assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+    assert_eq!(sim.meter().reassociations, 1);
+}
+
+/// Pass 3 of an HLS association goes unanswered: the meter holds the
+/// association as pending, and the link releases it once (not a second
+/// time as a failed authentication).
+#[tokio::test]
+async fn an_unanswered_pass_3_releases_the_pending_association_once() {
+    use wyrm_link_dlms::acse::{Auth, Counter, Hls};
+    use wyrm_link_dlms::cipher::Protection;
+
+    let (ek, ak, _, _) = test_keys();
+    let mut meter = Meter::standard().with_hls(ek, ak);
+    meter.strict_release = true;
+    let sim = start(meter, Framing::Wrapper).await;
+    let mut s = short_session(&sim, Framing::Wrapper).await;
+    // a kept counter: the first request of the association is pass 3
+    let mut l = hls_login(ek, ak, Protection::AuthenticatedEncrypted);
+    if let Auth::HlsGmac(hls) = &l.auth {
+        l.auth = Auth::HlsGmac(std::sync::Arc::new(Hls {
+            keys: hls.keys.clone(),
+            title: hls.title,
+            protection: hls.protection,
+            counter: Counter::Kept,
+        }));
+    }
+    sim.meter().lose_answers = 1;
+    let r = s.get(&l, &clock_attr(), None).await;
+    assert!(timed_out(&r), "{r:?}");
+    {
+        let m = sim.meter();
+        assert_eq!((m.protected_releases, m.releases_refused), (1, 0));
+    }
+    assert_eq!(s.stats.doubt_releases, 1);
+    assert!(s.get(&l, &clock_attr(), None).await.unwrap().is_ok());
+    let m = sim.meter();
+    assert_eq!((m.protected_releases, m.reassociations), (1, 0));
+}
+
+/// A meter that answers an AARQ with something that is no AARE (and sends
+/// no AARE within the timeout) is not a silent meter: the error names
+/// what it sent.
+#[tokio::test]
+async fn an_aarq_answered_by_something_else_is_not_a_timeout() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let meter = tokio::spawn(async move {
+        let (mut io, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 256];
+        let _aarq = io.read(&mut buf).await.unwrap();
+        // an exception response from the meter's port to the client's
+        let frame = wyrm_link_dlms::wrapper::wrap(1, 16, &[0xD8, 0x01, 0x01]).unwrap();
+        io.write_all(&frame).await.unwrap();
+        // the stream stays open until the client is done
+        let _ = io.read(&mut buf).await;
+    });
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut s = wyrm_link_dlms::session::Session::new(Box::new(stream), Framing::Wrapper, SHORT);
+    let err = s
+        .get(&public_login(), &clock_attr(), None)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not an AARE (tag 0xd8)"), "{err}");
+    assert_eq!(s.stats.late, 1);
+    drop(s);
+    meter.await.unwrap();
+}

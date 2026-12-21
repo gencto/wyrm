@@ -97,6 +97,8 @@ pub const PROPOSED: Conformance = Conformance::PROPOSED;
 /// without ciphering.
 pub const RLRQ: [u8; 5] = [0x62, 0x03, 0x80, 0x01, 0x00];
 pub const RLRE: [u8; 5] = [0x63, 0x03, 0x80, 0x01, 0x00];
+/// The tag of an AARE.
+pub const AARE_TAG: u8 = 0x61;
 /// The tags of the release request and response.
 pub const RLRQ_TAG: u8 = 0x62;
 pub const RLRE_TAG: u8 = 0x63;
@@ -488,7 +490,7 @@ impl AareFields {
 /// Read the fields of an AARE.
 pub fn read_aare(apdu: &[u8]) -> Result<AareFields, AcseError> {
     let (tag, body, _) = read_tlv(apdu)?;
-    if tag != 0x61 {
+    if tag != AARE_TAG {
         return Err(AcseError::NotAare(tag));
     }
     let mut f = AareFields {
