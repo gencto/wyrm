@@ -1133,10 +1133,16 @@ async fn perf_h_gateway_points() {
         .await;
         let gw = env.gateway.clone().expect("gateway");
         let password = wyrm_core::hex::encode(wyrm_core::rand::bytes::<16>().unwrap());
-        let mut logins = Vec::new();
         for k in 0..users {
             gw.add_user(&format!("perf{k}"), &password, vec!["viewer".into()])
                 .unwrap();
+        }
+        // the gateway listens once the router is up: after the hot link's first values
+        let s = env.session().await;
+        let c = Counter::on_link(&s, "hot").await;
+        c.ready(points).await;
+        let mut logins = Vec::new();
+        for k in 0..users {
             logins.push(
                 wyrm_gateway_client::Gateway::login(
                     &format!("http://127.0.0.1:{gw_port}"),
@@ -1151,9 +1157,6 @@ async fn perf_h_gateway_points() {
         for j in 0..sockets {
             conns.push(logins[j % users].connect().await.unwrap());
         }
-        let s = env.session().await;
-        let c = Counter::on_link(&s, "hot").await;
-        c.ready(points).await;
         let mut open = Vec::new();
         for n in [0usize, 1000, 5000] {
             let t0 = Instant::now();
@@ -1171,14 +1174,16 @@ async fn perf_h_gateway_points() {
             let mut lat = c.take_lat();
             println!(
                 "{}",
-                Perf::new(&format!("gateway/points/{producer}/{points}x{hz}hz/{n}_streams"))
-                    .lat(&mut lat)
-                    .per_s(per_s)
-                    .cpu_pct(cpu)
-                    .rss(u1.rss_bytes)
-                    .num("cpu_us_per_sample", cpu * 1e4 / per_s.max(1.0))
-                    .num("open_ms", opened.as_secs_f64() * 1e3)
-                    .note("hot link to a TCP client; idle point streams open on the gateway")
+                Perf::new(&format!(
+                    "gateway/points/{producer}/{points}x{hz}hz/{n}_streams"
+                ))
+                .lat(&mut lat)
+                .per_s(per_s)
+                .cpu_pct(cpu)
+                .rss(u1.rss_bytes)
+                .num("cpu_us_per_sample", cpu * 1e4 / per_s.max(1.0))
+                .num("open_ms", opened.as_secs_f64() * 1e3)
+                .note("hot link to a TCP client; idle point streams open on the gateway")
             );
         }
         drop(open);
