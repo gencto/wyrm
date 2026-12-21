@@ -737,6 +737,60 @@ async fn a_join_never_overwrites_a_left_column() {
     );
 }
 
+/// ADR 0077 amendment 2026-12-21: a `between` whose constant is not `[low, high]` does not
+/// compile; a value from the port that is no pair is the block's `error` and no result.
+#[tokio::test(flavor = "multi_thread")]
+async fn between_takes_a_pair() {
+    let e = env().await;
+    let io = &e.io;
+    let cond = |value: Value| {
+        Value::Array(vec![row(&[
+            ("column", "kw".into()),
+            ("op", "between".into()),
+            ("value", value),
+        ])])
+    };
+    // the compiler says which condition and what it takes
+    let def = |value: Value| {
+        row(&[
+            ("id", "f".into()),
+            ("version", Value::UInt(1)),
+            (
+                "nodes",
+                row(&[(
+                    "f",
+                    row(&[("type", "table_filter".into()), ("conditions", cond(value))]),
+                )]),
+            ),
+        ])
+    };
+    let err = wyrm_flow::def::compile(&def(Value::Int(5))).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("nodes.f: conditions[0].value: between takes [low, high], two numbers"),
+        "{err}"
+    );
+    let pair = |a: i64, b: i64| Value::Array(vec![Value::Int(a), Value::Int(b)]);
+    wyrm_flow::def::compile(&def(pair(1, 5))).unwrap();
+    wyrm_flow::def::compile(&def(Value::Null)).unwrap();
+    // from the port
+    let table = Value::Array(vec![
+        row(&[("kw", Value::Int(3))]),
+        row(&[("kw", Value::Int(7))]),
+    ]);
+    let mut f = build("table_filter", &[("conditions", cond(Value::Null))]);
+    feed(&mut *f, io, "in", good(table));
+    let sent = feed(&mut *f, io, "value.0", good(pair(1, 5)));
+    assert_eq!(rows_of(&on(&sent, "out").unwrap()).len(), 1);
+    assert!(matches!(on(&sent, "error"), None | Some(Value::Null)));
+    let sent = feed(&mut *f, io, "value.0", good(Value::Int(5)));
+    assert_eq!(
+        on(&sent, "error"),
+        Some("value.0: between takes [low, high], two numbers".into())
+    );
+    assert_eq!(on(&sent, "out"), Some(Value::Null), "no result");
+}
+
 /// What `start` puts in the node's inbox: `(port, constant, start)` of each sample.
 fn started(n: &mut dyn Node, io: &Io) -> Vec<(String, bool, bool)> {
     let got = Arc::new(std::sync::Mutex::new(Vec::new()));
