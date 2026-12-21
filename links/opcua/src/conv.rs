@@ -6,6 +6,7 @@ use opcua::types::{
     StatusCode, UAString, Variant, VariantScalarTypeId,
 };
 use std::str::FromStr as _;
+use wyrm_core::value::IntError;
 use wyrm_core::Value;
 use wyrm_link_sdk::driver::DriverError;
 
@@ -28,11 +29,90 @@ pub struct NodeRef {
     pub id: Identifier,
 }
 
+/// Why a node id is refused, or does not resolve on a server.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NodeError {
+    #[error("{0:?} is not a node id (ns=<n>;s=…, nsu=<uri>;i=…, i=…)")]
+    NotANodeId(String),
+    #[error(
+        "{text:?} is not a node id (ns=<n>;s=…, nsu=<uri>;i=…, i=…): namespace {index:?}: {error}"
+    )]
+    Namespace {
+        text: String,
+        index: String,
+        error: std::num::ParseIntError,
+    },
+    #[error("namespace {0:?} is not on the server")]
+    NoNamespace(String),
+}
+
+/// Why a value does not convert between OPC UA and the tree.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ConvError {
+    #[error("XmlElement values are not supported")]
+    Xml,
+    #[error("structured (ExtensionObject) values are not supported")]
+    Structured,
+    #[error("DataValue/DiagnosticInfo values are not supported")]
+    Nested,
+    #[error("scale/offset set on a value that is not a number")]
+    ScaledNotANumber,
+    #[error("expected a number (the point has scale/offset)")]
+    UnscaledNotANumber,
+    #[error("expected an array of {0}")]
+    NotAnArray(&'static str),
+    /// The library's refusal of the array, as it prints it.
+    #[error("array: {0}")]
+    Array(String),
+    #[error("{0} does not fit {1}")]
+    NoFit(f64, &'static str),
+    #[error("{0} has a fraction; {1} takes whole numbers")]
+    Fraction(f64, &'static str),
+    #[error("{0} does not fit {1}: {2}")]
+    NotWhole(f64, &'static str, IntError),
+    #[error("expected a number for {0}")]
+    NotANumber(&'static str),
+    #[error("{n} is out of range for {name} ({min}..={max})")]
+    Range {
+        n: i128,
+        name: &'static str,
+        min: i128,
+        max: i128,
+    },
+    #[error("{n} is out of range for {name}: {error}")]
+    Fit {
+        n: i128,
+        name: &'static str,
+        error: std::num::TryFromIntError,
+    },
+    #[error("expected true or false for Boolean")]
+    NotABoolean,
+    #[error("integer too large for {0} exactly")]
+    NotExact(&'static str),
+    #[error("{0} is out of range for Float")]
+    FloatRange(f64),
+    #[error("{0} is too small for Float (it would be 0)")]
+    FloatZero(f64),
+    #[error("expected a finite number for {0}")]
+    NotFinite(&'static str),
+    #[error("expected a string for String")]
+    NotAString,
+    /// The text and the library's reason.
+    #[error("{0:?} is not an RFC 3339 time: {1}")]
+    Time(String, String),
+    #[error("expected an RFC 3339 string for DateTime")]
+    NotATime,
+    #[error("expected bytes for ByteString")]
+    NotBytes,
+    #[error("writing type {0:?} is not supported")]
+    Type(VariantScalarTypeId),
+}
+
 /// Parse `ns=2;s=Line1.Temp`, `ns=3;i=1001`, `nsu=<uri>;s=…`, `i=2259`,
 /// `g=<guid>`, `b=<base64>`.
-pub fn parse_node(s: &str) -> Result<NodeRef, String> {
-    let bad = || format!("{s:?} is not a node id (ns=<n>;s=…, nsu=<uri>;i=…, i=…)");
-    let s = s.trim();
+pub fn parse_node(text: &str) -> Result<NodeRef, NodeError> {
+    let bad = || NodeError::NotANodeId(text.to_owned());
+    let s = text.trim();
     let (ns, rest) = if let Some(r) = s.strip_prefix("nsu=") {
         let (uri, rest) = r.split_once(';').ok_or_else(bad)?;
         if uri.is_empty() {
@@ -41,9 +121,11 @@ pub fn parse_node(s: &str) -> Result<NodeRef, String> {
         (Ns::Uri(uri.to_owned()), rest)
     } else if let Some(r) = s.strip_prefix("ns=") {
         let (n, rest) = r.split_once(';').ok_or_else(bad)?;
-        let index = n
-            .parse::<u16>()
-            .map_err(|e| format!("{}: namespace {n:?}: {e}", bad()))?;
+        let index = n.parse::<u16>().map_err(|error| NodeError::Namespace {
+            text: text.to_owned(),
+            index: n.to_owned(),
+            error,
+        })?;
         (Ns::Index(index), rest)
     } else {
         (Ns::Device, s)
@@ -59,10 +141,10 @@ pub fn parse_node(s: &str) -> Result<NodeRef, String> {
 impl NodeRef {
     /// The node id on a server with namespace array `nss`; `dev_ns` is the
     /// device's `namespace_uri` (empty: none).
-    pub fn resolve(&self, dev_ns: &str, nss: &NamespaceMap) -> Result<NodeId, String> {
+    pub fn resolve(&self, dev_ns: &str, nss: &NamespaceMap) -> Result<NodeId, NodeError> {
         let uri_index = |uri: &str| {
             nss.get_index(uri)
-                .ok_or_else(|| format!("namespace {uri:?} is not on the server"))
+                .ok_or_else(|| NodeError::NoNamespace(uri.to_owned()))
         };
         let ns = match &self.ns {
             Ns::Index(n) => *n,
@@ -138,7 +220,7 @@ pub fn item_status(status: Option<StatusCode>) -> Result<(), DriverError> {
 /// An OPC UA value as a WYRM value. DateTime → RFC 3339 string, ByteString
 /// → bytes, LocalizedText → its text, NodeId/Guid/QualifiedName → their
 /// text form, arrays (also multi-dimensional, flattened) → arrays.
-pub fn to_value(v: &Variant) -> Result<Value, String> {
+pub fn to_value(v: &Variant) -> Result<Value, ConvError> {
     Ok(match v {
         Variant::Empty => Value::Null,
         Variant::Boolean(b) => Value::Bool(*b),
@@ -166,13 +248,9 @@ pub fn to_value(v: &Variant) -> Result<Value, String> {
         Variant::StatusCode(s) => Value::UInt(u64::from(s.bits())),
         Variant::Variant(inner) => to_value(inner)?,
         Variant::Array(a) => Value::Array(a.values.iter().map(to_value).collect::<Result<_, _>>()?),
-        Variant::XmlElement(_) => return Err("XmlElement values are not supported".into()),
-        Variant::ExtensionObject(_) => {
-            return Err("structured (ExtensionObject) values are not supported".into())
-        }
-        Variant::DataValue(_) | Variant::DiagnosticInfo(_) => {
-            return Err("DataValue/DiagnosticInfo values are not supported".into())
-        }
+        Variant::XmlElement(_) => return Err(ConvError::Xml),
+        Variant::ExtensionObject(_) => return Err(ConvError::Structured),
+        Variant::DataValue(_) | Variant::DiagnosticInfo(_) => return Err(ConvError::Nested),
     })
 }
 
@@ -182,7 +260,7 @@ fn ua_str(s: &UAString) -> Option<String> {
 
 /// `raw · scale + offset` for numbers (elementwise on arrays); the identity
 /// keeps integers as they are.
-pub fn scale(v: Value, scale: f64, offset: f64) -> Result<Value, String> {
+pub fn scale(v: Value, scale: f64, offset: f64) -> Result<Value, ConvError> {
     if scale == 1.0 && offset == 0.0 {
         return Ok(v);
     }
@@ -197,19 +275,19 @@ pub fn scale(v: Value, scale: f64, offset: f64) -> Result<Value, String> {
     }
 }
 
-fn scale_one(v: Value, scale: f64, offset: f64) -> Result<Value, String> {
+fn scale_one(v: Value, scale: f64, offset: f64) -> Result<Value, ConvError> {
     match v {
         Value::Int(_) | Value::UInt(_) | Value::Float(_) => {
             let x = v.as_f64().unwrap_or(0.0);
             Ok(Value::Float(x * scale + offset))
         }
         Value::Null => Ok(Value::Null),
-        _ => Err("scale/offset set on a value that is not a number".into()),
+        _ => Err(ConvError::ScaledNotANumber),
     }
 }
 
 /// `(v − offset) / scale` before a write (elementwise on arrays).
-pub fn unscale(v: &Value, scale: f64, offset: f64) -> Result<Value, String> {
+pub fn unscale(v: &Value, scale: f64, offset: f64) -> Result<Value, ConvError> {
     if scale == 1.0 && offset == 0.0 {
         return Ok(v.clone());
     }
@@ -218,7 +296,7 @@ pub fn unscale(v: &Value, scale: f64, offset: f64) -> Result<Value, String> {
             let f = x.as_f64().unwrap_or(0.0);
             Ok(Value::Float((f - offset) / scale))
         }
-        _ => Err("expected a number (the point has scale/offset)".to_owned()),
+        _ => Err(ConvError::UnscaledNotANumber),
     };
     match v {
         Value::Array(items) => Ok(Value::Array(
@@ -285,10 +363,10 @@ pub fn type_name(t: VariantScalarTypeId) -> &'static str {
 /// a number for a Boolean. A Float takes a number in its range at f32
 /// precision (0.1 cannot be exact in either type), but not an integer above
 /// 2^24 (it would change) or a nonzero number that would become 0.
-pub fn to_variant(v: &Value, t: VariantScalarTypeId, array: bool) -> Result<Variant, String> {
+pub fn to_variant(v: &Value, t: VariantScalarTypeId, array: bool) -> Result<Variant, ConvError> {
     if array {
         let Value::Array(items) = v else {
-            return Err(format!("expected an array of {}", type_name(t)));
+            return Err(ConvError::NotAnArray(type_name(t)));
         };
         let values = items
             .iter()
@@ -296,7 +374,7 @@ pub fn to_variant(v: &Value, t: VariantScalarTypeId, array: bool) -> Result<Vari
             .collect::<Result<Vec<_>, _>>()?;
         return Array::new(t, values)
             .map(|a| Variant::Array(Box::new(a)))
-            .map_err(|e| format!("array: {e:?}"));
+            .map_err(|e| ConvError::Array(format!("{e:?}")));
     }
     scalar(v, t)
 }
@@ -305,39 +383,37 @@ pub fn to_variant(v: &Value, t: VariantScalarTypeId, array: bool) -> Result<Vari
 /// integer only by rounding noise (a few ulps, relative) counts as that
 /// integer (a scaled write: `21.5 / 0.1 = 214.99999999999997`). A real
 /// fraction is refused at any magnitude.
-fn integer(v: &Value, min: i128, max: i128, name: &str) -> Result<i128, String> {
+fn integer(v: &Value, min: i128, max: i128, name: &'static str) -> Result<i128, ConvError> {
     let n: i128 = match v {
         Value::Int(i) => i128::from(*i),
         Value::UInt(u) => i128::from(*u),
         Value::Float(f) => {
             if !f.is_finite() {
-                return Err(format!("{f} does not fit {name}"));
+                return Err(ConvError::NoFit(*f, name));
             }
             let r = f.round();
             if (f - r).abs() > 4.0 * f64::EPSILON * r.abs().max(1.0) {
-                return Err(format!("{f} has a fraction; {name} takes whole numbers"));
+                return Err(ConvError::Fraction(*f, name));
             }
             // above 2^53 a float no longer holds every integer: send it as an integer
-            i128::from(
-                wyrm_core::value::whole(r).map_err(|e| format!("{f} does not fit {name}: {e}"))?,
-            )
+            i128::from(wyrm_core::value::whole(r).map_err(|e| ConvError::NotWhole(*f, name, e))?)
         }
-        _ => return Err(format!("expected a number for {name}")),
+        _ => return Err(ConvError::NotANumber(name)),
     };
     if n < min || n > max {
-        return Err(format!("{n} is out of range for {name} ({min}..={max})"));
+        return Err(ConvError::Range { n, name, min, max });
     }
     Ok(n)
 }
 
-fn scalar(v: &Value, t: VariantScalarTypeId) -> Result<Variant, String> {
+fn scalar(v: &Value, t: VariantScalarTypeId) -> Result<Variant, ConvError> {
     use VariantScalarTypeId as T;
     let name = type_name(t);
     let int = |min: i128, max: i128| integer(v, min, max, name);
     Ok(match t {
         T::Boolean => match v {
             Value::Bool(b) => Variant::Boolean(*b),
-            _ => return Err("expected true or false for Boolean".into()),
+            _ => return Err(ConvError::NotABoolean),
         },
         T::SByte => Variant::SByte(fit(int(i8::MIN.into(), i8::MAX.into())?, name)?),
         T::Byte => Variant::Byte(fit(int(0, u8::MAX.into())?, name)?),
@@ -351,60 +427,58 @@ fn scalar(v: &Value, t: VariantScalarTypeId) -> Result<Variant, String> {
             const EXACT: u64 = 1 << 24;
             let f = match v {
                 Value::Int(i) if i.unsigned_abs() > EXACT => {
-                    return Err("integer too large for Float exactly".into())
+                    return Err(ConvError::NotExact("Float"))
                 }
-                Value::UInt(u) if *u > EXACT => {
-                    return Err("integer too large for Float exactly".into())
-                }
+                Value::UInt(u) if *u > EXACT => return Err(ConvError::NotExact("Float")),
                 _ => number(v, name)?,
             };
             if f.abs() > f64::from(f32::MAX) {
-                return Err(format!("{f} is out of range for Float"));
+                return Err(ConvError::FloatRange(f));
             }
             // in range: the cast rounds to the nearest f32
             let x = f as f32;
             if x == 0.0 && f != 0.0 {
-                return Err(format!("{f} is too small for Float (it would be 0)"));
+                return Err(ConvError::FloatZero(f));
             }
             Variant::Float(x)
         }
         T::Double => Variant::Double(number(v, name)?),
         T::String => match v {
             Value::Str(s) => Variant::String(UAString::from(s.as_str())),
-            _ => return Err("expected a string for String".into()),
+            _ => return Err(ConvError::NotAString),
         },
         T::DateTime => match v {
             Value::Str(s) => Variant::DateTime(Box::new(
                 DateTime::parse_from_rfc3339(s)
-                    .map_err(|e| format!("{s:?} is not an RFC 3339 time: {e}"))?,
+                    .map_err(|e| ConvError::Time(s.clone(), e.to_string()))?,
             )),
-            _ => return Err("expected an RFC 3339 string for DateTime".into()),
+            _ => return Err(ConvError::NotATime),
         },
         T::ByteString => match v {
             Value::Bytes(b) => Variant::ByteString(ByteString::from(b.clone())),
-            _ => return Err("expected bytes for ByteString".into()),
+            _ => return Err(ConvError::NotBytes),
         },
-        _ => return Err(format!("writing type {t:?} is not supported")),
+        _ => return Err(ConvError::Type(t)),
     })
 }
 
 /// An integer already checked against the type's range.
 fn fit<T: TryFrom<i128, Error = std::num::TryFromIntError>>(
     n: i128,
-    name: &str,
-) -> Result<T, String> {
-    T::try_from(n).map_err(|e| format!("{n} is out of range for {name}: {e}"))
+    name: &'static str,
+) -> Result<T, ConvError> {
+    T::try_from(n).map_err(|error| ConvError::Fit { n, name, error })
 }
 
 /// A finite number; an integer beyond 2^53 does not fit a double exactly.
-fn number(v: &Value, name: &str) -> Result<f64, String> {
+fn number(v: &Value, name: &'static str) -> Result<f64, ConvError> {
     const EXACT: u64 = 1 << 53;
     match v {
         Value::Float(f) if f.is_finite() => Ok(*f),
         Value::Int(i) if i.unsigned_abs() <= EXACT => Ok(*i as f64),
         Value::UInt(u) if *u <= EXACT => Ok(*u as f64),
-        Value::Int(_) | Value::UInt(_) => Err(format!("integer too large for {name} exactly")),
-        _ => Err(format!("expected a finite number for {name}")),
+        Value::Int(_) | Value::UInt(_) => Err(ConvError::NotExact(name)),
+        _ => Err(ConvError::NotFinite(name)),
     }
 }
 

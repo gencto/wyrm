@@ -101,9 +101,14 @@ impl Drop for Sim {
     }
 }
 
+/// The library did not make the simulator's certificate; its text.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct CertError(String);
+
 /// The server certificate: SANs for the application URI, `localhost` and
 /// `127.0.0.1`, so that a client checking host names accepts it.
-pub fn ensure_server_cert(pki_dir: &Path) -> Result<(), String> {
+pub fn ensure_server_cert(pki_dir: &Path) -> Result<(), CertError> {
     let cert = pki_dir.join("own/cert.der");
     let key = pki_dir.join("private/private.pem");
     if cert.is_file() && key.is_file() {
@@ -126,7 +131,9 @@ pub fn ensure_server_cert(pki_dir: &Path) -> Result<(), String> {
         alt_host_names: alt,
         certificate_duration_days: 3650,
     };
-    CertificateStore::create_certificate_and_key(&data, true, &cert, &key).map(|_| ())
+    CertificateStore::create_certificate_and_key(&data, true, &cert, &key)
+        .map(|_| ())
+        .map_err(CertError)
 }
 
 fn var(id: &NodeId, name: &str) -> VariableBuilder {
@@ -140,7 +147,7 @@ pub async fn spawn(opts: Options) -> std::io::Result<Sim> {
     tokio::task::spawn_blocking(move || ensure_server_cert(&pki))
         .await
         .map_err(|e| err(e.to_string()))?
-        .map_err(err)?;
+        .map_err(|e| err(e.to_string()))?;
     let listener = TcpListener::bind(("127.0.0.1", opts.port)).await?;
     let addr = listener.local_addr()?;
     let users: [&str; 3] = [ANONYMOUS_USER_TOKEN_ID, "user", "x509"];
