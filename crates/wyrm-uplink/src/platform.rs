@@ -15,6 +15,7 @@ use wyrm_link_api::{AppError, Host, ListChange, ReqId, SubId};
 use crate::decode::{self, FormFlag, FormNumber, FormText, Keys};
 use crate::{Lost, Up, Upstream};
 use wyrm_core::args::Fault;
+use wyrm_core::decode::DecodeError;
 
 pub type Map = BTreeMap<String, Value>;
 
@@ -28,7 +29,7 @@ pub enum Transport {
 }
 
 impl Transport {
-    pub fn schemes(self) -> &'static [(&'static str, bool, u16)] {
+    pub fn schemes(self) -> &'static [Scheme] {
         match self {
             Transport::Mqtt => MQTT_SCHEMES,
             Transport::Http => HTTPS_SCHEMES,
@@ -391,6 +392,112 @@ impl From<FieldError> for String {
     }
 }
 
+/// Why an upstream's form, a stored upstream or one of the link's params is refused.
+/// `Display` is the message a person reads; it names the field first.
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum DefError {
+    #[error("{0}")]
+    Field(#[from] FieldError),
+    #[error("{key}: not a field of a {platform} upstream")]
+    UnknownField { key: String, platform: &'static str },
+    #[error("name: {0}")]
+    Name(wyrm_core::keyspace::KeyError),
+    #[error("name: {0:?} is reserved")]
+    Reserved(String),
+    /// What the platform's own check of its fields says ([`Platform::parse`]).
+    #[error("{0}")]
+    Platform(String),
+    #[error("client_id: at most 128 characters, no spaces")]
+    ClientId,
+    #[error("username: at most 256 characters")]
+    Username,
+    #[error("url: required")]
+    NoUrl,
+    #[error("{0}")]
+    Url(#[from] UrlRefused),
+    #[error("url {0}: the secret would go in the clear; use TLS (mqtts://, https://), or set insecure_plaintext")]
+    Cleartext(String),
+    #[error("ca_pem: only with TLS")]
+    CaWithoutTls,
+    #[error("{0}")]
+    Net(#[from] NetRefused),
+    #[error("{0}")]
+    Select(#[from] SelectError),
+    #[error("{0}")]
+    Stored(#[from] DecodeError),
+}
+
+impl From<DefError> for String {
+    fn from(e: DefError) -> Self {
+        e.to_string()
+    }
+}
+
+/// Why a URL is no endpoint of the transport. The message never repeats the URL.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UrlRefused {
+    #[error("url: <scheme>://host[:port]")]
+    NoScheme,
+    #[error("url: no credentials in the URL (use Set password)")]
+    Credentials,
+    #[error("url: {0}")]
+    Url(UrlError),
+    #[error("url: the scheme must be one of {}", scheme_names(.0))]
+    Scheme(&'static [Scheme]),
+}
+
+fn scheme_names(schemes: &[Scheme]) -> String {
+    let names: Vec<&str> = schemes.iter().map(|s| s.name()).collect();
+    names.join(", ")
+}
+
+/// Why the link's `net` does not cover an endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NetRefused {
+    /// The allowlist itself does not parse (the text of `NetPolicy::parse`).
+    #[error("net: {0}")]
+    Policy(String),
+    #[error(
+        "{host}:{port} is not in the link's net allowlist: add `{host}:{port}` to the link's `net` param"
+    )]
+    NotAllowed { host: String, port: u16 },
+}
+
+/// Why `select` is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SelectError {
+    /// A value that is no list of keys; the text says what is expected.
+    #[error("select: {0}")]
+    Type(&'static str),
+    #[error("select: at least one key (this host does not know the site)")]
+    NoSite,
+    #[error("select: at most {MAX_SELECT} keys")]
+    TooMany,
+    #[error("select: {0}: a full key, wy/<site>/…")]
+    NotFull(String),
+    #[error("select: {0}: at least wy/<site>/<section>")]
+    NoSection(String),
+    #[error("select: {0}: a plain node key")]
+    NotPlain(String),
+    #[error("select: a key over 512 bytes")]
+    TooLong,
+}
+
+/// Why a topic or a topic level is refused; the field's name first.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TopicError {
+    #[error("{0}: no + # or $, no leading or trailing /, at most 256 characters")]
+    Part(String),
+    #[error("{0}: no / + or #, at most 128 characters")]
+    Id(String),
+}
+
+impl From<TopicError> for String {
+    fn from(e: TopicError) -> Self {
+        e.to_string()
+    }
+}
+
 pub fn text(m: &Map, k: &str) -> Result<Option<String>, FieldError> {
     decode::field::<FormText>(m, k)
         .map(|t| t.and_then(|t| t.0))
@@ -442,11 +549,11 @@ pub fn boolean(m: &Map, k: &str, default: bool) -> Result<bool, FieldError> {
 }
 
 /// `select` as a list: an array of keys, or text with one key per line or comma.
-fn select_of(m: &Map, site: Option<&str>) -> Result<Vec<String>, String> {
+fn select_of(m: &Map, site: Option<&str>) -> Result<Vec<String>, SelectError> {
     let items = match decode::field::<Keys>(m, "select") {
         Ok(k) => k.map(|k| k.0).unwrap_or_default(),
-        Err(Fault::Type(what)) => return Err(format!("select: {what}")),
-        Err(_) => return Err("select: keys".into()),
+        Err(Fault::Type(what)) => return Err(SelectError::Type(what)),
+        Err(_) => return Err(SelectError::Type("keys")),
     };
     let mut out: Vec<String> = Vec::new();
     for k in items {
@@ -456,32 +563,32 @@ fn select_of(m: &Map, site: Option<&str>) -> Result<Vec<String>, String> {
         }
     }
     if out.is_empty() {
-        let site = site.ok_or("select: at least one key (this host does not know the site)")?;
+        let site = site.ok_or(SelectError::NoSite)?;
         out.push(format!("wy/{site}/downstream"));
     }
     if out.len() > MAX_SELECT {
-        return Err(format!("select: at most {MAX_SELECT} keys"));
+        return Err(SelectError::TooMany);
     }
     Ok(out)
 }
 
 /// A full node key, `wy/<site>/<section>[/…]`, no wildcards.
-pub fn check_key(k: &str) -> Result<(), String> {
+pub fn check_key(k: &str) -> Result<(), SelectError> {
     let rest = k
         .strip_prefix("wy/")
-        .ok_or_else(|| format!("select: {k}: a full key, wy/<site>/…"))?;
+        .ok_or_else(|| SelectError::NotFull(k.to_owned()))?;
     let segs: Vec<&str> = rest.split('/').collect();
     if segs.len() < 2 {
-        return Err(format!("select: {k}: at least wy/<site>/<section>"));
+        return Err(SelectError::NoSection(k.to_owned()));
     }
     if segs
         .iter()
         .any(|s| s.is_empty() || s.contains(['*', '$', '~']) || *s == "." || *s == "..")
     {
-        return Err(format!("select: {k}: a plain node key"));
+        return Err(SelectError::NotPlain(k.to_owned()));
     }
     if k.len() > 512 {
-        return Err("select: a key over 512 bytes".into());
+        return Err(SelectError::TooLong);
     }
     Ok(())
 }
@@ -489,34 +596,63 @@ pub fn check_key(k: &str) -> Result<(), String> {
 /// `scheme://host[:port][/…]` → the endpoint; `schemes`: what the kind takes, with the TLS
 /// flag and the default port. Read by [`wyrm_core::weburl`] (the scheme in any case); what
 /// follows the authority is not used. The message never repeats the URL.
-pub fn parse_url(url: &str, schemes: &[(&str, bool, u16)]) -> Result<Endpoint, String> {
+pub fn parse_url(url: &str, schemes: &'static [Scheme]) -> Result<Endpoint, UrlRefused> {
     let u = Url::parse(url).map_err(|e| match e {
-        UrlError::NoScheme => "url: <scheme>://host[:port]".to_owned(),
-        UrlError::Credentials => "url: no credentials in the URL (use Set password)".to_owned(),
-        e => format!("url: {e}"),
+        UrlError::NoScheme => UrlRefused::NoScheme,
+        UrlError::Credentials => UrlRefused::Credentials,
+        e => UrlRefused::Url(e),
     })?;
-    let (_, tls, default_port) = schemes
-        .iter()
-        .find(|(s, _, _)| s.eq_ignore_ascii_case(&u.scheme))
-        .ok_or_else(|| {
-            let names: Vec<&str> = schemes.iter().map(|(s, _, _)| *s).collect();
-            format!("url: the scheme must be one of {}", names.join(", "))
-        })?;
+    // a scheme is taken in any case; the set holds the one lower-case name
+    let scheme = Scheme::from_name(&u.scheme.to_ascii_lowercase())
+        .filter(|s| schemes.contains(s))
+        .ok_or(UrlRefused::Scheme(schemes))?;
     Ok(Endpoint {
-        tls: *tls,
+        tls: scheme.tls(),
         host: u.host.text(),
-        port: u.port.unwrap_or(*default_port),
+        port: u.port.unwrap_or(scheme.port()),
     })
 }
 
-pub const MQTT_SCHEMES: &[(&str, bool, u16)] = &[
-    ("mqtt", false, 1883),
-    ("tcp", false, 1883),
-    ("mqtts", true, 8883),
-    ("ssl", true, 8883),
-    ("tls", true, 8883),
+wyrm_core::name_enum! {
+    /// The URL schemes of the transports.
+    pub enum Scheme as "scheme" without codec {
+        Mqtt => "mqtt",
+        Tcp => "tcp",
+        Mqtts => "mqtts",
+        Ssl => "ssl",
+        Tls => "tls",
+        Https => "https",
+        Http => "http",
+    }
+}
+
+impl Scheme {
+    pub fn tls(self) -> bool {
+        match self {
+            Scheme::Mqtt | Scheme::Tcp | Scheme::Http => false,
+            Scheme::Mqtts | Scheme::Ssl | Scheme::Tls | Scheme::Https => true,
+        }
+    }
+
+    /// The port of a URL that names none.
+    pub fn port(self) -> u16 {
+        match self {
+            Scheme::Mqtt | Scheme::Tcp => 1883,
+            Scheme::Mqtts | Scheme::Ssl | Scheme::Tls => 8883,
+            Scheme::Https => 8443,
+            Scheme::Http => 80,
+        }
+    }
+}
+
+pub const MQTT_SCHEMES: &[Scheme] = &[
+    Scheme::Mqtt,
+    Scheme::Tcp,
+    Scheme::Mqtts,
+    Scheme::Ssl,
+    Scheme::Tls,
 ];
-pub const HTTPS_SCHEMES: &[(&str, bool, u16)] = &[("https", true, 8443), ("http", false, 80)];
+pub const HTTPS_SCHEMES: &[Scheme] = &[Scheme::Https, Scheme::Http];
 
 pub fn loopback(host: &str) -> bool {
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -531,25 +667,28 @@ impl Def {
         site: Option<&str>,
         net: Option<&str>,
         from_config: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, DefError> {
         let listed = |n: &str| fields::<P>().any(|f| f.name == n);
         if let Some(k) = m
             .keys()
             .find(|k| !COMMON.iter().any(|f| f.name == k.as_str()) && !listed(k))
         {
-            return Err(format!("{k}: not a field of a {} upstream", P::DISPLAY));
+            return Err(DefError::UnknownField {
+                key: k.clone(),
+                platform: P::DISPLAY,
+            });
         }
-        wyrm_core::keyspace::validate_segment(name).map_err(|e| format!("name: {e}"))?;
+        wyrm_core::keyspace::validate_segment(name).map_err(DefError::Name)?;
         if name.starts_with('.') || crate::tree::reserved(name) {
-            return Err(format!("name: {name:?} is reserved"));
+            return Err(DefError::Reserved(name.to_owned()));
         }
         let mut extra = Map::new();
         let mut url = text(m, "url")?;
-        P::parse(m, site, &mut extra, &mut url)?;
+        P::parse(m, site, &mut extra, &mut url).map_err(DefError::Platform)?;
         if listed("client_id") {
             if let Some(c) = text(m, "client_id")? {
                 if c.len() > 128 || c.contains(['\0', ' ']) {
-                    return Err("client_id: at most 128 characters, no spaces".into());
+                    return Err(DefError::ClientId);
                 }
                 extra.insert("client_id".into(), Value::Str(c));
             }
@@ -557,7 +696,7 @@ impl Def {
         if listed("username") {
             if let Some(u) = text(m, "username")? {
                 if u.len() > 256 {
-                    return Err("username: at most 256 characters".into());
+                    return Err(DefError::Username);
                 }
                 extra.insert("username".into(), Value::Str(u));
             }
@@ -574,17 +713,15 @@ impl Def {
                 )?)),
             );
         }
-        let url = url.ok_or("url: required")?;
+        let url = url.ok_or(DefError::NoUrl)?;
         let ep = parse_url(&url, P::TRANSPORT.schemes())?;
         let insecure_plaintext = boolean(m, "insecure_plaintext", false)?;
         if !ep.tls && !loopback(&ep.host) && !insecure_plaintext {
-            return Err(format!(
-                "url {url}: the secret would go in the clear; use TLS (mqtts://, https://), or set insecure_plaintext"
-            ));
+            return Err(DefError::Cleartext(url));
         }
         let ca_pem = text(m, "ca_pem")?;
         if ca_pem.is_some() && !ep.tls {
-            return Err("ca_pem: only with TLS".into());
+            return Err(DefError::CaWithoutTls);
         }
         if let Some(net) = net {
             check_net(net, &ep)?;
@@ -648,9 +785,16 @@ impl Def {
 
     /// What is shown of it: the fields as a map (never a secret, which is not in here).
     pub fn to_map(&self) -> Map {
+        let mut m = self.fields();
+        m.insert("name".into(), Value::Str(self.name.clone()));
+        m.insert("from_config".into(), Value::Bool(self.from_config));
+        m
+    }
+
+    /// The fields a form holds: what an Edit starts from.
+    pub fn fields(&self) -> Map {
         let mut m = self.extra.clone();
         let s = |v: &str| Value::Str(v.to_owned());
-        m.insert("name".into(), s(&self.name));
         m.insert("url".into(), s(&self.url));
         m.insert("enabled".into(), Value::Bool(self.enabled));
         m.insert(
@@ -658,7 +802,10 @@ impl Def {
             Value::Array(self.select.iter().cloned().map(Value::Str).collect()),
         );
         m.insert("max_hz".into(), Value::Float(self.max_hz));
-        m.insert("queue_max".into(), Value::UInt(self.queue_max as u64));
+        m.insert(
+            "queue_max".into(),
+            Value::UInt(u64::try_from(self.queue_max).unwrap_or(u64::MAX)),
+        );
         m.insert("flush_ms".into(), Value::UInt(self.flush_ms));
         if let Some(c) = &self.ca_pem {
             m.insert("ca_pem".into(), s(c));
@@ -669,7 +816,6 @@ impl Def {
             "insecure_plaintext".into(),
             Value::Bool(self.insecure_plaintext),
         );
-        m.insert("from_config".into(), Value::Bool(self.from_config));
         m
     }
 
@@ -678,39 +824,37 @@ impl Def {
     }
 
     /// A stored or configured upstream back: `name` is in the map.
-    pub fn from_value<P: Platform>(v: &Value, site: Option<&str>) -> Result<Self, String> {
-        let up = decode::stored_upstream(v).map_err(|e| e.to_string())?;
+    pub fn from_value<P: Platform>(v: &Value, site: Option<&str>) -> Result<Self, DefError> {
+        let up = decode::stored_upstream(v)?;
         Self::parse::<P>(&up.name, &up.fields, site, None, up.from_config)
     }
 }
 
 /// A topic prefix or topic: no wildcards, no leading `/`, no `$`, no NUL.
-pub fn check_topic_part(t: &str, what: &str) -> Result<(), String> {
+pub fn check_topic_part(t: &str, what: &str) -> Result<(), TopicError> {
     if t.is_empty()
         || t.len() > 256
         || t.contains(['+', '#', '\0'])
         || t.starts_with(['/', '$'])
         || t.ends_with('/')
     {
-        return Err(format!(
-            "{what}: no + # or $, no leading or trailing /, at most 256 characters"
-        ));
+        return Err(TopicError::Part(what.to_owned()));
     }
     Ok(())
 }
 
 /// One topic level (a group, node or device id, a device prefix): no `/`, `+`, `#`.
-pub fn check_id(s: &str, what: &str) -> Result<(), String> {
+pub fn check_id(s: &str, what: &str) -> Result<(), TopicError> {
     if s.is_empty() || s.len() > 128 || s.contains(['/', '+', '#', '\0']) {
-        return Err(format!("{what}: no / + or #, at most 128 characters"));
+        return Err(TopicError::Id(what.to_owned()));
     }
     Ok(())
 }
 
 /// The link's `net` covers the endpoint: an IP entry for a literal, a name entry for a name
 /// (checked with an ordinary address: the real one is checked by the host when it connects).
-pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), String> {
-    let policy = NetPolicy::parse(net).map_err(|e| format!("net: {e}"))?;
+pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), NetRefused> {
+    let policy = NetPolicy::parse(net).map_err(NetRefused::Policy)?;
     let ok = match ep.host.parse::<IpAddr>() {
         Ok(ip) => policy.allows(ip, ep.port),
         Err(_) if ep.host == "localhost" => policy.allows(
@@ -728,10 +872,10 @@ pub fn check_net(net: &str, ep: &Endpoint) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!(
-            "{}:{} is not in the link's net allowlist: add `{}:{}` to the link's `net` param",
-            ep.host, ep.port, ep.host, ep.port
-        ))
+        Err(NetRefused::NotAllowed {
+            host: ep.host.clone(),
+            port: ep.port,
+        })
     }
 }
 
@@ -815,6 +959,14 @@ mod tests {
             .collect()
     }
 
+    /// The schemes as the table the old parser took: name, TLS, default port.
+    fn old_table(schemes: &[Scheme]) -> Vec<(&'static str, bool, u16)> {
+        schemes
+            .iter()
+            .map(|s| (s.name(), s.tls(), s.port()))
+            .collect()
+    }
+
     /// The parser before review S4, kept to compare.
     /// `scheme://host[:port][/…]` → the endpoint; `schemes`: what the kind takes, with the TLS
     /// flag and the default port.
@@ -876,7 +1028,11 @@ mod tests {
             ("http://127.0.0.1:8080", HTTPS_SCHEMES),
             ("https://hub_1.azure-devices.net#f", HTTPS_SCHEMES),
         ] {
-            assert_eq!(parse_url(s, kinds), old_parse_url(s, kinds), "{s}");
+            assert_eq!(
+                parse_url(s, kinds).map_err(|e| e.to_string()),
+                old_parse_url(s, &old_table(kinds)),
+                "{s}"
+            );
         }
         for (s, kinds) in [
             ("ws://b", MQTT_SCHEMES),
@@ -888,8 +1044,8 @@ mod tests {
             ("mqtt://", MQTT_SCHEMES),
             ("mqtt://a b", MQTT_SCHEMES),
         ] {
-            assert!(old_parse_url(s, kinds).is_err(), "old took {s}");
-            let e = parse_url(s, kinds).unwrap_err();
+            assert!(old_parse_url(s, &old_table(kinds)).is_err(), "old took {s}");
+            let e = parse_url(s, kinds).unwrap_err().to_string();
             assert!(!e.contains("u:p"), "{s}: {e}");
         }
         // refused now, taken before: an empty port, a sign, a host that is no host

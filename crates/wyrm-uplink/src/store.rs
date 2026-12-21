@@ -6,7 +6,7 @@
 use wyrm_core::{codec, Status, Value};
 use wyrm_link_api::{AppError, Host, Rights};
 
-use crate::platform::{Def, Platform};
+use crate::platform::{Def, DefError, Platform};
 
 pub const INDEX: &str = "index";
 
@@ -52,11 +52,24 @@ pub fn put_rights(host: &mut dyn Host, name: &str, rights: &Rights) -> Result<()
     )
 }
 
-pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
+/// Why a kept upstream or the index of them does not load.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("{0}")]
+    Codec(#[from] wyrm_core::codec::CodecError),
+    #[error("index: not an array")]
+    Index,
+    #[error("not in the store")]
+    Absent,
+    #[error("{0}")]
+    Def(#[from] DefError),
+}
+
+pub fn load_index(host: &dyn Host) -> Result<Vec<String>, LoadError> {
     let Some(b) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    match codec::from_slice::<Value>(&b).map_err(|e| e.to_string())? {
+    match codec::from_slice::<Value>(&b)? {
         Value::Array(a) => Ok(a
             .into_iter()
             .filter_map(|v| match v {
@@ -64,7 +77,7 @@ pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
                 _ => None,
             })
             .collect()),
-        _ => Err("index: not an array".into()),
+        _ => Err(LoadError::Index),
     }
 }
 
@@ -77,12 +90,12 @@ pub fn load_def<P: Platform>(
     host: &dyn Host,
     name: &str,
     site: Option<&str>,
-) -> Result<Def, String> {
-    let b = host.store_get(&def_key(name)).ok_or("not in the store")?;
-    Def::from_value::<P>(
-        &codec::from_slice::<Value>(&b).map_err(|e| e.to_string())?,
+) -> Result<Def, LoadError> {
+    let b = host.store_get(&def_key(name)).ok_or(LoadError::Absent)?;
+    Ok(Def::from_value::<P>(
+        &codec::from_slice::<Value>(&b)?,
         site,
-    )
+    )?)
 }
 
 pub fn put_def(host: &mut dyn Host, def: &Def) -> Result<(), AppError> {
