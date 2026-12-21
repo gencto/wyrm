@@ -26,6 +26,14 @@
 //!   once with a raw Zenoh callback and once as `WyrmClient::subscribe` of the whole
 //!   `downstream` section: what a steady pattern (fan-in) consumer costs, and how much of
 //!   it is the client's value stream.
+//! * `perf_h_put_scan`: Zenoh alone, one in-process session with 0 to 10 000 subscribers of
+//!   plain keys that no put matches: the time of a put by key string (`Session::put`, what
+//!   `LinkCtx::update` does: framework drivers, portable links) and of a put on a declared
+//!   publisher (`LinkCtx::publisher`: the raw `mock`).
+//! * `perf_h_gateway_points`: 1000 points at 20 Hz from a `mockdev` (puts by key string)
+//!   or a `mock` (declared publishers) link, while 0, 1000 and 5000 gateway `subscribe`
+//!   streams of single points of an idle link are open (Studio's per-point streams): what
+//!   those streams cost each put of the embedded links.
 //!
 //! "lost" is expected (points × Hz × seconds) minus received. It is split in two: `not_made`
 //! are the samples of ticks the mock's ticker was late for and skipped
@@ -176,11 +184,16 @@ struct Counter {
 
 impl Counter {
     async fn on(session: &zenoh::Session) -> Self {
+        Self::on_link(session, "mock").await
+    }
+
+    /// The samples of the link `link` (`downstream/<link>/**/~val`).
+    async fn on_link(session: &zenoh::Session, link: &str) -> Self {
         let n = Arc::new(AtomicU64::new(0));
         let lat = Arc::new(Mutex::new(Lat::new()));
         let (n2, l2) = (n.clone(), lat.clone());
         let sub = session
-            .declare_subscriber(format!("wy/{SITE}/downstream/mock/**/~val"))
+            .declare_subscriber(format!("wy/{SITE}/downstream/{link}/**/~val"))
             .callback(move |s| {
                 let now = wyrm_core::clock::now_us();
                 if let Ok(x) = wyrm_core::codec::from_slice::<Sample>(&s.payload().to_bytes()) {
@@ -980,4 +993,199 @@ async fn perf_g_fan_in() {
     reader.abort();
     drop(c);
     env.stop().await;
+}
+
+/// A put of a session hands the sample to the session's own subscribers first, and Zenoh
+/// 1.10 finds them by key: a put on a declared publisher reads the subscribers of its key's
+/// resource, a put by key string checks the key against every subscriber of the session
+/// (`SessionState::subscriber_callbacks`). The subscribers here match no put.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a measurement, run by hand"]
+async fn perf_h_put_scan() {
+    let mut zc = zenoh::Config::default();
+    zc.insert_json5("mode", r#""peer""#).unwrap();
+    zc.insert_json5("listen/endpoints", "[]").unwrap();
+    zc.insert_json5("scouting/multicast/enabled", "false")
+        .unwrap();
+    let s = zenoh::open(zc).await.unwrap();
+    let keys: Vec<String> = (0..1000)
+        .map(|k| format!("wy/{SITE}/downstream/hot/f{}/p{k}/~val", k % 10))
+        .collect();
+    let mut pubs = Vec::with_capacity(keys.len());
+    for k in &keys {
+        pubs.push(s.declare_publisher(k.clone()).await.unwrap());
+    }
+    let payload = wyrm_core::codec::to_vec(&Sample {
+        v: Value::Float(20.5),
+        q: wyrm_core::Quality::Good,
+        t: 1,
+    })
+    .unwrap();
+    let mut subs = Vec::new();
+    for n in [0usize, 1000, 5000, 10_000] {
+        while subs.len() < n {
+            let i = subs.len();
+            subs.push(
+                s.declare_subscriber(format!("wy/{SITE}/downstream/cold/f{}/p{i}/~val", i % 10))
+                    .callback(|_| {})
+                    .await
+                    .unwrap(),
+            );
+        }
+        for declared in [false, true] {
+            let u0 = Usage::read();
+            let t0 = Instant::now();
+            let mut puts = 0u64;
+            while t0.elapsed() < Duration::from_secs(2) {
+                for (k, p) in keys.iter().zip(&pubs) {
+                    if declared {
+                        p.put(payload.clone()).await.unwrap();
+                    } else {
+                        s.put(k, payload.clone()).await.unwrap();
+                    }
+                }
+                puts += keys.len() as u64;
+            }
+            let wall = t0.elapsed();
+            let u1 = Usage::read();
+            let how = if declared { "declared" } else { "by_string" };
+            println!(
+                "{}",
+                Perf::new(&format!("zenoh/put_scan/{how}/{n}_subs"))
+                    .per_s(puts as f64 / wall.as_secs_f64())
+                    .num("ns_per_put", wall.as_nanos() as f64 / puts as f64)
+                    .cpu_pct(u1.cpu_pct_since(&u0))
+                    .note("one in-process session; subscribers of plain keys no put matches")
+            );
+        }
+    }
+    drop(subs);
+    drop(pubs);
+    s.close().await.unwrap();
+}
+
+/// `n` gateway `subscribe` streams of single points of `keys`, opened over `conns` (64
+/// streams a socket at most, `MAX_STREAMS`); a request refused by the per-user rate limit
+/// is sent again.
+async fn open_point_streams(
+    conns: &[wyrm_gateway_client::Conn],
+    keys: &[String],
+    open: &mut Vec<wyrm_gateway_client::Stream>,
+    n: usize,
+) {
+    while open.len() < n {
+        let i = open.len();
+        let conn = &conns[i / 64];
+        let mut tries = 0;
+        let st = loop {
+            match conn.subscribe(&keys[i]).await {
+                Ok(st) => break st,
+                Err(e) => {
+                    tries += 1;
+                    assert!(tries < 200, "subscribe {}: {e}", keys[i]);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        };
+        open.push(st);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a measurement, run by hand"]
+async fn perf_h_gateway_points() {
+    let (points, hz, cold_points) = (1000usize, 20.0, 5000usize);
+    let users = 10;
+    let sockets = cold_points.div_ceil(64);
+    let cold_cfg = MockConfig {
+        points: cold_points,
+        rate_hz: 0.0,
+        depth: 1,
+        fanout: 10,
+        writable: false,
+    };
+    let cold_keys: Vec<String> = point_paths(&cold_cfg)
+        .iter()
+        .map(|p| format!("wy/{SITE}/downstream/cold/{p}"))
+        .collect();
+    for producer in ["mockdev", "mock"] {
+        let hot = if producer == "mockdev" {
+            let pts: Vec<String> = (0..points)
+                .map(|k| format!(r#"p{k}: {{ kind: "counter", poll_s: {} }}"#, 1.0 / hz))
+                .collect();
+            format!(
+                r#"hot: {{ driver: "mockdev", params: {{ connections: {{ c1: {{ devices: {{ d1: {{ points: {{ {} }} }} }} }} }} }} }},"#,
+                pts.join(", ")
+            )
+        } else {
+            format!(
+                r#"hot: {{ driver: "mock", params: {{ points: {points}, rate_hz: {hz}, depth: 1, fanout: 10 }} }},"#
+            )
+        };
+        let gw_port = free_port();
+        let env = Env::start(
+            &format!("h-{producer}"),
+            &format!(
+                r#"links: {{ {hot} cold: {{ driver: "mock", params: {{ points: {cold_points}, rate_hz: 0, depth: 1, fanout: 10 }} }} }},
+                gateway: {{ listen: "127.0.0.1:{gw_port}", admin_user: "nobody" }},"#
+            ),
+        )
+        .await;
+        let gw = env.gateway.clone().expect("gateway");
+        let password = wyrm_core::hex::encode(wyrm_core::rand::bytes::<16>().unwrap());
+        let mut logins = Vec::new();
+        for k in 0..users {
+            gw.add_user(&format!("perf{k}"), &password, vec!["viewer".into()])
+                .unwrap();
+            logins.push(
+                wyrm_gateway_client::Gateway::login(
+                    &format!("http://127.0.0.1:{gw_port}"),
+                    &format!("perf{k}"),
+                    &password,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let mut conns = Vec::new();
+        for j in 0..sockets {
+            conns.push(logins[j % users].connect().await.unwrap());
+        }
+        let s = env.session().await;
+        let c = Counter::on_link(&s, "hot").await;
+        c.ready(points).await;
+        let mut open = Vec::new();
+        for n in [0usize, 1000, 5000] {
+            let t0 = Instant::now();
+            open_point_streams(&conns, &cold_keys, &mut open, n).await;
+            let opened = t0.elapsed();
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let base = c.reset();
+            let u0 = Usage::read();
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let u1 = Usage::read();
+            let got = c.count() - base;
+            let wall = u1.wall_since(&u0).as_secs_f64();
+            let cpu = u1.cpu_pct_since(&u0);
+            let per_s = got as f64 / wall;
+            let mut lat = c.take_lat();
+            println!(
+                "{}",
+                Perf::new(&format!("gateway/points/{producer}/{points}x{hz}hz/{n}_streams"))
+                    .lat(&mut lat)
+                    .per_s(per_s)
+                    .cpu_pct(cpu)
+                    .rss(u1.rss_bytes)
+                    .num("cpu_us_per_sample", cpu * 1e4 / per_s.max(1.0))
+                    .num("open_ms", opened.as_secs_f64() * 1e3)
+                    .note("hot link to a TCP client; idle point streams open on the gateway")
+            );
+        }
+        drop(open);
+        drop(conns);
+        drop(logins);
+        drop(c);
+        drop(s);
+        env.stop().await;
+    }
 }
