@@ -74,20 +74,39 @@ pub struct Loaded {
     pub next_target: u32,
 }
 
+/// Why a stored definition does not load.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("no stored definition")]
+    Missing,
+    #[error("{0}")]
+    Codec(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Schedule(#[from] wyrm_schedule::Invalid),
+    #[error("stored under {key} but its id is {id}")]
+    Id { key: String, id: String },
+    /// Its targets, or the number of the next one: the refusal's text without its status.
+    #[error("{}", .0.msg)]
+    Targets(AppError),
+}
+
 /// A stored definition; `Err` names what is wrong with it.
-pub fn load_schedule(host: &dyn Host, id: &str) -> Result<Loaded, String> {
+pub fn load_schedule(host: &dyn Host, id: &str) -> Result<Loaded, LoadError> {
     let bytes = host
         .store_get(&schedule_key(id))
-        .ok_or_else(|| "no stored definition".to_owned())?;
-    let v = wyrm_core::codec::from_slice::<Value>(&bytes).map_err(|e| e.to_string())?;
-    let (s, t) = schedule_from_value(&v).map_err(|e| e.to_string())?;
+        .ok_or(LoadError::Missing)?;
+    let v = wyrm_core::codec::from_slice::<Value>(&bytes)?;
+    let (s, t) = schedule_from_value(&v)?;
     if s.id != id {
-        return Err(format!("stored under {id} but its id is {}", s.id));
+        return Err(LoadError::Id {
+            key: id.to_owned(),
+            id: s.id,
+        });
     }
-    let defs = targets::defs_from_value(&t, None).map_err(|e| e.msg)?;
-    let saved = decode::next_target(&v).map_err(|e| e.msg)?;
+    let defs = targets::defs_from_value(&t, None).map_err(LoadError::Targets)?;
+    let saved = decode::next_target(&v).map_err(LoadError::Targets)?;
     Ok(Loaded {
-        next_target: targets::next_target(saved, &defs).map_err(|e| e.msg)?,
+        next_target: targets::next_target(saved, &defs).map_err(LoadError::Targets)?,
         schedule: s,
         targets: defs,
     })
