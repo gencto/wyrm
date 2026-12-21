@@ -103,7 +103,8 @@ class EnableDeviceAction extends Action with WaitingAction {
         r.copyWith(
           site: site,
           role: this.site.role,
-          method: state.session.lastKind[account.origin],
+          // the account's own method (`/api/me`), not the gateway's last
+          method: this.site.method,
           deviceId: () => id,
           alias: () => alias,
           added: now,
@@ -116,7 +117,7 @@ class EnableDeviceAction extends Action with WaitingAction {
         keyId: alias,
         deviceId: id,
         keySite: site,
-        keyMethod: state.session.lastKind[account.origin],
+        keyMethod: this.site.method,
         added: now,
         lastUsed: now,
         stale: false,

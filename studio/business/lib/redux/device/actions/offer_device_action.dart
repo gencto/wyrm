@@ -50,9 +50,9 @@ class OfferDeviceAction extends Action {
       );
       await records.write(account.origin, account.user, record);
     }
-    // How this login signed in (`session.lastKind`, ADR 0060): the
+    // How this account signs in (`/api/me` `source`, ADR 0060): the
     // *Welcome back* card names it.
-    final method = state.session.lastKind[account.origin] ?? '';
+    final method = site.method ?? '';
     if (record.usable &&
         ((site.role ?? '').isNotEmpty || method != record.method)) {
       record = record.copyWith(role: site.role, method: method);

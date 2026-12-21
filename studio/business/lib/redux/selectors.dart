@@ -2477,6 +2477,9 @@ extension type SelectSite(AppState _state) {
   /// The sites whose tables came from the answer cache, and when it took
   /// them.
   IMap<String, DateTime> get cachedAt => _state.site.cachedAt;
+
+  /// Returns method
+  String? get method => _state.site.method;
 }
 
 extension type SelectNodes(AppState _state) {

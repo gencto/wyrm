@@ -213,6 +213,48 @@ void main() {
       expect(c.keys.reasons, ['turn on'], reason: 'one prompt, the register');
     });
 
+    test('the key keeps the method of its own account, not the button '
+        'another person on this computer pressed last (#269)', () async {
+      // The gateway's last button is Entra (someone else signed in with
+      // it); admin is a local account, so `/api/me` names no source.
+      Future<void> lastWasEntra(Store<AppState> s) => s.dispatchAndWait(
+        UpdateStateAction<AppState>.withReducer(
+          (st) => st.copyWith.session(lastKind: {_origin: 'entra'}.lock),
+        ),
+      );
+      final local = _Computer();
+      final s = await local.loggedIn();
+      await lastWasEntra(s);
+      await s.dispatchAndWait(OfferDeviceAction());
+      await _enable(s);
+      expect(s.state.device.keyMethod, 'local');
+      expect((await local.records.read(_origin, _user)).method, 'local');
+
+      // An account of Entra, after a local login here: Entra.
+      final company = _Computer(
+        login: FakeLogin(
+          session: FakeSession(
+            who: identityOf(
+              subject: 'user:admin',
+              site: 'central',
+              roles: const ['admin'],
+              max: 'config',
+            ).copyWith(source: 'entra', sourceLabel: 'Entra ID'),
+          ),
+        ),
+      );
+      final t = await company.loggedIn();
+      await t.dispatchAndWait(
+        UpdateStateAction<AppState>.withReducer(
+          (st) => st.copyWith.session(lastKind: {_origin: 'local'}.lock),
+        ),
+      );
+      await t.dispatchAndWait(OfferDeviceAction());
+      await _enable(t);
+      expect(t.state.device.keyMethod, 'entra');
+      expect((await company.records.read(_origin, _user)).method, 'entra');
+    });
+
     test('Use when the gateway wants the password first: the offer ends, '
         'nothing is registered', () async {
       final c = _Computer();

@@ -381,6 +381,17 @@ void main() {
         'admin',
         const DeviceRecord(site: 'central', deviceId: 'd1', alias: 'k1'),
       );
+      // the account of Entra, as `/api/me` names its source
+      login = FakeLogin(
+        session: FakeSession(
+          who: identityOf(
+            subject: 'user:admin',
+            site: 'central',
+            roles: const ['admin'],
+            max: 'config',
+          ).copyWith(source: 'entra'),
+        ),
+      )..info_ = infoWith([oidc]);
       s = fakeStore(
         login: login,
         webBrowser: browser,

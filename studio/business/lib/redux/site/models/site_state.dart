@@ -74,5 +74,11 @@ abstract class SiteState with _$SiteState {
     /// The sites whose tables were filled from the answer cache and not
     /// answered since, and when the cache took them (§3).
     @Default(IMapConst({})) IMap<String, DateTime> cachedAt,
+
+    /// The sign-in method of this session's account, by its id: `/api/me`
+    /// `source` (ADR 0060), `local` for a local account. The account's
+    /// own, not the button last used on this gateway (`session.lastKind`),
+    /// which another person on this computer may have pressed.
+    String? method,
   }) = _SiteState;
 }
