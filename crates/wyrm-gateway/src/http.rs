@@ -45,6 +45,9 @@ pub(crate) const MAX_DRAINS: usize = 4;
 pub(crate) struct AppState {
     pub gw: Arc<Gateway>,
     pub session: zenoh::Session,
+    /// The sessions of the `list` and `subscribe` streams ([`crate::pool`]); one-shot
+    /// requests stay on `session`.
+    pub streams: Arc<crate::pool::Pool>,
     /// Flips to `true` on shutdown; open sockets close themselves.
     pub stop: watch::Receiver<bool>,
 }
@@ -52,6 +55,20 @@ pub(crate) struct AppState {
 pub(crate) async fn serve(
     gw: Arc<Gateway>,
     session: zenoh::Session,
+    opener: Option<crate::pool::SessionOpener>,
+    shutdown: impl Future + Send,
+) -> crate::Result<()> {
+    let streams = crate::pool::Pool::new(session.clone(), opener);
+    let r = serve_on(gw, session, streams.clone(), shutdown).await;
+    // the sessions of this serve's runtime: a rebuild serves again on a new one
+    streams.close().await;
+    r
+}
+
+async fn serve_on(
+    gw: Arc<Gateway>,
+    session: zenoh::Session,
+    streams: Arc<crate::pool::Pool>,
     shutdown: impl Future + Send,
 ) -> crate::Result<()> {
     // the files again (a router rebuild serves again): a renewed pair is served from now
@@ -115,6 +132,7 @@ pub(crate) async fn serve(
     let app = router(AppState {
         gw: gw.clone(),
         session,
+        streams,
         stop,
     })
     .into_make_service_with_connect_info::<SocketAddr>();

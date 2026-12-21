@@ -2074,12 +2074,95 @@ through `Session::put` instead of a declared `Publisher`, but the driver
 framework's `has_subscribers()` (`poll_unsubscribed: false`) reads a
 publisher's matching status. Not done.
 
-Still open: the rest of the 16 s on the board (above); the gateway also declares one
+Still open: the rest of the 16 s on the board (above). ~~The gateway also declares one
 subscriber per point on the broker's session, and Zenoh hands a put of an
 in-process publisher to the local subscribers of its session after a check
 against every subscriber of that session (`subscriber_callbacks`, a put by
 key string), so subscribers on the broker's session make each put of an
-embedded link dearer.
+embedded link dearer.~~ Done 2026-12-21: the gateway's streams are on
+sessions of their own (below).
+
+### Gateway streams on sessions of their own (2026-12-21)
+
+**The cost, confirmed.** A put of a session hands the sample to the session's own
+subscribers first. Zenoh 1.10.2 finds them in one of two ways
+(`SessionState::subscriber_callbacks`):
+
+- A put on a declared publisher (`LinkCtx::publisher`, the raw `mock`) has a declared
+  key, and reads only the subscribers of that key's resource.
+- A put by key string (`Session::put`, that is `LinkCtx::update` / `update_sample`:
+  every framework driver's polled values and status leaves, the portable links) checks
+  the key against **every** subscriber of the session.
+
+Each gateway `subscribe` stream is one Zenoh subscriber and each `list` stream two, and
+all of them were on the broker's in-process session, the session of every embedded
+link. So each open stream added one key check to each put by key string of every
+embedded framework driver and portable link.
+
+`perf_h_put_scan` (Zenoh alone, one in-process session, subscribers of plain keys that
+no put matches; M4 Max, release):
+
+| Subscribers on the session | Put by key string | Put on a declared publisher |
+|---|---|---|
+| 0 | 216 ns | 84 ns |
+| 1 000 | 27.5 µs | 85 ns |
+| 5 000 | 150 µs | 86 ns |
+| 10 000 | 318 µs | 96 ns |
+
+That is about 30 ns per subscriber for each put by key string. At 20 000 puts/s, 1 000
+streams cost 0.55 s of CPU each second.
+
+**The fix.** The gateway puts its `list` and `subscribe` streams on sessions of its own
+on the broker's runtime, at most `wyrm_gateway::pool::STREAMS_PER_SESSION` = 256 streams
+on each. This is the way the historian follows its points. The broker gives an opener
+to `Gateway::serve_with_sessions`, the same one it gives the historian.
+
+- A session opens when the open ones are full. It closes when its last stream ends,
+  unless it is the pool's only one. All of them close when the `serve` ends: a router
+  rebuild serves again on the new runtime.
+- One-shot requests stay on the broker's session.
+- The sessions are in process, as the broker's is: same router, no ACL. The gateway's
+  rights checks, the tokens of each request and the read filter of each stream are
+  unchanged.
+- `Gateway::serve` without an opener keeps every stream on the session it is given, as
+  before (the gateway's own tests).
+
+`perf_h_gateway_points`: an embedded hot link with 1 000 points at 20 Hz (20 000
+samples/s) to a TCP client, while 0, 1 000 and 5 000 gateway streams of single points
+of an idle `mock` link are open (10 users, 79 sockets). CPU = the whole test process in
+% of one core. M4 Max, release, the two builds alternated (two runs each; the host had
+other builds running, load 5–17):
+
+| Hot link | Streams | Before: CPU, samples/s, p99 | After: CPU, samples/s, p99 |
+|---|---|---|---|
+| `mockdev` (puts by key string) | 0 | 30.2 / 30.4 %, 20.0k/s, 2.35 ms | 30.5 / 35.3 %, 20.0k/s, 2.33 ms |
+| `mockdev` | 1 000 | **145 / 108 %**, 20.0k / **18.6k/s**, 0.11 / 10.2 ms | 31.0 / 32.7 %, 20.0k/s, 2.33 / 2.58 ms |
+| `mockdev` | 5 000 | **150 / 163 %, 7.7k / 8.2k/s** (the link cannot put faster: 61 % of its samples not made), 1.17 / 1.34 ms | 22.3 / 35.9 %, 20.1k/s, 4.23 / 2.59 ms |
+| `mock` (declared publishers) | 0 / 1 000 / 5 000 | 10.4 / 5.8 / 8.5 %; 10.6 / 9.5 / 12.1 % | 5.4 / 5.0 / 5.8 %; 10.8 / 10.7 / 9.6 % |
+
+Opening 1 000 streams took 131–160 ms before and 82–89 ms after: a new subscriber is
+also checked against every resource of its session, and the broker's session holds one
+per declared publisher. Opening 5 000 took 2.5 s in both builds: the per-user request
+limit (100/s) sets that time.
+
+What the change costs: a sample to a gateway stream now goes through the router to the
+stream's session, not to a local callback of the broker's session. `perf_f_gateway`
+(10 WebSockets, each a `subscribe` of the mock's whole tree, 100k frames/s; four runs of
+each build, alternated): CPU 37.9–43.8 % (mean 40.8 %) before, 40.9–49.3 % (mean
+46.1 %) after; p50 0.58–0.79 ms before, 0.41–0.45 ms after; p99 1.6–3.9 ms before,
+1.3–1.8 ms after; no loss in either build. That is about 0.5 µs more CPU per delivered
+sample. It does not depend on how many streams are open. The old cost grew with the
+streams for each put, delivered or not.
+
+On the board this needs its own run (as for ADR 0054, an M4 Max hides some costs that a
+Cortex-A72 shows): `perf_h_put_scan` and `perf_h_gateway_points` with the two builds
+alternated, and `perf_f_gateway` for the delivery cost. Not yet run.
+
+Not done, an option: `LinkCtx::update_sample` could put through a declared key per
+point (a `KeyExpr` declared once and kept with the node). That would end the scan for
+every subscriber of the broker's session: the flow engine's, the admin's and small
+history groups. It changes the link SDK and adds a declaration per point, and each
+declaration checks the session's subscribers once.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 

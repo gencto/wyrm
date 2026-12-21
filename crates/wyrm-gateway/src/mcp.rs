@@ -270,6 +270,7 @@ mod tests {
         let ig = InGateway {
             st: AppState {
                 gw: gw.clone(),
+                streams: crate::pool::Pool::new(session.clone(), None),
                 session,
                 stop: tokio::sync::watch::channel(false).1,
             },

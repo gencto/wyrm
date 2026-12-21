@@ -272,6 +272,8 @@ impl From<ClientError> for Approve {
 struct Conn {
     gw: Arc<Gateway>,
     session: zenoh::Session,
+    /// The sessions of the `list` and `subscribe` streams ([`crate::pool`]).
+    streams: Arc<crate::pool::Pool>,
     out: mpsc::Sender<Out>,
     grants: watch::Sender<Arc<Grants>>,
     inflight: Arc<Semaphore>,
@@ -405,6 +407,7 @@ pub(crate) async fn serve_frames<St, Si>(
     let conn = Arc::new(Conn {
         gw: st.gw.clone(),
         session: st.session.clone(),
+        streams: st.streams.clone(),
         out: out_tx.clone(),
         grants: watch::channel(Arc::new(p.grants.clone())).0,
         inflight: Arc::new(Semaphore::new(MAX_INFLIGHT)),
@@ -480,7 +483,12 @@ impl Conn {
     }
 
     fn client(&self, p: &Principal) -> WyrmClient {
-        WyrmClient::new(self.session.clone()).with_tokens(Arc::new(self.gw.tokens_for(p)))
+        self.client_on(&self.session, p)
+    }
+
+    /// A client of a stream on its own session ([`crate::pool::Lease`]).
+    fn client_on(&self, session: &zenoh::Session, p: &Principal) -> WyrmClient {
+        WyrmClient::new(session.clone()).with_tokens(Arc::new(self.gw.tokens_for(p)))
     }
 
     fn deny(&self, p: &Principal, id: u64, op: op::OpName, key: &str) -> Value {
@@ -859,7 +867,9 @@ impl Conn {
     }
 
     async fn list(&self, p: Principal, id: u64, key: String) {
-        let mut s = match self.client(&p).list(&key).await {
+        // dropped after the stream: its subscribers go before its place on the session
+        let lease = self.streams.lease().await;
+        let mut s = match self.client_on(lease.session(), &p).list(&key).await {
             Ok(s) => s,
             Err(e) => return self.send(client_err(id, &e)).await,
         };
@@ -952,7 +962,13 @@ impl Conn {
         // pump checks again once the grants or the sites change, as a value
         // may wait in the buffer across the change (`Recheck`).
         let (recheck, readable) = value_filter(&self.gw, &self.grants, Some(&key));
-        let mut s = match self.client(&p).subscribe_filtered(&key, readable).await {
+        // dropped after the stream: its subscriber goes before its place on the session
+        let lease = self.streams.lease().await;
+        let mut s = match self
+            .client_on(lease.session(), &p)
+            .subscribe_filtered(&key, readable)
+            .await
+        {
             Ok(s) => s,
             Err(e) => return self.send(client_err(id, &e)).await,
         };
@@ -1963,6 +1979,7 @@ mod tests {
         let st = AppState {
             gw: gw.clone(),
             session: zs.clone(),
+            streams: crate::pool::Pool::new(zs.clone(), None),
             stop,
         };
         let task = format!("wy/{site}/downstream/agent/tasks/1");

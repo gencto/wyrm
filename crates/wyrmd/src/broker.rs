@@ -362,13 +362,15 @@ impl Broker {
             .aggregated_publishers(vec![site_all])
             .await?;
         // a big watch group follows its points on sessions of its own
-        // (`wyrm_history::FOLLOWS_PER_SESSION`, docs/backlog.md §14)
+        // (`wyrm_history::FOLLOWS_PER_SESSION`), and the gateway's streams go to sessions
+        // of the gateway's own (`wyrm_gateway::pool::STREAMS_PER_SESSION`): a put by key
+        // string checks every subscriber of its session (docs/backlog.md §14)
         let rt = runtime.clone();
         let opener: wyrm_history::SessionOpener = Arc::new(move || {
             let rt = rt.clone();
             Box::pin(async move { zenoh::session::init(rt.into()).await })
         });
-        ctl.open_history_sessions_with(Some(opener));
+        ctl.open_history_sessions_with(Some(opener.clone()));
         let mut admin = ctl.attach(session.clone()).await?;
         if let Some(g) = gateway {
             // downstream sites may have changed at runtime (install, quarantine)
@@ -427,9 +429,9 @@ impl Broker {
             .map(|_| Arc::new(cfg.clone()));
         let gateway = gateway.map(|gw| {
             let (tx, rx) = oneshot::channel::<()>();
-            let (gw, s) = (gw.clone(), session.clone());
+            let (gw, s, open) = (gw.clone(), session.clone(), opener.clone());
             let task = tokio::spawn(async move {
-                let serve = gw.clone().serve(s, async {
+                let serve = gw.clone().serve_with_sessions(s, open, async {
                     let _ = rx.await;
                 });
                 let follow = async {

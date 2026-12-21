@@ -1138,3 +1138,111 @@ async fn http_post_open(addr: std::net::SocketAddr, path: &str, body: &[u8]) -> 
     let v = wyrm_core::codec::from_slice(&resp[split + 4..]).unwrap_or(Value::Null);
     (status, v)
 }
+
+/// The gateway's streams go to sessions of its own, 256 on each
+/// (`wyrm_gateway::pool::STREAMS_PER_SESSION`, docs/backlog.md §14): more streams than one
+/// session holds each bring their point's value and its live updates, a `list` stream
+/// works beside them, and the user's grants decide as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn gateway_streams_on_sessions_of_their_own() {
+    let port = free_port();
+    let points = 300;
+    let env = Env::start(
+        "gateway-pool",
+        &format!(
+            r#"links: {{ mock: {{ driver: "mock", params: {{ points: {points}, rate_hz: 2, depth: 1, fanout: 2 }} }} }},
+            gateway: {{ listen: "127.0.0.1:{port}", admin_user: "nobody" }},"#
+        ),
+    )
+    .await;
+    let gw = env.gateway.clone().expect("gateway configured");
+    let addr = gw.local_addr().await;
+    let pw = test_password();
+    gw.add_user("watcher", &pw, vec!["viewer".into()]).unwrap();
+    let g = wyrm_gateway_client::Gateway::login(&format!("http://{addr}"), "watcher", &pw)
+        .await
+        .unwrap();
+    let cfg = wyrm_link_mock::MockConfig {
+        points,
+        rate_hz: 2.0,
+        depth: 1,
+        fanout: 2,
+        writable: false,
+    };
+    let keys: Vec<String> = wyrm_link_mock::point_paths(&cfg)
+        .iter()
+        .map(|p| format!("wy/{SITE}/downstream/mock/{p}"))
+        .collect();
+    // 64 streams a socket (`MAX_STREAMS`)
+    let mut conns = Vec::new();
+    for _ in 0..points.div_ceil(64) {
+        conns.push(g.connect().await.unwrap());
+    }
+    let mut streams = Vec::new();
+    for (i, k) in keys.iter().enumerate() {
+        let mut tries = 0;
+        let st = loop {
+            match conns[i / 64].subscribe(k).await {
+                Ok(st) => break st,
+                // the per-user request limit (100/s, burst 200)
+                Err(e) if e.is(wyrm_core::Status::RateLimited) && tries < 100 => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(e) => panic!("subscribe {k}: {e}"),
+            }
+        };
+        streams.push(st);
+    }
+    // every stream, those of the second session too, brings two values of its own point
+    for (k, st) in keys.iter().zip(streams.iter_mut()) {
+        let mut ts = Vec::new();
+        while ts.len() < 2 {
+            match tokio::time::timeout(Duration::from_secs(10), st.next()).await {
+                Ok(Some(wyrm_gateway_client::Event::Sample { key, t, .. })) => {
+                    assert_eq!(&key, k);
+                    if ts.last() != Some(&t) {
+                        ts.push(t);
+                    }
+                }
+                Ok(Some(_)) => {}
+                other => panic!("{k}: no value: {other:?}"),
+            }
+        }
+    }
+    // a list stream on the same pool, from a socket with room
+    let spare = g.connect().await.unwrap();
+    let mut list = spare
+        .stream("list", &format!("wy/{SITE}/downstream/mock"))
+        .await
+        .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), list.next()).await {
+            Ok(Some(wyrm_gateway_client::Event::Refreshed(kids))) => {
+                let names: Vec<&str> = kids.iter().map(|(n, _)| n.as_str()).collect();
+                assert!(names.contains(&"g0") && names.contains(&"g1"), "{names:?}");
+                break;
+            }
+            Ok(Some(_)) => {}
+            other => panic!("list: {other:?}"),
+        }
+    }
+    // the grants decide, wherever the stream would run: a viewer reads no `sys`
+    let denied = spare
+        .subscribe(&format!("wy/{SITE}/sys/version"))
+        .await
+        .err()
+        .expect("a viewer may not read sys");
+    assert!(denied.is(wyrm_core::Status::PermissionDenied), "{denied}");
+    // the streams end, the sessions with them; a new stream opens again
+    drop(streams);
+    drop(list);
+    drop(conns);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut again = spare.subscribe(&keys[0]).await.unwrap();
+    match tokio::time::timeout(Duration::from_secs(10), again.next()).await {
+        Ok(Some(wyrm_gateway_client::Event::Sample { key, .. })) => assert_eq!(key, keys[0]),
+        other => panic!("again: {other:?}"),
+    }
+    env.stop().await;
+}

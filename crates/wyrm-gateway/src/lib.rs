@@ -32,6 +32,7 @@ mod limit;
 mod mcp;
 pub mod oauth;
 mod overlay;
+pub mod pool;
 pub mod reach;
 pub mod refusals;
 pub mod rng;
@@ -1659,7 +1660,19 @@ impl Gateway {
         session: zenoh::Session,
         shutdown: impl Future + Send,
     ) -> Result<()> {
-        http::serve(self, session, shutdown).await
+        http::serve(self, session, None, shutdown).await
+    }
+
+    /// As [`serve`](Self::serve), with the `list` and `subscribe` streams on sessions of
+    /// the gateway's own that `opener` opens on the broker's runtime, at most
+    /// [`pool::STREAMS_PER_SESSION`] on each ([`pool`]); closed when this ends.
+    pub async fn serve_with_sessions(
+        self: Arc<Self>,
+        session: zenoh::Session,
+        opener: pool::SessionOpener,
+        shutdown: impl Future + Send,
+    ) -> Result<()> {
+        http::serve(self, session, Some(opener), shutdown).await
     }
 }
 
