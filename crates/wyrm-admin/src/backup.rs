@@ -1053,7 +1053,8 @@ fn seal_stream_with(
         plain.push(u8::from(last));
         plain.extend_from_slice(&cur);
         let sealed = seal(&fk, &plain).map_err(std::io::Error::other)?;
-        dst.write_all(&(sealed.len() as u32).to_be_bytes())?;
+        let len = u32::try_from(sealed.len()).map_err(std::io::Error::other)?;
+        dst.write_all(&len.to_be_bytes())?;
         dst.write_all(&sealed)?;
         total += cur.len() as u64;
         index += 1;

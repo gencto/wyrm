@@ -269,6 +269,12 @@ pub(super) async fn declare_sys_actions(ctx: &LinkCtx, ctl: &Control) -> wyrm_li
     Ok(())
 }
 
+/// A counter of the metrics text as a count: its whole part; none for a negative number or
+/// one that is no number.
+fn count_of(counter: f64) -> Option<u64> {
+    u64::try_from(wyrm_core::value::whole(counter.trunc()).ok()?).ok()
+}
+
 /// Sum of the router's access-control drop counters (open metrics text).
 pub fn acl_denied(metrics: &str) -> u64 {
     metrics
@@ -279,7 +285,8 @@ pub fn acl_denied(metrics: &str) -> u64 {
                 && l.contains(r#"reason="access-control""#)
         })
         .filter_map(|l| l.rsplit(' ').next()?.parse::<f64>().ok())
-        .sum::<f64>() as u64
+        .filter_map(count_of)
+        .fold(0, u64::saturating_add)
 }
 
 /// Sum of every series of the counter `name` (exact name, all labels).
@@ -455,10 +462,12 @@ pub(super) async fn watch_metrics(ctl: Arc<Control>, ctx: LinkCtx) {
         let set = |key: SysStatus, v: f64| {
             let ctx = ctx.clone();
             async move {
-                let v = if v.fract() == 0.0 && v >= 0.0 {
-                    Value::UInt(v as u64)
-                } else {
-                    Value::Float((v * 10.0).round() / 10.0)
+                let whole = wyrm_core::value::whole(v)
+                    .ok()
+                    .and_then(|i| u64::try_from(i).ok());
+                let v = match whole {
+                    Some(u) => Value::UInt(u),
+                    None => Value::Float((v * 10.0).round() / 10.0),
                 };
                 let _ = ctx.update(key.name(), v, Quality::Good, now_us()).await;
             }

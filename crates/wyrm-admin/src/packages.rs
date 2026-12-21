@@ -13,6 +13,7 @@
 //! package may carry `capabilities` too (a portable app run as a process):
 //! they become its link params the same way, without `component`.
 
+use crate::acl::Section;
 use crate::registry::{PackageDef, PackageKind};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
@@ -600,10 +601,11 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
             .map_err(|e| PackageError::Requester(e.to_string()))?;
         // A package names the branches it needs; a whole root (every link,
         // every flow) only an operator grants, with Grant access.
-        if matches!(
-            g.path.as_str(),
-            "wy/{site}/downstream" | "wy/{site}/dataflows"
-        ) {
+        let whole = g
+            .path
+            .strip_prefix("wy/{site}/")
+            .and_then(Section::from_name);
+        if matches!(whole, Some(Section::Downstream | Section::Dataflows)) {
             return Err(PackageError::RequesterRoot(g.path.clone()));
         }
         out.def

@@ -182,7 +182,7 @@ impl Target {
             k: format!("{link}/{}/**", self.root),
             p: Perm::Write,
         }];
-        for action in UPLOAD_ACTIONS {
+        for action in UploadAction::ALL {
             out.push(wyrm_core::ptok::Grant {
                 k: format!("{link}/{}/~act/{action}", self.conn),
                 p: Perm::Write,
@@ -192,13 +192,16 @@ impl Target {
     }
 }
 
-/// The actions of a connection a send calls after `upload_begin`.
-const UPLOAD_ACTIONS: [&str; 4] = [
-    "upload_part",
-    "upload_commit",
-    "upload_status",
-    "upload_abort",
-];
+wyrm_core::name_enum! {
+    /// The actions of a connection a send calls after `upload_begin` (the file store
+    /// links' transfer in parts, ADR 0028).
+    enum UploadAction as "upload action" without codec {
+        Part => "upload_part",
+        Commit => "upload_commit",
+        Status => "upload_status",
+        Abort => "upload_abort",
+    }
+}
 
 /// One segment of a path a caller or the host gave: a plain name.
 fn plain(seg: &str) -> bool {
@@ -367,11 +370,14 @@ impl Sending {
         )
     }
 
-    async fn call(&self, action: &'static str, request: Value) -> Result<Option<Value>, SendError> {
+    async fn call(&self, action: UploadAction, request: Value) -> Result<Option<Value>, SendError> {
         self.client
-            .invoke_one(&self.conn_node(), action, request)
+            .invoke_one(&self.conn_node(), action.name(), request)
             .await
-            .map_err(|source| SendError::Call { action, source })
+            .map_err(|source| SendError::Call {
+                action: action.name(),
+                source,
+            })
     }
 
     /// Every part, then the commit; `Ok` when the store has the file.
@@ -392,7 +398,7 @@ impl Sending {
                     ("index", Value::UInt(index)),
                     ("data", Value::Bytes(data.clone())),
                 ]);
-                match self.call("upload_part", part).await {
+                match self.call(UploadAction::Part, part).await {
                     Ok(_) => break,
                     Err(e) if tries >= PART_TRIES => {
                         return Err(SendError::Part {
@@ -403,16 +409,16 @@ impl Sending {
                     Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
                 }
             }
-            let done = ((index + 1) * 95 / parts.max(1)) as u8;
+            let done = u8::try_from((index + 1) * 95 / parts.max(1)).unwrap_or(95);
             self.ctl
                 .backups()
                 .update(&self.id, |j| j.send_progress = done);
         }
         let upload = || request_of([("upload", Value::from(self.upload.clone()))]);
-        self.call("upload_commit", upload()).await?;
+        self.call(UploadAction::Commit, upload()).await?;
         let until = tokio::time::Instant::now() + COMMIT_TIMEOUT;
         loop {
-            let st = StoreAnswer::read(&self.call("upload_status", upload()).await?)?;
+            let st = StoreAnswer::read(&self.call(UploadAction::Status, upload()).await?)?;
             match st.state()? {
                 UploadState::Done => return Ok(()),
                 UploadState::Failed => {
@@ -433,7 +439,7 @@ impl Sending {
         if r.is_err() {
             // nothing half sent stays on the link's disk
             let abort = request_of([("upload", Value::from(self.upload.clone()))]);
-            let _ = self.call("upload_abort", abort).await;
+            let _ = self.call(UploadAction::Abort, abort).await;
         }
         let ctl = &self.ctl;
         ctl.backups().sent(&self.id, |j| match &r {

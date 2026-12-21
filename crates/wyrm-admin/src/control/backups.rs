@@ -1199,7 +1199,9 @@ impl Control {
         // (all of them) was not asked for
         let mut link_packages: BTreeSet<String> = BTreeSet::new();
         for (i, name) in chosen.iter().enumerate() {
-            progress(name.name(), (i * 50 / chosen.len().max(1)) as u8);
+            // the first half of the bar: under 50
+            let pct = u8::try_from(i * 50 / chosen.len().max(1)).unwrap_or(50);
+            progress(name.name(), pct);
             let s = match (req.kind, *name) {
                 (Kind::Broker, SectionName::Control) => self.stage_control(&st)?,
                 (Kind::Broker, SectionName::Keys) => self.stage_keys(&st)?,
@@ -1248,7 +1250,7 @@ impl Control {
             key.as_ref(),
             |done, total| {
                 let pct = 50 + (done.saturating_mul(50) / total.max(1)).min(50);
-                progress("writing", pct as u8);
+                progress("writing", u8::try_from(pct).unwrap_or(100));
             },
         )?)
     }
@@ -2358,26 +2360,37 @@ fn job_node(j: &Job) -> NodeMeta {
     n
 }
 
-const JOB_TEXT: [&str; 9] = [
-    "status",
-    "step",
-    "sha256",
-    "created",
-    "expires",
-    "error",
-    "sent_to",
-    "send_status",
-    "send_error",
-];
+wyrm_core::name_enum! {
+    /// The text values of a backup's node.
+    enum JobText as "backup job text" without codec {
+        Status => "status",
+        Step => "step",
+        Sha256 => "sha256",
+        Created => "created",
+        Expires => "expires",
+        Error => "error",
+        SentTo => "sent_to",
+        SendStatus => "send_status",
+        SendError => "send_error",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The values of a backup's node in percent.
+    enum JobPercent as "backup job progress" without codec {
+        Progress => "progress",
+        SendProgress => "send_progress",
+    }
+}
 
 async fn declare_job(ctx: &LinkCtx, j: &Job) -> wyrm_link_sdk::Result<()> {
     let path = format!("backups/{}", j.id);
     ctx.declare_node(&path, job_node(j)).await?;
-    for name in JOB_TEXT {
+    for name in JobText::ALL {
         ctx.declare_node(&format!("{path}/{name}"), NodeMeta::leaf(TypeCode::String))
             .await?;
     }
-    for name in ["progress", "send_progress"] {
+    for name in JobPercent::ALL {
         ctx.declare_node(&format!("{path}/{name}"), NodeMeta::number().unit("%"))
             .await?;
     }
@@ -2409,24 +2422,27 @@ async fn publish_job(ctx: &LinkCtx, j: &Job) -> wyrm_link_sdk::Result<()> {
     let path = format!("backups/{}", j.id);
     let t = now_us();
     let text = [
-        ("status", j.status.name().to_owned()),
-        ("step", j.step.clone()),
-        ("sha256", j.sha256.clone()),
-        ("created", iso_utc(j.created)),
-        ("expires", iso_utc(j.expires)),
-        ("error", j.error.clone()),
-        ("sent_to", j.sent_to.clone()),
+        (JobText::Status, j.status.name().to_owned()),
+        (JobText::Step, j.step.clone()),
+        (JobText::Sha256, j.sha256.clone()),
+        (JobText::Created, iso_utc(j.created)),
+        (JobText::Expires, iso_utc(j.expires)),
+        (JobText::Error, j.error.clone()),
+        (JobText::SentTo, j.sent_to.clone()),
         (
-            "send_status",
+            JobText::SendStatus,
             j.send_status.map_or("", SendStatus::name).to_owned(),
         ),
-        ("send_error", j.send_error.clone()),
+        (JobText::SendError, j.send_error.clone()),
     ];
     for (name, v) in text {
         ctx.update(&format!("{path}/{name}"), Value::Str(v), Quality::Good, t)
             .await?;
     }
-    for (name, v) in [("progress", j.progress), ("send_progress", j.send_progress)] {
+    for (name, v) in [
+        (JobPercent::Progress, j.progress),
+        (JobPercent::SendProgress, j.send_progress),
+    ] {
         ctx.update(
             &format!("{path}/{name}"),
             Value::UInt(v.into()),
