@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 use tracing::{info, warn};
+use wyrm_core::decode::ArgValue;
 use wyrm_core::{Perm, Status, Value};
 use zeroize::Zeroizing;
 
@@ -585,22 +586,43 @@ pub(crate) fn body_map(body: &[u8]) -> Result<BTreeMap<String, Value>, ApiError>
     }
 }
 
-pub(crate) fn text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<String, ApiError> {
-    match m.remove(k) {
-        Some(Value::Str(s)) => Ok(s),
-        _ => Err(ApiError::bad(format!("{k}: text required"))),
+/// The field `k` of a body as a `T`, by the one decoder of its type
+/// ([`ArgValue`]); absent and `null` are `None`. A value of another type is
+/// refused as `<k>: <wants>`.
+fn field<T: ArgValue>(
+    m: &mut BTreeMap<String, Value>,
+    k: &str,
+    wants: &str,
+) -> Result<Option<T>, ApiError> {
+    // as `wyrm_core::decode::Record::any`: a `null` that is there is no value
+    let Some(v) = m.remove(k).filter(|v| !matches!(v, Value::Null)) else {
+        return Ok(None);
+    };
+    // `wants` names the type for the caller; the decoder's fault only repeats it
+    match wyrm_core::decode::item::<T>(k, v) {
+        Ok(t) => Ok(Some(t)),
+        Err(_other_type) => Err(ApiError::bad(format!("{k}: {wants}"))),
     }
+}
+
+/// As [`field`], and a field that is absent or `null` is refused too.
+fn required<T: ArgValue>(
+    m: &mut BTreeMap<String, Value>,
+    k: &str,
+    wants: &str,
+) -> Result<T, ApiError> {
+    field(m, k, wants)?.ok_or_else(|| ApiError::bad(format!("{k}: {wants}")))
+}
+
+pub(crate) fn text(m: &mut BTreeMap<String, Value>, k: &str) -> Result<String, ApiError> {
+    required(m, k, "text required")
 }
 
 pub(crate) fn opt_text(
     m: &mut BTreeMap<String, Value>,
     k: &str,
 ) -> Result<Option<String>, ApiError> {
-    match m.remove(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Str(s)) => Ok(Some(s)),
-        _ => Err(ApiError::bad(format!("{k}: text required"))),
-    }
+    field(m, k, "text required")
 }
 
 /// `device`: a device id (32 lower-case hex digits), refused with `400` before any limiter
@@ -614,10 +636,7 @@ fn device_id(m: &mut BTreeMap<String, Value>) -> Result<String, ApiError> {
 }
 
 fn bytes(m: &mut BTreeMap<String, Value>, k: &str) -> Result<Vec<u8>, ApiError> {
-    match m.remove(k) {
-        Some(Value::Bytes(b)) => Ok(b),
-        _ => Err(ApiError::bad(format!("{k}: bytes required"))),
-    }
+    required(m, k, "bytes required")
 }
 
 /// The request a step-up names, for HTTP: `{method, path, body}` with the body as its
@@ -645,16 +664,7 @@ pub(crate) fn step_up(gw: &Gateway, p: &Principal, request: Value) -> Result<(),
 }
 
 fn roles(m: &mut BTreeMap<String, Value>) -> Result<Vec<String>, ApiError> {
-    match m.remove("roles") {
-        Some(Value::Array(a)) => a
-            .into_iter()
-            .map(|r| match r {
-                Value::Str(s) => Ok(s),
-                _ => Err(ApiError::bad("roles: array of text required")),
-            })
-            .collect(),
-        _ => Err(ApiError::bad("roles: array of text required")),
-    }
+    required(m, "roles", "array of text required")
 }
 
 pub(crate) fn bearer(h: &HeaderMap) -> Option<String> {
@@ -1184,9 +1194,7 @@ async fn set_disabled(
         &by,
         http_request("POST", &format!("/api/users/{name}/disabled"), &body),
     )?;
-    let Some(Value::Bool(disabled)) = body_map(&body)?.remove("disabled") else {
-        return Err(ApiError::bad("disabled: bool required"));
-    };
+    let disabled: bool = required(&mut body_map(&body)?, "disabled", "bool required")?;
     st.gw.set_disabled(&name, disabled)?;
     changed(
         &st.gw,
@@ -1274,11 +1282,7 @@ async fn add_device(
     let platform = text(&mut m, "platform")?;
     let alg = text(&mut m, "alg")?;
     let public_key = bytes(&mut m, "public_key")?;
-    let attestation = match m.remove("attestation") {
-        None | Some(Value::Null) => None,
-        Some(Value::Bytes(b)) => Some(b),
-        _ => return Err(ApiError::bad("attestation: bytes")),
-    };
+    let attestation: Option<Vec<u8>> = field(&mut m, "attestation", "bytes")?;
     let origin = text(&mut m, "origin")?;
     let nonce = bytes(&mut m, "nonce")?;
     let signature = bytes(&mut m, "signature")?;

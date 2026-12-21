@@ -625,7 +625,10 @@ impl Gateway {
             signin: signin::State::new(hmac_key)?,
             session_key: SessionKey::derive(hmac_key),
             oauth: match &cfg.mcp {
-                Some(m) => Some(oauth::OAuth::new(m.clone(), hmac_key).map_err(Error::Config)?),
+                Some(m) => Some(
+                    oauth::OAuth::new(m.clone(), hmac_key)
+                        .map_err(|e| Error::Config(e.to_string()))?,
+                ),
                 None => None,
             },
             signing,

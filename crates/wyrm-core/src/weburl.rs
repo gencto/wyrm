@@ -84,6 +84,19 @@ impl Host {
     pub fn is_ipv6(&self) -> bool {
         matches!(self, Host::Ip(IpAddr::V6(_)))
     }
+
+    /// The host is this machine by one of its three plain forms: the name
+    /// `localhost`, `127.0.0.1` or `::1`. No other address of `127.0.0.0/8`
+    /// and no IPv4-mapped form: the places that let plain HTTP through here
+    /// take these three and nothing else.
+    pub fn is_local(&self) -> bool {
+        match self {
+            Host::Name(n) => n == "localhost",
+            Host::Ip(ip) => {
+                *ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || *ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+            }
+        }
+    }
 }
 
 impl fmt::Display for Host {
@@ -314,6 +327,7 @@ mod tests {
         assert_eq!(u.target(), "/api/v1?x=1&y=%20");
         let u = Url::parse("http://[::1]:8080").unwrap();
         assert_eq!(u.host, Host::Ip("::1".parse().unwrap()));
+        assert!(u.host.is_local());
         assert_eq!(
             (u.host.text(), u.host.url_form()),
             ("::1".into(), "[::1]".into())
@@ -324,6 +338,24 @@ mod tests {
         );
         let u = Url::parse("http://10.0.0.5?x").unwrap();
         assert_eq!(u.host, Host::Ip("10.0.0.5".parse().unwrap()));
+        assert!(!u.host.is_local());
+        // the three forms and no other: as the text match it stands for
+        for (url, local) in [
+            ("http://localhost:1", true),
+            ("http://LOCALHOST", true),
+            ("http://127.0.0.1", true),
+            ("http://127.0.0.2", false),
+            ("http://[::ffff:127.0.0.1]", false),
+            ("http://localhost.example", false),
+        ] {
+            let h = Url::parse(url).unwrap().host;
+            assert_eq!(h.is_local(), local, "{url}");
+            assert_eq!(
+                matches!(h.text().as_str(), "127.0.0.1" | "localhost" | "::1"),
+                local,
+                "{url}"
+            );
+        }
         assert_eq!((u.path.as_str(), u.query.as_deref()), ("", Some("x")));
         let u = Url::parse("mqtts://broker_1.example:8883").unwrap();
         assert_eq!(
