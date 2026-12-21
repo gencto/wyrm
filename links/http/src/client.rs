@@ -46,21 +46,48 @@ pub struct Origin {
     pub prefix: String,
 }
 
+/// Why a base URL is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OriginError {
+    #[error("must start with http:// or https://")]
+    Scheme,
+    #[error("no user or password in the URL: use auth")]
+    Credentials,
+    #[error("bad IPv6 host")]
+    Ipv6,
+    #[error("bad port")]
+    Port,
+    #[error("spaces, control or non-ASCII characters in the URL")]
+    Chars,
+    #[error("bad host")]
+    Host,
+    #[error("no query or fragment in the base URL")]
+    QueryOrFragment,
+    #[error("{0}")]
+    Path(#[from] PathError),
+}
+
+/// Why a path (or a path and query) is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PathError {
+    #[error("must start with /")]
+    NoSlash,
+    #[error("character {0:?} is not allowed (percent-encode it)")]
+    Char(char),
+}
+
 impl Origin {
-    pub fn parse(url: &str) -> Result<Self, String> {
-        let u = HttpUrl::parse(url.trim(), SchemeCase::Any).map_err(|e| {
-            match e {
-                UrlError::NoScheme | UrlError::Scheme => "must start with http:// or https://",
-                UrlError::Credentials => "no user or password in the URL: use auth",
-                UrlError::Ipv6 | UrlError::Ipv6Address(_) => "bad IPv6 host",
-                UrlError::Port => "bad port",
-                UrlError::Chars => "spaces, control or non-ASCII characters in the URL",
-                UrlError::NoHost | UrlError::Host => "bad host",
-            }
-            .to_owned()
+    pub fn parse(url: &str) -> Result<Self, OriginError> {
+        let u = HttpUrl::parse(url.trim(), SchemeCase::Any).map_err(|e| match e {
+            UrlError::NoScheme | UrlError::Scheme => OriginError::Scheme,
+            UrlError::Credentials => OriginError::Credentials,
+            UrlError::Ipv6 | UrlError::Ipv6Address(_) => OriginError::Ipv6,
+            UrlError::Port => OriginError::Port,
+            UrlError::Chars => OriginError::Chars,
+            UrlError::NoHost | UrlError::Host => OriginError::Host,
         })?;
         if u.url.query.is_some() || u.url.fragment.is_some() {
-            return Err("no query or fragment in the base URL".into());
+            return Err(OriginError::QueryOrFragment);
         }
         let prefix = u.url.path.trim_end_matches('/').to_owned();
         check_path(&prefix)?;
@@ -110,23 +137,20 @@ fn absolute(loc: &str) -> Result<Option<HttpUrl>, String> {
 
 /// A path (or path and query) as sent: visible ASCII without `#`, `\`,
 /// spaces or quotes; empty or starting with `/`.
-pub fn check_path(p: &str) -> Result<(), String> {
+pub fn check_path(p: &str) -> Result<(), PathError> {
     if !p.is_empty() && !p.starts_with('/') {
-        return Err("must start with /".into());
+        return Err(PathError::NoSlash);
     }
     check_chars(p)
 }
 
 /// Visible ASCII without `#`, `\`, `"`, `<`, `>`, `` ` ``, `{`, `}`, `|`, `^`.
-pub fn check_chars(p: &str) -> Result<(), String> {
+pub fn check_chars(p: &str) -> Result<(), PathError> {
     match p
         .bytes()
         .find(|b| !b.is_ascii_graphic() || b"#\\\"<>`{}|^".contains(b))
     {
-        Some(b) => Err(format!(
-            "character {:?} is not allowed (percent-encode it)",
-            b as char
-        )),
+        Some(b) => Err(PathError::Char(char::from(b))),
         None => Ok(()),
     }
 }
@@ -594,7 +618,7 @@ impl Client {
             format!("{dir}/{loc}")
         };
         let path = path.split('#').next().unwrap_or_default().to_owned();
-        check_chars(&path)?;
+        check_chars(&path).map_err(|e| e.to_string())?;
         Ok(path)
     }
 }
@@ -663,7 +687,7 @@ mod tests {
             return Err("bad host".into());
         }
         let prefix = path.trim_end_matches('/').to_owned();
-        check_path(&prefix)?;
+        check_path(&prefix).map_err(|e| e.to_string())?;
         Ok(Origin {
             tls,
             host: host.to_ascii_lowercase(),
@@ -688,7 +712,11 @@ mod tests {
             "https://h:443",
             "http://h/a%20b",
         ] {
-            assert_eq!(Origin::parse(s), old_parse(s), "{s}");
+            assert_eq!(
+                Origin::parse(s).map_err(|e| e.to_string()),
+                old_parse(s),
+                "{s}"
+            );
         }
         for s in [
             "ftp://x",

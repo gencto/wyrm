@@ -51,7 +51,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
+use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
@@ -59,7 +59,7 @@ use wyrm_link_sdk::driver::{
     Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
-use wyrm_link_sdk::{ParamEnum, Params};
+use wyrm_link_sdk::{Args, ParamEnum, Params};
 
 /// The `http` link: the framework running [`HttpDriver`].
 pub type Http = Framework<HttpDriver>;
@@ -1690,32 +1690,45 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     ])))
 }
 
-fn arg_enum<E: ParamEnum>(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-) -> Result<Option<E>, LinkError> {
-    match args.get(name) {
-        None => Ok(None),
-        Some(Value::Str(s)) if s.is_empty() => Ok(None),
-        Some(Value::Str(s)) => E::from_name(s)
-            .map(Some)
-            .ok_or_else(|| bad(name, format!("unknown {s}"))),
-        Some(_) => Err(bad(name, "expected a name")),
-    }
+/// `test_selector {path, type?, aggregate?}`. The two choices are sets of
+/// the driver framework (`ParamEnum`): they come as their names, and an empty
+/// text (a form's empty field) is not given.
+#[derive(Args)]
+struct TestSelector {
+    #[param(
+        display = "JSON path",
+        desc = "against the last JSON reply of this device"
+    )]
+    path: String,
+    #[param(
+        name = "type",
+        nonempty,
+        display = "Value type",
+        desc = "also convert the matches to one value",
+        suggest = ValueType::NAMES.iter().copied()
+    )]
+    vtype: Option<String>,
+    #[param(
+        nonempty,
+        display = "Aggregate",
+        suggest = Aggregate::NAMES.iter().copied()
+    )]
+    aggregate: Option<String>,
 }
 
-fn test_selector(
-    t: &Transport,
-    dev: &Dev,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let path = match args.get("path") {
-        Some(Value::Str(s)) => s.clone(),
-        _ => return Err(bad("path", "required")),
-    };
+/// A choice of the set `E` from its name.
+fn choice<E: ParamEnum>(name: &str, text: Option<&str>) -> Result<Option<E>, LinkError> {
+    text.map(|s| E::from_name(s).ok_or_else(|| bad(name, format!("unknown {s}"))))
+        .transpose()
+}
+
+fn test_selector(t: &Transport, dev: &Dev, args: Value) -> Result<Value, LinkError> {
+    let a = TestSelector::decode(args)?;
+    let path = a.path;
     let sel = Selector::parse(&path).map_err(|e| bad("path", e))?;
-    let vtype: Option<ValueType> = arg_enum(args, "type")?;
-    let aggregate: Aggregate = arg_enum(args, "aggregate")?.unwrap_or(Aggregate::None);
+    let vtype: Option<ValueType> = choice("type", a.vtype.as_deref())?;
+    let aggregate: Aggregate =
+        choice("aggregate", a.aggregate.as_deref())?.unwrap_or(Aggregate::None);
     let kept = t.last(&dev.req.key()).ok_or_else(|| {
         LinkError::new(
             Status::NotFound,
@@ -1960,11 +1973,6 @@ impl Driver for HttpDriver {
         if level != Level::Device {
             return Vec::new();
         }
-        let enum_param = |display: &str, names: &[&str]| {
-            ParamMeta::of(TypeCode::String)
-                .enum_values(names.iter().copied())
-                .display(display)
-        };
         vec![
             (
                 "try_request",
@@ -1976,24 +1984,11 @@ impl Driver for HttpDriver {
             ),
             (
                 "test_selector",
-                ActionMeta::new()
+                TestSelector::action()
                     .level(Perm::Config)
                     .display("Test selector")
                     .timeout_ms(5_000)
-                    .result(ActionResult::Type(TypeCode::Map))
-                    .param(
-                        "path",
-                        ParamMeta::of(TypeCode::String)
-                            .display("JSON path")
-                            .description("against the last JSON reply of this device")
-                            .required(true),
-                    )
-                    .param(
-                        "type",
-                        enum_param("Value type", ValueType::NAMES)
-                            .description("also convert the matches to one value"),
-                    )
-                    .param("aggregate", enum_param("Aggregate", Aggregate::NAMES)),
+                    .result(ActionResult::Type(TypeCode::Map)),
             ),
         ]
     }
@@ -2005,14 +2000,9 @@ impl Driver for HttpDriver {
         action: &str,
         args: &Value,
     ) -> Result<Value, LinkError> {
-        let empty = BTreeMap::new();
-        let args = match args {
-            Value::Map(m) => m,
-            _ => &empty,
-        };
         match (target, action) {
             (Target::Device { dev, .. }, "try_request") => try_request(t, dev).await,
-            (Target::Device { dev, .. }, "test_selector") => test_selector(t, dev, args),
+            (Target::Device { dev, .. }, "test_selector") => test_selector(t, dev, args.clone()),
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
     }
