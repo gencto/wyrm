@@ -375,10 +375,11 @@ void main() {
       );
       expect(
         find.text(
-          'plant asks for a sign-in with Microsoft Entra ID every 30 days',
+          'plant asks for a fresh sign-in with Microsoft Entra ID',
         ),
         findsOneWidget,
       );
+      expect(find.textContaining('30 days'), findsNothing);
       expect(find.text('Password for olena.k'), findsNothing);
       expect(find.byType(LogInButton), findsNothing);
       await t.tap(find.text('Continue with Microsoft Entra ID'));
@@ -450,7 +451,12 @@ void main() {
         ),
       );
       expect(find.text('password · via CORP'), findsOneWidget);
-      expect(find.text('plant asks for the password every 30 days'), findsOne);
+      // the gateway counts by the method's reauth_days: no number
+      expect(
+        find.text('plant asks for a fresh sign-in with CORP'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('30 days'), findsNothing);
       expect(find.byType(LogInButton), findsOneWidget);
       expect(find.byType(SsoButton), findsNothing);
     });

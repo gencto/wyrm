@@ -813,14 +813,21 @@ class LogInScreen extends StatelessWidget {
         },
         tone: Tone.bad,
       ),
-      SignedOutWhy.passwordDue => switch (u.sso) {
-        // `reauth_days` of the account's OpenID Connect method
-        final m? => UnlockNoticeVm(
-          title: s.unlockDueSsoTitle(u.site, m.label, u.passwordEveryDays),
-          text: s.unlockDueSsoText(u.passwordEveryDays, m.label, name),
+      // A company account: the gateway counts by its method's
+      // `reauth_days`, which Studio does not know (`/api/info` names only
+      // the local accounts' `password_every_days`), so no number.
+      SignedOutWhy.passwordDue => switch ((u.sso, u.via)) {
+        (final m?, _) => UnlockNoticeVm(
+          title: s.unlockDueCompanyTitle(u.site, m.label),
+          text: s.unlockDueSsoNext(m.label, u.site, name),
           tone: Tone.bad,
         ),
-        null => UnlockNoticeVm(
+        (null, final via?) => UnlockNoticeVm(
+          title: s.unlockDueCompanyTitle(u.site, via),
+          text: s.unlockDueDirNext(via, u.site, name),
+          tone: Tone.bad,
+        ),
+        (null, null) => UnlockNoticeVm(
           title: s.unlockDueTitle(u.site, u.passwordEveryDays),
           text: s.unlockDueText(u.passwordEveryDays, name),
           tone: Tone.bad,

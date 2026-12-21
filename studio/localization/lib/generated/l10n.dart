@@ -25726,23 +25726,33 @@ class S {
     );
   }
 
-  /// `{site} asks for a sign-in with {label} every {days} days`
-  String unlockDueSsoTitle(Object site, Object label, Object days) {
+  /// `{site} asks for a fresh sign-in with {label}`
+  String unlockDueCompanyTitle(Object site, Object label) {
     return Intl.message(
-      '$site asks for a sign-in with $label every $days days',
-      name: 'unlockDueSsoTitle',
+      '$site asks for a fresh sign-in with $label',
+      name: 'unlockDueCompanyTitle',
       desc: '',
-      args: [site, label, days],
+      args: [site, label],
     );
   }
 
-  /// `It was {days} days since the last sign-in with {label} here. {name} works again after it.`
-  String unlockDueSsoText(Object days, Object label, Object name) {
+  /// `{label} sets how often {site} asks for it. {name} works again after the sign-in.`
+  String unlockDueSsoNext(Object label, Object site, Object name) {
     return Intl.message(
-      'It was $days days since the last sign-in with $label here. $name works again after it.',
-      name: 'unlockDueSsoText',
+      '$label sets how often $site asks for it. $name works again after the sign-in.',
+      name: 'unlockDueSsoNext',
       desc: '',
-      args: [days, label, name],
+      args: [label, site, name],
+    );
+  }
+
+  /// `{label} sets how often {site} asks for it. Log in with the password; {name} works again after this login.`
+  String unlockDueDirNext(Object label, Object site, Object name) {
+    return Intl.message(
+      '$label sets how often $site asks for it. Log in with the password; $name works again after this login.',
+      name: 'unlockDueDirNext',
+      desc: '',
+      args: [label, site, name],
     );
   }
 
