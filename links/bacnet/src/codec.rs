@@ -1373,135 +1373,160 @@ pub mod prop {
     pub const VENDOR_IDENTIFIER: u32 = 120;
 }
 
-/// BACnetObjectType names (clause 21), snake_case as this link's params.
-const OBJECT_TYPES: [&str; 57] = [
-    "analog_input",
-    "analog_output",
-    "analog_value",
-    "binary_input",
-    "binary_output",
-    "binary_value",
-    "calendar",
-    "command",
-    "device",
-    "event_enrollment",
-    "file",
-    "group",
-    "loop",
-    "multi_state_input",
-    "multi_state_output",
-    "notification_class",
-    "program",
-    "schedule",
-    "averaging",
-    "multi_state_value",
-    "trend_log",
-    "life_safety_point",
-    "life_safety_zone",
-    "accumulator",
-    "pulse_converter",
-    "event_log",
-    "global_group",
-    "trend_log_multiple",
-    "load_control",
-    "structured_view",
-    "access_door",
-    "timer",
-    "access_credential",
-    "access_point",
-    "access_rights",
-    "access_user",
-    "access_zone",
-    "credential_data_input",
-    "network_security",
-    "bitstring_value",
-    "characterstring_value",
-    "date_pattern_value",
-    "date_value",
-    "datetime_pattern_value",
-    "datetime_value",
-    "integer_value",
-    "large_analog_value",
-    "octetstring_value",
-    "positive_integer_value",
-    "time_pattern_value",
-    "time_value",
-    "notification_forwarder",
-    "alert_enrollment",
-    "channel",
-    "lighting_output",
-    "binary_lighting_output",
-    "network_port",
-];
-
-pub fn object_type_name(ty: u16) -> Option<&'static str> {
-    OBJECT_TYPES.get(usize::from(ty)).copied()
+wyrm_core::name_enum! {
+    /// BACnetObjectType (clause 21) in the order of its codes, 0 first; the
+    /// names are snake_case as this link's params.
+    pub enum ObjectKind as "object type" without codec {
+        AnalogInput => "analog_input",
+        AnalogOutput => "analog_output",
+        AnalogValue => "analog_value",
+        BinaryInput => "binary_input",
+        BinaryOutput => "binary_output",
+        BinaryValue => "binary_value",
+        Calendar => "calendar",
+        Command => "command",
+        Device => "device",
+        EventEnrollment => "event_enrollment",
+        File => "file",
+        Group => "group",
+        Loop => "loop",
+        MultiStateInput => "multi_state_input",
+        MultiStateOutput => "multi_state_output",
+        NotificationClass => "notification_class",
+        Program => "program",
+        Schedule => "schedule",
+        Averaging => "averaging",
+        MultiStateValue => "multi_state_value",
+        TrendLog => "trend_log",
+        LifeSafetyPoint => "life_safety_point",
+        LifeSafetyZone => "life_safety_zone",
+        Accumulator => "accumulator",
+        PulseConverter => "pulse_converter",
+        EventLog => "event_log",
+        GlobalGroup => "global_group",
+        TrendLogMultiple => "trend_log_multiple",
+        LoadControl => "load_control",
+        StructuredView => "structured_view",
+        AccessDoor => "access_door",
+        Timer => "timer",
+        AccessCredential => "access_credential",
+        AccessPoint => "access_point",
+        AccessRights => "access_rights",
+        AccessUser => "access_user",
+        AccessZone => "access_zone",
+        CredentialDataInput => "credential_data_input",
+        NetworkSecurity => "network_security",
+        BitstringValue => "bitstring_value",
+        CharacterstringValue => "characterstring_value",
+        DatePatternValue => "date_pattern_value",
+        DateValue => "date_value",
+        DatetimePatternValue => "datetime_pattern_value",
+        DatetimeValue => "datetime_value",
+        IntegerValue => "integer_value",
+        LargeAnalogValue => "large_analog_value",
+        OctetstringValue => "octetstring_value",
+        PositiveIntegerValue => "positive_integer_value",
+        TimePatternValue => "time_pattern_value",
+        TimeValue => "time_value",
+        NotificationForwarder => "notification_forwarder",
+        AlertEnrollment => "alert_enrollment",
+        Channel => "channel",
+        LightingOutput => "lighting_output",
+        BinaryLightingOutput => "binary_lighting_output",
+        NetworkPort => "network_port",
+    }
 }
 
-const ERROR_CLASSES: [&str; 8] = [
-    "device",
-    "object",
-    "property",
-    "resources",
-    "security",
-    "services",
-    "vt",
-    "communication",
-];
+impl ObjectKind {
+    /// The type with this code; `None` for a code the table does not name
+    /// (a later revision's, a vendor's).
+    pub fn from_code(ty: u16) -> Option<Self> {
+        Self::ALL.get(usize::from(ty)).copied()
+    }
 
-const ERROR_CODES: [&str; 51] = [
-    "other",
-    "authentication-failed",
-    "configuration-in-progress",
-    "device-busy",
-    "dynamic-creation-not-supported",
-    "file-access-denied",
-    "incompatible-security-levels",
-    "inconsistent-parameters",
-    "inconsistent-selection-criterion",
-    "invalid-data-type",
-    "invalid-file-access-method",
-    "invalid-file-start-position",
-    "invalid-operator-name",
-    "invalid-parameter-data-type",
-    "invalid-time-stamp",
-    "key-generation-error",
-    "missing-required-parameter",
-    "no-objects-of-specified-type",
-    "no-space-for-object",
-    "no-space-to-add-list-element",
-    "no-space-to-write-property",
-    "no-vt-sessions-available",
-    "property-is-not-a-list",
-    "object-deletion-not-permitted",
-    "object-identifier-already-exists",
-    "operational-problem",
-    "password-failure",
-    "read-access-denied",
-    "security-not-supported",
-    "service-request-denied",
-    "timeout",
-    "unknown-object",
-    "unknown-property",
-    "code-33",
-    "unknown-vt-class",
-    "unknown-vt-session",
-    "unsupported-object-type",
-    "value-out-of-range",
-    "vt-session-already-closed",
-    "vt-session-termination-failure",
-    "write-access-denied",
-    "character-set-not-supported",
-    "invalid-array-index",
-    "cov-subscription-failed",
-    "not-cov-property",
-    "optional-functionality-not-supported",
-    "invalid-configuration-data",
-    "datatype-not-supported",
-    "duplicate-name",
-    "duplicate-object-id",
-    "property-is-not-an-array",
-];
+    /// The BACnetObjectType code: the place in the table.
+    pub fn code(self) -> u16 {
+        (0u16..)
+            .zip(Self::ALL)
+            .find(|(_, k)| **k == self)
+            .map_or(u16::MAX, |(code, _)| code)
+    }
+}
+
+pub fn object_type_name(ty: u16) -> Option<&'static str> {
+    ObjectKind::from_code(ty).map(ObjectKind::name)
+}
+
+wyrm_core::name_enum! {
+    /// BACnet error classes (clause 18) in the order of their codes, 0 first.
+    enum ErrorClass as "error class" without codec {
+        Device => "device",
+        Object => "object",
+        Property => "property",
+        Resources => "resources",
+        Security => "security",
+        Services => "services",
+        Vt => "vt",
+        Communication => "communication",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// BACnet error codes (clause 18) in the order of their codes, 0 first.
+    enum ErrorCode as "error code" without codec {
+        Other => "other",
+        AuthenticationFailed => "authentication-failed",
+        ConfigurationInProgress => "configuration-in-progress",
+        DeviceBusy => "device-busy",
+        DynamicCreationNotSupported => "dynamic-creation-not-supported",
+        FileAccessDenied => "file-access-denied",
+        IncompatibleSecurityLevels => "incompatible-security-levels",
+        InconsistentParameters => "inconsistent-parameters",
+        InconsistentSelectionCriterion => "inconsistent-selection-criterion",
+        InvalidDataType => "invalid-data-type",
+        InvalidFileAccessMethod => "invalid-file-access-method",
+        InvalidFileStartPosition => "invalid-file-start-position",
+        InvalidOperatorName => "invalid-operator-name",
+        InvalidParameterDataType => "invalid-parameter-data-type",
+        InvalidTimeStamp => "invalid-time-stamp",
+        KeyGenerationError => "key-generation-error",
+        MissingRequiredParameter => "missing-required-parameter",
+        NoObjectsOfSpecifiedType => "no-objects-of-specified-type",
+        NoSpaceForObject => "no-space-for-object",
+        NoSpaceToAddListElement => "no-space-to-add-list-element",
+        NoSpaceToWriteProperty => "no-space-to-write-property",
+        NoVtSessionsAvailable => "no-vt-sessions-available",
+        PropertyIsNotAList => "property-is-not-a-list",
+        ObjectDeletionNotPermitted => "object-deletion-not-permitted",
+        ObjectIdentifierAlreadyExists => "object-identifier-already-exists",
+        OperationalProblem => "operational-problem",
+        PasswordFailure => "password-failure",
+        ReadAccessDenied => "read-access-denied",
+        SecurityNotSupported => "security-not-supported",
+        ServiceRequestDenied => "service-request-denied",
+        Timeout => "timeout",
+        UnknownObject => "unknown-object",
+        UnknownProperty => "unknown-property",
+        Code33 => "code-33",
+        UnknownVtClass => "unknown-vt-class",
+        UnknownVtSession => "unknown-vt-session",
+        UnsupportedObjectType => "unsupported-object-type",
+        ValueOutOfRange => "value-out-of-range",
+        VtSessionAlreadyClosed => "vt-session-already-closed",
+        VtSessionTerminationFailure => "vt-session-termination-failure",
+        WriteAccessDenied => "write-access-denied",
+        CharacterSetNotSupported => "character-set-not-supported",
+        InvalidArrayIndex => "invalid-array-index",
+        CovSubscriptionFailed => "cov-subscription-failed",
+        NotCovProperty => "not-cov-property",
+        OptionalFunctionalityNotSupported => "optional-functionality-not-supported",
+        InvalidConfigurationData => "invalid-configuration-data",
+        DatatypeNotSupported => "datatype-not-supported",
+        DuplicateName => "duplicate-name",
+        DuplicateObjectId => "duplicate-object-id",
+        PropertyIsNotAnArray => "property-is-not-an-array",
+    }
+}
 
 /// Error class codes and error codes this link reacts to.
 pub mod error {
@@ -1519,29 +1544,36 @@ pub mod error {
     pub const CODE_INVALID_DATA_TYPE: u32 = 9;
 }
 
+/// The entry of a table of names that a code of the wire names, when the
+/// table has it.
+fn at<T: Copy>(table: &[T], code: u32) -> Option<T> {
+    table.get(usize::try_from(code).ok()?).copied()
+}
+
 /// `"object: unknown-object"`.
 pub fn error_text(class: u32, code: u32) -> String {
-    let class = ERROR_CLASSES
-        .get(class as usize)
-        .map_or_else(|| format!("class-{class}"), |s| (*s).to_owned());
-    let code = ERROR_CODES
-        .get(code as usize)
-        .map_or_else(|| format!("code-{code}"), |s| (*s).to_owned());
+    let class = at(ErrorClass::ALL, class)
+        .map_or_else(|| format!("class-{class}"), |c| c.name().to_owned());
+    let code =
+        at(ErrorCode::ALL, code).map_or_else(|| format!("code-{code}"), |c| c.name().to_owned());
     format!("{class}: {code}")
 }
 
-const REJECT_REASONS: [&str; 10] = [
-    "other",
-    "buffer-overflow",
-    "inconsistent-parameters",
-    "invalid-parameter-data-type",
-    "invalid-tag",
-    "missing-required-parameter",
-    "parameter-out-of-range",
-    "too-many-arguments",
-    "undefined-enumeration",
-    "unrecognized-service",
-];
+wyrm_core::name_enum! {
+    /// BACnetRejectReason in the order of its codes, 0 first.
+    enum RejectReason as "reject reason" without codec {
+        Other => "other",
+        BufferOverflow => "buffer-overflow",
+        InconsistentParameters => "inconsistent-parameters",
+        InvalidParameterDataType => "invalid-parameter-data-type",
+        InvalidTag => "invalid-tag",
+        MissingRequiredParameter => "missing-required-parameter",
+        ParameterOutOfRange => "parameter-out-of-range",
+        TooManyArguments => "too-many-arguments",
+        UndefinedEnumeration => "undefined-enumeration",
+        UnrecognizedService => "unrecognized-service",
+    }
+}
 
 pub mod reject {
     pub const BUFFER_OVERFLOW: u8 = 1;
@@ -1549,25 +1581,27 @@ pub mod reject {
 }
 
 pub fn reject_text(reason: u8) -> String {
-    REJECT_REASONS
-        .get(usize::from(reason))
-        .map_or_else(|| format!("reason-{reason}"), |s| (*s).to_owned())
+    at(RejectReason::ALL, reason.into())
+        .map_or_else(|| format!("reason-{reason}"), |r| r.name().to_owned())
 }
 
-const ABORT_REASONS: [&str; 12] = [
-    "other",
-    "buffer-overflow",
-    "invalid-apdu-in-this-state",
-    "preempted-by-higher-priority-task",
-    "segmentation-not-supported",
-    "security-error",
-    "insufficient-security",
-    "window-size-out-of-range",
-    "application-exceeded-reply-time",
-    "out-of-resources",
-    "tsm-timeout",
-    "apdu-too-long",
-];
+wyrm_core::name_enum! {
+    /// BACnetAbortReason in the order of its codes, 0 first.
+    enum AbortReason as "abort reason" without codec {
+        Other => "other",
+        BufferOverflow => "buffer-overflow",
+        InvalidApduInThisState => "invalid-apdu-in-this-state",
+        PreemptedByHigherPriorityTask => "preempted-by-higher-priority-task",
+        SegmentationNotSupported => "segmentation-not-supported",
+        SecurityError => "security-error",
+        InsufficientSecurity => "insufficient-security",
+        WindowSizeOutOfRange => "window-size-out-of-range",
+        ApplicationExceededReplyTime => "application-exceeded-reply-time",
+        OutOfResources => "out-of-resources",
+        TsmTimeout => "tsm-timeout",
+        ApduTooLong => "apdu-too-long",
+    }
+}
 
 pub mod abort {
     pub const BUFFER_OVERFLOW: u8 = 1;
@@ -1576,9 +1610,8 @@ pub mod abort {
 }
 
 pub fn abort_text(reason: u8) -> String {
-    ABORT_REASONS
-        .get(usize::from(reason))
-        .map_or_else(|| format!("reason-{reason}"), |s| (*s).to_owned())
+    at(AbortReason::ALL, reason.into())
+        .map_or_else(|| format!("reason-{reason}"), |r| r.name().to_owned())
 }
 
 /// BACnetEngineeringUnits: `(code, name, symbol)` for the common units

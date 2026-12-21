@@ -52,7 +52,7 @@ pub mod codec;
 #[cfg(feature = "sim")]
 pub mod sim;
 
-use codec::{Apdu, AppValue, Bvlc, IAm, NetAddr, ObjectId, PropRef};
+use codec::{Apdu, AppValue, Bvlc, IAm, NetAddr, ObjectId, ObjectKind, PropRef};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{LazyLock, Mutex};
@@ -60,7 +60,7 @@ use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
+use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
@@ -68,7 +68,7 @@ use wyrm_link_sdk::driver::{
     Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
-use wyrm_link_sdk::{ParamEnum, Params};
+use wyrm_link_sdk::{Args, ParamEnum, Params};
 
 /// The `bacnet` link: the framework running [`BacnetDriver`].
 pub type Bacnet = Framework<BacnetDriver>;
@@ -798,8 +798,25 @@ pub fn to_value(v: &AppValue) -> Value {
     }
 }
 
-/// The names of the four `status-flags`, bit 0 first.
-const STATUS_FLAGS: [&str; 4] = ["in_alarm", "fault", "overridden", "out_of_service"];
+wyrm_core::name_enum! {
+    /// The four `status-flags`, bit 0 first.
+    enum StatusFlag as "status flag" without codec {
+        InAlarm => "in_alarm",
+        Fault => "fault",
+        Overridden => "overridden",
+        OutOfService => "out_of_service",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// BACnetSegmentation of an I-Am, in the order of its codes (0…3).
+    enum Segmentation as "segmentation" without codec {
+        Both => "both",
+        Transmit => "transmit",
+        Receive => "receive",
+        None => "none",
+    }
+}
 
 fn point_err(m: impl Into<String>) -> DriverError {
     DriverError::Point(m.into())
@@ -850,10 +867,10 @@ fn decode_point(p: &Point, values: &[AppValue]) -> Result<Value, DriverError> {
         (Kind::Boolean | Kind::BinaryPv, AppValue::Enumerated(e)) => Value::Bool(*e != 0),
         (Kind::CharString, AppValue::CharString(s)) => Value::Str(s.clone()),
         (Kind::StatusFlags, AppValue::BitString(bits)) => Value::Map(
-            STATUS_FLAGS
+            StatusFlag::ALL
                 .iter()
                 .enumerate()
-                .map(|(i, n)| ((*n).to_owned(), Value::Bool(bits.get(i) == Some(&true))))
+                .map(|(i, f)| (f.name().to_owned(), Value::Bool(bits.get(i) == Some(&true))))
                 .collect(),
         ),
         (Kind::BitString, AppValue::BitString(bits)) => {
@@ -1956,71 +1973,78 @@ const ONE_DEVICE_ANSWERS: usize = 8;
 /// Bound on `read_property` and `relinquish`.
 const READ_ACTION_MS: u32 = 60_000;
 
-fn uint_param(display: &str, desc: &str, default: Option<u64>) -> ParamMeta {
-    ParamMeta {
-        default: default.map(Value::UInt),
-        ..ParamMeta::of(TypeCode::Number)
-            .display(display)
-            .description(desc)
-    }
+/// `who_is {low?, high?, wait_ms = 3000}`.
+#[derive(Args)]
+struct WhoIs {
+    #[param(
+        display = "Low instance",
+        desc = "with high; empty = all",
+        max = codec::MAX_INSTANCE
+    )]
+    low: Option<u32>,
+    #[param(
+        display = "High instance",
+        desc = "with low",
+        max = codec::MAX_INSTANCE
+    )]
+    high: Option<u32>,
+    #[param(
+        display = "Wait (ms)",
+        desc = "how long to collect I-Am, 100…30000",
+        default = 3000,
+        min = 100,
+        max = WHO_IS_MAX_WAIT_MS
+    )]
+    wait_ms: u64,
 }
 
-fn enum_param(display: &str, names: &[&str]) -> ParamMeta {
-    ParamMeta::of(TypeCode::String)
-        .enum_values(names.iter().copied())
-        .display(display)
+/// `list_objects {limit = 1000}`.
+#[derive(Args)]
+struct ListObjects {
+    #[param(
+        display = "Limit",
+        desc = "objects at most, 1…10000",
+        default = 1000,
+        min = 1,
+        max = 10_000
+    )]
+    limit: u64,
 }
 
-/// A whole number argument in `min..=max`, as the type the caller uses.
-fn arg_uint<T>(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-    default: Option<T>,
-    (min, max): (u64, u64),
-) -> Result<Option<T>, LinkError>
-where
-    T: TryFrom<u64>,
-    T::Error: std::fmt::Display,
-{
-    let Some(v) = args.get(name).filter(|v| **v != Value::Null) else {
-        return Ok(default);
-    };
-    let n: u64 = v.to_int().map_err(|e| {
-        LinkError::invalid_parameter(format!("{name}: expected a whole number ({e})"))
-    })?;
-    if !(min..=max).contains(&n) {
-        return Err(LinkError::invalid_parameter(format!(
-            "{name}: {n} is not in {min}…{max}"
-        )));
-    }
-    T::try_from(n)
-        .map(Some)
-        .map_err(|e| LinkError::invalid_parameter(format!("{name}: {n}: {e}")))
+/// `read_property {object_type, instance, property = present_value,
+/// array_index?}`.
+#[derive(Args)]
+struct ReadProperty {
+    #[param(choice, display = "Object type")]
+    object_type: ObjectKind,
+    #[param(display = "Object instance", desc = "", max = codec::WILDCARD_INSTANCE)]
+    instance: u32,
+    /// A point's property with an id, or one of [`ExtraProperty`].
+    #[param(display = "Property", suggest = property_names())]
+    property: Option<String>,
+    #[param(
+        display = "Array index",
+        desc = "empty = the whole property",
+        max = u32::MAX - 1
+    )]
+    array_index: Option<u32>,
 }
 
-fn required<T>(v: Option<T>, name: &str) -> Result<T, LinkError> {
-    v.ok_or_else(|| LinkError::invalid_parameter(format!("missing {name}")))
-}
-
-/// An object type by name or number.
-fn arg_object_type(args: &BTreeMap<String, Value>) -> Result<u16, LinkError> {
-    match args.get("object_type") {
-        Some(Value::Str(s)) => (0..1024u16)
-            .find(|t| codec::object_type_name(*t) == Some(s.as_str()))
-            .ok_or_else(|| LinkError::invalid_parameter(format!("object_type: unknown {s}"))),
-        Some(Value::UInt(u)) if *u < 1024 => {
-            u16::try_from(*u).map_err(|e| LinkError::invalid_parameter(format!("object_type: {e}")))
-        }
-        Some(_) => Err(LinkError::invalid_parameter(
-            "object_type: expected a name or a number below 1024",
-        )),
-        None => Err(LinkError::invalid_parameter("missing object_type")),
-    }
-}
-
-/// All object type names (for the action forms).
-fn object_type_names() -> Vec<&'static str> {
-    (0..1024u16).map_while(codec::object_type_name).collect()
+/// `relinquish {object_type, instance, priority = 16}`.
+#[derive(Args)]
+struct Relinquish {
+    #[param(choice, display = "Object type")]
+    object_type: ObjectKind,
+    #[param(display = "Object instance", desc = "", max = codec::MAX_INSTANCE)]
+    instance: u32,
+    #[param(
+        display = "Priority",
+        desc = "1…16; NULL is written there",
+        default = 16,
+        min = 1,
+        max = 16
+    )]
+    priority: u64,
 }
 
 fn action_err(e: DriverError) -> LinkError {
@@ -2039,25 +2063,13 @@ fn fail_err(f: Fail) -> LinkError {
     }
 }
 
-fn args_of(args: &Value) -> BTreeMap<String, Value> {
-    match args {
-        Value::Map(m) => m.clone(),
-        _ => BTreeMap::new(),
-    }
-}
-
 /// `who_is {low?, high?, wait_ms = 3000}` → the devices that answered.
-async fn who_is_action(
-    t: &mut Transport,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let max = u64::from(codec::MAX_INSTANCE);
-    let low = arg_uint(args, "low", None, (0, max))?;
-    let high = arg_uint(args, "high", None, (0, max))?;
-    let wait = required(
-        arg_uint(args, "wait_ms", Some(3000), (100, WHO_IS_MAX_WAIT_MS))?,
-        "wait_ms",
-    )?;
+async fn who_is_action(t: &mut Transport, args: Value) -> Result<Value, LinkError> {
+    let WhoIs {
+        low,
+        high,
+        wait_ms: wait,
+    } = WhoIs::decode(args)?;
     let range = match (low, high) {
         (None, None) => None,
         (Some(l), Some(h)) if l <= h => Some((l, h)),
@@ -2100,10 +2112,10 @@ async fn who_is_action(
                     (
                         "segmentation".to_owned(),
                         Value::Str(
-                            ["both", "transmit", "receive", "none"]
-                                .get(h.iam.segmentation as usize)
-                                .copied()
-                                .unwrap_or("unknown")
+                            usize::try_from(h.iam.segmentation)
+                                .ok()
+                                .and_then(|code| Segmentation::ALL.get(code))
+                                .map_or("unknown", |s| s.name())
                                 .to_owned(),
                         ),
                     ),
@@ -2129,12 +2141,10 @@ fn has_units(ty: u16) -> bool {
 /// `list_objects {limit = 1000}`: the device's `object-list` (whole, or
 /// index by index when the whole list does not fit one reply), then each
 /// object's name (and units).
-async fn list_objects(
-    t: &mut Transport,
-    dev: &Dev,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let limit: usize = required(arg_uint(args, "limit", Some(1000), (1, 10_000))?, "limit")?;
+async fn list_objects(t: &mut Transport, dev: &Dev, args: Value) -> Result<Value, LinkError> {
+    // within 1…10000 by the declared bounds
+    let limit = usize::try_from(ListObjects::decode(args)?.limit)
+        .map_err(|e| LinkError::invalid_parameter(format!("limit: {e}")))?;
     let deadline = Instant::now() + Duration::from_millis(LIST_BUDGET_MS);
     let mut tg = t.target(dev).await.map_err(action_err)?;
     let dev_obj = ObjectId::new(ObjectId::DEVICE, dev.instance);
@@ -2268,12 +2278,11 @@ async fn list_objects(
                 m.insert("name".into(), n.clone());
             }
             // an ENUMERATED is at most 32 bits: a larger number names no unit
-            if let Some(Value::UInt(u)) = got.get(&(*o, codec::prop::UNITS)) {
-                if let Ok(u) = u32::try_from(*u) {
-                    let (name, sym) = codec::unit(u);
-                    m.insert("units".into(), Value::Str(name));
-                    m.insert("unit".into(), Value::Str(sym.into()));
-                }
+            let units = got.get(&(*o, codec::prop::UNITS));
+            if let Some(u) = units.and_then(|v| v.to_int::<u32>().ok()) {
+                let (name, sym) = codec::unit(u);
+                m.insert("units".into(), Value::Str(name));
+                m.insert("unit".into(), Value::Str(sym.into()));
             }
             Value::Map(m)
         })
@@ -2285,40 +2294,50 @@ async fn list_objects(
     ])))
 }
 
-/// A property by name (point names, plus a few) or number.
-fn arg_property(args: &BTreeMap<String, Value>) -> Result<u32, LinkError> {
-    match args.get("property") {
-        None | Some(Value::Null) => Ok(codec::prop::PRESENT_VALUE),
-        Some(Value::UInt(u)) if *u <= 4_194_303 => {
-            u32::try_from(*u).map_err(|e| LinkError::invalid_parameter(format!("property: {e}")))
-        }
-        Some(Value::Str(s)) => match s.as_str() {
-            "object_list" => Ok(codec::prop::OBJECT_LIST),
-            "object_identifier" => Ok(codec::prop::OBJECT_IDENTIFIER),
-            "object_type" => Ok(codec::prop::OBJECT_TYPE),
-            "vendor_identifier" => Ok(codec::prop::VENDOR_IDENTIFIER),
-            "max_apdu_length_accepted" => Ok(codec::prop::MAX_APDU_LENGTH_ACCEPTED),
-            "segmentation_supported" => Ok(codec::prop::SEGMENTATION_SUPPORTED),
-            "number_of_states" => Ok(codec::prop::NUMBER_OF_STATES),
-            other => Property::from_name(other)
-                .and_then(Property::id)
-                .ok_or_else(|| LinkError::invalid_parameter(format!("property: unknown {other}"))),
-        },
-        Some(_) => Err(LinkError::invalid_parameter(
-            "property: expected a name or a property id",
-        )),
+wyrm_core::name_enum! {
+    /// The properties `read_property` takes by name besides a point's.
+    enum ExtraProperty as "property" without codec {
+        ObjectList => "object_list",
+        ObjectIdentifier => "object_identifier",
+        ObjectType => "object_type",
+        VendorIdentifier => "vendor_identifier",
+        MaxApduLengthAccepted => "max_apdu_length_accepted",
+        SegmentationSupported => "segmentation_supported",
+        NumberOfStates => "number_of_states",
     }
 }
 
-const EXTRA_PROPERTIES: [&str; 7] = [
-    "object_list",
-    "object_identifier",
-    "object_type",
-    "vendor_identifier",
-    "max_apdu_length_accepted",
-    "segmentation_supported",
-    "number_of_states",
-];
+impl ExtraProperty {
+    fn id(self) -> u32 {
+        match self {
+            ExtraProperty::ObjectList => codec::prop::OBJECT_LIST,
+            ExtraProperty::ObjectIdentifier => codec::prop::OBJECT_IDENTIFIER,
+            ExtraProperty::ObjectType => codec::prop::OBJECT_TYPE,
+            ExtraProperty::VendorIdentifier => codec::prop::VENDOR_IDENTIFIER,
+            ExtraProperty::MaxApduLengthAccepted => codec::prop::MAX_APDU_LENGTH_ACCEPTED,
+            ExtraProperty::SegmentationSupported => codec::prop::SEGMENTATION_SUPPORTED,
+            ExtraProperty::NumberOfStates => codec::prop::NUMBER_OF_STATES,
+        }
+    }
+}
+
+/// The id of a property `read_property` takes by name: a point's property
+/// that has an id (not `other`, not `relinquish`), or an [`ExtraProperty`].
+fn named_property(name: &str) -> Option<u32> {
+    ExtraProperty::from_name(name)
+        .map(ExtraProperty::id)
+        .or_else(|| Property::from_name(name).and_then(Property::id))
+}
+
+/// Every name [`named_property`] takes, the points' first (the form's list).
+fn property_names() -> Vec<&'static str> {
+    Property::NAMES
+        .iter()
+        .chain(ExtraProperty::NAMES)
+        .copied()
+        .filter(|n| named_property(n).is_some())
+        .collect()
+}
 
 /// `read_property {object_type, instance, property = present_value,
 /// array_index?}` → `{value}` (the values as they came, an array when
@@ -2326,20 +2345,15 @@ const EXTRA_PROPERTIES: [&str; 7] = [
 async fn read_property_action(
     t: &mut Transport,
     dev: &Dev,
-    args: &BTreeMap<String, Value>,
+    args: Value,
 ) -> Result<Value, LinkError> {
-    let ty = arg_object_type(args)?;
-    let instance = required(
-        arg_uint(
-            args,
-            "instance",
-            None,
-            (0, u64::from(codec::WILDCARD_INSTANCE)),
-        )?,
-        "instance",
-    )?;
-    let id = arg_property(args)?;
-    let index = arg_uint::<u32>(args, "array_index", None, (0, u64::from(u32::MAX - 1)))?;
+    let a = ReadProperty::decode(args)?;
+    let (ty, instance, index) = (a.object_type.code(), a.instance, a.array_index);
+    let id = match a.property.as_deref() {
+        None => codec::prop::PRESENT_VALUE,
+        Some(name) => named_property(name)
+            .ok_or_else(|| LinkError::invalid_parameter(format!("property: unknown {name}")))?,
+    };
     let tg = t.target(dev).await.map_err(action_err)?;
     let item = ReadItem {
         obj: ObjectId::new(ty, instance),
@@ -2370,17 +2384,12 @@ async fn read_property_action(
 /// `relinquish {object_type, instance, priority = 16}`: write NULL to
 /// `present-value` at that priority → `{}` (the next poll shows the value
 /// the object falls back to).
-async fn relinquish(
-    t: &mut Transport,
-    dev: &Dev,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let ty = arg_object_type(args)?;
-    let instance = required(
-        arg_uint(args, "instance", None, (0, u64::from(codec::MAX_INSTANCE)))?,
-        "instance",
-    )?;
-    let priority: u8 = required(arg_uint(args, "priority", Some(16), (1, 16))?, "priority")?;
+async fn relinquish(t: &mut Transport, dev: &Dev, args: Value) -> Result<Value, LinkError> {
+    let a = Relinquish::decode(args)?;
+    let (ty, instance) = (a.object_type.code(), a.instance);
+    // within 1…16 by the declared bounds
+    let priority = u8::try_from(a.priority)
+        .map_err(|e| LinkError::invalid_parameter(format!("priority: {e}")))?;
     let tg = t.target(dev).await.map_err(action_err)?;
     let data = codec::write_property(
         ObjectId::new(ty, instance),
@@ -2597,34 +2606,14 @@ impl Driver for BacnetDriver {
     }
 
     fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
-        let types = object_type_names();
-        let mut props: Vec<&str> = Property::NAMES
-            .iter()
-            .copied()
-            .filter(|n| !matches!(*n, "other" | "relinquish"))
-            .collect();
-        props.extend(EXTRA_PROPERTIES);
         match level {
             Level::Connection => vec![(
                 "who_is",
-                ActionMeta::new()
+                WhoIs::action()
                     .level(Perm::Config)
                     .display("Who-Is")
                     .timeout_ms(WHO_IS_ACTION_MS)
-                    .result(ActionResult::Type(TypeCode::Array))
-                    .param(
-                        "low",
-                        uint_param("Low instance", "with high; empty = all", None),
-                    )
-                    .param("high", uint_param("High instance", "with low", None))
-                    .param(
-                        "wait_ms",
-                        uint_param(
-                            "Wait (ms)",
-                            "how long to collect I-Am, 100…30000",
-                            Some(3000),
-                        ),
-                    ),
+                    .result(ActionResult::Type(TypeCode::Array)),
             )],
             Level::Device => vec![
                 (
@@ -2633,58 +2622,29 @@ impl Driver for BacnetDriver {
                     // for up to thousands of requests, so polling of every
                     // device on the port waits (config, as modbus
                     // scan_units); read_property is one request (read)
-                    ActionMeta::new()
+                    ListObjects::action()
                         .level(Perm::Config)
                         .display("List objects")
                         .timeout_ms(LIST_ACTION_MS)
-                        .result(ActionResult::Type(TypeCode::Map))
-                        .param(
-                            "limit",
-                            uint_param("Limit", "objects at most, 1…10000", Some(1000)),
-                        ),
+                        .result(ActionResult::Type(TypeCode::Map)),
                 ),
                 (
                     "read_property",
-                    ActionMeta::new()
+                    ReadProperty::action()
                         .level(Perm::Read)
                         .display("Read property")
                         .timeout_ms(READ_ACTION_MS)
-                        .result(ActionResult::Type(TypeCode::Map))
-                        .param(
-                            "object_type",
-                            enum_param("Object type", &types).required(true),
-                        )
-                        .param(
-                            "instance",
-                            uint_param("Object instance", "", None).required(true),
-                        )
-                        .param("property", enum_param("Property", &props))
-                        .param(
-                            "array_index",
-                            uint_param("Array index", "empty = the whole property", None),
-                        ),
+                        .result(ActionResult::Type(TypeCode::Map)),
                 ),
                 (
                     "relinquish",
                     // any object and priority (commissioning): config; a
                     // relinquish point gives write users their own priority
-                    ActionMeta::new()
+                    Relinquish::action()
                         .level(Perm::Config)
                         .display("Relinquish")
                         .timeout_ms(READ_ACTION_MS)
-                        .result(ActionResult::Type(TypeCode::Map))
-                        .param(
-                            "object_type",
-                            enum_param("Object type", &types).required(true),
-                        )
-                        .param(
-                            "instance",
-                            uint_param("Object instance", "", None).required(true),
-                        )
-                        .param(
-                            "priority",
-                            uint_param("Priority", "1…16; NULL is written there", Some(16)),
-                        ),
+                        .result(ActionResult::Type(TypeCode::Map)),
                 ),
             ],
         }
@@ -2697,14 +2657,14 @@ impl Driver for BacnetDriver {
         action: &str,
         args: &Value,
     ) -> Result<Value, LinkError> {
-        let args = args_of(args);
+        let args = args.clone();
         match (target, action) {
-            (Target::Connection, "who_is") => who_is_action(t, &args).await,
-            (Target::Device { dev, .. }, "list_objects") => list_objects(t, dev, &args).await,
+            (Target::Connection, "who_is") => who_is_action(t, args).await,
+            (Target::Device { dev, .. }, "list_objects") => list_objects(t, dev, args).await,
             (Target::Device { dev, .. }, "read_property") => {
-                read_property_action(t, dev, &args).await
+                read_property_action(t, dev, args).await
             }
-            (Target::Device { dev, .. }, "relinquish") => relinquish(t, dev, &args).await,
+            (Target::Device { dev, .. }, "relinquish") => relinquish(t, dev, args).await,
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
     }
