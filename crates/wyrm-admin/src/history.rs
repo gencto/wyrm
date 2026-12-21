@@ -33,69 +33,112 @@ const MAX_ROWS: usize = 10_000;
 /// How often retention and free space are checked.
 const PURGE_EVERY: Duration = Duration::from_secs(60);
 
-/// Database values: key, unit, description.
-const DB_VALUES: [(&str, &str, &str); 9] = [
-    ("rows_written", "", "Rows written since the broker started."),
-    (
-        "writes_per_second",
-        "rows/s",
-        "Rows written per second over the metrics interval.",
-    ),
-    (
-        "rows_pending",
-        "",
-        "Rows in memory waiting for the next flush.",
-    ),
-    (
-        "rows_dropped",
-        "",
-        "Rows lost since the broker started: a full buffer or a failed write.",
-    ),
-    ("last_flush", "ms", "Time of the last write to disk."),
-    (
-        "database_size",
-        "MiB",
-        "Size of data_dir/history: one file per day (UTC) and the index.",
-    ),
-    (
-        "space_available",
-        "MiB",
-        "Free space on the file system of data_dir/history.",
-    ),
-    ("series", "", "Points that were ever recorded."),
-    ("day_files", "", "Day files on disk (one per UTC day)."),
-];
+wyrm_core::name_enum! {
+    /// Database values of `sys/history`.
+    enum DbValue as "history value" without codec {
+        RowsWritten => "rows_written",
+        WritesPerSecond => "writes_per_second",
+        RowsPending => "rows_pending",
+        RowsDropped => "rows_dropped",
+        LastFlush => "last_flush",
+        DatabaseSize => "database_size",
+        SpaceAvailable => "space_available",
+        Series => "series",
+        DayFiles => "day_files",
+    }
+}
 
-/// Writable settings: key, type, unit, description.
-const OPTIONS: [(&str, TypeCode, &str, &str); 3] = [
-    (
-        "auto_purge",
-        TypeCode::Bool,
-        "",
-        "Delete the oldest day while the disk has less free space than \
-         Disk Space Remaining (never the current day).",
-    ),
-    (
-        "disk_space_remaining",
-        TypeCode::Number,
-        "MiB",
-        "Free space Auto Purge keeps on the disk of data_dir/history.",
-    ),
-    (
-        "retention_days",
-        TypeCode::Number,
-        "d",
-        "Delete days older than this; 0 keeps every day.",
-    ),
-];
+impl DbValue {
+    fn unit(self) -> Option<&'static str> {
+        match self {
+            DbValue::RowsWritten
+            | DbValue::RowsPending
+            | DbValue::RowsDropped
+            | DbValue::Series
+            | DbValue::DayFiles => None,
+            DbValue::WritesPerSecond => Some("rows/s"),
+            DbValue::LastFlush => Some("ms"),
+            DbValue::DatabaseSize | DbValue::SpaceAvailable => Some("MiB"),
+        }
+    }
 
+    fn about(self) -> &'static str {
+        match self {
+            DbValue::RowsWritten => "Rows written since the broker started.",
+            DbValue::WritesPerSecond => "Rows written per second over the metrics interval.",
+            DbValue::RowsPending => "Rows in memory waiting for the next flush.",
+            DbValue::RowsDropped => {
+                "Rows lost since the broker started: a full buffer or a failed write."
+            }
+            DbValue::LastFlush => "Time of the last write to disk.",
+            DbValue::DatabaseSize => {
+                "Size of data_dir/history: one file per day (UTC) and the index."
+            }
+            DbValue::SpaceAvailable => "Free space on the file system of data_dir/history.",
+            DbValue::Series => "Points that were ever recorded.",
+            DbValue::DayFiles => "Day files on disk (one per UTC day).",
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// Writable settings of `sys/history`.
+    enum HistoryOption as "history option" without codec {
+        AutoPurge => "auto_purge",
+        DiskSpaceRemaining => "disk_space_remaining",
+        RetentionDays => "retention_days",
+    }
+}
+
+impl HistoryOption {
+    fn type_code(self) -> TypeCode {
+        match self {
+            HistoryOption::AutoPurge => TypeCode::Bool,
+            HistoryOption::DiskSpaceRemaining => TypeCode::Number,
+            HistoryOption::RetentionDays => TypeCode::Number,
+        }
+    }
+
+    fn unit(self) -> Option<&'static str> {
+        match self {
+            HistoryOption::AutoPurge => None,
+            HistoryOption::DiskSpaceRemaining => Some("MiB"),
+            HistoryOption::RetentionDays => Some("d"),
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            HistoryOption::AutoPurge => {
+                "Delete the oldest day while the disk has less free space than \
+         Disk Space Remaining (never the current day)."
+            }
+            HistoryOption::DiskSpaceRemaining => {
+                "Free space Auto Purge keeps on the disk of data_dir/history."
+            }
+            HistoryOption::RetentionDays => "Delete days older than this; 0 keeps every day.",
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The dates a watch shows: its first and its last row.
+    enum WatchDate as "watch date" without codec {
+        Start => "start_date",
+        End => "end_date",
+    }
+}
+
+const OLDEST_DAY: &str = "oldest_day";
 const KEEP_AFTER_SYNC: &str = "keep_after_sync_days";
 
 /// Node names under `history` that a group cannot take.
 fn reserved(name: &str) -> bool {
-    DB_VALUES.iter().any(|v| v.0 == name)
-        || OPTIONS.iter().any(|o| o.0 == name)
-        || ["oldest_day", KEEP_AFTER_SYNC, SINKS].contains(&name)
+    DbValue::from_name(name).is_some()
+        || HistoryOption::from_name(name).is_some()
+        || name == OLDEST_DAY
+        || name == KEEP_AFTER_SYNC
+        || name == SINKS
 }
 
 fn keep_after_sync_value(days: Option<u32>) -> Value {
@@ -296,29 +339,29 @@ pub(crate) async fn declare(ctx: &LinkCtx, ctl: &Control) -> Result<()> {
         ),
     )
     .await?;
-    for (key, unit, about) in DB_VALUES {
-        let mut m = NodeMeta::number().attr("description", about);
-        if !unit.is_empty() {
+    for key in DbValue::ALL {
+        let mut m = NodeMeta::number().attr("description", key.about());
+        if let Some(unit) = key.unit() {
             m = m.unit(unit);
         }
         ctx.declare_node(&format!("{ROOT}/{key}"), m).await?;
     }
     ctx.declare_node(
-        &format!("{ROOT}/oldest_day"),
+        &format!("{ROOT}/{OLDEST_DAY}"),
         NodeMeta::leaf(TypeCode::String).attr("description", "The oldest day on disk (UTC)."),
     )
     .await?;
     let h = ctl.registry().historian;
-    let current = [
-        Value::Bool(h.auto_purge),
-        Value::UInt(h.keep_free_mib),
-        Value::UInt(h.retention_days.into()),
-    ];
-    for ((key, ty, unit, about), v) in OPTIONS.into_iter().zip(current) {
-        let mut m = NodeMeta::leaf(ty)
+    for key in HistoryOption::ALL {
+        let v = match key {
+            HistoryOption::AutoPurge => Value::Bool(h.auto_purge),
+            HistoryOption::DiskSpaceRemaining => Value::UInt(h.keep_free_mib),
+            HistoryOption::RetentionDays => Value::UInt(h.retention_days.into()),
+        };
+        let mut m = NodeMeta::leaf(key.type_code())
             .writable(Writable::Config)
-            .attr("description", about);
-        if !unit.is_empty() {
+            .attr("description", key.about());
+        if let Some(unit) = key.unit() {
             m = m.unit(unit);
         }
         let path = format!("{ROOT}/{key}");
@@ -461,7 +504,7 @@ async fn declare_watch(ctx: &LinkCtx, group: &str, id: &str, w: &WatchDef, t: u6
         t,
     )
     .await?;
-    for key in ["start_date", "end_date"] {
+    for key in WatchDate::ALL {
         ctx.declare_node(&format!("{p}/{key}"), NodeMeta::leaf(TypeCode::String))
             .await?;
     }
@@ -536,10 +579,20 @@ async fn refresh_dates(ctl: &Control, ctx: &LinkCtx, group: &str, id: &str, key:
         None => Value::Null,
     };
     let _ = ctx
-        .update(&format!("{p}/start_date"), date(&first), Quality::Good, t)
+        .update(
+            &format!("{p}/{}", WatchDate::Start),
+            date(&first),
+            Quality::Good,
+            t,
+        )
         .await;
     let _ = ctx
-        .update(&format!("{p}/end_date"), date(&last), Quality::Good, t)
+        .update(
+            &format!("{p}/{}", WatchDate::End),
+            date(&last),
+            Quality::Good,
+            t,
+        )
         .await;
     first.is_some()
 }
@@ -731,9 +784,9 @@ pub(crate) async fn set(
     );
     let t = ctl.history.now_us();
     for (key, v) in [
-        ("auto_purge", Value::Bool(auto)),
-        ("disk_space_remaining", Value::UInt(keep)),
-        ("retention_days", Value::UInt(days.into())),
+        (HistoryOption::AutoPurge, Value::Bool(auto)),
+        (HistoryOption::DiskSpaceRemaining, Value::UInt(keep)),
+        (HistoryOption::RetentionDays, Value::UInt(days.into())),
     ] {
         ctx.update(&format!("{ROOT}/{key}"), v, Quality::Good, t)
             .await?;
@@ -1078,17 +1131,20 @@ pub(crate) async fn watch(ctl: Arc<Control>, ctx: LinkCtx) {
             continue;
         };
         let values = [
-            ("rows_written", written as f64),
-            ("writes_per_second", (wps * 10.0).round() / 10.0),
-            ("rows_pending", c(&counters.pending) as f64),
-            ("rows_dropped", c(&counters.dropped) as f64),
-            ("last_flush", c(&counters.last_flush_us) as f64 / 1000.0),
+            (DbValue::RowsWritten, written as f64),
+            (DbValue::WritesPerSecond, (wps * 10.0).round() / 10.0),
+            (DbValue::RowsPending, c(&counters.pending) as f64),
+            (DbValue::RowsDropped, c(&counters.dropped) as f64),
             (
-                "database_size",
+                DbValue::LastFlush,
+                c(&counters.last_flush_us) as f64 / 1000.0,
+            ),
+            (
+                DbValue::DatabaseSize,
                 (size as f64 / 1_048_576.0 * 100.0).round() / 100.0,
             ),
-            ("series", ctl.history.store().series_count() as f64),
-            ("day_files", days.len() as f64),
+            (DbValue::Series, ctl.history.store().series_count() as f64),
+            (DbValue::DayFiles, days.len() as f64),
         ];
         let t = ctl.history.now_us();
         for (key, v) in values {
@@ -1099,7 +1155,7 @@ pub(crate) async fn watch(ctl: Arc<Control>, ctx: LinkCtx) {
         if let Some(free) = disk_free_mib(&dir) {
             let _ = ctx
                 .update(
-                    &format!("{ROOT}/space_available"),
+                    &format!("{ROOT}/{}", DbValue::SpaceAvailable),
                     Value::Float(free.round()),
                     Quality::Good,
                     t,
@@ -1110,7 +1166,7 @@ pub(crate) async fn watch(ctl: Arc<Control>, ctx: LinkCtx) {
             Value::Str(wyrm_history::time::day_name(*d))
         });
         let _ = ctx
-            .update(&format!("{ROOT}/oldest_day"), oldest, Quality::Good, t)
+            .update(&format!("{ROOT}/{OLDEST_DAY}"), oldest, Quality::Good, t)
             .await;
         // each watch: the time of its last row, when it changed
         for (g, def) in ctl.registry().historian.groups {
@@ -1128,7 +1184,7 @@ pub(crate) async fn watch(ctl: Arc<Control>, ctx: LinkCtx) {
                 let p = format!("{ROOT}/{g}/{id}");
                 let _ = ctx
                     .update(
-                        &format!("{p}/end_date"),
+                        &format!("{p}/{}", WatchDate::End),
                         Value::Str(iso_us(r.t)),
                         Quality::Good,
                         t,
