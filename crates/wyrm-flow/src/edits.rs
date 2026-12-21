@@ -845,7 +845,7 @@ impl Node for Editor {
             // the engine's `trigger` action: a person or a tool asked for a run
             "__trigger" => self.fire(0, io, out),
             "trigger" => {
-                if self.trigger.take(&m) && m.q != Quality::Bad {
+                if self.trigger.take(&m) {
                     self.fire(m.epoch, io, out);
                 }
             }

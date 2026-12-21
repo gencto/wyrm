@@ -8,9 +8,12 @@
 //!
 //! 1. never a sample born at the start ([`Msg::start`]), so never one made of typed constants
 //!    ([`Msg::constant`]): a deploy, a hot swap, a reload or a restart fires nothing;
-//! 2. never `null`;
+//! 2. never `null`, and never a sample of quality `bad` (a value or an event): a block does
+//!    not act on bad data. The action block alone may ask for it (`allow_bad`,
+//!    [`Port::take_any`]);
 //! 3. an event `{event, id}` always;
-//! 4. any other value only when it differs from the sample before it on that port.
+//! 4. any other value only when it differs from the sample before it on that port (a `null`
+//!    or a bad sample is such a sample: the port takes it, and fires nothing).
 //!
 //! A port that is not a trigger port is a binding: its sample gives the block a value, and
 //! the block calculates. The catalog says which is which ([`inputs`], [`events`], [`Kind`]),
@@ -19,7 +22,7 @@
 
 use crate::nodes::{Msg, Payload};
 use std::collections::BTreeMap;
-use wyrm_core::Value;
+use wyrm_core::{Quality, Value};
 
 pub(crate) use crate::decode::is_event;
 
@@ -62,6 +65,11 @@ wyrm_core::name_enum! {
 
 /// Whether the sample `m` on a trigger port fires, `prev` being the sample before it there.
 pub(crate) fn fires(prev: Option<&Payload>, m: &Msg) -> bool {
+    m.q != Quality::Bad && fires_any(prev, m)
+}
+
+/// [`fires`] whatever the sample's quality: the rule of an action block with `allow_bad`.
+fn fires_any(prev: Option<&Payload>, m: &Msg) -> bool {
     if m.start || m.constant || *m.v == Value::Null {
         return false;
     }
@@ -77,6 +85,13 @@ impl Port {
     pub(crate) fn take(&mut self, m: &Msg) -> bool {
         let prev = self.0.replace(m.v.clone());
         fires(prev.as_ref(), m)
+    }
+
+    /// [`Port::take`] for a block that acts on bad data too (`allow_bad` of the action
+    /// block): a sample of quality `bad` fires as a good one does.
+    pub(crate) fn take_any(&mut self, m: &Msg) -> bool {
+        let prev = self.0.replace(m.v.clone());
+        fires_any(prev.as_ref(), m)
     }
 }
 
@@ -166,7 +181,6 @@ pub fn kind(ty: &str) -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wyrm_core::Quality;
 
     fn m(v: Value) -> Msg {
         Msg::new(v, Quality::Good, 1)
@@ -189,6 +203,16 @@ mod tests {
         assert!(p.take(&m(e.clone())));
         assert!(p.take(&m(e.clone())));
         assert!(!p.take(&m(e).at_start()));
+        // a bad sample never fires, a value or an event; the port takes it all the same
+        let bad = |v: Value| Msg::new(v, Quality::Bad, 1);
+        assert!(!p.take(&bad(Value::UInt(3))));
+        assert!(!p.take(&bad(event(8))));
+        assert!(!p.take(&m(event(8)).at_start()));
+        assert!(!Port::default().take(&bad(Value::UInt(3))));
+        // … unless the block asks for bad data (`allow_bad`)
+        assert!(Port::default().take_any(&bad(Value::UInt(3))));
+        assert!(!Port::default().take_any(&bad(Value::Null)));
+        assert!(!Port::default().take_any(&bad(Value::UInt(3)).at_start()));
         // the first value on a port fires: nothing was there before
         assert!(Port::default().take(&m(Value::UInt(0))));
     }

@@ -480,10 +480,14 @@ impl Command {
 
     /// A sample on `trigger` by the one rule of the trigger ports ([`crate::trigger::fires`]):
     /// an event runs the command, and so does a value that differs from the last one there;
-    /// `null` and a sample born at the start run nothing. A command also never acts on bad
-    /// data (without `allow_bad`).
+    /// `null`, a sample born at the start and a sample of quality `bad` run nothing; with
+    /// `allow_bad` a bad sample runs the command as a good one does.
     fn triggered(&mut self, m: &Msg) -> bool {
-        self.trigger.take(m) && (m.q != Quality::Bad || self.allow_bad)
+        if self.allow_bad {
+            self.trigger.take_any(m)
+        } else {
+            self.trigger.take(m)
+        }
     }
 }
 
