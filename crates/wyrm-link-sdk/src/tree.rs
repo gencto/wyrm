@@ -138,7 +138,7 @@ impl Node {
         m.rev = Some(self.rev);
         if !self.is_leaf() || !self.children.is_empty() {
             m.children = Some(self.children.to_vec());
-            m.children_count = Some(self.children.len() as u32);
+            m.children_count = Some(u32::try_from(self.children.len()).unwrap_or(u32::MAX));
         }
         m
     }
@@ -556,7 +556,7 @@ impl NodeTree {
                 has_nodes |= child.is_some_and(|n| !n.is_leaf());
                 kids.push(c.clone());
             }
-            m.children_count = Some(kids.len() as u32);
+            m.children_count = Some(u32::try_from(kids.len()).unwrap_or(u32::MAX));
             m.children = Some(kids);
             m.has_nodes = Some(has_nodes);
         }

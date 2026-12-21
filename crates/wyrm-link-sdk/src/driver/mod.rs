@@ -647,7 +647,7 @@ impl NodeState {
 /// Reconnect delay: `1 s · 2^attempt`, capped at 60 s, scaled by
 /// `1 + 0.2 · jitter` with `jitter ∈ [-1, 1]`.
 pub fn backoff(attempt: u32, jitter: f64) -> Duration {
-    let base = 2f64.powi(attempt.min(16) as i32).min(60.0);
+    let base = f64::from(1u32 << attempt.min(16)).min(60.0);
     Duration::from_secs_f64(base * (1.0 + 0.2 * jitter.clamp(-1.0, 1.0)))
 }
 

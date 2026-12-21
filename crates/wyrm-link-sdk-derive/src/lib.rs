@@ -377,15 +377,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
             Kind::Str => quote!(::wyrm_core::Value::Str(::std::clone::Clone::clone(&self.#ident))),
             Kind::Bool => quote!(::wyrm_core::Value::Bool(self.#ident)),
             Kind::Float => quote!(::wyrm_core::Value::Float(self.#ident as f64)),
-            Kind::Int { signed: false, .. } => quote!(::wyrm_core::Value::UInt(self.#ident as u64)),
-            Kind::Int { signed: true, .. } => quote!({
-                let v = self.#ident as i64;
-                if v >= 0 {
-                    ::wyrm_core::Value::UInt(v as u64)
-                } else {
-                    ::wyrm_core::Value::Int(v)
-                }
-            }),
+            Kind::Int { .. } => quote!(#params::field::whole(self.#ident)),
             Kind::Enum => quote!(::wyrm_core::Value::Str(::std::string::String::from(
                 #params::ParamEnum::name(self.#ident)
             ))),

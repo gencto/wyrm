@@ -340,6 +340,19 @@ pub mod field {
         })
     }
 
+    /// A whole parameter as the value `to_map` gives: `UInt` from 0, `Int`
+    /// below it. Every integer type the derive takes fits one of the two.
+    pub fn whole<T: TryInto<i128>>(v: T) -> Value {
+        let Ok(n) = v.try_into() else {
+            return Value::Null;
+        };
+        match (u64::try_from(n), i64::try_from(n)) {
+            (Ok(u), _) => Value::UInt(u),
+            (_, Ok(i)) => Value::Int(i),
+            _ => Value::Null,
+        }
+    }
+
     pub fn bool(m: &BTreeMap<String, Value>, k: &str) -> Result<bool> {
         match get(m, k)? {
             Value::Bool(b) => Ok(*b),
