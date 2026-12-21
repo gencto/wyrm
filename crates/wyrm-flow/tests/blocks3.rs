@@ -664,6 +664,79 @@ async fn table_blocks_through_the_engine() {
     );
 }
 
+/// Spec 06 0.2.46: a `right` column whose name `left` has is passed over, in every kind of
+/// join: the left cell is never overwritten, and a row only `right` has leaves it empty.
+/// `rename` is the way to keep such a column.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_never_overwrites_a_left_column() {
+    let e = env().await;
+    let io = &e.io;
+    let left = Value::Array(vec![
+        row(&[("name", "pump".into()), ("kw", Value::Int(3))]),
+        row(&[("name", "fan".into()), ("kw", Value::Int(7))]),
+    ]);
+    let right = Value::Array(vec![
+        row(&[
+            ("name", "pump".into()),
+            ("kw", Value::Int(900)),
+            ("unit", "kW".into()),
+        ]),
+        row(&[
+            ("name", "boiler".into()),
+            ("kw", Value::Int(800)),
+            ("unit", "MW".into()),
+        ]),
+    ]);
+    let joined = |kind: &str, more: &[(&str, Value)]| {
+        let mut cfg = vec![("left_column", "name".into()), ("join", kind.into())];
+        cfg.extend(more.iter().cloned());
+        let mut j = build("table_join", &cfg);
+        // the last table sent: a join of one table alone may already be the answer
+        let first = on(&feed(&mut *j, io, "right", good(right.clone())), "out");
+        let both = on(&feed(&mut *j, io, "left", good(left.clone())), "out");
+        rows_of(&both.or(first).unwrap())
+    };
+    let pump = row(&[
+        ("name", "pump".into()),
+        ("kw", Value::Int(3)),
+        ("unit", "kW".into()),
+    ]);
+    let fan = row(&[
+        ("name", "fan".into()),
+        ("kw", Value::Int(7)),
+        ("unit", Value::Null),
+    ]);
+    // only `right` has the boiler: its `kw` is the left column's, which no left row gave
+    let boiler = row(&[
+        ("name", "boiler".into()),
+        ("kw", Value::Null),
+        ("unit", "MW".into()),
+    ]);
+    assert_eq!(joined("left", &[]), [pump.clone(), fan.clone()]);
+    assert_eq!(joined("inner", &[]), [pump.clone()]);
+    assert_eq!(joined("right", &[]), [pump.clone(), boiler.clone()]);
+    assert_eq!(joined("full", &[]), [pump, fan, boiler]);
+    // `rename` keeps the right column, under another name
+    let rename = Value::Array(vec![row(&[("from", "kw".into()), ("to", "rated".into())])]);
+    assert_eq!(
+        joined("right", &[("rename", rename)]),
+        [
+            row(&[
+                ("name", "pump".into()),
+                ("kw", Value::Int(3)),
+                ("rated", Value::Int(900)),
+                ("unit", "kW".into()),
+            ]),
+            row(&[
+                ("name", "boiler".into()),
+                ("kw", Value::Null),
+                ("rated", Value::Int(800)),
+                ("unit", "MW".into()),
+            ]),
+        ]
+    );
+}
+
 /// What `start` puts in the node's inbox: `(port, constant, start)` of each sample.
 fn started(n: &mut dyn Node, io: &Io) -> Vec<(String, bool, bool)> {
     let got = Arc::new(std::sync::Mutex::new(Vec::new()));

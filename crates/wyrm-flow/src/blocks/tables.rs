@@ -1644,7 +1644,9 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
 /// table is missing, so there is nothing to join yet; `Err`: what `error` says.
 ///
 /// Right columns: the key column is the left key's column; `rename` gives a right column
-/// another name; a right column whose name a left column has is left out (the left one stays).
+/// another name; a right column whose name a left column has is left out (the left one
+/// stays), in every kind of join: a row that only the right table has leaves such a column
+/// empty.
 fn join(
     l: Option<Table>,
     r: Option<Table>,
@@ -1731,10 +1733,11 @@ fn join(
                     .and_then(|k| l_index.get(k))
                     .map(|i| l.rows[*i].clone())
                     .unwrap_or_default();
-                for (c, x) in rr {
-                    let name = if c == rcol { col.to_owned() } else { c.clone() };
-                    out.insert(name, x.clone());
+                // the key, and the right columns the left table lacks: never a left cell
+                if let Some(k) = rr.get(rcol) {
+                    out.insert(col.to_owned(), k.clone());
                 }
+                fill(&mut out, rr);
                 rows.push(out);
             }
         }
@@ -1764,11 +1767,13 @@ fn join(
                     continue;
                 }
                 done.push(k);
+                // a row only the right table has: its key and its own columns; a column
+                // of the left table's name stays empty, as no left row gave it
                 let mut out: BTreeMap<String, Value> = BTreeMap::new();
-                for (c, x) in rr {
-                    let name = if c == rcol { col.to_owned() } else { c.clone() };
-                    out.insert(name, x.clone());
+                if let Some(k) = rr.get(rcol) {
+                    out.insert(col.to_owned(), k.clone());
                 }
+                fill(&mut out, rr);
                 rows.push(out);
             }
         }
