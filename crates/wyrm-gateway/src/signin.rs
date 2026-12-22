@@ -187,8 +187,9 @@ fn account_name(raw: &str) -> Option<String> {
 }
 
 impl Gateway {
-    /// `sign_in` and `local` of `GET /api/info` (ADR 0060 §5): the buttons and the mode,
-    /// no issuer, client id or server address.
+    /// `sign_in` and `local` of `GET /api/info` (ADR 0060 §5): the buttons, the mode and
+    /// each method's `reauth_days` (what [`Gateway::password_every_days`] counts for its
+    /// people), no issuer, client id or server address.
     pub(crate) fn insert_sign_in(
         &self,
         m: &mut std::collections::BTreeMap<String, wyrm_core::Value>,
@@ -206,6 +207,10 @@ impl Gateway {
                     ("kind".to_owned(), Value::from(x.kind().name())),
                     ("label".to_owned(), Value::from(x.label())),
                     ("icon".to_owned(), Value::from(x.icon().name())),
+                    (
+                        "reauth_days".to_owned(),
+                        Value::UInt(x.reauth_days().into()),
+                    ),
                 ]))
             })
             .collect();
