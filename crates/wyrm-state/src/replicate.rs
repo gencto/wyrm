@@ -15,7 +15,7 @@
 //!   standby): [`Follower::reset`] moves the directory aside as
 //!   `<dir>.stale.<n>` and starts again from LSN 0.
 
-use crate::{mac, segment_name, segments, sync_dir, Result, StateError, HEADER, MAX_RECORD};
+use crate::{frame, mac, segment_name, segments, sync_dir, Result, StateError, HEADER, MAX_RECORD};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -153,11 +153,8 @@ pub fn copy_to(src: &Path, key: &[u8], dest: &Path) -> Result<Head> {
             bad = Some(lsn);
             return;
         }
-        let mut rec = Vec::with_capacity(HEADER + payload.len());
-        rec.extend((payload.len() as u32).to_le_bytes());
-        rec.extend(crc32c::crc32c(payload).to_le_bytes());
-        rec.extend(stored);
-        rec.extend(payload);
+        let mut rec = Vec::new();
+        frame(&mut rec, payload, &stored);
         if let Err(e) = out.write_all(&rec) {
             io = Some(e);
             return;
@@ -331,11 +328,8 @@ impl Follower {
                 file: self.dir.display().to_string(),
             });
         }
-        let mut out = Vec::with_capacity(HEADER + rec.payload.len());
-        out.extend((rec.payload.len() as u32).to_le_bytes());
-        out.extend(crc32c::crc32c(&rec.payload).to_le_bytes());
-        out.extend(rec.mac);
-        out.extend(&rec.payload);
+        let mut out = Vec::new();
+        frame(&mut out, &rec.payload, &rec.mac);
         self.wal.write_all(&out)?;
         self.wal.sync_data()?;
         self.lsn = rec.lsn;
