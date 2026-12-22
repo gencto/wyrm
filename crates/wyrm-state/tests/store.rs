@@ -378,6 +378,27 @@ fn a_batch_rejects_one_op_alone() {
     assert_eq!(wyrm_state::verify(&d, KEY, None).unwrap().records, 3);
 }
 
+/// A record longer than an open takes is refused by both ways to write, and the store opens.
+#[test]
+fn a_record_over_the_limit_is_not_written() {
+    let d = dir("long-record");
+    {
+        let mut s = Store::<Kv>::open(&d, KEY).unwrap();
+        s.apply(Op::Put("a".into(), 1)).unwrap();
+        let long = || Op::Put("k".repeat(16 << 20), 2);
+        assert!(matches!(s.apply(long()), Err(StateError::Codec(_))));
+        let r = s.apply_batch(&[long()]);
+        assert!(matches!(r[0], Err(StateError::Codec(_))));
+        s.apply(Op::Put("b".into(), 2)).unwrap();
+    }
+    let s = Store::<Kv>::open(&d, KEY).unwrap();
+    assert_eq!(s.lsn(), 2);
+    assert_eq!(
+        s.state().map,
+        BTreeMap::from([("a".into(), 1), ("b".into(), 2)])
+    );
+}
+
 /// More ops than one batch holds, and snapshots between batches.
 #[test]
 fn long_batches_and_snapshots() {

@@ -234,6 +234,19 @@ fn again(e: &StateError) -> StateError {
     }
 }
 
+/// The payload of the record of `op`. One over [`MAX_RECORD`] is refused: a store with such a
+/// record does not open.
+fn payload_of<Op: minicbor::Encode<()>>(op: &Op) -> Result<Vec<u8>> {
+    let p = minicbor::to_vec(op).map_err(|e| StateError::Codec(e.to_string()))?;
+    if p.len() > MAX_RECORD {
+        return Err(StateError::Codec(format!(
+            "a record of {} bytes is over the limit",
+            p.len()
+        )));
+    }
+    Ok(p)
+}
+
 /// One WAL record: `len | crc32c | hmac | payload`.
 fn frame(out: &mut Vec<u8>, payload: &[u8], m: &[u8; 32]) {
     out.reserve(HEADER + payload.len());
@@ -536,7 +549,7 @@ impl<S: State> Store<S> {
         }
         let mut next = self.state.clone();
         next.apply(&op).map_err(StateError::Rejected)?;
-        let payload = minicbor::to_vec(&op).map_err(|e| StateError::Codec(e.to_string()))?;
+        let payload = payload_of(&op)?;
         let lsn = self.lsn + 1;
         let m = mac(&self.key, &self.chain, lsn, &payload);
         let mut rec = Vec::new();
@@ -608,17 +621,10 @@ impl<S: State> Store<S> {
         // (index in `ops`, index in `out`) of the accepted ops
         let mut accepted: Vec<(usize, usize)> = Vec::with_capacity(ops.len());
         for (i, op) in ops.iter().enumerate() {
-            let payload = match minicbor::to_vec(op) {
-                Ok(p) if p.len() <= MAX_RECORD => p,
-                Ok(p) => {
-                    out.push(Err(StateError::Codec(format!(
-                        "a record of {} bytes is over the limit",
-                        p.len()
-                    ))));
-                    continue;
-                }
+            let payload = match payload_of(op) {
+                Ok(p) => p,
                 Err(e) => {
-                    out.push(Err(StateError::Codec(e.to_string())));
+                    out.push(Err(e));
                     continue;
                 }
             };
