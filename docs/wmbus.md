@@ -86,6 +86,7 @@ nc -l 2000` (or `socat`) on the radio's host the link reads it over TCP.
 | `manufacturer` | `""` | Its three letters (`KAM`, `QDS`, `APA`, …). Empty: any meter with that number (the one heard last when two share it). |
 | `key` | `""` | The meter's AES-128 key: 32 hex digits, from the utility or the manufacturer. Secret: kept sealed, never shown. Empty for a meter that does not encrypt. |
 | `stale_s` | 3600 | How long a value lasts after the telegram it came in: a record not sent again for this long goes bad, and the meter's device fails when no telegram of it was read for this long (10 s – 7 days). Most meters send every 8 s to 15 min. |
+| `accept_plain` | false | With a `key`: also take telegrams of the meter that are not encrypted. For a meter that sends some of them (installation, short telegrams) in plain. |
 
 ### Point (`add_point`)
 
@@ -123,14 +124,15 @@ reason, which `last_telegram` also shows: no key, a wrong key, a bad MAC,
 or a telegram the link does not read: compact frames (CI `79`, they need
 the meter's format frame), TPL mode 10 (AES-CCM, OMS 5), fragmented AFL
 messages, manufacturer application layers. A wrong key is never read as
-values.
+values. A device with a key takes encrypted telegrams only; `accept_plain`
+takes both.
 
 ## 5. Errors and quality
 
 | What | Result |
 |---|---|
 | The meter is not heard yet, or not for `stale_s` | `DriverError::Device`: every point `uncertain/stale`, then `bad/comm_fail`; the meter `Failed` with the reason. |
-| No key, wrong key, bad MAC, unsupported layer | the same, with that reason, once no telegram of the meter was read for `stale_s` (at once when none was read before). One telegram that cannot be read between good ones changes nothing; `last_telegram` shows its `error`. |
+| No key, wrong key, bad MAC, a plain telegram for a device with a key, unsupported layer | the same, with that reason, once no telegram of the meter was read for `stale_s` (at once when none was read before). One telegram that cannot be read between good ones changes nothing; `last_telegram` shows its `error`. |
 | The record is not in the meter's telegrams | that point only: `bad`, with the record in the message. |
 | The stick does not answer its set-up, the port or the TCP connection breaks | `Transport`: the connection `Failed`, its meters `stopped_by_parent`, reconnect with backoff. A TCP peer silent for 30 s is probed every 10 s (keepalive), so one that went away without a word breaks the connection after about two minutes. |
 

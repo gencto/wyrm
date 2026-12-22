@@ -60,6 +60,9 @@ pub enum DecodeError {
     WrongKey(Security),
     #[error("the telegram's MAC does not check with the meter's key")]
     BadMac,
+    /// The device has a key and does not take plain telegrams.
+    #[error("the telegram is not encrypted, and the device has a key (accept_plain takes it)")]
+    Plain,
     #[error("not supported: {0}")]
     Unsupported(String),
     #[error("records: {0}")]

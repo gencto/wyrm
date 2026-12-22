@@ -53,6 +53,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use stick::{Kind, LinkMode};
+use telegram::Security;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -171,6 +172,12 @@ pub struct DevFields {
         desc = "the meter's values fail when no telegram came for this long"
     )]
     pub stale_s: f64,
+    #[param(
+        default = false,
+        display = "Accept plain telegrams",
+        desc = "with a key: also take telegrams of the meter that are not encrypted"
+    )]
+    pub accept_plain: bool,
 }
 
 /// A meter: its fields, its address and its key.
@@ -252,6 +259,17 @@ impl Params for Dev {
 impl Dev {
     fn stale(&self) -> Duration {
         Duration::from_secs_f64(self.p.stale_s)
+    }
+
+    /// The records of a frame of the meter. With a key a telegram in plain is not
+    /// taken unless `accept_plain`.
+    fn read(&self, f: &[u8]) -> Result<Telegram, String> {
+        let (dll, rest) = frame::parse(f).map_err(|e| e.to_string())?;
+        let d = telegram::decode(&dll, rest, self.key.as_ref()).map_err(|e| e.to_string())?;
+        if self.key.is_some() && d.security == Security::None && !self.p.accept_plain {
+            return Err(telegram::DecodeError::Plain.to_string());
+        }
+        Ok(d.telegram)
     }
 }
 
@@ -437,16 +455,17 @@ impl Seen {
     }
 }
 
-type SeenKey = (MeterKey, Option<String>, Duration);
+type SeenKey = (MeterKey, Option<String>, Duration, bool);
 
 fn seen_key(k: MeterKey, dev: &Dev) -> SeenKey {
-    (k, dev.key.as_ref().map(Key::hex), dev.stale())
+    let key = dev.key.as_ref().map(Key::hex);
+    (k, key, dev.stale(), dev.p.accept_plain)
 }
 
 /// The open receiver as the driver holds it.
 pub struct Transport {
     radio: Radio,
-    /// By meter, key and `stale_s`: two devices of one meter with other
+    /// By meter, key, `stale_s` and `accept_plain`: two devices of one meter with other
     /// keys read apart.
     seen: HashMap<SeenKey, Seen>,
     /// Meters some device of this connection reads.
@@ -488,14 +507,9 @@ fn refresh<'t>(t: &'t mut Transport, dev: &Dev) -> Result<(MeterKey, &'t Seen), 
     let upto = seen.upto;
     for f in entry.frames.iter().filter(|f| f.seq > upto) {
         seen.upto = f.seq;
-        let read = frame::parse(&f.bytes)
-            .map_err(|e| e.to_string())
-            .and_then(|(dll, rest)| {
-                telegram::decode(&dll, rest, dev.key.as_ref()).map_err(|e| e.to_string())
-            });
-        match read {
-            Ok(d) => {
-                seen.keep(f.at, d.telegram);
+        match dev.read(&f.bytes) {
+            Ok(telegram) => {
+                seen.keep(f.at, telegram);
                 seen.error = None;
             }
             Err(e) => seen.error = Some(e),

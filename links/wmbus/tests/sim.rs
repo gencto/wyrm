@@ -287,6 +287,44 @@ async fn encrypted_meters_through_an_im871a() {
     assert_eq!(&req[..3], &[0x01, 0x0F, 0x03], "{req:?}");
 }
 
+/// A meter with a key sends a telegram in plain: the device keeps the values of the
+/// encrypted ones and says why it left the other out; `accept_plain` takes both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_telegram_of_a_meter_with_a_key() {
+    let sim = sim(Proto::Im871a).await;
+    let points = || map(&[("volume", pt("0413"))]);
+    let mut both = meter("11223344", Some(WATER_KEY), points());
+    if let Value::Map(m) = &mut both {
+        m.insert("accept_plain".into(), Value::Bool(true));
+    }
+    let devices = map(&[
+        ("water", meter("11223344", Some(WATER_KEY), points())),
+        ("both", both),
+    ]);
+    let h = H::start(tree("im871a_connection", &sim, false, devices)).await;
+    wait("values", || {
+        qual(&h, "c1/water/volume") == Some(Quality::Good)
+            && qual(&h, "c1/both/volume") == Some(Quality::Good)
+    })
+    .await;
+    let before = val(&h, "c1/water/volume");
+    assert_eq!(before, val(&h, "c1/both/volume"));
+    sim.state().meters[0] = Meter::new("11223344", "ABC", 1, 0x07, "0413 01000000");
+    wait("the plain value", || val(&h, "c1/both/volume") != before).await;
+    // several polls later
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(val(&h, "c1/water/volume"), before);
+    assert_eq!(qual(&h, "c1/water/volume"), Some(Quality::Good));
+    let (st, v, msg) = act(&h, "c1/water", "last_telegram", map(&[]), Perm::Read).await;
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    let v = v.unwrap();
+    let Value::Str(e) = field(&v, "error") else {
+        panic!("no error: {v:?}")
+    };
+    assert!(e.contains("not encrypted"), "{e}");
+    h.stop().await;
+}
+
 /// Values last `stale_s` from the telegram they came in, though the meter
 /// is heard all along: with telegrams that cannot be read any more the
 /// device fails with the reason, a record no longer sent goes bad alone.
