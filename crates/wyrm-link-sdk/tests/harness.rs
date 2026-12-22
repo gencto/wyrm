@@ -284,6 +284,31 @@ async fn set_with_valid_ptok_calls_driver() {
     h.stop().await;
 }
 
+/// A link whose trust list is withheld (a process link between its broker's going and the
+/// `hello` after it) judges no token: a write with a good token is refused `busy` with the
+/// reason, never reaches the driver and does not use the token up; a request without a token
+/// is served as ever. With the list back the same token is accepted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withheld_trust_list_is_busy() {
+    let (h, calls) = harness().await;
+    let p = "ahu1/supply_temp";
+    let key = ed25519_dalek::SigningKey::from_bytes(&wyrm_link_sdk::harness::TEST_KEY_SEED);
+    h.handle().withhold_trust();
+    let tok = h.ptok(Perm::Write);
+    for _ in 0..2 {
+        let att = h.set(p, 1.0, Some(tok.clone())).await;
+        assert_eq!(status(&att), Status::Busy);
+        assert!(att.err.is_some_and(|e| e.contains("try again")));
+    }
+    assert!(calls.lock().unwrap().is_empty(), "not the driver's");
+    // no token: the same answers as with a list
+    assert_eq!(status(&h.meta("").await.0), Status::Ok);
+    assert_eq!(status(&h.set(p, 1.0, None).await), Status::PermissionDenied);
+    h.handle().set_trust(vec![key.verifying_key()], Vec::new());
+    assert_eq!(status(&h.set(p, 1.0, Some(tok)).await), Status::Ok);
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn set_denied_never_reaches_driver() {
     let (h, calls) = harness().await;

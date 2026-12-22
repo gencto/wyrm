@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use wyrm_core::ptok::{self, Grant, PtokClaims};
-use wyrm_core::Perm;
+use wyrm_core::{Perm, Status};
 use zenoh::key_expr::{keyexpr, OwnedKeyExpr};
 
 /// Upper bound on remembered `jti`s. When full and nothing has expired,
@@ -257,6 +257,10 @@ pub enum Denied {
     TooLong,
     /// More bytes than [`ptok::MAX_PTOK_LEN`].
     TooLarge,
+    /// The responder holds no trust list at present ([`Verifier::withhold`]): no token is
+    /// judged, good or bad, until it has one again. The one refusal that is not about the
+    /// token, so it is `busy` and says so ([`Denied::status`]).
+    Away,
 }
 
 impl Denied {
@@ -273,6 +277,16 @@ impl Denied {
             Denied::ReplayCacheFull => "too many tokens of this subject at once; try again",
             Denied::TooLong => "the token lives longer than 15 min",
             Denied::TooLarge => "the token is longer than 64 KiB",
+            Denied::Away => "the link takes its keys from the broker again; try again",
+        }
+    }
+
+    /// The status of the refusal: `permission_denied` for every verdict on a token (spec 04),
+    /// `busy` when no token is judged at present ([`Denied::Away`]).
+    pub fn status(self) -> Status {
+        match self {
+            Denied::Away => Status::Busy,
+            _ => Status::PermissionDenied,
         }
     }
 }
@@ -346,6 +360,8 @@ struct Trust {
     /// The lists as given, for [`Verifier::with_limited`].
     admin: Vec<VerifyingKey>,
     limited: Vec<LimitedKey>,
+    /// No list at present ([`Verifier::withhold`]): every token is [`Denied::Away`].
+    away: bool,
 }
 
 impl Trust {
@@ -382,6 +398,15 @@ impl Trust {
             clock: AtomicU64::new(0),
             admin,
             limited,
+            away: false,
+        }
+    }
+
+    /// No key, and no verdict on a token until the next list.
+    fn away() -> Self {
+        Self {
+            away: true,
+            ..Self::new(Vec::new(), Vec::new())
         }
     }
 
@@ -545,6 +570,14 @@ impl Verifier {
         *self.trust.write().unwrap_or_else(|p| p.into_inner()) = new;
     }
 
+    /// Trust no key until the next [`set_trust`](Self::set_trust), and say so: a token is
+    /// refused as [`Denied::Away`] (`busy`), not as one whose signer is unknown. For a
+    /// responder whose trust list comes from elsewhere and is being taken again (a process
+    /// link while its broker is away and until the `hello` after it); the replay cache stays.
+    pub fn withhold(&self) {
+        *self.trust.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(Trust::away());
+    }
+
     /// Verify `token` for a request on `key`. `now` is Unix seconds.
     pub fn verify(
         &self,
@@ -600,6 +633,9 @@ impl Verifier {
         let sig = Signature::from_bytes(parts.sig);
         // one trust list for the whole check: a list set meanwhile counts from the next token
         let trust = Arc::clone(&self.trust.read().unwrap_or_else(|p| p.into_inner()));
+        if trust.away {
+            return Err(Denied::Away);
+        }
         // Not signed yet: this `sub` only says which key is tried first.
         let (at, signer_key, hinted) = trust
             .signer(parts.signed, &sig, ptok::peek_sub(parts.claims))
@@ -1804,6 +1840,42 @@ mod tests {
             v.verify(&signed(b, "link:b", "wy/s/**", 1, 100), plc, None, 10),
             Err(Denied::Replayed)
         );
+    }
+
+    /// A verifier whose list is withheld judges no token: a good one, one of a stranger and
+    /// a used one are all `Away` (`busy`), and none is remembered. The next list judges them
+    /// as before; a list that is only empty refuses as `permission_denied`.
+    #[test]
+    fn a_withheld_list_is_busy_not_denied() {
+        let pool = pool();
+        let (a, b) = (&pool[0], &pool[1]);
+        let list = |keys: &[&ed25519_dalek::SigningKey]| -> Vec<LimitedKey> {
+            keys.iter()
+                .map(|k| limited(k, Perm::Write, "wy/s/downstream"))
+                .collect()
+        };
+        let v = Verifier::new(Vec::new(), "s").with_limited(list(&[a]));
+        let plc = keyexpr::new("wy/s/downstream/plc/p/~set").unwrap();
+        let tok =
+            |k: &ed25519_dalek::SigningKey, jti: u32| signed(k, "link:a", "wy/s/**", jti, 100);
+        assert!(v.verify(&tok(a, 1), plc, None, 10).is_ok());
+        v.withhold();
+        for t in [tok(a, 2), tok(b, 3), tok(a, 1)] {
+            let r = v.verify(&t, plc, None, 10);
+            assert_eq!(r, Err(Denied::Away));
+            assert_eq!(Denied::Away.status(), Status::Busy);
+        }
+        // what a token is, is still told before the list is asked
+        assert_eq!(v.verify(b"\x01", plc, None, 10), Err(Denied::Malformed));
+        v.set_trust(Vec::new(), list(&[a]));
+        // not used up while withheld
+        assert!(v.verify(&tok(a, 2), plc, None, 10).is_ok());
+        assert_eq!(v.verify(&tok(a, 1), plc, None, 10), Err(Denied::Replayed));
+        assert_eq!(v.verify(&tok(b, 3), plc, None, 10), Err(Denied::Signature));
+        v.set_trust(Vec::new(), Vec::new());
+        let r = v.verify(&tok(a, 4), plc, None, 10);
+        assert_eq!(r, Err(Denied::Signature));
+        assert_eq!(Denied::Signature.status(), Status::PermissionDenied);
     }
 
     /// What is remembered is bounded and comes from accepted tokens only.

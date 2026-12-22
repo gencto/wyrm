@@ -559,15 +559,26 @@ async fn refused_without_grant(env: &Env, id: &str, point: &str) {
 async fn sched_scenario(env: &Env, id: &str, point: &str, restart: bool) -> SchedRun {
     let root = format!("wy/{SITE}/downstream/{id}");
     let c = slow_client(env).await;
-    c.invoke_one(
-        &root,
-        "add_schedule",
-        args_map(&[
-            ("id", Value::from("s1")),
-            ("tz", Value::from("UTC")),
-            ("default", Value::UInt(0)),
-        ]),
-    )
+    // A process link whose broker has just come back (the rebuild after its grant) answers
+    // `busy` until its `hello` gave it the keys again: it judges no token meanwhile, so the
+    // refused call did nothing and is made again. Any other refusal is the scenario's.
+    eventually(&format!("{id}: the link has its keys"), 60, || async {
+        let r = c
+            .invoke_one(
+                &root,
+                "add_schedule",
+                args_map(&[
+                    ("id", Value::from("s1")),
+                    ("tz", Value::from("UTC")),
+                    ("default", Value::UInt(0)),
+                ]),
+            )
+            .await;
+        match r {
+            Err(e) if e.is(wyrm_core::Status::Busy) => None,
+            r => Some(r),
+        }
+    })
     .await
     .unwrap_or_else(|e| panic!("{id}: add_schedule: {e}"));
     let s1 = format!("{root}/s1");

@@ -581,8 +581,9 @@ async fn serve(
     info!(link = %env.link, driver = kind.name(), "link process up");
     // A broker that comes back may hand out another trust list (ACL rebuild,
     // agent key rotation). Fail closed: while the broker is away the link
-    // trusts no key; when it is back, `hello` is retried until it succeeds,
-    // and only then are the new keys used. Secrets and params still need a
+    // trusts no key and refuses a request with a token as `busy` (the token
+    // is not judged: the caller tries again); when it is back, `hello` is
+    // retried until it succeeds, and only then are the new keys used. Secrets and params still need a
     // restart of the link. With several endpoints a broker away for
     // `broker_wait` means this router is not the site's any more.
     let refresh = async {
@@ -600,7 +601,7 @@ async fn serve(
                     match s.kind() {
                         zenoh::sample::SampleKind::Delete => {
                             gone_since = Some(tokio::time::Instant::now());
-                            handle.set_trust(Vec::new(), Vec::new());
+                            handle.withhold_trust();
                             info!("broker gone: trusting no key until a new hello");
                         }
                         zenoh::sample::SampleKind::Put => {
