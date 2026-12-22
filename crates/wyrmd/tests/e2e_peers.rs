@@ -462,16 +462,23 @@ async fn chain_of_three_brokers() {
         let backups = "wy/edge/sys/backups";
         let junk = b"not a backup".to_vec();
         let begin = args_map(&[("size", Value::UInt(junk.len() as u64))]);
-        // The edge can rebuild once more here (each change of central's key sets is a
-        // rebuild) and an upload begun while it does answers `busy: try again`.
-        let begun = eventually("restore_begin from above", 30, || async {
-            match ce.invoke_one(backups, "restore_begin", begin.clone()).await {
-                Ok(v) => Some(v),
-                Err(e) if e.is(wyrm_core::Status::Busy) => None,
-                Err(e) => panic!("restore_begin from above: {e}"),
+        // The edge may be closing for a rebuild here; an action that changes its state
+        // then answers `busy: the broker is restarting; try again`, and the caller does.
+        let again = |action: &'static str, args: Value| {
+            let ce = &ce;
+            async move {
+                eventually(&format!("{action} from above"), 30, || async {
+                    match ce.invoke_one(backups, action, args.clone()).await {
+                        Err(e) if e.is(wyrm_core::Status::Busy) => None,
+                        answer => Some(answer),
+                    }
+                })
+                .await
             }
-        })
-        .await;
+        };
+        let begun = again("restore_begin", begin)
+            .await
+            .expect("restore_begin from above");
         let Some(Value::Map(m)) = begun else {
             panic!("restore_begin: a map");
         };
@@ -483,7 +490,7 @@ async fn chain_of_three_brokers() {
             ("offset", Value::UInt(0)),
             ("data", Value::Bytes(junk)),
         ]);
-        ce.invoke_one(backups, "restore_part", part).await.unwrap();
+        again("restore_part", part).await.unwrap();
         let apply = |mode: &str| {
             args_map(&[
                 ("upload", upload.clone().into()),
@@ -494,15 +501,13 @@ async fn chain_of_three_brokers() {
                 ("mode", mode.into()),
             ])
         };
-        let e = ce
-            .invoke_one(backups, "restore_apply", apply("replace"))
+        let e = again("restore_apply", apply("replace"))
             .await
             .expect_err("replace from above");
         // a refusal by rights, not a wrong argument (owner decision 2026-11-24)
         assert!(e.is(wyrm_core::Status::PermissionDenied), "{e}");
         assert!(e.message.contains("upstream"), "{e}");
-        let e = ce
-            .invoke_one(backups, "restore_apply", apply("add"))
+        let e = again("restore_apply", apply("add"))
             .await
             .expect_err("add of a file that is no backup");
         assert!(!e.message.contains("upstream"), "{e}");
