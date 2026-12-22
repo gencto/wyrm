@@ -98,6 +98,7 @@ wyrm-link-http = { path = "links/http" }
 wyrm-link-s7 = { path = "links/s7" }
 wyrm-link-enip = { path = "links/enip" }
 wyrm-link-lorawan = { path = "links/lorawan" }
+zenoh-transport = { version = "=1.10.2", default-features = false }
 zenoh-plugin-storage-manager = { version = "=1.10.2", default-features = false }
 zenoh-ext = { version = "=1.10.2", default-features = false, features = ["unstable"] }
 zenoh-plugin-rest = { version = "=1.10.2", default-features = false, features = ["static_plugin"] }

@@ -8078,6 +8078,7 @@ dependencies = [
  "zenoh",
  "zenoh-plugin-rest",
  "zenoh-plugin-storage-manager",
+ "zenoh-transport",
  "zeroize",
  "zip",
 ]

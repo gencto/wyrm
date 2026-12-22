@@ -382,8 +382,20 @@ binary at once, load average about 100).
   gets none of the peer's queryables and tokens (its queries to the peer
   find nothing, at once; the peer still reads it). Seen as a broker that
   never read its upstream's signing keys: 4 of 79 runs, none of 72 with a
-  pause of 300 ms between the two runtimes (`REJOIN_GAP`). Read from the
-  Zenoh source, not traced inside Zenoh; not reported upstream yet.
+  pause of 300 ms between the two runtimes (`REJOIN_GAP`). Shown without
+  WYRM: three TCP routers, the third joining 20 ms before the second is
+  replaced; the new one never got the first one's queryable in 10 of 12
+  rounds with no pause, 6 of 12 with 50 ms, 0 of 12 with 150 and 300 ms, and
+  0 of 12 without the third. Reported upstream: eclipse-zenoh/zenoh#2874
+  (open), where routers that reconnect fast with the same id starve too.
+  The pause keeps a broker clear of itself only: another broker that leaves
+  at the same moment, or a link that flaps, starves it all the same. So
+  `wyrmd::rejoin` closes the one link of a peer that is connected and has no
+  token here for 5 s (ADR 0007). A forced flap (the third router joins, the
+  link is closed as it does) starved the broker in 20 of 20
+  rounds and stayed so; with the watch 20 of 20 were healed (test
+  `a_link_that_flaps_while_another_router_joins_is_reconnected`).
+  Remove `rejoin` and `REJOIN_GAP` with the Zenoh release that fixes #2874.
 - A value put before its storage subscribed. The storage manager starts
   each storage on a task of its own; the admin attached at once and a value
   that never changes again was in no storage (one run of 72:

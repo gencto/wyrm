@@ -129,6 +129,8 @@ jiff = { workspace = true, features = ["std", "tz-system"] }
 # Static plugins need the internal runtime API; this crate is the only one
 # that enables `internal`/`plugins`/`unstable`.
 zenoh = { workspace = true, features = ["internal", "plugins", "unstable", "stats", "transport_tcp", "transport_tls", "transport_quic", "transport_unixsock-stream"] }
+# the handler of a peer link, to close one (`rejoin`)
+zenoh-transport.workspace = true
 zenoh-plugin-storage-manager.workspace = true
 zenoh-plugin-rest.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "net", "io-util"] }

@@ -14,6 +14,7 @@ pub struct Broker {
     pub(super) dql: Option<Box<dyn RunningLink>>,
     pub(super) alarm: Option<Box<dyn RunningLink>>,
     pub(super) gateway: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
+    pub(super) rejoin: rejoin::Rejoin,
 }
 
 /// One embedded portable app on its link, as something the broker can stop.
@@ -429,7 +430,14 @@ impl Broker {
                 return Err(e);
             }
         };
+        let peers = rejoin::note(&runtime);
         runtime.start().await?;
+        let of = Arc::clone(ctl);
+        let sites = move || {
+            let p = of.peers();
+            p.upstream.into_iter().chain(p.downstream).collect()
+        };
+        let rejoin = peers.watch(session.clone(), sites, rejoin::PACE);
         // seed packages on the first start (ADR 0051 §1), once the link
         // endpoint listens
         admin.start_seed();
@@ -473,6 +481,7 @@ impl Broker {
             dql: portables.dql,
             alarm: portables.alarm,
             gateway,
+            rejoin,
         })
     }
 
@@ -491,6 +500,8 @@ impl Broker {
 
     /// Stop admin and embedded links, then close sessions before the runtime.
     pub async fn stop(mut self) -> Result<(), Error> {
+        // no link is dialled again for a router that goes
+        drop(self.rejoin);
         if let Some((tx, task)) = self.gateway.take() {
             let _ = tx.send(());
             let _ = task.await;

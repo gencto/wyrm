@@ -484,7 +484,8 @@ pub(super) async fn rebuild_after(
 /// (the peer still reads this broker). Three computations apart, the old runtime is out of
 /// the peers' trees before the new one is in them. Measured on a loaded machine, e2e
 /// `flows_configure_brokers_below`: 4 of 79 runs had a broker that never read its
-/// upstream's signing keys, none of 72 with the gap.
+/// upstream's signing keys, none of 72 with the gap. Two brokers that rebuild at once can
+/// still trade places: `rejoin` cures that one.
 const REJOIN_GAP: Duration = Duration::from_millis(300);
 
 /// How long a broker start waits for an old runtime (a rebuild, or a
