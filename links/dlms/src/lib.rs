@@ -48,6 +48,7 @@ pub mod axdr;
 pub mod book;
 pub mod cipher;
 pub mod convert;
+pub mod counters;
 pub mod hdlc;
 pub mod listener;
 pub mod obis;
@@ -1138,6 +1139,11 @@ pub(crate) const LONG_MS: u32 = 120_000;
 
 impl Driver for DlmsDriver {
     const NAME: &'static str = "dlms";
+
+    fn keep_in(dir: &std::path::Path) {
+        counters::keep_in(dir);
+    }
+
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     type Conn = Conn;
     type Dev = Dev;

@@ -81,6 +81,8 @@ pub enum HlsFault {
     EchoChallenge,
     /// An answer with the counter of the answer before it (a replay).
     OldCounter,
+    /// Its answer to the client's challenge with a counter below its last.
+    OldAnswerCounter,
     /// An answer in the clear.
     Plain,
     /// An answer of another protection than the association's.
@@ -167,6 +169,8 @@ pub struct Meter {
     pub hls: Option<SimHls>,
     /// The last invocation counter the meter took from a ciphered client.
     pub client_ic: u32,
+    /// Every client counter taken, in order.
+    pub client_ics: Vec<u32>,
     /// The meter's own invocation counter (the last it sent).
     pub server_ic: u32,
     /// HLS associations that passed pass 3.
@@ -361,6 +365,7 @@ impl Meter {
             refused: 0,
             hls: None,
             client_ic: 0,
+            client_ics: Vec::new(),
             server_ic: 0,
             authenticated: 0,
             forge_hls_answer: false,
@@ -826,6 +831,7 @@ fn associate_hls(meter: &mut Meter, conn: &mut Conn, info: acse::AarqInfo) -> Ve
         }
     };
     meter.client_ic = request.ic;
+    meter.client_ics.push(request.ic);
     let Some((asked, client_pdu)) = acse::parse_initiate_request(&request.plain) else {
         return refuse(meter, UserDiagnostic::NoReasonGiven);
     };
@@ -881,6 +887,7 @@ fn unseal(meter: &mut Meter, conn: &Conn, apdu: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     meter.client_ic = o.ic;
+    meter.client_ics.push(o.ic);
     Some(o.plain)
 }
 
@@ -939,7 +946,11 @@ fn pass3(meter: &mut Meter, conn: &mut Conn, invoke: u8, args: Option<Data>) -> 
     } else {
         ch.ctos.clone()
     };
-    match cipher::hls_answer(&hls.keys, &hls.title, meter.server_ic, &ctos) {
+    let ic = match meter.hls_fault {
+        Some(HlsFault::OldAnswerCounter) => 0,
+        _ => meter.server_ic,
+    };
+    match cipher::hls_answer(&hls.keys, &hls.title, ic, &ctos) {
         Ok(f) => {
             ch.authenticated = true;
             meter.authenticated += 1;
@@ -970,6 +981,7 @@ fn release_request(meter: &mut Meter, conn: &Conn, user: &[u8]) -> Option<()> {
     }
     acse::parse_initiate_request(&o.plain)?;
     meter.client_ic = o.ic;
+    meter.client_ics.push(o.ic);
     Some(())
 }
 

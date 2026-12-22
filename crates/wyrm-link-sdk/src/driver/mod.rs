@@ -529,6 +529,11 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// counted by [`Outcome::count`].
     const DIAG_EXTRA: Counters = Counters::NONE;
 
+    /// The link's private directory, told once at each start, before a connection
+    /// opens: for state a driver keeps beside its tree. Not called for a link that has
+    /// none.
+    fn keep_in(_dir: &std::path::Path) {}
+
     /// Folders (ruling 10): an organisational level between a device and its
     /// points, nested at most [`framework::MAX_FOLDER_DEPTH`] deep, with a
     /// name and nothing else (`add_folder`, `remove` with its contents; no

@@ -225,16 +225,24 @@ of the session). A meter that answers an AARQ with something else and no
 AARE within `timeout_ms` fails with `AARE: …` as before, after that time.
 
 The counter is the IV of AES-GCM together with the system title, so the
-link never uses one twice with a key. A counter that is read starts at the
-meter's value plus one, and not below what the link has used on that
-connection (the public client's answer is not authenticated). A counter
+link goes on above every counter it has used with a key. It keeps them in
+`dlms.counters` in its private directory (a hash of the key and the title
+with a counter, no key), written ahead: a restart passes over at most 4096.
+Each counter is given once, also when several meters share keys; still,
+give each meter its own. A counter that is read starts at the meter's
+value plus one, and not below what the link has used. The value must be
+at most 67 108 864 (2^26, two years of one a second) above the last
+counter an association was opened with, or at most 3 221 225 472 (three
+quarters of the range) while none was. One above that is refused with
+`the meter names invocation counter …`, and nothing is stored: the next
+association reads it again. When the meter's value is right (another client
+used its keys for years), or the range has ended, give the meter new keys;
+they start their own count. A counter
 the link keeps (`invocation_counter` empty) follows the clock: 8 for each
 second since 2026-01-01 UTC, and never below a counter the process has
-used, so a new connection or a restart goes on above the last one. It
-needs a clock that is set (before 2026 the association is refused), holds
-across a restart while the link has sent fewer than 8 ciphered APDUs a
-second on average since it started and the clock was not set back, and
-runs out in 2043 (new keys, or a counter that is read). Give two clients
+used, so a new connection or a restart goes on above the last one, also at
+a higher rate or with a clock that was set back. It needs a clock that is
+set (before 2026 the association is refused) and runs out in 2043 (new keys, or a counter that is read). Give two clients
 with the same keys different system titles.
 
 The link also refuses an AARE that carries its own system title or its own
@@ -553,9 +561,7 @@ the link against it.
 - HLS: mechanism 5 (GMAC) with security suite 0 and the global unicast
   key only. Not here: a dedicated key, the broadcast key, suites 1 and 2
   (ECDSA, ECDH), mechanisms 2–4 and 6/7, key transfer (`key_transfer` of
-  the security setup), general-glo and general-ded ciphering. A counter
-  kept by the link (`invocation_counter` empty) is not stored: it follows
-  the clock (§3.1).
+  the security setup), general-glo and general-ded ciphering.
 - The release of a ciphered association is always protected (no param
   for a plain one): a meter that takes only the plain RLRQ of a ciphered
   association leaves the release unanswered for `timeout_ms`; the link

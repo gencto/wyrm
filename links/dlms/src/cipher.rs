@@ -114,6 +114,13 @@ pub enum CipherError {
     /// The sender's counter did not grow: a replay or a late APDU.
     #[error("ciphered APDU: invocation counter {got} not above {last}")]
     Replay { got: u32, last: u32 },
+    /// The counter the meter names for the client is above what the link takes
+    /// ([`crate::counters`]).
+    #[error(
+        "the meter names invocation counter {got}, and the link takes at most {limit}: read \
+         the counter again; when it is right, give the meter new keys"
+    )]
+    Named { got: u32, limit: u32 },
     /// The link's own counter has run out: the meter needs new keys.
     #[error("invocation counter exhausted")]
     Exhausted,
@@ -134,9 +141,9 @@ pub const KEPT_PER_S: u64 = 8;
 
 /// Where a counter kept by the link (no counter object to read) starts at
 /// the Unix time `unix_s`. The IV of AES-GCM (system title and counter)
-/// must never repeat under a key, and the link keeps no counter across a
-/// restart, so the counter follows the clock: a later start is a higher
-/// counter, never 1 again.
+/// must never repeat under a key, so the counter follows the clock: a later
+/// start is a higher counter, never 1 again. What a clock does not cover (a
+/// higher rate, a clock set back) the counters on disk do ([`crate::counters`]).
 pub fn kept_counter(unix_s: u64) -> Result<u32, CipherError> {
     let since = unix_s
         .checked_sub(KEPT_EPOCH_S)
@@ -167,6 +174,11 @@ impl Keys {
 
     fn gcm(&self) -> Result<Gcm, CipherError> {
         Gcm::new_from_slice(self.ek.expose()).map_err(|_len| CipherError::Malformed("key"))
+    }
+
+    /// The id of the counters `title` uses under the encryption key.
+    pub fn counters(&self, title: &SystemTitle) -> crate::counters::Id {
+        crate::counters::id(self.ek.expose(), title)
     }
 
     fn ak(&self) -> &[u8] {
@@ -327,13 +339,13 @@ pub fn hls_answer(
     Ok(out)
 }
 
-/// Check the other party's answer to our `challenge` (constant time).
+/// Check the other party's answer to our `challenge` (constant time); its counter.
 pub fn check_hls_answer(
     keys: &Keys,
     title: &SystemTitle,
     challenge: &[u8],
     answer: &[u8],
-) -> Result<(), CipherError> {
+) -> Result<u32, CipherError> {
     let (p, ic, body) = split(answer)?;
     if p != Protection::Authenticated || body.len() != TAG_LEN {
         return Err(CipherError::Malformed("HLS answer"));
@@ -343,7 +355,8 @@ pub fn check_hls_answer(
     let iv = iv(title, ic);
     let aad = [&[p.code()][..], keys.ak(), challenge].concat();
     gcm.decrypt_in_place_detached(Nonce::<U12>::from_slice(&iv), &aad, &mut [], &tag)
-        .map_err(|_e| CipherError::Tag)
+        .map_err(|_e| CipherError::Tag)?;
+    Ok(ic)
 }
 
 /// A glo APDU: the tag, the A-XDR length and `SC ‖ IC ‖ body`.

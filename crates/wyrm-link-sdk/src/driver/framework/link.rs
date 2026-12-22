@@ -11,6 +11,9 @@ impl<D: Driver> Link for Framework<D> {
     type Config = Tree;
 
     async fn start(tree: Tree, ctx: LinkCtx) -> Result<Self> {
+        if let Some(dir) = ctx.data_dir() {
+            D::keep_in(dir);
+        }
         let core: Fut<'static, Result<Core>> = Box::pin(Core::start(erased::<D>(), tree, ctx));
         Ok(Framework {
             core: core.await?,

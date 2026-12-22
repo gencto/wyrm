@@ -638,11 +638,18 @@ async fn hls_gmac_reads_and_writes_ciphered_over_wrapper_and_hdlc() {
     for (framing, name) in [(Framing::Wrapper, "wrapper"), (Framing::Hdlc, "hdlc")] {
         let (ek, ak, ek_hex, ak_hex) = test_keys();
         let sim = start(Meter::standard().with_hls(ek, ak), framing).await;
-        let h = H::start(tree(&sim, name, &hls_dev(&ek_hex, &ak_hex), points())).await;
+        let dir = std::env::temp_dir().join(format!("wyrm-dlms-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = dir.clone();
+        let tree = tree(&sim, name, &hls_dev(&ek_hex, &ak_hex), points());
+        let h = H::start_with(tree, move |c| c.data_dir = Some(kept)).await;
         wait("voltage", || {
             val(&h, "voltage") == Some(Value::Float(230.1))
         })
         .await;
+        // the link told the driver its directory: the counters are there
+        let text = std::fs::read_to_string(dir.join("dlms.counters")).unwrap();
+        assert!(!text.to_uppercase().contains(&ek_hex), "no key in it");
         assert_eq!(val(&h, "serial"), Some(Value::from("12345678")), "{name}");
         assert_eq!(val(&h, "energy"), Some(Value::UInt(1_234_567)), "{name}");
         // a ciphered write, read back
@@ -662,6 +669,7 @@ async fn hls_gmac_reads_and_writes_ciphered_over_wrapper_and_hdlc() {
         assert_eq!(st, Some(Status::Ok), "{name}: {msg}");
         assert!(array(field(&v.unwrap(), "rows")).len() > 10, "{name}");
         h.stop().await;
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -818,8 +826,13 @@ async fn hls_gmac_counters_and_security_policies() {
         .associate(&login(Protection::AuthenticatedEncrypted, read.clone()))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("exhausted"), "{err}");
+    assert!(err.to_string().contains("takes at most"), "{err}");
     assert_eq!(sim.meter().client_ic, u32::MAX - 1);
+    // the refusal used nothing: the counter the meter has goes on
+    sim.meter().client_ic = before;
+    let l = login(Protection::AuthenticatedEncrypted, read);
+    assert!(s.get(&l, &clock, None).await.unwrap().is_ok());
+    assert!(sim.meter().client_ic < before + 100);
 }
 
 /// What is not the meter's answer is refused by the client, whatever the
@@ -908,6 +921,7 @@ async fn hls_gmac_refuses_an_answer_that_is_not_the_meters() {
         (HlsFault::OtherProtection, "was agreed"),
         (HlsFault::BadTag, "tag does not match"),
         (HlsFault::EchoChallenge, "challenge back"),
+        (HlsFault::OldAnswerCounter, "not above"),
     ] {
         sim.meter().hls_fault = Some(fault);
         let passed = sim.meter().authenticated;
@@ -918,7 +932,9 @@ async fn hls_gmac_refuses_an_answer_that_is_not_the_meters() {
             .await
             .unwrap_err();
         assert!(err.to_string().contains(want), "{fault:?}: {err}");
-        assert_eq!(sim.meter().authenticated, passed, "{fault:?}");
+        // the meter took the client's answer before the client refused its own
+        let took = u64::from(fault == HlsFault::OldAnswerCounter);
+        assert_eq!(sim.meter().authenticated, passed + took, "{fault:?}");
     }
 }
 

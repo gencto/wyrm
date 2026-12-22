@@ -236,6 +236,13 @@ pub struct Hls {
     pub counter: Counter,
 }
 
+impl Hls {
+    /// The next invocation counter of the client, given once ([`crate::counters`]).
+    pub fn take_counter(&self) -> Result<u32, crate::cipher::CipherError> {
+        crate::counters::take(&self.keys.counters(&self.title), 0)
+    }
+}
+
 /// The authentication of an association. The password and the keys are
 /// shared, not copied, by every request that opens an association with
 /// them.

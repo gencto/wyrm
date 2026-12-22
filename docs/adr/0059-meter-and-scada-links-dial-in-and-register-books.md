@@ -244,6 +244,10 @@ Owner's request after the review above. Observed and confirmed by tests against 
 - A book read holds the connection's action slot for up to 120 s: other devices of a serial line wait (it is one line); the polls that waited longer than `stale_misses` periods go `uncertain/stale` meanwhile.
 - Not yet: DNP3 SAv5 beyond symmetric update keys, DLMS pushes over UDP and HLS beyond GMAC with suite 0, DLMS server, wireless M-Bus and M-Bus slave mode.
 
+### Amendment 2026-12-22: the counters of DLMS HLS are kept on disk
+
+`Driver::keep_in(dir)` tells a driver the link's `data_dir` once at each start. `links/dlms` keeps there, in `dlms.counters` (`wyrm-dlms-counters/1`: a hash of the encryption key and the system title, a counter none was used at or above, and the last one an association was opened with), what it has used, reserved 4096 ahead with `fsync` and a rename. One book of the process gives each counter of a key once, to every association and connection, in memory when there is no directory. An association starts at the higher of the book's next and the meter's or the clock's. A counter read from the meter is taken up to 2^26 above the last proven one, or up to 3·2^30 while none is; above that it is refused before anything is written. The order stays reserve, then send, also before the association is proven. There is no reset for a key: new keys are a new row. This replaces "no `data_dir` to store one in" above. The counter in the meter's `f(CtoS)` must be above the one of its InitiateResponse. A file that cannot be read or written is logged, and a write is tried again; the association goes on from the clock or the meter.
+
 ## Alternatives
 
 - **Step Function's `dnp3` crate** (as `gencto/dnp3_plugin`): complete and tested, but non-commercial licence; rejected for the broker.
