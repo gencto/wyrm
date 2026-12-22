@@ -6,6 +6,7 @@
 
 use crate::error::{LinkError, Result};
 use std::collections::{BTreeMap, HashMap};
+use wyrm_core::decode::borrowed;
 use wyrm_core::meta::{ActionMeta, Profile, TextOrCode, TypeCode};
 use wyrm_core::{NodeMeta, Sample, Value};
 
@@ -129,7 +130,7 @@ impl Node {
 
     /// `cfg.restricted == true`: reading `~meta` needs a `ptok` with `list`.
     pub fn is_restricted(&self) -> bool {
-        matches!(self.meta.cfg_value("restricted"), Some(Value::Bool(true)))
+        self.meta.restricted()
     }
 
     /// Full `~meta` (`view=full`).
@@ -153,10 +154,7 @@ impl Node {
             writable: self.meta.writable,
             rev: Some(self.rev),
             has_children: Some(!self.children.is_empty()),
-            display: match self.meta.attr_value("display") {
-                Some(Value::Str(s)) => Some(s.clone()),
-                _ => None,
-            },
+            display: self.meta.display_name().map(str::to_owned),
             q: self.last.as_ref().map(|s| s.q.code()),
             ..Default::default()
         }
@@ -212,13 +210,22 @@ fn merge_attr(
     };
     let mut out = own.unwrap_or_default();
     for (name, v) in over {
-        match (OverlayName::from_name(name), out.get(name), v) {
-            (Some(OverlayName::History), Some(Value::Array(mine)), Value::Array(theirs)) => {
-                let mut all = mine.clone();
+        // both lists of the one attribute that is a union; any other shape
+        // or name is the overlay's value
+        let lists = match OverlayName::from_name(name) {
+            Some(OverlayName::History) => out
+                .get(name)
+                .and_then(borrowed::items)
+                .zip(borrowed::items(v)),
+            None => None,
+        };
+        match lists {
+            Some((mine, theirs)) => {
+                let mut all = mine.to_vec();
                 all.extend(theirs.iter().filter(|t| !mine.contains(t)).cloned());
                 out.insert(name.clone(), Value::Array(all));
             }
-            _ => {
+            None => {
                 out.insert(name.clone(), v.clone());
             }
         }
@@ -228,8 +235,9 @@ fn merge_attr(
 
 /// `attr.history` holds at least one store key.
 fn has_history(attr: Option<&BTreeMap<String, Value>>) -> bool {
-    let history = attr.and_then(|a| a.get(OverlayName::History.name()));
-    matches!(history, Some(Value::Array(a)) if !a.is_empty())
+    attr.and_then(|a| a.get(OverlayName::History.name()))
+        .and_then(borrowed::items)
+        .is_some_and(|keys| !keys.is_empty())
 }
 
 /// Parent path and last segment. `None` for the root.
@@ -795,12 +803,7 @@ impl KeyFilter {
             }
         }
         if let Some(tag) = &self.tag {
-            let ok = match m.attr_value("tag") {
-                Some(Value::Array(a)) => a.iter().any(|v| matches!(v, Value::Str(s) if s == tag)),
-                Some(Value::Str(s)) => s == tag,
-                _ => false,
-            };
-            if !ok {
+            if !m.has_tag(tag) {
                 return false;
             }
         }
