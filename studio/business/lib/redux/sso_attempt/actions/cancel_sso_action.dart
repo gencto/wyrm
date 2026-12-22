@@ -9,8 +9,7 @@ import '../models/sso_attempt_state.dart';
 class CancelSsoAction extends Action {
   @override
   Future<AppState?> reduce() async {
-    deps.sso = null;
-    await deps.ssoReturn.stop();
+    await deps.endSso();
     return state.ssoAttempt == const SsoAttemptState()
         ? null
         : state.copyWith(ssoAttempt: const SsoAttemptState());

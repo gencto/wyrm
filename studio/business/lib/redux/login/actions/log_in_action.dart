@@ -16,6 +16,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../site/actions/restore_answers_action.dart';
 import '../../site/models/site_state.dart';
+import '../../sso_attempt/models/sso_attempt_state.dart';
 import 'probe_gateway_action.dart';
 import 'set_login_progress_action.dart';
 
@@ -207,16 +208,20 @@ Future<AppState> signedInState(
           // The card shows the method and the groups.
         }
       }
+      await a.deps.endSso();
       await a.deps.keepRoleless(session);
-      return a.state.copyWith.session(
-        token: null,
-        noRole: true,
-        account: name.isEmpty ? null : name,
-        accountMethod: method,
-        groups: session.groups.lock,
-        access: null,
-        accessFailed: false,
-        lastKind: lastKind,
+      return a.state.copyWith(
+        ssoAttempt: const SsoAttemptState(),
+        session: a.state.session.copyWith(
+          token: null,
+          noRole: true,
+          account: name.isEmpty ? null : name,
+          accountMethod: method,
+          groups: session.groups.lock,
+          access: null,
+          accessFailed: false,
+          lastKind: lastKind,
+        ),
       );
   }
 }
@@ -249,6 +254,9 @@ Future<AppState> openedSession(
       ),
     };
   }
+  // One sign-in opens a session: a browser that still waits for another
+  // one is not waited for any more.
+  await a.deps.endSso();
   await a.deps.attach(session);
   // The idle lock's clock starts with the session (ADR 0050 §1.4).
   a.deps.idleLock.arm(Duration(minutes: a.state.device.lockAfter));
@@ -265,6 +273,7 @@ Future<AppState> openedSession(
     ),
   );
   final opened = a.state.copyWith(
+    ssoAttempt: const SsoAttemptState(),
     // what the log-in page read of the gateway (its sign-in methods, the
     // kinds of account used last) stays; an account without a role has one
     session: a.state.session.copyWith(

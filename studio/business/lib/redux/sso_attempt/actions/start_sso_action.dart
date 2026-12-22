@@ -81,8 +81,7 @@ class StartSsoAction extends Action with WaitingAction {
       if (!identical(deps.sso, flight)) {
         return null;
       }
-      deps.sso = null;
-      await deps.ssoReturn.stop();
+      await deps.endSso();
       dispatchSync(SetSsoProgressAction(ssoFailed(shown, e)));
       throw ssoError(e, gateway?.text).withDialog(false);
     }

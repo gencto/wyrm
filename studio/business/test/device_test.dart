@@ -27,6 +27,8 @@ import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/services/idle_lock/idle_lock.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
+import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
+import 'package:business/redux/sso_attempt/models/sso_attempt_state.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/session.dart';
@@ -66,12 +68,17 @@ final class _Computer {
   final settings = InMemoryKeyValueStorage();
   final FakeDeviceKey keys;
   final FakeLogin login;
+  final back = FakeSsoReturn();
 
   FakeDevices get gateway => login.session.gateway;
   DeviceRecords get records => DeviceRecords(settings);
 
-  Store<AppState> store() =>
-      fakeStore(login: login, keys: keys, settings: settings);
+  Store<AppState> store() => fakeStore(
+    login: login,
+    keys: keys,
+    settings: settings,
+    ssoReturn: back,
+  );
 
   Future<Store<AppState>> loggedIn() async {
     final s = store();
@@ -107,6 +114,22 @@ Future<void> fill(Store<AppState> s) async {
   await s.dispatchAndWait(SetGatewayAction(_gateway));
   await s.dispatchAndWait(SetUserAction(_user));
   await s.dispatchAndWait(SetPasswordAction('wyrm-demo-1'));
+}
+
+/// Studio locked, with a browser sign-in to unlock it that waits.
+Future<void> _lockedInBrowser(Store<AppState> s) async {
+  s.dispatchSync(LockAction());
+  await s.dispatchAndWait(
+    StartSsoAction('entra', purpose: SsoPurpose.confirm),
+  );
+  expect(depsOf(s).sso, isNotNull);
+}
+
+/// No browser sign-in is left: no verifier, nothing listens, none shown.
+void _noSignIn(_Computer c, Store<AppState> s) {
+  expect(c.back.listening, isFalse);
+  expect(depsOf(s).sso, isNull);
+  expect(s.state.ssoAttempt, const SsoAttemptState());
 }
 
 Future<void> _enable(Store<AppState> s) async {
@@ -754,6 +777,22 @@ void main() {
       expect(s.state.device.refusal, UnlockRefusal.passwordChanged);
     });
 
+    test('a refusal while locked ends the browser sign-in that waits '
+        '(#269)', () async {
+      final c = _Computer();
+      await c.enrolled();
+      final s = await c.started();
+      await s.dispatchAndWait(UnlockWithDeviceAction(reason: _reason));
+      await _lockedInBrowser(s);
+      expect(c.back.listening, isTrue);
+      c.gateway.refuse = 'password_changed';
+
+      await s.dispatchAndWait(UnlockWithDeviceAction(reason: _reason));
+
+      expect(s.state.session.token, isNull);
+      _noSignIn(c, s);
+    });
+
     test('the delay is capped by the gateway and kept per user', () async {
       final c = _Computer()
         ..login.info_ = const GatewayInfo(
@@ -915,6 +954,46 @@ void main() {
       expect(s.state.session.token, isNull);
       expect(c.keys.has(keyAlias(_origin, _user)), isFalse);
       expect((await c.records.read(_origin, _user)).deviceId, isNull);
+    });
+
+    test('Sign out everywhere ends the browser sign-in that waits '
+        '(#269)', () async {
+      final c = _Computer();
+      final s = await c.loggedIn();
+      await _lockedInBrowser(s);
+
+      await s.dispatchAndWait(SignOutEverywhereAction());
+
+      expect(s.state.session.token, isNull);
+      _noSignIn(c, s);
+    });
+
+    test('a session that takes the place of another ends the browser '
+        'sign-in that waits (#269)', () async {
+      final c = _Computer();
+      final s = c.store();
+      await fill(s);
+      await s.dispatchAndWait(StartSsoAction('entra'));
+      expect(c.back.listening, isTrue);
+
+      await s.dispatchAndWait(LogInAction());
+
+      expect(s.state.session.token, isNotNull);
+      _noSignIn(c, s);
+    });
+
+    test('a password log-in without a role ends the browser sign-in that '
+        'waits (#269)', () async {
+      final c = _Computer();
+      c.login.roleless = FakeRoleless();
+      final s = c.store();
+      await fill(s);
+      await s.dispatchAndWait(StartSsoAction('entra'));
+
+      await s.dispatchAndWait(LogInAction());
+
+      expect(s.state.session.noRole, isTrue);
+      _noSignIn(c, s);
     });
   });
 }

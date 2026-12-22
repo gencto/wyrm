@@ -134,6 +134,15 @@ class AppDependencies {
   /// exchange.
   SsoFlight? sso;
 
+  /// Ends the browser sign-in in flight, when there is one: the verifier
+  /// is forgotten and nothing listens for a return. Every way a session
+  /// ends or begins comes here ([detach], `signedInState`), and so does
+  /// *Cancel*; `ssoAttempt` is the caller's to clear, with its own state.
+  Future<void> endSso() async {
+    sso = null;
+    await ssoReturn.stop();
+  }
+
   /// How long the gateway may hold one read of an access request (its own
   /// bound is 25 s), and the pause after a read that failed.
   final Duration accessWait;
@@ -285,13 +294,15 @@ class AppDependencies {
     }
   }
 
-  /// Stops every service's subscriptions and closes the session in use.
+  /// Stops every service's subscriptions and closes the session in use; a
+  /// browser sign-in that waits (the idle lock's, a test's) ends with it.
   Future<void> detach() async {
     final old = _session;
     _session = null;
     _guarded = null;
     idleLock.stop();
     endStepUp(confirmed: false);
+    await endSso();
     await connection.detach();
     liveValues.detach();
     treeWatch.detach();

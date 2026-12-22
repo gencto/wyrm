@@ -12,10 +12,6 @@ import '../models/session_state.dart';
 class LogOutAction extends Action with WaitingAction {
   @override
   Future<AppState> reduce() async {
-    // a browser sign-in that waits (the idle lock's, a test's) ends with
-    // the session: no verifier is kept and nothing listens for a return
-    deps.sso = null;
-    await deps.ssoReturn.stop();
     // a log out by the person forgets what was kept for them
     // (offline.md §3), on disk and in memory
     await deps.answerCache.forget();
