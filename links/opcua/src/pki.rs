@@ -84,12 +84,26 @@ impl Drop for KeyLease {
     }
 }
 
+wyrm_core::name_enum! {
+    /// The directories of a PKI store.
+    pub(crate) enum PkiDir as "pki directory" without codec {
+        /// Our certificates.
+        Own => "own",
+        /// Their keys (0700).
+        Private => "private",
+        /// Certificates of peers we accept.
+        Trusted => "trusted",
+        /// Certificates of peers we refused.
+        Rejected => "rejected",
+    }
+}
+
 /// Remove the `user-*` files under `root` that no connection uses (left by
 /// a process that stopped). Run at link start.
 pub fn sweep(root: &Path) {
     let used = IN_USE.lock().unwrap_or_else(|p| p.into_inner());
-    for dir in ["own", "private"] {
-        let Ok(entries) = fs::read_dir(root.join(dir)) else {
+    for dir in [PkiDir::Own, PkiDir::Private] {
+        let Ok(entries) = fs::read_dir(root.join(dir.name())) else {
             continue;
         };
         for e in entries.flatten() {
@@ -100,7 +114,7 @@ pub fn sweep(root: &Path) {
                 .is_some_and(|n| n.starts_with("user-"));
             let key = path.with_extension("pem");
             let key = root
-                .join("private")
+                .join(PkiDir::Private.name())
                 .join(key.file_name().unwrap_or_default());
             if user && !used.contains_key(&key) {
                 if let Err(e) = fs::remove_file(&path).or_else(wyrm_core::files::gone_ok) {
@@ -151,8 +165,15 @@ impl Prepared {
     /// in its `rejected/` (the library checks `rejected/` first).
     pub fn trusts(&self, cert: &X509) -> bool {
         let name = CertificateStore::cert_file_name(cert);
-        self.store.join("trusted").join(&name).is_file()
-            && !self.store.join("rejected").join(&name).is_file()
+        self.store
+            .join(PkiDir::Trusted.name())
+            .join(&name)
+            .is_file()
+            && !self
+                .store
+                .join(PkiDir::Rejected.name())
+                .join(&name)
+                .is_file()
     }
 
     /// The library would take `cert`: it is trusted, or this is a first use
@@ -163,7 +184,7 @@ impl Prepared {
     pub fn accepts(&self, cert: &X509) -> bool {
         let rejected = self
             .store
-            .join("rejected")
+            .join(PkiDir::Rejected.name())
             .join(CertificateStore::cert_file_name(cert));
         self.trusts(cert) || (self.trust_unknown && !rejected.is_file())
     }
@@ -257,8 +278,8 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, PkiError> {
     let store = root
         .join("servers")
         .join(format!("{}-{trust}", hash16(&[r.url])));
-    let trusted = store.join("trusted");
-    let rejected = store.join("rejected");
+    let trusted = store.join(PkiDir::Trusted.name());
+    let rejected = store.join(PkiDir::Rejected.name());
     fs::create_dir_all(&trusted).map_err(|e| io("trusted directory", e))?;
     fs::create_dir_all(&rejected).map_err(|e| io("rejected directory", e))?;
     let trust_unknown = match r.trust {
@@ -323,8 +344,8 @@ pub fn plain_store() -> Result<PathBuf, PkiError> {
             d
         }
     };
-    for sub in ["trusted", "rejected"] {
-        fs::create_dir_all(d.join(sub)).map_err(|error| PkiError::Io {
+    for sub in [PkiDir::Trusted, PkiDir::Rejected] {
+        fs::create_dir_all(d.join(sub.name())).map_err(|error| PkiError::Io {
             what: "pki directory",
             error,
         })?;
@@ -477,8 +498,10 @@ fn own_from_pem(root: &Path, cert_pem: &str, key_pem: &str) -> Result<KeyLease, 
         return Err("key_pem does not belong to cert_pem (another public key)".to_owned());
     }
     let h = hash16(&[cert_pem, key_pem]);
-    let cert_path = root.join("own").join(format!("user-{h}.der"));
-    let key_path = root.join("private").join(format!("user-{h}.pem"));
+    let cert_path = root.join(PkiDir::Own.name()).join(format!("user-{h}.der"));
+    let key_path = root
+        .join(PkiDir::Private.name())
+        .join(format!("user-{h}.pem"));
     let der = cert.to_der().map_err(|e| format!("cert_pem: {e}"))?;
     // Written and counted under the lock: a last use that ends at the same
     // time removes the files before, never after, this write.
@@ -529,8 +552,10 @@ fn make_self_signed(
 /// first use (self-signed, RSA 2048, 10 years).
 fn generated(root: &Path, application_uri: &str) -> Result<(PathBuf, PathBuf), String> {
     let h = hash16(&[application_uri]);
-    let cert = root.join("own").join(format!("app-{h}.der"));
-    let key = root.join("private").join(format!("app-{h}.pem"));
+    let cert = root.join(PkiDir::Own.name()).join(format!("app-{h}.der"));
+    let key = root
+        .join(PkiDir::Private.name())
+        .join(format!("app-{h}.pem"));
     let _one = GENERATE.lock().unwrap_or_else(|p| p.into_inner());
     if cert.is_file() && key.is_file() {
         return Ok((cert, key));
@@ -596,13 +621,17 @@ fn server_store_in(
 ) -> Result<PathBuf, String> {
     let dir = root.join(format!("server-{}", hash16(&[application_uri])));
     let io = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
-    let trusted = dir.join("trusted");
-    for d in [dir.join("own"), trusted.clone(), dir.join("rejected")] {
+    let trusted = dir.join(PkiDir::Trusted.name());
+    for d in [
+        dir.join(PkiDir::Own.name()),
+        trusted.clone(),
+        dir.join(PkiDir::Rejected.name()),
+    ] {
         fs::create_dir_all(&d).map_err(|e| io(&d, e))?;
     }
-    private_dir(&dir.join("private"))?;
-    let cert = dir.join("own").join("cert.der");
-    let key = dir.join("private").join("private.pem");
+    private_dir(&dir.join(PkiDir::Private.name()))?;
+    let cert = dir.join(PkiDir::Own.name()).join("cert.der");
+    let key = dir.join(PkiDir::Private.name()).join("private.pem");
     {
         let _one = GENERATE.lock().unwrap_or_else(|p| p.into_inner());
         if !(cert.is_file() && key.is_file()) {
@@ -659,7 +688,7 @@ pub struct Rejected {
 
 /// The certificates a server refused (unknown clients). Blocking.
 pub fn rejected(store: &Path) -> Result<Vec<Rejected>, StoreError> {
-    let dir = store.join("rejected");
+    let dir = store.join(PkiDir::Rejected.name());
     let err = |e: std::io::Error| StoreError(format!("{}: {e}", dir.display()));
     let mut out = Vec::new();
     let entries = match fs::read_dir(&dir) {
@@ -689,7 +718,7 @@ pub const MAX_REJECTED: usize = 100;
 /// Remove the oldest files of `rejected/` beyond [`MAX_REJECTED`]; how many
 /// went. Blocking.
 pub fn prune_rejected(store: &Path) -> Result<usize, StoreError> {
-    let dir = store.join("rejected");
+    let dir = store.join(PkiDir::Rejected.name());
     let err = |e: std::io::Error| StoreError(format!("{}: {e}", dir.display()));
     let mut files = Vec::new();
     for e in fs::read_dir(&dir).map_err(err)? {
@@ -718,8 +747,8 @@ pub fn trust_rejected(store: &Path, thumbprint: &str) -> Result<bool, StoreError
     let Some(r) = rejected(store)?.into_iter().find(|r| r.thumbprint == want) else {
         return Ok(false);
     };
-    let from = store.join("rejected").join(&r.file);
-    let to = store.join("trusted").join(&r.file);
+    let from = store.join(PkiDir::Rejected.name()).join(&r.file);
+    let to = store.join(PkiDir::Trusted.name()).join(&r.file);
     fs::rename(&from, &to).map_err(|e| StoreError(format!("{}: {e}", from.display())))?;
     Ok(true)
 }

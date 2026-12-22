@@ -804,11 +804,7 @@ impl ClientSession {
         if let Some(t) = self.types.get(node) {
             return Ok(*t);
         }
-        let attr = |a: AttributeId| ReadValueId {
-            node_id: node.clone(),
-            attribute_id: a as u32,
-            ..Default::default()
-        };
+        let attr = |a: AttributeId| ReadValueId::new(node.clone(), a);
         let r = self
             .read(&[
                 attr(AttributeId::DataType),
@@ -1017,11 +1013,7 @@ impl ClientSession {
         for batch in vars.chunks(chunk) {
             let ids: Vec<ReadValueId> = batch
                 .iter()
-                .map(|i| ReadValueId {
-                    node_id: found[*i].0.clone(),
-                    attribute_id: AttributeId::DataType as u32,
-                    ..Default::default()
-                })
+                .map(|i| ReadValueId::new(found[*i].0.clone(), AttributeId::DataType))
                 .collect();
             let values = self.read(&ids).await.map_err(link_error)?;
             for (i, dv) in batch.iter().zip(values) {
