@@ -81,10 +81,11 @@ const DOMAIN_RELEASE: &[u8] = b"wyrmd-release-v1\n";
 const DOMAIN_INDEX: &[u8] = b"wyrmd-releases-v1\n";
 
 /// The WYRM release keys built into this binary (Ed25519 public keys, hex).
-/// Empty until the project has a release key: a broker then trusts only
-/// the keys of `updates.keys` in `wyrmd.json5`
-/// (`packaging/wyrmd/README.md` says how the key is made and pinned here).
-pub const RELEASE_KEYS: [&str; 0] = [];
+/// A broker trusts them beside the keys of `updates.keys` in `wyrmd.json5`
+/// (`packaging/wyrmd/README.md` says how a key is made, pinned here and
+/// replaced). The first key was pinned 2026-12-22.
+pub const RELEASE_KEYS: [&str; 1] =
+    ["1cbe45d12d6729697721230fc05fa81d6ed8755fc2265d0d7891b7fdc45eb458"];
 
 /// What a `wyrmd` binary is: told by `wyrmd release-info`, compared with a
 /// release before it is installed.
