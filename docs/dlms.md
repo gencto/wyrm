@@ -228,6 +228,12 @@ The counter is the IV of AES-GCM together with the system title, so the
 link goes on above every counter it has used with a key. It keeps them in
 `dlms.counters` in its private directory (a hash of the key and the title
 with a counter, no key), written ahead: a restart passes over at most 4096.
+When the file cannot be read or written (a full disk, a missing directory),
+the link logs a warning, reads on, and tries the write again. Until it
+succeeds the counters are in memory only, and a restart starts from the
+meter's value or the clock, which can be below what was used. Free the disk
+or put the directory right before you restart the link; when it restarted
+before that, or the file was lost, give the meter new keys.
 Each counter is given once, also when several meters share keys; still,
 give each meter its own. A counter that is read starts at the meter's
 value plus one, and not below what the link has used. The value must be
@@ -237,7 +243,11 @@ quarters of the range) while none was. One above that is refused with
 `the meter names invocation counter …`, and nothing is stored: the next
 association reads it again. When the meter's value is right (another client
 used its keys for years), or the range has ended, give the meter new keys;
-they start their own count. A counter
+they start their own count. The bound moves with each association that
+opens, so steps within it can still use up the range early. A step of more
+than 1 048 576 (12 days of one a second) is a warning in the log, `a meter
+names invocation counter …`: find out which client uses the meter's keys,
+and give the meter new ones when none should. A counter
 the link keeps (`invocation_counter` empty) follows the clock: 8 for each
 second since 2026-01-01 UTC, and never below a counter the process has
 used, so a new connection or a restart goes on above the last one, also at

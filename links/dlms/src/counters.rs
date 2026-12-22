@@ -31,6 +31,9 @@ const RETRY: u32 = 64;
 /// How far above the last proven counter a meter may name one: 2 years of one a second by
 /// another client of the key.
 pub const JUMP: u32 = 1 << 26;
+/// How far above the last proven counter a named one is told in the log: 12 days of one a
+/// second.
+const FAR: u32 = 1 << 20;
 /// The highest counter a meter may name while none is proven: a quarter of the range is
 /// left, 34 years of one a second. Counters taken from the Unix time are below it.
 pub const FIRST: u32 = 3 << 30;
@@ -61,6 +64,14 @@ struct Row {
     proven: u32,
     /// A write failed: the next one is due above this counter.
     wait: u32,
+}
+
+impl Row {
+    /// Does `named` move the counters far above the last proven one? The same one named
+    /// again does not.
+    fn far(&self, named: u32) -> bool {
+        self.proven != 0 && named >= self.next && named.saturating_sub(self.proven) > FAR
+    }
 }
 
 #[derive(Debug, Default)]
@@ -145,6 +156,13 @@ impl Book {
         // one below what was used is not taken anyway
         if named > limit.max(r.next) {
             return Err(CipherError::Named { got: named, limit });
+        }
+        if r.far(named) {
+            tracing::warn!(
+                "dlms: a meter names invocation counter {named}, {} above the last one an \
+                 association was opened with: does another client use its keys?",
+                named.saturating_sub(r.proven)
+            );
         }
         self.take(id, named)
     }
@@ -332,6 +350,11 @@ mod tests {
         assert!(refused(book.take_named(&a, 1001 + JUMP)));
         assert_eq!(text(&d), before);
         assert_eq!(book.take_named(&a, 1001), Ok(1001), "the next honest one");
+        // a step within the bound is told once
+        let far = |b: &Book, n| b.rows[&a].far(n);
+        assert!(!far(&book, 1000 + FAR) && far(&book, 1001 + FAR));
+        assert_eq!(book.take_named(&a, 1001 + FAR), Ok(1001 + FAR));
+        assert!(!far(&book, 1001 + FAR));
         // the bound stays where the proven one is, however often it is reached for
         assert_eq!(book.take_named(&a, 1000 + JUMP), Ok(1000 + JUMP));
         assert!(refused(book.take_named(&a, 1002 + JUMP)));
