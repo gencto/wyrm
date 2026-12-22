@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ::cel::Context;
+use wyrm_core::decode::borrowed;
 use wyrm_core::meta::{Profile, TextOrCode};
 use wyrm_core::{NodeMeta, Perm, Quality, Sample, Value};
 use wyrm_link_api::{ListChange, Who};
@@ -243,11 +244,10 @@ fn meta_map(key: &str, m: &NodeMeta) -> BTreeMap<String, Value> {
     let s = |v: &str| Value::Str(v.to_owned());
     out.insert("path".into(), s(key));
     out.insert("name".into(), s(key.rsplit('/').next().unwrap_or(key)));
-    let attr = m.attr.clone().unwrap_or_default();
-    let display = m.display.clone().or_else(|| match attr.get("display") {
-        Some(Value::Str(d)) => Some(d.clone()),
-        _ => None,
-    });
+    let display = m
+        .display
+        .as_deref()
+        .or_else(|| m.attr_value("display").and_then(borrowed::text));
     let opt = |v: Option<Value>| v.unwrap_or(Value::Null);
     out.insert("type".into(), opt(m.ty.map(|t| s(t.name()))));
     out.insert(
@@ -265,7 +265,7 @@ fn meta_map(key: &str, m: &NodeMeta) -> BTreeMap<String, Value> {
             Profile::Code(c) => Value::UInt((*c).into()),
         })),
     );
-    out.insert("display".into(), opt(display.map(Value::Str)));
+    out.insert("display".into(), opt(display.map(s)));
     out.insert(
         "actions".into(),
         Value::Array(
@@ -282,7 +282,10 @@ fn meta_map(key: &str, m: &NodeMeta) -> BTreeMap<String, Value> {
             .and_then(|q| Quality::try_from(q).ok())
             .map(|q| s(q.name()))),
     );
-    out.insert("attr".into(), Value::Map(attr));
+    out.insert(
+        "attr".into(),
+        Value::Map(m.attr.clone().unwrap_or_default()),
+    );
     out
 }
 
@@ -306,10 +309,9 @@ fn reads_nulls(
             .find(|(n, _)| n == v)
             .map(|(_, x)| x)
             .or_else(|| meta.get(v));
-        match (v.as_str(), found) {
-            ("row", _) => cols.iter().any(|(_, x)| matches!(x, Value::Null)),
-            (_, Some(Value::Null)) | (_, None) => true,
-            _ => false,
+        match v.as_str() {
+            "row" => cols.iter().any(|(_, x)| matches!(x, Value::Null)),
+            _ => found.is_none_or(|x| matches!(x, Value::Null)),
         }
     })
 }
@@ -771,10 +773,12 @@ impl Engine {
         };
         match (&c.key.part, node) {
             (Part::Meta(f), _) => meta.get(f.name()).cloned().unwrap_or(Value::Null),
-            (Part::Attr(a), _) => match meta.get("attr") {
-                Some(Value::Map(m)) => m.get(a).cloned().unwrap_or(Value::Null),
-                _ => Value::Null,
-            },
+            (Part::Attr(a), _) => meta
+                .get("attr")
+                .and_then(borrowed::map)
+                .and_then(|m| m.get(a))
+                .cloned()
+                .unwrap_or(Value::Null),
             (_, None) => Value::Null,
             (Part::Value, Some(k)) => sample(&k).map(|s| s.v.clone()).unwrap_or(Value::Null),
             (Part::Timestamp, Some(k)) => {
