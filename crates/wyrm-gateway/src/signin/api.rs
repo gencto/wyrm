@@ -5,20 +5,20 @@ use super::attrs;
 use super::decode::{method_from, opt_bool, opt_until};
 use super::store::{LocalMode, Method, RoleMap};
 use super::{ldap, oidc, sso, CallbackEnd, Exchanged, SignedIn, Step};
+use crate::client::ClientAddr;
 use crate::http::{
     self, body_map, cbor, http_request, map, ok, opt_text, step_up, text, Admin, ApiError,
     ApiResult, AppState, Auth,
 };
 use crate::{AuditEvent, Gateway, Principal};
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::time::Duration;
 use wyrm_core::Value;
 use zeroize::Zeroizing;
@@ -81,11 +81,11 @@ pub(crate) fn session_body(session: String, exp: u64, who: &SignedIn) -> Value {
 async fn start(
     State(st): State<AppState>,
     Path(id): Path<String>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    if !st.gw.challenge_limit.allowed(peer.ip()) {
+    if !st.gw.challenge_limit.allowed(from) {
         return Err(crate::devices::Refused::RateLimited.into());
     }
     let mut m = body_map(&body)?;
@@ -266,12 +266,8 @@ fn claims_value(person: &oidc::Person, roles: &[String], m: Option<&Method>) -> 
 
 /// `POST /api/sso/exchange {attempt, code, verifier}` → the session of `/api/login`; for a
 /// test `{test: {…}}`; for a step-up `{confirmed: true}`.
-async fn exchange(
-    State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    body: Bytes,
-) -> ApiResult {
-    if !st.gw.challenge_limit.allowed(peer.ip()) {
+async fn exchange(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
+    if !st.gw.challenge_limit.allowed(from) {
         return Err(crate::devices::Refused::RateLimited.into());
     }
     let mut m = body_map(&body)?;
@@ -281,7 +277,7 @@ async fn exchange(
     if attempt.len() > 64 || code.len() > 64 || !(43..=128).contains(&verifier.len()) {
         return Err(ApiError::bad("attempt, code or verifier of a wrong length"));
     }
-    let v = match st.gw.sso_exchange(&attempt, &code, &verifier, peer.ip())? {
+    let v = match st.gw.sso_exchange(&attempt, &code, &verifier, from)? {
         Exchanged::Session { session, exp, who } => session_body(session, exp, &who),
         Exchanged::Test {
             person,

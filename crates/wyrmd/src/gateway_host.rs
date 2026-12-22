@@ -330,14 +330,14 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             AuditOp::Login,
             "",
             Status::Ok,
-            &ip.to_string(),
+            &ip.detail(""),
         ),
         AuditEvent::LoginFailed { user, ip, reason } => ctl.record(
             &format!("user:{user}"),
             AuditOp::Login,
             "",
             Status::PermissionDenied,
-            &format!("{ip} {reason}"),
+            &ip.detail(reason),
         ),
         AuditEvent::UserChanged { by, user, change } => {
             ctl.record(&by, AuditOp::User, &user, Status::Ok, change)
@@ -390,14 +390,14 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             AuditOp::DeviceAdded,
             &device,
             Status::Ok,
-            &format!("{ip} {platform} {name}"),
+            &ip.detail(&format!("{platform} {name}")),
         ),
         AuditEvent::DeviceLogin { user, device, ip } => ctl.record(
             &format!("user:{user}"),
             AuditOp::DeviceLogin,
             &device,
             Status::Ok,
-            &ip.to_string(),
+            &ip.detail(""),
         ),
         AuditEvent::DeviceRefused {
             user,
@@ -409,7 +409,7 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             AuditOp::DeviceRefused,
             &device,
             Status::PermissionDenied,
-            &format!("{ip} {code}"),
+            &ip.detail(code),
         ),
         AuditEvent::StepUp {
             user,

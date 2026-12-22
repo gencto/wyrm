@@ -4,6 +4,7 @@
 //! lets it name the address of a browser ([`crate::client`]) and lets a company sign-in
 //! return to it (`signin::sso`). A removed or disabled record ends all three at once.
 
+use crate::client::ClientAddr;
 use crate::devices::{valid_device_id, KeyAlg, Refused};
 use crate::http::{
     body_map, cbor, http_request, map, ok, required, step_up, text, Admin, ApiError, ApiResult,
@@ -12,13 +13,13 @@ use crate::http::{
 use crate::users::Op;
 use crate::{AuditEvent, Gateway, Principal};
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::Router;
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use wyrm_core::weburl::Url;
 use wyrm_core::{Status, Value};
@@ -491,11 +492,11 @@ async fn remove(State(st): State<AppState>, Admin(by): Admin, Path(id): Path<Str
 
 async fn renew(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     Path(id): Path<String>,
     body: Bytes,
 ) -> ApiResult {
-    if !st.gw.challenge_limit.allowed(peer.ip()) {
+    if !st.gw.challenge_limit.allowed(from) {
         return Err(Refused::RateLimited.into());
     }
     let csr = text(&mut body_map(&body)?, "csr")?;

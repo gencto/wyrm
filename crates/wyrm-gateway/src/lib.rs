@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod approve;
+mod client;
 pub mod devices;
 mod http;
 mod limit;
@@ -44,6 +45,7 @@ pub mod users;
 pub mod viewers;
 pub mod ws;
 
+pub use client::{viewer_request, ClientAddr};
 pub use devices::{DevicePolicy, StepUp};
 pub use oauth::McpConfig;
 pub use roles::{with_grant, Grants, RoleTable};
@@ -55,7 +57,7 @@ pub use signin::{SeedMethod, SignInConfig};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use session::SessionKey;
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -284,13 +286,13 @@ wyrm_core::name_enum! {
 pub enum AuditEvent {
     LoginOk {
         user: String,
-        ip: IpAddr,
+        ip: ClientAddr,
     },
     /// `reason`: `bad_credentials`, `disabled`, `rate_limited` or `setup_code_wrong` (a
     /// wrong code on `/api/setup`, ADR 0051 §3).
     LoginFailed {
         user: String,
-        ip: IpAddr,
+        ip: ClientAddr,
         reason: &'static str,
     },
     /// `change`: `add`, `password`, `roles`, `disabled`, `enabled`, `remove`. `by` is
@@ -332,12 +334,12 @@ pub enum AuditEvent {
         device: String,
         name: String,
         platform: devices::Platform,
-        ip: IpAddr,
+        ip: ClientAddr,
     },
     DeviceLogin {
         user: String,
         device: String,
-        ip: IpAddr,
+        ip: ClientAddr,
     },
     /// A device request refused: `code` is the refusal code, or for a bare refusal what was
     /// wrong (`unknown_device`, `bad_signature`, `bad_nonce`, `bad_registration`,
@@ -345,7 +347,7 @@ pub enum AuditEvent {
     DeviceRefused {
         user: Option<String>,
         device: String,
-        ip: IpAddr,
+        ip: ClientAddr,
         code: &'static str,
     },
     /// A session confirmed with `method` `device` or `password`; `request` the hex hash the
@@ -1257,7 +1259,7 @@ impl Gateway {
         code: &str,
         user: &str,
         password: &str,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(), SetupRefused> {
         // again on this thread: requests in flight at once all passed the handler's check
         self.check_limit(user, ip).map_err(SetupRefused::Login)?;
@@ -1587,7 +1589,7 @@ impl Gateway {
     /// Refuse a locked `(user, ip)` before any hashing: callers check it
     /// before they wait for a hashing permit (review GW-7). The refusal is
     /// audited once per window, not per attempt (GW-1).
-    pub(crate) fn check_limit(&self, user: &str, ip: IpAddr) -> Result<(), LoginError> {
+    pub(crate) fn check_limit(&self, user: &str, ip: ClientAddr) -> Result<(), LoginError> {
         if self.limiter.allowed(user, ip) {
             return Ok(());
         }
@@ -1607,7 +1609,7 @@ impl Gateway {
         &self,
         user: &str,
         password: Zeroizing<String>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(Vec<String>, u64), LoginError> {
         self.check_limit(user, ip)?;
         let rec = self.user(user);

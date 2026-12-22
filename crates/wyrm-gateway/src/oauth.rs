@@ -18,10 +18,11 @@
 //!
 //! OAuth and MCP are JSON by their own standards; this is the edge, the WYRM wire stays CBOR.
 
+use crate::client::ClientAddr;
 use crate::http::AppState;
 use crate::session::Sealer;
 use crate::LoginError;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -30,7 +31,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 use wyrm_core::clock::now_s;
@@ -773,7 +773,7 @@ pub(crate) async fn after_sso(st: &AppState, attempt: &str, code: &str) -> Respo
 pub(crate) async fn sso_begin(
     State(st): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     Form(q): Form<AuthorizeQuery>,
 ) -> Response {
     let Some(o) = st.gw.oauth.as_ref() else {
@@ -783,7 +783,7 @@ pub(crate) async fn sso_begin(
         Ok(n) => n,
         Err(e) => return error_page(&e),
     };
-    if !st.gw.challenge_limit.allowed(peer.ip()) {
+    if !st.gw.challenge_limit.allowed(from) {
         return login_form(&st, &q, &name, Some("too many requests: wait a minute"), "");
     }
     let Ok(query) = serde_json::to_string(&q) else {
@@ -905,7 +905,7 @@ pub(crate) async fn authorize_page(
 
 pub(crate) async fn authorize_submit(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     Form(f): Form<AuthorizeForm>,
 ) -> Response {
     let Some(o) = st.gw.oauth.as_ref() else {
@@ -922,16 +922,12 @@ pub(crate) async fn authorize_submit(
     let password = Zeroizing::new(f.password);
     let signed = match (&f.sso_attempt, &f.sso_code) {
         (Some(attempt), Some(code)) if attempt.len() <= 64 && code.len() <= 64 => {
-            st.gw.sso_page_take(attempt, code, peer.ip())
+            st.gw.sso_page_take(attempt, code, from)
         }
         _ if user.is_empty() || user.len() > 64 || password.len() > crate::users::MAX_PASSWORD => {
             Err(LoginError::Invalid)
         }
-        _ => {
-            st.gw
-                .password_sign_in(&user, password, None, peer.ip())
-                .await
-        }
+        _ => st.gw.password_sign_in(&user, password, None, from).await,
     };
     let who = match signed {
         // signed in with no role: nothing a connector could be allowed

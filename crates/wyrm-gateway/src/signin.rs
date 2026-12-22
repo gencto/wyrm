@@ -24,11 +24,11 @@ pub(crate) mod sso;
 pub mod store;
 mod web;
 
+use crate::client::ClientAddr;
 use crate::session::{self, Amr, SessionClaims};
 use crate::users::{self, Op};
 use crate::{AuditEvent, Error, Gateway, LoginError, Principal, Result};
 use hmac::Mac;
-use std::net::IpAddr;
 use std::sync::Arc;
 use store::{AccessRequest, LocalMode, Method, MethodKind, REQUEST_TTL_S};
 use tokio::sync::watch;
@@ -637,7 +637,7 @@ impl Gateway {
         Ok((self.session_key.mint(&claims), exp))
     }
 
-    fn failed(&self, user: &str, ip: IpAddr, reason: &'static str) {
+    fn failed(&self, user: &str, ip: ClientAddr, reason: &'static str) {
         self.audit(AuditEvent::LoginFailed {
             user: user.to_owned(),
             ip,
@@ -650,7 +650,7 @@ impl Gateway {
         self: &Arc<Self>,
         user: &str,
         password: Zeroizing<String>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<SignedIn, LoginError> {
         let _permit = self
             .hashing
@@ -753,7 +753,7 @@ impl Gateway {
         user: &str,
         password: Zeroizing<String>,
         method: Option<&str>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<SignedIn, LoginError> {
         self.check_limit(user, ip)?;
         let (methods, is_local) = {
@@ -834,7 +834,7 @@ impl Gateway {
         self: &Arc<Self>,
         p: &Principal,
         password: Zeroizing<String>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(), crate::devices::Refused> {
         use crate::devices::Refused;
         if !p.claims.amr.is_person() {
@@ -1053,7 +1053,7 @@ impl Gateway {
         id: &str,
         person: &oidc::Person,
         refresh: Option<Zeroizing<String>>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<SignedIn, LoginError> {
         let m = Method::Oidc(self.oidc_method(id)?);
         let who = self
@@ -1103,7 +1103,7 @@ impl Gateway {
         attempt: &str,
         code: &str,
         verifier: &str,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<Exchanged, LoginError> {
         let Some(t) = self.signin.attempts.take(attempt, code, Some(verifier)) else {
             self.failed("", ip, "sso_code");
@@ -1158,7 +1158,7 @@ impl Gateway {
         &self,
         attempt: &str,
         code: &str,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<SignedIn, LoginError> {
         let t = self
             .signin

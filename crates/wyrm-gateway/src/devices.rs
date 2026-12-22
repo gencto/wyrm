@@ -23,6 +23,7 @@
 //! is unknown, used or old get one bare refusal without a code, counted by the login
 //! limiter: they tell a caller nothing about which device ids exist.
 
+use crate::client::ClientAddr;
 use crate::session::{self, Amr, SessionClaims};
 use crate::users::{Device, Op};
 use crate::{AuditEvent, Gateway, Principal};
@@ -736,7 +737,7 @@ impl Gateway {
     pub(crate) fn device_challenge(
         &self,
         purpose: Purpose,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(Vec<u8>, u64), Refused> {
         if !self.challenge_limit.allowed(ip) {
             return Err(Refused::RateLimited);
@@ -747,7 +748,7 @@ impl Gateway {
     }
 
     /// A bare refusal of a device request, counted against `(device, ip)` and audited.
-    fn bare(&self, device: &str, user: Option<&str>, ip: IpAddr, why: &'static str) -> Refused {
+    fn bare(&self, device: &str, user: Option<&str>, ip: ClientAddr, why: &'static str) -> Refused {
         self.limiter.failed(&limit_key(device), ip);
         self.audit(AuditEvent::DeviceRefused {
             user: user.map(str::to_owned),
@@ -767,7 +768,7 @@ impl Gateway {
         now: u64,
         device: &str,
         user: Option<&str>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(), Refused> {
         match self.nonces.take(nonce, purpose, now) {
             Spend::Ok => Ok(()),
@@ -776,7 +777,7 @@ impl Gateway {
         }
     }
 
-    fn device_limited(&self, device: &str, ip: IpAddr) -> Result<(), Refused> {
+    fn device_limited(&self, device: &str, ip: ClientAddr) -> Result<(), Refused> {
         if self.limiter.allowed(&limit_key(device), ip) {
             return Ok(());
         }
@@ -816,7 +817,7 @@ impl Gateway {
         origin: &str,
         nonce: &[u8],
         signature: &[u8],
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<String, Refused> {
         if !p.claims.amr.is_person() {
             return Err(Refused::Code("password_required"));
@@ -905,7 +906,7 @@ impl Gateway {
         nonce: &[u8],
         signature: &[u8],
         keep: Option<&str>,
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(String, u64), Refused> {
         self.device_limited(device, ip)?;
         let now = wyrm_core::clock::now_s();
@@ -1000,7 +1001,7 @@ impl Gateway {
         nonce: &[u8],
         request: &[u8],
         signature: &[u8],
-        ip: IpAddr,
+        ip: ClientAddr,
     ) -> Result<(), Refused> {
         self.device_limited(device, ip)?;
         let now = wyrm_core::clock::now_s();

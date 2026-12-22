@@ -1,10 +1,11 @@
 //! HTTP(S) server: routes, CBOR bodies, bearer auth, TLS (rustls + ring).
 
+use crate::client::ClientAddr;
 use crate::devices::{Purpose, Refused};
 use crate::users::MAX_PASSWORD;
 use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError, SetupRefused};
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
@@ -258,7 +259,11 @@ fn router(st: AppState) -> Router {
         Some(m) => r.merge(m),
         None => r,
     };
-    r.with_state(st)
+    r.layer(axum::middleware::from_fn_with_state(
+        st.clone(),
+        crate::client::identify,
+    ))
+    .with_state(st)
 }
 
 /// Error body: `{status: <spec-04 code>, message, code?, …}`; `code` names a refusal a
@@ -730,11 +735,7 @@ impl FromRequestParts<AppState> for Admin {
     }
 }
 
-async fn login(
-    State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    body: Bytes,
-) -> ApiResult {
+async fn login(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
     let mut m = body_map(&body)?;
     let user = text(&mut m, "user")?;
     let password = Zeroizing::new(text(&mut m, "password")?);
@@ -751,7 +752,7 @@ async fn login(
     let method = opt_text(&mut m, "method")?.filter(|m| m.len() <= 64);
     let who = st
         .gw
-        .password_sign_in(&user, password, method.as_deref(), peer.ip())
+        .password_sign_in(&user, password, method.as_deref(), from)
         .await?;
     if let Some(d) = device.as_deref() {
         // the device saw the password: its `password_due` starts again (ADR 0050)
@@ -768,11 +769,7 @@ async fn login(
 /// a new broker from its one-time setup code → `204`. Refused: `409 no_setup`, `403
 /// setup_code_wrong`, `400` for a user name or password `add_user` refuses, `429` from the
 /// limiter of `/api/login` (the same budget per user and address).
-async fn setup(
-    State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    body: Bytes,
-) -> ApiResult {
+async fn setup(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
     let mut m = body_map(&body)?;
     let code = Zeroizing::new(text(&mut m, "code")?);
     let user = text(&mut m, "user")?;
@@ -787,11 +784,10 @@ async fn setup(
         return Err(SetupError::NoSetup.into());
     }
     // A locked caller never waits for (or holds) a hashing permit.
-    st.gw.check_limit(&user, peer.ip())?;
+    st.gw.check_limit(&user, from)?;
     let _permit = st.gw.hashing.acquire().await?;
     let gw = st.gw.clone();
-    tokio::task::spawn_blocking(move || gw.setup_from(&code, &user, &password, peer.ip()))
-        .await??;
+    tokio::task::spawn_blocking(move || gw.setup_from(&code, &user, &password, from)).await??;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -1221,8 +1217,8 @@ async fn remove_user(
     Ok(ok())
 }
 
-async fn info(State(st): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>) -> ApiResult {
-    if !st.gw.info_limit.allowed(peer.ip()) {
+async fn info(State(st): State<AppState>, from: ClientAddr) -> ApiResult {
+    if !st.gw.info_limit.allowed(from) {
         return Err(Refused::RateLimited.into());
     }
     Ok(cbor(StatusCode::OK, &st.gw.info()))
@@ -1239,7 +1235,7 @@ async fn sign_out(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
 /// `{purpose: "register" | "confirm"}` instead.
 async fn device_challenge(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
@@ -1260,7 +1256,7 @@ async fn device_challenge(
         }
         Some(_) => return Err(ApiError::bad("purpose: login or register")),
     };
-    let (nonce, exp) = st.gw.device_challenge(purpose, peer.ip())?;
+    let (nonce, exp) = st.gw.device_challenge(purpose, from)?;
     Ok(cbor(
         StatusCode::OK,
         &map([
@@ -1274,7 +1270,7 @@ async fn device_challenge(
 /// signature}` → `{device}`.
 async fn add_device(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     Auth(p): Auth,
     body: Bytes,
 ) -> ApiResult {
@@ -1297,17 +1293,13 @@ async fn add_device(
         &origin,
         &nonce,
         &signature,
-        peer.ip(),
+        from,
     )?;
     Ok(cbor(StatusCode::OK, &map([("device", Value::Str(id))])))
 }
 
 /// `POST /api/device/login {device, origin, nonce, signature, session?}` → `{session, exp}`.
-async fn device_login(
-    State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    body: Bytes,
-) -> ApiResult {
+async fn device_login(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
     let mut m = body_map(&body)?;
     let device = device_id(&mut m)?;
     let origin = text(&mut m, "origin")?;
@@ -1320,7 +1312,7 @@ async fn device_login(
         &nonce,
         &signature,
         keep.as_ref().map(|s| s.as_str()),
-        peer.ip(),
+        from,
     )?;
     Ok(cbor(
         StatusCode::OK,
@@ -1331,7 +1323,7 @@ async fn device_login(
 /// `POST /api/device/confirm {device, origin, nonce, request, signature}`.
 async fn device_confirm(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     Auth(p): Auth,
     body: Bytes,
 ) -> ApiResult {
@@ -1341,22 +1333,15 @@ async fn device_confirm(
     let nonce = bytes(&mut m, "nonce")?;
     let request = bytes(&mut m, "request")?;
     let signature = bytes(&mut m, "signature")?;
-    st.gw.confirm_device(
-        &p,
-        &device,
-        &origin,
-        &nonce,
-        &request,
-        &signature,
-        peer.ip(),
-    )?;
+    st.gw
+        .confirm_device(&p, &device, &origin, &nonce, &request, &signature, from)?;
     Ok(ok())
 }
 
 /// `POST /api/confirm {password}`.
 async fn confirm_password(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    from: ClientAddr,
     Auth(p): Auth,
     body: Bytes,
 ) -> ApiResult {
@@ -1364,7 +1349,7 @@ async fn confirm_password(
     if password.len() > MAX_PASSWORD {
         return Err(ApiError::bad("password too long"));
     }
-    st.gw.confirm_password_any(&p, password, peer.ip()).await?;
+    st.gw.confirm_password_any(&p, password, from).await?;
     Ok(ok())
 }
 

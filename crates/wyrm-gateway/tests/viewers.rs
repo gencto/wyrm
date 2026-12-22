@@ -10,6 +10,8 @@
     reason = "test code: a failed step fails the test"
 )]
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use rcgen::{CertificateParams, CertificateSigningRequestParams, KeyPair, PublicKeyData};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,9 @@ use tokio::sync::oneshot;
 use wyrm_core::codec::{from_slice, to_vec};
 use wyrm_core::{Status, Value};
 use wyrm_gateway::viewers::{Issued, ViewerCa, ViewerCaError};
-use wyrm_gateway::{AuditEvent, DevicePolicy, Gateway, GatewayConfig, StepUp};
+use wyrm_gateway::{
+    viewer_request, AuditEvent, ClientAddr, DevicePolicy, Gateway, GatewayConfig, StepUp,
+};
 use wyrm_link_sdk::harness::{isolated_config, SITE};
 
 const ADMIN_PW: &str = "admin password";
@@ -93,7 +97,27 @@ impl ViewerKey {
             .pem()
             .unwrap()
     }
+
+    /// The headers of a request passed on for `address`.
+    fn headers(&self, id: &str, address: &str, method: &str, target: &str) -> Headers {
+        self.headers_at(id, address, method, target, wyrm_core::clock::now_s())
+    }
+
+    fn headers_at(&self, id: &str, address: &str, method: &str, target: &str, t: u64) -> Headers {
+        let rng = wyrm_core::rand::secure_random();
+        let alg = &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING;
+        let key =
+            ring::signature::EcdsaKeyPair::from_pkcs8(alg, self.0.serialized_der(), &rng).unwrap();
+        let msg = viewer_request(SITE, id, t, address, method, target);
+        let sig = URL_SAFE_NO_PAD.encode(key.sign(&rng, &msg).unwrap());
+        vec![
+            ("Wyrm-Viewer", format!("{id}.{t}.{sig}")),
+            ("Wyrm-Client", address.to_owned()),
+        ]
+    }
 }
+
+type Headers = Vec<(&'static str, String)>;
 
 struct Env {
     gw: Arc<Gateway>,
@@ -164,7 +188,7 @@ impl Env {
         path: &str,
         token: Option<&str>,
         body: Option<Value>,
-        headers: &[(&str, String)],
+        headers: &[(&'static str, String)],
     ) -> (u16, Value) {
         let body = body.map(|b| to_vec(&b).unwrap()).unwrap_or_default();
         let mut req = format!(
@@ -245,6 +269,28 @@ impl Env {
         let (st, v) = self.add_viewer(admin, key, &["desk.example"]).await;
         assert_eq!(st, 200, "{v:?}");
         text(get(&v, "viewer"), "id")
+    }
+
+    /// A log-in that fails without a password check (no such method), and the address it
+    /// was counted at.
+    async fn failed_login(
+        &self,
+        user: &str,
+        headers: &[(&'static str, String)],
+    ) -> (u16, ClientAddr) {
+        let body = obj(vec![
+            ("user", Value::from(user)),
+            ("password", Value::from("x")),
+            ("method", Value::from("none")),
+        ]);
+        let (st, _) = self
+            .http_with("POST", "/api/login", None, Some(body), headers)
+            .await;
+        let from = self.audit().into_iter().rev().find_map(|e| match e {
+            AuditEvent::LoginFailed { ip, .. } => Some(ip),
+            _ => None,
+        });
+        (st, from.expect("audited"))
     }
 
     fn audit(&self) -> Vec<AuditEvent> {
@@ -544,4 +590,170 @@ async fn a_change_needs_the_step_up_and_a_ca() {
     let gw = Gateway::open(cfg, b"test state key").unwrap();
     let info = format!("{:?}", gw.info());
     assert!(info.contains(r#""viewers": Bool(false)"#), "{info}");
+}
+
+/// Decision 3: a request counts at the address a known viewer server signs for it; a pair of
+/// headers that does not hold is as absent, never an error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_header_names_the_browser() {
+    let dir = temp_dir("headers");
+    let env = Env::start(&dir, |_| ()).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let key = ViewerKey::new();
+    let id = env.viewer_id(&admin, &key).await;
+    let raw = wyrm_core::hex::decode_array::<16>(&id).unwrap();
+    let login = |address: &str| key.headers(&id, address, "POST", "/api/login");
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+
+    let good = login("10.0.0.7");
+    // the same pair again within its window counts once more at the same address
+    for user in ["a", "b"] {
+        let (st, from) = env.failed_login(user, &good).await;
+        assert_eq!(
+            (st, from.ip(), from.viewer()),
+            (401, ip("10.0.0.7"), Some(raw))
+        );
+    }
+    let detail = env
+        .audit()
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            AuditEvent::LoginFailed { ip, reason, .. } => Some(ip.detail(reason)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(detail, format!("10.0.0.7 bad_credentials via=viewer:{id}"));
+    // IPv6, an IPv4-mapped one; a browser on the server's own computer
+    for (named, want) in [
+        ("2001:db8::7", "2001:db8::7"),
+        ("::ffff:10.0.0.9", "10.0.0.9"),
+        ("127.0.0.1", "127.0.0.1"),
+        ("::1", "127.0.0.1"),
+        ("0.0.0.0", "127.0.0.1"),
+    ] {
+        let (st, from) = env.failed_login(named, &login(named)).await;
+        assert_eq!((st, from.ip(), from.viewer()), (401, ip(want), Some(raw)));
+    }
+
+    let now = wyrm_core::clock::now_s();
+    let at = |t| key.headers_at(&id, "10.0.0.7", "POST", "/api/login", t);
+    let with = |k: &'static str, v: &str| {
+        let mut h = login("10.0.0.7");
+        h.iter_mut().find(|x| x.0 == k).unwrap().1 = v.to_owned();
+        h
+    };
+    let twice = |k: &'static str| {
+        let mut h = login("10.0.0.7");
+        let again = h.iter().find(|x| x.0 == k).unwrap().clone();
+        h.push(again);
+        h
+    };
+    let mut bad: Vec<(&str, Headers)> = vec![
+        (
+            "another key",
+            ViewerKey::new().headers(&id, "10.0.0.7", "POST", "/api/login"),
+        ),
+        (
+            "no such record",
+            key.headers(&"0".repeat(32), "10.0.0.7", "POST", "/api/login"),
+        ),
+        ("too old", at(now - 65)),
+        ("too new", at(now + 65)),
+        ("another address", with("Wyrm-Client", "10.0.0.8")),
+        (
+            "the address in another form",
+            with("Wyrm-Client", "::ffff:10.0.0.7"),
+        ),
+        ("no address", login("desk.example")),
+        ("an address with a port", login("10.0.0.7:80")),
+        (
+            "another method",
+            key.headers(&id, "10.0.0.7", "GET", "/api/login"),
+        ),
+        (
+            "another path",
+            key.headers(&id, "10.0.0.7", "POST", "/api/me"),
+        ),
+        (
+            "a query",
+            key.headers(&id, "10.0.0.7", "POST", "/api/login?x=1"),
+        ),
+        ("the viewer twice", twice("Wyrm-Viewer")),
+        ("the client twice", twice("Wyrm-Client")),
+        ("no signature", with("Wyrm-Viewer", &format!("{id}.{now}."))),
+        ("not a header", with("Wyrm-Viewer", "x")),
+        ("one alone", login("10.0.0.7").split_off(1)),
+        ("the other alone", login("10.0.0.7")[..1].to_vec()),
+        (
+            "headers of a proxy",
+            vec![
+                ("X-Forwarded-For", "10.0.0.7".into()),
+                ("Forwarded", "for=10.0.0.7".into()),
+            ],
+        ),
+    ];
+    let direct = |r: (u16, ClientAddr), what: &str| {
+        assert_eq!(
+            (r.0, r.1.ip(), r.1.viewer()),
+            (401, ip("127.0.0.1"), None),
+            "{what}"
+        );
+    };
+    // each on its own user: the bound of an address over all users is 20
+    let more = bad.split_off(9);
+    for (what, h) in bad {
+        direct(env.failed_login(what, &h).await, what);
+    }
+    env.stop().await;
+
+    let env = Env::start(&dir, |_| ()).await;
+    for (what, h) in more {
+        direct(env.failed_login(what, &h).await, what);
+    }
+    env.stop().await;
+
+    // disabled, enabled again, removed
+    let env = Env::start(&dir, |_| ()).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let enabled = format!("/api/viewers/{id}/enabled");
+    let set = |on| Some(obj(vec![("enabled", Value::Bool(on))]));
+    env.http("POST", &enabled, Some(&admin), set(false)).await;
+    direct(
+        env.failed_login("off", &login("10.0.0.7")).await,
+        "disabled",
+    );
+    env.http("POST", &enabled, Some(&admin), set(true)).await;
+    let (_, from) = env.failed_login("on", &login("10.0.0.7")).await;
+    assert_eq!(from.viewer(), Some(raw));
+    env.http("DELETE", &format!("/api/viewers/{id}"), Some(&admin), None)
+        .await;
+    direct(
+        env.failed_login("gone", &login("10.0.0.7")).await,
+        "removed",
+    );
+    env.stop().await;
+}
+
+/// Decision 3: a viewer server that invents an address for each request is held by the count
+/// of its record, and only it.
+#[tokio::test(flavor = "multi_thread")]
+async fn invented_addresses_are_held_by_the_record() {
+    let dir = temp_dir("invented");
+    let env = Env::start(&dir, |_| ()).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let (key, other) = (ViewerKey::new(), ViewerKey::new());
+    let id = env.viewer_id(&admin, &key).await;
+    let other_id = env.viewer_id(&admin, &other).await;
+    for i in 0..160 {
+        let h = key.headers(&id, &format!("10.1.0.{i}"), "POST", "/api/login");
+        let (st, _) = env.failed_login("olena", &h).await;
+        assert_eq!(st, 401, "{i}");
+    }
+    let h = key.headers(&id, "10.2.0.1", "POST", "/api/login");
+    assert_eq!(env.failed_login("olena", &h).await.0, 429, "a new address");
+    let h = other.headers(&other_id, "10.2.0.1", "POST", "/api/login");
+    assert_eq!(env.failed_login("olena", &h).await.0, 401, "another server");
+    assert_eq!(env.failed_login("olena", &[]).await.0, 401, "no server");
+    env.stop().await;
 }

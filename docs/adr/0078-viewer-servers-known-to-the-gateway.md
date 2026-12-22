@@ -148,7 +148,7 @@ A header pair that does not hold (unknown, removed or disabled record, wrong key
 
 - A named loopback or unspecified address means the viewer server's own computer: the address of the connection is counted and audited.
 - The headers say whose address a request has and nothing else: no right, no session and no body depends on them. A pair replayed within its 60 s on the same method and target therefore only counts once more at the same address, and is accepted. The body is not signed.
-- Limits (failed log-ins, `/api/info`, challenges, renewals, sign-in starts): the named address as any address, and the record with 32 times the bound of an address (failed log-ins: 32 × 5 in 60 s). Both count every time; either refuses.
+- Limits (failed log-ins, `/api/info`, challenges, renewals, sign-in starts): the named address as any address, and the record with 32 times the bound of an address (failed log-ins: 32 × 5 in 60 s). A log-in counts at both. Of the other requests, one that the address's bound refuses does not count at the record (one browser does not use up the budget of the rest), and one that the record's bound refuses does not count at the address.
 - Audit: the address first as today, ` via=viewer:<id>` at the end of the detail.
 
 ### A session for one project
