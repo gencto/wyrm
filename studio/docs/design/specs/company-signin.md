@@ -17,6 +17,7 @@ The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`
 | LDAP only | switch + form; `Log in` primary | — |
 | OIDC only, `admins_only` | the OIDC button 56 high, and a link `Local administrator account` that opens the form for local accounts only | `SignInSsoOnly` |
 | `local: off` | no local tab, no link | — |
+| `local` of a newer gateway, a mode this Studio does not know | as `local: on`: the local form stays offered and nothing is said of administrators; the gateway enforces its rule, and its refusal shows as below | — |
 
 - **Kinds of account.** The switch decides `method` in `POST /api/login`. Its hint line says what to type: for LDAP, the Windows name with or without the domain; for local, *only administrators of <site> have local accounts*. The last kind used is remembered per gateway.
 - **OIDC button** → `POST /api/sso/<id>/start` → the system browser (desktop) or ASWebAuthenticationSession / Custom Tabs (mobile) → `SignInWaiting`: a spinner card with three steps (browser opened, waiting for the IdP, session), the line that Studio never sees the company password, `Open the browser again` and `Cancel`. The return comes to `wyrm-studio://sso` (mobile, macOS) or a loopback port (Windows, Linux) → `POST /api/sso/exchange` → Welcome.

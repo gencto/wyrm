@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$SessionState {
 
- String? get token; IList<SignInMethod> get signInMethods; LocalMode get localMode; IMap<String, String> get lastKind; bool get noRole; String? get account; String? get accountMethod; IList<String> get groups; AccessAsk? get access; bool get accessFailed;
+ String? get token; IList<SignInMethod> get signInMethods; LocalAccess get localMode; IMap<String, String> get lastKind; bool get noRole; String? get account; String? get accountMethod; IList<String> get groups; AccessAsk? get access; bool get accessFailed;
 /// Create a copy of SessionState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -51,7 +51,7 @@ abstract mixin class $SessionStateCopyWith<$Res>  {
   factory $SessionStateCopyWith(SessionState value, $Res Function(SessionState) _then) = _$SessionStateCopyWithImpl;
 @useResult
 $Res call({
- String? token, IList<SignInMethod> signInMethods, LocalMode localMode, IMap<String, String> lastKind, bool noRole, String? account, String? accountMethod, IList<String> groups, AccessAsk? access, bool accessFailed
+ String? token, IList<SignInMethod> signInMethods, LocalAccess localMode, IMap<String, String> lastKind, bool noRole, String? account, String? accountMethod, IList<String> groups, AccessAsk? access, bool accessFailed
 });
 
 
@@ -73,7 +73,7 @@ class _$SessionStateCopyWithImpl<$Res>
 token: freezed == token ? _self.token : token // ignore: cast_nullable_to_non_nullable
 as String?,signInMethods: null == signInMethods ? _self.signInMethods : signInMethods // ignore: cast_nullable_to_non_nullable
 as IList<SignInMethod>,localMode: null == localMode ? _self.localMode : localMode // ignore: cast_nullable_to_non_nullable
-as LocalMode,lastKind: null == lastKind ? _self.lastKind : lastKind // ignore: cast_nullable_to_non_nullable
+as LocalAccess,lastKind: null == lastKind ? _self.lastKind : lastKind // ignore: cast_nullable_to_non_nullable
 as IMap<String, String>,noRole: null == noRole ? _self.noRole : noRole // ignore: cast_nullable_to_non_nullable
 as bool,account: freezed == account ? _self.account : account // ignore: cast_nullable_to_non_nullable
 as String?,accountMethod: freezed == accountMethod ? _self.accountMethod : accountMethod // ignore: cast_nullable_to_non_nullable
@@ -104,12 +104,12 @@ $AccessAskCopyWith<$Res>? get access {
 
 
 class _SessionState implements SessionState {
-  const _SessionState({this.token, this.signInMethods = const IListConst([]), this.localMode = LocalMode.on, this.lastKind = const IMapConst({}), this.noRole = false, this.account, this.accountMethod, this.groups = const IListConst([]), this.access, this.accessFailed = false});
+  const _SessionState({this.token, this.signInMethods = const IListConst([]), this.localMode = LocalAccess.on, this.lastKind = const IMapConst({}), this.noRole = false, this.account, this.accountMethod, this.groups = const IListConst([]), this.access, this.accessFailed = false});
   
 
 @override final  String? token;
 @override@JsonKey() final  IList<SignInMethod> signInMethods;
-@override@JsonKey() final  LocalMode localMode;
+@override@JsonKey() final  LocalAccess localMode;
 @override@JsonKey() final  IMap<String, String> lastKind;
 @override@JsonKey() final  bool noRole;
 @override final  String? account;
@@ -150,7 +150,7 @@ abstract mixin class _$SessionStateCopyWith<$Res> implements $SessionStateCopyWi
   factory _$SessionStateCopyWith(_SessionState value, $Res Function(_SessionState) _then) = __$SessionStateCopyWithImpl;
 @override @useResult
 $Res call({
- String? token, IList<SignInMethod> signInMethods, LocalMode localMode, IMap<String, String> lastKind, bool noRole, String? account, String? accountMethod, IList<String> groups, AccessAsk? access, bool accessFailed
+ String? token, IList<SignInMethod> signInMethods, LocalAccess localMode, IMap<String, String> lastKind, bool noRole, String? account, String? accountMethod, IList<String> groups, AccessAsk? access, bool accessFailed
 });
 
 
@@ -172,7 +172,7 @@ class __$SessionStateCopyWithImpl<$Res>
 token: freezed == token ? _self.token : token // ignore: cast_nullable_to_non_nullable
 as String?,signInMethods: null == signInMethods ? _self.signInMethods : signInMethods // ignore: cast_nullable_to_non_nullable
 as IList<SignInMethod>,localMode: null == localMode ? _self.localMode : localMode // ignore: cast_nullable_to_non_nullable
-as LocalMode,lastKind: null == lastKind ? _self.lastKind : lastKind // ignore: cast_nullable_to_non_nullable
+as LocalAccess,lastKind: null == lastKind ? _self.lastKind : lastKind // ignore: cast_nullable_to_non_nullable
 as IMap<String, String>,noRole: null == noRole ? _self.noRole : noRole // ignore: cast_nullable_to_non_nullable
 as bool,account: freezed == account ? _self.account : account // ignore: cast_nullable_to_non_nullable
 as String?,accountMethod: freezed == accountMethod ? _self.accountMethod : accountMethod // ignore: cast_nullable_to_non_nullable

@@ -15,7 +15,9 @@ import 'attr_types.dart';
 
 part 'sign_in_types.freezed.dart';
 
-/// Who may log in with a local account (`store.rs` `LocalMode`). Closed.
+/// Who may log in with a local account (`store.rs` `LocalMode`), as an
+/// administrator reads and sets it. Closed; what `/api/info` tells a log-in
+/// page is [LocalAccess].
 enum LocalMode implements WireName {
   on('on'),
   adminsOnly('admins_only'),
@@ -26,6 +28,29 @@ enum LocalMode implements WireName {
   const LocalMode(this.wire);
 
   static LocalMode? fromWire(String s) => wireByName(values, s);
+}
+
+/// Who may log in with a local account, as `/api/info` `local` tells a
+/// log-in page. Open, unlike [LocalMode]: a mode of a newer gateway reads
+/// as [unknown], so the page still opens. The gateway enforces its rule
+/// whatever the page offers.
+enum LocalAccess {
+  on,
+  adminsOnly,
+  off,
+  unknown;
+
+  /// The mode named [s]; [unknown] for a name this client does not have.
+  static LocalAccess of(String s) => switch (LocalMode.fromWire(s)) {
+    final mode? => ofMode(mode),
+    null => unknown,
+  };
+
+  static LocalAccess ofMode(LocalMode mode) => switch (mode) {
+    LocalMode.on => on,
+    LocalMode.adminsOnly => adminsOnly,
+    LocalMode.off => off,
+  };
 }
 
 /// The kind of a sign-in method (`store.rs` `MethodKind`). Closed.

@@ -102,7 +102,7 @@ void main() {
           'local': const VStr('admins_only'),
         }),
       );
-      expect(i.local, LocalMode.adminsOnly);
+      expect(i.local, LocalAccess.adminsOnly);
       expect(
         i.signIn.single,
         const SignInOption(
@@ -125,7 +125,7 @@ void main() {
       expect((i.caFp, i.ca, i.pair), (null, null, null));
       expect(i.names, isEmpty);
       expect(i.signIn, isEmpty);
-      expect(i.local, LocalMode.on);
+      expect(i.local, LocalAccess.on);
       for (final k in [
         'site',
         'version',

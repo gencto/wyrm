@@ -23,6 +23,8 @@ class SetLocalModeAction extends Action with WaitingAction {
     );
     final read = await signInAdminRead(this);
     // The log-in page of this gateway follows it at once.
-    return read.copyWith.session(localMode: read.signInAdmin.local);
+    return read.copyWith.session(
+      localMode: LocalAccess.ofMode(read.signInAdmin.local),
+    );
   }
 }

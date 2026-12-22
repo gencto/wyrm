@@ -69,14 +69,14 @@ class _Read with Selectors, WaitingGiven {
 void main() {
   const gw = 'http://a:8445';
 
-  GatewayInfo infoWith(List<SignInOption> signIn, [LocalMode? local]) =>
+  GatewayInfo infoWith(List<SignInOption> signIn, [LocalAccess? local]) =>
       GatewayInfo(
         site: 'plant',
         version: '0.1.0',
         tls: false,
         devices: const DevicePolicy(enabled: true),
         signIn: signIn,
-        local: local ?? LocalMode.on,
+        local: local ?? LocalAccess.on,
       );
 
   const oidc = SignInOption(
@@ -120,7 +120,7 @@ void main() {
   group('the methods of the gateway', () {
     test('a probe reads sign_in and local of /api/info', () async {
       final login = FakeLogin()
-        ..info_ = infoWith([oidc, ldap], LocalMode.adminsOnly);
+        ..info_ = infoWith([oidc, ldap], LocalAccess.adminsOnly);
       final s = fakeStore(login: login);
       await s.dispatchAndWait(SetGatewayAction(gw));
 
@@ -132,7 +132,7 @@ void main() {
       expect(methods[0].mark, SignInMark.microsoft);
       expect(methods[1].kind, SignInMethodKind.ldap);
       expect(methods[1].label, 'Plant directory');
-      expect(s.state.session.localMode, LocalMode.adminsOnly);
+      expect(s.state.session.localMode, LocalAccess.adminsOnly);
     });
 
     test('a gateway without /api/info offers none', () async {
@@ -146,7 +146,7 @@ void main() {
       await s.dispatchAndWait(ProbeGatewayAction());
 
       expect(s.state.session.signInMethods, isEmpty);
-      expect(s.state.session.localMode, LocalMode.on);
+      expect(s.state.session.localMode, LocalAccess.on);
     });
 
     test('a kind of a newer gateway is a method this Studio cannot use, '
@@ -1069,7 +1069,7 @@ void main() {
 
       expect(session.signIn.local, LocalMode.adminsOnly);
       expect(s.state.signInAdmin.local, LocalMode.adminsOnly);
-      expect(s.state.session.localMode, LocalMode.adminsOnly);
+      expect(s.state.session.localMode, LocalAccess.adminsOnly);
     });
 
     test('answers a request: give with a time, decline', () async {

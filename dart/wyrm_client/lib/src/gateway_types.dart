@@ -154,7 +154,7 @@ abstract class GatewayInfo with _$GatewayInfo {
     @Default(<SignInOption>[]) List<SignInOption> signIn,
 
     /// Who may log in with a local account.
-    @Default(LocalMode.on) LocalMode local,
+    @Default(LocalAccess.on) LocalAccess local,
 
     /// What the gateway serves that a client asks for only when told.
     @Default(GatewayFeatures()) GatewayFeatures features,
@@ -183,7 +183,7 @@ abstract class GatewayInfo with _$GatewayInfo {
         'GatewayInfo.devices',
       ),
       signIn: m.listOr('sign_in', SignInOption.fromValue),
-      local: m.nameOr('local', LocalMode.values, LocalMode.on),
+      local: LocalAccess.of(m.strOr('local', LocalMode.on.wire)),
       features: m.has('features')
           ? GatewayFeatures.fromValue(
               VMap(m.map('features').fields),

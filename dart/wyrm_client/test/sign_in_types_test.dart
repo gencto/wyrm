@@ -86,7 +86,7 @@ void main() {
     test('an older gateway has no method and local accounts for all', () {
       final i = GatewayInfo.fromValue(VMap(base));
       expect(i.signIn, isEmpty);
-      expect(i.local, LocalMode.on);
+      expect(i.local, LocalAccess.on);
     });
 
     test('the methods in order and the local mode', () {
@@ -123,14 +123,22 @@ void main() {
         // older than `reauth_days` names no number
         SignInOption(id: 'corp', kind: SourceKind.ldap, label: 'CORP'),
       ]);
-      expect(i.local, LocalMode.adminsOnly);
+      expect(i.local, LocalAccess.adminsOnly);
     });
 
-    test('a mode that is none is refused by its field', () {
+    test('a mode this client does not know is unknown (#269); one that is '
+        'no text is refused by its field', () {
+      final i = GatewayInfo.fromValue(
+        VMap({...base, 'local': const VStr('sometimes')}),
+      );
+      expect(i.local, LocalAccess.unknown);
+      expect(i.site, isNotEmpty);
+      expect(LocalAccess.values.map((a) => a.name), [
+        for (final m in LocalMode.values) LocalAccess.ofMode(m).name,
+        'unknown',
+      ]);
       expect(
-        () => GatewayInfo.fromValue(
-          VMap({...base, 'local': const VStr('sometimes')}),
-        ),
+        () => GatewayInfo.fromValue(VMap({...base, 'local': const VInt(1)})),
         throwsA(_decodeError('GatewayInfo.local')),
       );
     });

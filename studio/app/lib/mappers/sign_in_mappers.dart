@@ -10,7 +10,7 @@ import 'package:models/sign_in_method_kind.dart';
 import 'package:models/sso_step.dart';
 import 'package:ui/pages/log_in_data.dart';
 import 'package:wyrm_client/wyrm_client.dart'
-    show AccessAsk, AccessAskState, AccessRequestState, LocalMode, SsoPurpose;
+    show AccessAsk, AccessAskState, AccessRequestState, LocalAccess, SsoPurpose;
 
 import 'icon_mappers.dart';
 
@@ -22,11 +22,15 @@ import 'icon_mappers.dart';
 /// A request for access this old may be made again.
 const askAgainAfter = Duration(days: 7);
 
-extension LocalModeAccounts on LocalMode {
+extension LocalAccessAccounts on LocalAccess {
   LocalAccounts get accounts => switch (this) {
-    LocalMode.on => .everyone,
-    LocalMode.adminsOnly => .adminsOnly,
-    LocalMode.off => .off,
+    LocalAccess.on => .everyone,
+    LocalAccess.adminsOnly => .adminsOnly,
+    LocalAccess.off => .off,
+    // A mode of a newer gateway: the way in stays, and the page claims
+    // nothing about who may use it. The gateway refuses whom it does not
+    // let in, and the page says so.
+    LocalAccess.unknown => .everyone,
   };
 }
 

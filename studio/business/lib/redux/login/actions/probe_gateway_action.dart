@@ -54,7 +54,7 @@ class ProbeGatewayAction extends Action with WaitingAction {
           for (final o in info?.signIn ?? const <SignInOption>[])
             signInMethodOf(o),
         ].lock,
-        localMode: info?.local ?? LocalMode.on,
+        localMode: info?.local ?? LocalAccess.on,
       ),
     );
   }

@@ -54,7 +54,7 @@ void main() {
                 icon: SignInIcon.directory,
               ),
             ],
-            local: LocalMode.adminsOnly,
+            local: LocalAccess.adminsOnly,
           ),
         )..put(
           (a) => a.copyWith.login(gateway: gw, user: user, password: password),

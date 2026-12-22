@@ -152,6 +152,7 @@ import 'package:wyrm_client/wyrm_client.dart'
         GatewayUserDetail,
         HandRole,
         IdentityAttr,
+        LocalAccess,
         LocalMode,
         Perm,
         RefusalFacts,
@@ -2195,7 +2196,7 @@ extension type SelectSession(AppState _state) {
   IList<SignInMethod> get signInMethods => _state.session.signInMethods;
 
   /// Returns localMode
-  LocalMode get localMode => _state.session.localMode;
+  LocalAccess get localMode => _state.session.localMode;
 
   /// Returns lastKind
   IMap<String, String> get lastKind => _state.session.lastKind;

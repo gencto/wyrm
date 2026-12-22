@@ -174,7 +174,7 @@ String? signInKindOf(AppState state) {
   if (ldap.isEmpty) {
     return null;
   }
-  final local = state.session.localMode != LocalMode.off;
+  final local = state.session.localMode != LocalAccess.off;
   bool offered(String? id) => (id == localMethod && local) || ldap.contains(id);
   final origin = parseGateways(state.login.gateway ?? '').firstOrNull?.origin;
   final last = origin == null ? null : state.session.lastKind[origin];

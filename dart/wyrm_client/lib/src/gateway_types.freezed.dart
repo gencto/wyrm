@@ -24,7 +24,7 @@ mixin _$GatewayInfo {
  Uint8List? get ca;/// The DNS and IP names of the gateway's certificate.
  List<String> get names; DevicePolicy get devices;/// The company sign-in methods in the order to offer them (ADR 0060).
  List<SignInOption> get signIn;/// Who may log in with a local account.
- LocalMode get local;/// What the gateway serves that a client asks for only when told.
+ LocalAccess get local;/// What the gateway serves that a client asks for only when told.
  GatewayFeatures get features;
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
@@ -61,7 +61,7 @@ abstract mixin class $GatewayInfoCopyWith<$Res>  {
   factory $GatewayInfoCopyWith(GatewayInfo value, $Res Function(GatewayInfo) _then) = _$GatewayInfoCopyWithImpl;
 @useResult
 $Res call({
- String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalMode local, GatewayFeatures features
+ String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalAccess local, GatewayFeatures features
 });
 
 
@@ -93,7 +93,7 @@ as Uint8List?,names: null == names ? _self.names : names // ignore: cast_nullabl
 as List<String>,devices: null == devices ? _self.devices : devices // ignore: cast_nullable_to_non_nullable
 as DevicePolicy,signIn: null == signIn ? _self.signIn : signIn // ignore: cast_nullable_to_non_nullable
 as List<SignInOption>,local: null == local ? _self.local : local // ignore: cast_nullable_to_non_nullable
-as LocalMode,features: null == features ? _self.features : features // ignore: cast_nullable_to_non_nullable
+as LocalAccess,features: null == features ? _self.features : features // ignore: cast_nullable_to_non_nullable
 as GatewayFeatures,
   ));
 }
@@ -197,7 +197,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalMode local,  GatewayFeatures features)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayInfo() when $default != null:
 return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features);case _:
@@ -218,7 +218,7 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalMode local,  GatewayFeatures features)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayInfo():
 return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features);case _:
@@ -238,7 +238,7 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalMode local,  GatewayFeatures features)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayInfo() when $default != null:
 return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features);case _:
@@ -253,7 +253,7 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 
 
 class _GatewayInfo extends GatewayInfo {
-  const _GatewayInfo({required this.site, required this.version, required this.tls, this.role = GatewayRole.active, this.pair,  List<String> up = const <String>[], this.minStudio = '0', this.caFp, this.ca,  List<String> names = const <String>[], this.devices = const DevicePolicy(),  List<SignInOption> signIn = const <SignInOption>[], this.local = LocalMode.on, this.features = const GatewayFeatures()}): _up = up,_names = names,_signIn = signIn,super._();
+  const _GatewayInfo({required this.site, required this.version, required this.tls, this.role = GatewayRole.active, this.pair,  List<String> up = const <String>[], this.minStudio = '0', this.caFp, this.ca,  List<String> names = const <String>[], this.devices = const DevicePolicy(),  List<SignInOption> signIn = const <SignInOption>[], this.local = LocalAccess.on, this.features = const GatewayFeatures()}): _up = up,_names = names,_signIn = signIn,super._();
   
 
 @override final  String site;
@@ -298,7 +298,7 @@ class _GatewayInfo extends GatewayInfo {
 }
 
 /// Who may log in with a local account.
-@override@JsonKey() final  LocalMode local;
+@override@JsonKey() final  LocalAccess local;
 /// What the gateway serves that a client asks for only when told.
 @override@JsonKey() final  GatewayFeatures features;
 
@@ -334,7 +334,7 @@ abstract mixin class _$GatewayInfoCopyWith<$Res> implements $GatewayInfoCopyWith
   factory _$GatewayInfoCopyWith(_GatewayInfo value, $Res Function(_GatewayInfo) _then) = __$GatewayInfoCopyWithImpl;
 @override @useResult
 $Res call({
- String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalMode local, GatewayFeatures features
+ String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalAccess local, GatewayFeatures features
 });
 
 
@@ -366,7 +366,7 @@ as Uint8List?,names: null == names ? _self._names : names // ignore: cast_nullab
 as List<String>,devices: null == devices ? _self.devices : devices // ignore: cast_nullable_to_non_nullable
 as DevicePolicy,signIn: null == signIn ? _self._signIn : signIn // ignore: cast_nullable_to_non_nullable
 as List<SignInOption>,local: null == local ? _self.local : local // ignore: cast_nullable_to_non_nullable
-as LocalMode,features: null == features ? _self.features : features // ignore: cast_nullable_to_non_nullable
+as LocalAccess,features: null == features ? _self.features : features // ignore: cast_nullable_to_non_nullable
 as GatewayFeatures,
   ));
 }

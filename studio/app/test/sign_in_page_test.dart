@@ -39,7 +39,7 @@ void main() {
     icon: SignInIcon.directory,
   );
 
-  GatewayInfo info(List<SignInOption> signIn, LocalMode local) => GatewayInfo(
+  GatewayInfo info(List<SignInOption> signIn, LocalAccess local) => GatewayInfo(
     site: 'plant',
     version: '0.1.0',
     tls: true,
@@ -65,7 +65,7 @@ void main() {
 
   LogInApp appWith(
     List<SignInOption> signIn, [
-    LocalMode local = LocalMode.adminsOnly,
+    LocalAccess local = LocalAccess.adminsOnly,
   ]) => LogInApp(info: info(signIn, local))..put(form);
 
   Future<void> press(WidgetTester t, LogInApp app, Finder what) async {
@@ -78,7 +78,7 @@ void main() {
   testWidgets('a gateway without company sign-in keeps the plain form', (
     t,
   ) async {
-    final app = appWith(const [], LocalMode.on);
+    final app = appWith(const [], LocalAccess.on);
     await app.pumpLogIn(t);
 
     expect(find.byType(SsoButton), findsNothing);
@@ -165,12 +165,29 @@ void main() {
   });
 
   testWidgets('local: off has no local tab and no link', (t) async {
-    final app = appWith(const [oidc], LocalMode.off);
+    final app = appWith(const [oidc], LocalAccess.off);
     await app.pumpLogIn(t);
 
     expect(find.text('Local administrator account'), findsNothing);
     expect(find.text('Local account'), findsNothing);
     expect(find.byType(LogInButton), findsNothing);
+  });
+
+  testWidgets('a local mode of a newer gateway: the local form is offered '
+      'and nothing is said of administrators (#269)', (t) async {
+    final app = appWith(const [oidc], LocalAccess.unknown);
+    await app.pumpLogIn(t);
+
+    expect(find.byType(SsoButton), findsOneWidget);
+    expect(find.textContaining('dministrator'), findsNothing);
+    await press(t, app, find.text('Local account'));
+    expect(find.byType(LogInButton), findsOneWidget);
+
+    // the gateway keeps its rule, and the page says it
+    app.login.error = refusal('local_not_allowed');
+    await press(t, app, find.byType(LogInButton));
+    expect(app.store.state.login.failure, LoginFailure.localNotAllowed);
+    expect(app.store.state.session.token, isNull);
   });
 
   testWidgets('the company button opens the browser and waits; Open the '

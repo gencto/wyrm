@@ -10,7 +10,7 @@ abstract class SessionState with _$SessionState {
   const factory SessionState({
     String? token,
     @Default(IListConst([])) IList<SignInMethod> signInMethods,
-    @Default(LocalMode.on) LocalMode localMode,
+    @Default(LocalAccess.on) LocalAccess localMode,
     @Default(IMapConst({})) IMap<String, String> lastKind,
     @Default(false) bool noRole,
     String? account,
