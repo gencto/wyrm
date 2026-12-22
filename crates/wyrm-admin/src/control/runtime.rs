@@ -233,9 +233,8 @@ impl Control {
             };
             secret::write_private_under(root, &rel(PeerFile::Ca), d.ca_pem.as_bytes())?;
             secret::write_private_under(root, &rel(PeerFile::Cert), d.cert_pem.as_bytes())?;
-            let key = self.secrets.for_link(&peer_secret(&d.site));
-            if let Some(k) = key.get(PEER_KEY) {
-                secret::write_private_under(root, &rel(PeerFile::Key), k)?;
+            if let Some(k) = self.secrets.own(OwnSecret::PeerKey(&d.site)) {
+                secret::write_private_under(root, &rel(PeerFile::Key), &k)?;
             }
         }
         if tls {

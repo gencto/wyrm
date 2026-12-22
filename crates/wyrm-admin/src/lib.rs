@@ -22,6 +22,7 @@ pub mod release;
 pub mod restore_point;
 pub mod secret;
 pub mod secrets;
+pub mod stores;
 pub mod supervisor;
 
 pub use control::backups::{BackupConfig, LinkBackup, SendLink};

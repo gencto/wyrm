@@ -239,6 +239,55 @@ impl SecretStore {
     pub fn for_link(&self, link: &str) -> BTreeMap<String, Zeroizing<Vec<u8>>> {
         self.lock().get(link).cloned().unwrap_or_default()
     }
+
+    /// A secret of the broker's own, when it is there.
+    pub fn own(&self, secret: OwnSecret<'_>) -> Option<Zeroizing<Vec<u8>>> {
+        self.lock()
+            .get(&secret.entry())
+            .and_then(|m| m.get(secret.name()))
+            .cloned()
+    }
+
+    /// [`Self::set`] for a secret of the broker's own.
+    pub fn set_own(&self, secret: OwnSecret<'_>, value: &[u8]) -> Result<(), Error> {
+        self.set(&secret.entry(), secret.name(), value)
+    }
+
+    /// [`Self::remove`] for a secret of the broker's own.
+    pub fn remove_own(&self, secret: OwnSecret<'_>) -> Result<bool, Error> {
+        self.remove(&secret.entry(), secret.name())
+    }
+}
+
+/// A secret the broker keeps for itself. Its entry in the store is no
+/// link's: an entry name with `:` is no link id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnSecret<'a> {
+    /// Our private key for the certificate the upstream site issued us.
+    PeerKey(&'a str),
+    /// The token for an upstream site's enrollment, until it is used.
+    PeerToken(&'a str),
+    /// The seed of the backup sender key.
+    BackupSender,
+}
+
+impl OwnSecret<'_> {
+    /// The store entry the secret is kept in (`peer:<site>` holds both
+    /// secrets of an upstream site).
+    pub fn entry(self) -> String {
+        match self {
+            OwnSecret::PeerKey(site) | OwnSecret::PeerToken(site) => format!("peer:{site}"),
+            OwnSecret::BackupSender => "broker:backup-sender".to_owned(),
+        }
+    }
+
+    /// The secret's name in its entry.
+    fn name(self) -> &'static str {
+        match self {
+            OwnSecret::PeerKey(_) | OwnSecret::BackupSender => "key",
+            OwnSecret::PeerToken(_) => "token",
+        }
+    }
 }
 
 /// Names that say a value is a secret.

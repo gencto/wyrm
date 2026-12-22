@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-use wyrm_admin::control::broker_update::{guard_fresh, stage, ORDER_PART, STATE_STORES};
+use wyrm_admin::control::broker_update::{guard_fresh, stage, ORDER_PART};
 use wyrm_admin::release::{self, Identity, Layout, UpdateFile};
+use wyrm_admin::stores::ControlStore;
 use wyrm_admin::{UpdateConfig, UpdateMode};
 use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
@@ -215,11 +216,11 @@ pub struct TestBuild {
 pub fn identity(test: Option<&TestBuild>) -> Identity {
     let mut id = release::built();
     id.schemas.insert(
-        "users".to_owned(),
+        ControlStore::Users.name().to_owned(),
         <wyrm_gateway::users::UserDb as wyrm_state::State>::SCHEMA,
     );
     id.schemas.insert(
-        "flows".to_owned(),
+        ControlStore::Flows.name().to_owned(),
         <wyrm_flow::store::FlowStore as wyrm_state::State>::SCHEMA,
     );
     if let Some(t) = test {
@@ -240,17 +241,26 @@ pub fn identity(test: Option<&TestBuild>) -> Identity {
 pub fn check_state(dir: &Path) -> Result<Vec<String>, StateCheckError> {
     use wyrm_state::Store;
     let mut done = Vec::new();
-    for (store, key_file) in STATE_STORES {
+    for which in ControlStore::COPIED {
+        let store = which.dir();
         let at = dir.join(store);
         if !at.is_dir() {
             continue;
         }
-        let key = crate::read_key(&dir.join(key_file))?;
-        let lsn = match store {
-            "state" => Store::<wyrm_admin::registry::Registry>::open(&at, &key).map(|s| s.lsn()),
-            "audit" => Store::<wyrm_admin::audit::AuditLog>::open(&at, &key).map(|s| s.lsn()),
-            "flows/state" => Store::<wyrm_flow::store::FlowStore>::open(&at, &key).map(|s| s.lsn()),
-            _ => Store::<wyrm_gateway::users::UserDb>::open(&at, &key).map(|s| s.lsn()),
+        let key = crate::read_key(&dir.join(which.key_file()))?;
+        let lsn = match which {
+            ControlStore::Registry => {
+                Store::<wyrm_admin::registry::Registry>::open(&at, &key).map(|s| s.lsn())
+            }
+            ControlStore::Audit => {
+                Store::<wyrm_admin::audit::AuditLog>::open(&at, &key).map(|s| s.lsn())
+            }
+            ControlStore::Flows => {
+                Store::<wyrm_flow::store::FlowStore>::open(&at, &key).map(|s| s.lsn())
+            }
+            ControlStore::Users => {
+                Store::<wyrm_gateway::users::UserDb>::open(&at, &key).map(|s| s.lsn())
+            }
         }
         .map_err(|source| StateCheckError::Store { store, source })?;
         done.push(format!("{store}: {lsn} records"));

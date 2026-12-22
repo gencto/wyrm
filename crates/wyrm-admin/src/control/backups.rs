@@ -749,23 +749,12 @@ impl Drop for RunningJob {
     }
 }
 
-/// The control-plane WALs of a backup: section file directory, directory
-/// under `data_dir`, HMAC key file, name in `schemas`. The standby's three
-/// ([`replication::STORES`]) and the audit journal, which a standby keeps
-/// of its own.
-pub(super) fn wal_stores() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
-    let mut v: Vec<_> = replication::STORES
-        .iter()
-        .map(|(name, dir, key)| {
-            let schema = match *name {
-                "state" => "registry",
-                other => other,
-            };
-            (*name, *dir, *key, schema)
-        })
-        .collect();
-    v.push(("audit", "audit", "state.key", "audit"));
-    v
+/// The control-plane WALs of a backup: the standby's three
+/// ([`ControlStore::FOLLOWED`]) and the audit journal, which a standby keeps
+/// of its own. A store's directory in the section is its
+/// [`wire`](ControlStore::wire) name.
+pub(super) fn wal_stores() -> &'static [ControlStore] {
+    ControlStore::ALL
 }
 
 /// Key files of the `keys` section, relative to `data_dir`: the key bundle
@@ -1127,7 +1116,7 @@ impl Control {
             let bytes = match s {
                 SectionName::Control => wal_stores()
                     .iter()
-                    .map(|(_, dir, _, _)| dir_bytes(&d.join(dir)))
+                    .map(|s| dir_bytes(&d.join(s.dir())))
                     .sum(),
                 SectionName::Keys => {
                     key_files().iter().map(|f| len(d.join(f))).sum::<u64>()
@@ -1409,7 +1398,8 @@ impl Control {
     fn stage_control(&self, st: &Stager) -> Result<StagedSection, BackupError> {
         let d = &self.cfg.data_dir;
         let mut s = StagedSection::new(SectionName::Control);
-        for (name, dir, key_file, _) in wal_stores() {
+        for store in wal_stores() {
+            let (name, dir, key_file) = (store.wire(), store.dir(), store.key_file());
             let src = d.join(dir);
             if !src.is_dir() {
                 continue;
@@ -2825,9 +2815,9 @@ mod tests {
 
     #[test]
     fn the_stores_of_a_backup_are_the_standbys_and_the_audit() {
-        let names: Vec<&str> = wal_stores().iter().map(|s| s.0).collect();
+        let names: Vec<&str> = wal_stores().iter().map(|s| s.wire()).collect();
         assert_eq!(names, ["state", "flows", "users", "audit"]);
-        assert!(wal_stores().iter().any(|s| s.3 == "registry"));
+        assert!(wal_stores().contains(&ControlStore::Registry));
         assert!(key_files().contains(&"pki/ca.key") && key_files().contains(&"flows/flow.key"));
     }
 

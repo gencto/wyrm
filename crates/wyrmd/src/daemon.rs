@@ -75,11 +75,11 @@ fn control_config(
             config: cfg.config_file.as_deref().and_then(masked_config),
             schemas: BTreeMap::from([
                 (
-                    "users".to_owned(),
+                    wyrm_admin::stores::ControlStore::Users.name().to_owned(),
                     <wyrm_gateway::users::UserDb as wyrm_state::State>::SCHEMA,
                 ),
                 (
-                    "flows".to_owned(),
+                    wyrm_admin::stores::ControlStore::Flows.name().to_owned(),
                     <wyrm_flow::store::FlowStore as wyrm_state::State>::SCHEMA,
                 ),
             ]),
@@ -110,7 +110,7 @@ fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
     }
     // The broker storage owns this id since spec 0.2.2 (ADR 0017): a link
     // stored under it would share its audit records, overlays and logs.
-    if ctl.registry().links.contains_key(STORAGE_LINK) {
+    if ctl.registry().has_link(STORAGE_LINK) {
         return Err(format!(
             "a link with id {STORAGE_LINK:?} exists; the id belongs to the broker storage since spec 0.2.2 (ADR 0017): remove the link with the previous wyrmd first"
         )
@@ -118,21 +118,21 @@ fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
     }
     // The same for the embedded scheduler (ADR 0022): it would also share
     // `downstream/scheduler`.
-    if ctl.registry().links.contains_key(SCHEDULER_LINK) {
+    if ctl.registry().has_link(SCHEDULER_LINK) {
         return Err(format!(
             "a link with id {SCHEDULER_LINK:?} exists; the id belongs to the embedded scheduler (ADR 0022): remove the link with the previous wyrmd first"
         )
         .into());
     }
     // And for the embedded DQL link (ADR 0025): `downstream/dql`.
-    if ctl.registry().links.contains_key(DQL_LINK) {
+    if ctl.registry().has_link(DQL_LINK) {
         return Err(format!(
             "a link with id {DQL_LINK:?} exists; the id belongs to the embedded DQL link (ADR 0025): remove the link with the previous wyrmd first"
         )
         .into());
     }
     // And for the embedded alarm link (ADR 0034): `downstream/alarm`.
-    if ctl.registry().links.contains_key(ALARM_LINK) {
+    if ctl.registry().has_link(ALARM_LINK) {
         return Err(format!(
             "a link with id {ALARM_LINK:?} exists; the id belongs to the embedded alarm link (ADR 0034): remove the link with the previous wyrmd first"
         )

@@ -597,10 +597,9 @@ enum Place {
     /// A key file, `secrets.bin` or a link's token: its path under
     /// `data_dir`, one of a closed list.
     Key(String),
-    /// A file of the WAL store `name`, kept in `dir` under `data_dir`.
+    /// A file of the WAL store `store`.
     Wal {
-        name: &'static str,
-        dir: &'static str,
+        store: ControlStore,
         file: String,
     },
     /// Under `flows/artifacts`.
@@ -672,17 +671,10 @@ fn place_of(path: &str) -> Result<Place, NoPlace> {
             }
             Place::Key(rel)
         }
-        ["control", store, file] => {
-            let (name, dir, _, _) = wal_stores()
-                .into_iter()
-                .find(|(name, ..)| name == store)
-                .ok_or_else(refuse)?;
-            Place::Wal {
-                name,
-                dir,
-                file: plain_segment(file).map_err(|_| refuse())?.to_owned(),
-            }
-        }
+        ["control", store, file] => Place::Wal {
+            store: ControlStore::from_wire(store).ok_or_else(refuse)?,
+            file: plain_segment(file).map_err(|_| refuse())?.to_owned(),
+        },
         ["dataflows", "artifacts", rest @ ..] => {
             Place::Artifact(plain_rel(rest).map_err(|_| refuse())?)
         }
@@ -1320,13 +1312,13 @@ impl Control {
         if manifest.section(SectionName::Control).is_some() {
             let mut registry = false;
             for (path, place) in &places {
-                let Place::Wal { name, file, .. } = place else {
+                let Place::Wal { store, file } = place else {
                     continue;
                 };
                 if wyrm_state::segment_first_lsn(file).is_none() {
                     return Err(ControlError::NotSegment { path: path.clone() }.into());
                 }
-                registry |= *name == "state";
+                registry |= *store == ControlStore::Registry;
             }
             if !registry {
                 return Err(ControlError::NoRegistry.into());
@@ -1651,17 +1643,20 @@ impl Staging<'_> {
         let c = self.c;
         let (data, tmp) = (&self.data, self.tmp);
         let state_key_replaced = keys && c.keys_differ.iter().any(|f| f == "state.key");
-        for (name, dir, key_file, _) in wal_stores() {
-            let wanted = match name {
-                "flows" => self.has(SectionName::Control) || self.has(SectionName::Dataflows),
-                "audit" => self.has(SectionName::Control) && state_key_replaced,
-                _ => self.has(SectionName::Control),
+        for &store in wal_stores() {
+            let (name, dir, key_file) = (store.wire(), store.dir(), store.key_file());
+            let wanted = match store {
+                ControlStore::Flows => {
+                    self.has(SectionName::Control) || self.has(SectionName::Dataflows)
+                }
+                ControlStore::Audit => self.has(SectionName::Control) && state_key_replaced,
+                ControlStore::Registry | ControlStore::Users => self.has(SectionName::Control),
             };
             let files: Vec<(&String, &String)> = c
                 .places
                 .iter()
                 .filter_map(|(p, place)| match place {
-                    Place::Wal { name: n, file, .. } if *n == name => Some((p, file)),
+                    Place::Wal { store: s, file } if *s == store => Some((p, file)),
                     _ => None,
                 })
                 .collect();

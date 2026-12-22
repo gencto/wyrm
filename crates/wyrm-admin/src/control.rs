@@ -21,6 +21,8 @@ use crate::registry::{
     Registry, TokenDef,
 };
 use crate::secret::{self, CertFiles, Error, Pki};
+use crate::secrets::OwnSecret;
+use crate::stores::ControlStore;
 use crate::supervisor::{ProcSpec, ProcState, Supervisor};
 use actions::{
     AddOutput, AddToken, AddUpstream, Approve, ApproveBroker, AuditTail, Authorize, Deauthorize,

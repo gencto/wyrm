@@ -1196,6 +1196,11 @@ pub struct Registry {
 pub const LINK_HISTORY: usize = 10;
 
 impl Registry {
+    /// Whether a link with this id is stored.
+    pub fn has_link(&self, id: &str) -> bool {
+        self.links.contains_key(id)
+    }
+
     /// A profile by name: built-in or stored.
     pub fn profile(&self, name: &str) -> Option<ProfileDef> {
         if let Some((_, p)) = profile::builtins().into_iter().find(|(n, _)| *n == name) {

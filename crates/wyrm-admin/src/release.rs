@@ -17,6 +17,7 @@
 //! * **`update.json`** in `data_dir` is the state of one update: written by
 //!   the version that starts it, read by the new version and by the guard.
 
+use crate::stores::ControlStore;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -117,8 +118,14 @@ pub fn built() -> Identity {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         target: target(),
         schemas: BTreeMap::from([
-            ("registry".to_owned(), crate::registry::Registry::SCHEMA),
-            ("audit".to_owned(), crate::audit::AuditLog::SCHEMA),
+            (
+                ControlStore::Registry.name().to_owned(),
+                crate::registry::Registry::SCHEMA,
+            ),
+            (
+                ControlStore::Audit.name().to_owned(),
+                crate::audit::AuditLog::SCHEMA,
+            ),
         ]),
         replication: REPLICATION_PROTOCOL,
     }

@@ -573,14 +573,6 @@ fn asset_url(channel: &str, asset: &Asset) -> Result<String, ChannelUrlError> {
     ))
 }
 
-/// The control-plane WAL stores and their key files, relative to `data_dir`.
-pub const STATE_STORES: [(&str, &str); 4] = [
-    ("state", "state.key"),
-    ("audit", "state.key"),
-    ("flows/state", "flows.key"),
-    ("gateway/users", "gateway/hmac.key"),
-];
-
 /// A copy of the control plane of `data_dir` in the new private directory
 /// `dest`, laid out as a `data_dir`: each WAL as of one sequence number
 /// ([`wyrm_state::replicate::copy_to`]) and the key file it is checked
@@ -591,7 +583,8 @@ pub fn state_copy(data_dir: &Path, dest: &Path) -> Result<(), StateCopyError> {
         std::fs::remove_dir_all(dest).map_err(at(dest))?;
     }
     super::backups::make_private_dir(dest)?;
-    for (dir, key_file) in STATE_STORES {
+    for store in ControlStore::COPIED {
+        let (dir, key_file) = (store.dir(), store.key_file());
         let src = data_dir.join(dir);
         if !src.is_dir() {
             continue;

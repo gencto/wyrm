@@ -27,10 +27,6 @@ use super::*;
 use ed25519_dalek::SigningKey;
 use wyrm_core::decode::{DecodeError, Record};
 
-/// The name the sender key is kept under in the secret store (no link id:
-/// `:` is in no segment).
-const SENDER_STORE: &str = "broker:backup-sender";
-const SENDER_KEY: &str = "key";
 /// The `sub` of every token the sender key signs; the file-store link's
 /// audit and the owner of its uploads.
 pub const SENDER_SUBJECT: &str = "broker:backup";
@@ -114,9 +110,9 @@ pub enum SendError {
 impl Control {
     /// The backup sender key, made once.
     fn sender_seed(&self) -> Result<SigningKey, SenderKeyError> {
-        let stored = self.secrets.for_link(SENDER_STORE);
-        if let Some(seed) = stored
-            .get(SENDER_KEY)
+        if let Some(seed) = self
+            .secrets
+            .own(OwnSecret::BackupSender)
             .and_then(|raw| <[u8; 32]>::try_from(&raw[..]).ok())
         {
             return Ok(SigningKey::from_bytes(&seed));
@@ -124,7 +120,7 @@ impl Control {
         let mut seed = zeroize::Zeroizing::new([0u8; 32]);
         wyrm_core::rand::fill(&mut seed[..]).map_err(SenderKeyError::Random)?;
         self.secrets
-            .set(SENDER_STORE, SENDER_KEY, &seed[..])
+            .set_own(OwnSecret::BackupSender, &seed[..])
             .map_err(SenderKeyError::Store)?;
         info!("backup sender key created");
         Ok(SigningKey::from_bytes(&seed))
@@ -870,6 +866,6 @@ mod tests {
         // no list: no key is made, nobody trusts one
         let none = super::super::tests::control("send-off", false, |_| {});
         assert!(none.backup_sender_key("files").is_none());
-        assert!(none.secrets.for_link(SENDER_STORE).is_empty());
+        assert!(none.secrets.own(OwnSecret::BackupSender).is_none());
     }
 }

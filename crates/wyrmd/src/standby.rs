@@ -38,8 +38,9 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::Instant;
-use wyrm_admin::control::replication::{self, STORES};
+use wyrm_admin::control::replication;
 use wyrm_admin::secret::{self, CertFiles, Pki};
+use wyrm_admin::stores::ControlStore;
 use wyrm_core::clock::now_ms;
 use wyrm_core::decode::DecodeError;
 use wyrm_core::Value;
@@ -331,7 +332,7 @@ async fn token_present(session: &Session, key: &str) -> bool {
 }
 
 struct Followed {
-    name: &'static str,
+    store: ControlStore,
     follower: Follower,
 }
 
@@ -339,9 +340,10 @@ struct Followed {
 /// with a gateway).
 fn open_followers(cfg: &Config) -> Result<Vec<Followed>, Error> {
     let mut out = Vec::new();
-    for (name, dir, key) in STORES {
+    for store in ControlStore::FOLLOWED {
+        let (name, dir, key) = (store.wire(), store.dir(), store.key_file());
         let Some(k) = read_key(&cfg.data_dir.join(key)) else {
-            if name == "state" {
+            if store == ControlStore::Registry {
                 return Err(format!(
                     "{}: not found; import the site's key bundle first (wyrmd keys import)",
                     cfg.data_dir.join(key).display()
@@ -354,7 +356,7 @@ fn open_followers(cfg: &Config) -> Result<Vec<Followed>, Error> {
         if let Some(a) = &cfg.state_anchor_dir {
             f = f.with_anchor(a.join(format!("{name}.head")))?;
         }
-        out.push(Followed { name, follower: f });
+        out.push(Followed { store, follower: f });
     }
     Ok(out)
 }
@@ -501,12 +503,12 @@ async fn sync_wals(
         for _ in 0..PAGES_PER_POLL {
             let key = format!(
                 "{prefix}/wal/{}/{}/{}",
-                s.name,
+                s.store.wire(),
                 s.follower.lsn(),
                 replication::MAX_RECORDS
             );
             let answer = ask(session, &key).await?;
-            if s.name == "state" {
+            if s.store == ControlStore::Registry {
                 *hold = hold_of(&answer);
                 if let Some(t) = term_of(&answer) {
                     term.saw(t);
@@ -518,7 +520,7 @@ async fn sync_wals(
                 // former active that never reached it): start again
                 let had = s.follower.lsn();
                 let stale = s.follower.reset().map_err(SyncError::Reset)?;
-                tracing::warn!(store = s.name, records = had, moved = %stale.display(), "history forked: following from the start");
+                tracing::warn!(store = s.store.wire(), records = had, moved = %stale.display(), "history forked: following from the start");
                 let n = stale
                     .extension()
                     .and_then(|e| e.to_str())
@@ -526,7 +528,7 @@ async fn sync_wals(
                     .unwrap_or(0);
                 forks.push(Fork {
                     t_ms: now_ms(),
-                    what: s.name.to_owned(),
+                    what: s.store.wire().to_owned(),
                     count: had,
                     n,
                 });
@@ -535,7 +537,7 @@ async fn sync_wals(
             let full = page.records.len() >= replication::MAX_RECORDS;
             for r in &page.records {
                 s.follower.append(r).map_err(|source| SyncError::Append {
-                    store: s.name,
+                    store: s.store.wire(),
                     source,
                 })?;
             }

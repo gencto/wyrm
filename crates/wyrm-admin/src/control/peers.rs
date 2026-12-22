@@ -68,7 +68,7 @@ pub fn broker_cert_in(pki: &Pki, data_dir: &Path, site: &str) -> Result<CertFile
 /// The secret-store entry of a runtime upstream site: our private key for
 /// the certificate it issued (never a link id: those have no `:`).
 pub(super) fn peer_secret(site: &str) -> String {
-    format!("peer:{site}")
+    OwnSecret::PeerKey(site).entry()
 }
 
 /// `via` given as a list or as `a, b` text.
@@ -583,12 +583,7 @@ impl Control {
         for d in &self.runtime_peers() {
             if d.dir == PeerDir::Upstream && d.enabled {
                 // added before ADR 0015: no certificate from that site
-                if d.cert_pem.is_empty()
-                    || !self
-                        .secrets
-                        .names(&peer_secret(&d.site))
-                        .iter()
-                        .any(|n| n == PEER_KEY)
+                if d.cert_pem.is_empty() || self.secrets.own(OwnSecret::PeerKey(&d.site)).is_none()
                 {
                     warn!(site = %d.site, "upstream without our certificate from it: not connected; add it again");
                     continue;

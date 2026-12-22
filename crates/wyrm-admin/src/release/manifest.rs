@@ -266,7 +266,7 @@ impl Release {
             .schemas
             .keys()
             .chain(me.schemas.keys())
-            .find(|k| !CONTROL_STORES.iter().any(|(name, _, _)| name == k))
+            .find(|k| ControlStore::from_name(k).is_none())
         {
             return Err(Incompatible::UnknownStore {
                 version: version(),

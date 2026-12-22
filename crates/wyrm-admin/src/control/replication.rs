@@ -59,14 +59,6 @@ use super::*;
 use wyrm_core::decode::{self, ArgValue, DecodeError, Record};
 use wyrm_state::replicate::records_after;
 
-/// The control-plane WALs a standby follows: name on the wire, directory
-/// under `data_dir`, its HMAC key file.
-pub const STORES: [(&str, &str, &str); 3] = [
-    ("state", "state", "state.key"),
-    ("flows", "flows/state", "flows.key"),
-    ("users", "gateway/users", "gateway/hmac.key"),
-];
-
 /// Most records in one answer.
 pub const MAX_RECORDS: usize = 512;
 /// Most storage paths in one answer.
@@ -568,7 +560,7 @@ pub fn fork_detail(what: &str, count: u64, n: u32, t_ms: u64) -> Option<String> 
         )
         }
         _ => {
-            let (_, dir, _) = STORES.iter().find(|(name, _, _)| *name == what)?;
+            let dir = ControlStore::followed(what)?.dir();
             format!(
                 "the standby moved aside its {what} WAL ({count} records, forked from this \
                  broker's) to {dir}.stale.{n} in its data_dir: records it wrote while both brokers \
@@ -687,16 +679,17 @@ impl Control {
         let parts: Vec<&str> = suffix.split('/').collect();
         match parts.as_slice() {
             ["wal", store, after, max] => {
-                let Some((_, dir, _)) = STORES.iter().find(|(n, _, _)| n == store) else {
+                let Some(store) = ControlStore::followed(store) else {
                     return error_value("unknown store");
                 };
+                let dir = store.dir();
                 let (Ok(after), Ok(max)) = (after.parse::<u64>(), max.parse::<usize>()) else {
                     return error_value("after and max: numbers");
                 };
                 match records_after(&d.join(dir), after, max.clamp(1, MAX_RECORDS)) {
                     Ok(page) => {
                         let mut m = page_map(&page);
-                        if *store == "state" {
+                        if store == ControlStore::Registry {
                             self.note_standby(after, page.last);
                             let hold = self.standby_hold.load(std::sync::atomic::Ordering::SeqCst);
                             if hold != 0 {
