@@ -4,6 +4,7 @@
 
 use crate::devices::{KeyAlg, Platform};
 use crate::signin::store::{AccessRequest, Answer, LocalMode, Method, SignIn};
+use crate::viewers::Viewer;
 use argon2::password_hash::{PasswordHash, PasswordHasher, SaltString};
 use argon2::{Argon2, PasswordVerifier};
 use minicbor::{decode, encode, Decode, Decoder, Encode, Encoder};
@@ -284,6 +285,23 @@ pub enum Op {
     /// Requests asked before `before` go.
     #[n(22)]
     PurgeRequests(#[n(0)] u64),
+    /// A new viewer server (ADR 0078 §1); refused for a known id or key.
+    #[n(23)]
+    AddViewer {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        viewer: Viewer,
+    },
+    #[n(24)]
+    EnableViewer {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        enabled: bool,
+    },
+    #[n(25)]
+    RemoveViewer(#[n(0)] String),
 }
 
 /// Device records one user may have, tombstones and signed-out ones included; past it the
@@ -385,6 +403,9 @@ pub struct UserDb {
     /// Access requests by id (ADR 0060 §3.3).
     #[serde(default)]
     pub requests: BTreeMap<String, AccessRequest>,
+    /// Viewer servers by id (ADR 0078).
+    #[serde(default)]
+    pub viewers: BTreeMap<String, Viewer>,
 }
 
 impl UserDb {
@@ -468,7 +489,8 @@ impl wyrm_state::State for UserDb {
     // 6: company sign-in (ADR 0060): methods, company records, roles by hand, requests
     // 7: a sign-in method can be off (ADR 0060 §2.6)
     // 8: a sign-in method can map identity attributes (ADR 0061); the values are never here
-    const SCHEMA: u32 = 8;
+    // 9: viewer servers (ADR 0078)
+    const SCHEMA: u32 = 9;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -588,6 +610,25 @@ impl wyrm_state::State for UserDb {
             | Op::AskAccess { .. }
             | Op::AnswerAccess { .. }
             | Op::PurgeRequests(_) => self.apply_access(op)?,
+            Op::AddViewer { id, viewer } => {
+                if self.viewers.contains_key(id)
+                    || self.viewers.values().any(|v| v.key == viewer.key)
+                {
+                    return Err(format!("viewer server {id} exists"));
+                }
+                self.viewers.insert(id.clone(), viewer.clone());
+            }
+            Op::EnableViewer { id, enabled } => {
+                self.viewers
+                    .get_mut(id)
+                    .ok_or_else(|| format!("no viewer server {id}"))?
+                    .enabled = *enabled;
+            }
+            Op::RemoveViewer(id) => {
+                self.viewers
+                    .remove(id)
+                    .ok_or_else(|| format!("no viewer server {id}"))?;
+            }
             Op::SetRole { role, grants } => {
                 if !valid_name(role) {
                     return Err(format!("bad role name {role:?}"));
@@ -1104,6 +1145,117 @@ mod tests {
         }
         let bytes = minicbor::to_vec(old_device_op("macos", "ed25519")).unwrap();
         assert!(minicbor::decode::<Op>(&bytes).is_err());
+    }
+
+    /// The store as SCHEMA 8 wrote it, before viewer servers (ADR 0078): today's operations
+    /// but the new ones, and the snapshot without `viewers`.
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    struct Db8 {
+        users: BTreeMap<String, User>,
+        next_gen: u64,
+        roles: BTreeMap<String, Vec<RoleGrant>>,
+        devices: BTreeMap<String, Device>,
+        sign_in: SignIn,
+        requests: BTreeMap<String, AccessRequest>,
+    }
+
+    impl wyrm_state::State for Db8 {
+        const SCHEMA: u32 = 8;
+        type Op = Op;
+        fn apply(&mut self, op: &Op) -> Result<(), String> {
+            let mut now = UserDb {
+                users: std::mem::take(&mut self.users),
+                next_gen: self.next_gen,
+                roles: std::mem::take(&mut self.roles),
+                devices: std::mem::take(&mut self.devices),
+                sign_in: std::mem::take(&mut self.sign_in),
+                requests: std::mem::take(&mut self.requests),
+                viewers: BTreeMap::new(),
+            };
+            let r = now.apply(op);
+            *self = Db8 {
+                users: now.users,
+                next_gen: now.next_gen,
+                roles: now.roles,
+                devices: now.devices,
+                sign_in: now.sign_in,
+                requests: now.requests,
+            };
+            r
+        }
+    }
+
+    fn viewer(key: u8) -> Viewer {
+        Viewer {
+            name: "Desk".into(),
+            names: vec!["10.0.0.7".into()],
+            port: 8447,
+            key: vec![key; 91],
+            by: "user:root".into(),
+            at: 7,
+            enabled: true,
+        }
+    }
+
+    /// ADR 0078: a store of SCHEMA 8 opens with its people, roles and devices, from its WAL
+    /// and with a snapshot beside it, and takes viewer servers, which are there after a
+    /// restart.
+    #[test]
+    fn a_store_of_schema_8_keeps_its_people_and_takes_viewers() {
+        use wyrm_state::State as _;
+        assert_eq!(UserDb::SCHEMA, 9);
+        for snapshot in [false, true] {
+            let dir = std::env::temp_dir().join(format!("wyrm-users-s8-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut s = wyrm_state::Store::<Db8>::open(&dir, b"users-key").unwrap();
+            s.apply(Op::AddUser {
+                name: "olena".into(),
+                hash: "$argon2id$x".into(),
+                roles: vec!["operator".into()],
+            })
+            .unwrap();
+            s.apply(Op::SetRole {
+                role: "ops".into(),
+                grants: vec![grant("wy/{site}/downstream/**", Perm::Read)],
+            })
+            .unwrap();
+            if snapshot {
+                s.snapshot().unwrap();
+            }
+            drop(s);
+            let mut s = wyrm_state::Store::<UserDb>::open(&dir, b"users-key").unwrap();
+            assert_eq!(s.state().users["olena"].roles, ["operator"]);
+            assert_eq!(s.state().roles["ops"].len(), 1);
+            assert!(s.state().viewers.is_empty());
+            let add = |id: &str, key| Op::AddViewer {
+                id: id.into(),
+                viewer: viewer(key),
+            };
+            s.apply(add("a", 1)).unwrap();
+            assert!(s.apply(add("a", 2)).is_err(), "a known id");
+            assert!(s.apply(add("b", 1)).is_err(), "a known key");
+            s.apply(add("b", 2)).unwrap();
+            s.apply(Op::EnableViewer {
+                id: "a".into(),
+                enabled: false,
+            })
+            .unwrap();
+            s.apply(Op::RemoveViewer("b".into())).unwrap();
+            assert!(s.apply(Op::RemoveViewer("b".into())).is_err());
+            if snapshot {
+                s.snapshot().unwrap();
+            }
+            drop(s);
+            let s = wyrm_state::Store::<UserDb>::open(&dir, b"users-key").unwrap();
+            let off = Viewer {
+                enabled: false,
+                ..viewer(1)
+            };
+            assert_eq!(s.state().viewers, BTreeMap::from([("a".to_owned(), off)]));
+            assert!(s.state().users.contains_key("olena"));
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     fn old_store(name: &str, grants: Vec<(String, u8)>, snapshot: bool) -> std::path::PathBuf {

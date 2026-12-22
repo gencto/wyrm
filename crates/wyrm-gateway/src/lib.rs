@@ -41,6 +41,7 @@ pub mod session;
 pub mod setup;
 pub mod signin;
 pub mod users;
+pub mod viewers;
 pub mod ws;
 
 pub use devices::{DevicePolicy, StepUp};
@@ -397,6 +398,13 @@ pub enum AuditEvent {
         user: String,
         why: &'static str,
     },
+    /// A viewer server's record (ADR 0078) changed. `by`: `user:<admin>`, or `viewer:<id>`
+    /// for a renewal; `change`: `add`, `enabled`, `disabled`, `remove`, `certificate`.
+    ViewerChanged {
+        by: String,
+        viewer: String,
+        change: &'static str,
+    },
 }
 
 type AuditHook = Arc<dyn Fn(AuditEvent) + Send + Sync>;
@@ -480,6 +488,8 @@ pub struct Gateway {
     /// Company sign-in (ADR 0060): the key of its sealed secrets, IdP documents, browser
     /// sign-ins in progress.
     pub(crate) signin: signin::State,
+    /// The site's CA for viewer servers (ADR 0078), given by the broker.
+    viewer_ca: RwLock<Option<Arc<dyn viewers::ViewerCa>>>,
 }
 
 /// What the gateway reads from the certificate it serves.
@@ -659,6 +669,7 @@ impl Gateway {
             up_sites: RwLock::new(cfg.info.up.clone()),
             setup: Mutex::new(()),
             setup_unreadable: AtomicBool::new(false),
+            viewer_ca: RwLock::new(None),
             cfg,
         });
         gw.seed_sign_in()?;
@@ -805,10 +816,10 @@ impl Gateway {
             // what this gateway serves that a client asks for only when told (ADR 0062)
             (
                 "features".to_owned(),
-                Value::Map(std::collections::BTreeMap::from([(
-                    "me_stream".to_owned(),
-                    Value::Bool(true),
-                )])),
+                Value::Map(std::collections::BTreeMap::from([
+                    ("me_stream".to_owned(), Value::Bool(true)),
+                    ("viewers".to_owned(), Value::Bool(self.viewers_on())),
+                ])),
             ),
             (
                 "up".to_owned(),

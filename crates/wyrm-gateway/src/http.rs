@@ -227,6 +227,7 @@ fn router(st: AppState) -> Router {
         .route("/api/users/{name}/roles", post(set_roles))
         .route("/api/users/{name}/disabled", post(set_disabled))
         .merge(crate::signin::api::routes())
+        .merge(crate::viewers::routes())
         .route("/api/ws-ticket", post(ws_ticket))
         .route("/api/ws", get(crate::ws::upgrade))
         // The body is read in the handler after the checks, with its own limit.
@@ -606,7 +607,7 @@ fn field<T: ArgValue>(
 }
 
 /// As [`field`], and a field that is absent or `null` is refused too.
-fn required<T: ArgValue>(
+pub(crate) fn required<T: ArgValue>(
     m: &mut BTreeMap<String, Value>,
     k: &str,
     wants: &str,

@@ -2693,7 +2693,11 @@ async fn info_names_the_me_stream() {
     assert_eq!(st, 200);
     assert_eq!(
         get(&info, "features"),
-        &map([("me_stream", Value::Bool(true))])
+        // no CA for viewer servers was given to this gateway
+        &map([
+            ("me_stream", Value::Bool(true)),
+            ("viewers", Value::Bool(false)),
+        ])
     );
     assert_eq!(get(&info, "reach"), &Value::Null);
     env.stop().await;

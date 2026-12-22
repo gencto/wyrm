@@ -92,6 +92,8 @@ wyrm_core::name_enum! {
         UpdateRollback => "update_rollback",
         UpdateStart => "update_start",
         User => "user",
+        ViewerServer => "viewer_server",
+        ViewerSession => "viewer_session",
         WatchKey => "watch_key",
         Set => "set",
         Invoke => "invoke",

@@ -585,6 +585,16 @@ impl Control {
         self.pki.ca_path()
     }
 
+    /// A certificate of the site's CA for a viewer server ([`Pki::sign_viewer_csr`]).
+    pub fn sign_viewer_csr(
+        &self,
+        id: &str,
+        names: &[String],
+        csr_pem: &str,
+    ) -> Result<crate::secret::ViewerCert, crate::secret::ViewerCsrError> {
+        self.pki.sign_viewer_csr(id, names, csr_pem)
+    }
+
     /// The user gateway's roles for `sys` Get/Update Permissions; set before
     /// the broker starts.
     /// Where the flow key comes from that `sys/signing_keys` publishes under `flow_config`

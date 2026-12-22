@@ -394,6 +394,74 @@ impl Pki {
         let p = leaf_params(&format!("broker:{site}"), &[], false, LEAF_DAYS)?;
         Ok(p.signed_by(&csr.public_key, &self.issuer)?.pem())
     }
+
+    /// Sign the request of a viewer server (ADR 0078 §2): a certificate for `viewer:<id>`,
+    /// server auth only, for `names` (IPs and DNS names), made from fresh parameters
+    /// (nothing the request asks for besides its key). Valid from a day ago (a clock a
+    /// little behind) and for [`VIEWER_DAYS`]: browsers refuse a server certificate whose
+    /// whole period is longer than some 800 days, so not the 1975 of the other leaves.
+    pub fn sign_viewer_csr(
+        &self,
+        id: &str,
+        names: &[String],
+        csr_pem: &str,
+    ) -> Result<ViewerCert, ViewerCsrError> {
+        let csr = viewer_csr_params(csr_pem)?;
+        let failed = |e: &dyn std::fmt::Display| ViewerCsrError::Issue(e.to_string());
+        let mut p = leaf_params(&format!("viewer:{id}"), names, true, VIEWER_DAYS)
+            .map_err(|e| failed(&e))?;
+        let (y, m, d) = day(-1).map_err(|e| failed(&e))?;
+        p.not_before = rcgen::date_time_ymd(y, m, d);
+        let cert = p
+            .signed_by(&csr.public_key, &self.issuer)
+            .map_err(|e| failed(&e))?;
+        let pem = cert.pem();
+        let not_after = cert_not_after(&pem)
+            .and_then(|t| u64::try_from(t).ok())
+            .ok_or_else(|| failed(&"the certificate does not read back"))?;
+        Ok(ViewerCert {
+            pem,
+            ca: self.ca_der.clone(),
+            not_after,
+        })
+    }
+}
+
+/// A viewer server's certificate ([`Pki::sign_viewer_csr`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewerCert {
+    pub pem: String,
+    /// The DER of the CA it chains to.
+    pub ca: Vec<u8>,
+    /// Unix seconds.
+    pub not_after: u64,
+}
+
+/// Why a viewer server's request got no certificate.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ViewerCsrError {
+    /// The request is larger than [`MAX_CSR`], does not parse or its signature is wrong.
+    #[error("csr: {0}")]
+    Request(String),
+    #[error("viewer certificate: {0}")]
+    Issue(String),
+}
+
+/// Days a viewer server's certificate lasts.
+pub const VIEWER_DAYS: i64 = 90;
+
+fn viewer_csr_params(csr_pem: &str) -> Result<CertificateSigningRequestParams, ViewerCsrError> {
+    if csr_pem.len() > MAX_CSR {
+        return Err(ViewerCsrError::Request("larger than 16 KiB".into()));
+    }
+    CertificateSigningRequestParams::from_pem(csr_pem.trim())
+        .map_err(|e| ViewerCsrError::Request(e.to_string()))
+}
+
+/// The SPKI DER of the key a viewer server's request is for, its signature checked (the
+/// sender holds the key).
+pub fn viewer_csr_key(csr_pem: &str) -> Result<Vec<u8>, ViewerCsrError> {
+    viewer_csr_params(csr_pem).map(|c| c.public_key.subject_public_key_info())
 }
 
 /// Days a leaf certificate lasts.
@@ -536,9 +604,15 @@ fn leaf_params(
     }];
     p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     p.not_before = rcgen::date_time_ymd(1975, 1, 1);
-    let (y, m, d) = civil_from_days(now_s_signed().div_euclid(86_400) + days);
-    p.not_after = rcgen::date_time_ymd(i32::try_from(y)?, u8::try_from(m)?, u8::try_from(d)?);
+    let (y, m, d) = day(days)?;
+    p.not_after = rcgen::date_time_ymd(y, m, d);
     Ok(p)
+}
+
+/// Year, month and day `days` from today.
+fn day(days: i64) -> Result<(i32, u8, u8), std::num::TryFromIntError> {
+    let (y, m, d) = civil_from_days(now_s_signed().div_euclid(86_400) + days);
+    Ok((i32::try_from(y)?, u8::try_from(m)?, u8::try_from(d)?))
 }
 
 /// Largest certificate request accepted.
@@ -866,6 +940,58 @@ mod tests {
         let mid = bad.len() / 2;
         bad.replace_range(mid..mid + 4, "AAAA");
         assert!(pki.sign_broker_csr("edge", &bad).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR 0078 §2: the certificate is for the record's id and names and the request's key,
+    /// server auth only, 91 days in all; nothing the request asks for is in it.
+    #[test]
+    fn viewer_requests_and_certificates() {
+        use x509_parser::prelude::GeneralName;
+        let dir = std::env::temp_dir().join(format!("wyrm-pki-viewer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pki = Pki::open_or_create(&dir).unwrap();
+        // a request that asks for more: another CN, another name, client auth, a CA
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut ask = CertificateParams::new(vec!["gateway.example".to_owned()]).unwrap();
+        ask.distinguished_name
+            .push(DnType::CommonName, "broker:edge");
+        ask.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let csr = ask.serialize_request(&key).unwrap().pem().unwrap();
+        assert_eq!(viewer_csr_key(&csr).unwrap(), key.subject_public_key_info());
+        let names = vec!["10.0.0.7".to_owned(), "desk.example".to_owned()];
+        let got = pki.sign_viewer_csr("ab12", &names, &csr).unwrap();
+        assert!(signed_by(&got.pem, &got.ca));
+        let (_, block) = x509_parser::pem::parse_x509_pem(got.pem.as_bytes()).unwrap();
+        let cert = block.parse_x509().unwrap();
+        let cn: Vec<_> = cert.subject().iter_common_name().collect();
+        assert_eq!(cn.len(), 1);
+        assert_eq!(cn[0].as_str().unwrap(), "viewer:ab12");
+        assert_eq!(cert.public_key().raw, key.subject_public_key_info());
+        let san = cert.subject_alternative_name().unwrap().unwrap();
+        assert_eq!(
+            san.value.general_names,
+            [
+                GeneralName::IPAddress(&[10, 0, 0, 7]),
+                GeneralName::DNSName("desk.example")
+            ]
+        );
+        let eku = cert.extended_key_usage().unwrap().unwrap().value;
+        assert!(eku.server_auth && !eku.client_auth && !eku.any);
+        assert!(!cert.is_ca());
+        let v = cert.validity();
+        assert_eq!(
+            v.not_after.timestamp() - v.not_before.timestamp(),
+            (VIEWER_DAYS + 1) * 86_400
+        );
+        assert!(v.not_before.timestamp() < now_s_signed());
+        // not a request, a broken signature, too large
+        assert!(viewer_csr_key("x").is_err());
+        let mut bad = csr.clone();
+        let mid = bad.len() / 2;
+        bad.replace_range(mid..mid + 4, "AAAA");
+        assert!(pki.sign_viewer_csr("ab12", &names, &bad).is_err());
+        assert!(viewer_csr_key(&" ".repeat(MAX_CSR + 1)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

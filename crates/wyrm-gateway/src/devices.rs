@@ -640,7 +640,7 @@ pub(crate) fn cert_names(pem: &[u8]) -> Vec<String> {
 }
 
 /// `host` matches a certificate name, `*.example.com` covering one label.
-fn name_matches(name: &str, host: &str) -> bool {
+pub(crate) fn name_matches(name: &str, host: &str) -> bool {
     match name.strip_prefix("*.") {
         Some(base) => host
             .split_once('.')

@@ -1330,3 +1330,112 @@ async fn a_quic_listener_comes_up_when_its_port_is_free() {
     run.await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// ADR 0078 §2: the certificate of a viewer server opens no session on the broker's TLS
+/// listener (it is for server auth only), while a link's certificate of the same CA does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_certificate_opens_no_session() {
+    use wyrm_gateway::viewers::ViewerCa as _;
+    let dir = std::env::temp_dir().join(format!("wyrmd-viewer-tls-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let pki = wyrm_admin::secret::Pki::open_or_create(&dir.join("pki")).unwrap();
+    let server = pki
+        .issue("broker", &["127.0.0.1".into()], true, &dir, "server")
+        .unwrap();
+    let link = pki.issue("plc1", &[], false, &dir, "plc1").unwrap();
+    // as a viewer server: its own key, a request, the certificate of the site's CA
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let csr = rcgen::CertificateParams::default()
+        .serialize_request(&key)
+        .unwrap()
+        .pem()
+        .unwrap();
+    let id = "0".repeat(32);
+    let got = pki
+        .sign_viewer_csr(&id, &["10.0.0.7".into()], &csr)
+        .unwrap();
+    let viewer = wyrm_admin::secret::CertFiles {
+        cert: dir.join("viewer.pem"),
+        key: dir.join("viewer.key"),
+    };
+    std::fs::write(&viewer.cert, got.pem).unwrap();
+    std::fs::write(&viewer.key, key.serialize_pem()).unwrap();
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let endpoint = format!(r#"["tls/127.0.0.1:{port}"]"#);
+    let open = |listen: Option<&wyrm_admin::secret::CertFiles>,
+                connect: Option<&wyrm_admin::secret::CertFiles>| {
+        let mut c = zenoh::Config::default();
+        let mut set = |k: &str, v: &str| c.insert_json5(k, v).unwrap();
+        set("scouting/multicast/enabled", "false");
+        set("connect/timeout_ms", "2000");
+        let mut tls = serde_json::json!({
+            "root_ca_certificate": pki.ca_path(), "enable_mtls": true
+        });
+        if let Some(f) = listen {
+            set("mode", r#""router""#);
+            set("listen/endpoints", &endpoint);
+            tls["listen_certificate"] = serde_json::json!(f.cert);
+            tls["listen_private_key"] = serde_json::json!(f.key);
+        }
+        if let Some(f) = connect {
+            set("mode", r#""client""#);
+            set("connect/endpoints", &endpoint);
+            tls["connect_certificate"] = serde_json::json!(f.cert);
+            tls["connect_private_key"] = serde_json::json!(f.key);
+        }
+        set("transport/link/tls", &tls.to_string());
+        zenoh::open(c)
+    };
+    let router = open(Some(&server), None).await.unwrap();
+    assert!(
+        open(None, Some(&viewer)).await.is_err(),
+        "server auth is no client"
+    );
+    let s = open(None, Some(&link)).await.expect("a link's certificate");
+    s.close().await.unwrap();
+    router.close().await.unwrap();
+
+    // the broker's own names, which no viewer server gets
+    let cfg = Config::from_json5(
+        r#"{ site: "plant", listen: ["tls/10.0.0.1:7447"], tls_names: ["broker.example"],
+             gateway: { listen: "127.0.0.1:8445" },
+             peers: { listen: "quic/[2001:db8::1]:7448", enroll: "quic/enroll.example:7450" } }"#,
+    )
+    .unwrap();
+    let ca = SiteViewerCa {
+        ctl: std::sync::Weak::new(),
+        cfg: Arc::new(cfg),
+    };
+    let own = ca.own_names();
+    for name in [
+        "10.0.0.1",
+        "broker.example",
+        "2001:db8::1",
+        "enroll.example",
+        "wyrm-plant.local",
+    ] {
+        assert!(own.iter().any(|o| o == name), "{name}: {own:?}");
+    }
+    // a broker that stops signs nothing
+    assert!(ca.issue(&id, &[], &csr).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The host of an endpoint, of `host:port` and of a bare host.
+#[test]
+fn endpoint_hosts() {
+    for (ep, want) in [
+        ("quic/plant.example:7448#x=1", "plant.example"),
+        ("tls/[2001:db8::1]:7447?p=1", "2001:db8::1"),
+        ("10.0.0.7:8445", "10.0.0.7"),
+        ("plant", "plant"),
+    ] {
+        assert_eq!(endpoint_host(ep).as_deref(), Some(want));
+    }
+    assert_eq!(endpoint_host("tcp/:7447"), None);
+}

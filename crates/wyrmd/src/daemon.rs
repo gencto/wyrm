@@ -300,6 +300,10 @@ impl Daemon {
             let audit = ctl.clone();
             gw.set_audit(move |e| gateway_audit(&audit, e));
             ctl.set_role_grants(Arc::new(GatewayRoles(Arc::downgrade(gw))));
+            gw.set_viewer_ca(Arc::new(SiteViewerCa {
+                ctl: Arc::downgrade(&ctl),
+                cfg: Arc::new(cfg.clone()),
+            }));
         }
         // flows that run config actions on sites below (ADR 0075): the engine asks this broker
         // which sites are below and whether a deployer still holds config there; the flow key

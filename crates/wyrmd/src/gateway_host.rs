@@ -2,6 +2,7 @@
 //! the audit of gateway events.
 
 use super::*;
+use wyrm_gateway::viewers::{Issued, ViewerCaError};
 
 /// Gateway user management from the command line (`wyrmd user …`). The
 /// stores are locked while wyrmd runs, so this works on a stopped broker;
@@ -468,6 +469,9 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
         AuditEvent::SessionsEnded { user, why } => {
             ctl.record("gateway", AuditOp::SessionsEnded, &user, Status::Ok, why)
         }
+        AuditEvent::ViewerChanged { by, viewer, change } => {
+            ctl.record(&by, AuditOp::ViewerServer, &viewer, Status::Ok, change)
+        }
         e => ctl.record("gateway", AuditOp::Event, "", Status::Ok, &format!("{e:?}")),
     }
 }
@@ -504,4 +508,81 @@ impl wyrm_flow::Below for BrokerBelow {
             .upgrade()
             .is_some_and(|c| c.config().admin_keys.contains(signer))
     }
+}
+
+/// The site's CA for the gateway's viewer servers (ADR 0078 §2). A weak handle, as
+/// [`BrokerBelow`]: a closed control plane signs nothing.
+pub(super) struct SiteViewerCa {
+    pub(super) ctl: std::sync::Weak<Control>,
+    pub(super) cfg: Arc<Config>,
+}
+
+impl wyrm_gateway::viewers::ViewerCa for SiteViewerCa {
+    fn key_of(&self, csr_pem: &str) -> Result<Vec<u8>, ViewerCaError> {
+        wyrm_admin::secret::viewer_csr_key(csr_pem).map_err(viewer_refusal)
+    }
+
+    fn issue(&self, id: &str, names: &[String], csr_pem: &str) -> Result<Issued, ViewerCaError> {
+        let ctl = self
+            .ctl
+            .upgrade()
+            .ok_or_else(|| ViewerCaError::Failed("the broker is stopping".into()))?;
+        let c = ctl
+            .sign_viewer_csr(id, names, csr_pem)
+            .map_err(viewer_refusal)?;
+        Ok(Issued {
+            certificate: c.pem,
+            ca: c.ca,
+            not_after: c.not_after,
+        })
+    }
+
+    fn own_names(&self) -> Vec<String> {
+        own_names(&self.cfg)
+    }
+}
+
+fn viewer_refusal(e: wyrm_admin::secret::ViewerCsrError) -> ViewerCaError {
+    use wyrm_admin::secret::ViewerCsrError as E;
+    match e {
+        E::Request(why) => ViewerCaError::Request(why),
+        E::Issue(why) => ViewerCaError::Failed(why),
+    }
+}
+
+/// Every name and address this broker's host (and its standby's) is reached at, as far as
+/// the configuration and the host tell: a certificate for one of them would pass as the
+/// broker's own.
+fn own_names(cfg: &Config) -> Vec<String> {
+    let mut out = cfg.tls_names.clone();
+    out.extend(gateway_tls::hostname());
+    out.extend(gateway_tls::host_addrs().iter().map(ToString::to_string));
+    out.push(format!("{}.local", announce::site_host(&cfg.site)));
+    if let Some(g) = &cfg.gateway {
+        // the names `tls: "site_ca"` gives the gateway, `<hostname>.local` among them
+        out.extend(gateway_tls::names_now(cfg, g.listen));
+    }
+    let peers = [cfg.peers.listen.as_deref(), cfg.peers.enroll.as_deref()];
+    let pair = announce::pair_of(cfg);
+    let endpoints = cfg
+        .listen
+        .iter()
+        .map(String::as_str)
+        .chain(peers.into_iter().flatten())
+        .chain(cfg.standby.as_ref().map(|s| s.peer.as_str()))
+        .chain(pair.as_deref());
+    out.extend(endpoints.filter_map(endpoint_host));
+    out
+}
+
+/// The host of `quic/<host>:<port>?…`, `<host>:<port>` or `<host>`, IPv6 without brackets.
+pub(super) fn endpoint_host(endpoint: &str) -> Option<String> {
+    let rest = endpoint.split_once('/').map_or(endpoint, |(_, r)| r);
+    let rest = rest.split(['#', '?']).next()?;
+    let host = match rest.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => h,
+        _ => rest,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    (!host.is_empty()).then(|| host.to_owned())
 }
