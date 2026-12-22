@@ -95,7 +95,7 @@ fn a_refused_token_allocates_next_to_nothing() {
             key: SigningKey::from_bytes(&[100 + i; 32]).verifying_key(),
             cap: Perm::Write,
             scopes: vec!["wy/s/downstream".to_owned()],
-            subject: None,
+            subject: wyrm_link_sdk::Subject::Any,
         })
         .collect();
     let v = Verifier::new(vec![admin.verifying_key()], "s").with_limited(limited);

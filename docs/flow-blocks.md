@@ -606,7 +606,9 @@ with a match; `right` every row of `right`; `full` the rows of `left` with a
 key, once each, then the rows of `right` none of them has; `exclude` the rows
 of `left` that `right` lacks. The key column keeps its left name. Another
 column of `right` whose name `left` has is left out, unless `rename` gives it a
-new name: `rename: [{"from": "kw", "to": "kw_plan"}]`. To put tables one after
+new name: `rename: [{"from": "kw", "to": "kw_plan"}]`. This holds for every
+kind of join: a cell of `left` is never replaced, and in a row that only
+`right` has such a column is `null`. To put tables one after
 another, use `table_append` (there is no `union` join).
 
 #### Filter with conditions (spec 06 0.2.46, ADR 0077 §3)
@@ -638,9 +640,12 @@ another, use `table_append` (there is no `union` join).
   4 KiB; an item is a text of at most 4 KiB. A larger constant is refused at
   deploy. A larger value from a port gives `error`
   (`value.0: in takes at most 256 items, got 300`) and no result. The other
-  operators take one value: a pattern of at most 256 bytes for `matches`, two
-  numbers for `between`, one text of at most 4 KiB for the text operators (a
-  longer one matches no row).
+  operators take one value: a pattern of at most 256 bytes for `matches`, one
+  text of at most 4 KiB for the text operators (a longer one matches no row).
+- `between` takes `[low, high]`, two numbers. A constant that is no such pair
+  is refused at deploy (`conditions[0].value: between takes [low, high], two
+  numbers`). Such a value from a port gives `error` and no result. `null` means
+  "no value yet": no row matches.
 - `expr` (rhai over `row` and `index`) is the advanced form. When it is
   present, it picks the rows and the conditions are not used.
 
@@ -672,7 +677,8 @@ fires, as the action block does.
 ```
 
 - `table` names the variable by its node id. There is no wire between an
-  editor and its variable.
+  editor and its variable. `table` is an id, not a path: an editor cannot name
+  a variable inside a custom block (`inst/t`).
 - `table_add_row`: `row` is a map `{<column>: <cell>}`; a map on `in.row`
   replaces it. A new key adds its column.
 - `table_edit_rows`: `cells` is `{<column>: <value>}`. Each key has the port
@@ -687,13 +693,21 @@ fires, as the action block does.
 - `ok` is an event `{event, id, rows}` (`rows`: how many rows the operation
   touched). `error` is an event `{event, id, code, message}`.
 - The variable applies the operations in the order they arrive and sends the
-  new table on its `out`. At most 256 operations wait in one variable.
+  new table on its `out`, once for a batch. At most 256 operations wait in one
+  variable. An operation that is refused changes nothing; the operations after
+  it still run.
+- Operations that still wait when the flow stops (a `stop`, a deploy, a reload)
+  are dropped. They get no `ok` and no `error`. The table holds the operations
+  that got `ok`.
 - The variable keeps the edited table over a restart of the broker, a `stop`
   and `start` and a deploy that does not change its `value`. A deploy with
   another `value` starts from that value.
 
 CAUTION: the engine saves the table every `state_flush_s` (30 s at most) and at
 a stop. After a crash the edits of the last period are lost.
+
+The engine writes the table only when it changed. A counter or another block
+with state beside the variable does not write the table again.
 
 Refusals (`error.code`):
 
@@ -926,7 +940,8 @@ the block a value.
 One rule holds for all of them. A sample on a trigger port fires when:
 
 1. it was not born at the start of the flow and is not made of constants;
-2. it is not `null`;
+2. it is not `null`, and its quality is not `bad` (only the action block with
+   `allow_bad: true` runs on a bad sample);
 3. it is an event `{event, id}`, or its value differs from the sample before
    it on that port.
 

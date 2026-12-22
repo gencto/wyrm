@@ -233,6 +233,21 @@ sequenceDiagram
     VM->>A1: dispatchSync
 ```
 
+## onEach
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as FlowEditorPage
+    participant VM as FlowEditorPageConnector
+    participant A1 as action
+
+    User->>UI: onEach
+    UI->>VM: onEach()
+    VM->>A1: dispatchSync
+```
+
 ## onOpenInside
 
 ```mermaid
@@ -241,14 +256,11 @@ sequenceDiagram
     actor User
     participant UI as FlowEditorPage
     participant VM as FlowEditorPageConnector
-    participant A1 as OpenInstanceAction
-    participant ST as AppState
+    participant A1 as action
 
     User->>UI: onOpenInside
     UI->>VM: onOpenInside()
     VM->>A1: dispatchSync
-    A1->>ST: dispatchSync(EnterBlockAction)
-    A1->>ST: dispatchSync(EnterBlockAction)
 ```
 
 ## newFlowName.onChanged
@@ -428,13 +440,11 @@ sequenceDiagram
     actor User
     participant UI as FlowEditorPage
     participant VM as FlowEditorPageConnector
-    participant A1 as SelectBlocksAction
-    participant ST as AppState
+    participant A1 as s.action
 
     User->>UI: onSelectMany
     UI->>VM: onSelectMany()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(flowEditor.selection, flowEditor.selectedBlock)
 ```
 
 ## onCommand
@@ -522,13 +532,11 @@ sequenceDiagram
     actor User
     participant UI as FlowEditorPage
     participant VM as FlowEditorPageConnector
-    participant A1 as ConnectPortsAction
-    participant ST as AppState
+    participant A1 as w.action
 
     User->>UI: onBind
     UI->>VM: onBind()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(flowEditor.scopePrompt, flowEditor.draft, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag)
 ```
 
 ## onUnbind
@@ -633,13 +641,11 @@ sequenceDiagram
     actor User
     participant UI as FlowEditorPage
     participant VM as FlowEditorPageConnector
-    participant A1 as RemoveBlocksAction
-    participant ST as AppState
+    participant A1 as action
 
     User->>UI: onRemove
     UI->>VM: onRemove()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(flowEditor.draft, flowEditor.selection, flowEditor.selectedBlock, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag)
 ```
 
 ## onLogo
@@ -702,6 +708,7 @@ sequenceDiagram
     A4->>ST: dispatchSync(LeaveBlockAction)
     A4->>ST: dispatchSync(EnterBlockAction)
     A4->>ST: dispatchSync(EnterBlockAction)
+    A4->>ST: dispatchSync(EnterBlockAction)
 ```
 
 ## FlowPipeline ▸ onTick
@@ -758,7 +765,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onOpen` | `OpenInstanceAction` | — |
 | `onRun` | `action` | — |
 | `onForm` | `action` | — |
-| `onOpenInside` | `OpenInstanceAction` | — |
+| `onEach` | `action` | — |
+| `onOpenInside` | `action` | — |
 | `newFlowName.onChanged` | `NewFlowAction` | `flowEditor.flowId, flowEditor.draft, flowEditor.dirty` |
 | `onView` | `action` | — |
 | `onCloseViewer` | `SetViewedFieldAction` | `flowEditor.viewedField` |
@@ -769,20 +777,20 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onClear` | `SetSelectedBlockAction` | `flowEditor.selectedBlock, flowEditor.selection` |
 | `onMove` | `m.action` | — |
 | `onSelect` | `SetSelectedBlockAction` | `flowEditor.selectedBlock, flowEditor.selection` |
-| `onSelectMany` | `SelectBlocksAction` | `flowEditor.selection, flowEditor.selectedBlock` |
+| `onSelectMany` | `s.action` | — |
 | `onCommand` | `action` | — |
 | `onPin` | `SetFieldPinAction` | `flowEditor.draft, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
 | `onFieldPin` | `action` | — |
 | `onViewField` | `action` | — |
 | `onSaveViewer` | `action` | — |
-| `onBind` | `ConnectPortsAction` | `flowEditor.scopePrompt, flowEditor.draft, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
+| `onBind` | `w.action` | — |
 | `onUnbind` | `action` | — |
 | `onRebind` | `RebindFieldAction` | — |
 | `onResize` | `ResizeBlockAction` | — |
 | `onFieldChanged` | `action` | — |
 | `onFieldUnbind` | `action` | — |
 | `onFieldBind` | `action` | — |
-| `onRemove` | `RemoveBlocksAction` | `flowEditor.draft, flowEditor.selection, flowEditor.selectedBlock, flowEditor.dirty, flowEditor.undo, flowEditor.redo, flowEditor.undoTag` |
+| `onRemove` | `action` | — |
 | `onLogo` | `GoAction.navigate` | — |
 | `onPanelWidth` | `SetPanelWidthAction` | `panels.widths` |
 | `FlowPipeline ▸ host` | `OpenPipelineAction`, `ClosePipelineAction`, `PickStepAction`, `OpenRepeatRowAction.ofStep` | `flowEditor.pipelineOpen, flowEditor.pipelineRow`, `flowEditor.pipelineRow` |

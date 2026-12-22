@@ -27,10 +27,6 @@ use super::*;
 use ed25519_dalek::SigningKey;
 use wyrm_core::decode::{DecodeError, Record};
 
-/// The name the sender key is kept under in the secret store (no link id:
-/// `:` is in no segment).
-const SENDER_STORE: &str = "broker:backup-sender";
-const SENDER_KEY: &str = "key";
 /// The `sub` of every token the sender key signs; the file-store link's
 /// audit and the owner of its uploads.
 pub const SENDER_SUBJECT: &str = "broker:backup";
@@ -114,9 +110,9 @@ pub enum SendError {
 impl Control {
     /// The backup sender key, made once.
     fn sender_seed(&self) -> Result<SigningKey, SenderKeyError> {
-        let stored = self.secrets.for_link(SENDER_STORE);
-        if let Some(seed) = stored
-            .get(SENDER_KEY)
+        if let Some(seed) = self
+            .secrets
+            .own(OwnSecret::BackupSender)
             .and_then(|raw| <[u8; 32]>::try_from(&raw[..]).ok())
         {
             return Ok(SigningKey::from_bytes(&seed));
@@ -124,7 +120,7 @@ impl Control {
         let mut seed = zeroize::Zeroizing::new([0u8; 32]);
         wyrm_core::rand::fill(&mut seed[..]).map_err(SenderKeyError::Random)?;
         self.secrets
-            .set(SENDER_STORE, SENDER_KEY, &seed[..])
+            .set_own(OwnSecret::BackupSender, &seed[..])
             .map_err(SenderKeyError::Store)?;
         info!("backup sender key created");
         Ok(SigningKey::from_bytes(&seed))
@@ -147,7 +143,7 @@ impl Control {
             key,
             cap: Perm::Write,
             scopes: vec![format!("wy/{}/downstream/{id}", self.cfg.site)],
-            subject: Some(SENDER_SUBJECT.to_owned()),
+            subject: wyrm_link_sdk::Subject::Is(SENDER_SUBJECT.to_owned()),
         })
     }
 }
@@ -182,7 +178,7 @@ impl Target {
             k: format!("{link}/{}/**", self.root),
             p: Perm::Write,
         }];
-        for action in UPLOAD_ACTIONS {
+        for action in UploadAction::ALL {
             out.push(wyrm_core::ptok::Grant {
                 k: format!("{link}/{}/~act/{action}", self.conn),
                 p: Perm::Write,
@@ -192,13 +188,16 @@ impl Target {
     }
 }
 
-/// The actions of a connection a send calls after `upload_begin`.
-const UPLOAD_ACTIONS: [&str; 4] = [
-    "upload_part",
-    "upload_commit",
-    "upload_status",
-    "upload_abort",
-];
+wyrm_core::name_enum! {
+    /// The actions of a connection a send calls after `upload_begin` (the file store
+    /// links' transfer in parts, ADR 0028).
+    enum UploadAction as "upload action" without codec {
+        Part => "upload_part",
+        Commit => "upload_commit",
+        Status => "upload_status",
+        Abort => "upload_abort",
+    }
+}
 
 /// One segment of a path a caller or the host gave: a plain name.
 fn plain(seg: &str) -> bool {
@@ -367,11 +366,14 @@ impl Sending {
         )
     }
 
-    async fn call(&self, action: &'static str, request: Value) -> Result<Option<Value>, SendError> {
+    async fn call(&self, action: UploadAction, request: Value) -> Result<Option<Value>, SendError> {
         self.client
-            .invoke_one(&self.conn_node(), action, request)
+            .invoke_one(&self.conn_node(), action.name(), request)
             .await
-            .map_err(|source| SendError::Call { action, source })
+            .map_err(|source| SendError::Call {
+                action: action.name(),
+                source,
+            })
     }
 
     /// Every part, then the commit; `Ok` when the store has the file.
@@ -392,7 +394,7 @@ impl Sending {
                     ("index", Value::UInt(index)),
                     ("data", Value::Bytes(data.clone())),
                 ]);
-                match self.call("upload_part", part).await {
+                match self.call(UploadAction::Part, part).await {
                     Ok(_) => break,
                     Err(e) if tries >= PART_TRIES => {
                         return Err(SendError::Part {
@@ -403,16 +405,16 @@ impl Sending {
                     Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
                 }
             }
-            let done = ((index + 1) * 95 / parts.max(1)) as u8;
+            let done = u8::try_from((index + 1) * 95 / parts.max(1)).unwrap_or(95);
             self.ctl
                 .backups()
                 .update(&self.id, |j| j.send_progress = done);
         }
         let upload = || request_of([("upload", Value::from(self.upload.clone()))]);
-        self.call("upload_commit", upload()).await?;
+        self.call(UploadAction::Commit, upload()).await?;
         let until = tokio::time::Instant::now() + COMMIT_TIMEOUT;
         loop {
-            let st = StoreAnswer::read(&self.call("upload_status", upload()).await?)?;
+            let st = StoreAnswer::read(&self.call(UploadAction::Status, upload()).await?)?;
             match st.state()? {
                 UploadState::Done => return Ok(()),
                 UploadState::Failed => {
@@ -433,7 +435,7 @@ impl Sending {
         if r.is_err() {
             // nothing half sent stays on the link's disk
             let abort = request_of([("upload", Value::from(self.upload.clone()))]);
-            let _ = self.call("upload_abort", abort).await;
+            let _ = self.call(UploadAction::Abort, abort).await;
         }
         let ctl = &self.ctl;
         ctl.backups().sent(&self.id, |j| match &r {
@@ -846,7 +848,10 @@ mod tests {
         let k = ctl.backup_sender_key("files").unwrap();
         assert_eq!(k.cap, Perm::Write);
         assert_eq!(k.scopes, ["wy/s/downstream/files"]);
-        assert_eq!(k.subject.as_deref(), Some(SENDER_SUBJECT));
+        assert_eq!(
+            k.subject,
+            wyrm_link_sdk::Subject::Is(SENDER_SUBJECT.to_owned())
+        );
         assert_eq!(ctl.backup_sender_key("files").unwrap().key, k.key, "once");
         assert!(ctl.backup_sender_key("other").is_none());
         let trusts = |id: &str| {
@@ -861,6 +866,6 @@ mod tests {
         // no list: no key is made, nobody trusts one
         let none = super::super::tests::control("send-off", false, |_| {});
         assert!(none.backup_sender_key("files").is_none());
-        assert!(none.secrets.for_link(SENDER_STORE).is_empty());
+        assert!(none.secrets.own(OwnSecret::BackupSender).is_none());
     }
 }

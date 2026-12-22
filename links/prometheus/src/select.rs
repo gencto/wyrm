@@ -34,17 +34,45 @@ impl PartialEq for Matcher {
     }
 }
 
+/// Why a selector or a list of matchers does not parse.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SelectError {
+    #[error("bad label name {0:?}")]
+    Label(String),
+    #[error("label {label}: bad regex: {error}")]
+    Regex { label: String, error: regex::Error },
+    #[error("bad metric name {0:?}")]
+    Metric(String),
+    #[error("expected {{")]
+    NoOpen,
+    #[error("expected }} at the end")]
+    NoClose,
+    /// The first characters of the text where a matcher should start.
+    #[error("expected a matcher at {0:?}")]
+    NoMatcher(String),
+    #[error("expected =, !=, =~ or !~ after {0:?}")]
+    NoOperator(String),
+    #[error("label {label}: {why}")]
+    Value { label: String, why: &'static str },
+    /// The first characters of the text where a comma should be.
+    #[error("expected , at {0:?}")]
+    NoComma(String),
+}
+
 impl Matcher {
-    pub fn new(label: &str, op: Op, value: &str) -> Result<Self, String> {
+    pub fn new(label: &str, op: Op, value: &str) -> Result<Self, SelectError> {
         if !is_label_name(label) {
-            return Err(format!("bad label name {label:?}"));
+            return Err(SelectError::Label(label.to_owned()));
         }
         let re = match op {
             Op::Re | Op::NotRe => Some(
                 RegexBuilder::new(&format!("^(?:{value})$"))
                     .size_limit(REGEX_SIZE)
                     .build()
-                    .map_err(|e| format!("label {label}: bad regex: {e}"))?,
+                    .map_err(|error| SelectError::Regex {
+                        label: label.to_owned(),
+                        error,
+                    })?,
             ),
             _ => None,
         };
@@ -77,7 +105,7 @@ pub struct Selector {
 
 impl Selector {
     /// `name`, `name{…}` or `{…}`.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, SelectError> {
         let t = text.trim();
         let (name, rest) = match t.find('{') {
             Some(i) => {
@@ -87,17 +115,17 @@ impl Selector {
             None => (t, ""),
         };
         if !name.is_empty() && !is_metric_name(name) {
-            return Err(format!("bad metric name {name:?}"));
+            return Err(SelectError::Metric(name.to_owned()));
         }
         let matchers = if rest.is_empty() {
             Vec::new()
         } else {
             let inner = rest
                 .strip_prefix('{')
-                .ok_or("expected {")?
+                .ok_or(SelectError::NoOpen)?
                 .trim_end()
                 .strip_suffix('}')
-                .ok_or("expected } at the end")?;
+                .ok_or(SelectError::NoClose)?;
             matchers(inner)?
         };
         Ok(Self {
@@ -107,7 +135,7 @@ impl Selector {
     }
 
     /// Label matchers only, with or without braces (a device's filter).
-    pub fn parse_matchers(text: &str) -> Result<Vec<Matcher>, String> {
+    pub fn parse_matchers(text: &str) -> Result<Vec<Matcher>, SelectError> {
         let t = text.trim();
         if t.starts_with('{') {
             let s = Self::parse(t)?;
@@ -126,7 +154,7 @@ impl Selector {
 }
 
 /// `l="v", l2=~"re"` (no braces); a trailing comma is allowed.
-fn matchers(mut r: &str) -> Result<Vec<Matcher>, String> {
+fn matchers(mut r: &str) -> Result<Vec<Matcher>, SelectError> {
     let mut out = Vec::new();
     loop {
         r = r.trim_start();
@@ -135,7 +163,7 @@ fn matchers(mut r: &str) -> Result<Vec<Matcher>, String> {
         }
         let op_at = r
             .find(['=', '!'])
-            .ok_or_else(|| format!("expected a matcher at {:?}", short(r)))?;
+            .ok_or_else(|| SelectError::NoMatcher(short(r)))?;
         let (label, after) = r.split_at(op_at);
         let label = label.trim();
         let (op, after) = if let Some(a) = after.strip_prefix("=~") {
@@ -147,16 +175,18 @@ fn matchers(mut r: &str) -> Result<Vec<Matcher>, String> {
         } else if let Some(a) = after.strip_prefix('=') {
             (Op::Eq, a)
         } else {
-            return Err(format!("expected =, !=, =~ or !~ after {label:?}"));
+            return Err(SelectError::NoOperator(label.to_owned()));
         };
-        let (value, after) =
-            quoted(after.trim_start()).map_err(|e| format!("label {label}: {}", e.0))?;
+        let (value, after) = quoted(after.trim_start()).map_err(|e| SelectError::Value {
+            label: label.to_owned(),
+            why: e.0,
+        })?;
         out.push(Matcher::new(label, op, &value)?);
         r = after.trim_start();
         if let Some(a) = r.strip_prefix(',') {
             r = a;
         } else if !r.is_empty() {
-            return Err(format!("expected , at {:?}", short(r)));
+            return Err(SelectError::NoComma(short(r)));
         }
     }
 }

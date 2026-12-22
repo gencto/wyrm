@@ -11,6 +11,7 @@ import '../containers/side_panels.dart';
 import '../flows/bind_refusal.dart';
 import '../flows/block_palette.dart';
 import '../flows/custom_block_dialog.dart';
+import '../flows/each_section.dart';
 import '../flows/field_inspector.dart';
 import '../flows/flow_block_view.dart';
 import '../flows/flow_canvas.dart';
@@ -121,6 +122,8 @@ class FlowEditorPage extends StatelessWidget {
     this.onRun,
     this.onForm,
     this.onOpenInside,
+    this.each,
+    this.onEach,
     this.pipeline,
     this.banner,
     super.key,
@@ -187,6 +190,12 @@ class FlowEditorPage extends StatelessWidget {
   /// `Open inside` above the inspector's rows (an instance of a custom
   /// block); null: none.
   final VoidCallback? onOpenInside;
+
+  /// The `Each` section of the inspector of an instance of a custom block
+  /// (flow-editor.md §31), and an edit of it; the copy picker on the
+  /// block asks through it too ([EachCopyShown]).
+  final EachSectionVm? each;
+  final ValueChanged<EachEditVm>? onEach;
 
   /// A marquee or Select all on the canvas.
   final ValueChanged<BlocksSelected>? onSelectMany;
@@ -680,6 +689,10 @@ class FlowEditorPage extends StatelessWidget {
         onResize: onResize,
         refusal: refusal,
         onOpen: onOpen,
+        onCopy: switch (onEach) {
+          final edit? => (p) => edit(EachCopyShown(p.block, p.copy)),
+          null => null,
+        },
         onRowAction: onRowAction,
         onClear: onClear,
         onMove: onMove,
@@ -736,6 +749,8 @@ class FlowEditorPage extends StatelessWidget {
         onRun: onRun,
         onForm: onForm,
         onOpenInside: onOpenInside,
+        each: each,
+        onEach: onEach,
       ),
     ),
   );

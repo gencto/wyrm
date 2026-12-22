@@ -192,8 +192,15 @@ pub(crate) struct CargoPackage {
     description: Option<String>,
     manifest_path: PathBuf,
     #[serde(default)]
-    metadata: Option<serde_json::Value>,
+    metadata: Option<PackageMetadata>,
     targets: Vec<CargoTarget>,
+}
+
+/// `[package.metadata]`: the one table `wyr` reads, as written.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct PackageMetadata {
+    #[serde(default, rename = "wyrm-link")]
+    link: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -241,7 +248,7 @@ impl Plan {
 
 /// The plan of crate `p`; `kind` overrides the metadata's.
 pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, Error> {
-    let mut meta: Meta = match p.metadata.as_ref().and_then(|m| m.get("wyrm-link")) {
+    let mut meta: Meta = match p.metadata.as_ref().and_then(|m| m.link.as_ref()) {
         Some(v) => serde_json::from_value(v.clone())
             .map_err(|e| format!("[package.metadata.wyrm-link]: {e}"))?,
         None => Meta {
@@ -796,7 +803,7 @@ pub(crate) mod tests {
             version: "1.2.0".into(),
             description: Some("records values".into()),
             manifest_path: "Cargo.toml".into(),
-            metadata: Some(metadata),
+            metadata: Some(serde_json::from_value(metadata).unwrap()),
             targets: bins
                 .iter()
                 .map(|b| CargoTarget {

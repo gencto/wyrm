@@ -38,6 +38,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, Notify, Semaphore};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
+use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::meta::{ActionResult, ParamMeta, GROUP_EDIT, GROUP_NEW};
 use wyrm_core::{keyspace, ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{normalize, ParamSpec};
@@ -134,42 +135,81 @@ impl Common {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bootstrap(pub Value);
 
+/// The bootstrap params taken apart: the connections by name, when the
+/// params name any, and the link options beside them.
+#[derive(Debug, Default)]
+struct BootParts {
+    connections: Option<Map>,
+    options: Map,
+}
+
+const CONNECTIONS: &str = "connections";
+
+/// The one reader of the bootstrap params; no params at all are no connections.
+fn read_boot(params: &Value) -> std::result::Result<BootParts, DecodeError> {
+    if matches!(params, Value::Null) {
+        return Ok(BootParts::default());
+    }
+    let mut r = Record::at("params", params.clone())?;
+    Ok(BootParts {
+        connections: r.opt(CONNECTIONS)?,
+        options: r.rest(),
+    })
+}
+
+/// A connection as it is stored: its params (secrets too) and whether it is
+/// enabled (`enabled: false` beside the params; absent is enabled).
+fn read_conn(v: Value) -> std::result::Result<(Map, bool), DecodeError> {
+    let mut r = Record::new(v)?;
+    let enabled = r.or(ENABLED, true)?;
+    Ok((r.rest(), enabled))
+}
+
+/// The params of an Add or Edit form. `enabled` is no parameter: Stop and
+/// Start set it, and a form that carries it changes nothing by it.
+fn form_params(args: Map) -> Map {
+    let mut r = Record::of(args);
+    r.present(ENABLED);
+    r.rest()
+}
+
+/// An Add form: the connection's name and its params.
+fn read_add(args: Map) -> std::result::Result<(String, Map), DecodeError> {
+    let mut r = Record::of(args);
+    let name = r.req("name")?;
+    Ok((name, form_params(r.rest())))
+}
+
 impl FromParams for Bootstrap {
     fn from_params(params: &Value) -> Result<Self> {
-        match params {
-            Value::Null => Ok(Self(Value::Map(Map::new()))),
-            Value::Map(m) => match m.get("connections") {
-                None | Some(Value::Map(_)) => Ok(Self(params.clone())),
-                Some(_) => Err(LinkError::invalid_parameter(
-                    "params.connections: expected a map",
-                )),
-            },
-            _ => Err(LinkError::invalid_parameter("params: expected a map")),
-        }
+        read_boot(params).map_err(bad)?;
+        Ok(Self(match params {
+            Value::Null => Value::Map(Map::new()),
+            p => p.clone(),
+        }))
     }
 }
 
 impl Bootstrap {
-    fn map(&self) -> Map {
-        match &self.0 {
-            Value::Map(m) => m.clone(),
-            _ => Map::new(),
-        }
+    /// The parts of checked params ([`FromParams`]); params that were never
+    /// checked and do not read are none.
+    fn parts(&self) -> BootParts {
+        read_boot(&self.0).unwrap_or_default()
     }
 
     /// `{connections}` alone: what a runtime edit is kept against (a change
     /// of the link options never drops the connections added at runtime).
     fn connections(&self) -> Value {
-        let mut m = self.map();
-        m.retain(|k, _| k == "connections");
+        let mut m = Map::new();
+        if let Some(c) = self.parts().connections {
+            m.insert(CONNECTIONS.to_owned(), Value::Map(c));
+        }
         Value::Map(m)
     }
 
     /// The link options of `B`, checked, defaults filled in.
     pub fn options<B: Backend>(&self) -> Result<Map> {
-        let mut m = self.map();
-        m.remove("connections");
-        normalize(&B::link_options(), &Value::Map(m))
+        normalize(&B::link_options(), &Value::Map(self.parts().options))
             .map_err(|e| bad(format!("params.{}", e.message)))
     }
 }
@@ -190,14 +230,15 @@ fn bad(what: impl std::fmt::Display) -> LinkError {
     LinkError::invalid_parameter(what.to_string())
 }
 
-/// Split a stored connection map into its parts, checking every field.
-fn parse<B: Backend>(raw: &Map) -> Result<(B::Params, Common, bool)> {
-    let enabled = !matches!(raw.get(ENABLED), Some(Value::Bool(false)));
+/// Split a connection's params into the backend's and the common ones,
+/// checking every field.
+fn parse<B: Backend>(raw: &Map) -> Result<(B::Params, Common)> {
     let own: Vec<&str> = B::Params::schema().iter().map(|s| s.name).collect();
     let common: Vec<&str> = Common::schema().iter().map(|s| s.name).collect();
-    if let Some(k) = raw.keys().find(|k| {
-        k.as_str() != ENABLED && !own.contains(&k.as_str()) && !common.contains(&k.as_str())
-    }) {
+    if let Some(k) = raw
+        .keys()
+        .find(|k| !own.contains(&k.as_str()) && !common.contains(&k.as_str()))
+    {
         return Err(bad(format!("{k}: unknown parameter")));
     }
     let pick = |names: &[&str]| -> Value {
@@ -215,7 +256,7 @@ fn parse<B: Backend>(raw: &Map) -> Result<(B::Params, Common, bool)> {
             "refresh_s: 0 (only on Refresh) or at least {MIN_REFRESH_S}"
         )));
     }
-    Ok((p, c, enabled))
+    Ok((p, c))
 }
 
 /// `edit` args with the stored secrets kept where the new args leave them
@@ -243,11 +284,7 @@ fn keep_secrets(schema: &[ParamSpec], old: &Map, new: &Map) -> Map {
         return cand;
     }
     let any_dest = schema.iter().any(|s| s.dest);
-    let norm = |m: &Map| {
-        let mut m = m.clone();
-        m.remove(ENABLED);
-        normalize(schema, &Value::Map(m))
-    };
+    let norm = |m: &Map| normalize(schema, &Value::Map(m.clone()));
     let same = match (norm(old), norm(&cand)) {
         (Ok(o), Ok(n)) => schema
             .iter()
@@ -286,7 +323,7 @@ pub fn segment_for(name: &str, key: &str) -> String {
     if s.is_empty() {
         s.push('_');
     }
-    format!("{s}_{:08x}", util::fnv64(key) as u32)
+    format!("{s}_{:08x}", util::fnv64(key) & 0xffff_ffff)
 }
 
 fn act(display: &str, level: Perm) -> ActionMeta {
@@ -513,7 +550,7 @@ fn entry_meta(e: &Entry) -> NodeMeta {
 fn status_meta() -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
         .is("wy:df-status")
-        .enum_values(NodeState::LABELS)
+        .enum_values(NodeState::labels())
 }
 
 /// What a connection shows of its store.
@@ -595,7 +632,7 @@ fn busy(what: &str) -> LinkError {
 /// control characters): left out. A `/` in a real name is the store's
 /// (Drive allows it); its path part never has one.
 fn unsafe_entry(e: &Entry) -> bool {
-    let bad = |s: &str| s.is_empty() || s == "." || s == ".." || s.chars().any(char::is_control);
+    let bad = |s: &str| s.is_empty() || util::is_dots(s) || s.chars().any(char::is_control);
     bad(&e.name) || e.path.split('/').any(bad)
 }
 
@@ -695,7 +732,7 @@ impl<B: Backend> Session<B> {
         if !view.path.contains_key(&first) {
             return first;
         }
-        let hashed = format!("{first}_{:08x}", util::fnv64(&e.path) as u32);
+        let hashed = format!("{first}_{:08x}", util::fnv64(&e.path) & 0xffff_ffff);
         let mut cand = hashed.clone();
         let mut i = 2;
         while view.path.contains_key(&cand) {
@@ -1376,8 +1413,10 @@ async fn run<B: Backend>(s: Arc<Session<B>>) {
 }
 
 struct Slot<B: Backend> {
-    /// Params with secrets, and `enabled`.
+    /// Params with secrets.
     raw: Map,
+    /// Not stopped by its Stop action.
+    enabled: bool,
     run: Option<(Arc<Session<B>>, JoinHandle<()>)>,
 }
 
@@ -1396,7 +1435,13 @@ impl<B: Backend> FileStore<B> {
             let all: Map = self
                 .conns
                 .iter()
-                .map(|(k, s)| (k.clone(), Value::Map(s.raw.clone())))
+                .map(|(k, s)| {
+                    let mut m = s.raw.clone();
+                    if !s.enabled {
+                        m.insert(ENABLED.to_owned(), Value::Bool(false));
+                    }
+                    (k.clone(), Value::Map(m))
+                })
                 .collect();
             p.save(&all);
         }
@@ -1415,8 +1460,7 @@ impl<B: Backend> FileStore<B> {
         a
     }
 
-    fn conn_meta(&self, name: &str, raw: &Map) -> NodeMeta {
-        let enabled = !matches!(raw.get(ENABLED), Some(Value::Bool(false)));
+    fn conn_meta(&self, name: &str, raw: &Map, enabled: bool) -> NodeMeta {
         let shown = public_of::<B>(raw);
         let mut edit = act("Edit", Perm::Config).group(GROUP_EDIT);
         for s in schema::<B>() {
@@ -1455,8 +1499,9 @@ impl<B: Backend> FileStore<B> {
             return Ok(());
         };
         let raw = slot.raw.clone();
+        let enabled = slot.enabled;
         self.ctx
-            .declare_node(name, self.conn_meta(name, &raw))
+            .declare_node(name, self.conn_meta(name, &raw, enabled))
             .await?;
         self.ctx
             .declare_node(&format!("{name}/{STATUS}"), status_meta())
@@ -1470,14 +1515,14 @@ impl<B: Backend> FileStore<B> {
                 .declare_node(&format!("{name}/{leaf}"), meta)
                 .await?;
         }
-        let parsed = match parse::<B>(&raw).and_then(|(p, c, en)| Ok((B::new(&p)?, c, en))) {
-            Ok((b, c, en)) => match b.check_place(self.ctx.data_dir(), &self.options).await {
-                Ok(()) => Ok((b, c, en)),
+        let parsed = match parse::<B>(&raw).and_then(|(p, c)| Ok((B::new(&p)?, c))) {
+            Ok((b, c)) => match b.check_place(self.ctx.data_dir(), &self.options).await {
+                Ok(()) => Ok((b, c)),
                 Err(e) => Err(e),
             },
             Err(e) => Err(e),
         };
-        let (backend, common, enabled) = match parsed {
+        let (backend, common) = match parsed {
             Ok(v) => v,
             Err(e) => {
                 set_status(&self.ctx, name, NodeState::Failed, Some(&e.message)).await;
@@ -1554,21 +1599,24 @@ impl<B: Backend> FileStore<B> {
     }
 
     async fn add(&mut self, args: Map) -> Result<()> {
-        let mut args = args;
-        let name = match args.remove("name") {
-            Some(Value::Str(s)) => s,
-            _ => return Err(bad("name: required")),
-        };
+        let (name, args) = read_add(args).map_err(bad)?;
         check_conn_name(&name)?;
         if self.conns.contains_key(&name) {
             return Err(bad(format!("{name} exists")));
         }
         let raw = normalized::<B>(&args)?;
-        let (p, _, _) = parse::<B>(&raw)?;
+        let (p, _) = parse::<B>(&raw)?;
         B::new(&p)?
             .check_place(self.ctx.data_dir(), &self.options)
             .await?;
-        self.conns.insert(name.clone(), Slot { raw, run: None });
+        self.conns.insert(
+            name.clone(),
+            Slot {
+                raw,
+                enabled: true,
+                run: None,
+            },
+        );
         self.save();
         self.bring_up(&name).await
     }
@@ -1580,15 +1628,12 @@ impl<B: Backend> FileStore<B> {
             .get(name)
             .map(|s| s.raw.clone())
             .ok_or_else(|| LinkError::not_found(name.to_owned()))?;
-        let merged = keep_secrets(&schema::<B>(), &old, &args);
-        let mut raw = normalized::<B>(&merged)?;
-        let (p, _, _) = parse::<B>(&raw)?;
+        let merged = keep_secrets(&schema::<B>(), &old, &form_params(args));
+        let raw = normalized::<B>(&merged)?;
+        let (p, _) = parse::<B>(&raw)?;
         B::new(&p)?
             .check_place(self.ctx.data_dir(), &self.options)
             .await?;
-        if let Some(e) = old.get(ENABLED) {
-            raw.insert(ENABLED.to_owned(), e.clone());
-        }
         self.tear_down(name).await;
         if let Some(s) = self.conns.get_mut(name) {
             s.raw = raw;
@@ -1603,11 +1648,7 @@ impl<B: Backend> FileStore<B> {
         }
         self.tear_down(name).await;
         if let Some(s) = self.conns.get_mut(name) {
-            if on {
-                s.raw.remove(ENABLED);
-            } else {
-                s.raw.insert(ENABLED.to_owned(), Value::Bool(false));
-            }
+            s.enabled = on;
         }
         self.save();
         self.bring_up(name).await
@@ -1630,7 +1671,7 @@ impl<B: Backend> FileStore<B> {
 /// A connection name: a key segment, and not `.` or `..` (`invalid_message`):
 /// a path made of it would name the parent or the link itself.
 fn check_conn_name(name: &str) -> Result<()> {
-    if name == "." || name == ".." {
+    if util::is_dots(name) {
         return Err(LinkError::new(
             Status::InvalidMessage,
             format!("name: {name:?} is not a connection name"),
@@ -1642,9 +1683,7 @@ fn check_conn_name(name: &str) -> Result<()> {
 /// The params of a new or edited connection, checked against the schema,
 /// with defaults filled in.
 fn normalized<B: Backend>(args: &Map) -> Result<Map> {
-    let mut m = args.clone();
-    m.remove(ENABLED);
-    normalize(&schema::<B>(), &Value::Map(m))
+    normalize(&schema::<B>(), &Value::Map(args.clone()))
 }
 
 fn public_of<B: Backend>(raw: &Map) -> Map {
@@ -1654,7 +1693,7 @@ fn public_of<B: Backend>(raw: &Map) -> Map {
         .map(|s| s.name)
         .collect();
     raw.iter()
-        .filter(|(k, _)| k.as_str() != ENABLED && !secret.contains(&k.as_str()))
+        .filter(|(k, _)| !secret.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
@@ -1736,13 +1775,7 @@ impl<B: Backend> Link for FileStore<B> {
         let persist = Persist::open(&ctx, &cfg.connections());
         let conns: Map = match persist.as_ref().and_then(Persist::load) {
             Some(c) => c,
-            None => match &cfg.0 {
-                Value::Map(m) => match m.get("connections") {
-                    Some(Value::Map(c)) => c.clone(),
-                    _ => Map::new(),
-                },
-                _ => Map::new(),
-            },
+            None => cfg.parts().connections.unwrap_or_default(),
         };
         let mut fs = FileStore {
             ctx,
@@ -1758,13 +1791,23 @@ impl<B: Backend> Link for FileStore<B> {
                 warn!("connections.{name}: {}: left out", e.message);
                 continue;
             }
-            let Value::Map(raw) = v else {
-                warn!("connections.{name}: not a map: left out");
-                continue;
+            let (raw, enabled) = match read_conn(v) {
+                Ok(c) => c,
+                Err(e) => {
+                    warn!("connections.{name}: {e}: left out");
+                    continue;
+                }
             };
             // Invalid params keep the connection (Failed, with the error):
             // config is never dropped.
-            fs.conns.insert(name, Slot { raw, run: None });
+            fs.conns.insert(
+                name,
+                Slot {
+                    raw,
+                    enabled,
+                    run: None,
+                },
+            );
         }
         let names: Vec<String> = fs.conns.keys().cloned().collect();
         for n in names {

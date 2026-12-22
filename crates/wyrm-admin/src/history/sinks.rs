@@ -16,45 +16,43 @@ const DEFAULT_BATCH_ROWS: usize = 1_000;
 const MAX_BATCH_ROWS: usize = 5_000;
 const MAX_BATCH_BYTES: usize = 1 << 20;
 
-/// Values of a sink: key, type, description.
-const VALUES: [(&str, TypeCode, &str); 7] = [
-    (
-        "link",
-        TypeCode::String,
-        "The link that reads this sink's batches (it signs as link:<id>).",
-    ),
-    (
-        "groups",
-        TypeCode::String,
-        "Watch groups it takes, comma separated; empty: all.",
-    ),
-    (
-        "confirmed_seq",
-        TypeCode::Number,
-        "The last journal entry its link confirmed.",
-    ),
-    (
-        "lag_entries",
-        TypeCode::Number,
-        "Journal entries after the confirmed one (rows of groups it does not take count too).",
-    ),
-    (
-        "rows_sent",
-        TypeCode::Number,
-        "Rows handed out in batches since the broker started.",
-    ),
-    (
-        "rows_dropped_unsent",
-        TypeCode::Number,
-        "Rows of its groups deleted (Retention Days, Auto Purge) before its link confirmed them, \
+wyrm_core::name_enum! {
+    /// Values of a sink.
+    enum SinkValue as "sink value" without codec {
+        Link => "link",
+        Groups => "groups",
+        ConfirmedSeq => "confirmed_seq",
+        LagEntries => "lag_entries",
+        RowsSent => "rows_sent",
+        RowsDroppedUnsent => "rows_dropped_unsent",
+        LastRequest => "last_request",
+    }
+}
+
+impl SinkValue {
+    fn type_code(self) -> TypeCode {
+        match self {
+            SinkValue::Link | SinkValue::Groups | SinkValue::LastRequest => TypeCode::String,
+            SinkValue::ConfirmedSeq
+            | SinkValue::LagEntries
+            | SinkValue::RowsSent
+            | SinkValue::RowsDroppedUnsent => TypeCode::Number,
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            SinkValue::Link => "The link that reads this sink's batches (it signs as link:<id>).",
+            SinkValue::Groups => "Watch groups it takes, comma separated; empty: all.",
+            SinkValue::ConfirmedSeq => "The last journal entry its link confirmed.",
+            SinkValue::LagEntries => "Journal entries after the confirmed one (rows of groups it does not take count too).",
+            SinkValue::RowsSent => "Rows handed out in batches since the broker started.",
+            SinkValue::RowsDroppedUnsent => "Rows of its groups deleted (Retention Days, Auto Purge) before its link confirmed them, \
          since the broker started.",
-    ),
-    (
-        "last_request",
-        TypeCode::String,
-        "Time of its link's last batch request.",
-    ),
-];
+            SinkValue::LastRequest => "Time of its link's last batch request.",
+        }
+    }
+}
 
 /// The `requester` key scope of sink `name`: its link reaches this node only.
 pub fn sink_key(site: &str, name: &str) -> String {
@@ -191,10 +189,10 @@ pub(super) async fn declare(ctx: &LinkCtx, ctl: &Control) -> Result<()> {
 async fn declare_sink(ctx: &LinkCtx, ctl: &Control, name: &str, def: &SinkDef) -> Result<()> {
     let p = format!("{ROOT}/{SINKS}/{name}");
     ctx.declare_node(&p, NodeMeta::folder()).await?;
-    for (key, ty, about) in VALUES {
+    for key in SinkValue::ALL {
         ctx.declare_node(
             &format!("{p}/{key}"),
-            NodeMeta::leaf(ty).attr("description", about),
+            NodeMeta::leaf(key.type_code()).attr("description", key.about()),
         )
         .await?;
     }
@@ -265,13 +263,16 @@ async fn refresh_sink(ctx: &LinkCtx, ctl: &Control, name: &str, def: &SinkDef) {
         Value::Str(iso_us(s.last_request_us))
     };
     for (key, v) in [
-        ("link", Value::from(def.link.as_str())),
-        ("groups", Value::from(def.groups.join(", "))),
-        ("confirmed_seq", Value::UInt(confirmed)),
-        ("lag_entries", Value::UInt(last.saturating_sub(confirmed))),
-        ("rows_sent", Value::UInt(s.rows_sent)),
-        ("rows_dropped_unsent", Value::UInt(s.dropped_unsent)),
-        ("last_request", last_request),
+        (SinkValue::Link, Value::from(def.link.as_str())),
+        (SinkValue::Groups, Value::from(def.groups.join(", "))),
+        (SinkValue::ConfirmedSeq, Value::UInt(confirmed)),
+        (
+            SinkValue::LagEntries,
+            Value::UInt(last.saturating_sub(confirmed)),
+        ),
+        (SinkValue::RowsSent, Value::UInt(s.rows_sent)),
+        (SinkValue::RowsDroppedUnsent, Value::UInt(s.dropped_unsent)),
+        (SinkValue::LastRequest, last_request),
     ] {
         let _ = ctx.update(&format!("{p}/{key}"), v, Quality::Good, t).await;
     }

@@ -17,6 +17,46 @@ import '../theme/shades.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
+/// What the person asks of the company sign-in on the lock card.
+sealed class LockSsoTap {
+  const LockSsoTap();
+}
+
+/// The method's button: a fresh sign-in with the method [id].
+final class LockSsoStart extends LockSsoTap {
+  const LockSsoStart(this.id);
+
+  final String id;
+}
+
+/// *Open the browser again* while the sign-in waits for the browser.
+final class LockSsoAgain extends LockSsoTap {
+  const LockSsoAgain();
+}
+
+/// *Cancel* while the sign-in waits for the browser.
+final class LockSsoCancel extends LockSsoTap {
+  const LockSsoCancel();
+}
+
+/// The sign-in of an OpenID Connect account that waits for the browser,
+/// under its button on the lock, resolved.
+final class LockSsoWaitVm extends Equatable {
+  const LockSsoWaitVm({required this.text, required this.cancel, this.again});
+
+  /// `Finish signing in with <method> in your browser. …`
+  final String text;
+
+  /// `Open the browser again`; null when there is no address to open.
+  final String? again;
+
+  /// `Cancel`.
+  final String cancel;
+
+  @override
+  List<Object?> get props => [text, again, cancel];
+}
+
 /// What the card of a locked Studio says (board `UnlockLock`), resolved.
 final class LockCardVm extends Equatable {
   const LockCardVm({
@@ -33,6 +73,7 @@ final class LockCardVm extends Equatable {
     this.checking = false,
     this.passwordOnly = false,
     this.sso,
+    this.ssoWait,
   });
 
   /// `Studio is locked`.
@@ -64,9 +105,14 @@ final class LockCardVm extends Equatable {
   /// An OpenID Connect account: its button in place of the password.
   final SsoButtonVm? sso;
 
+  /// That sign-in waits for the browser: what it says and offers. The
+  /// button is then busy ([SsoButtonVm.busy]).
+  final LockSsoWaitVm? ssoWait;
+
   @override
   List<Object?> get props => [
     sso,
+    ssoWait,
     title,
     text,
     glyph,
@@ -111,8 +157,9 @@ class LockOverlay extends StatefulWidget {
   final VoidCallback? onUnlock;
   final ValueChanged<String>? onPassword;
 
-  /// The button of an OpenID Connect account ([LockCardVm.sso]): its id.
-  final ValueChanged<String>? onSso;
+  /// The button of an OpenID Connect account ([LockCardVm.sso]) and the
+  /// links of [LockCardVm.ssoWait].
+  final ValueChanged<LockSsoTap>? onSso;
   final VoidCallback? onLogOut;
 
   /// The person used Studio (a pointer or a key), at most once a second.
@@ -247,7 +294,7 @@ class _LockCard extends StatefulWidget {
   final LockCardVm vm;
   final VoidCallback? onUnlock;
   final ValueChanged<String>? onPassword;
-  final ValueChanged<String>? onSso;
+  final ValueChanged<LockSsoTap>? onSso;
   final VoidCallback? onLogOut;
 
   @override
@@ -262,7 +309,14 @@ class _LockCardState extends State<_LockCard> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final vm = widget.vm;
-    final usePassword = _password || vm.passwordOnly || widget.onUnlock == null;
+    // A sign-in that waits keeps its button on screen, also when it was
+    // started from the key's card and the card was built again.
+    final usePassword =
+        _password ||
+        vm.passwordOnly ||
+        widget.onUnlock == null ||
+        vm.ssoWait != null;
+    final wait = vm.sso == null ? null : vm.ssoWait;
     final link = TextStyle(
       fontSize: FontSizes.md,
       color: c.text2,
@@ -331,15 +385,30 @@ class _LockCardState extends State<_LockCard> {
                   ),
                 ],
               ),
-              if (usePassword && vm.sso != null)
+              if (usePassword && vm.sso != null) ...[
                 SsoButton(
                   vm: vm.sso!,
                   onPressed: switch (widget.onSso) {
-                    final f? when !vm.checking => () => f(vm.sso!.id),
+                    final f? when !vm.checking => () => f(
+                      LockSsoStart(vm.sso!.id),
+                    ),
                     _ => null,
                   },
-                )
-              else if (usePassword)
+                ),
+                if (wait != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      wait.text,
+                      textAlign: .center,
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        height: LineHeights.body,
+                        color: c.text3,
+                      ),
+                    ),
+                  ),
+              ] else if (usePassword)
                 Column(
                   crossAxisAlignment: .stretch,
                   spacing: 12,
@@ -396,6 +465,16 @@ class _LockCardState extends State<_LockCard> {
                     InkWell(
                       onTap: () => setState(() => _password = true),
                       child: Text(vm.usePassword, style: link),
+                    ),
+                  if (wait?.again case final again?)
+                    InkWell(
+                      onTap: () => widget.onSso?.call(const LockSsoAgain()),
+                      child: Text(again, style: link),
+                    ),
+                  if (wait != null)
+                    InkWell(
+                      onTap: () => widget.onSso?.call(const LockSsoCancel()),
+                      child: Text(wait.cancel, style: link),
                     ),
                   InkWell(
                     onTap: widget.onLogOut,

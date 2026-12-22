@@ -19,10 +19,12 @@ import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'columns_field.dart';
 import 'condition_builder.dart';
+import 'each_section.dart';
 import 'field_drop_zone.dart';
 import 'field_word.dart';
 import 'flow_block_view.dart';
 import 'flow_intents.dart';
+import 'row_value.dart';
 import 'rows_editor.dart';
 import 'scope_prompt.dart';
 import 'suggest_field.dart';
@@ -643,8 +645,15 @@ class FieldInspector extends StatelessWidget {
     this.onRemove,
     this.onRun,
     this.onOpenInside,
+    this.each,
+    this.onEach,
     super.key,
   });
+
+  /// The `Each` section under the rows (an instance of a custom block,
+  /// flow-editor.md §31); null: none.
+  final EachSectionVm? each;
+  final ValueChanged<EachEditVm>? onEach;
 
   /// The `Run` button of a row ([FieldEditorVm.run]): the row's index.
   final ValueChanged<int>? onRun;
@@ -801,6 +810,9 @@ class FieldInspector extends StatelessWidget {
                             onPin: onPin,
                           ),
                         ],
+                      if (each case final e?)
+                        if (onEach case final edit?)
+                          EachSection(vm: e, onEdit: edit),
                       if (onRemove != null) ...[
                         Gaps.md,
                         Align(
@@ -1405,7 +1417,8 @@ class _Row extends StatelessWidget {
             key: ValueKey('conditions-${vm.id}'),
             vm: conditions,
             decoration: box,
-            onChanged: _typed,
+            onChanged: (items) =>
+                onChanged(RowTyped.value(index, RowConditions(items))),
             onTyped: onChanged,
             onPin: onPin,
           ),
@@ -1421,7 +1434,8 @@ class _Row extends StatelessWidget {
             key: ValueKey('columns-${vm.id}'),
             vm: columns,
             decoration: box,
-            onChanged: (list) => _typed(jsonEncode(list)),
+            onChanged: (names) =>
+                onChanged(RowTyped.value(index, RowColumns(names))),
           ),
         );
       case FieldEditorVm.sample:

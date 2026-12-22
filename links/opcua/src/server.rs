@@ -907,12 +907,15 @@ impl Serving {
             return Err("the point is not served".into());
         };
         let p = &e.point.p;
-        let raw = conv::unscale(v, p.scale, p.offset)?;
+        let text = |e: conv::ConvError| e.to_string();
+        let raw = conv::unscale(v, p.scale, p.offset).map_err(text)?;
         let variant = match scalar_type(p.data_type) {
             None => auto_variant(&raw)?,
-            Some(t) => conv::to_variant(&raw, t, p.array)?,
+            Some(t) => conv::to_variant(&raw, t, p.array).map_err(text)?,
         };
-        let seen = conv::scale(conv::to_value(&variant)?, p.scale, p.offset)?;
+        let seen = conv::to_value(&variant)
+            .and_then(|v| conv::scale(v, p.scale, p.offset))
+            .map_err(text)?;
         self.nm
             .set_value(
                 self.handle.subscriptions(),
@@ -1001,7 +1004,9 @@ impl Serving {
         let (dev, id) = (e.dev.clone(), e.id.clone());
         let p = &e.point.p;
         let tree = conv::to_value(value).and_then(|v| conv::scale(v, p.scale, p.offset));
-        let r = tree.and_then(|v| self.serve_value(node, &v));
+        let r = tree
+            .map_err(|e| e.to_string())
+            .and_then(|v| self.serve_value(node, &v));
         match r {
             Ok(()) => {
                 info!(dev = %dev, point = %id, "opc ua client wrote a point");
@@ -1204,7 +1209,7 @@ pub(crate) fn variant_of(
 ) -> Result<Variant, mirror::Refused> {
     match ty {
         None => auto_variant(v),
-        Some(t) => conv::to_variant(v, t, false),
+        Some(t) => conv::to_variant(v, t, false).map_err(|e| e.to_string()),
     }
     .map_err(mirror::Refused)
 }
@@ -1321,9 +1326,9 @@ fn auto_variant(v: &Value) -> Result<Variant, String> {
                     _ => return Err("an array of mixed types cannot be served".into()),
                 });
             }
-            conv::to_variant(v, t.unwrap_or(T::Double), true)
+            conv::to_variant(v, t.unwrap_or(T::Double), true).map_err(|e| e.to_string())
         }
-        x => conv::to_variant(x, kind(x)?, false),
+        x => conv::to_variant(x, kind(x)?, false).map_err(|e| e.to_string()),
     }
 }
 

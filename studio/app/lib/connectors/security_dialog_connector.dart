@@ -8,7 +8,6 @@ import 'package:business/redux/device/actions/sign_out_everywhere_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/overlays/security_dialog.dart';
-import 'package:wyrm_client/wyrm_client.dart' show DevicePolicy;
 
 import '../mappers/device_mappers.dart';
 import '../mappers/security_mappers.dart';
@@ -51,10 +50,7 @@ class _Factory extends VmFactory<AppState, SecurityDialogConnector, _Vm>
   _Factory(super._connector);
 
   @override
-  _Vm fromStore() => _vm(device.policy ?? const DevicePolicy());
-
-  /// The view-model with the site's device [policy], rows at `clock.now`.
-  _Vm _vm(DevicePolicy policy) => _Vm(
+  _Vm fromStore() => _Vm(
     dialog: SecurityDialogVm(
       user: (login.user ?? '').trim(),
       site: site.name ?? '',
@@ -68,9 +64,10 @@ class _Factory extends VmFactory<AppState, SecurityDialogConnector, _Vm>
       lockAfter: device.lockAfter,
       lockMax: device.lockMaxMin,
       confirmOn: device.confirmsConfig,
-      policyOn: policy.enabled,
-      maxPerUser: policy.maxPerUser,
-      passwordEveryDays: policy.passwordEveryDays,
+      policyOn: device.policy?.enabled ?? false,
+      maxPerUser: device.maxPerUser,
+      passwordEveryDays: fullSignInEveryDays(site.method),
+      via: site.source,
       busy: waiting.setDeviceUnlock,
       askPassword: device.needPassword,
       passwordWrong: device.passwordRefused,

@@ -258,39 +258,66 @@ pub fn sentence(text: &str) -> String {
 
 /// Whether `text` follows the style of a `display`; the error says what is
 /// wrong.
-pub fn check(text: &str) -> Result<(), String> {
-    let bad = |why: &str| Err(format!("display {text:?}: {why}"));
+pub fn check(text: &str) -> Result<(), DisplayError> {
+    let bad = |fault: DisplayFault| {
+        Err(DisplayError {
+            text: text.to_owned(),
+            fault,
+        })
+    };
     if text.is_empty() || text != text.trim() {
-        return bad("empty or with spaces around it");
+        return bad(DisplayFault::Spaces);
     }
     if text.contains('_') {
-        return bad("holds `_` (a key, not a name)");
+        return bad(DisplayFault::Underscore);
     }
     if text.ends_with('.') && !text.ends_with("...") {
-        return bad("ends with a dot");
+        return bad(DisplayFault::Dot);
     }
     if text.chars().next().is_some_and(|c| c.is_lowercase())
         && !WORDS
             .iter()
             .any(|(_, w)| text.split(' ').next() == Some(*w))
     {
-        return bad("starts with a lower-case letter");
+        return bad(DisplayFault::LowerCase);
     }
     if let Some(w) = text.split(' ').map(bare).find(|w| {
         let low = w.to_lowercase();
         WORDS.iter().any(|(k, form)| *k == low && form != w)
     }) {
-        return bad(&format!(
-            "writes {w:?} in another case than wyrm_core::display::WORDS"
-        ));
+        return bad(DisplayFault::WordCase(w.to_owned()));
     }
     if sentence(text) != text {
-        return bad(&format!(
-            "not in sentence case (expected {:?}; a name goes to wyrm_core::display::NAMES)",
-            sentence(text)
-        ));
+        return bad(DisplayFault::SentenceCase(sentence(text)));
     }
     Ok(())
+}
+
+/// A `display` that [`check`] refuses.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("display {text:?}: {fault}")]
+pub struct DisplayError {
+    pub text: String,
+    pub fault: DisplayFault,
+}
+
+/// What is wrong with the style of a `display`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DisplayFault {
+    #[error("empty or with spaces around it")]
+    Spaces,
+    #[error("holds `_` (a key, not a name)")]
+    Underscore,
+    #[error("ends with a dot")]
+    Dot,
+    #[error("starts with a lower-case letter")]
+    LowerCase,
+    /// A word of [`WORDS`] written in another case.
+    #[error("writes {0:?} in another case than wyrm_core::display::WORDS")]
+    WordCase(String),
+    /// The text [`sentence`] gives instead.
+    #[error("not in sentence case (expected {0:?}; a name goes to wyrm_core::display::NAMES)")]
+    SentenceCase(String),
 }
 
 /// Fill what `action` leaves out: its own `display` from `name` and each

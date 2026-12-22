@@ -16,7 +16,7 @@ use crate::script;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::Duration;
-use wyrm_core::decode::{item, list, Record};
+use wyrm_core::decode::{list, Record};
 use wyrm_core::Value;
 
 /// The longest CSV or JSON text a table block reads or writes, bytes.
@@ -28,69 +28,85 @@ pub const MAX_FIELD: usize = 64 * 1024;
 /// of the thread that runs them, so a thread the host keeps off its core loses no table.
 const SCRIPT_BUDGET: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Op {
-    FromCsv,
-    ToCsv,
-    FromJson,
-    ToJson,
-    MapColumns,
-    Sort,
-    Filter,
-    GroupBy,
-    Join,
-    Append,
-    Page,
-    Rollup,
-    Aggregate,
-    SelectRows,
-    SelectColumns,
-    Columns,
-    RowCells,
-    Transpose,
-    FromMap,
+wyrm_core::name_enum! {
+    /// A table block, by its type name.
+    pub(super) enum Op as "table block" without codec {
+        FromCsv => "table_from_csv",
+        ToCsv => "table_to_csv",
+        FromJson => "table_from_json",
+        ToJson => "table_to_json",
+        MapColumns => "table_map_columns",
+        Sort => "table_sort",
+        Filter => "table_filter",
+        GroupBy => "table_group_by",
+        Join => "table_join",
+        Append => "table_append",
+        Page => "table_page",
+        Rollup => "table_rollup",
+        Aggregate => "table_aggregate",
+        SelectRows => "table_select_rows",
+        SelectColumns => "table_select_columns",
+        Columns => "table_columns",
+        RowCells => "table_row_cells",
+        Transpose => "table_transpose",
+        FromMap => "table_from_map",
+    }
 }
 
-pub(super) const OPS: &[(&str, Op)] = &[
-    ("table_from_csv", Op::FromCsv),
-    ("table_to_csv", Op::ToCsv),
-    ("table_from_json", Op::FromJson),
-    ("table_to_json", Op::ToJson),
-    ("table_map_columns", Op::MapColumns),
-    ("table_sort", Op::Sort),
-    ("table_filter", Op::Filter),
-    ("table_group_by", Op::GroupBy),
-    ("table_join", Op::Join),
-    ("table_append", Op::Append),
-    ("table_page", Op::Page),
-    ("table_rollup", Op::Rollup),
-    ("table_aggregate", Op::Aggregate),
-    ("table_select_rows", Op::SelectRows),
-    ("table_select_columns", Op::SelectColumns),
-    ("table_columns", Op::Columns),
-    ("table_row_cells", Op::RowCells),
-    ("table_transpose", Op::Transpose),
-    ("table_from_map", Op::FromMap),
-];
+wyrm_core::name_enum! {
+    /// The methods of `table_aggregate`, `table_group_by` and `table_rollup`.
+    pub enum Method as "method" without codec {
+        First => "first",
+        Last => "last",
+        Count => "count",
+        Sum => "sum",
+        Average => "average",
+        Min => "min",
+        Max => "max",
+        Median => "median",
+        Mode => "mode",
+        StdDeviation => "std_deviation",
+        Variance => "variance",
+        Concat => "concat",
+        ConcatUnique => "concat_unique",
+    }
+}
 
-/// The methods of `table_aggregate`, `table_group_by` and `table_rollup`.
-pub const METHODS: &[&str] = &[
-    "first",
-    "last",
-    "count",
-    "sum",
-    "average",
-    "min",
-    "max",
-    "median",
-    "mode",
-    "std_deviation",
-    "variance",
-    "concat",
-    "concat_unique",
-];
+wyrm_core::name_enum! {
+    /// `join` of `table_join`: which rows the joined table has.
+    pub enum Join as "join" without codec {
+        /// Every left row.
+        Left => "left",
+        /// Every right row.
+        Right => "right",
+        /// The rows both tables have.
+        Inner => "inner",
+        /// Every row of both.
+        Full => "full",
+        /// The left rows the right table lacks.
+        Exclude => "exclude",
+    }
+}
 
-pub const JOINS: &[&str] = &["left", "right", "inner", "full", "exclude"];
+wyrm_core::name_enum! {
+    /// `method` of `table_sort`: what a cell is ordered as.
+    pub enum SortMethod as "method" without codec {
+        Number => "number",
+        /// By code.
+        String => "string",
+        /// `a2` before `a10`, no case.
+        Natural => "natural",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// `order` of `table_sort`.
+    pub enum Order as "order" without codec {
+        Ascending => "ascending",
+        Descending => "descending",
+    }
+}
+
 wyrm_core::name_enum! {
     /// `mode` of `table_filter`: the rows that pass stay on `out`, or leave it.
     pub enum Mode as "mode" without codec {
@@ -108,41 +124,21 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// The outputs of a block that may name a column the table lacks.
-    pub enum Checked as "output" without codec {
-        Out => "out",
-        Error => "error",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The fixed inputs of `table_filter`.
-    pub enum FilterIn as "filter input" without codec {
+    /// The fixed inputs of `table_page`: the table, and the triggers that move the page.
+    pub enum PageIn as "page input" without codec {
         In => "in",
-        Match => "in.match",
-        Mode => "in.mode",
+        Next => "next",
+        Previous => "previous",
+        First => "first",
+        Last => "last",
     }
 }
 
 wyrm_core::name_enum! {
-    /// The outputs of `table_filter`.
-    pub enum FilterOut as "filter output" without codec {
-        Out => "out",
-        Rest => "rest",
-        Count => "count",
-        Total => "total",
-        Error => "error",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The fixed inputs of `table_join`.
-    pub enum JoinIn as "join input" without codec {
-        Left => "left",
-        Right => "right",
-        LeftColumn => "in.left_column",
-        RightColumn => "in.right_column",
-        Join => "in.join",
+    /// The variables of a per-row script, in the order they are declared.
+    pub(super) enum RowVar as "row variable" without codec {
+        Row => "row",
+        Index => "index",
     }
 }
 
@@ -169,12 +165,16 @@ fn shape_of(
         inputs,
         params,
         items: false,
-        outputs,
+        outputs: outputs.to_vec(),
     }
 }
 
-const OUT: &[(&str, PortType)] = &[("out", Any)];
-/// A block that may name a column the table lacks: `error` says which ([`Checked`]).
+/// A table block with the one output `out`.
+fn one_out(inputs: &'static [&'static str], params: Vec<super::Param>) -> Shape {
+    shape_of(inputs, params, &[("out", Any)])
+}
+
+/// A block that may name a column the table lacks: `error` says which.
 fn out_error() -> &'static [(&'static str, PortType)] {
     &[("out", Any), ("error", Any)]
 }
@@ -187,17 +187,16 @@ pub(super) fn shape(op: Op) -> Shape {
             vec![b("with_header", true), param("delimiter", s(","), true)],
             &[("out", Any), ("parse_error", Bool)],
         ),
-        Op::ToCsv => shape_of(
+        Op::ToCsv => one_out(
             &["in"],
             vec![b("with_header", true), param("delimiter", s(","), true)],
-            OUT,
         ),
         Op::FromJson => shape_of(
             &["in"],
             vec![param("selector", s(""), true)],
             &[("out", Any), ("parse_error", Bool)],
         ),
-        Op::ToJson => shape_of(&["in"], vec![b("pretty", false)], OUT),
+        Op::ToJson => one_out(&["in"], vec![b("pretty", false)]),
         Op::MapColumns => shape_of(
             &["in"],
             vec![
@@ -253,13 +252,11 @@ pub(super) fn shape(op: Op) -> Shape {
         ),
         // the tables are the variable inputs, in their order
         Op::Append => Shape {
-            inputs: &[],
-            params: vec![],
             items: true,
-            outputs: OUT,
+            ..one_out(&[], vec![])
         },
         Op::Page => shape_of(
-            &["in", "next", "previous", "first", "last"],
+            PageIn::NAMES,
             vec![
                 param("page_size", Value::Int(10), true),
                 param("page", Value::Int(0), true),
@@ -270,7 +267,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 ("total_pages", Number),
             ],
         ),
-        Op::Rollup => shape_of(
+        Op::Rollup => one_out(
             &["in"],
             vec![
                 param("time_column", s("t"), true),
@@ -281,7 +278,6 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("week_start", s("monday"), true),
                 param("time_zone", s("UTC"), true),
             ],
-            OUT,
         ),
         Op::Aggregate => shape_of(
             &["in"],
@@ -291,15 +287,15 @@ pub(super) fn shape(op: Op) -> Shape {
             ],
             out_error(),
         ),
-        Op::SelectRows => shape_of(&["in"], vec![param("indexes", s("0"), true)], OUT),
-        Op::SelectColumns => shape_of(&["in"], vec![param("columns", s(""), true)], OUT),
-        Op::Columns => shape_of(&["in"], vec![], OUT),
+        Op::SelectRows => one_out(&["in"], vec![param("indexes", s("0"), true)]),
+        Op::SelectColumns => one_out(&["in"], vec![param("columns", s(""), true)]),
+        Op::Columns => one_out(&["in"], vec![]),
         Op::RowCells => shape_of(
             &["in"],
             vec![param("row", Value::Int(0), true)],
             &[("out", Map), ("count", Number)],
         ),
-        Op::Transpose => shape_of(
+        Op::Transpose => one_out(
             &["in"],
             vec![
                 param("header_column", s(""), true),
@@ -307,9 +303,8 @@ pub(super) fn shape(op: Op) -> Shape {
                 param("header_prefix", s("c"), true),
                 param("ignore_columns", s(""), true),
             ],
-            OUT,
         ),
-        Op::FromMap => shape_of(&["in"], vec![], OUT),
+        Op::FromMap => one_out(&["in"], vec![]),
     }
 }
 
@@ -333,9 +328,6 @@ enum From {
     Expr(rhai::AST, char),
     Nothing,
 }
-
-/// The variables a per-row script sees: the row as a map, its index.
-const ROW_VARS: &[&str] = &["row", "index"];
 
 /// Why the config of a table block was refused (`mapping`, `aggregates`, `expr`).
 #[derive(Debug, thiserror::Error)]
@@ -363,7 +355,7 @@ pub enum TableConfigError {
     AggregatesItem,
     #[error("aggregates: column required")]
     NoColumn,
-    #[error("aggregates: method one of {:?}", METHODS)]
+    #[error("aggregates: method one of {:?}", Method::NAMES)]
     Method,
     #[error("expr: a rhai expression over row and index")]
     ExprNotText,
@@ -413,16 +405,12 @@ impl Pick {
     ) -> Result<Self, TableConfigError> {
         let mut r = Record::of(cfg.clone());
         let conds = Conds::of(r.present("conditions"))?;
-        let src = match r.present("expr") {
-            None | Some(Value::Null) => None,
-            Some(x) => Some(
-                item::<String>("expr", x)
-                    .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?,
-            ),
-        };
+        let src = r
+            .opt::<String>("expr")
+            .map_err(|e| TableConfigError::typed(e, TableConfigError::ExprNotText))?;
         let expr = match src.filter(|s| !s.trim().is_empty()) {
             Some(src) => {
-                Some(script::compile(engine, &src, ROW_VARS).map_err(TableConfigError::Expr)?)
+                Some(script::compile(engine, &src, RowVar::NAMES).map_err(TableConfigError::Expr)?)
             }
             None => None,
         };
@@ -451,7 +439,7 @@ impl Pick {
 
 /// The variables of a per-row script, for a block that runs a [`Pick`].
 pub(crate) fn row_vars() -> script::Vars {
-    script::Vars::new(ROW_VARS)
+    script::Vars::new(RowVar::NAMES)
 }
 
 /// What a block says on `error` about a column the table lacks.
@@ -507,7 +495,7 @@ fn mapping(v: Option<&Value>) -> Result<Vec<(String, String)>, TableConfigError>
 }
 
 /// `aggregates` of `table_group_by` and `table_rollup`: `[{column, method, as}, …]`.
-fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableConfigError> {
+fn aggregates(v: Option<&Value>) -> Result<Vec<(String, Method, String)>, TableConfigError> {
     let Some(v) = v.filter(|v| **v != Value::Null) else {
         return Ok(Vec::new());
     };
@@ -526,10 +514,10 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableC
             let column = t("column")
                 .filter(|c| !c.is_empty())
                 .ok_or(TableConfigError::NoColumn)?;
-            let method = t("method").unwrap_or_else(|| "first".into());
-            if !METHODS.contains(&method.as_str()) {
-                return Err(TableConfigError::Method);
-            }
+            let method = match t("method") {
+                None => Method::First,
+                Some(m) => Method::from_name(&m).ok_or(TableConfigError::Method)?,
+            };
             let name = t("as")
                 .filter(|a| !a.is_empty())
                 .unwrap_or_else(|| column.clone());
@@ -538,16 +526,19 @@ fn aggregates(v: Option<&Value>) -> Result<Vec<(String, String, String)>, TableC
         .collect()
 }
 
-/// A config's choice `field`, when it is there: one of `names`.
-fn one_of(
+/// A config's choice `field`, when it is there: a name of the set `T`.
+fn one_of<T: wyrm_core::named::Named>(
     r: &mut Record,
     field: &'static str,
-    names: &'static [&'static str],
-) -> Result<(), TableConfigError> {
-    match r.present(field) {
-        None | Some(Value::Null) => Ok(()),
-        Some(Value::Str(s)) if names.contains(&s.as_str()) => Ok(()),
-        Some(_) => Err(TableConfigError::OneOf { field, names }),
+) -> Result<Option<T>, TableConfigError> {
+    let refused = TableConfigError::OneOf {
+        field,
+        names: T::NAMES,
+    };
+    match r.opt::<String>(field) {
+        Ok(None) => Ok(None),
+        Ok(Some(s)) => T::from_name(&s).map(Some).ok_or(refused),
+        Err(_) => Err(refused),
     }
 }
 
@@ -587,8 +578,8 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
             Ok(None)
         }
         Op::Filter => {
-            one_of(&mut r, "match", Match::NAMES)?;
-            one_of(&mut r, "mode", Mode::NAMES)?;
+            one_of::<Match>(&mut r, "match")?;
+            one_of::<Mode>(&mut r, "mode")?;
             let engine = script::engine();
             let pick = Pick::of(cfg, &engine)?;
             Ok(Some(Scripts {
@@ -596,17 +587,17 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                 pick,
                 rename: Vec::new(),
                 columns: Vec::new(),
-                vars: script::Vars::new(ROW_VARS),
+                vars: script::Vars::new(RowVar::NAMES),
             }))
         }
         Op::Join => {
-            one_of(&mut r, "join", JOINS)?;
+            one_of::<Join>(&mut r, "join")?;
             Ok(Some(Scripts {
                 engine: script::engine(),
                 pick: Pick::default(),
                 rename: rename(r.present("rename").as_ref())?,
                 columns: Vec::new(),
-                vars: script::Vars::new(ROW_VARS),
+                vars: script::Vars::new(RowVar::NAMES),
             }))
         }
         Op::MapColumns => {
@@ -619,7 +610,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                     _ => None,
                 };
                 let how = match src {
-                    Some((c, e)) => match script::compile(&engine, &e, ROW_VARS) {
+                    Some((c, e)) => match script::compile(&engine, &e, RowVar::NAMES) {
                         Ok(ast) => From::Expr(ast, c),
                         Err(source) => return Err(TableConfigError::Mapping { name, source }),
                     },
@@ -633,7 +624,7 @@ pub(super) fn scripts(op: Op, cfg: &crate::def::Map) -> Result<Option<Scripts>, 
                 pick: Pick::default(),
                 rename: Vec::new(),
                 columns,
-                vars: script::Vars::new(ROW_VARS),
+                vars: script::Vars::new(RowVar::NAMES),
             }))
         }
         _ => Ok(None),
@@ -714,15 +705,18 @@ fn rows<T>(
         }
         // the row straight into the map the row before left there: no copy of the row, and
         // for rows of the same columns no new map
-        if let Some(row) = vars.var(0) {
-            script::set_map(
-                row,
-                r.keys().map(String::as_str),
-                r.values().map(script::to_dynamic),
-            );
-        }
-        if let Some(index) = vars.var(1) {
-            *index = rhai::Dynamic::from_int(i as i64);
+        for (place, name) in RowVar::ALL.iter().enumerate() {
+            let Some(var) = vars.var(place) else {
+                continue;
+            };
+            match name {
+                RowVar::Row => script::set_map(
+                    var,
+                    r.keys().map(String::as_str),
+                    r.values().map(script::to_dynamic),
+                ),
+                RowVar::Index => *var = rhai::Dynamic::from_int(i as i64),
+            }
         }
         let d = script::eval(engine, ast, vars)
             .map_err(|source| RowError::Script { row: i, source })?;
@@ -942,8 +936,9 @@ fn sort_rows(v: &View) -> Outs {
         Value::Str(no_column(&col))
     };
     if t.columns.contains(&col) {
-        let method = ptext(v, "method");
-        let desc = ptext(v, "order") == "descending";
+        // a name outside the sets (from a port): by number, ascending
+        let method = SortMethod::from_name(&ptext(v, "method")).unwrap_or(SortMethod::Number);
+        let desc = Order::from_name(&ptext(v, "order")) == Some(Order::Descending);
         // each row's key once, then a stable sort of the rows by it: a comparison of the
         // cells themselves looked both up by name and, by text, wrote both out each time
         // (10 000 rows: about 130 000 comparisons; docs/backlog.md §14)
@@ -952,10 +947,10 @@ fn sort_rows(v: &View) -> Outs {
         let mut keyed: Vec<(SortKey, usize)> = t
             .rows
             .iter()
-            .map(|r| sort_key(r.get(&col).unwrap_or(&Value::Null), &method))
+            .map(|r| sort_key(r.get(&col).unwrap_or(&Value::Null), method))
             .zip(0..)
             .collect();
-        let natural = method == "natural";
+        let natural = method == SortMethod::Natural;
         keyed.sort_unstable_by(|a, b| key_order(&a.0, &b.0, natural, desc).then(a.1.cmp(&b.1)));
         let mut rows: Vec<Option<BTreeMap<String, Value>>> =
             std::mem::take(&mut t.rows).into_iter().map(Some).collect();
@@ -1108,7 +1103,7 @@ fn group_by(v: &View) -> Outs {
         let mut row = BTreeMap::from([(base.clone(), Value::Str(k))]);
         for (c, m, a) in &aggs {
             let cells: Vec<&Value> = idx.iter().map(|i| t.cell(*i, c)).collect();
-            row.insert(a.clone(), aggregate(m, &cells));
+            row.insert(a.clone(), aggregate(*m, &cells));
         }
         if nested {
             let sub = Table {
@@ -1124,15 +1119,23 @@ fn group_by(v: &View) -> Outs {
 
 /// `table_join`: `left` joined with `right`.
 fn join_tables(v: &View, sc: Option<&mut Scripts>) -> Outs {
-    let side = |n: &str| v.ins.get(n).and_then(|t| Table::from_value(t));
+    let side = |n: Side| v.ins.get(n.name()).and_then(|t| Table::from_value(t));
     let col = ptext(v, "left_column");
     let rcol = match v.p("right_column") {
         Value::Str(c) if !c.is_empty() => c.clone(),
         _ => col.clone(),
     };
-    let kind = ptext(v, "join");
+    // a name outside the set (from a port) joins as `full`
+    let kind = Join::from_name(&ptext(v, "join")).unwrap_or(Join::Full);
     let rename = sc.map(|s| s.rename.as_slice()).unwrap_or_default();
-    match join(side("left"), side("right"), &col, &rcol, &kind, rename) {
+    match join(
+        side(Side::Left),
+        side(Side::Right),
+        &col,
+        &rcol,
+        kind,
+        rename,
+    ) {
         Ok(Some(t)) => done(table_out(t)),
         Ok(None) => waiting(),
         Err(why) => failed(why),
@@ -1171,15 +1174,14 @@ fn aggregate_column(v: &View) -> Outs {
         return waiting();
     };
     let col = ptext(v, "column");
-    let m = ptext(v, "method");
     if !t.columns.contains(&col) {
         return failed(no_column(&col));
     }
-    if !METHODS.contains(&m.as_str()) {
+    let Some(m) = Method::from_name(&ptext(v, "method")) else {
         return waiting();
-    }
+    };
     let cells: Vec<&Value> = (0..t.rows.len()).map(|i| t.cell(i, &col)).collect();
-    done((aggregate(&m, &cells), false))
+    done((aggregate(m, &cells), false))
 }
 
 /// `table_select_rows`: the rows at `indexes`.
@@ -1558,13 +1560,13 @@ enum SortKey {
 }
 
 /// The sort key of a cell by `method`.
-fn sort_key(v: &Value, method: &str) -> SortKey {
+fn sort_key(v: &Value, method: SortMethod) -> SortKey {
     match method {
-        "string" | "natural" => match v {
+        SortMethod::String | SortMethod::Natural => match v {
             Value::Null => SortKey::Last,
             x => SortKey::Text(text(x)),
         },
-        _ => num(v).map_or(SortKey::Last, |n| SortKey::Num(n.f())),
+        SortMethod::Number => num(v).map_or(SortKey::Last, |n| SortKey::Num(n.f())),
     }
 }
 
@@ -1589,33 +1591,34 @@ fn key_order(a: &SortKey, b: &SortKey, natural_order: bool, desc: bool) -> Order
 }
 
 /// One value of a column's cells by `method`.
-pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
+pub(super) fn aggregate(method: Method, cells: &[&Value]) -> Value {
+    use super::math::Stat;
     let nums: Vec<N> = cells.iter().filter_map(|v| num(v)).collect();
     let present: Vec<&&Value> = cells.iter().filter(|v| ***v != Value::Null).collect();
     match method {
-        "first" => cells.first().map_or(Value::Null, |v| (*v).clone()),
-        "last" => cells.last().map_or(Value::Null, |v| (*v).clone()),
-        "count" => Value::UInt(present.len() as u64),
-        "sum" => nums
+        Method::First => cells.first().map_or(Value::Null, |v| (*v).clone()),
+        Method::Last => cells.last().map_or(Value::Null, |v| (*v).clone()),
+        Method::Count => Value::UInt(present.len() as u64),
+        Method::Sum => nums
             .iter()
             .fold(N::I(0), |a, b| a.op(*b, i64::checked_add, |x, y| x + y))
             .value(),
-        "min" | "max" => nums
+        Method::Min | Method::Max => nums
             .iter()
             .copied()
             .reduce(|a, b| {
-                if (method == "min") == (b.f() < a.f()) {
+                if (method == Method::Min) == (b.f() < a.f()) {
                     b
                 } else {
                     a
                 }
             })
             .map_or(Value::Null, N::value),
-        "concat" | "concat_unique" => {
+        Method::Concat | Method::ConcatUnique => {
             let mut seen: Vec<String> = Vec::new();
             for v in present {
                 let t = text(v);
-                if method == "concat" || !seen.contains(&t) {
+                if method == Method::Concat || !seen.contains(&t) {
                     seen.push(t);
                 }
             }
@@ -1626,17 +1629,11 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
                 Value::Str(s)
             }
         }
-        "average" | "median" | "variance" | "std_deviation" | "mode" => {
-            let st = match method {
-                "average" => super::math::Stat::Average,
-                "median" => super::math::Stat::Median,
-                "variance" => super::math::Stat::Variance,
-                "std_deviation" => super::math::Stat::StdDeviation,
-                _ => super::math::Stat::Mode,
-            };
-            super::math::stat(st, cells)
-        }
-        _ => Value::Null,
+        Method::Average => super::math::stat(Stat::Average, cells),
+        Method::Median => super::math::stat(Stat::Median, cells),
+        Method::Variance => super::math::stat(Stat::Variance, cells),
+        Method::StdDeviation => super::math::stat(Stat::StdDeviation, cells),
+        Method::Mode => super::math::stat(Stat::Mode, cells),
     }
 }
 
@@ -1644,13 +1641,15 @@ pub(super) fn aggregate(method: &str, cells: &[&Value]) -> Value {
 /// table is missing, so there is nothing to join yet; `Err`: what `error` says.
 ///
 /// Right columns: the key column is the left key's column; `rename` gives a right column
-/// another name; a right column whose name a left column has is left out (the left one stays).
+/// another name; a right column whose name a left column has is left out (the left one
+/// stays), in every kind of join: a row that only the right table has leaves such a column
+/// empty.
 fn join(
     l: Option<Table>,
     r: Option<Table>,
     col: &str,
     rcol: &str,
-    kind: &str,
+    kind: Join,
     rename: &[(String, String)],
 ) -> Result<Option<Table>, String> {
     let key = |v: &Value| match v {
@@ -1659,8 +1658,8 @@ fn join(
     };
     let (l, r) = match (l, r) {
         (Some(l), Some(r)) => (l, r),
-        (Some(l), None) if kind != "right" && kind != "inner" => return Ok(Some(l)),
-        (None, Some(r)) if kind == "right" => return Ok(Some(r)),
+        (Some(l), None) if kind != Join::Right && kind != Join::Inner => return Ok(Some(l)),
+        (None, Some(r)) if kind == Join::Right => return Ok(Some(r)),
         _ => return Ok(None),
     };
     if !l.columns.iter().any(|c| c == col) {
@@ -1678,7 +1677,7 @@ fn join(
         .cloned()
         .collect();
     let mut cols = l.columns.clone();
-    if kind != "exclude" {
+    if kind != Join::Exclude {
         cols.extend(new.iter().cloned());
     }
     let mut r_index: BTreeMap<String, usize> = BTreeMap::new();
@@ -1694,7 +1693,7 @@ fn join(
     };
     let mut rows = Vec::new();
     match kind {
-        "inner" | "left" | "exclude" => {
+        Join::Inner | Join::Left | Join::Exclude => {
             for row in &l.rows {
                 let hit = row
                     .get(col)
@@ -1702,11 +1701,11 @@ fn join(
                     .and_then(|k| r_index.get(&k))
                     .copied();
                 match (kind, hit) {
-                    ("exclude", None) if row.get(col).and_then(key).is_some() => {
+                    (Join::Exclude, None) if row.get(col).and_then(key).is_some() => {
                         rows.push(row.clone())
                     }
-                    ("exclude", _) => {}
-                    ("inner", None) => {}
+                    (Join::Exclude, _) => {}
+                    (Join::Inner, None) => {}
                     (_, h) => {
                         let mut out = row.clone();
                         if let Some(i) = h {
@@ -1717,7 +1716,7 @@ fn join(
                 }
             }
         }
-        "right" => {
+        Join::Right => {
             let mut l_index: BTreeMap<String, usize> = BTreeMap::new();
             for (i, row) in l.rows.iter().enumerate() {
                 if let Some(k) = row.get(col).and_then(key) {
@@ -1731,15 +1730,16 @@ fn join(
                     .and_then(|k| l_index.get(k))
                     .map(|i| l.rows[*i].clone())
                     .unwrap_or_default();
-                for (c, x) in rr {
-                    let name = if c == rcol { col.to_owned() } else { c.clone() };
-                    out.insert(name, x.clone());
+                // the key, and the right columns the left table lacks: never a left cell
+                if let Some(k) = rr.get(rcol) {
+                    out.insert(col.to_owned(), k.clone());
                 }
+                fill(&mut out, rr);
                 rows.push(out);
             }
         }
-        _ => {
-            // full: the left rows with a key once each, filled; then the right rows no left row has
+        Join::Full => {
+            // the left rows with a key once each, filled; then the right rows no left row has
             let mut seen: BTreeMap<String, usize> = BTreeMap::new();
             for row in &l.rows {
                 let Some(k) = row.get(col).and_then(key) else {
@@ -1764,11 +1764,13 @@ fn join(
                     continue;
                 }
                 done.push(k);
+                // a row only the right table has: its key and its own columns; a column
+                // of the left table's name stays empty, as no left row gave it
                 let mut out: BTreeMap<String, Value> = BTreeMap::new();
-                for (c, x) in rr {
-                    let name = if c == rcol { col.to_owned() } else { c.clone() };
-                    out.insert(name, x.clone());
+                if let Some(k) = rr.get(rcol) {
+                    out.insert(col.to_owned(), k.clone());
                 }
+                fill(&mut out, rr);
                 rows.push(out);
             }
         }
@@ -1911,24 +1913,18 @@ fn rollup(t: &Table, v: &View) -> Option<Table> {
     }
     let (n, unit) = interval(&ptext(v, "interval"))?;
     let tz = date::zone(v.p("time_zone"))?;
-    let ws = date::WEEK_STARTS
-        .iter()
-        .position(|w| *w == ptext(v, "week_start"))
-        .unwrap_or(0);
+    let ws = date::WeekStart::index_of(&ptext(v, "week_start"));
     let aggs = match aggregates(match v.p("aggregates") {
         Value::Null => None,
         x => Some(x),
     }) {
         Ok(a) if !a.is_empty() => a,
         Ok(_) => {
-            let m = ptext(v, "method");
-            if !METHODS.contains(&m.as_str()) {
-                return None;
-            }
+            let m = Method::from_name(&ptext(v, "method"))?;
             t.columns
                 .iter()
                 .filter(|c| **c != tcol)
-                .map(|c| (c.clone(), m.clone(), c.clone()))
+                .map(|c| (c.clone(), m, c.clone()))
                 .collect()
         }
         Err(_) => return None,
@@ -2020,7 +2016,7 @@ fn rollup(t: &Table, v: &View) -> Option<Table> {
             let mut row = BTreeMap::from([(tcol.clone(), Value::Int(b_start))]);
             for (c, m, a) in &aggs {
                 let cells: Vec<&Value> = rows.iter().map(|i| t.cell(*i, c)).collect();
-                row.insert(a.clone(), aggregate(m, &cells));
+                row.insert(a.clone(), aggregate(*m, &cells));
             }
             out.rows.push(row);
             k += 1;
@@ -2075,7 +2071,7 @@ mod tests {
             let b = crate::cpu_clock::Budget::start(Duration::from_millis(ms.unsigned_abs()));
             while !b.spent() {}
         });
-        let ast = script::compile(&engine, expr, ROW_VARS).unwrap();
+        let ast = script::compile(&engine, expr, RowVar::NAMES).unwrap();
         Scripts {
             engine,
             pick: Pick {
@@ -2084,7 +2080,7 @@ mod tests {
             },
             rename: Vec::new(),
             columns: Vec::new(),
-            vars: script::Vars::new(ROW_VARS),
+            vars: script::Vars::new(RowVar::NAMES),
         }
     }
 

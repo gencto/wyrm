@@ -28,6 +28,7 @@ use super::*;
 use crate::backup::{
     self as format, Head, How, Kind, LinkInfo, MasterKey, SectionName, Staged, StagedSection,
 };
+use crate::keys::KeyFile;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
@@ -748,29 +749,18 @@ impl Drop for RunningJob {
     }
 }
 
-/// The control-plane WALs of a backup: section file directory, directory
-/// under `data_dir`, HMAC key file, name in `schemas`. The standby's three
-/// ([`replication::STORES`]) and the audit journal, which a standby keeps
-/// of its own.
-pub(super) fn wal_stores() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
-    let mut v: Vec<_> = replication::STORES
-        .iter()
-        .map(|(name, dir, key)| {
-            let schema = match *name {
-                "state" => "registry",
-                other => other,
-            };
-            (*name, *dir, *key, schema)
-        })
-        .collect();
-    v.push(("audit", "audit", "state.key", "audit"));
-    v
+/// The control-plane WALs of a backup: the standby's three
+/// ([`ControlStore::FOLLOWED`]) and the audit journal, which a standby keeps
+/// of its own. A store's directory in the section is its
+/// [`wire`](ControlStore::wire) name.
+pub(super) fn wal_stores() -> &'static [ControlStore] {
+    ControlStore::ALL
 }
 
 /// Key files of the `keys` section, relative to `data_dir`: the key bundle
-/// of a standby ([`crate::keys::FILES`]) and the flow engine's signing key.
+/// of a standby ([`KeyFile`]) and the flow engine's signing key.
 pub(super) fn key_files() -> Vec<&'static str> {
-    let mut v = crate::keys::FILES.to_vec();
+    let mut v = KeyFile::NAMES.to_vec();
     v.push("flows/flow.key");
     v
 }
@@ -1126,7 +1116,7 @@ impl Control {
             let bytes = match s {
                 SectionName::Control => wal_stores()
                     .iter()
-                    .map(|(_, dir, _, _)| dir_bytes(&d.join(dir)))
+                    .map(|s| dir_bytes(&d.join(s.dir())))
                     .sum(),
                 SectionName::Keys => {
                     key_files().iter().map(|f| len(d.join(f))).sum::<u64>()
@@ -1198,7 +1188,9 @@ impl Control {
         // (all of them) was not asked for
         let mut link_packages: BTreeSet<String> = BTreeSet::new();
         for (i, name) in chosen.iter().enumerate() {
-            progress(name.name(), (i * 50 / chosen.len().max(1)) as u8);
+            // the first half of the bar: under 50
+            let pct = u8::try_from(i * 50 / chosen.len().max(1)).unwrap_or(50);
+            progress(name.name(), pct);
             let s = match (req.kind, *name) {
                 (Kind::Broker, SectionName::Control) => self.stage_control(&st)?,
                 (Kind::Broker, SectionName::Keys) => self.stage_keys(&st)?,
@@ -1247,7 +1239,7 @@ impl Control {
             key.as_ref(),
             |done, total| {
                 let pct = 50 + (done.saturating_mul(50) / total.max(1)).min(50);
-                progress("writing", pct as u8);
+                progress("writing", u8::try_from(pct).unwrap_or(100));
             },
         )?)
     }
@@ -1406,7 +1398,8 @@ impl Control {
     fn stage_control(&self, st: &Stager) -> Result<StagedSection, BackupError> {
         let d = &self.cfg.data_dir;
         let mut s = StagedSection::new(SectionName::Control);
-        for (name, dir, key_file, _) in wal_stores() {
+        for store in wal_stores() {
+            let (name, dir, key_file) = (store.wire(), store.dir(), store.key_file());
             let src = d.join(dir);
             if !src.is_dir() {
                 continue;
@@ -1460,9 +1453,9 @@ impl Control {
             }
             s.files.push(st.sealed_file(&format!("keys/{name}"), &src)?);
         }
-        for must in ["pki/ca.key", "state.key", "secrets.key"] {
+        for must in [KeyFile::CaKey, KeyFile::State, KeyFile::Secrets] {
             if !s.files.iter().any(|f| f.path == format!("keys/{must}")) {
-                return Err(BackupError::KeyMissing { file: must });
+                return Err(BackupError::KeyMissing { file: must.name() });
             }
         }
         Ok(s)
@@ -2357,26 +2350,37 @@ fn job_node(j: &Job) -> NodeMeta {
     n
 }
 
-const JOB_TEXT: [&str; 9] = [
-    "status",
-    "step",
-    "sha256",
-    "created",
-    "expires",
-    "error",
-    "sent_to",
-    "send_status",
-    "send_error",
-];
+wyrm_core::name_enum! {
+    /// The text values of a backup's node.
+    enum JobText as "backup job text" without codec {
+        Status => "status",
+        Step => "step",
+        Sha256 => "sha256",
+        Created => "created",
+        Expires => "expires",
+        Error => "error",
+        SentTo => "sent_to",
+        SendStatus => "send_status",
+        SendError => "send_error",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The values of a backup's node in percent.
+    enum JobPercent as "backup job progress" without codec {
+        Progress => "progress",
+        SendProgress => "send_progress",
+    }
+}
 
 async fn declare_job(ctx: &LinkCtx, j: &Job) -> wyrm_link_sdk::Result<()> {
     let path = format!("backups/{}", j.id);
     ctx.declare_node(&path, job_node(j)).await?;
-    for name in JOB_TEXT {
+    for name in JobText::ALL {
         ctx.declare_node(&format!("{path}/{name}"), NodeMeta::leaf(TypeCode::String))
             .await?;
     }
-    for name in ["progress", "send_progress"] {
+    for name in JobPercent::ALL {
         ctx.declare_node(&format!("{path}/{name}"), NodeMeta::number().unit("%"))
             .await?;
     }
@@ -2408,24 +2412,27 @@ async fn publish_job(ctx: &LinkCtx, j: &Job) -> wyrm_link_sdk::Result<()> {
     let path = format!("backups/{}", j.id);
     let t = now_us();
     let text = [
-        ("status", j.status.name().to_owned()),
-        ("step", j.step.clone()),
-        ("sha256", j.sha256.clone()),
-        ("created", iso_utc(j.created)),
-        ("expires", iso_utc(j.expires)),
-        ("error", j.error.clone()),
-        ("sent_to", j.sent_to.clone()),
+        (JobText::Status, j.status.name().to_owned()),
+        (JobText::Step, j.step.clone()),
+        (JobText::Sha256, j.sha256.clone()),
+        (JobText::Created, iso_utc(j.created)),
+        (JobText::Expires, iso_utc(j.expires)),
+        (JobText::Error, j.error.clone()),
+        (JobText::SentTo, j.sent_to.clone()),
         (
-            "send_status",
+            JobText::SendStatus,
             j.send_status.map_or("", SendStatus::name).to_owned(),
         ),
-        ("send_error", j.send_error.clone()),
+        (JobText::SendError, j.send_error.clone()),
     ];
     for (name, v) in text {
         ctx.update(&format!("{path}/{name}"), Value::Str(v), Quality::Good, t)
             .await?;
     }
-    for (name, v) in [("progress", j.progress), ("send_progress", j.send_progress)] {
+    for (name, v) in [
+        (JobPercent::Progress, j.progress),
+        (JobPercent::SendProgress, j.send_progress),
+    ] {
         ctx.update(
             &format!("{path}/{name}"),
             Value::UInt(v.into()),
@@ -2808,9 +2815,9 @@ mod tests {
 
     #[test]
     fn the_stores_of_a_backup_are_the_standbys_and_the_audit() {
-        let names: Vec<&str> = wal_stores().iter().map(|s| s.0).collect();
+        let names: Vec<&str> = wal_stores().iter().map(|s| s.wire()).collect();
         assert_eq!(names, ["state", "flows", "users", "audit"]);
-        assert!(wal_stores().iter().any(|s| s.3 == "registry"));
+        assert!(wal_stores().contains(&ControlStore::Registry));
         assert!(key_files().contains(&"pki/ca.key") && key_files().contains(&"flows/flow.key"));
     }
 

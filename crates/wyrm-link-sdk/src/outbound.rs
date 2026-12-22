@@ -27,7 +27,9 @@ const METADATA_V4: [Ipv4Addr; 3] = [
 /// 9a366ec: such forms reach the IPv4 address through a translator).
 fn embedded_v4(a: Ipv6Addr) -> Option<Ipv4Addr> {
     let s = a.segments();
-    let tail = || Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+    // each segment as its two bytes, the high one first
+    let b = s.map(u16::to_be_bytes);
+    let tail = || Ipv4Addr::new(b[6][0], b[6][1], b[7][0], b[7][1]);
     if let Some(v4) = a.to_ipv4_mapped() {
         return Some(v4);
     }
@@ -42,20 +44,10 @@ fn embedded_v4(a: Ipv6Addr) -> Option<Ipv4Addr> {
     }
     if s[..3] == [0x64, 0xff9b, 1] {
         // RFC 6052 /48: octets 1–2 in bits 48–63, octets 3–4 in bits 72–87 (after the u octet)
-        return Some(Ipv4Addr::new(
-            (s[3] >> 8) as u8,
-            s[3] as u8,
-            s[4] as u8,
-            (s[5] >> 8) as u8,
-        ));
+        return Some(Ipv4Addr::new(b[3][0], b[3][1], b[4][1], b[5][0]));
     }
     if s[0] == 0x2002 {
-        return Some(Ipv4Addr::new(
-            (s[1] >> 8) as u8,
-            s[1] as u8,
-            (s[2] >> 8) as u8,
-            s[2] as u8,
-        )); // 6to4
+        return Some(Ipv4Addr::new(b[1][0], b[1][1], b[2][0], b[2][1])); // 6to4
     }
     None
 }
@@ -90,19 +82,35 @@ pub fn reachable(ip: IpAddr) -> bool {
 
 /// Resolve `host:port` and keep the addresses a link may reach; an error names the host when
 /// none is left.
-pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, ResolveError> {
     let all: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|e| format!("resolve {host}: {e}"))?
+        .map_err(|error| ResolveError::Lookup {
+            host: host.to_owned(),
+            error,
+        })?
         .collect();
     let ok: Vec<SocketAddr> = all.iter().copied().filter(|a| reachable(a.ip())).collect();
     if ok.is_empty() && !all.is_empty() {
-        return Err(format!(
-            "{host}: links do not connect to link-local, metadata, multicast or unspecified \
-             addresses"
-        ));
+        return Err(ResolveError::Refused(host.to_owned()));
     }
     Ok(ok)
+}
+
+/// Why a host gives no address a link may connect to.
+#[derive(Debug, thiserror::Error)]
+pub enum ResolveError {
+    #[error("resolve {host}: {error}")]
+    Lookup {
+        host: String,
+        #[source]
+        error: std::io::Error,
+    },
+    /// Every address of the host is one [`reachable`] refuses.
+    #[error(
+        "{0}: links do not connect to link-local, metadata, multicast or unspecified addresses"
+    )]
+    Refused(String),
 }
 
 #[cfg(test)]
@@ -154,7 +162,11 @@ mod tests {
     #[tokio::test]
     async fn a_name_that_resolves_only_to_metadata_is_refused() {
         let e = resolve("169.254.169.254", 80).await.unwrap_err();
-        assert!(e.contains("link-local"), "{e}");
+        assert!(
+            matches!(&e, ResolveError::Refused(h) if h == "169.254.169.254"),
+            "{e}"
+        );
+        assert!(e.to_string().contains("link-local"), "{e}");
         assert!(!resolve("127.0.0.1", 80).await.unwrap().is_empty());
     }
 }

@@ -159,7 +159,7 @@ async fn no_input_makes_a_block_panic() {
     let pure: Vec<&str> = wyrm_flow::catalog3::TYPES
         .iter()
         .map(|t| t.ty)
-        .filter(|t| wyrm_flow::blocks::TYPES.contains(t))
+        .filter(|t| wyrm_flow::blocks::types().any(|b| b == *t))
         // the older blocks this set changed
         .chain(["substring", "replace", "case"])
         .collect();
@@ -662,6 +662,133 @@ async fn table_blocks_through_the_engine() {
             ("writable", Value::Bool(true))
         ])
     );
+}
+
+/// Spec 06 0.2.46: a `right` column whose name `left` has is passed over, in every kind of
+/// join: the left cell is never overwritten, and a row only `right` has leaves it empty.
+/// `rename` is the way to keep such a column.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_never_overwrites_a_left_column() {
+    let e = env().await;
+    let io = &e.io;
+    let left = Value::Array(vec![
+        row(&[("name", "pump".into()), ("kw", Value::Int(3))]),
+        row(&[("name", "fan".into()), ("kw", Value::Int(7))]),
+    ]);
+    let right = Value::Array(vec![
+        row(&[
+            ("name", "pump".into()),
+            ("kw", Value::Int(900)),
+            ("unit", "kW".into()),
+        ]),
+        row(&[
+            ("name", "boiler".into()),
+            ("kw", Value::Int(800)),
+            ("unit", "MW".into()),
+        ]),
+    ]);
+    let joined = |kind: &str, more: &[(&str, Value)]| {
+        let mut cfg = vec![("left_column", "name".into()), ("join", kind.into())];
+        cfg.extend(more.iter().cloned());
+        let mut j = build("table_join", &cfg);
+        // the last table sent: a join of one table alone may already be the answer
+        let first = on(&feed(&mut *j, io, "right", good(right.clone())), "out");
+        let both = on(&feed(&mut *j, io, "left", good(left.clone())), "out");
+        rows_of(&both.or(first).unwrap())
+    };
+    let pump = row(&[
+        ("name", "pump".into()),
+        ("kw", Value::Int(3)),
+        ("unit", "kW".into()),
+    ]);
+    let fan = row(&[
+        ("name", "fan".into()),
+        ("kw", Value::Int(7)),
+        ("unit", Value::Null),
+    ]);
+    // only `right` has the boiler: its `kw` is the left column's, which no left row gave
+    let boiler = row(&[
+        ("name", "boiler".into()),
+        ("kw", Value::Null),
+        ("unit", "MW".into()),
+    ]);
+    assert_eq!(joined("left", &[]), [pump.clone(), fan.clone()]);
+    assert_eq!(joined("inner", &[]), std::slice::from_ref(&pump));
+    assert_eq!(joined("right", &[]), [pump.clone(), boiler.clone()]);
+    assert_eq!(joined("full", &[]), [pump, fan, boiler]);
+    // `rename` keeps the right column, under another name
+    let rename = Value::Array(vec![row(&[("from", "kw".into()), ("to", "rated".into())])]);
+    assert_eq!(
+        joined("right", &[("rename", rename)]),
+        [
+            row(&[
+                ("name", "pump".into()),
+                ("kw", Value::Int(3)),
+                ("rated", Value::Int(900)),
+                ("unit", "kW".into()),
+            ]),
+            row(&[
+                ("name", "boiler".into()),
+                ("kw", Value::Null),
+                ("rated", Value::Int(800)),
+                ("unit", "MW".into()),
+            ]),
+        ]
+    );
+}
+
+/// ADR 0077 amendment 2026-12-21: a `between` whose constant is not `[low, high]` does not
+/// compile; a value from the port that is no pair is the block's `error` and no result.
+#[tokio::test(flavor = "multi_thread")]
+async fn between_takes_a_pair() {
+    let e = env().await;
+    let io = &e.io;
+    let cond = |value: Value| {
+        Value::Array(vec![row(&[
+            ("column", "kw".into()),
+            ("op", "between".into()),
+            ("value", value),
+        ])])
+    };
+    // the compiler says which condition and what it takes
+    let def = |value: Value| {
+        row(&[
+            ("id", "f".into()),
+            ("version", Value::UInt(1)),
+            (
+                "nodes",
+                row(&[(
+                    "f",
+                    row(&[("type", "table_filter".into()), ("conditions", cond(value))]),
+                )]),
+            ),
+        ])
+    };
+    let err = wyrm_flow::def::compile(&def(Value::Int(5))).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("nodes.f: conditions[0].value: between takes [low, high], two numbers"),
+        "{err}"
+    );
+    let pair = |a: i64, b: i64| Value::Array(vec![Value::Int(a), Value::Int(b)]);
+    wyrm_flow::def::compile(&def(pair(1, 5))).unwrap();
+    wyrm_flow::def::compile(&def(Value::Null)).unwrap();
+    // from the port
+    let table = Value::Array(vec![
+        row(&[("kw", Value::Int(3))]),
+        row(&[("kw", Value::Int(7))]),
+    ]);
+    let mut f = build("table_filter", &[("conditions", cond(Value::Null))]);
+    feed(&mut *f, io, "in", good(table));
+    let sent = feed(&mut *f, io, "value.0", good(pair(1, 5)));
+    assert_eq!(rows_of(&on(&sent, "out").unwrap()).len(), 1);
+    assert!(matches!(on(&sent, "error"), None | Some(Value::Null)));
+    let sent = feed(&mut *f, io, "value.0", good(Value::Int(5)));
+    assert_eq!(
+        on(&sent, "error"),
+        Some("value.0: between takes [low, high], two numbers".into())
+    );
+    assert_eq!(on(&sent, "out"), Some(Value::Null), "no result");
 }
 
 /// What `start` puts in the node's inbox: `(port, constant, start)` of each sample.

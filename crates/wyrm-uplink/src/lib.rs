@@ -40,8 +40,9 @@ use wyrm_link_api::{
     App, AppError, ConnId, Host, Level, ListChange, ReqId, Rights, SubId, TimerId, Who,
 };
 
-use platform::{json_sample, Map};
+use platform::{json_sample, FieldError};
 pub use platform::{Ctx, Def, Field, Leaf, Login, Platform, Transport, Ups, Will};
+use wyrm_core::decode::Record;
 
 /// Upstreams of one link at once.
 pub const MAX_UPSTREAMS: usize = 16;
@@ -552,7 +553,10 @@ impl<P: Platform> Upstream<P> {
         let keep = u16::try_from(d.uint("keep_alive_s", u64::from(platform::DEFAULT_KEEP_ALIVE_S)))
             .ok()
             .ok_or("keep_alive_s: above 65535")?;
-        let login = self.p.login(d, now, ctx, secret)?;
+        let login = self
+            .p
+            .login(d, now, ctx, secret)
+            .map_err(|e| e.to_string())?;
         let packet = mqtt::connect(&mqtt::Connect {
             client_id: &client_id,
             username: login.username.as_deref(),
@@ -666,7 +670,7 @@ impl<P: Platform> Upstream<P> {
                 Err(e) => return Err(Lost::Reconnect(format!("recv: {}", e.msg))),
             };
             s.last_recv_us = now;
-            let full = bytes.len() as u32 >= RECV_MAX;
+            let full = u32::try_from(bytes.len()).map_or(true, |n| n >= RECV_MAX);
             let bad = |e: mqtt::PacketError| Lost::Reconnect(e.to_string());
             s.parser.feed(&bytes).map_err(bad)?;
             while let Some(p) = s.parser.packet().map_err(bad)? {
@@ -933,7 +937,7 @@ pub struct Uplink<P: Platform> {
     sub_owner: HashMap<u64, (String, String)>,
     total_published: u64,
     total_dropped: u64,
-    stats_shown: BTreeMap<&'static str, u64>,
+    stats_shown: BTreeMap<tree::Stat, u64>,
     /// What the root leaves show, to update only on a change.
     root_shown: BTreeMap<&'static str, Value>,
     /// Stored upstreams this build could not load (a URL it refuses, a newer form): kept
@@ -950,24 +954,32 @@ struct Params {
 }
 
 fn params_of(config: Value) -> Result<Params, AppError> {
-    let m = match config {
-        Value::Map(m) => m,
-        Value::Null => Map::new(),
+    let mut r = match config {
+        Value::Map(m) => Record::of(m),
+        Value::Null => Record::default(),
         _ => return Err(invalid("params: a map")),
     };
-    let text = |k: &str| platform::text(&m, k).map_err(|e| invalid(format!("params.{e}")));
-    for k in m.keys() {
-        if !["site", "own", "net", "upstreams"].contains(&k.as_str()) {
-            return Err(invalid(format!("params.{k}: unknown")));
-        }
-    }
-    let ups = decode::field::<decode::List>(&m, "upstreams")
+    let mut text = |k: &str| {
+        r.opt::<decode::FormText>(k)
+            .map(|t| t.and_then(|t| t.0))
+            .map_err(|_fault| invalid(format!("params.{}", FieldError::Text(k.to_owned()))))
+    };
+    let site = text("site")?;
+    let own = text("own")?;
+    let ups = r
+        .opt::<decode::List>("upstreams")
         .map_err(|_fault| invalid("params.upstreams: an array of upstreams"))?;
     // an empty allowlist is an allowlist: every Add is refused until `net` names a host
-    let net = decode::field::<String>(&m, "net").map_err(|_fault| invalid("params.net: text"))?;
+    let net = r
+        .opt::<String>("net")
+        .map_err(|_fault| invalid("params.net: text"))?;
+    // what no field took is no param of the link
+    if let Some(k) = r.rest().into_keys().next() {
+        return Err(invalid(format!("params.{k}: unknown")));
+    }
     Ok(Params {
-        site: text("site")?,
-        own: text("own")?,
+        site,
+        own,
         net,
         upstreams: ups.map(|u| u.0).unwrap_or_default(),
     })
@@ -993,13 +1005,12 @@ impl<P: Platform> Uplink<P> {
     fn declare(host: &mut dyn Host, def: &Def) {
         let d = def;
         host.declare_node(&d.name, tree::upstream_node::<P>(d.from_config, &d.select));
-        for (l, ty, about) in tree::LEAVES {
-            let meta = if l == "status" {
-                tree::status_node()
-            } else {
-                wyrm_core::NodeMeta::leaf(ty).attr("description", about)
+        for l in tree::UpLeaf::ALL {
+            let meta = match l {
+                tree::UpLeaf::Status => tree::status_node(),
+                l => wyrm_core::NodeMeta::leaf(l.ty()).attr("description", l.about()),
             };
-            host.declare_node(&tree::leaf(&d.name, l), meta);
+            host.declare_node(&tree::leaf(&d.name, l.name()), meta);
         }
         host.declare_node(
             &tree::leaf(&d.name, "enabled"),
@@ -1079,16 +1090,16 @@ impl<P: Platform> Uplink<P> {
             self.ups.values().map(|u| u.up.published).sum::<u64>() + self.total_published;
         let dropped: u64 =
             self.ups.values().map(|u| u.up.dropped).sum::<u64>() + self.total_dropped;
-        for (name, v) in [
-            ("upstreams", self.ups.len() as u64),
-            ("connected", connected),
-            ("published", published),
-            ("dropped", dropped),
+        for (stat, v) in [
+            (tree::Stat::Upstreams, self.ups.len() as u64),
+            (tree::Stat::Connected, connected),
+            (tree::Stat::Published, published),
+            (tree::Stat::Dropped, dropped),
         ] {
-            if self.stats_shown.get(name) != Some(&v) {
-                self.stats_shown.insert(name, v);
+            if self.stats_shown.get(&stat) != Some(&v) {
+                self.stats_shown.insert(stat, v);
                 host.update(
-                    &tree::stat(name),
+                    &tree::stat(stat.name()),
                     Sample {
                         v: Value::UInt(v),
                         q: Quality::Good,
@@ -1234,10 +1245,7 @@ impl<P: Platform> Uplink<P> {
             .ups
             .get(name)
             .ok_or_else(|| AppError::new(Status::NotFound, name))?;
-        let mut m = up.up.def.to_map();
-        for k in ["name", "from_config"] {
-            m.remove(k);
-        }
+        let mut m = up.up.def.fields();
         for (k, v) in args {
             match v {
                 // not given (spec 05 0.2.38: no parameter here says `clears`): kept
@@ -1290,18 +1298,17 @@ impl<P: Platform> App for Uplink<P> {
         } = params_of(config)?;
         // the link root belongs to the host; the action and the leaves go on it
         host.declare_action("", tree::ADD, tree::add_action::<P>());
-        for (n, ty, about) in tree::ROOT_LEAVES {
-            let meta = if n == "status" {
-                tree::root_status_node()
-            } else {
-                wyrm_core::NodeMeta::leaf(ty).attr("description", about)
+        for l in tree::RootLeaf::ALL {
+            let meta = match l {
+                tree::RootLeaf::Status => tree::root_status_node(),
+                l => wyrm_core::NodeMeta::leaf(l.ty()).attr("description", l.about()),
             };
-            host.declare_node(n, meta);
+            host.declare_node(l.name(), meta);
         }
         host.declare_node(tree::STATS, wyrm_core::NodeMeta::folder());
-        for n in tree::STAT_NAMES {
+        for n in tree::Stat::ALL {
             host.declare_node(
-                &tree::stat(n),
+                &tree::stat(n.name()),
                 wyrm_core::NodeMeta::leaf(wyrm_core::TypeCode::Number),
             );
         }
@@ -1376,7 +1383,7 @@ impl<P: Platform> App for Uplink<P> {
                         Level::Error,
                         &format!("uplink {name}: {e}; kept in the store"),
                     );
-                    Self::declare_unloaded(host, &name, e);
+                    Self::declare_unloaded(host, &name, e.to_string());
                     app.unloaded.push(name);
                 }
             }

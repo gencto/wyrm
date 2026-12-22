@@ -59,10 +59,7 @@ impl Core {
         let source = persist.as_ref().and_then(Persist::load).unwrap_or(tree.0);
         let mut top = map_of(&source);
         // Default: always poll; only an explicit `false` gates on subscribers.
-        let poll_unsubscribed = !matches!(
-            take(&mut top, "poll_unsubscribed"),
-            Some(Value::Bool(false))
-        );
+        let poll_unsubscribed = on_unless_false(&mut top, "poll_unsubscribed");
         let conns_raw = take(&mut top, "connections")
             .map(|v| map_of(&v))
             .unwrap_or_default();
@@ -154,14 +151,14 @@ impl Core {
         } else {
             path.split('/').map(str::to_owned).collect()
         };
-        if matches!(action, "copy" | "import") {
+        let framework = FrameworkAction::from_name(action);
+        if let Some(a @ (FrameworkAction::Copy | FrameworkAction::Import)) = framework {
             let at = self.resolve(&parts)?;
             // Both save the tree as soon as it changed (before any node is
             // declared), so a call cut later leaves a whole tree on disk.
-            let reply = if action == "copy" {
-                self.copy(&at, &args).await?
-            } else {
-                self.import(&at, &args).await?
+            let reply = match a {
+                FrameworkAction::Copy => self.copy(&at, &args).await?,
+                _ => self.import(&at, &args).await?,
             };
             return out.reply(reply).await;
         }
@@ -173,8 +170,16 @@ impl Core {
             let reply = self.device_import(&parts, action, &args).await?;
             return out.reply(reply).await;
         }
-        let changes =
-            action.starts_with("add_") || matches!(action, "edit" | "remove" | "start" | "stop");
+        let changes = action.starts_with("add_")
+            || matches!(
+                framework,
+                Some(
+                    FrameworkAction::Edit
+                        | FrameworkAction::Remove
+                        | FrameworkAction::Start
+                        | FrameworkAction::Stop
+                )
+            );
         self.invoke_action(&parts, action, args, out).await?;
         if changes {
             self.save()?;

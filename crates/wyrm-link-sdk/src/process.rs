@@ -175,9 +175,10 @@ impl Env {
 pub struct Hello {
     pub params: Value,
     pub admin_keys: Vec<VerifyingKey>,
-    /// `limited_keys` `[[key, perm code, [scope, ...]], ...]` and
-    /// `bound_keys` (the same plus a subject): keys trusted only up to a
-    /// permission, only under their scopes, a bound one only for its subject.
+    /// `limited_keys` `[[key, perm code, [scope, ...]], ...]`, `bound_keys`
+    /// (the same plus a subject) and `prefix_keys` (the same plus a subject
+    /// prefix): keys trusted only up to a permission, only under their
+    /// scopes, a bound one only for its subject or the subjects of its prefix.
     pub limited_keys: Vec<crate::auth::LimitedKey>,
     pub secrets: crate::SecretStore,
     /// `grants` `[[path, perm code], ...]`: the paths the link may reach as
@@ -580,8 +581,9 @@ async fn serve(
     info!(link = %env.link, driver = kind.name(), "link process up");
     // A broker that comes back may hand out another trust list (ACL rebuild,
     // agent key rotation). Fail closed: while the broker is away the link
-    // trusts no key; when it is back, `hello` is retried until it succeeds,
-    // and only then are the new keys used. Secrets and params still need a
+    // trusts no key and refuses a request with a token as `busy` (the token
+    // is not judged: the caller tries again); when it is back, `hello` is
+    // retried until it succeeds, and only then are the new keys used. Secrets and params still need a
     // restart of the link. With several endpoints a broker away for
     // `broker_wait` means this router is not the site's any more.
     let refresh = async {
@@ -599,7 +601,7 @@ async fn serve(
                     match s.kind() {
                         zenoh::sample::SampleKind::Delete => {
                             gone_since = Some(tokio::time::Instant::now());
-                            handle.set_trust(Vec::new(), Vec::new());
+                            handle.withhold_trust();
                             info!("broker gone: trusting no key until a new hello");
                         }
                         zenoh::sample::SampleKind::Put => {
@@ -719,9 +721,99 @@ mod tests {
         };
         let h = parse_hello(reply(entry(None), entry(Some("link:rec")))).unwrap();
         let subjects: Vec<_> = h.limited_keys.iter().map(|k| k.subject.clone()).collect();
-        assert_eq!(subjects, [None, Some("link:rec".to_owned())]);
+        assert_eq!(
+            subjects,
+            [
+                crate::auth::Subject::Any,
+                crate::auth::Subject::Is("link:rec".to_owned())
+            ]
+        );
         assert!(parse_hello(reply(entry(None), entry(None))).is_err());
         assert!(parse_hello(reply(entry(Some("link:rec")), entry(Some("link:rec")))).is_err());
+    }
+
+    /// Keys bound to a subject prefix arrive in `prefix_keys`, and once more in
+    /// `limited_keys` without the prefix for a link that does not know the field: here each
+    /// such copy goes, and a free entry that is no copy stays.
+    #[test]
+    fn hello_keeps_key_prefixes() {
+        use crate::auth::Subject;
+        let key = |seed: u8| {
+            Value::Bytes(
+                ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+                    .verifying_key()
+                    .to_bytes()
+                    .to_vec(),
+            )
+        };
+        let entry = |seed: u8, cap: wyrm_core::Perm, scope: &str, prefix: Option<&str>| {
+            let mut e = vec![
+                key(seed),
+                Value::UInt(cap.code().into()),
+                Value::Array(vec![Value::from(scope)]),
+            ];
+            e.extend(prefix.map(Value::from));
+            Value::Array(e)
+        };
+        let reply = |free: Vec<Value>, prefix: Vec<Value>| {
+            Value::Map(
+                [
+                    ("limited_keys".to_owned(), Value::Array(free)),
+                    ("prefix_keys".to_owned(), Value::Array(prefix)),
+                ]
+                .into(),
+            )
+        };
+        let (write, config) = (wyrm_core::Perm::Write, wyrm_core::Perm::Config);
+        let down = "wy/s/downstream";
+        let h = parse_hello(reply(
+            vec![
+                // the copy of the prefix entry, then the same key under another cap (no copy),
+                // then another key
+                entry(7, config, down, None),
+                entry(7, write, down, None),
+                entry(8, config, down, None),
+            ],
+            vec![entry(7, config, down, Some("flow:"))],
+        ))
+        .unwrap();
+        let got: Vec<_> = h
+            .limited_keys
+            .iter()
+            .map(|k| (k.key.to_bytes()[0], k.cap, k.subject.clone()))
+            .collect();
+        let (k7, k8) = (key(7), key(8));
+        let (Value::Bytes(k7), Value::Bytes(k8)) = (&k7, &k8) else {
+            panic!("bytes")
+        };
+        assert_eq!(
+            got,
+            [
+                (k7[0], write, Subject::Any),
+                (k8[0], config, Subject::Any),
+                (k7[0], config, Subject::Prefix("flow:".to_owned())),
+            ]
+        );
+        // a prefix entry without its copy is trusted all the same, bound
+        let h = parse_hello(reply(vec![], vec![entry(7, config, down, Some("flow:"))])).unwrap();
+        assert_eq!(h.limited_keys.len(), 1);
+        assert_eq!(
+            h.limited_keys[0].subject,
+            Subject::Prefix("flow:".to_owned())
+        );
+        // no prefix, an empty one or one that is no text: refused
+        for bad in [
+            entry(7, config, down, None),
+            entry(7, config, down, Some("")),
+            Value::Array(vec![
+                key(7),
+                Value::UInt(config.code().into()),
+                Value::Array(vec![Value::from(down)]),
+                Value::UInt(1),
+            ]),
+        ] {
+            assert!(parse_hello(reply(vec![], vec![bad])).is_err());
+        }
     }
 
     /// `grants` `[[path, code], ...]` reach the link as typed grants; a bad

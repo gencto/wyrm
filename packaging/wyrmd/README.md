@@ -155,9 +155,9 @@ repository and is the only job with the key (environment
    a copy offline. Whoever holds it can make every broker in
    `updates.mode: "self"` run their binary.
 3. Pin the public key: add it to `RELEASE_KEYS` in
-   `crates/wyrm-admin/src/release.rs` (it is empty today, so a broker trusts
-   only its `updates.keys`). Until a release with the built-in key is out,
-   sites put the public key into `updates.keys`.
+   `crates/wyrm-admin/src/release.rs` (the first key is there since
+   2026-12-22). A broker built before that release trusts only its
+   `updates.keys`: such a site puts the public key there.
 4. To replace a key, ship one release that pins both keys, signed by the
    old one; sign the releases after it with the new one. A signature file
    may hold several signatures, one a line: one good one is enough.

@@ -15,12 +15,13 @@ import 'package:models/plain_value.dart';
 import 'package:models/port_role.dart';
 
 import '../decode/block_glyph.dart';
+import '../flow_each.dart';
 import '../flow_run.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
 import '../mappers/value_text.dart';
-import 'inspector_view.dart' show isFed, referencedBlock;
+import 'inspector_view.dart' show isFed, outerLevelsOf, referencedBlock;
 
 /// The two blocks of the inside of a custom block: its inputs and its
 /// outputs ([blockInputsId], [blockOutputsId]).
@@ -175,7 +176,12 @@ final class BlockView extends Equatable {
     this.ref,
     this.warn,
     this.error,
+    this.copies,
   });
+
+  /// An instance made once per item (`each`, spec §31): how many copies,
+  /// and the one it shows; null for any other block.
+  final CopiesView? copies;
 
   /// A trigger block, a binding block or both, when the catalog says it:
   /// a trigger block has a mark in its header (spec §27).
@@ -243,7 +249,27 @@ final class BlockView extends Equatable {
     ref,
     warn,
     error,
+    copies,
   ];
+}
+
+/// The copies of an instance made once per item, as its block shows them
+/// (spec §31): their count, and the copy whose outputs and live values the
+/// block shows now.
+final class CopiesView extends Equatable {
+  const CopiesView({required this.count, this.shown, this.item});
+
+  /// How many items its list has: one copy each.
+  final int count;
+
+  /// The copy shown, from 0; null while the list is empty.
+  final int? shown;
+
+  /// The item of the copy shown.
+  final String? item;
+
+  @override
+  List<Object?> get props => [count, shown, item];
 }
 
 /// A wire between two blocks.
@@ -255,7 +281,22 @@ final class WireView extends Equatable {
     required this.toPort,
     required this.writes,
     required this.firesAtDeploy,
+    this.fromCopy,
+    this.toCopy,
+    this.aside = false,
+    this.dangling = false,
   });
+
+  /// The copy of an instance made once per item whose port it is at each
+  /// end (spec §31); null for any other end.
+  final int? fromCopy;
+  final int? toCopy;
+
+  /// It is the wire of a copy the block does not show now: drawn dim.
+  final bool aside;
+
+  /// It names a copy the list does not have: the engine refuses it.
+  final bool dangling;
 
   final String from;
   final String fromPort;
@@ -277,6 +318,10 @@ final class WireView extends Equatable {
     toPort,
     writes,
     firesAtDeploy,
+    fromCopy,
+    toCopy,
+    aside,
+    dangling,
   ];
 }
 
@@ -297,7 +342,10 @@ BlockView blockViewOf(
   required IMap<String, NodeInfo> nodes,
   required bool customBlocks,
   StepMark? step,
+  IMap<String, int> shownCopies = const IMapConst({}),
 }) {
+  final each = eachOf(b);
+  final shownCopy = shownCopyOf(b, shownCopies);
   final role = roleOf(b.type);
   final writes = writesTo(b.type);
   final point = pointOf(b);
@@ -319,8 +367,9 @@ BlockView blockViewOf(
   final v = variadicOf(t, b);
   final boundary = Boundary.of(b.id);
   // The block a parameter names (`editor: node_ref`).
+  final outer = outerLevelsOf(frames);
   final ref = t?.params
-      .map((p) => referencedBlock(b, p, d))
+      .map((p) => referencedBlock(b, p, d, outer))
       .nonNulls
       .firstOrNull;
   // An `error` output that is no event says why there is no result.
@@ -336,8 +385,11 @@ BlockView blockViewOf(
       : valueText(says.value);
   return BlockView(
     nature: t?.nature,
-    ref: ref?.id,
-    warn: ref != null && isFed(d, ref.id) ? BlockWarn.liveTable : null,
+    // The reference line is drawn to a block of this canvas.
+    ref: ref == null || ref.outer ? null : ref.block.id,
+    warn: ref != null && isFed(ref.level, ref.block.id)
+        ? BlockWarn.liveTable
+        : null,
     error: error.isEmpty ? null : error,
     id: b.id,
     boundary: boundary,
@@ -355,6 +407,13 @@ BlockView blockViewOf(
         _ => [b.type.wire],
       },
     ].where((x) => x.isNotEmpty).toIList(),
+    copies: each == null
+        ? null
+        : CopiesView(
+            count: each.items.length,
+            shown: shownCopy,
+            item: shownCopy == null ? null : each.items[shownCopy],
+          ),
     openable: customBlocks && opensInside(d, b),
     opensRow: customBlocks && opensRow(d, b),
     step: step,
@@ -430,7 +489,12 @@ BlockView blockViewOf(
                       : (writes ? PortMarkKind.write : PortMarkKind.bound)),
             outMark: f.outPort == null
                 ? PortMarkKind.none
-                : (d.edges.any((e) => e.from == b.id && f.sends(e.fromPort))
+                : (d.edges.any(
+                        (e) =>
+                            e.from == b.id &&
+                            f.sends(e.fromPort) &&
+                            (e.fromCopy == null || e.fromCopy == shownCopy),
+                      )
                       ? PortMarkKind.bound
                       : PortMarkKind.free),
           );
@@ -463,10 +527,19 @@ BlockView blockViewOf(
 /// every deploy.
 IList<WireView> wireViewsOf(
   FlowDraft d,
-  Map<String, List<FlowField>> fields,
-) => [
+  Map<String, List<FlowField>> fields, {
+  IMap<String, int> shownCopies = const IMapConst({}),
+}) => [
   for (final e in d.edges)
     () {
+      // The port of one copy of an instance made once per item: the wire
+      // of the copy shown is drawn as any wire, another copy's dim, one of
+      // a copy the list does not have as refused.
+      bool past(String id, int? copy) =>
+          copy != null && copy >= (copiesOf(d.blocks[id]) ?? 0);
+      bool other(String id, int? copy) =>
+          copy != null && copy != shownCopyOf(d.blocks[id], shownCopies);
+      final dangling = past(e.from, e.fromCopy) || past(e.to, e.toCopy);
       final writes = writesTo(d.blocks[e.to]?.type) && e.to != blockOutputsId;
       // A parameter's echo and a variable's value send at start: into a
       // device they write at every deploy (ADR 0038 §6, `blocks.rs`).
@@ -482,6 +555,11 @@ IList<WireView> wireViewsOf(
         // Only `in` acts on a value sent at start; a trigger, an
         // argument and a behaviour never do (ADR 0040 §2).
         firesAtDeploy: writes && fromParam && e.target.known == EnginePort.in_,
+        fromCopy: e.fromCopy,
+        toCopy: e.toCopy,
+        dangling: dangling,
+        aside:
+            !dangling && (other(e.from, e.fromCopy) || other(e.to, e.toCopy)),
       );
     }(),
 ].lock;

@@ -62,6 +62,20 @@ enum Op {
     Ge,
 }
 
+/// Why a selector does not parse.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SelectError {
+    #[error("longer than {MAX_LEN} characters")]
+    TooLong,
+    #[error("must start with $")]
+    NoRoot,
+    #[error("more than {MAX_SEGMENTS} segments")]
+    TooManySegments,
+    /// What the parser expected or does not take, and the byte it stopped at.
+    #[error("{what} at position {at}")]
+    Syntax { what: String, at: usize },
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
@@ -87,11 +101,14 @@ impl Parser<'_> {
         }
     }
 
-    fn err(&self, what: &str) -> String {
-        format!("{what} at position {}", self.i)
+    fn err(&self, what: &str) -> SelectError {
+        SelectError::Syntax {
+            what: what.to_owned(),
+            at: self.i,
+        }
     }
 
-    fn expect(&mut self, c: u8) -> Result<(), String> {
+    fn expect(&mut self, c: u8) -> Result<(), SelectError> {
         if self.eat(c) {
             Ok(())
         } else {
@@ -99,7 +116,7 @@ impl Parser<'_> {
         }
     }
 
-    fn name(&mut self) -> Result<String, String> {
+    fn name(&mut self) -> Result<String, SelectError> {
         let start = self.i;
         while matches!(self.peek(), Some(c) if c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         {
@@ -111,7 +128,7 @@ impl Parser<'_> {
         Ok(String::from_utf8_lossy(&self.s[start..self.i]).into_owned())
     }
 
-    fn quoted(&mut self) -> Result<String, String> {
+    fn quoted(&mut self) -> Result<String, SelectError> {
         let q = self.peek().ok_or_else(|| self.err("expected a quote"))?;
         self.i += 1;
         let mut out = Vec::new();
@@ -143,7 +160,7 @@ impl Parser<'_> {
             .map_err(|e| self.err(&format!("string is not UTF-8 ({})", e.utf8_error())))
     }
 
-    fn int(&mut self) -> Result<i64, String> {
+    fn int(&mut self) -> Result<i64, SelectError> {
         let start = self.i;
         self.eat(b'-');
         while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
@@ -156,7 +173,7 @@ impl Parser<'_> {
     }
 
     /// A literal of a filter comparison.
-    fn literal(&mut self) -> Result<Json, String> {
+    fn literal(&mut self) -> Result<Json, SelectError> {
         match self.peek() {
             Some(b'"' | b'\'') => self.quoted().map(Json::String),
             Some(c) if c == b'-' || c.is_ascii_digit() => {
@@ -210,7 +227,7 @@ impl Parser<'_> {
     }
 
     /// `@` followed by `.name`, `['name']` or `[n]` steps.
-    fn rel_path(&mut self) -> Result<Vec<Step>, String> {
+    fn rel_path(&mut self) -> Result<Vec<Step>, SelectError> {
         self.expect(b'@')?;
         let mut steps = Vec::new();
         loop {
@@ -235,7 +252,7 @@ impl Parser<'_> {
         }
     }
 
-    fn filter(&mut self) -> Result<Filter, String> {
+    fn filter(&mut self) -> Result<Filter, SelectError> {
         self.ws();
         let paren = self.eat(b'(');
         self.ws();
@@ -258,9 +275,9 @@ impl Parser<'_> {
 }
 
 impl Selector {
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, SelectError> {
         if text.len() > MAX_LEN {
-            return Err(format!("longer than {MAX_LEN} characters"));
+            return Err(SelectError::TooLong);
         }
         let mut p = Parser {
             s: text.as_bytes(),
@@ -268,12 +285,12 @@ impl Selector {
         };
         p.ws();
         if !p.eat(b'$') {
-            return Err("must start with $".into());
+            return Err(SelectError::NoRoot);
         }
         let mut segs = Vec::new();
         loop {
             if segs.len() > MAX_SEGMENTS {
-                return Err(format!("more than {MAX_SEGMENTS} segments"));
+                return Err(SelectError::TooManySegments);
             }
             match p.peek() {
                 None => break,

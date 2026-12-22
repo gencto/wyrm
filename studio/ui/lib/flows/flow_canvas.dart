@@ -35,7 +35,20 @@ final class FlowWireVm extends Equatable {
     this.toPort, {
     this.writes = false,
     this.firesAtDeploy = false,
+    this.copy,
+    this.aside = false,
+    this.dangling = false,
   });
+
+  /// The copy of its source this wire reads (an instance with a list,
+  /// flow-editor.md §31); null: the source is one block.
+  final int? copy;
+
+  /// The wire of a copy the source block does not show now: drawn dim.
+  final bool aside;
+
+  /// Its copy is not in the list: drawn as a fault, with a chip.
+  final bool dangling;
 
   final String from;
   final String fromPort;
@@ -58,6 +71,9 @@ final class FlowWireVm extends Equatable {
     toPort,
     writes,
     firesAtDeploy,
+    copy,
+    aside,
+    dangling,
   ];
 }
 
@@ -109,6 +125,7 @@ class FlowCanvas extends StatefulWidget {
     this.onResize,
     this.refusal,
     this.onOpen,
+    this.onCopy,
     this.onRowAction,
     this.onSelectMany,
     this.onCommand,
@@ -157,6 +174,9 @@ class FlowCanvas extends StatefulWidget {
 
   /// `Open inside` of a custom block's instance (its id).
   final ValueChanged<String>? onOpen;
+
+  /// The copy picker of an instance with a list.
+  final ValueChanged<CopyPicked>? onCopy;
 
   /// The pencil of a row (the scope of a key).
   final ValueChanged<RowRef>? onRowAction;
@@ -497,6 +517,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
       key: ValueKey(b.id),
       vm: b,
       onOpen: widget.onOpen == null ? null : () => widget.onOpen?.call(b.id),
+      onCopy: (p) => widget.onCopy?.call(p),
       onResize: widget.onResize == null
           ? null
           : (r) => widget.onResize?.call(r),
@@ -1423,6 +1444,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
                                   byId: byId,
                                   teal: c.good,
                                   ember: c.ember,
+                                  bad: c.bad,
                                   pending: pending,
                                   pendingColor: wire?.refusal != null
                                       ? c.bad
@@ -1443,6 +1465,20 @@ class _FlowCanvasState extends State<FlowCanvas> {
                                     child: _WarnChip(
                                       S.current.firesAtDeploy,
                                       S.current.firesAtStartNote,
+                                    ),
+                                  ),
+                                ),
+                          for (final w in wires)
+                            if (w.dangling)
+                              if (_mid(byId, w) case final m?)
+                                Positioned(
+                                  left: m.dx - AppSizes.flowWarnChipWidth / 2,
+                                  top: m.dy - AppSizes.flowWarnChip / 2,
+                                  width: AppSizes.flowWarnChipWidth,
+                                  child: Center(
+                                    child: _WarnChip(
+                                      S.current.flowCopy(w.copy ?? 0),
+                                      S.current.eachWireDangling(w.copy ?? 0),
                                     ),
                                   ),
                                 ),
@@ -1800,6 +1836,7 @@ class _Wires extends CustomPainter {
     required this.byId,
     required this.teal,
     required this.ember,
+    this.bad,
     this.pending,
     this.pendingColor = Colors.transparent,
     this.highlight,
@@ -1857,6 +1894,9 @@ class _Wires extends CustomPainter {
   final Map<String, FlowBlockVm> byId;
   final Color teal;
   final Color ember;
+
+  /// The colour of a wire whose copy is not in the list.
+  final Color? bad;
   final (Offset, Offset)? pending;
   final Color pendingColor;
 
@@ -1877,7 +1917,12 @@ class _Wires extends CustomPainter {
         continue;
       }
       final lit = w == highlight;
-      final color = w.writes ? ember : teal;
+      final base = w.dangling ? bad ?? ember : (w.writes ? ember : teal);
+      // The wire of a copy the block does not show stays where it is,
+      // quieter than the ones of the copy shown.
+      final color = w.aside && !w.dangling && !lit
+          ? base.withValues(alpha: AppSizes.flowWireAside)
+          : base;
       if (lit) {
         canvas.drawPath(
           _curve(p1, p2),
@@ -1918,6 +1963,7 @@ class _Wires extends CustomPainter {
       old.pending != pending ||
       old.pendingColor != pendingColor ||
       old.highlight != highlight ||
+      old.bad != bad ||
       old.refLine != refLine ||
       old.refWarn != refWarn;
 }

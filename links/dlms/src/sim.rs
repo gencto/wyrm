@@ -34,7 +34,7 @@ use crate::xdlms::{
     self, Access, AccessResult, ActionResult, AttrRef, ExceptionService, GetResult, MethodRef,
     Refusal, Request, StateError,
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -139,6 +139,14 @@ pub struct Meter {
     pub refuse_lists: bool,
     /// Read every request and answer none.
     pub silent: bool,
+    /// The answers to this many next requests of an open association are
+    /// lost: each request is taken (and counted), nothing is sent. An AARQ
+    /// and an RLRQ are answered as ever.
+    pub lose_answers: u32,
+    /// The answers to this many next requests of an open association come
+    /// late: each is sent just before the answer to the next APDU of its
+    /// association (over the wrapper; over HDLC it is lost).
+    pub hold_answers: u32,
     /// The longest APDU it sends (longer answers go in blocks).
     pub max_pdu: u16,
     /// The longest HDLC information field it sends and takes.
@@ -168,6 +176,24 @@ pub struct Meter {
     pub forge_hls_answer: bool,
     /// What the meter does wrong on its HLS associations.
     pub hls_fault: Option<HlsFault>,
+    /// Take the release of a ciphered association only when it is
+    /// protected: an RLRQ without the ciphered InitiateRequest is
+    /// discarded (no answer, the association stays). Off: a plain RLRQ
+    /// releases a ciphered association too.
+    pub strict_release: bool,
+    /// Associations released by an RLRQ.
+    pub releases: u64,
+    /// Those released by a protected RLRQ (a ciphered InitiateRequest
+    /// the meter could open).
+    pub protected_releases: u64,
+    /// RLRQs discarded: a plain one under `strict_release`, or one whose
+    /// ciphered InitiateRequest is not the client's.
+    pub releases_refused: u64,
+    /// AARQs that came for an association that was open or pending (a
+    /// client that did not release it).
+    pub reassociations: u64,
+    /// HDLC links closed by a DISC.
+    pub disconnects: u64,
     /// The client its data notifications go to.
     pub push_client: u16,
     /// The protection of its notifications (with keys); `None`: plain.
@@ -192,132 +218,139 @@ fn epoch_secs() -> i64 {
     i64::try_from(wyrm_core::clock::since_epoch().as_secs()).unwrap_or(i64::MAX)
 }
 
+/// The objects of [`Meter::standard`].
+fn standard_objects() -> Vec<Object> {
+    let text = |s: &str| Data::OctetString(s.as_bytes().to_vec());
+    let capture = |class: u16, ln: [u8; 6]| {
+        Data::Structure(vec![
+            Data::LongUnsigned(class),
+            Data::OctetString(ln.to_vec()),
+            Data::Integer(2),
+            Data::LongUnsigned(0),
+        ])
+    };
+    let at = |t: i64| Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec());
+    let objects = vec![
+        Object::new(15, [0, 0, 40, 0, 0, 255], Vec::new()),
+        Object::new(
+            8,
+            [0, 0, 1, 0, 0, 255],
+            vec![(3, Data::Long(DEVIATION)), (4, Data::Unsigned(0))],
+        ),
+        Object::new(1, [0, 0, 42, 0, 0, 255], vec![(2, text(LDN))]),
+        Object::new(
+            1,
+            [0, 0, 96, 1, 0, 255],
+            vec![(2, Data::VisibleString(SERIAL.into()))],
+        ),
+        Object::new(
+            1,
+            [1, 0, 0, 2, 0, 255],
+            vec![(2, Data::VisibleString("1.2.3".into()))],
+        ),
+        Object::new(1, [0, 0, 96, 14, 0, 255], vec![(2, Data::Unsigned(1))]).writable(2),
+        Object::new(1, [0, 0, 96, 7, 21, 255], vec![(2, Data::LongUnsigned(3))]),
+        Object::new(
+            3,
+            [1, 0, 32, 7, 0, 255],
+            vec![(2, Data::LongUnsigned(2301)), (3, su(-1, 35))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 31, 7, 0, 255],
+            vec![(2, Data::LongUnsigned(512)), (3, su(-2, 33))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 8, 0, 255],
+            vec![(2, Data::DoubleLongUnsigned(1_234_567)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 8, 1, 255],
+            vec![(2, Data::DoubleLongUnsigned(800_000)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 8, 2, 255],
+            vec![(2, Data::DoubleLongUnsigned(434_567)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 2, 8, 0, 255],
+            vec![(2, Data::DoubleLongUnsigned(12_000)), (3, su(0, 30))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 1, 7, 0, 255],
+            vec![(2, Data::DoubleLong(1520)), (3, su(0, 27))],
+        ),
+        Object::new(
+            3,
+            [1, 0, 14, 7, 0, 255],
+            vec![(2, Data::LongUnsigned(5001)), (3, su(-2, 44))],
+        ),
+        Object::new(
+            4,
+            [1, 0, 1, 6, 0, 255],
+            vec![
+                (2, Data::DoubleLongUnsigned(4200)),
+                (3, su(0, 27)),
+                (4, Data::Unsigned(0)),
+                (5, at(PROFILE_START)),
+            ],
+        ),
+        Object::new(
+            5,
+            [1, 0, 1, 4, 0, 255],
+            vec![
+                (2, Data::DoubleLongUnsigned(1480)),
+                (3, Data::DoubleLongUnsigned(1500)),
+                (4, su(0, 27)),
+                (8, Data::DoubleLongUnsigned(900)),
+            ],
+        ),
+        Object::new(
+            70,
+            [0, 0, 96, 3, 10, 255],
+            vec![
+                (2, Data::Bool(true)),
+                (3, Data::Enum(1)),
+                (4, Data::Enum(2)),
+            ],
+        ),
+        push_setup_object(),
+        Object::new(1, BLOB.0, vec![(2, Data::OctetString(Vec::new()))]).writable(2),
+        Object::new(
+            7,
+            PROFILE.0,
+            vec![
+                (
+                    3,
+                    Data::Array(vec![
+                        capture(8, Obis::CLOCK.0),
+                        capture(3, [1, 0, 1, 8, 0, 255]),
+                    ]),
+                ),
+                (4, Data::DoubleLongUnsigned(900)),
+                (7, Data::DoubleLongUnsigned(96)),
+            ],
+        ),
+    ];
+    objects
+}
+
 impl Meter {
     /// The meter of the tests and the demo.
     pub fn standard() -> Meter {
-        let text = |s: &str| Data::OctetString(s.as_bytes().to_vec());
-        let capture = |class: u16, ln: [u8; 6]| {
-            Data::Structure(vec![
-                Data::LongUnsigned(class),
-                Data::OctetString(ln.to_vec()),
-                Data::Integer(2),
-                Data::LongUnsigned(0),
-            ])
-        };
-        let at = |t: i64| Data::OctetString(DateTime::from_utc(t, Some(DEVIATION), 0).to_vec());
-        let objects = vec![
-            Object::new(15, [0, 0, 40, 0, 0, 255], Vec::new()),
-            Object::new(
-                8,
-                [0, 0, 1, 0, 0, 255],
-                vec![(3, Data::Long(DEVIATION)), (4, Data::Unsigned(0))],
-            ),
-            Object::new(1, [0, 0, 42, 0, 0, 255], vec![(2, text(LDN))]),
-            Object::new(
-                1,
-                [0, 0, 96, 1, 0, 255],
-                vec![(2, Data::VisibleString(SERIAL.into()))],
-            ),
-            Object::new(
-                1,
-                [1, 0, 0, 2, 0, 255],
-                vec![(2, Data::VisibleString("1.2.3".into()))],
-            ),
-            Object::new(1, [0, 0, 96, 14, 0, 255], vec![(2, Data::Unsigned(1))]).writable(2),
-            Object::new(1, [0, 0, 96, 7, 21, 255], vec![(2, Data::LongUnsigned(3))]),
-            Object::new(
-                3,
-                [1, 0, 32, 7, 0, 255],
-                vec![(2, Data::LongUnsigned(2301)), (3, su(-1, 35))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 31, 7, 0, 255],
-                vec![(2, Data::LongUnsigned(512)), (3, su(-2, 33))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 8, 0, 255],
-                vec![(2, Data::DoubleLongUnsigned(1_234_567)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 8, 1, 255],
-                vec![(2, Data::DoubleLongUnsigned(800_000)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 8, 2, 255],
-                vec![(2, Data::DoubleLongUnsigned(434_567)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 2, 8, 0, 255],
-                vec![(2, Data::DoubleLongUnsigned(12_000)), (3, su(0, 30))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 1, 7, 0, 255],
-                vec![(2, Data::DoubleLong(1520)), (3, su(0, 27))],
-            ),
-            Object::new(
-                3,
-                [1, 0, 14, 7, 0, 255],
-                vec![(2, Data::LongUnsigned(5001)), (3, su(-2, 44))],
-            ),
-            Object::new(
-                4,
-                [1, 0, 1, 6, 0, 255],
-                vec![
-                    (2, Data::DoubleLongUnsigned(4200)),
-                    (3, su(0, 27)),
-                    (4, Data::Unsigned(0)),
-                    (5, at(PROFILE_START)),
-                ],
-            ),
-            Object::new(
-                5,
-                [1, 0, 1, 4, 0, 255],
-                vec![
-                    (2, Data::DoubleLongUnsigned(1480)),
-                    (3, Data::DoubleLongUnsigned(1500)),
-                    (4, su(0, 27)),
-                    (8, Data::DoubleLongUnsigned(900)),
-                ],
-            ),
-            Object::new(
-                70,
-                [0, 0, 96, 3, 10, 255],
-                vec![
-                    (2, Data::Bool(true)),
-                    (3, Data::Enum(1)),
-                    (4, Data::Enum(2)),
-                ],
-            ),
-            push_setup_object(),
-            Object::new(1, BLOB.0, vec![(2, Data::OctetString(Vec::new()))]).writable(2),
-            Object::new(
-                7,
-                PROFILE.0,
-                vec![
-                    (
-                        3,
-                        Data::Array(vec![
-                            capture(8, Obis::CLOCK.0),
-                            capture(3, [1, 0, 1, 8, 0, 255]),
-                        ]),
-                    ),
-                    (4, Data::DoubleLongUnsigned(900)),
-                    (7, Data::DoubleLongUnsigned(96)),
-                ],
-            ),
-        ];
         Meter {
-            objects,
+            objects: standard_objects(),
             password: None,
             lists: true,
             refuse_lists: false,
             silent: false,
+            lose_answers: 0,
+            hold_answers: 0,
             max_pdu: 512,
             hdlc_info: hdlc::DEFAULT_INFO,
             clock_offset: 0,
@@ -332,6 +365,12 @@ impl Meter {
             authenticated: 0,
             forge_hls_answer: false,
             hls_fault: None,
+            strict_release: false,
+            releases: 0,
+            protected_releases: 0,
+            releases_refused: 0,
+            reassociations: 0,
+            disconnects: 0,
             push_client: PUSH_CLIENT,
             push_protection: None,
             pushes: 0,
@@ -609,7 +648,8 @@ struct Pending {
     chunk: usize,
 }
 
-/// The state of one connection.
+/// The state of one association: a stream has one for each client and
+/// server address that talked on it.
 #[derive(Default)]
 struct Conn {
     associated: bool,
@@ -621,6 +661,8 @@ struct Conn {
     hls: Option<ConnHls>,
     /// A long Set or Action being taken block by block.
     incoming: Option<Incoming>,
+    /// An answer that comes late ([`Meter::hold_answers`]).
+    held: Option<Vec<u8>>,
 }
 
 /// A long request being taken.
@@ -639,6 +681,8 @@ struct ConnHls {
     /// The client's challenge and the meter's.
     ctos: Vec<u8>,
     stoc: Vec<u8>,
+    /// The conformance the meter granted.
+    conformance: acse::Conformance,
     /// Pass 3 passed.
     authenticated: bool,
 }
@@ -693,6 +737,10 @@ fn associate(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Vec<u8> {
     if !info.ln {
         return refuse(meter, UserDiagnostic::ContextNotSupported);
     }
+    if conn.associated {
+        meter.reassociations += 1;
+    }
+    conn.associated = false;
     conn.hls = None;
     conn.public = false;
     match (meter.hls.is_some(), info.mechanism) {
@@ -807,6 +855,7 @@ fn associate_hls(meter: &mut Meter, conn: &mut Conn, info: acse::AarqInfo) -> Ve
         protection: request.protection,
         ctos: info.challenge,
         stoc: stoc.clone(),
+        conformance,
         authenticated: false,
     });
     acse::aare_hls(
@@ -904,6 +953,58 @@ fn pass3(meter: &mut Meter, conn: &mut Conn, invoke: u8, args: Option<Data>) -> 
     }
 }
 
+/// The InitiateRequest of a protected RLRQ, checked as the AARQ's was:
+/// the client's keys and title, the agreed protection, a counter above
+/// the last.
+fn release_request(meter: &mut Meter, conn: &Conn, user: &[u8]) -> Option<()> {
+    let (hls, ch) = (meter.hls.as_ref()?, conn.hls.as_ref()?);
+    let Some(Ok((GloTag::InitiateRequest, protected))) = cipher::unwrap(user) else {
+        return None;
+    };
+    let o = cipher::open(&hls.keys, &ch.client, protected)
+        .map_err(|e| debug!("dlms sim: RLRQ: {e}"))
+        .ok()?;
+    if o.ic <= meter.client_ic || o.protection != ch.protection {
+        debug!("dlms sim: RLRQ counter {} after {}", o.ic, meter.client_ic);
+        return None;
+    }
+    acse::parse_initiate_request(&o.plain)?;
+    meter.client_ic = o.ic;
+    Some(())
+}
+
+/// The answer to an RLRQ, `None` for one that is discarded. A ciphered
+/// association (open or pending) is released by a protected RLRQ and
+/// answers with its ciphered InitiateResponse; a plain RLRQ releases it
+/// only without [`Meter::strict_release`].
+fn release(meter: &mut Meter, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>> {
+    let user = acse::read_rlrq(apdu).ok().and_then(|r| r.user_info);
+    let out = match (&conn.hls, user) {
+        (Some(ch), Some(user)) => {
+            if release_request(meter, conn, &user).is_none() {
+                meter.releases_refused += 1;
+                return None;
+            }
+            meter.protected_releases += 1;
+            let init = acse::initiate_response(ch.conformance, meter.max_pdu);
+            acse::rlre(Some(&seal_answer(meter, conn, init)))
+        }
+        (Some(_), None) if meter.strict_release => {
+            meter.releases_refused += 1;
+            return None;
+        }
+        _ => acse::RLRE.to_vec(),
+    };
+    if conn.associated {
+        meter.releases += 1;
+    }
+    conn.associated = false;
+    conn.pending = None;
+    conn.hls = None;
+    conn.public = false;
+    Some(out)
+}
+
 /// The answer to one APDU, `None` for none.
 fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>> {
     let mut m = lock(meter);
@@ -912,13 +1013,7 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
     }
     match apdu.first() {
         Some(0x60) => return Some(associate(&mut m, conn, apdu)),
-        Some(0x62) => {
-            conn.associated = false;
-            conn.pending = None;
-            conn.hls = None;
-            conn.public = false;
-            return Some(acse::RLRE.to_vec());
-        }
+        Some(&acse::RLRQ_TAG) => return release(&mut m, conn, apdu),
         _ => {}
     }
     if !conn.associated {
@@ -935,17 +1030,28 @@ fn answer(meter: &Mutex<Meter>, conn: &mut Conn, apdu: &[u8]) -> Option<Vec<u8>>
             ExceptionService::PduTooLong,
         ));
     }
-    if conn.hls.is_none() {
-        return Some(serve_request(&mut m, conn, apdu));
-    }
-    let Some(plain) = unseal(&mut m, conn, apdu) else {
-        return Some(xdlms::exception(
-            StateError::ServiceNotAllowed,
-            ExceptionService::OperationNotPossible,
-        ));
+    let out = if conn.hls.is_none() {
+        serve_request(&mut m, conn, apdu)
+    } else {
+        let Some(plain) = unseal(&mut m, conn, apdu) else {
+            return Some(xdlms::exception(
+                StateError::ServiceNotAllowed,
+                ExceptionService::OperationNotPossible,
+            ));
+        };
+        let out = serve_request(&mut m, conn, &plain);
+        seal_answer(&mut m, conn, out)
     };
-    let out = serve_request(&mut m, conn, &plain);
-    Some(seal_answer(&mut m, conn, out))
+    if m.lose_answers > 0 {
+        m.lose_answers -= 1;
+        return None;
+    }
+    if m.hold_answers > 0 {
+        m.hold_answers -= 1;
+        conn.held = Some(out);
+        return None;
+    }
+    Some(out)
 }
 
 /// The plain answer to one plain request of an open association.
@@ -1147,8 +1253,6 @@ struct HdlcState {
     nr: u8,
     rx: Vec<u8>,
     tx: VecDeque<Vec<u8>>,
-    /// The server address the client last talked to (a push's source).
-    server: Option<hdlc::HdlcAddress>,
 }
 
 impl HdlcState {
@@ -1186,15 +1290,13 @@ fn on_frame(meter: &Mutex<Meter>, conn: &mut Conn, st: &mut HdlcState, f: &Frame
     };
     match Control::of(f.control) {
         Control::U(Ok(UFrame::Snrm)) => {
-            *st = HdlcState {
-                server: st.server,
-                ..HdlcState::default()
-            };
+            *st = HdlcState::default();
             *conn = Conn::default();
             let info = hdlc::negotiation(info_size, info_size);
             Some(reply(f, UFrame::Ua.octet(), false, info))
         }
         Control::U(Ok(UFrame::Disc)) => {
+            lock(meter).disconnects += 1;
             *st = HdlcState::default();
             *conn = Conn::default();
             Some(reply(f, UFrame::Ua.octet(), false, Vec::new()))
@@ -1256,8 +1358,11 @@ async fn serve_hdlc<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut sig: Signals)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut conn = Conn::default();
-    let mut st = HdlcState::default();
+    // one link and one association for each client and server address
+    let mut links: HashMap<(hdlc::HdlcAddress, hdlc::HdlcAddress), (Conn, HdlcState)> =
+        HashMap::new();
+    // the server address the client last talked to (a push's source)
+    let mut server = None;
     let mut reader = FrameReader::default();
     let mut buf = vec![0u8; 4096];
     loop {
@@ -1271,7 +1376,7 @@ where
                 if r.is_err() {
                     return;
                 }
-                let frame = hdlc_push(&meter, st.server);
+                let frame = hdlc_push(&meter, server);
                 if io.write_all(&frame).await.is_err() {
                     return;
                 }
@@ -1282,8 +1387,9 @@ where
         while let Some(f) = reader.next_frame() {
             let out = match f {
                 Ok(f) => {
-                    st.server = Some(f.dest);
-                    on_frame(&meter, &mut conn, &mut st, &f)
+                    server = Some(f.dest);
+                    let (conn, st) = links.entry((f.src, f.dest)).or_default();
+                    on_frame(&meter, conn, st, &f)
                 }
                 Err(e) => {
                     debug!("dlms sim: hdlc: {e}");
@@ -1303,7 +1409,8 @@ async fn serve_wrapper<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut sig: Signals)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut conn = Conn::default();
+    // one association for each client and server port
+    let mut conns: HashMap<(u16, u16), Conn> = HashMap::new();
     let mut pending: Vec<u8> = Vec::new();
     let mut buf = vec![0u8; 4096];
     loop {
@@ -1342,10 +1449,15 @@ where
                 break;
             };
             pending.drain(..end);
-            let out =
-                answer(&meter, &mut conn, &apdu).and_then(|a| wrapper::wrap(h.dest, h.source, &a));
-            if let Some(out) = out {
-                if io.write_all(&out).await.is_err() {
+            let conn = conns.entry((h.source, h.dest)).or_default();
+            // an answer that was held goes out before this APDU's
+            let late = conn.held.take();
+            let out = answer(&meter, conn, &apdu);
+            for a in late.into_iter().chain(out) {
+                let Some(frame) = wrapper::wrap(h.dest, h.source, &a) else {
+                    continue;
+                };
+                if io.write_all(&frame).await.is_err() {
                     return;
                 }
             }

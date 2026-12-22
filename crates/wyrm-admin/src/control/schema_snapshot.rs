@@ -337,7 +337,7 @@ async fn harness_with_upstream(
         key: key.verifying_key(),
         cap: Perm::Config,
         scopes: vec!["wy/s/sys".into()],
-        subject: None,
+        subject: wyrm_link_sdk::Subject::Any,
     };
     TestHarness::<Admin>::start_with(start, |c| {
         c.root = Some("wy/s/sys".into());
@@ -465,13 +465,13 @@ async fn an_upstream_callers_rollback_is_denied_before_its_arguments_are_read() 
         embedded: Arc::new(AsyncMutex::new(HashMap::new())),
         _broker: None,
     };
-    let from = |signer: Option<wyrm_link_sdk::auth::SignerScopes>| Caller {
+    let from = |signer: Option<wyrm_link_sdk::Signer>| Caller {
         origin: None,
         perm: Perm::Config,
         claims: None,
         signer,
     };
-    let upstream = || from(Some(vec![("wy/s/sys".to_owned(), Perm::Config)]));
+    let upstream = || from(Some(vec![("wy/s/sys".to_owned(), Perm::Config)].into()));
     for bad in [args(&[]), args(&[("nope", Value::UInt(1))])] {
         let e = admin
             .on_invoke(

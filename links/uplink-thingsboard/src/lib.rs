@@ -13,7 +13,9 @@ use std::collections::BTreeSet;
 
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_api::Host;
-use wyrm_uplink::platform::{check_id, device_and_metric, f, json_value, text, Map, MQTT_SESSION};
+use wyrm_uplink::platform::{
+    check_id, device_and_metric, f, json_value, text, LoginError, Map, ParseError, MQTT_SESSION,
+};
 use wyrm_uplink::{Ctx, Def, Field, Login, Lost, Platform, Up, Uplink, INFLIGHT_MAX, SEND_CHUNK};
 
 /// The link's app.
@@ -51,11 +53,11 @@ impl Platform for ThingsBoard {
         site: Option<&str>,
         extra: &mut Map,
         _url: &mut Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ParseError> {
         let p = match text(m, "device_prefix")? {
             Some(p) => p,
             None => site
-                .ok_or("device_prefix: required (this host does not know the site)")?
+                .ok_or(ParseError::NeedsSite("device_prefix"))?
                 .to_owned(),
         };
         check_id(&p, "device_prefix")?;
@@ -73,11 +75,11 @@ impl Platform for ThingsBoard {
         _now: u64,
         _ctx: Ctx<'_>,
         secret: Option<&str>,
-    ) -> Result<Login, String> {
+    ) -> Result<Login, LoginError> {
         Ok(Login {
             username: Some(
                 secret
-                    .ok_or("no access token: use Set password")?
+                    .ok_or(LoginError::NoSecret("access token"))?
                     .to_owned(),
             ),
             ..Login::default()

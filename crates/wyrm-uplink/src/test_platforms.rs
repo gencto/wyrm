@@ -5,7 +5,9 @@
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_api::Host;
 
-use crate::platform::{check_topic_part, f, text, Ctx, Def, Field, Map, Platform, MQTT_SESSION};
+use crate::platform::{
+    check_topic_part, f, text, Ctx, Def, Field, Map, ParseError, Platform, MQTT_SESSION,
+};
 use crate::{Lost, Up};
 
 pub struct Plain;
@@ -33,7 +35,7 @@ impl Platform for Plain {
         _site: Option<&str>,
         extra: &mut Map,
         _url: &mut Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ParseError> {
         let topic = text(m, "topic")?.unwrap_or_else(|| "plain".into());
         check_topic_part(&topic, "topic")?;
         extra.insert("topic".into(), Value::Str(topic));

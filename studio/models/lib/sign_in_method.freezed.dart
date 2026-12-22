@@ -18,7 +18,10 @@ mixin _$SignInMethod {
 /// The method's id on the gateway: what a log-in names.
  String get id; SignInMethodKind get kind;/// The administrator's name for it (`Microsoft`, `Plant directory`).
  String get label;/// The mark drawn beside the label.
- SignInMark get mark;
+ SignInMark get mark;/// Every how many days a device key of this method's people needs a
+/// full sign-in; null when the gateway does not say (one older than
+/// `reauth_days` in `/api/info`).
+ int? get reauthDays;
 /// Create a copy of SignInMethod
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -30,20 +33,20 @@ $SignInMethodCopyWith<SignInMethod> get copyWith => _$SignInMethodCopyWithImpl<S
 @override
 bool operator ==(Object other) {
   final _this = this as SignInMethod;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInMethod&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.mark, _this.mark) || other.mark == _this.mark));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInMethod&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.mark, _this.mark) || other.mark == _this.mark)&&(identical(other.reauthDays, _this.reauthDays) || other.reauthDays == _this.reauthDays));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SignInMethod;
-  return Object.hash(runtimeType,_this.id,_this.kind,_this.label,_this.mark);
+  return Object.hash(runtimeType,_this.id,_this.kind,_this.label,_this.mark,_this.reauthDays);
 }
 
 @override
 String toString() {
   final _this = this as SignInMethod;
-  return 'SignInMethod(id: ${_this.id}, kind: ${_this.kind}, label: ${_this.label}, mark: ${_this.mark})';
+  return 'SignInMethod(id: ${_this.id}, kind: ${_this.kind}, label: ${_this.label}, mark: ${_this.mark}, reauthDays: ${_this.reauthDays})';
 }
 
 
@@ -54,7 +57,7 @@ abstract mixin class $SignInMethodCopyWith<$Res>  {
   factory $SignInMethodCopyWith(SignInMethod value, $Res Function(SignInMethod) _then) = _$SignInMethodCopyWithImpl;
 @useResult
 $Res call({
- String id, SignInMethodKind kind, String label, SignInMark mark
+ String id, SignInMethodKind kind, String label, SignInMark mark, int? reauthDays
 });
 
 
@@ -71,13 +74,14 @@ class _$SignInMethodCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethod
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? mark = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? mark = null,Object? reauthDays = freezed,}) {
   return _then(SignInMethod(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as SignInMethodKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
 as String,mark: null == mark ? _self.mark : mark // ignore: cast_nullable_to_non_nullable
-as SignInMark,
+as SignInMark,reauthDays: freezed == reauthDays ? _self.reauthDays : reauthDays // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 
@@ -89,7 +93,7 @@ as SignInMark,
 
 
 class _SignInMethod implements SignInMethod {
-  const _SignInMethod({required this.id, required this.kind, required this.label, required this.mark});
+  const _SignInMethod({required this.id, required this.kind, required this.label, required this.mark, this.reauthDays});
   
 
 /// The method's id on the gateway: what a log-in names.
@@ -99,6 +103,10 @@ class _SignInMethod implements SignInMethod {
 @override final  String label;
 /// The mark drawn beside the label.
 @override final  SignInMark mark;
+/// Every how many days a device key of this method's people needs a
+/// full sign-in; null when the gateway does not say (one older than
+/// `reauth_days` in `/api/info`).
+@override final  int? reauthDays;
 
 /// Create a copy of SignInMethod
 /// with the given fields replaced by the non-null parameter values.
@@ -110,18 +118,18 @@ _$SignInMethodCopyWith<_SignInMethod> get copyWith => __$SignInMethodCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SignInMethod&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.label, label) || other.label == label)&&(identical(other.mark, mark) || other.mark == mark));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SignInMethod&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.label, label) || other.label == label)&&(identical(other.mark, mark) || other.mark == mark)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,kind,label,mark);
+    return Object.hash(runtimeType,id,kind,label,mark,reauthDays);
 }
 
 @override
 String toString() {
-    return 'SignInMethod(id: $id, kind: $kind, label: $label, mark: $mark)';
+    return 'SignInMethod(id: $id, kind: $kind, label: $label, mark: $mark, reauthDays: $reauthDays)';
 }
 
 
@@ -132,7 +140,7 @@ abstract mixin class _$SignInMethodCopyWith<$Res> implements $SignInMethodCopyWi
   factory _$SignInMethodCopyWith(_SignInMethod value, $Res Function(_SignInMethod) _then) = __$SignInMethodCopyWithImpl;
 @override @useResult
 $Res call({
- String id, SignInMethodKind kind, String label, SignInMark mark
+ String id, SignInMethodKind kind, String label, SignInMark mark, int? reauthDays
 });
 
 
@@ -149,13 +157,14 @@ class __$SignInMethodCopyWithImpl<$Res>
 
 /// Create a copy of SignInMethod
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? mark = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? mark = null,Object? reauthDays = freezed,}) {
   return _then(_SignInMethod(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as SignInMethodKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
 as String,mark: null == mark ? _self.mark : mark // ignore: cast_nullable_to_non_nullable
-as SignInMark,
+as SignInMark,reauthDays: freezed == reauthDays ? _self.reauthDays : reauthDays // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 

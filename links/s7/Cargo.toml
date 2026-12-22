@@ -24,6 +24,7 @@ name = "wyrm-link-s7"
 required-features = ["process"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core.workspace = true
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }

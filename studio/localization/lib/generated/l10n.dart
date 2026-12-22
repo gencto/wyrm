@@ -8957,6 +8957,11 @@ class S {
     return Intl.message('No rows yet', name: 'rowsEmpty', desc: '', args: []);
   }
 
+  /// ` *`
+  String get rowsRequiredMark {
+    return Intl.message(' *', name: 'rowsRequiredMark', desc: '', args: []);
+  }
+
   /// `A trigger port. An event fires it, or a value that differs from the one before. A start value, a constant and null never fire it.`
   String get triggerFires {
     return Intl.message(
@@ -9050,16 +9055,6 @@ class S {
   /// `Value`
   String get condValue {
     return Intl.message('Value', name: 'condValue', desc: '', args: []);
-  }
-
-  /// `Match {choice}`
-  String condMatch(String choice) {
-    return Intl.message(
-      'Match $choice',
-      name: 'condMatch',
-      desc: '',
-      args: [choice],
-    );
   }
 
   /// `Rows that pass`
@@ -9205,16 +9200,6 @@ class S {
   /// `Column name`
   String get columnsName {
     return Intl.message('Column name', name: 'columnsName', desc: '', args: []);
-  }
-
-  /// `Edits the table of {block}`
-  String blockRefTable(String block) {
-    return Intl.message(
-      'Edits the table of $block',
-      name: 'blockRefTable',
-      desc: '',
-      args: [block],
-    );
   }
 
   /// `Choose a value`
@@ -16922,19 +16907,19 @@ class S {
     return Intl.message('Forget', name: 'securityForget', desc: '', args: []);
   }
 
-  /// `{site}’s policy: devices {state} · up to {max} · password every {days} days{confirm}. An administrator sees and removes devices in Access › Users.`
+  /// `{site}’s policy: devices {state} · up to {max} · {again}{confirm}. An administrator sees and removes devices in Access › Users.`
   String securityPolicy(
     Object site,
     Object state,
     Object max,
-    Object days,
+    Object again,
     Object confirm,
   ) {
     return Intl.message(
-      '$site’s policy: devices $state · up to $max · password every $days days$confirm. An administrator sees and removes devices in Access › Users.',
+      '$site’s policy: devices $state · up to $max · $again$confirm. An administrator sees and removes devices in Access › Users.',
       name: 'securityPolicy',
       desc: '',
-      args: [site, state, max, days, confirm],
+      args: [site, state, max, again, confirm],
     );
   }
 
@@ -26255,6 +26240,709 @@ class S {
       name: 'flowPipelineHint',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Each`
+  String get eachTitle {
+    return Intl.message('Each', name: 'eachTitle', desc: '', args: []);
+  }
+
+  /// `Makes this block once per item of a list: one copy for each site, device or line.`
+  String get eachOffNote {
+    return Intl.message(
+      'Makes this block once per item of a list: one copy for each site, device or line.',
+      name: 'eachOffNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `One copy per item. The number of a copy is the place of its item in the list, from 0. When you move an item, its wires move with it.`
+  String get eachOnNote {
+    return Intl.message(
+      'One copy per item. The number of a copy is the place of its item in the list, from 0. When you move an item, its wires move with it.',
+      name: 'eachOnNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Inside the block, write {mark} as a whole segment of the path of an action or set block: each copy puts its item there.`
+  String eachItemNote(String mark) {
+    return Intl.message(
+      'Inside the block, write $mark as a whole segment of the path of an action or set block: each copy puts its item there.',
+      name: 'eachItemNote',
+      desc: '',
+      args: [mark],
+    );
+  }
+
+  /// `No items yet: no copy is made`
+  String get eachEmpty {
+    return Intl.message(
+      'No items yet: no copy is made',
+      name: 'eachEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add items, one per line`
+  String get eachAddHint {
+    return Intl.message(
+      'Add items, one per line',
+      name: 'eachAddHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add`
+  String get eachAdd {
+    return Intl.message('Add', name: 'eachAdd', desc: '', args: []);
+  }
+
+  /// `Move up: its wires move with it`
+  String get eachMoveUp {
+    return Intl.message(
+      'Move up: its wires move with it',
+      name: 'eachMoveUp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Move down: its wires move with it`
+  String get eachMoveDown {
+    return Intl.message(
+      'Move down: its wires move with it',
+      name: 'eachMoveDown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove this item and the wires of its copy`
+  String get eachRemove {
+    return Intl.message(
+      'Remove this item and the wires of its copy',
+      name: 'eachRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{1 copy} other{{n} copies}}`
+  String eachCopies(int n) {
+    return Intl.plural(
+      n,
+      one: '1 copy',
+      other: '$n copies',
+      name: 'eachCopies',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{n} items: at most {max}`
+  String eachTooMany(int n, int max) {
+    return Intl.message(
+      '$n items: at most $max',
+      name: 'eachTooMany',
+      desc: '',
+      args: [n, max],
+    );
+  }
+
+  /// `An item cannot be empty`
+  String get eachItemEmpty {
+    return Intl.message(
+      'An item cannot be empty',
+      name: 'eachItemEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An item cannot start with ~`
+  String get eachItemReserved {
+    return Intl.message(
+      'An item cannot start with ~',
+      name: 'eachItemReserved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only letters, digits, _ - and . : an item is one segment of a key`
+  String get eachItemIllegal {
+    return Intl.message(
+      'Only letters, digits, _ - and . : an item is one segment of a key',
+      name: 'eachItemIllegal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Longer than {max} bytes`
+  String eachItemLong(int max) {
+    return Intl.message(
+      'Longer than $max bytes',
+      name: 'eachItemLong',
+      desc: '',
+      args: [max],
+    );
+  }
+
+  /// `This item is in the list twice`
+  String get eachItemTwice {
+    return Intl.message(
+      'This item is in the list twice',
+      name: 'eachItemTwice',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Item goes to input`
+  String get eachInput {
+    return Intl.message(
+      'Item goes to input',
+      name: 'eachInput',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `None`
+  String get eachInputNone {
+    return Intl.message('None', name: 'eachInputNone', desc: '', args: []);
+  }
+
+  /// `This input of the block gets the item as its constant in each copy.`
+  String get eachInputNote {
+    return Intl.message(
+      'This input of the block gets the item as its constant in each copy.',
+      name: 'eachInputNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The block has no input {name}`
+  String eachInputMissing(String name) {
+    return Intl.message(
+      'The block has no input $name',
+      name: 'eachInputMissing',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{name} is read-only: only the inside of the block sets it`
+  String eachInputReadOnly(String name) {
+    return Intl.message(
+      '$name is read-only: only the inside of the block sets it',
+      name: 'eachInputReadOnly',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `{name} has a constant in this instance too: clear it first`
+  String eachInputInValues(String name) {
+    return Intl.message(
+      '$name has a constant in this instance too: clear it first',
+      name: 'eachInputInValues',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `This block is used inside a copy of another list. An instance here cannot have a list of its own.`
+  String get eachNested {
+    return Intl.message(
+      'This block is used inside a copy of another list. An instance here cannot have a list of its own.',
+      name: 'eachNested',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A repeat runs this block. An instance here cannot have a list.`
+  String get eachInRepeat {
+    return Intl.message(
+      'A repeat runs this block. An instance here cannot have a list.',
+      name: 'eachInRepeat',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{1 wire names a copy that is not in the list} other{{n} wires name a copy that is not in the list}}`
+  String eachDangling(int n) {
+    return Intl.plural(
+      n,
+      one: '1 wire names a copy that is not in the list',
+      other: '$n wires name a copy that is not in the list',
+      name: 'eachDangling',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Remove them`
+  String get eachDropWires {
+    return Intl.message(
+      'Remove them',
+      name: 'eachDropWires',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{Made once per item: 1 copy} other{Made once per item: {n} copies}}`
+  String eachCountTip(int n) {
+    return Intl.plural(
+      n,
+      one: 'Made once per item: 1 copy',
+      other: 'Made once per item: $n copies',
+      name: 'eachCountTip',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `{copy} · {item}`
+  String eachCopyShown(int copy, String item) {
+    return Intl.message(
+      '$copy · $item',
+      name: 'eachCopyShown',
+      desc: '',
+      args: [copy, item],
+    );
+  }
+
+  /// `No items`
+  String get eachNoCopies {
+    return Intl.message('No items', name: 'eachNoCopies', desc: '', args: []);
+  }
+
+  /// `Show the copy before`
+  String get eachCopyPrevious {
+    return Intl.message(
+      'Show the copy before',
+      name: 'eachCopyPrevious',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show the next copy`
+  String get eachCopyNext {
+    return Intl.message(
+      'Show the next copy',
+      name: 'eachCopyNext',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The block shows this copy: the values of its outputs. A wire you draw from an output reads this copy.`
+  String get eachCopyTip {
+    return Intl.message(
+      'The block shows this copy: the values of its outputs. A wire you draw from an output reads this copy.',
+      name: 'eachCopyTip',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This wire names copy {copy}, which is not in the list`
+  String eachWireDangling(int copy) {
+    return Intl.message(
+      'This wire names copy $copy, which is not in the list',
+      name: 'eachWireDangling',
+      desc: '',
+      args: [copy],
+    );
+  }
+
+  /// `Copy {copy}`
+  String flowCopy(int copy) {
+    return Intl.message('Copy $copy', name: 'flowCopy', desc: '', args: [copy]);
+  }
+
+  /// `Copy {copy} · {label}`
+  String flowCopyLabelled(int copy, String label) {
+    return Intl.message(
+      'Copy $copy · $label',
+      name: 'flowCopyLabelled',
+      desc: '',
+      args: [copy, label],
+    );
+  }
+
+  /// `Open the block as this copy runs it`
+  String get pipelineOpenCopy {
+    return Intl.message(
+      'Open the block as this copy runs it',
+      name: 'pipelineOpenCopy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Previous copy`
+  String get rowBarPreviousCopy {
+    return Intl.message(
+      'Previous copy',
+      name: 'rowBarPreviousCopy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Next copy`
+  String get rowBarNextCopy {
+    return Intl.message(
+      'Next copy',
+      name: 'rowBarNextCopy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy number, from 0: press Enter to show it`
+  String get rowBarNumberCopy {
+    return Intl.message(
+      'Copy number, from 0: press Enter to show it',
+      name: 'rowBarNumberCopy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The list has no copy with this number`
+  String get rowBarStoppedCopy {
+    return Intl.message(
+      'The list has no copy with this number',
+      name: 'rowBarStoppedCopy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An edit here changes the block for every copy`
+  String get rowBarEditsAllCopies {
+    return Intl.message(
+      'An edit here changes the block for every copy',
+      name: 'rowBarEditsAllCopies',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `between`
+  String get condOpBetween {
+    return Intl.message('between', name: 'condOpBetween', desc: '', args: []);
+  }
+
+  /// `equals`
+  String get condOpEquals {
+    return Intl.message('equals', name: 'condOpEquals', desc: '', args: []);
+  }
+
+  /// `contains`
+  String get condOpContains {
+    return Intl.message('contains', name: 'condOpContains', desc: '', args: []);
+  }
+
+  /// `starts with`
+  String get condOpStartsWith {
+    return Intl.message(
+      'starts with',
+      name: 'condOpStartsWith',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `ends with`
+  String get condOpEndsWith {
+    return Intl.message(
+      'ends with',
+      name: 'condOpEndsWith',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `matches pattern`
+  String get condOpMatches {
+    return Intl.message(
+      'matches pattern',
+      name: 'condOpMatches',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `is one of`
+  String get condOpOneOf {
+    return Intl.message('is one of', name: 'condOpOneOf', desc: '', args: []);
+  }
+
+  /// `is true`
+  String get condOpIsTrue {
+    return Intl.message('is true', name: 'condOpIsTrue', desc: '', args: []);
+  }
+
+  /// `is false`
+  String get condOpIsFalse {
+    return Intl.message('is false', name: 'condOpIsFalse', desc: '', args: []);
+  }
+
+  /// `is empty`
+  String get condOpIsEmpty {
+    return Intl.message('is empty', name: 'condOpIsEmpty', desc: '', args: []);
+  }
+
+  /// `has a value`
+  String get condOpHasValue {
+    return Intl.message(
+      'has a value',
+      name: 'condOpHasValue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `before`
+  String get condOpBefore {
+    return Intl.message('before', name: 'condOpBefore', desc: '', args: []);
+  }
+
+  /// `after`
+  String get condOpAfter {
+    return Intl.message('after', name: 'condOpAfter', desc: '', args: []);
+  }
+
+  /// `{op} (does not suit this column)`
+  String condOpUnsuited(String op) {
+    return Intl.message(
+      '$op (does not suit this column)',
+      name: 'condOpUnsuited',
+      desc: '',
+      args: [op],
+    );
+  }
+
+  /// `Match all`
+  String get condMatchAll {
+    return Intl.message('Match all', name: 'condMatchAll', desc: '', args: []);
+  }
+
+  /// `Match any`
+  String get condMatchAny {
+    return Intl.message('Match any', name: 'condMatchAny', desc: '', args: []);
+  }
+
+  /// `Keep them`
+  String get condModeKeep {
+    return Intl.message('Keep them', name: 'condModeKeep', desc: '', args: []);
+  }
+
+  /// `Remove them`
+  String get condModeRemove {
+    return Intl.message(
+      'Remove them',
+      name: 'condModeRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From`
+  String get condLow {
+    return Intl.message('From', name: 'condLow', desc: '', args: []);
+  }
+
+  /// `To`
+  String get condHigh {
+    return Intl.message('To', name: 'condHigh', desc: '', args: []);
+  }
+
+  /// `Between takes two numbers. The broker refuses this value.`
+  String get condPairBad {
+    return Intl.message(
+      'Between takes two numbers. The broker refuses this value.',
+      name: 'condPairBad',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New item, Enter`
+  String get condItemAdd {
+    return Intl.message(
+      'New item, Enter',
+      name: 'condItemAdd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove the item`
+  String get condItemRemove {
+    return Intl.message(
+      'Remove the item',
+      name: 'condItemRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `password every {days} days`
+  String securityPolicyPassword(Object days) {
+    return Intl.message(
+      'password every $days days',
+      name: 'securityPolicyPassword',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `sign-in with {label} every {days} days`
+  String securityPolicySignIn(Object label, Object days) {
+    return Intl.message(
+      'sign-in with $label every $days days',
+      name: 'securityPolicySignIn',
+      desc: '',
+      args: [label, days],
+    );
+  }
+
+  /// `a fresh sign-in with {label} from time to time`
+  String securityPolicySignInNoDays(Object label) {
+    return Intl.message(
+      'a fresh sign-in with $label from time to time',
+      name: 'securityPolicySignInNoDays',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `a fresh sign-in from time to time`
+  String get securityPolicyFresh {
+    return Intl.message(
+      'a fresh sign-in from time to time',
+      name: 'securityPolicyFresh',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} asks for a sign-in with {label} once every {days} days.`
+  String unlockFactSignIn(Object site, Object label, Object days) {
+    return Intl.message(
+      '$site asks for a sign-in with $label once every $days days.',
+      name: 'unlockFactSignIn',
+      desc: '',
+      args: [site, label, days],
+    );
+  }
+
+  /// `{site} asks for a fresh sign-in with {label} from time to time.`
+  String unlockFactSignInNoDays(Object site, Object label) {
+    return Intl.message(
+      '$site asks for a fresh sign-in with $label from time to time.',
+      name: 'unlockFactSignInNoDays',
+      desc: '',
+      args: [site, label],
+    );
+  }
+
+  /// `{site} asks for a fresh sign-in from time to time.`
+  String unlockFactFresh(Object site) {
+    return Intl.message(
+      '$site asks for a fresh sign-in from time to time.',
+      name: 'unlockFactFresh',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} asks for a sign-in with {label} every {days} days`
+  String unlockDueCompanyDaysTitle(Object site, Object label, Object days) {
+    return Intl.message(
+      '$site asks for a sign-in with $label every $days days',
+      name: 'unlockDueCompanyDaysTitle',
+      desc: '',
+      args: [site, label, days],
+    );
+  }
+
+  /// `It was {days} days since the last sign-in with {label} here. {name} works again after the sign-in.`
+  String unlockDueSsoDaysNext(Object days, Object label, Object name) {
+    return Intl.message(
+      'It was $days days since the last sign-in with $label here. $name works again after the sign-in.',
+      name: 'unlockDueSsoDaysNext',
+      desc: '',
+      args: [days, label, name],
+    );
+  }
+
+  /// `It was {days} days since the last sign-in with {label} here. Log in with the password; {name} works again after this login.`
+  String unlockDueDirDaysNext(Object days, Object label, Object name) {
+    return Intl.message(
+      'It was $days days since the last sign-in with $label here. Log in with the password; $name works again after this login.',
+      name: 'unlockDueDirDaysNext',
+      desc: '',
+      args: [days, label, name],
+    );
+  }
+
+  /// `{site} asks for a fresh sign-in`
+  String unlockDuePlainTitle(Object site) {
+    return Intl.message(
+      '$site asks for a fresh sign-in',
+      name: 'unlockDuePlainTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{name} works again after this login.`
+  String unlockDuePlainText(Object name) {
+    return Intl.message(
+      '$name works again after this login.',
+      name: 'unlockDuePlainText',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Finish signing in with {label} in your browser. Studio unlocks when the browser comes back.`
+  String lockSsoWaiting(Object label) {
+    return Intl.message(
+      'Finish signing in with $label in your browser. Studio unlocks when the browser comes back.',
+      name: 'lockSsoWaiting',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `{count, plural, =1{{labels} needs a newer WYRM Studio.} other{{labels} need a newer WYRM Studio.}}`
+  String signInNewer(num count, Object labels) {
+    return Intl.plural(
+      count,
+      one: '$labels needs a newer WYRM Studio.',
+      other: '$labels need a newer WYRM Studio.',
+      name: 'signInNewer',
+      desc: '',
+      args: [count, labels],
     );
   }
 }

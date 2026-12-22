@@ -41,10 +41,23 @@ use tokio::time::Instant;
 use tracing::{debug, trace};
 use wyrm_link_sdk::driver::{Arrival, Outcome};
 
-/// Diagnostic counter: unsolicited responses taken.
-pub const UNSOLICITED: &str = "unsolicited";
-/// Diagnostic counter: frames or fragments dropped.
-pub const DROPPED: &str = "dropped";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "dnp3 diagnostics counter" without codec {
+        /// Unsolicited responses taken.
+        Unsolicited => "unsolicited",
+        /// Frames or fragments dropped.
+        Dropped => "dropped",
+        /// Challenges answered (master) or sent (outstation).
+        AuthChallenges => "auth_challenges",
+        /// Session keys changed.
+        AuthKeyChanges => "auth_key_changes",
+        /// Aggressive mode requests sent or taken.
+        AuthAggressive => "auth_aggressive",
+        /// Authentications refused or failed.
+        AuthFailures => "auth_failures",
+    }
+}
 
 /// A byte stream a channel runs on.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
@@ -797,7 +810,9 @@ impl Task {
             .get_mut(&a.dest)
             .and_then(|m| m.aggressive(seq, a.function, &a.objects));
         if aggressive.is_some() {
-            self.shared.lock().record(Outcome::Count(sav5::AGGRESSIVE));
+            self.shared
+                .lock()
+                .record(Outcome::count(Diag::AuthAggressive));
         }
         let apdu = aggressive.unwrap_or_else(|| app::request(seq, a.function, &a.objects));
         a.phase = Phase::Request;
@@ -818,7 +833,9 @@ impl Task {
         if let Some(m) = self.sa.get_mut(&a.dest) {
             m.drop_keys();
         }
-        self.shared.lock().record(Outcome::Count(sav5::FAILURES));
+        self.shared
+            .lock()
+            .record(Outcome::count(Diag::AuthFailures));
         if a.reply.send(Err(ChanError::Auth(a.dest, e))).is_err() {
             trace!("the caller left");
         }
@@ -835,7 +852,7 @@ impl Task {
                     session = self.cfg.id,
                     "AUTH_RESPONSE from {src} dropped: nothing asked"
                 );
-                self.shared.lock().record(Outcome::Count(DROPPED));
+                self.shared.lock().record(Outcome::count(Diag::Dropped));
                 return Ok(());
             }
         };
@@ -858,7 +875,9 @@ impl Task {
             },
             Phase::KeyChange => match m.confirm(&a.apdu, objects, now) {
                 Ok(()) => {
-                    self.shared.lock().record(Outcome::Count(sav5::KEY_CHANGES));
+                    self.shared
+                        .lock()
+                        .record(Outcome::count(Diag::AuthKeyChanges));
                     self.send_request(&mut a).await?;
                 }
                 Err(e) => {
@@ -877,7 +896,9 @@ impl Task {
                 }
                 match m.reply(apdu, objects, &a.apdu) {
                     Ok(reply) => {
-                        self.shared.lock().record(Outcome::Count(sav5::CHALLENGES));
+                        self.shared
+                            .lock()
+                            .record(Outcome::count(Diag::AuthChallenges));
                         a.challenged = true;
                         // the reply keeps the challenged request's sequence
                         let request = std::mem::take(&mut a.apdu);
@@ -1015,7 +1036,7 @@ impl Task {
                 Ok(frame) => self.on_frame(frame).await?,
                 Err(e) => {
                     debug!(session = self.cfg.id, "frame dropped: {e}");
-                    self.shared.lock().record(Outcome::Count(DROPPED));
+                    self.shared.lock().record(Outcome::count(Diag::Dropped));
                 }
             }
         }
@@ -1040,7 +1061,7 @@ impl Task {
                 session = self.cfg.id,
                 "frame from {} dropped: no outstation of this channel", frame.src
             );
-            self.shared.lock().record(Outcome::Count(DROPPED));
+            self.shared.lock().record(Outcome::count(Diag::Dropped));
             return Ok(());
         }
         self.counters.frames_in.fetch_add(1, Ordering::Relaxed);
@@ -1068,7 +1089,7 @@ impl Task {
                             session = self.cfg.id,
                             "segment from {} dropped: out of sequence or too long", frame.src
                         );
-                        self.shared.lock().record(Outcome::Count(DROPPED));
+                        self.shared.lock().record(Outcome::count(Diag::Dropped));
                     }
                 }
             }
@@ -1093,7 +1114,7 @@ impl Task {
             Ok(r) => r,
             Err(e) => {
                 debug!(session = self.cfg.id, "fragment from {src} dropped: {e}");
-                self.shared.lock().record(Outcome::Count(DROPPED));
+                self.shared.lock().record(Outcome::count(Diag::Dropped));
                 return Ok(());
             }
         };
@@ -1136,7 +1157,7 @@ impl Task {
                     session = self.cfg.id,
                     "response from {src} with sequence {} dropped", r.control.seq
                 );
-                self.shared.lock().record(Outcome::Count(DROPPED));
+                self.shared.lock().record(Outcome::count(Diag::Dropped));
                 return Ok(());
             }
         };
@@ -1166,7 +1187,7 @@ impl Task {
                 }),
             };
             if unsolicited {
-                st.record(Outcome::Count(UNSOLICITED));
+                st.record(Outcome::count(Diag::Unsolicited));
             }
             error
         };
@@ -1335,7 +1356,7 @@ mod tests {
                 .lock()
                 .outcomes
                 .iter()
-                .any(|o| matches!(o, Outcome::Count(DROPPED)))
+                .any(|o| o.counts(Diag::Dropped))
         })
         .await;
         assert!(shared.lock().outs.is_empty(), "no image for a stranger");
@@ -1419,7 +1440,7 @@ mod tests {
                 .lock()
                 .outcomes
                 .iter()
-                .any(|o| matches!(o, Outcome::Count(DROPPED)))
+                .any(|o| o.counts(Diag::Dropped))
         })
         .await;
         assert_eq!(value(&shared.lock(), a, 1), None);
@@ -1549,10 +1570,10 @@ mod tests {
         for _ in 0..MAX_OUTCOMES {
             st.record(Outcome::Timeout);
         }
-        st.record(Outcome::Count(DROPPED));
+        st.record(Outcome::count(Diag::Dropped));
         let all = st.take_outcomes();
         assert_eq!(all.len(), MAX_OUTCOMES);
-        assert!(matches!(all.last(), Some(Outcome::Count(DROPPED))));
+        assert!(all.last().is_some_and(|o| o.counts(Diag::Dropped)));
         assert!(st.take_outcomes().is_empty());
     }
 }

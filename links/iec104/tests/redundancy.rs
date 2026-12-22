@@ -3,6 +3,12 @@
 //! same common address. The first is started, the second held in STOPDT;
 //! when the started one goes, the other takes over, and back
 //! (`TestHarness`: in-memory Zenoh session).
+//!
+//! The client `c1` of every test is declared stopped (`enabled: false`)
+//! and started once its stations listen. A group opens on the first
+//! address that is not down and stays there, so a client that dials while
+//! a station of the same link still binds its port would open on the
+//! other one, and the test would wait for a value that never comes.
 
 #![allow(
     clippy::unwrap_used,
@@ -148,6 +154,7 @@ async fn a_standby_takes_over_when_the_started_connection_ends() {
         ("port", Value::UInt(p1.into())),
         ("backup_hosts", Value::Str(format!("127.0.0.1:{p2}"))),
         ("t0_s", Value::Float(2.0)),
+        ("enabled", Value::Bool(false)),
         ("devices", station()),
     ];
     c.extend_from_slice(&TIMERS);
@@ -164,6 +171,7 @@ async fn a_standby_takes_over_when_the_started_connection_ends() {
     }
     set(&h, "a/st/temp", 1.0).await;
     set(&h, "b/st/temp", 2.0).await;
+    act(&h, "c1", "start", Perm::Config).await;
     // the first address is started, the backup held as a standby
     wait("c1 reads a", || {
         val(&h, "c1/st/temp") == Some(Value::Float(1.0))
@@ -232,6 +240,7 @@ async fn a_group_opens_on_a_backup_when_the_first_host_is_down() {
         ("port", Value::UInt(down.into())),
         ("backup_hosts", Value::Str(format!("127.0.0.1:{p2}"))),
         ("t0_s", Value::Float(2.0)),
+        ("enabled", Value::Bool(false)),
         ("devices", station()),
     ];
     c.extend_from_slice(&TIMERS);
@@ -242,6 +251,7 @@ async fn a_group_opens_on_a_backup_when_the_first_host_is_down() {
     .await;
     wait("b up", || state(&h, "b").as_deref() == Some("connected")).await;
     set(&h, "b/st/temp", 5.0).await;
+    act(&h, "c1", "start", Perm::Config).await;
     wait("c1 reads b", || {
         val(&h, "c1/st/temp") == Some(Value::Float(5.0))
     })
@@ -275,6 +285,7 @@ async fn a_group_opens_on_a_backup_when_the_first_host_is_silent() {
         ("port", Value::UInt(p1.into())),
         ("backup_hosts", Value::Str(format!("127.0.0.1:{p2}"))),
         ("t0_s", Value::Float(2.0)),
+        ("enabled", Value::Bool(false)),
         ("devices", station()),
     ];
     c.extend_from_slice(&TIMERS);
@@ -287,6 +298,7 @@ async fn a_group_opens_on_a_backup_when_the_first_host_is_silent() {
     .await;
     wait("b up", || state(&h, "b").as_deref() == Some("connected")).await;
     set(&h, "b/st/temp", 5.0).await;
+    act(&h, "c1", "start", Perm::Config).await;
     wait("c1 reads b", || {
         val(&h, "c1/st/temp") == Some(Value::Float(5.0))
     })

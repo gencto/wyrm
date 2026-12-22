@@ -299,30 +299,33 @@ pub async fn run(c: &WyrmClient, cmd: AdminCmd) -> Result<(), Error> {
         AdminCmd::Audit { site, n } => {
             let mut args = BTreeMap::new();
             args.insert("n".to_owned(), Value::UInt(n));
-            match c
+            let answer = c
                 .invoke_one(&sys(&site, "audit"), "tail", Value::Map(args))
-                .await?
-            {
-                Some(Value::Array(recs)) => {
-                    for r in recs {
-                        let Value::Map(m) = r else { continue };
-                        let get = |k: &str| match m.get(k) {
-                            Some(Value::Str(s)) => s.clone(),
-                            Some(v) => fmt_value(v),
-                            None => String::new(),
-                        };
-                        out!(
-                            "{} {} {} {} status={} {}",
-                            get("t"),
-                            get("sub"),
-                            get("op"),
-                            get("key"),
-                            get("status"),
-                            get("detail")
-                        );
-                    }
+                .await?;
+            let Some(answer) = answer else {
+                out!("");
+                return Ok(());
+            };
+            let shown = fmt_value(&answer);
+            // an answer that is no list of records is shown as it is
+            let Ok(rows) = crate::decode::audit_rows(answer) else {
+                out!("{shown}");
+                return Ok(());
+            };
+            let number = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
+            for row in rows {
+                match row {
+                    Ok(r) => out!(
+                        "{} {} {} {} status={} {}",
+                        number(r.t),
+                        r.sub.unwrap_or_default(),
+                        r.op.unwrap_or_default(),
+                        r.key.unwrap_or_default(),
+                        number(r.status),
+                        r.detail.unwrap_or_default()
+                    ),
+                    Err(e) => out!("? ({e})"),
                 }
-                other => out!("{}", other.map(|v| fmt_value(&v)).unwrap_or_default()),
             }
             Ok(())
         }

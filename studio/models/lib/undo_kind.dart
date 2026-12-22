@@ -9,4 +9,7 @@ enum UndoKind {
 
   /// An operand constant typed into.
   operand,
+
+  /// An item of an instance's `each` typed again.
+  eachItem,
 }

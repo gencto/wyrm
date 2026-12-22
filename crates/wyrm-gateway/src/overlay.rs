@@ -8,30 +8,29 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::watch;
 use wyrm_client::{ValEvent, WyrmClient};
+use wyrm_core::decode::{self, Record};
 use wyrm_core::{NodeMeta, Value};
 
 /// Point key → the watch keys that record it.
 pub(crate) type Sites = BTreeMap<String, Vec<String>>;
 
 /// `{<point key>: {"history": [<watch key>…]}}`; anything else is skipped.
-pub(crate) fn parse(v: &Value) -> Sites {
-    let Value::Map(m) = v else {
+pub(crate) fn parse(v: Value) -> Sites {
+    let Ok(points) = decode::item::<BTreeMap<String, Value>>("", v) else {
         return Sites::new();
     };
-    m.iter()
+    points
+        .into_iter()
         .filter_map(|(point, attrs)| {
-            let Value::Map(a) = attrs else { return None };
-            let Some(Value::Array(keys)) = a.get("history") else {
-                return None;
-            };
-            let keys: Vec<String> = keys
-                .iter()
-                .filter_map(|k| match k {
-                    Value::Str(s) => Some(s.clone()),
-                    _ => None,
-                })
+            let mut attrs = Record::at(point.as_str(), attrs).ok()?;
+            // a key that is no text is left out, the others of the point stay
+            let keys: Vec<String> = attrs
+                .req_list("history", |path, k| Ok(decode::item(&path, k).ok()))
+                .ok()?
+                .into_iter()
+                .flatten()
                 .collect();
-            (!keys.is_empty()).then(|| (point.clone(), keys))
+            (!keys.is_empty()).then_some((point, keys))
         })
         .collect()
 }
@@ -81,7 +80,7 @@ pub(crate) async fn follow(
     };
     while let Some(ev) = s.next().await {
         let sites = match ev {
-            ValEvent::Sample { sample, .. } => parse(&sample.v),
+            ValEvent::Sample { sample, .. } => parse(sample.v),
             ValEvent::Removed(_) => Sites::new(),
         };
         tx.send_if_modified(|cur| {
@@ -120,7 +119,7 @@ mod tests {
             ]
             .into(),
         );
-        let sites = parse(&v);
+        let sites = parse(v);
         assert_eq!(sites.len(), 1);
         // the link's own store stays; ours joins it
         let mut m = NodeMeta::number().attr("history", Value::Array(vec![Value::from("s1")]));

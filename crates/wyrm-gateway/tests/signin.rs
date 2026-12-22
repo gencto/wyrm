@@ -596,6 +596,14 @@ async fn ldap_signs_people_in_by_their_groups() {
     assert_eq!(rows.len(), 1);
     assert_eq!(text(&rows[0], "icon"), "directory");
     assert_eq!(text(&rows[0], "label"), "CORP");
+    // the days a device key of this method's people lasts: a policy number, and
+    // nothing else of the method goes with it
+    assert_eq!(get(&rows[0], "reauth_days"), &Value::UInt(30));
+    let Value::Map(row) = &rows[0] else { panic!() };
+    assert_eq!(
+        row.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["icon", "id", "kind", "label", "reauth_days"]
+    );
     assert!(!format!("{info:?}").contains("127.0.0.1:"), "{info:?}");
     // a method exists: local accounts are for administrators by default
     assert_eq!(text(&info, "local"), "admins_only");
@@ -1813,8 +1821,22 @@ async fn a_method_turned_off_is_offered_to_nobody() {
     let ldap = ldap_method(port, &operators);
     env.ok("POST", "/api/sign-in/methods", &admin, ldap.clone())
         .await;
-    env.ok("POST", "/api/sign-in/methods", &admin, oidc_method(&issuer))
-        .await;
+    let oidc = with(oidc_method(&issuer), "reauth_days", Value::UInt(7));
+    env.ok("POST", "/api/sign-in/methods", &admin, oidc).await;
+    // each method's own days, not `devices.password_every_days`
+    let info = env.call("GET", "/api/info", None, None).await.body;
+    let Value::Array(rows) = get(&info, "sign_in") else {
+        panic!()
+    };
+    assert_eq!(
+        rows.iter()
+            .map(|r| (text(r, "id"), get(r, "reauth_days").clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("corp".to_owned(), Value::UInt(30)),
+            ("entra".to_owned(), Value::UInt(7))
+        ]
+    );
     let r = env.login("olena.k", PASSWORDS.olena.as_str(), None).await;
     assert_eq!(r.status, 200, "{:?}", r.body);
     let olena = text(&r.body, "session");

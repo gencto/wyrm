@@ -13,6 +13,7 @@ authors.workspace = true
 process = ["wyrm-link-sdk/process"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }

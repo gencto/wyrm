@@ -38,11 +38,8 @@ impl From<f64> for Value {
 }
 impl From<i64> for Value {
     fn from(v: i64) -> Self {
-        if v >= 0 {
-            Value::UInt(v as u64)
-        } else {
-            Value::Int(v)
-        }
+        // a negative number is the one that is no `u64`
+        u64::try_from(v).map_or(Value::Int(v), Value::UInt)
     }
 }
 impl From<u64> for Value {

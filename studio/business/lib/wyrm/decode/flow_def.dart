@@ -152,7 +152,7 @@ FlowRead _read(String id, Value def) {
         };
         switch (ends) {
           case (final a?, final b?):
-            edges.add(FlowEdge.between(a, b));
+            edges.add(_edgeOf(a, b, blocks));
           default:
             throw _Bad('edges[$n]', 'not <node>.<port>');
         }
@@ -239,6 +239,55 @@ PortEnd? portEndOf(String? s) {
       ? null
       : PortEnd(s.substring(0, i), s.substring(i + 1));
 }
+
+/// The edge from [a] to [b]. An end written `<node>/<n>.<port>` whose
+/// `<node>` is an instance of [blocks] made once per item (`each`, spec 06
+/// 0.2.47) is the port of its copy `n`: the edge keeps the instance as its
+/// block and the copy's number beside it. Any other end stays as written.
+FlowEdge _edgeOf(PortEnd a, PortEnd b, Map<String, FlowBlock> blocks) {
+  final from = _copyEndOf(a.block, blocks);
+  final to = _copyEndOf(b.block, blocks);
+  return FlowEdge(
+    from: from?.node ?? a.block,
+    fromPort: a.port,
+    fromCopy: from?.copy,
+    to: to?.node ?? b.block,
+    toPort: b.port,
+    toCopy: to?.copy,
+  );
+}
+
+/// A copy of an instance with `each`, as an edge names it.
+final class _CopyEnd {
+  const _CopyEnd(this.node, this.copy);
+
+  final String node;
+  final int copy;
+}
+
+/// The copy [id] names (`<node>/<n>`, `n` a decimal number as the engine
+/// writes it: no sign, no leading zero) of an instance with `each` among
+/// [blocks]; null for any other id.
+_CopyEnd? _copyEndOf(String id, Map<String, FlowBlock> blocks) {
+  final cut = id.indexOf('/');
+  if (cut <= 0) {
+    return null;
+  }
+  final node = blocks[id.substring(0, cut)];
+  final n = id.substring(cut + 1);
+  if (node == null ||
+      node.type is! CustomType ||
+      !node.cfg.containsKey(_each) ||
+      !_copyNumber.hasMatch(n)) {
+    return null;
+  }
+  final copy = int.tryParse(n);
+  return copy == null ? null : _CopyEnd(node.id, copy);
+}
+
+/// The key of an instance that makes it once per item (spec 06 0.2.47).
+const _each = 'each';
+final _copyNumber = RegExp(r'^(0|[1-9][0-9]{0,8})$');
 
 (double, double)? _warn(String id, String field, String reason) {
   decodeLog.warning('flow $id: $_shape.$field: $reason');
@@ -341,7 +390,7 @@ Map<String, Map<String, Object?>> nodesJsonOf(FlowDraft d) => {
 
 /// `edges` of [d]'s definition: `[<node>.<port>, <node>.<port>]` each.
 List<List<String>> edgesJsonOf(FlowDraft d) => [
-  for (final e in d.edges) [e.source.wire, e.target.wire],
+  for (final e in d.edges) [e.sourceWire, e.targetWire],
 ];
 
 /// `layout` of [d]'s definition: each block's place, then its pins. With

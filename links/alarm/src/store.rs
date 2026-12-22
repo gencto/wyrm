@@ -95,13 +95,31 @@ fn encode_ids(ids: impl Iterator<Item = u64>) -> Result<Vec<u8>, AppError> {
 
 // ---------- the index and the classes ----------
 
+/// Why the index or a class's stored definition does not read.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("the index does not decode")]
+    IndexBytes,
+    #[error("the index: {0}")]
+    Index(fields::DecodeError),
+    #[error("no stored definition")]
+    Missing,
+    #[error("does not decode")]
+    Bytes,
+    /// The definition is no class; the text says which field.
+    #[error("{}", .0.msg)]
+    Class(AppError),
+    #[error("stored under {id} but its id is {found}")]
+    Id { id: String, found: String },
+}
+
 /// The ids in the index; an unreadable index is an error (logged by the caller).
-pub fn load_index(host: &dyn Host) -> Result<Vec<String>, String> {
+pub fn load_index(host: &dyn Host) -> Result<Vec<String>, LoadError> {
     let Some(bytes) = host.store_get(INDEX) else {
         return Ok(Vec::new());
     };
-    let v = decode(&bytes).ok_or_else(|| "the index does not decode".to_owned())?;
-    let items = fields::list("index", v, |_, x| Ok(x)).map_err(|e| format!("the index: {e}"))?;
+    let v = decode(&bytes).ok_or(LoadError::IndexBytes)?;
+    let items = fields::list("index", v, |_, x| Ok(x)).map_err(LoadError::Index)?;
     Ok(entries(items, |path, x| fields::item(&path, x)))
 }
 
@@ -109,14 +127,15 @@ pub fn encode_index(ids: &[String]) -> Result<Vec<u8>, AppError> {
     encode(&Value::Array(ids.iter().cloned().map(Value::Str).collect()))
 }
 
-pub fn load_class(host: &dyn Host, id: &str) -> Result<ClassDef, String> {
-    let bytes = host
-        .store_get(&class_key(id))
-        .ok_or_else(|| "no stored definition".to_owned())?;
-    let v = decode(&bytes).ok_or_else(|| "does not decode".to_owned())?;
-    let c = ClassDef::from_value(v).map_err(|e| e.msg)?;
+pub fn load_class(host: &dyn Host, id: &str) -> Result<ClassDef, LoadError> {
+    let bytes = host.store_get(&class_key(id)).ok_or(LoadError::Missing)?;
+    let v = decode(&bytes).ok_or(LoadError::Bytes)?;
+    let c = ClassDef::from_value(v).map_err(LoadError::Class)?;
     if c.id != id {
-        return Err(format!("stored under {id} but its id is {}", c.id));
+        return Err(LoadError::Id {
+            id: id.to_owned(),
+            found: c.id,
+        });
     }
     Ok(c)
 }

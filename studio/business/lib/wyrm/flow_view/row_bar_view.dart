@@ -6,6 +6,7 @@ import 'package:models/port_side.dart';
 import '../../redux/app_state.dart';
 import '../decode/flow_rows.dart';
 import '../decode/table_value.dart';
+import '../flow_each.dart';
 import '../flow_run.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/flow_blocks.dart';
@@ -42,7 +43,13 @@ final class RowBarView extends Equatable {
     required this.state,
     this.label,
     this.count,
+    this.copy = false,
   });
+
+  /// The frame shows a copy of an instance made once per item (`each`,
+  /// spec 06 0.2.47), not a row of a repeat: [repeat] is the instance,
+  /// [row] the copy, [label] its item, [count] the length of its list.
+  final bool copy;
 
   /// The repeat's node, as its level names it.
   final String repeat;
@@ -73,7 +80,7 @@ final class RowBarView extends Equatable {
   bool allows(int n) => n >= 0 && (count == null || n < (count ?? 0));
 
   @override
-  List<Object?> get props => [repeat, block, row, state, label, count];
+  List<Object?> get props => [repeat, block, row, state, label, count, copy];
 }
 
 /// The row bar of [s]; null when no frame is open at a row of a repeat.
@@ -88,6 +95,26 @@ RowBarView? rowBarViewOf(AppState s) {
   final ports = fe.ports;
   final repeat = open.repeat;
   final instance = '$repeat/$row/';
+  // A copy of an instance with `each`: the list is in the definition, so
+  // its count and the copy's item are known without a live value.
+  if (eachOf(open.frame.draft.blocks[local]) case final each?) {
+    final n = each.items.length;
+    return RowBarView(
+      repeat: local,
+      block: open.frame.block,
+      row: row,
+      count: n,
+      copy: true,
+      label: row < n ? each.items[row] : null,
+      state: fe.watchRefused != null
+          ? RowRunState.unseen
+          : row >= n
+          ? RowRunState.stopped
+          : ports.keys.any((k) => isKeyUnder(k, instance))
+          ? RowRunState.running
+          : RowRunState.waiting,
+    );
+  }
   final count =
       switch (ports[portKey(PortSide.output, repeat, 'count')]?.value) {
         PlainValueNumber(:final value) => value.toInt(),

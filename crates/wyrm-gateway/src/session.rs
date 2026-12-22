@@ -7,6 +7,7 @@ use base64::Engine;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::collections::BTreeMap;
+use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::Value;
 use zeroize::Zeroizing;
 
@@ -111,7 +112,7 @@ impl SessionKey {
         let mut m = self.mac();
         m.update(signed);
         m.verify_slice(tag).ok()?;
-        let c = decode(&wyrm_core::codec::from_slice(&signed[1..]).ok()?)?;
+        let c = parse_claims(wyrm_core::codec::from_slice(&signed[1..]).ok()?)?;
         (now < c.exp).then_some(c)
     }
 }
@@ -136,51 +137,37 @@ fn encode(c: &SessionClaims) -> Value {
     Value::Map(m)
 }
 
-fn decode(v: &Value) -> Option<SessionClaims> {
-    let Value::Map(m) = v else { return None };
-    let uint = |k: &str| match m.get(k) {
-        Some(Value::UInt(u)) => Some(*u),
-        _ => None,
-    };
-    let Some(Value::Str(sub)) = m.get("sub") else {
-        return None;
-    };
-    let Some(Value::Array(roles)) = m.get("roles") else {
-        return None;
-    };
-    let Some(Value::Bytes(jti)) = m.get("jti") else {
-        return None;
-    };
-    // absent in tokens from before ADR 0050: a password login at `iat`
-    let amr = match m.get("amr") {
-        None => Amr::Password,
-        Some(Value::Str(s)) => Amr::from_name(s)?,
-        Some(_) => return None,
-    };
-    let dev = match m.get("dev") {
-        None => None,
-        Some(Value::Str(s)) => Some(s.clone()),
-        Some(_) => return None,
-    };
-    Some(SessionClaims {
-        sub: sub.clone(),
-        roles: roles
-            .iter()
-            .map(|r| match r {
-                Value::Str(s) => Some(s.clone()),
-                _ => None,
-            })
-            .collect::<Option<_>>()?,
-        exp: uint("exp")?,
-        iat: uint("iat")?,
-        jti: jti.as_slice().try_into().ok()?,
-        gen: uint("gen")?,
-        auth_at: match m.get("auth_at") {
-            None => uint("iat")?,
-            Some(_) => uint("auth_at")?,
+/// The claims of a token whose MAC held ([`Signer::verify`]): one reader over
+/// [`Record`], every field through the argument decoders. `None` on a field
+/// that is missing or of another type.
+fn parse_claims(v: Value) -> Option<SessionClaims> {
+    read_claims(Record::new(v).ok()?).ok()
+}
+
+fn read_claims(mut r: Record) -> Result<SessionClaims, DecodeError> {
+    let iat: u64 = r.req("iat")?;
+    Ok(SessionClaims {
+        sub: r.req("sub")?,
+        roles: r.req_list("roles", |path, v| decode::item(&path, v))?,
+        exp: r.req("exp")?,
+        iat,
+        jti: r.req_with("jti", decode::byte_array)?,
+        gen: r.req("gen")?,
+        // absent in tokens from before ADR 0050: the login at `iat`, by password; a `null`
+        // is no absence here (`present`): it is refused as any other type is
+        auth_at: match r.present("auth_at") {
+            None => iat,
+            Some(v) => decode::item(&r.path_of("auth_at"), v)?,
         },
-        amr,
-        dev,
+        amr: match r.present("amr") {
+            None => Amr::Password,
+            Some(mut v) => decode::by_name(&mut v)
+                .map_err(|fault| DecodeError::new(r.path_of("amr"), fault))?,
+        },
+        dev: match r.present("dev") {
+            None => None,
+            Some(v) => Some(decode::item(&r.path_of("dev"), v)?),
+        },
     })
 }
 

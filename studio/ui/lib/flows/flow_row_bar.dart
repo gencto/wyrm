@@ -32,6 +32,13 @@ enum RowRunStateVm {
     unseen => S.current.rowBarUnseen,
   };
 
+  /// The same for a copy of an instance with a list (`each`): a number
+  /// past the list names no copy.
+  String get copyLabel => switch (this) {
+    stopped => S.current.rowBarStoppedCopy,
+    waiting || running || unseen => label,
+  };
+
   Color dot(AppColors c) => switch (this) {
     running => c.good,
     stopped => c.text4,
@@ -50,7 +57,13 @@ final class FlowRowBarVm extends Equatable {
     required this.state,
     this.label,
     this.count,
+    this.copy = false,
   });
+
+  /// The bar of a copy of an instance with a list (`each`, flow-editor.md
+  /// §31), not of a row of a `repeat`: [row] is the copy's number, [label]
+  /// its item, [count] the length of the list.
+  final bool copy;
 
   final String repeat;
   final int row;
@@ -60,6 +73,8 @@ final class FlowRowBarVm extends Equatable {
 
   /// The row's name: `Row 3 · edge-03`, `Row 3` without a label.
   String get name => switch (label) {
+    final l? when copy => S.current.flowCopyLabelled(row, l),
+    null when copy => S.current.flowCopy(row),
     final l? => S.current.flowRowLabelled(row, l),
     null => S.current.flowRow(row),
   };
@@ -71,7 +86,7 @@ final class FlowRowBarVm extends Equatable {
   };
 
   @override
-  List<Object?> get props => [repeat, row, state, label, count];
+  List<Object?> get props => [repeat, row, state, label, count, copy];
 }
 
 /// The bar under the flow editor's top bar while the block a `repeat`
@@ -124,7 +139,12 @@ class _FlowRowBarState extends State<FlowRowBar> {
     final vm = widget.vm;
     final on = widget.onRow;
     Widget step(int to, {required bool back, required bool enabled}) => Tooltip(
-      message: back ? S.current.rowBarPrevious : S.current.rowBarNext,
+      message: switch ((back, vm.copy)) {
+        (true, false) => S.current.rowBarPrevious,
+        (false, false) => S.current.rowBarNext,
+        (true, true) => S.current.rowBarPreviousCopy,
+        (false, true) => S.current.rowBarNextCopy,
+      },
       child: IconButton(
         key: ValueKey(back ? 'row-bar-previous' : 'row-bar-next'),
         visualDensity: VisualDensity.compact,
@@ -168,7 +188,9 @@ class _FlowRowBarState extends State<FlowRowBar> {
           ),
           step(vm.row - 1, back: true, enabled: vm.hasPrevious),
           Tooltip(
-            message: S.current.rowBarNumber,
+            message: vm.copy
+                ? S.current.rowBarNumberCopy
+                : S.current.rowBarNumber,
             child: Container(
               width: AppSizes.flowRowField,
               height: AppSizes.flowControl,
@@ -215,7 +237,7 @@ class _FlowRowBarState extends State<FlowRowBar> {
               maxWidth: AppSizes.flowStateText,
             ),
             child: Text(
-              vm.state.label,
+              vm.copy ? vm.state.copyLabel : vm.state.label,
               key: ValueKey('row-bar-${vm.state.name}'),
               maxLines: 1,
               overflow: .ellipsis,
@@ -224,7 +246,9 @@ class _FlowRowBarState extends State<FlowRowBar> {
           ),
           Expanded(
             child: Text(
-              S.current.rowBarEditsAll,
+              vm.copy
+                  ? S.current.rowBarEditsAllCopies
+                  : S.current.rowBarEditsAll,
               maxLines: 1,
               overflow: .ellipsis,
               textAlign: .end,

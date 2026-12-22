@@ -8,13 +8,16 @@
 //! `#"col"` and a bare name on the right side refer to columns. `like` is SQL's: `%` is any
 //! text and the whole value must match (DSA matched anywhere).
 
-use crate::parse::split_top;
+use std::fmt;
 
-#[derive(Debug, Clone, PartialEq)]
+use crate::error::{DsaError, LexError};
+use crate::parse::{split_top, Command, OptionKey};
+
+#[derive(Clone, PartialEq)]
 enum Tok {
     Word(String),
     Str(String),
-    Op(String),
+    Op(Sign),
     LParen,
     RParen,
     LBracket,
@@ -23,15 +26,143 @@ enum Tok {
     Hash,
 }
 
-const OPS: [&str; 12] = [
-    "==", "!=", "<=", ">=", "&&", "||", "~", "<", ">", "=", "^", "!",
-];
+/// A token as an error names it: an operator by its sign (`Op("==")`).
+impl fmt::Debug for Tok {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Tok::Word(w) => f.debug_tuple("Word").field(w).finish(),
+            Tok::Str(s) => f.debug_tuple("Str").field(s).finish(),
+            Tok::Op(o) => f.debug_tuple("Op").field(&o.name()).finish(),
+            Tok::LParen => f.write_str("LParen"),
+            Tok::RParen => f.write_str("RParen"),
+            Tok::LBracket => f.write_str("LBracket"),
+            Tok::RBracket => f.write_str("RBracket"),
+            Tok::Comma => f.write_str("Comma"),
+            Tok::Hash => f.write_str("Hash"),
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The operator signs of a filter. The lexer takes the first that begins the text, so the
+    /// signs of two characters stand before those of one.
+    enum Sign as "filter operator" without codec {
+        Same => "==",
+        Differs => "!=",
+        AtMost => "<=",
+        AtLeast => ">=",
+        And => "&&",
+        Or => "||",
+        Matches => "~",
+        Less => "<",
+        More => ">",
+        Equals => "=",
+        Xor => "^",
+        Not => "!",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The comparisons a filter writes as a word.
+    enum CompareWord as "filter comparison" without codec {
+        Equals => "equals",
+        Is => "is",
+        Like => "like",
+        Contains => "contains",
+        In => "in",
+        AnyContains => "anyContains",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The logic a filter writes as a word.
+    enum LogicWord as "filter logic" without codec {
+        And => "and",
+        Or => "or",
+        Xor => "xor",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The `:` keys of a node that have a WYRM form.
+    enum NodeKey as "node key" without codec {
+        Name => ":name",
+        Display => ":display",
+        DisplayName => ":displayName",
+        Path => ":path",
+    }
+}
+
+/// How a test compares its two sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compare {
+    Equals,
+    Matches,
+    Like,
+    Contains,
+    In,
+    AnyContains,
+    /// A sign CEL writes the same way: `!=`, `<=`, `>=`, `<`, `>`.
+    Sign(Sign),
+}
+
+/// How two tests combine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Logic {
+    And,
+    Or,
+    Xor,
+}
+
+impl Sign {
+    fn compare(self) -> Option<Compare> {
+        match self {
+            Sign::Same | Sign::Equals => Some(Compare::Equals),
+            Sign::Matches => Some(Compare::Matches),
+            Sign::Differs | Sign::AtMost | Sign::AtLeast | Sign::Less | Sign::More => {
+                Some(Compare::Sign(self))
+            }
+            Sign::And | Sign::Or | Sign::Xor | Sign::Not => None,
+        }
+    }
+
+    fn logic(self) -> Option<Logic> {
+        match self {
+            Sign::And => Some(Logic::And),
+            Sign::Or => Some(Logic::Or),
+            Sign::Xor => Some(Logic::Xor),
+            _ => None,
+        }
+    }
+}
+
+impl From<CompareWord> for Compare {
+    fn from(w: CompareWord) -> Self {
+        match w {
+            CompareWord::Equals | CompareWord::Is => Compare::Equals,
+            CompareWord::Like => Compare::Like,
+            CompareWord::Contains => Compare::Contains,
+            CompareWord::In => Compare::In,
+            CompareWord::AnyContains => Compare::AnyContains,
+        }
+    }
+}
+
+impl From<LogicWord> for Logic {
+    fn from(w: LogicWord) -> Self {
+        match w {
+            LogicWord::And => Logic::And,
+            LogicWord::Or => Logic::Or,
+            LogicWord::Xor => Logic::Xor,
+        }
+    }
+}
 
 fn word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "$@_:./-".contains(c)
 }
 
-fn lex(s: &str) -> Result<Vec<Tok>, String> {
+fn lex(s: &str) -> Result<Vec<Tok>, DsaError> {
     let cs: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -47,7 +178,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 j += 1;
             }
             if j >= cs.len() {
-                return Err("a quote is not closed".into());
+                return Err(LexError::Quote.into());
             }
             out.push(Tok::Str(t));
             i = j + 1;
@@ -78,12 +209,13 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
             i = j;
         } else {
             let two: String = cs[i..(i + 2).min(cs.len())].iter().collect();
-            let op = OPS
+            let op = Sign::ALL
                 .iter()
-                .find(|o| two.starts_with(*o))
-                .ok_or_else(|| format!("{c:?}: not part of a filter"))?;
-            out.push(Tok::Op((*op).to_owned()));
-            i += op.len();
+                .copied()
+                .find(|o| two.starts_with(o.name()))
+                .ok_or(DsaError::NotFilter(c))?;
+            out.push(Tok::Op(op));
+            i += op.name().len();
         }
     }
     Ok(out)
@@ -107,8 +239,6 @@ fn cel_str(s: &str) -> String {
     out.push('"');
     out
 }
-
-const COMPARE: [&str; 6] = ["equals", "is", "like", "contains", "in", "anyContains"];
 
 impl P {
     fn peek(&self) -> Option<&Tok> {
@@ -140,13 +270,13 @@ impl P {
         if let Some(a) = k.strip_prefix('@') {
             return format!("({0} in attr ? attr[{0}] : null)", cel_str(a));
         }
-        match k {
-            ":name" => "name".into(),
-            ":display" | ":displayName" => "display".into(),
-            ":path" => "path".into(),
+        match NodeKey::from_name(k) {
+            Some(NodeKey::Name) => "name".into(),
+            Some(NodeKey::Display | NodeKey::DisplayName) => "display".into(),
+            Some(NodeKey::Path) => "path".into(),
             // other DSA `:` keys were the requester's own attributes: none here
-            _ if k.starts_with(':') => "null".into(),
-            _ => self.col(k),
+            None if k.starts_with(':') => "null".into(),
+            None => self.col(k),
         }
     }
 
@@ -159,18 +289,17 @@ impl P {
             return format!("{} in attr", cel_str(a));
         }
         if k.starts_with(':') {
-            let known = matches!(k, ":name" | ":display" | ":displayName" | ":path");
-            return known.to_string();
+            return NodeKey::from_name(k).is_some().to_string();
         }
         format!("{} != null", self.col(k))
     }
 
-    fn value(&mut self) -> Result<String, String> {
+    fn value(&mut self) -> Result<String, DsaError> {
         match self.next() {
             Some(Tok::Str(s)) => Ok(cel_str(&s)),
             Some(Tok::Hash) => match self.next() {
                 Some(Tok::Str(s)) => Ok(self.col(&s)),
-                _ => Err("#: a quoted column name".into()),
+                _ => Err(DsaError::HashName),
             },
             Some(Tok::LBracket) => {
                 let mut items = Vec::new();
@@ -183,7 +312,7 @@ impl P {
                     match self.next() {
                         Some(Tok::Comma) => {}
                         Some(Tok::RBracket) => break,
-                        _ => return Err("a list ends with ]".into()),
+                        _ => return Err(DsaError::ListEnd),
                     }
                 }
                 Ok(format!("[{}]", items.join(", ")))
@@ -199,11 +328,11 @@ impl P {
                 _ if self.peek() == Some(&Tok::LParen) => self.call(&w)?,
                 _ => self.key(&w),
             }),
-            t => Err(format!("expected a value, found {t:?}")),
+            t => Err(DsaError::NoValue(format!("{t:?}"))),
         }
     }
 
-    fn call(&mut self, f: &str) -> Result<String, String> {
+    fn call(&mut self, f: &str) -> Result<String, DsaError> {
         self.next();
         let mut args = Vec::new();
         loop {
@@ -215,30 +344,26 @@ impl P {
             match self.next() {
                 Some(Tok::Comma) => {}
                 Some(Tok::RParen) => break,
-                _ => return Err(format!("{f}(: arguments end with )")),
+                _ => return Err(DsaError::ArgsEnd(f.to_owned())),
             }
         }
         Ok(format!("{f}({})", args.join(", ")))
     }
 
-    fn compare(&mut self) -> Result<String, String> {
+    fn compare(&mut self) -> Result<String, DsaError> {
         let left = match self.next() {
             Some(Tok::Word(w)) if self.peek() == Some(&Tok::LParen) => self.call(&w)?,
             Some(Tok::Word(w)) => w,
             Some(Tok::Str(s)) => s,
-            t => return Err(format!("expected a test, found {t:?}")),
+            t => return Err(DsaError::NoTest(format!("{t:?}"))),
         };
         let op = match self.peek() {
-            Some(Tok::Op(o))
-                if matches!(
-                    o.as_str(),
-                    "==" | "!=" | "<=" | ">=" | "<" | ">" | "=" | "~"
-                ) =>
-            {
-                o.clone()
-            }
-            Some(Tok::Word(w)) if COMPARE.contains(&w.as_str()) => w.clone(),
-            _ => return Ok(format!("({})", self.exists(&left))),
+            Some(Tok::Op(o)) => o.compare(),
+            Some(Tok::Word(w)) => CompareWord::from_name(w).map(Compare::from),
+            _ => None,
+        };
+        let Some(op) = op else {
+            return Ok(format!("({})", self.exists(&left)));
         };
         self.next();
         let l = if left.contains('(') {
@@ -249,10 +374,10 @@ impl P {
         let r = self.value()?;
         Ok(format!(
             "({})",
-            match op.as_str() {
-                "=" | "==" | "equals" | "is" => format!("{l} == {r}"),
-                "~" => format!("string({l}).matches({r})"),
-                "like" => {
+            match op {
+                Compare::Equals => format!("{l} == {r}"),
+                Compare::Matches => format!("string({l}).matches({r})"),
+                Compare::Like => {
                     let pat = r.trim_matches('"');
                     let mut re = String::from("^");
                     for c in pat.chars() {
@@ -269,21 +394,21 @@ impl P {
                     re.push('$');
                     format!("string({l}).matches(\"{re}\")")
                 }
-                "contains" => format!("{l}.contains({r})"),
-                "in" => format!("{l} in {r}"),
-                "anyContains" => format!("{l}.exists(e, e.contains({r}))"),
-                o => format!("{l} {o} {r}"),
+                Compare::Contains => format!("{l}.contains({r})"),
+                Compare::In => format!("{l} in {r}"),
+                Compare::AnyContains => format!("{l}.exists(e, e.contains({r}))"),
+                Compare::Sign(o) => format!("{l} {o} {r}"),
             }
         ))
     }
 
-    fn unary(&mut self) -> Result<String, String> {
+    fn unary(&mut self) -> Result<String, DsaError> {
         match self.peek() {
             Some(Tok::Word(w)) if w == "not" => {
                 self.next();
                 Ok(format!("!({})", self.unary()?))
             }
-            Some(Tok::Op(o)) if o == "!" => {
+            Some(Tok::Op(Sign::Not)) => {
                 self.next();
                 Ok(format!("!({})", self.unary()?))
             }
@@ -292,7 +417,7 @@ impl P {
                 let e = self.expr()?;
                 match self.next() {
                     Some(Tok::RParen) => Ok(format!("({e})")),
-                    _ => Err("( is not closed".into()),
+                    _ => Err(DsaError::Unclosed),
                 }
             }
             _ => self.compare(),
@@ -300,24 +425,27 @@ impl P {
     }
 
     /// `a [logic b]…`, left to right as DSA's grammar (right-nested, no precedence).
-    fn logical(&mut self) -> Result<String, String> {
+    fn logical(&mut self) -> Result<String, DsaError> {
         let left = self.unary()?;
         let op = match self.peek() {
-            Some(Tok::Word(w)) if matches!(w.as_str(), "and" | "or" | "xor") => w.clone(),
-            Some(Tok::Op(o)) if matches!(o.as_str(), "&&" | "||" | "^") => o.clone(),
-            _ => return Ok(left),
+            Some(Tok::Word(w)) => LogicWord::from_name(w).map(Logic::from),
+            Some(Tok::Op(o)) => o.logic(),
+            _ => None,
+        };
+        let Some(op) = op else {
+            return Ok(left);
         };
         self.next();
         let right = self.logical()?;
-        Ok(match op.as_str() {
-            "and" | "&&" => format!("({left} && {right})"),
-            "or" | "||" => format!("({left} || {right})"),
-            _ => format!("({left} != {right})"),
+        Ok(match op {
+            Logic::And => format!("({left} && {right})"),
+            Logic::Or => format!("({left} || {right})"),
+            Logic::Xor => format!("({left} != {right})"),
         })
     }
 
     /// Tests side by side: all hold.
-    fn expr(&mut self) -> Result<String, String> {
+    fn expr(&mut self) -> Result<String, DsaError> {
         let mut parts = vec![self.logical()?];
         while !matches!(self.peek(), None | Some(Tok::RParen)) {
             parts.push(self.logical()?);
@@ -327,24 +455,24 @@ impl P {
 }
 
 /// A DSA filter as CEL, and the columns it reads (to subscribe them first).
-pub fn filter_to_cel(text: &str) -> Result<(String, Vec<String>), String> {
+pub fn filter_to_cel(text: &str) -> Result<(String, Vec<String>), DsaError> {
     let mut p = P {
         toks: lex(text)?,
         i: 0,
         cols: Vec::new(),
     };
     if p.toks.is_empty() {
-        return Err("filter <tests>".into());
+        return Err(DsaError::NoTests);
     }
     let e = p.expr()?;
     if p.i < p.toks.len() {
-        return Err("a ) without its (".into());
+        return Err(DsaError::Unopened);
     }
     Ok((e, p.cols))
 }
 
 /// A DSA path (`/downstream/System/*`, `?`) as a WYRM pattern under `wy/<site>`.
-fn dsa_path(path: &str, site: &str) -> Result<String, String> {
+fn dsa_path(path: &str, site: &str) -> Result<String, DsaError> {
     let p = path.trim();
     if p == "*" || p == "/*" || p == "/" {
         return Ok(format!("wy/{site}/downstream/**"));
@@ -355,9 +483,7 @@ fn dsa_path(path: &str, site: &str) -> Result<String, String> {
         .map(|s| match s {
             "?" => Ok("*".to_owned()),
             "*" => Ok("**".to_owned()),
-            s if s.contains(['*', '?']) => Err(format!(
-                "{s}: a segment with a wildcard inside it has no WYRM form (use where name.matches(…))"
-            )),
+            s if s.contains(['*', '?']) => Err(DsaError::WildcardInside(s.to_owned())),
             s => Ok(s.to_owned()),
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -365,9 +491,9 @@ fn dsa_path(path: &str, site: &str) -> Result<String, String> {
 }
 
 /// A whole DSA DQL text as a WYRM text for site `site`.
-pub fn convert(text: &str, site: &str) -> Result<String, String> {
+pub fn convert(text: &str, site: &str) -> Result<String, DsaError> {
     if site.is_empty() || site.contains('/') {
-        return Err("site: one segment".into());
+        return Err(DsaError::Site);
     }
     let mut out = Vec::new();
     for (i, part) in split_top(text, '|')?.iter().enumerate() {
@@ -376,9 +502,9 @@ pub fn convert(text: &str, site: &str) -> Result<String, String> {
             .split_once(char::is_whitespace)
             .map(|(c, a)| (c, a.trim()))
             .unwrap_or((part, ""));
-        let err = |e: String| format!("stage {}: {e}", i + 1);
-        let stage = match cmd.to_ascii_lowercase().as_str() {
-            "list" | "lista" => {
+        let err = |e: DsaError| DsaError::Stage(i + 1, Box::new(e));
+        let stage = match Command::from_name(&cmd.to_ascii_lowercase()) {
+            Some(Command::List | Command::Lista) => {
                 let mut ps = Vec::new();
                 for p in split_top(arg, ',')? {
                     let p = p.trim();
@@ -390,8 +516,8 @@ pub fn convert(text: &str, site: &str) -> Result<String, String> {
                 }
                 format!("list {}", ps.join(", "))
             }
-            "path" => format!("path {}", dsa_path(arg, site).map_err(err)?),
-            "sublist" => {
+            Some(Command::Path) => format!("path {}", dsa_path(arg, site).map_err(err)?),
+            Some(Command::Sublist) => {
                 let rel = dsa_path(arg, site).map_err(err)?;
                 let rel = rel
                     .strip_prefix(&format!("wy/{site}/"))
@@ -399,10 +525,8 @@ pub fn convert(text: &str, site: &str) -> Result<String, String> {
                     .to_owned();
                 format!("sublist ./{rel}")
             }
-            "invoke" => {
-                let open = arg
-                    .find('(')
-                    .ok_or_else(|| err("invoke <action>(…)".into()))?;
+            Some(Command::Invoke) => {
+                let open = arg.find('(').ok_or_else(|| err(DsaError::InvokeForm))?;
                 let (target, params) = arg.split_at(open);
                 let target = target.trim();
                 let wyrm = match target.rsplit_once('/') {
@@ -415,17 +539,21 @@ pub fn convert(text: &str, site: &str) -> Result<String, String> {
                 };
                 format!("invoke {wyrm}{params}")
             }
-            "option" => {
+            Some(Command::Option) => {
                 let kept: Vec<String> = arg
                     .split_whitespace()
                     .filter_map(|kv| {
                         let k = kv.split('=').next().unwrap_or("");
-                        match k {
-                            "traverseBrokers"
-                            | "brokersIncludeQuarantine"
-                            | "listActions"
-                            | "qos" => None,
-                            "invokeAllowNull" => Some(kv.replacen(k, "invoke_allow_null", 1)),
+                        match OptionKey::from_name(k) {
+                            Some(
+                                OptionKey::TraverseBrokers
+                                | OptionKey::BrokersIncludeQuarantine
+                                | OptionKey::ListActions
+                                | OptionKey::Qos,
+                            ) => None,
+                            Some(OptionKey::InvokeAllowNullDsa) => {
+                                Some(kv.replacen(k, OptionKey::InvokeAllowNull.name(), 1))
+                            }
                             _ => Some(kv.to_owned()),
                         }
                     })

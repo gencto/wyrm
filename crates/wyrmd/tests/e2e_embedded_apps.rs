@@ -553,13 +553,35 @@ async fn refused_without_grant(env: &Env, id: &str, point: &str) {
     assert!(e.is(wyrm_core::Status::PermissionDenied), "{id}: {e}");
 }
 
+/// The first action of a scenario on link `id`. A process link whose broker has just come
+/// back (the rebuild after its grant) answers `busy` until its `hello` gave it the keys
+/// again: it judges no token meanwhile, so the refused call did nothing and is made again.
+/// Any other refusal is the scenario's.
+async fn first_invoke(
+    c: &wyrm_client::WyrmClient,
+    id: &str,
+    node: &str,
+    action: &str,
+    args: Value,
+) -> wyrm_client::Result<Option<Value>> {
+    eventually(&format!("{id}: the link has its keys"), 60, || async {
+        match c.invoke_one(node, action, args.clone()).await {
+            Err(e) if e.is(wyrm_core::Status::Busy) => None,
+            r => Some(r),
+        }
+    })
+    .await
+}
+
 /// On scheduler link `id`: a schedule `s1` with an event active now and a `read_back` target on
 /// `point`; `get_events`; export and import as `s1copy` (without its target: one writer per
 /// point); with `restart`, `sys/links/<id>` stop and start.
 async fn sched_scenario(env: &Env, id: &str, point: &str, restart: bool) -> SchedRun {
     let root = format!("wy/{SITE}/downstream/{id}");
     let c = slow_client(env).await;
-    c.invoke_one(
+    first_invoke(
+        &c,
+        id,
         &root,
         "add_schedule",
         args_map(&[
@@ -1266,7 +1288,9 @@ async fn dql_scenario(env: &Env, id: &str, src: usize, dst: usize, restart: bool
         let (c, root) = (c.clone(), root.clone());
         let qid = qid.to_owned();
         async move {
-            c.invoke_one(
+            first_invoke(
+                &c,
+                id,
                 &root,
                 "add_query",
                 args_map(&[
@@ -1579,9 +1603,15 @@ async fn alarm_scenario(env: &Env, id: &str, point: &str, restart: bool) -> Alar
     c.set(point, Value::Float(0.0))
         .await
         .expect("reset the point");
-    c.invoke_one(&root, "add_class", args_map(&[("id", Value::from("c"))]))
-        .await
-        .unwrap_or_else(|e| panic!("{id}: add_class: {e}"));
+    first_invoke(
+        &c,
+        id,
+        &root,
+        "add_class",
+        args_map(&[("id", Value::from("c"))]),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{id}: add_class: {e}"));
     let watch = format!("{root}/c/watches/w1");
     c.invoke_one(
         &format!("{root}/c"),

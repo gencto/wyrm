@@ -272,6 +272,8 @@ impl From<ClientError> for Approve {
 struct Conn {
     gw: Arc<Gateway>,
     session: zenoh::Session,
+    /// The sessions of the `list` and `subscribe` streams ([`crate::pool`]).
+    streams: Arc<crate::pool::Pool>,
     out: mpsc::Sender<Out>,
     grants: watch::Sender<Arc<Grants>>,
     inflight: Arc<Semaphore>,
@@ -405,6 +407,7 @@ pub(crate) async fn serve_frames<St, Si>(
     let conn = Arc::new(Conn {
         gw: st.gw.clone(),
         session: st.session.clone(),
+        streams: st.streams.clone(),
         out: out_tx.clone(),
         grants: watch::channel(Arc::new(p.grants.clone())).0,
         inflight: Arc::new(Semaphore::new(MAX_INFLIGHT)),
@@ -480,7 +483,12 @@ impl Conn {
     }
 
     fn client(&self, p: &Principal) -> WyrmClient {
-        WyrmClient::new(self.session.clone()).with_tokens(Arc::new(self.gw.tokens_for(p)))
+        self.client_on(&self.session, p)
+    }
+
+    /// A client of a stream on its own session ([`crate::pool::Lease`]).
+    fn client_on(&self, session: &zenoh::Session, p: &Principal) -> WyrmClient {
+        WyrmClient::new(session.clone()).with_tokens(Arc::new(self.gw.tokens_for(p)))
     }
 
     fn deny(&self, p: &Principal, id: u64, op: op::OpName, key: &str) -> Value {
@@ -539,9 +547,13 @@ impl Conn {
         // carries a token for it, and it decides too (ADR 0018).
         let own = self.gw.as_own(&key);
         if !keyless {
-            if let Err(msg) = check_key(self.gw.site(), &own, run == Run::Subscribe) {
-                self.send(err_frame(id, Status::InvalidParameter.code(), &msg))
-                    .await;
+            if let Err(e) = check_key(self.gw.site(), &own, run == Run::Subscribe) {
+                self.send(err_frame(
+                    id,
+                    Status::InvalidParameter.code(),
+                    &e.to_string(),
+                ))
+                .await;
                 return true;
             }
         }
@@ -859,7 +871,9 @@ impl Conn {
     }
 
     async fn list(&self, p: Principal, id: u64, key: String) {
-        let mut s = match self.client(&p).list(&key).await {
+        // dropped after the stream: its subscribers go before its place on the session
+        let lease = self.streams.lease().await;
+        let mut s = match self.client_on(lease.session(), &p).list(&key).await {
             Ok(s) => s,
             Err(e) => return self.send(client_err(id, &e)).await,
         };
@@ -952,7 +966,13 @@ impl Conn {
         // pump checks again once the grants or the sites change, as a value
         // may wait in the buffer across the change (`Recheck`).
         let (recheck, readable) = value_filter(&self.gw, &self.grants, Some(&key));
-        let mut s = match self.client(&p).subscribe_filtered(&key, readable).await {
+        // dropped after the stream: its subscriber goes before its place on the session
+        let lease = self.streams.lease().await;
+        let mut s = match self
+            .client_on(lease.session(), &p)
+            .subscribe_filtered(&key, readable)
+            .await
+        {
             Ok(s) => s,
             Err(e) => return self.send(client_err(id, &e)).await,
         };
@@ -1191,18 +1211,32 @@ async fn action_timeout(c: &WyrmClient, key: &str, action: &str) -> Option<Durat
     Some((Duration::from_millis(ms.into()) + Duration::from_secs(5)).min(MAX_ACTION_WAIT))
 }
 
-pub(crate) fn check_key(site: &str, key: &str, pattern: bool) -> Result<(), String> {
+/// Why a request's key is refused ([`check_key`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum KeyRefused {
+    #[error("key must be under {root}")]
+    Outside { root: String },
+    /// No key expression; Zenoh's own error as its text.
+    #[error("key: {0}")]
+    Expr(String),
+    #[error("key must not carry a suffix")]
+    Suffix,
+    #[error("wildcards only in subscribe")]
+    Wildcard,
+}
+
+pub(crate) fn check_key(site: &str, key: &str, pattern: bool) -> Result<(), KeyRefused> {
     let root = format!("wy/{site}");
     if key != root && !key.starts_with(&format!("{root}/")) {
-        return Err(format!("key must be under {root}"));
+        return Err(KeyRefused::Outside { root });
     }
-    keyexpr::new(key).map_err(|e| format!("key: {e}"))?;
+    keyexpr::new(key).map_err(|e| KeyRefused::Expr(e.to_string()))?;
     for seg in key.split('/') {
         if seg.starts_with('~') {
-            return Err("key must not carry a suffix".into());
+            return Err(KeyRefused::Suffix);
         }
         if !pattern && (seg.contains('*') || seg.contains('$')) {
-            return Err("wildcards only in subscribe".into());
+            return Err(KeyRefused::Wildcard);
         }
     }
     Ok(())
@@ -1963,6 +1997,7 @@ mod tests {
         let st = AppState {
             gw: gw.clone(),
             session: zs.clone(),
+            streams: crate::pool::Pool::new(zs.clone(), None),
             stop,
         };
         let task = format!("wy/{site}/downstream/agent/tasks/1");

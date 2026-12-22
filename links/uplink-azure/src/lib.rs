@@ -13,7 +13,7 @@ use base64::Engine as _;
 use hmac::Mac;
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_api::Host;
-use wyrm_uplink::platform::{f, text, whole_in, Map, KEEP_ALIVE};
+use wyrm_uplink::platform::{f, text, whole_in, LoginError, Map, ParseError, KEEP_ALIVE};
 use wyrm_uplink::{
     Ctx, Def, Field, Login, Lost, Platform, Up, Uplink, INFLIGHT_MAX, SENDS_PER_FLUSH, SEND_CHUNK,
 };
@@ -55,10 +55,18 @@ pub const FIELDS: &[Field] = &[
 ];
 
 /// An Azure IoT Hub SAS token for a device: `SharedAccessSignature sr=…&sig=…&se=…`.
-fn azure_sas(hub: &str, device_id: &str, key_b64: &str, expiry_s: u64) -> Result<String, String> {
+fn azure_sas(
+    hub: &str,
+    device_id: &str,
+    key_b64: &str,
+    expiry_s: u64,
+) -> Result<String, LoginError> {
     let key = base64::engine::general_purpose::STANDARD
         .decode(key_b64.trim())
-        .map_err(|_| "the device key is not base64".to_owned())?;
+        .map_err(|_| LoginError::Encoding {
+            secret: "device key",
+            encoding: "base64",
+        })?;
     let sr = wyrm_core::weburl::percent_encode(&format!("{hub}/devices/{device_id}"));
     let to_sign = format!("{sr}\n{expiry_s}");
     let mut mac = wyrm_core::mac::hmac_sha256(&key);
@@ -87,11 +95,14 @@ impl Platform for Azure {
         _site: Option<&str>,
         extra: &mut Map,
         url: &mut Option<String>,
-    ) -> Result<(), String> {
-        let hub = text(m, "hub")?.ok_or("hub: required")?;
-        let device = text(m, "device_id")?.ok_or("device_id: required")?;
+    ) -> Result<(), ParseError> {
+        let hub = text(m, "hub")?.ok_or(ParseError::Required("hub"))?;
+        let device = text(m, "device_id")?.ok_or(ParseError::Required("device_id"))?;
         if hub.contains(['/', ' ', '?', '&']) || device.contains(['/', ' ', '?', '&', '#', '+']) {
-            return Err("hub, device_id: no / ? & # + or spaces".into());
+            return Err(ParseError::Takes {
+                field: "hub, device_id",
+                takes: "no / ? & # + or spaces",
+            });
         }
         let host = if hub.contains('.') {
             hub
@@ -124,8 +135,8 @@ impl Platform for Azure {
         now: u64,
         _ctx: Ctx<'_>,
         secret: Option<&str>,
-    ) -> Result<Login, String> {
-        let key = secret.ok_or("no device key: use Set password")?;
+    ) -> Result<Login, LoginError> {
+        let key = secret.ok_or(LoginError::NoSecret("device key"))?;
         let ttl = d.uint("sas_ttl_s", DEFAULT_SAS_TTL_S);
         let expiry = now / 1_000_000 + ttl;
         let token = azure_sas(d.str("hub"), d.str("device_id"), key, expiry)?;

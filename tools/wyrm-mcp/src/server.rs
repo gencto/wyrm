@@ -31,6 +31,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use wyrm_client::{SigningTokens, TokenSource, WyrmClient};
+use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::profile::ProfileDef;
 use wyrm_core::{Attachment, Perm, Sample, StatusGroup, Value};
 use zenoh::query::ConsolidationMode;
@@ -213,6 +214,50 @@ fn done(r: Out) -> CallToolResult {
             serde_json::to_string_pretty(&j).unwrap_or_else(|_| j.to_string()),
         )]),
         Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+    }
+}
+
+/// A flow's `~val` (`dataflows/<id>`), the fields `flow_get` shows.
+struct FlowVal {
+    /// The engine's state code: 0 running, 1 stopped, 2 error.
+    state: Option<u64>,
+    version: Option<Value>,
+    error: Option<Value>,
+    stats: Option<Value>,
+}
+
+fn flow_val(v: Value) -> Result<FlowVal, DecodeError> {
+    let mut r = Record::new(v)?;
+    Ok(FlowVal {
+        state: r.opt("state")?,
+        version: r.present("version"),
+        error: r.present("error"),
+        stats: r.present("stats"),
+    })
+}
+
+impl FlowVal {
+    /// `{state, version?, error?, stats?}`: the state by its name, a code this build does
+    /// not know as the number.
+    fn to_json(&self) -> Json {
+        let mut o = Map::new();
+        let state = match self.state {
+            Some(0) => json!("running"),
+            Some(1) => json!("stopped"),
+            Some(2) => json!("error"),
+            Some(code) => json!(code),
+            None => Json::Null,
+        };
+        o.insert("state".into(), state);
+        let mut put = |name: &str, v: &Option<Value>| {
+            if let Some(v) = v {
+                o.insert(name.into(), value_to_json(v));
+            }
+        };
+        put("version", &self.version);
+        put("error", &self.error);
+        put("stats", &self.stats);
+        Json::Object(o)
     }
 }
 
@@ -631,26 +676,11 @@ impl WyrmMcp {
 
     async fn flow_state(&self, node: &str) -> Json {
         match self.read_val(node).await {
-            Ok(Sample {
-                v: Value::Map(m), ..
-            }) => {
-                let mut o = Map::new();
-                let state = match m.get("state") {
-                    Some(Value::UInt(0)) => "running".into(),
-                    Some(Value::UInt(1)) => "stopped".into(),
-                    Some(Value::UInt(2)) => "error".into(),
-                    Some(v) => value_to_json(v),
-                    None => Json::Null,
-                };
-                o.insert("state".into(), state);
-                for k in ["version", "error", "stats"] {
-                    if let Some(v) = m.get(k) {
-                        o.insert(k.into(), value_to_json(v));
-                    }
-                }
-                Json::Object(o)
-            }
-            Ok(s) => sample_to_json(&s),
+            // a `~val` of another shape is shown as it is
+            Ok(s) => match flow_val(s.v.clone()) {
+                Ok(v) => v.to_json(),
+                Err(_other_shape) => sample_to_json(&s),
+            },
             Err(e) => json!({ "error": e }),
         }
     }
@@ -985,5 +1015,42 @@ impl ServerHandler for WyrmMcp {
             ResourceContents::text(f.text, request.uri).with_mime_type(spec::mime(f.file))
         ])
         .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(kv: &[(&str, Value)]) -> Value {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_flow_value_by_its_fields() {
+        let v = flow_val(map(&[
+            ("state", Value::UInt(1)),
+            ("version", Value::UInt(4)),
+            ("error", Value::Null),
+            ("deployed_by", "user:a".into()),
+        ]))
+        .unwrap();
+        assert_eq!(
+            v.to_json(),
+            json!({"state": "stopped", "version": 4, "error": null})
+        );
+        let v = flow_val(map(&[("state", Value::UInt(9))])).unwrap();
+        assert_eq!(v.to_json(), json!({"state": 9}));
+        assert_eq!(
+            flow_val(map(&[])).unwrap().to_json(),
+            json!({"state": null})
+        );
+        // another shape is no flow value: the caller shows the sample as it is
+        assert!(flow_val(map(&[("state", "running".into())])).is_err());
+        assert!(flow_val(Value::UInt(1)).is_err());
     }
 }

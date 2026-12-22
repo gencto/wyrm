@@ -130,11 +130,20 @@ pub fn href_path(href: &str) -> Option<String> {
     pct_decode(href_path_raw(href))
 }
 
+/// A body that is no `207 Multi-Status` ([`parse_multistatus`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MultistatusError {
+    #[error(transparent)]
+    Xml(#[from] xml::XmlError),
+    #[error("<{0}> is not a multistatus")]
+    Root(String),
+}
+
 /// The responses of a `207 Multi-Status`.
-pub fn parse_multistatus(body: &str) -> Result<Vec<Found>, String> {
+pub fn parse_multistatus(body: &str) -> Result<Vec<Found>, MultistatusError> {
     let doc = xml::parse(body)?;
     if doc.name != "multistatus" {
-        return Err(format!("<{}> is not a multistatus", doc.name));
+        return Err(MultistatusError::Root(doc.name));
     }
     let mut out = Vec::new();
     for r in doc.all("response") {
@@ -579,6 +588,9 @@ mod tests {
         assert!(!f[1].dir);
         assert_eq!(f[1].size, Some(1234));
         assert_eq!(f[1].etag.as_deref(), Some("abc"));
-        assert!(parse_multistatus("<a/>").is_err());
+        assert_eq!(
+            parse_multistatus("<a/>").unwrap_err().to_string(),
+            "<a> is not a multistatus"
+        );
     }
 }

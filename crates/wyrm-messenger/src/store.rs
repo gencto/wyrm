@@ -32,16 +32,10 @@ pub fn put(host: &mut dyn Host, key: &str, v: &Value) -> Result<(), AppError> {
 }
 
 pub fn index(host: &dyn Host, key: &str) -> Vec<String> {
-    match get(host, key) {
-        Some(Value::Array(a)) => a
-            .into_iter()
-            .filter_map(|v| match v {
-                Value::Str(s) => Some(s),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+    // an index is a list of names; one that is none (never written by this link) is empty
+    get(host, key)
+        .and_then(|v| wyrm_core::decode::item::<Vec<String>>(key, v).ok())
+        .unwrap_or_default()
 }
 
 pub fn put_index<'a>(

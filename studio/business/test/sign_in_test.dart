@@ -34,6 +34,7 @@ import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/redux/sso_attempt/models/sso_attempt_state.dart';
 import 'package:business/redux/system/actions/show_system_action.dart';
 import 'package:business/wyrm/device_keys.dart';
+import 'package:business/wyrm/sign_in.dart';
 import 'package:business/wyrm/sso.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,13 +80,13 @@ void main() {
 
   const oidc = SignInOption(
     id: 'entra',
-    kind: SignInKind.oidc,
+    kind: SourceKind.oidc,
     label: 'Microsoft',
     icon: SignInIcon.microsoft,
   );
   const ldap = SignInOption(
     id: 'ad',
-    kind: SignInKind.ldap,
+    kind: SourceKind.ldap,
     label: 'Plant directory',
     icon: SignInIcon.directory,
   );
@@ -145,6 +146,57 @@ void main() {
 
       expect(s.state.session.signInMethods, isEmpty);
       expect(s.state.session.localMode, LocalMode.on);
+    });
+
+    test('a kind of a newer gateway is a method this Studio cannot use, '
+        'never a failed probe', () async {
+      const later = SignInOption(
+        id: 'pass',
+        kind: SourceKind.unknown,
+        label: 'Passkeys',
+      );
+      final login = FakeLogin()..info_ = infoWith([later, ldap]);
+      final s = fakeStore(login: login);
+      await s.dispatchAndWait(SetGatewayAction(gw));
+
+      await s.dispatchAndWait(ProbeGatewayAction());
+
+      final methods = s.state.session.signInMethods;
+      expect(methods.map((m) => m.kind), [
+        SignInMethodKind.unknown,
+        SignInMethodKind.ldap,
+      ]);
+      // nothing takes it for a directory of the form
+      expect(signInKindOf(s.state), 'ad');
+    });
+
+    test('the days between full sign-ins: of the method for a company '
+        'account, of the policy for a local one, none when not told', () {
+      AppState of(List<SignInOption> signIn) {
+        final initial = AppState.initial();
+        return initial.copyWith(
+          device: initial.device.copyWith(
+            policy: const DevicePolicy(enabled: true, passwordEveryDays: 45),
+          ),
+          session: initial.session.copyWith(
+            signInMethods: signIn.map(signInMethodOf).toIList(),
+          ),
+        );
+      }
+
+      final told = _Read(
+        of([oidc.copyWith(reauthDays: 7), ldap.copyWith(reauthDays: 90)]),
+      );
+      expect(told.fullSignInEveryDays(null), 45);
+      expect(told.fullSignInEveryDays(localMethod), 45);
+      expect(told.fullSignInEveryDays('entra'), 7);
+      expect(told.fullSignInEveryDays('ad'), 90);
+      // a method the gateway no longer offers: its days are not known
+      expect(told.fullSignInEveryDays('gone'), isNull);
+      // a gateway older than `reauth_days`: never the local accounts' 45
+      expect(_Read(of([oidc])).fullSignInEveryDays('entra'), isNull);
+      // no policy read yet: the gateway's default
+      expect(_Read(AppState.initial()).fullSignInEveryDays(null), 30);
     });
 
     test('they stay after a log out', () async {
@@ -916,6 +968,39 @@ void main() {
       expect(depsOf(s).rawSession, same(kept), reason: 'the same session');
       expect(s.state.session.token, 'user:admin');
       expect(s.state.ssoAttempt, const SsoAttemptState());
+    });
+
+    test('a log out while the browser is open ends the sign-in: no '
+        'return channel, no verifier, and a late return does nothing '
+        '(#269)', () async {
+      final session = FakeSession();
+      final back = FakeSsoReturn();
+      final s = fakeStore(
+        login: FakeLogin(session: session),
+        ssoReturn: back,
+        newPkce: () => SsoPkce.of('c' * 43),
+      );
+      await fill(s);
+      await s.dispatchAndWait(LogInAction());
+      s.dispatchSync(LockAction());
+      await s.dispatchAndWait(
+        StartSsoAction('entra', purpose: SsoPurpose.confirm),
+      );
+      expect(back.listening, isTrue);
+      expect(depsOf(s).sso, isNotNull);
+
+      await s.dispatchAndWait(LogOutAction());
+
+      expect(back.listening, isFalse);
+      expect(depsOf(s).sso, isNull);
+      expect(s.state.ssoAttempt, const SsoAttemptState());
+      back.comeBack('t1');
+      await settle();
+      expect(
+        session.signIn.calls.where((c) => c.startsWith('sso confirm')),
+        isEmpty,
+      );
+      expect(s.state.session.token, isNull);
     });
 
     test('sets the local mode, also for the log-in page', () async {

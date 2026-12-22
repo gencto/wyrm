@@ -4,11 +4,6 @@
 use super::*;
 use wyrm_core::decode::{by_name, Record};
 
-pub(super) const PEER_KEY: &str = "key";
-
-/// The token for an upstream site's enrollment, until it is used.
-const PEER_TOKEN: &str = "token";
-
 /// While an enrollment waits for Authorize, ask again this often.
 const ENROLL_RETRY: Duration = Duration::from_secs(10);
 
@@ -170,7 +165,7 @@ pub(super) async fn enroll_upstreams(ctl: Arc<Control>, ctx: LinkCtx) {
                         error!(site = %def.site, error = %e, "the certificate from the upstream site is not stored");
                         continue;
                     }
-                    if let Err(e) = ctl.secrets.remove(&peer_secret(&def.site), PEER_TOKEN) {
+                    if let Err(e) = ctl.secrets.remove_own(OwnSecret::PeerToken(&def.site)) {
                         // the token was single use: it is spent, but stays sealed in secrets.bin
                         error!(
                             site = %def.site,
@@ -279,9 +274,9 @@ pub(super) async fn expire_enrollments(ctl: Arc<Control>, ctx: LinkCtx) {
 /// endpoint (server-auth TLS with that site's CA, no client certificate):
 /// its answer, or why there is none (unreachable, a bad answer).
 async fn ask_certificate(ctl: &Control, def: &PeerDef) -> Result<Answer, EnrollError> {
-    let sealed = ctl.secrets.for_link(&peer_secret(&def.site));
+    let sealed = ctl.secrets.own(OwnSecret::PeerKey(&def.site));
     let key = sealed
-        .get(PEER_KEY)
+        .as_deref()
         .and_then(|k| std::str::from_utf8(k).ok())
         .ok_or(EnrollError::NoKey)?;
     let csr = secret::broker_csr(&ctl.cfg.site, key).map_err(EnrollError::Csr)?;
@@ -322,10 +317,8 @@ async fn ask_certificate(ctl: &Control, def: &PeerDef) -> Result<Answer, EnrollE
             ),
         ),
     ]);
-    if let Some(t) = sealed
-        .get(PEER_TOKEN)
-        .and_then(|t| std::str::from_utf8(t).ok())
-    {
+    let token = ctl.secrets.own(OwnSecret::PeerToken(&def.site));
+    if let Some(t) = token.as_deref().and_then(|t| std::str::from_utf8(t).ok()) {
         request.insert("token".to_owned(), Value::Str(t.to_owned()));
     }
     let client = wyrm_client::WyrmClient::new(session.clone()).with_timeout(Duration::from_secs(5));
@@ -498,9 +491,12 @@ impl Admin {
         let sealed = self
             .ctl
             .secrets
-            .set(&store, PEER_KEY, key.as_bytes())
+            .set_own(OwnSecret::PeerKey(site), key.as_bytes())
             .and_then(|_| match token {
-                Some(t) => self.ctl.secrets.set(&store, PEER_TOKEN, t.as_bytes()),
+                Some(t) => self
+                    .ctl
+                    .secrets
+                    .set_own(OwnSecret::PeerToken(site), t.as_bytes()),
                 None => Ok(()),
             });
         if let Err(e) = sealed {
@@ -598,7 +594,7 @@ impl Admin {
         self.drop_peer_secrets(&peer_secret(site), site, "the upstream was removed");
         // the registry entry is gone already: the files go after it, and one that
         // stays (our key for that upstream) is named in the log and the audit
-        for ext in ["pem", "cert.pem", "key"] {
+        for ext in PeerFile::ALL.iter().copied() {
             self.ctl.remove_left(
                 sub,
                 AuditOp::PeerRemove,
@@ -679,7 +675,7 @@ impl Admin {
             || self.check_new_site(&site).is_err()
             || reg.links.contains_key(&site)
             // `downstream/scheduler` and `downstream/dql` are built-in links (ADR 0022, 0025)
-            || BUILTIN_LINKS.contains(&site.as_str())
+            || OwnLink::builtin_id(&site)
             || reg.blocklist.contains(&cn)
         {
             return enroll_refused(NOT_HERE);

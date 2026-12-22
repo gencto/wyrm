@@ -11,11 +11,11 @@ fn error_path(base: &str) -> String {
     format!("{base}/{ERROR}")
 }
 
-/// The `status` leaf: an enum of [`NodeState::LABELS`].
+/// The `status` leaf: an enum of [`NodeState::labels`].
 pub(super) fn status_meta() -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
         .is("wy:df-status")
-        .enum_values(NodeState::LABELS)
+        .enum_values(NodeState::labels())
 }
 
 /// The `status` leaf with a [`Driver::status_note`] as `attr.warning`.

@@ -37,7 +37,10 @@ fn pct(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return f64::NAN;
     }
-    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
+    let rank = wyrm_core::value::whole(((p / 100.0) * sorted.len() as f64).ceil())
+        .ok()
+        .and_then(|rank| usize::try_from(rank).ok())
+        .unwrap_or(1);
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 

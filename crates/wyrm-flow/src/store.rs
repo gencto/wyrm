@@ -49,6 +49,8 @@ pub enum Op {
         #[n(1)]
         on: bool,
     },
+    /// Every state of a flow at once. Written until SCHEMA 5; still read, so a journal of
+    /// that time replays. The engine writes [`Op::PutNodeStates`].
     #[n(3)]
     PutStates {
         #[n(0)]
@@ -67,6 +69,19 @@ pub enum Op {
     },
     #[n(5)]
     RemoveBlock(#[n(0)] String),
+    /// The states of a flow that changed since its last flush, each node alone (ADR 0077
+    /// amendment 2026-12-21): `put` replaces the records of its nodes, `gone` names the nodes
+    /// that have no state any more. A node in neither keeps its record, so a table variable's
+    /// table is written when it changed and not with every counter beside it.
+    #[n(6)]
+    PutNodeStates {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        put: Vec<NodeStateRec>,
+        #[n(2)]
+        gone: Vec<String>,
+    },
 }
 
 /// A custom block of the library: its definition (CBOR) and how often it was put.
@@ -104,7 +119,9 @@ pub const HISTORY: usize = 10;
 
 impl wyrm_state::State for FlowStore {
     // 5: `deployer_keys` (ADR 0075)
-    const SCHEMA: u32 = 5;
+    // 6: `Op::PutNodeStates` (ADR 0077 amendment 2026-12-21): the state itself is as it was,
+    //    but an older engine cannot read a journal with that operation
+    const SCHEMA: u32 = 6;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -147,6 +164,21 @@ impl wyrm_state::State for FlowStore {
                     self.states.insert(id.clone(), states.clone());
                 }
             }
+            Op::PutNodeStates { id, put, gone } => {
+                if self.defs.contains_key(id) {
+                    let recs = self.states.entry(id.clone()).or_default();
+                    recs.retain(|r| {
+                        !gone.contains(&r.node) && !put.iter().any(|p| p.node == r.node)
+                    });
+                    recs.extend(put.iter().cloned());
+                    // one order whatever the order of the flushes: by node
+                    recs.sort_by(|a, b| a.node.cmp(&b.node));
+                    recs.dedup_by(|a, b| a.node == b.node);
+                    if recs.is_empty() {
+                        self.states.remove(id);
+                    }
+                }
+            }
             Op::PutBlock { name, cbor } => {
                 if !self.blocks.contains_key(name) && self.blocks.len() >= MAX_LIBRARY {
                     return Err(format!("the library holds {MAX_LIBRARY} blocks"));
@@ -161,6 +193,75 @@ impl wyrm_state::State for FlowStore {
                     .ok_or_else(|| format!("no block {name}"))?;
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wyrm_state::State;
+
+    fn rec(node: &str, cbor: &[u8]) -> NodeStateRec {
+        NodeStateRec {
+            node: node.to_owned(),
+            hash: 1,
+            t: 1,
+            cbor: cbor.to_vec(),
+        }
+    }
+
+    fn nodes(s: &FlowStore) -> Vec<(String, Vec<u8>)> {
+        s.states
+            .get("f")
+            .map(|r| r.iter().map(|r| (r.node.clone(), r.cbor.clone())).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn node_states_are_put_and_removed_one_by_one() -> Result<(), String> {
+        let mut s = FlowStore::default();
+        let put = |put: &[NodeStateRec], gone: &[&str]| Op::PutNodeStates {
+            id: "f".to_owned(),
+            put: put.to_vec(),
+            gone: gone.iter().map(|g| (*g).to_owned()).collect(),
+        };
+        // no such flow: nothing kept
+        s.apply(&put(&[rec("t", b"1")], &[]))?;
+        assert!(s.states.is_empty());
+        s.apply(&Op::PutDef {
+            id: "f".to_owned(),
+            cbor: Vec::new(),
+            by: None,
+            key: None,
+        })?;
+        s.apply(&put(&[rec("t", b"table"), rec("n", b"1")], &[]))?;
+        // another node's record changes: the table's stays as it is
+        s.apply(&put(&[rec("n", b"2")], &[]))?;
+        assert_eq!(
+            nodes(&s),
+            [
+                ("n".to_owned(), b"2".to_vec()),
+                ("t".to_owned(), b"table".to_vec())
+            ]
+        );
+        // a node gone, one added; a name that holds nothing is no error
+        s.apply(&put(&[rec("a", b"x")], &["n", "nope"]))?;
+        assert_eq!(
+            nodes(&s),
+            [
+                ("a".to_owned(), b"x".to_vec()),
+                ("t".to_owned(), b"table".to_vec())
+            ]
+        );
+        // the operation of SCHEMA 5 still replays: every record at once
+        s.apply(&Op::PutStates {
+            id: "f".to_owned(),
+            states: vec![rec("n", b"3")],
+        })?;
+        assert_eq!(nodes(&s), [("n".to_owned(), b"3".to_vec())]);
+        s.apply(&put(&[], &["n"]))?;
+        assert!(!s.states.contains_key("f"));
         Ok(())
     }
 }

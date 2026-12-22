@@ -259,6 +259,38 @@ StepRun _stepRun(
       ].lock,
     );
   }
+  if (s.copies.isNotEmpty) {
+    final instances = [
+      for (final RepeatRow(:row, :step, :label) in s.copies)
+        switch (p.steps[step]) {
+          final i? => StepInstanceRun(
+            row: row,
+            label: label,
+            state: shown(i.state),
+            duration: _span(
+              i.start,
+              i.end,
+              at,
+              running: i.state == FlowStepState.running,
+            ),
+            message: i.message,
+          ),
+          // A repeat inside the copy: its instances' aggregate.
+          null => StepInstanceRun(
+            row: row,
+            label: label,
+            // A copy the map does not name yet (a definition newer than
+            // the run) waits.
+            state: shown(p.repeated[step]?.state ?? FlowStepState.pending),
+          ),
+        },
+    ].lock;
+    return StepRun(
+      step: s,
+      state: shown(copiesStateOf([for (final i in instances) i.state])),
+      instances: instances,
+    );
+  }
   final x = p.steps[s.name];
   if (x == null) {
     // A step the map does not name yet (a definition newer than the run)
@@ -278,6 +310,30 @@ StepRun _stepRun(
     count: x.count,
     total: x.total ?? s.total,
   );
+}
+
+/// The state of a step over its copies (`each`, spec 06 0.2.47), worked
+/// out as the engine does for the instances of a repeat (the `state` of an
+/// entry of `repeated`; `wyrm-flow` `progress.rs`): running while one runs;
+/// else failed when one failed; done when every copy is done or cancelled;
+/// running when some are; else pending. The engine publishes no such
+/// aggregate for copies: they are plain steps.
+FlowStepState copiesStateOf(Iterable<FlowStepState?> states) {
+  if (states.any((s) => s == FlowStepState.running)) {
+    return FlowStepState.running;
+  }
+  if (states.any((s) => s == FlowStepState.failed)) {
+    return FlowStepState.failed;
+  }
+  final finished = states
+      .where((s) => s == FlowStepState.done || s == FlowStepState.cancelled)
+      .length;
+  if (finished > 0) {
+    return finished == states.length
+        ? FlowStepState.done
+        : FlowStepState.running;
+  }
+  return FlowStepState.pending;
 }
 
 /// From [start] to [end], or to [at] while it runs; null when it has not

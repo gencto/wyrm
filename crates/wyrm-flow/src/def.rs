@@ -802,6 +802,54 @@ pub fn parse_block(name: &str, v: &Value) -> Result<BlockDef> {
     block_of(name, v.clone())
 }
 
+wyrm_core::name_enum! {
+    /// The fields of a definition (`~def`); another name is refused.
+    enum DefField as "definition field" without codec {
+        Id => "id",
+        Version => "version",
+        Enabled => "enabled",
+        Description => "description",
+        Nodes => "nodes",
+        Edges => "edges",
+        Policy => "policy",
+        Permissions => "permissions",
+        Layout => "layout",
+        Blocks => "blocks",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fields of a custom block (`blocks.<name>`).
+    enum BlockField as "block field" without codec {
+        Description => "description",
+        Inputs => "inputs",
+        Outputs => "outputs",
+        Nodes => "nodes",
+        Edges => "edges",
+        Layout => "layout",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fields of one input of a custom block.
+    enum BlockInputField as "block input field" without codec {
+        Name => "name",
+        To => "to",
+        Default => "default",
+        Description => "description",
+        ReadOnly => "read_only",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fields of one output of a custom block.
+    enum BlockOutputField as "block output field" without codec {
+        Name => "name",
+        From => "from",
+        Description => "description",
+    }
+}
+
 /// [`parse_block`] of a block taken out of its definition.
 fn block_of(name: &str, v: Value) -> Result<BlockDef> {
     let at = format!("blocks.{name}");
@@ -809,15 +857,7 @@ fn block_of(name: &str, v: Value) -> Result<BlockDef> {
         return Err(DefError::BlockName { at });
     }
     let m = as_map(&v, &at)?;
-    const KNOWN: &[&str] = &[
-        "description",
-        "inputs",
-        "outputs",
-        "nodes",
-        "edges",
-        "layout",
-    ];
-    if let Some(k) = m.keys().find(|k| !KNOWN.contains(&k.as_str())) {
+    if let Some(k) = m.keys().find(|k| BlockField::from_name(k).is_none()) {
         return Err(DefError::unknown_field(format!("{at}.{k}")));
     }
     let mut r = Record::at(at.clone(), v)?;
@@ -931,11 +971,7 @@ impl<'a> BlockShape<'a> {
     /// `inputs`: each one's name, the inner inputs it feeds and its default.
     fn block_inputs(&self, v: Option<Value>) -> Result<Vec<BlockInput>> {
         let mut inputs = Vec::new();
-        for (pname, mut pm, path) in self.ports(
-            "inputs",
-            v,
-            &["name", "to", "default", "description", "read_only"],
-        )? {
+        for (pname, mut pm, path) in self.ports("inputs", v, BlockInputField::NAMES)? {
             let to_at = format!("{path}.to");
             let many = |n: usize| n > 0 && n <= MAX_BLOCK_FANOUT;
             // one inner input as text, or a list of them
@@ -980,7 +1016,7 @@ impl<'a> BlockShape<'a> {
     /// `outputs`: each one's name and the inner output it comes from; no name of an input.
     fn block_outputs(&self, v: Option<Value>, inputs: &[BlockInput]) -> Result<Vec<BlockOutput>> {
         let mut outputs = Vec::new();
-        for (pname, mut pm, path) in self.ports("outputs", v, &["name", "from", "description"])? {
+        for (pname, mut pm, path) in self.ports("outputs", v, BlockOutputField::NAMES)? {
             if inputs.iter().any(|i| i.name == pname) {
                 return Err(DefError::OutputIsInput {
                     at: path,
@@ -1804,19 +1840,7 @@ pub fn with_version(v: Value, version: u64) -> Option<Value> {
 /// Step 1: schema. Returns the typed definition, with its custom blocks expanded.
 pub fn parse(v: &Value) -> Result<FlowDef> {
     let m = as_map(v, "~def")?;
-    const KNOWN: &[&str] = &[
-        "id",
-        "version",
-        "enabled",
-        "description",
-        "nodes",
-        "edges",
-        "policy",
-        "permissions",
-        "layout",
-        "blocks",
-    ];
-    if let Some(k) = m.keys().find(|k| !KNOWN.contains(&k.as_str())) {
+    if let Some(k) = m.keys().find(|k| DefField::from_name(k).is_none()) {
         return Err(DefError::unknown_field(k));
     }
     // each field as it is there: a `null` is a value of the wrong type, as before

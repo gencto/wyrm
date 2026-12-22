@@ -1557,7 +1557,7 @@ mod tests {
             .chain(Point::schema());
         for s in specs {
             if let Err(e) = wyrm_core::display::check(s.display) {
-                bad.push(e);
+                bad.push(e.to_string());
             }
         }
         for (_, d) in [
@@ -1565,7 +1565,7 @@ mod tests {
             ("", "Add The Things Stack connection"),
         ] {
             if let Err(e) = wyrm_core::display::check(d) {
-                bad.push(e);
+                bad.push(e.to_string());
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");

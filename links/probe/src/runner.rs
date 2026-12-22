@@ -1,7 +1,8 @@
 //! Run a [`Scenario`] on one gateway connection and report every step.
 
-use crate::scenario::{kind_of, render, same, text, texts, to_value, unset, within, Scenario};
-use serde_json::Value as Json;
+use crate::scenario::{
+    kind_of, render, same, set_value, target, to_value, unset, Expect, Kind, Scenario, Step,
+};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,13 +27,21 @@ struct Feed {
 #[derive(Debug, Clone)]
 pub struct Row {
     pub step: usize,
-    pub kind: String,
+    /// `None`: a step of no kind (a scenario that was not parsed).
+    pub kind: Option<Kind>,
     pub target: String,
     /// `None`: skipped after an earlier failure.
     pub ok: Option<bool>,
     /// The callback's delay after the last action, or the step's time.
     pub ms: Option<u64>,
     pub detail: String,
+}
+
+impl Row {
+    /// The kind's name; `?` for a step of no kind.
+    pub fn kind_text(&self) -> &'static str {
+        self.kind.map_or("?", Kind::name)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -59,7 +68,7 @@ impl Report {
                 .map(|r| {
                     let mut m = BTreeMap::from([
                         ("step".to_owned(), Value::UInt(r.step as u64)),
-                        ("kind".to_owned(), Value::from(r.kind.as_str())),
+                        ("kind".to_owned(), Value::from(r.kind_text())),
                         ("target".to_owned(), Value::from(r.target.as_str())),
                         (
                             "result".to_owned(),
@@ -99,10 +108,23 @@ impl Report {
             let ms = r.ms.map(|m| format!(" {m} ms")).unwrap_or_default();
             out.push_str(&format!(
                 "{:>3} {mark} {:<8} {}{ms}  {}\n",
-                r.step, r.kind, r.target, r.detail
+                r.step,
+                r.kind_text(),
+                r.target,
+                r.detail
             ));
         }
         out
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The words that make a field's name look like a secret's.
+    enum SecretWord as "secret word" without codec {
+        Token => "token",
+        Password => "password",
+        Secret => "secret",
+        Key => "key",
     }
 }
 
@@ -113,7 +135,7 @@ fn redact(v: &Value) -> Value {
         Value::Map(m) => Value::Map(
             m.iter()
                 .map(|(k, x)| {
-                    let hide = ["token", "password", "secret", "key"]
+                    let hide = SecretWord::NAMES
                         .iter()
                         .any(|s| k.to_ascii_lowercase().contains(s));
                     (k.clone(), if hide { Value::from("***") } else { redact(x) })
@@ -235,25 +257,25 @@ pub async fn run(conn: &Conn, sc: &Scenario, mut vars: BTreeMap<String, String>)
     let saved: Vec<String> = sc
         .steps
         .iter()
-        .filter_map(|s| text(s, "save_as").map(str::to_owned))
+        .filter_map(|s| Step::of(s).ok()?.save_as)
         .collect();
     let mut rows = Vec::new();
     for (i, raw) in sc.steps.iter().enumerate() {
-        let cleanup = raw.get("cleanup") == Some(&Json::Bool(true));
         let step = render(raw, &vars);
-        let kind = kind_of(&step).unwrap_or("?");
-        let target = match kind {
-            "sleep_ms" => step.get(kind).map(|v| v.to_string()).unwrap_or_default(),
-            _ => text(&step, kind).unwrap_or_default().to_owned(),
-        };
+        let kind = kind_of(&step);
+        let target = kind.map(|k| target(&step, k)).unwrap_or_default();
         let mut row = Row {
             step: i + 1,
-            kind: kind.to_owned(),
+            kind,
             target: target.clone(),
             ok: None,
             ms: None,
             detail: String::new(),
         };
+        // the step's fields; `Scenario::parse` checked them, so a step that does not read
+        // here was put into `steps` by hand
+        let fields = Step::of(&step);
+        let cleanup = fields.as_ref().is_ok_and(|f| f.cleanup);
         if not_here {
             row.detail = "not on this site".into();
             rows.push(row);
@@ -270,195 +292,199 @@ pub async fn run(conn: &Conn, sc: &Scenario, mut vars: BTreeMap<String, String>)
             continue;
         }
         let t0 = Instant::now();
-        let r: Result<(Option<u64>, String), String> = match kind {
-            "require" => match conn.meta(&target).await {
-                Ok(_) => Ok((None, "present".into())),
-                Err(e) if e.is(wyrm_core::Status::NotFound) => {
-                    not_here = true;
-                    Ok((None, "absent: the scenario does not apply here".into()))
+        let r: Result<(Option<u64>, String), String> = match (kind, fields) {
+            (None, _) => Err("unknown step".into()),
+            (_, Err(e)) => Err(format!("step: {e}")),
+            (Some(kind), Ok(f)) => match kind {
+                Kind::Require => match conn.meta(&target).await {
+                    Ok(_) => Ok((None, "present".into())),
+                    Err(e) if e.is(wyrm_core::Status::NotFound) => {
+                        not_here = true;
+                        Ok((None, "absent: the scenario does not apply here".into()))
+                    }
+                    Err(e) => Err(e.to_string()),
+                },
+                Kind::Watch if watches.contains_key(&target) => {
+                    Ok((None, "already watched".into()))
                 }
-                Err(e) => Err(e.to_string()),
-            },
-            "watch" if watches.contains_key(&target) => Ok((None, "already watched".into())),
-            "watch" => match open(conn, "list", &target).await {
-                Ok(f) => {
-                    let log = f.log.clone();
-                    watches.insert(target.clone(), f);
-                    expect(&log, t0, Duration::from_secs(5), |e| match e {
-                        Event::Refreshed(k) => Some(format!("{} children", k.len())),
-                        _ => None,
-                    })
-                    .await
-                    .map(|(_, d)| (None, d))
-                }
-                Err(e) => Err(e),
-            },
-            "unwatch" => match watches.remove(&target) {
-                Some(f) => {
-                    f.task.abort();
-                    conn.unsubscribe(f.id)
+                Kind::Watch => match open(conn, "list", &target).await {
+                    Ok(feed) => {
+                        let log = feed.log.clone();
+                        watches.insert(target.clone(), feed);
+                        expect(&log, t0, Duration::from_secs(5), |e| match e {
+                            Event::Refreshed(k) => Some(format!("{} children", k.len())),
+                            _ => None,
+                        })
                         .await
-                        .map(|_| (None, String::new()))
-                        .map_err(|e| e.to_string())
+                        .map(|(_, d)| (None, d))
+                    }
+                    Err(e) => Err(e),
+                },
+                Kind::Unwatch => match watches.remove(&target) {
+                    Some(feed) => {
+                        feed.task.abort();
+                        conn.unsubscribe(feed.id)
+                            .await
+                            .map(|_| (None, String::new()))
+                            .map_err(|e| e.to_string())
+                    }
+                    None => Err("not watched".into()),
+                },
+                Kind::Sub => match open(conn, "subscribe", &target).await {
+                    Ok(feed) => {
+                        subs.push(feed);
+                        Ok((None, String::new()))
+                    }
+                    Err(e) => Err(e),
+                },
+                Kind::Invoke | Kind::Set => {
+                    mark = Instant::now();
+                    let res = if kind == Kind::Invoke {
+                        let action = f.action.as_deref().unwrap_or_default();
+                        let args = f
+                            .args
+                            .as_ref()
+                            .map(to_value)
+                            .unwrap_or(Value::Map(BTreeMap::new()));
+                        conn.invoke(&target, action, args).await
+                    } else {
+                        conn.set(&target, set_value(&step)).await.map(|_| None)
+                    };
+                    match (res, f.expect) {
+                        (Ok(v), Expect::Ok) => match (f.save_as.as_deref(), &v) {
+                            (Some(name), Some(v)) => kept_text(v, f.field.as_deref()).map(|s| {
+                                vars.insert(name.to_owned(), s);
+                                (None, short(v))
+                            }),
+                            _ => Ok((None, v.as_ref().map(short).unwrap_or_default())),
+                        },
+                        (Ok(_), Expect::Error) => Err("succeeded, an error was expected".into()),
+                        (Err(e), Expect::Error) => match f.error.as_deref() {
+                            Some(want) if !e.to_string().contains(want) => {
+                                Err(format!("error {e}, expected one with {want:?}"))
+                            }
+                            _ => Ok((None, format!("refused as expected: {e}"))),
+                        },
+                        (Err(e), Expect::Ok) => Err(e.to_string()),
+                    }
                 }
-                None => Err("not watched".into()),
-            },
-            "sub" => match open(conn, "subscribe", &target).await {
-                Ok(f) => {
-                    subs.push(f);
+                Kind::Added | Kind::Changed | Kind::Removed => match watches.get(&target) {
+                    None => Err(format!("{target} is not watched (add a watch step first)")),
+                    Some(feed) => {
+                        let want = f.name.as_deref().unwrap_or("*").to_owned();
+                        let matches = |n: &str| want == "*" || n == want;
+                        let r = expect(&feed.log, mark, f.within(), |e| match (kind, e) {
+                            (Kind::Added, Event::Added(n, _))
+                            | (Kind::Changed, Event::Changed(n, _))
+                            | (Kind::Removed, Event::Removed(n))
+                                if matches(n) =>
+                            {
+                                Some(n.clone())
+                            }
+                            _ => None,
+                        })
+                        .await;
+                        if let (Ok((_, n)), Some(var)) = (&r, f.save_as.as_deref()) {
+                            vars.insert(var.to_owned(), n.clone());
+                        }
+                        r.map(|(ms, n)| (Some(ms), n))
+                    }
+                },
+                Kind::Value => {
+                    let equals = f.equals.as_ref().map(to_value);
+                    let mut out = Err(format!("{target} is not subscribed (add a sub step first)"));
+                    for feed in &subs {
+                        out = expect(&feed.log, mark, f.within(), |e| match e {
+                            Event::Sample { key, v, .. }
+                                if *key == target && equals.as_ref().is_none_or(|w| same(w, v)) =>
+                            {
+                                Some(short(v))
+                            }
+                            _ => None,
+                        })
+                        .await
+                        .map(|(ms, d)| (Some(ms), d));
+                        if out.is_ok() {
+                            break;
+                        }
+                    }
+                    out
+                }
+                Kind::Meta => match conn.meta(&target).await {
+                    Err(e) => Err(e.to_string()),
+                    Ok(m) => {
+                        let actions: Vec<String> = m
+                            .actions
+                            .as_ref()
+                            .map(|a| a.keys().cloned().collect())
+                            .unwrap_or_default();
+                        let kids = m.children.clone().unwrap_or_default();
+                        let mut bad = Vec::new();
+                        for a in f.has_action.list() {
+                            if !actions.contains(a) {
+                                bad.push(format!("no action {a}"));
+                            }
+                        }
+                        for a in f.lacks_action.list() {
+                            if actions.contains(a) {
+                                bad.push(format!("action {a}"));
+                            }
+                        }
+                        for c in f.has_child.list() {
+                            if !kids.contains(c) {
+                                bad.push(format!("no child {c}"));
+                            }
+                        }
+                        for c in f.lacks_child.list() {
+                            if kids.contains(c) {
+                                bad.push(format!("child {c}"));
+                            }
+                        }
+                        if let Some(t) = f.ty.as_deref() {
+                            let has = m.ty.map(|t| t.name()).unwrap_or("none");
+                            if has != t {
+                                bad.push(format!("type {has}, not {t}"));
+                            }
+                        }
+                        if bad.is_empty() {
+                            Ok((
+                                None,
+                                format!("{} actions, {} children", actions.len(), kids.len()),
+                            ))
+                        } else {
+                            Err(bad.join("; "))
+                        }
+                    }
+                },
+                Kind::Children => match conn.children(&target).await {
+                    Err(e) => Err(e.to_string()),
+                    Ok(kids) => {
+                        let names: Vec<String> = kids.into_iter().map(|(n, _)| n).collect();
+                        let missing: Vec<&String> = f
+                            .contains
+                            .list()
+                            .iter()
+                            .filter(|c| !names.contains(c))
+                            .collect();
+                        let extra: Vec<&String> = f
+                            .lacks
+                            .list()
+                            .iter()
+                            .filter(|c| names.contains(c))
+                            .collect();
+                        if missing.is_empty() && extra.is_empty() {
+                            Ok((None, format!("{} children", names.len())))
+                        } else {
+                            Err(format!("missing {missing:?}, present {extra:?}"))
+                        }
+                    }
+                },
+                Kind::SleepMs => {
+                    let ms = f.sleep_ms.unwrap_or(0).min(60_000);
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
                     Ok((None, String::new()))
                 }
-                Err(e) => Err(e),
             },
-            "invoke" | "set" => {
-                mark = Instant::now();
-                let res = if kind == "invoke" {
-                    let action = text(&step, "action").unwrap_or_default();
-                    let args = step
-                        .get("args")
-                        .map(to_value)
-                        .unwrap_or(Value::Map(BTreeMap::new()));
-                    conn.invoke(&target, action, args).await
-                } else {
-                    let v = step.get("value").map(to_value).unwrap_or(Value::Null);
-                    conn.set(&target, v).await.map(|_| None)
-                };
-                let want_error = text(&step, "expect") == Some("error");
-                match (res, want_error) {
-                    (Ok(v), false) => match (text(&step, "save_as"), &v) {
-                        (Some(name), Some(v)) => kept_text(v, text(&step, "field")).map(|s| {
-                            vars.insert(name.to_owned(), s);
-                            (None, short(v))
-                        }),
-                        _ => Ok((None, v.as_ref().map(short).unwrap_or_default())),
-                    },
-                    (Ok(_), true) => Err("succeeded, an error was expected".into()),
-                    (Err(e), true) => match text(&step, "error") {
-                        Some(want) if !e.to_string().contains(want) => {
-                            Err(format!("error {e}, expected one with {want:?}"))
-                        }
-                        _ => Ok((None, format!("refused as expected: {e}"))),
-                    },
-                    (Err(e), false) => Err(e.to_string()),
-                }
-            }
-            "added" | "changed" | "removed" => match watches.get(&target) {
-                None => Err(format!("{target} is not watched (add a watch step first)")),
-                Some(f) => {
-                    let want = text(&step, "name").unwrap_or("*").to_owned();
-                    let matches = |n: &str| want == "*" || n == want;
-                    let r = expect(&f.log, mark, within(&step), |e| match (kind, e) {
-                        ("added", Event::Added(n, _))
-                        | ("changed", Event::Changed(n, _))
-                        | ("removed", Event::Removed(n))
-                            if matches(n) =>
-                        {
-                            Some(n.clone())
-                        }
-                        _ => None,
-                    })
-                    .await;
-                    if let (Ok((_, n)), Some(var)) = (&r, text(&step, "save_as")) {
-                        vars.insert(var.to_owned(), n.clone());
-                    }
-                    r.map(|(ms, n)| (Some(ms), n))
-                }
-            },
-            "value" => {
-                let equals = step.get("equals").map(to_value);
-                let mut out = Err(format!("{target} is not subscribed (add a sub step first)"));
-                for f in &subs {
-                    out = expect(&f.log, mark, within(&step), |e| match e {
-                        Event::Sample { key, v, .. }
-                            if *key == target && equals.as_ref().is_none_or(|w| same(w, v)) =>
-                        {
-                            Some(short(v))
-                        }
-                        _ => None,
-                    })
-                    .await
-                    .map(|(ms, d)| (Some(ms), d));
-                    if out.is_ok() {
-                        break;
-                    }
-                }
-                out
-            }
-            "meta" => match conn.meta(&target).await {
-                Err(e) => Err(e.to_string()),
-                Ok(m) => {
-                    let actions: Vec<String> = m
-                        .actions
-                        .as_ref()
-                        .map(|a| a.keys().cloned().collect())
-                        .unwrap_or_default();
-                    let kids = m.children.clone().unwrap_or_default();
-                    let mut bad = Vec::new();
-                    for a in texts(&step, "has_action") {
-                        if !actions.contains(&a) {
-                            bad.push(format!("no action {a}"));
-                        }
-                    }
-                    for a in texts(&step, "lacks_action") {
-                        if actions.contains(&a) {
-                            bad.push(format!("action {a}"));
-                        }
-                    }
-                    for c in texts(&step, "has_child") {
-                        if !kids.contains(&c) {
-                            bad.push(format!("no child {c}"));
-                        }
-                    }
-                    for c in texts(&step, "lacks_child") {
-                        if kids.contains(&c) {
-                            bad.push(format!("child {c}"));
-                        }
-                    }
-                    if let Some(t) = text(&step, "type") {
-                        let has = m.ty.map(|t| t.name()).unwrap_or("none");
-                        if has != t {
-                            bad.push(format!("type {has}, not {t}"));
-                        }
-                    }
-                    if bad.is_empty() {
-                        Ok((
-                            None,
-                            format!("{} actions, {} children", actions.len(), kids.len()),
-                        ))
-                    } else {
-                        Err(bad.join("; "))
-                    }
-                }
-            },
-            "children" => match conn.children(&target).await {
-                Err(e) => Err(e.to_string()),
-                Ok(kids) => {
-                    let names: Vec<String> = kids.into_iter().map(|(n, _)| n).collect();
-                    let missing: Vec<String> = texts(&step, "contains")
-                        .into_iter()
-                        .filter(|c| !names.contains(c))
-                        .collect();
-                    let extra: Vec<String> = texts(&step, "lacks")
-                        .into_iter()
-                        .filter(|c| names.contains(c))
-                        .collect();
-                    if missing.is_empty() && extra.is_empty() {
-                        Ok((None, format!("{} children", names.len())))
-                    } else {
-                        Err(format!("missing {missing:?}, present {extra:?}"))
-                    }
-                }
-            },
-            "sleep_ms" => {
-                let ms = step
-                    .get("sleep_ms")
-                    .and_then(Json::as_u64)
-                    .unwrap_or(0)
-                    .min(60_000);
-                tokio::time::sleep(Duration::from_millis(ms)).await;
-                Ok((None, String::new()))
-            }
-            _ => Err("unknown step".into()),
         };
         match r {
             Ok((ms, d)) => {

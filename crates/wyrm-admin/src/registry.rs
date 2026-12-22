@@ -1,5 +1,7 @@
 //! The link registry: control-plane state persisted with `wyrm-state`.
 
+use crate::acl::Section;
+use crate::control::OwnLink;
 use crate::logs::LogLevel;
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
@@ -49,27 +51,29 @@ pub fn validate_link_id(id: &str) -> Result<(), LinkIdError> {
     if id.starts_with('.') {
         return Err(LinkIdError::Dot(id.to_owned()));
     }
-    if matches!(id, "admin" | "broker" | "dataflows") {
+    if ReservedId::from_name(id).is_some() {
         return Err(LinkIdError::Reserved(id.to_owned()));
     }
     Ok(())
 }
 
-/// Ids taken by a later broker version, refused for new links only: a link
-/// stored under one still replays (`storage`: spec 01 0.2.2, ADR 0017;
+wyrm_core::name_enum! {
+    /// Ids no link has, a stored one neither.
+    enum ReservedId as "reserved link id" without codec {
+        Admin => "admin",
+        Broker => "broker",
+        Dataflows => "dataflows",
+    }
+}
+
+/// [`validate_link_id`] for a link that does not exist yet. The ids of the broker's own
+/// links ([`OwnLink`]) were taken by a later broker version and are refused for new links
+/// only: a link stored under one still replays (`storage`: spec 01 0.2.2, ADR 0017;
 /// `scheduler`: the embedded scheduler, ADR 0022; `dql`: ADR 0025; `alarm`: ADR 0034).
 /// `uplink` is free again: the platform links are ordinary links (ADR 0074).
-const RESERVED_NEW: [&str; 4] = [
-    crate::control::STORAGE_LINK,
-    crate::control::SCHEDULER_LINK,
-    crate::control::DQL_LINK,
-    crate::control::ALARM_LINK,
-];
-
-/// [`validate_link_id`] for a link that does not exist yet.
 pub fn validate_new_link_id(id: &str) -> Result<(), LinkIdError> {
     validate_link_id(id)?;
-    if RESERVED_NEW.contains(&id) {
+    if OwnLink::from_name(id).is_some() {
         return Err(LinkIdError::Reserved(id.to_owned()));
     }
     Ok(())
@@ -289,7 +293,7 @@ pub fn check_grant(path: &str, level: wyrm_core::Perm) -> Result<(), GrantError>
         .ok_or_else(|| GrantError::Root(path.to_owned()))?;
     let mut segs = rest.split('/');
     let root = segs.next().unwrap_or_default();
-    if !matches!(root, "downstream" | "dataflows" | "storage") {
+    if !Section::from_name(root).is_some_and(Section::is_commanded) {
         return Err(GrantError::Section(path.to_owned()));
     }
     let mut depth = 0;
@@ -939,7 +943,7 @@ pub fn check_watch_key(key: &str) -> Result<(), WatchKeyError> {
     let segs: Vec<&str> = key.split('/').collect();
     if segs.len() < 4
         || segs[0] != "wy"
-        || !matches!(segs[2], "downstream" | "dataflows" | "storage")
+        || !Section::from_name(segs[2]).is_some_and(Section::is_commanded)
     {
         return Err(WatchKeyError::Place(key.to_owned()));
     }
@@ -1192,6 +1196,11 @@ pub struct Registry {
 pub const LINK_HISTORY: usize = 10;
 
 impl Registry {
+    /// Whether a link with this id is stored.
+    pub fn has_link(&self, id: &str) -> bool {
+        self.links.contains_key(id)
+    }
+
     /// A profile by name: built-in or stored.
     pub fn profile(&self, name: &str) -> Option<ProfileDef> {
         if let Some((_, p)) = profile::builtins().into_iter().find(|(n, _)| *n == name) {
@@ -1205,7 +1214,7 @@ impl Registry {
     /// Why a profile is not put; a text of the registry's own refusals (the
     /// error of [`wyrm_state::State::apply`] is text by that trait).
     fn check_profile(&self, name: &str, def: &ProfileDef) -> Result<(), String> {
-        profile::validate_name(name)?;
+        profile::validate_name(name).map_err(|e| e.to_string())?;
         if profile::builtins().iter().any(|(n, _)| *n == name) {
             return Err(format!("profile {name} is built in"));
         }
@@ -2302,7 +2311,11 @@ mod tests {
                 "{bad:?}"
             );
         }
-        for kept in RESERVED_NEW {
+        for kept in OwnLink::NAMES
+            .iter()
+            .copied()
+            .filter(|n| *n != crate::control::FLOWS_LINK)
+        {
             assert!(validate_link_id(kept).is_ok(), "{kept} replays");
             assert_eq!(
                 validate_new_link_id(kept),

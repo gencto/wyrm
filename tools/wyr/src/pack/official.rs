@@ -273,7 +273,9 @@ mod tests {
             version: version.into(),
             description: Some("d".into()),
             manifest_path: "Cargo.toml".into(),
-            metadata: Some(serde_json::json!({ "wyrm-link": meta })),
+            metadata: Some(
+                serde_json::from_value(serde_json::json!({ "wyrm-link": meta })).unwrap(),
+            ),
             targets,
         }
     }

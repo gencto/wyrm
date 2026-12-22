@@ -616,11 +616,9 @@ impl LinkCtx {
 
     /// Serve `doc` (CBOR) at `<path>/<suffix>` (`~def`, `~state`); `None` removes it.
     pub fn set_doc(&self, path: &str, suffix: &str, doc: Option<Vec<u8>>) -> Result<()> {
-        if !matches!(suffix, "~def" | "~state") {
-            return Err(LinkError::invalid_parameter(format!(
-                "{suffix} is not a document suffix"
-            )));
-        }
+        let suffix = crate::tree::DocSuffix::from_name(suffix).ok_or_else(|| {
+            LinkError::invalid_parameter(format!("{suffix} is not a document suffix"))
+        })?;
         self.tree_mut().set_doc(path, suffix, doc)
     }
 

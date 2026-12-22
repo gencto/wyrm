@@ -4,6 +4,7 @@
 //! sends a `~set` or `~act`.
 
 use crate::decode::ReadIn;
+use crate::error::{PayloadError, PolicyError, ProposeError, ReadError, SuggestError};
 use serde_json::{json, Map, Value as Json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -60,26 +61,26 @@ fn under(key: &str, prefix: &str) -> bool {
 impl Policy {
     /// Full node key: `wy/<site>/…` (this site only) or relative to it. No
     /// suffix (`~…`) or wildcard segments.
-    pub fn node_key(&self, path: &str) -> Result<String, String> {
+    pub fn node_key(&self, path: &str) -> Result<String, PolicyError> {
         node_key(&self.site, path)
     }
 
     /// May the agent change `node`? Own subtree never; otherwise the node
     /// must lie under one of `allowed` (on a segment boundary).
-    pub fn may_touch(&self, node: &str) -> Result<(), String> {
+    pub fn may_touch(&self, node: &str) -> Result<(), PolicyError> {
         if under(node, &self.own) {
-            return Err(format!("{node}: the agent may not change its own subtree"));
+            return Err(PolicyError::OwnChange(node.to_owned()));
         }
         if self.allowed.is_empty() {
-            return Err("allowed_prefixes is empty: this agent may not change anything".to_owned());
+            return Err(PolicyError::NothingAllowed);
         }
         if self.allowed.iter().any(|p| under(node, p)) {
             Ok(())
         } else {
-            Err(format!(
-                "{node} is outside allowed_prefixes {:?}",
-                self.allowed
-            ))
+            Err(PolicyError::OutsideChange {
+                node: node.to_owned(),
+                allowed: self.allowed.clone(),
+            })
         }
     }
 }
@@ -88,28 +89,32 @@ impl Policy {
     /// May the model read `node`? Only under `allowed_prefixes` or
     /// `wy/<site>/pub/**`, never the agent's own subtree. Checked in every
     /// read tool, whatever the token would allow (defence in depth).
-    pub fn may_read(&self, node: &str) -> Result<(), String> {
+    pub fn may_read(&self, node: &str) -> Result<(), PolicyError> {
         if under(node, &self.own) {
-            return Err(format!("{node}: the agent may not read its own subtree"));
+            return Err(PolicyError::OwnRead(node.to_owned()));
         }
         let public = format!("wy/{}/pub", self.site);
         if under(node, &public) || self.allowed.iter().any(|p| under(node, p)) {
             Ok(())
         } else {
-            Err(format!(
-                "{node} is outside allowed_prefixes {:?} and {public}/**: the agent may not read it",
-                self.allowed
-            ))
+            Err(PolicyError::OutsideRead {
+                node: node.to_owned(),
+                allowed: self.allowed.clone(),
+                public,
+            })
         }
     }
 }
 
-pub fn node_key(site: &str, path: &str) -> Result<String, String> {
+pub fn node_key(site: &str, path: &str) -> Result<String, PolicyError> {
     let p = path.trim().trim_matches('/');
     let root = format!("wy/{site}");
     let key = if p == "wy" || p.starts_with("wy/") {
         if p != root && !p.starts_with(&format!("{root}/")) {
-            return Err(format!("{p}: this agent serves site {site:?} only"));
+            return Err(PolicyError::OtherSite {
+                key: p.to_owned(),
+                site: site.to_owned(),
+            });
         }
         p.to_owned()
     } else if p.is_empty() {
@@ -119,9 +124,7 @@ pub fn node_key(site: &str, path: &str) -> Result<String, String> {
     };
     for seg in key.split('/') {
         if seg.is_empty() || seg.starts_with('~') || seg.contains(['*', '$', '?', '#']) {
-            return Err(format!(
-                "{key}: give a node key (no empty, `~…` or wildcard segments)"
-            ));
+            return Err(PolicyError::NotANode(key));
         }
     }
     Ok(key)
@@ -268,16 +271,18 @@ impl StepResult {
     }
 }
 
-/// The keys of a step in `~state` that are not part of what it does: left out of
-/// [`plan_hash`].
-pub const UNHASHED: [&str; 6] = [
-    "approval",
-    "check",
-    "warn",
-    "model_warn",
-    "reason",
-    "result",
-];
+wyrm_core::name_enum! {
+    /// The keys of a step in `~state` that are not part of what it does: left out of
+    /// [`plan_hash`].
+    pub enum Unhashed as "step key" without codec {
+        Approval => "approval",
+        Check => "check",
+        Warn => "warn",
+        ModelWarn => "model_warn",
+        Reason => "reason",
+        Result => "result",
+    }
+}
 
 impl PlanOp {
     /// The stricter of the value recorded at planning time and the current
@@ -351,7 +356,7 @@ impl PlanOp {
     }
 
     /// What the step does, as [`plan_hash`] covers it: [`to_value`](Self::to_value) without
-    /// the keys of [`UNHASHED`].
+    /// the keys of [`Unhashed`].
     fn hashed(&self, n: usize) -> BTreeMap<String, Value> {
         let mut m = self.run_format();
         m.insert("n".to_owned(), Value::UInt(n as u64));
@@ -367,13 +372,12 @@ impl PlanOp {
 
     /// The request body of a step that changes something, byte for byte as the run sends
     /// it: what a human approval may be bound to (claim `args`, spec 04).
-    pub fn request_payload(&self) -> Result<Vec<u8>, String> {
-        match self.op {
-            OpKind::Set => wyrm_client::set_payload(self.payload.clone()),
-            OpKind::Invoke => wyrm_client::invoke_payload(&self.payload),
-            _ => return Err("the step sends no request".into()),
-        }
-        .map_err(|e| e.to_string())
+    pub fn request_payload(&self) -> Result<Vec<u8>, PayloadError> {
+        Ok(match self.op {
+            OpKind::Set => wyrm_client::set_payload(self.payload.clone())?,
+            OpKind::Invoke => wyrm_client::invoke_payload(&self.payload)?,
+            _ => return Err(PayloadError::NoRequest),
+        })
     }
 
     /// One line for the log and the model: `set <node>`, `expect <node>`, `sleep 5 s`.
@@ -388,7 +392,7 @@ impl PlanOp {
 
 /// What an approval of a plan is bound to (`~state.plan_hash`, `approve {plan}`): the SHA-256
 /// (hex) of the canonical CBOR of the plan as `~state.plan` shows it, each step without the
-/// keys of [`UNHASHED`]. Two plans with the same hash send the same requests at the same
+/// keys of [`Unhashed`]. Two plans with the same hash send the same requests at the same
 /// levels, in the same order, with the same dependencies. The gateway and a client make the
 /// same hash from the `~state` they read, so an approval of another plan is refused.
 pub fn plan_hash(plan: &[PlanOp]) -> String {
@@ -501,45 +505,39 @@ pub fn suggestion_of(
     policy: &Policy,
     steps: usize,
     asker_reads: impl Fn(&str) -> bool,
-) -> Result<Suggestion, String> {
-    let input = crate::decode::suggest(input).map_err(|e| e.to_string())?;
+) -> Result<Suggestion, SuggestError> {
+    let input = crate::decode::suggest(input)?;
     let label = cut(&input.label, MAX_LABEL);
     if label.is_empty() {
-        return Err("`label` (text) is required".into());
+        return Err(SuggestError::Label);
     }
     let changes = match input.changes {
         None => 0,
         Some(n) if n <= 50 => n,
-        Some(_) => return Err("`changes` must be a number of changes, 0 to 50".into()),
+        Some(_) => return Err(SuggestError::Changes),
     };
     let step = match input.step {
         None => None,
         Some(n) if (1..=steps).contains(&n) => Some(n),
-        Some(_) => {
-            return Err(format!(
-                "`step` must be the number of a plan step (1..{steps})"
-            ))
-        }
+        Some(_) => return Err(SuggestError::Step(steps)),
     };
     let mut rows: Vec<Row> = Vec::new();
     let given = input.rows.unwrap_or_default();
     if given.len() > MAX_ROWS {
-        return Err(format!(
-            "`rows` must be an array of at most {MAX_ROWS} rows"
-        ));
+        return Err(SuggestError::Rows(MAX_ROWS));
     }
     for r in given {
         let key = policy.node_key(&r.path)?;
         policy.may_read(&key)?;
         if !asker_reads(&key) {
-            return Err(format!("{key}: the asker of this task may not read it"));
+            return Err(SuggestError::Asker(key));
         }
         if rows.iter().any(|x| x.key == key) {
-            return Err(format!("{key} is in two rows"));
+            return Err(SuggestError::Twice(key));
         }
         let label = cut(&r.label, MAX_LABEL);
         if label.is_empty() {
-            return Err("every row needs `path` and `label`".into());
+            return Err(SuggestError::Row);
         }
         rows.push(Row {
             key,
@@ -612,10 +610,12 @@ pub fn finding_of(
 ) -> Result<Finding, (Refused, String)> {
     let invalid = |e: String| (Refused::Invalid, e);
     let input = crate::decode::found(input).map_err(|e| invalid(e.to_string()))?;
-    let key = policy.node_key(&input.path).map_err(invalid)?;
+    let key = policy
+        .node_key(&input.path)
+        .map_err(|e| invalid(e.to_string()))?;
     policy
         .may_read(&key)
-        .map_err(|e| (Refused::OutsideRights, e))?;
+        .map_err(|e| (Refused::OutsideRights, e.to_string()))?;
     if !asker_reads(&key) {
         return Err((
             Refused::OutsideRights,
@@ -641,15 +641,12 @@ fn after_of(
     plan: &[PlanOp],
     op: OpKind,
     node: &str,
-) -> Result<Vec<usize>, String> {
+) -> Result<Vec<usize>, ProposeError> {
     if let Some(given) = given {
         let mut out = Vec::new();
         for &n in given {
             if !(1..=plan.len()).contains(&n) {
-                return Err(format!(
-                    "`after`: numbers of earlier steps (1..{}) are expected",
-                    plan.len()
-                ));
+                return Err(ProposeError::After(plan.len()));
             }
             if !out.contains(&n) {
                 out.push(n);
@@ -675,11 +672,11 @@ fn after_of(
 }
 
 /// A number of seconds the model gave as `k`, `default` when it gave none.
-fn seconds(given: Option<f64>, k: &str, default: f64) -> Result<f64, String> {
+fn seconds(given: Option<f64>, k: &'static str, default: f64) -> Result<f64, ProposeError> {
     match given {
         None => Ok(default),
         Some(s) if s >= 0.0 => Ok(s.min(MAX_STEP_WAIT_S)),
-        Some(_) => Err(format!("`{k}` must be a number of seconds")),
+        Some(_) => Err(ProposeError::Seconds(k)),
     }
 }
 
@@ -701,11 +698,19 @@ fn expect_test(input: &crate::decode::Propose) -> Value {
     Value::Map(m)
 }
 
+wyrm_core::name_enum! {
+    /// The limits of a point (`~meta.cfg`).
+    enum Limit as "limit" without codec {
+        Min => "min",
+        Max => "max",
+    }
+}
+
 /// A value at a limit of its point: the person should see it before approving.
 fn limit_warning(meta: &wyrm_core::NodeMeta, v: &Value) -> Option<String> {
     let x = v.as_f64()?;
-    ["min", "max"].into_iter().find_map(|k| {
-        let bound = meta.cfg_value(k)?.as_f64()?;
+    Limit::ALL.iter().find_map(|k| {
+        let bound = meta.cfg_value(k.name())?.as_f64()?;
         (x == bound).then(|| format!("the value {x} is at the point's {k} ({bound})"))
     })
 }
@@ -719,15 +724,13 @@ pub async fn check_proposal(
     policy: &Policy,
     plan: &[PlanOp],
     input: &Json,
-) -> Result<PlanOp, String> {
-    let input = crate::decode::propose(input).map_err(|e| e.to_string())?;
+) -> Result<PlanOp, ProposeError> {
+    let input = crate::decode::propose(input)?;
     let op = match input.op.as_str() {
-        "flow_apply" => {
-            return Err("flow_apply is not supported by this agent yet".into());
+        "flow_apply" => return Err(ProposeError::FlowApply),
+        other => {
+            OpKind::from_name(other).ok_or_else(|| ProposeError::UnknownOp(other.to_owned()))?
         }
-        other => OpKind::from_name(other).ok_or_else(|| {
-            format!("unknown op {other:?}; use set, invoke, wait, expect or sleep")
-        })?,
     };
     let reason = input
         .reason
@@ -762,7 +765,7 @@ pub async fn check_proposal(
             ..blank
         });
     }
-    let path = input.path.as_deref().ok_or("`path` (string) is required")?;
+    let path = input.path.as_deref().ok_or(ProposeError::Path)?;
     let node = policy.node_key(path)?;
     let after = after_of(input.after.as_deref(), plan, op, &node)?;
     if !op.changes() {
@@ -783,11 +786,8 @@ pub async fn check_proposal(
     policy.may_touch(&node)?;
     let action = match op {
         OpKind::Invoke => {
-            let a = input
-                .action
-                .clone()
-                .ok_or("`action` (string) is required")?;
-            wyrm_core::keyspace::validate_segment(&a).map_err(|e| e.to_string())?;
+            let a = input.action.clone().ok_or(ProposeError::Action)?;
+            wyrm_core::keyspace::validate_segment(&a)?;
             Some(a)
         }
         _ => None,
@@ -800,12 +800,12 @@ pub async fn check_proposal(
         Ok(m) => Some(m),
         // made by an earlier step: checked when it runs
         Err(e) if e.is(wyrm_core::Status::NotFound) && !after.is_empty() => None,
-        Err(e) => return Err(format!("{node}: {e}")),
+        Err(cause) => return Err(ProposeError::Meta { node, cause }),
     };
     let (payload, mut level, warn) = match (&meta, &action) {
         (Some(meta), None) => {
             let level = check::set_level(meta)?;
-            let v = input.value.clone().ok_or("`value` is required for set")?;
+            let v = input.value.clone().ok_or(ProposeError::Value)?;
             let v = check::coerce_enum(meta.ty, meta.enum_values.as_deref(), v);
             check::validate_value(meta, &v)?;
             let warn = limit_warning(meta, &v);
@@ -825,7 +825,7 @@ pub async fn check_proposal(
         // Unknown until the node exists: sent as given, at `write`. A node that then asks
         // for more refuses the step; the token never gives more than was approved.
         (None, None) => (
-            input.value.clone().ok_or("`value` is required for set")?,
+            input.value.clone().ok_or(ProposeError::Value)?,
             Perm::Write,
             None,
         ),
@@ -838,13 +838,10 @@ pub async fn check_proposal(
     // person at the step.
     let waits = waits_before(plan, plan.len() + 1, |_| false);
     if policy.mode.needs_approval(level) && waits > MAX_WAIT_BEFORE_APPROVAL_S {
-        return Err(format!(
-            "this step needs a person's approval, and an approval is good for a few minutes \
-             only: the waits before it add up to {waits} s (at most \
-             {MAX_WAIT_BEFORE_APPROVAL_S} s). Shorten the timeouts, put the step before the \
-             waits, or end the plan before this step and tell the person to ask for the rest \
-             as a follow-up when this plan is done"
-        ));
+        return Err(ProposeError::Waits {
+            waits,
+            max: MAX_WAIT_BEFORE_APPROVAL_S,
+        });
     }
     Ok(PlanOp {
         node,
@@ -887,7 +884,7 @@ pub fn definitions() -> Json {
          "input_schema": {"type": "object", "properties": {"section": {"type": "string"}}}},
         {"name": "propose", "description": "Add one step to the task plan. It is NOT executed now: it is checked against ~meta (type, enum, min/max, action schema) and the agent's allowed_prefixes, then shown to a human who approves the steps they want. op=set needs `value`; op=invoke needs `action` and `args`. Prove the plan with steps that only read and need no approval: op=wait (until the node `path` exists), op=expect (until the value of `path` is `equals`, or within `min`/`max`, or `changes`; none of them: any value), op=sleep (`seconds`). The answer is {ok, n, check, warn?}: `check` is `now` (checked against the live tree) or `at_run` (the node does not exist yet; an earlier step makes it); show `warn` to the person. An error result means the step was not added; fix it or explain why it is impossible. Read the node with node_meta first.",
          "input_schema": {"type": "object", "properties": {
-            "op": {"type": "string", "enum": ["set", "invoke", "wait", "expect", "sleep"]},
+            "op": {"type": "string", "enum": OpKind::NAMES},
             "path": path,
             "value": {"description": "New value for op=set (enum by name or index; binary as {\"$bytes\": \"<base64>\"})."},
             "action": {"type": "string", "description": "Action name for op=invoke."},
@@ -929,6 +926,41 @@ pub fn definitions() -> Json {
     ])
 }
 
+wyrm_core::name_enum! {
+    /// The tools the model is offered ([`definitions`]), by the name it calls them.
+    pub enum Tool as "tool" without codec {
+        TreeList => "tree_list",
+        TreeResolve => "tree_resolve",
+        NodeMeta => "node_meta",
+        ValueGet => "value_get",
+        Profiles => "profiles",
+        FlowGet => "flow_get",
+        FlowValidate => "flow_validate",
+        Spec => "spec",
+        Propose => "propose",
+        Suggest => "suggest",
+        Found => "found",
+        AskUser => "ask_user",
+    }
+}
+
+impl Tool {
+    /// The tool plans or asks: not offered after a run.
+    pub fn plans(self) -> bool {
+        matches!(self, Tool::Propose | Tool::AskUser)
+    }
+}
+
+/// The tool a definition of [`definitions`] is of.
+fn tool_of(definition: &Json) -> Option<Tool> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        name: String,
+    }
+    let n: Named = serde::Deserialize::deserialize(definition).ok()?;
+    Tool::from_name(&n.name)
+}
+
 /// The tools of the turn after a run stopped: the read tools, `found` and `suggest`.
 /// Nothing is planned there and nobody is asked.
 pub fn review_definitions() -> Json {
@@ -938,7 +970,7 @@ pub fn review_definitions() -> Json {
             .map(Vec::as_slice)
             .unwrap_or(&[])
             .iter()
-            .filter(|t| t["name"] != "propose" && t["name"] != "ask_user")
+            .filter(|t| !tool_of(t).is_some_and(Tool::plans))
             .cloned()
             .collect(),
     )
@@ -965,17 +997,17 @@ fn err(e: impl std::fmt::Display) -> String {
 
 impl Reader<'_> {
     /// Run tool `name`; `None` if it is not a read-only tool.
-    pub async fn call(&self, name: &str, input: &Json) -> Option<Out> {
-        Some(match name {
-            "tree_list" => self.tree_list(input).await,
-            "tree_resolve" => self.tree_resolve(input).await,
-            "node_meta" => self.node_meta(input).await,
-            "value_get" => self.value_get(input).await,
-            "profiles" => self.profiles(input).await,
-            "flow_get" => self.flow_get(input).await,
-            "flow_validate" => self.flow_validate(input).await,
-            "spec" => read_in(input).map(|i| spec(&i)),
-            _ => return None,
+    pub async fn call(&self, tool: Tool, input: &Json) -> Option<Out> {
+        Some(match tool {
+            Tool::TreeList => self.tree_list(input).await,
+            Tool::TreeResolve => self.tree_resolve(input).await,
+            Tool::NodeMeta => self.node_meta(input).await,
+            Tool::ValueGet => self.value_get(input).await,
+            Tool::Profiles => self.profiles(input).await,
+            Tool::FlowGet => self.flow_get(input).await,
+            Tool::FlowValidate => self.flow_validate(input).await,
+            Tool::Spec => read_in(input).map(|i| spec(&i)),
+            Tool::Propose | Tool::Suggest | Tool::Found | Tool::AskUser => return None,
         })
     }
 
@@ -1041,7 +1073,7 @@ impl Reader<'_> {
         Ok(j)
     }
 
-    async fn get_one(&self, key: &str, ptok: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
+    async fn get_one(&self, key: &str, ptok: Option<Vec<u8>>) -> Result<Vec<u8>, ReadError> {
         let att = Attachment {
             ptok,
             ..Default::default()
@@ -1051,32 +1083,35 @@ impl Reader<'_> {
             .session()
             .get(key)
             .timeout(self.timeout)
-            .attachment(wyrm_core::codec::to_vec(&att).map_err(err)?)
+            .attachment(wyrm_core::codec::to_vec(&att)?)
             .await
-            .map_err(err)?;
+            .map_err(ReadError::Get)?;
         let reply = rx
             .recv_async()
             .await
-            .map_err(|_| format!("{key}: no reply"))?;
-        let s = reply.result().map_err(|e| {
-            format!(
-                "{key}: {}",
-                String::from_utf8_lossy(&e.payload().to_bytes())
-            )
+            .map_err(|_closed| ReadError::NoReply(key.to_owned()))?;
+        let s = reply.result().map_err(|e| ReadError::Reply {
+            key: key.to_owned(),
+            text: String::from_utf8_lossy(&e.payload().to_bytes()).into_owned(),
         })?;
         let att: Attachment = match s.attachment() {
-            Some(a) => wyrm_core::codec::from_slice(&a.to_bytes()).map_err(err)?,
+            Some(a) => wyrm_core::codec::from_slice(&a.to_bytes())?,
             None => Attachment::default(),
         };
-        if let Some(st) = att.status.filter(|s| s.group() == StatusGroup::Error) {
-            return Err(format!("{key}: {st:?} {}", att.err.unwrap_or_default()));
+        if let Some(status) = att.status.filter(|s| s.group() == StatusGroup::Error) {
+            return Err(ReadError::Status {
+                key: key.to_owned(),
+                status,
+                message: att.err.unwrap_or_default(),
+            });
         }
         Ok(s.payload().to_bytes().to_vec())
     }
 
-    pub async fn read_val(&self, node: &str) -> Result<Sample, String> {
-        let p = self.get_one(&format!("{node}/~val"), None).await?;
-        wyrm_core::codec::from_slice(&p).map_err(|e| format!("{node}/~val: {e}"))
+    pub async fn read_val(&self, node: &str) -> Result<Sample, ReadError> {
+        let key = format!("{node}/~val");
+        let p = self.get_one(&key, None).await?;
+        wyrm_core::codec::from_slice(&p).map_err(|cause| ReadError::Payload { key, cause })
     }
 
     async fn value_get(&self, input: &Json) -> Out {
@@ -1106,9 +1141,9 @@ impl Reader<'_> {
                             }
                             j
                         }
-                        Err(e) => json!({ "error": e }),
+                        Err(e) => json!({ "error": e.to_string() }),
                     },
-                    Err(e) => json!({ "error": e }),
+                    Err(e) => json!({ "error": e.to_string() }),
                 };
             out.insert(path.to_owned(), r);
         }
@@ -1165,7 +1200,7 @@ impl Reader<'_> {
             .read_val(&node)
             .await
             .map(|s| sample_to_json(&s))
-            .unwrap_or_else(|e| json!({ "error": e }));
+            .unwrap_or_else(|e| json!({ "error": e.to_string() }));
         Ok(json!({ "id": id, "state": state, "def": wyrm_mcp::json::value_to_json(&def) }))
     }
 

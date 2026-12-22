@@ -18,6 +18,7 @@ use crate::seal::{open_aad, seal_aad};
 use std::io::Write;
 use std::path::PathBuf;
 use tracing::{info, warn};
+use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::Value;
 
 /// Name of the link secret that seals the stored tree (not a valid name for
@@ -108,17 +109,14 @@ impl Persist {
                 self.aad.as_bytes(),
                 buf.strip_prefix(MAGIC.as_slice())?,
             )?);
-            let Value::Map(mut m) = wyrm_core::codec::from_slice::<Value>(&plain).ok()? else {
-                return None;
-            };
-            Some((m.remove("boot")?, m.remove("tree")?))
+            parse_stored(wyrm_core::codec::from_slice::<Value>(&plain).ok()?).ok()
         })();
         match opened {
             None => {
                 warn!(file = %self.path.display(), "stored tree does not open (other key or tampered): bootstrap params used");
                 None
             }
-            Some((Value::Bytes(b), tree)) if b == self.boot => Some(tree),
+            Some((boot, tree)) if boot == self.boot => Some(tree),
             Some(_) => {
                 info!(file = %self.path.display(), "bootstrap params changed: stored tree replaced");
                 None
@@ -127,34 +125,64 @@ impl Persist {
     }
 
     /// Seal and write `tree` (temp file, fsync, rename).
-    pub(crate) fn save(&self, tree: &Value) -> Result<(), String> {
+    pub(crate) fn save(&self, tree: &Value) -> Result<(), SaveError> {
         let mut m = std::collections::BTreeMap::new();
         m.insert("boot".to_owned(), Value::Bytes(self.boot.to_vec()));
         m.insert("tree".to_owned(), tree.clone());
-        let plain = zeroize::Zeroizing::new(
-            wyrm_core::codec::to_vec(&Value::Map(m)).map_err(|e| e.to_string())?,
-        );
-        let sealed = seal_aad(&self.key, self.aad.as_bytes(), &plain).map_err(|e| e.to_string())?;
+        let plain = zeroize::Zeroizing::new(wyrm_core::codec::to_vec(&Value::Map(m))?);
+        let sealed = seal_aad(&self.key, self.aad.as_bytes(), &plain)?;
         let tmp = self.path.with_extension("tmp");
         {
             let mut o = std::fs::OpenOptions::new();
             o.write(true).create(true).truncate(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-            let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
-            f.write_all(MAGIC).map_err(|e| e.to_string())?;
-            f.write_all(&sealed).map_err(|e| e.to_string())?;
-            f.sync_all().map_err(|e| e.to_string())?;
+            let mut f = o.open(&tmp)?;
+            f.write_all(MAGIC)?;
+            f.write_all(&sealed)?;
+            f.sync_all()?;
         }
-        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &self.path)?;
         // the rename is durable only with its directory (a directory handle syncs on
         // unix; Windows opens none and needs none)
         #[cfg(unix)]
         if let Some(dir) = self.path.parent() {
             std::fs::File::open(dir)
                 .and_then(|d| d.sync_all())
-                .map_err(|e| format!("{}: {e}", dir.display()))?;
+                .map_err(|error| SaveError::Dir {
+                    dir: dir.to_owned(),
+                    error,
+                })?;
         }
         Ok(())
     }
+}
+
+/// The stored record `{boot, tree}`: the digest of the bootstrap params the
+/// tree was saved under, and the tree.
+fn parse_stored(v: Value) -> Result<([u8; 32], Value), DecodeError> {
+    let mut r = Record::new(v)?;
+    let boot = r.req_with("boot", decode::byte_array::<32>)?;
+    let tree = r
+        .present("tree")
+        .ok_or_else(|| DecodeError::new("tree", decode::Fault::Missing))?;
+    Ok((boot, tree))
+}
+
+/// Why the tree was not saved.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SaveError {
+    #[error("{0}")]
+    Encode(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Seal(#[from] crate::seal::SealError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// The directory that holds the renamed file did not sync.
+    #[error("{}: {error}", dir.display())]
+    Dir {
+        dir: PathBuf,
+        #[source]
+        error: std::io::Error,
+    },
 }

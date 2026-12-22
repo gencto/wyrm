@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use wyrm_core::keyspace;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Sample, Status, Value};
 
-use crate::{AppError, ConnId, Host, Level, ReqId, SubId, TimerId};
+use crate::{AppError, ConnId, Dot, Host, Level, ReqId, SubId, TimerId};
 
 fn exhausted(what: &str) -> AppError {
     AppError::new(Status::ResourceExhausted, what)
@@ -34,7 +34,7 @@ pub fn store_cost(key_len: usize, value_len: usize) -> u64 {
 
 /// An action name: one key segment, not `.` or `..` (it becomes `~act/<name>`).
 pub fn check_action_name(name: &str) -> Result<(), AppError> {
-    if matches!(name, "." | "..") || keyspace::validate_segment(name).is_err() {
+    if Dot::from_name(name).is_some() || keyspace::validate_segment(name).is_err() {
         return Err(AppError::new(
             Status::InvalidParameter,
             format!("{name:?} is not an action name (one key segment)"),
@@ -301,7 +301,7 @@ impl BufferHost {
                 ))
             }
         };
-        let plain = |seg: &str| !matches!(seg, "." | "..") && !seg.contains(['*', '$']);
+        let plain = |seg: &str| Dot::from_name(seg).is_none() && !seg.contains(['*', '$']);
         if rest.is_empty() || keyspace::validate_path(rest).is_err() || !rest.split('/').all(plain)
         {
             return Err(AppError::new(

@@ -207,22 +207,46 @@ fn hash16(parts: &[&str]) -> String {
     wyrm_core::hex::encode(&h.finish()[..8])
 }
 
+/// Why the files of a connection are not ready: the step that failed, with
+/// the text of the file helper or of the library.
+#[derive(Debug, thiserror::Error)]
+pub enum PkiError {
+    /// A directory or a file of the store; `what` names it.
+    #[error("{what}: {error}")]
+    Io {
+        what: &'static str,
+        error: std::io::Error,
+    },
+    /// The application's own certificate and key: given as PEM, or generated.
+    #[error("{0}")]
+    Own(String),
+    #[error("server_cert_pem: not a PEM certificate")]
+    PinNotPem,
+    #[error("server_cert_pem: {0}")]
+    Pin(String),
+    /// The trust store's directories and files.
+    #[error("{0}")]
+    Store(String),
+    #[error("the trust store keeps no file, so no first use: {0}")]
+    NoFirstUse(String),
+}
+
 /// Prepare the files of one connection under `root`. Blocking (file I/O,
 /// RSA key generation on first use): run it off the async workers.
-pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
-    let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
+pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, PkiError> {
+    let io = |what: &'static str, error: std::io::Error| PkiError::Io { what, error };
     fs::create_dir_all(root).map_err(|e| io("pki directory", e))?;
     let (cert, key, lease) = match r.own {
         Some((cert_pem, key_pem)) => {
-            let lease = own_from_pem(root, cert_pem, key_pem)?;
+            let lease = own_from_pem(root, cert_pem, key_pem).map_err(PkiError::Own)?;
             (lease.cert.clone(), lease.key.clone(), Some(lease))
         }
         None => {
-            let (cert, key) = generated(root, r.application_uri)?;
+            let (cert, key) = generated(root, r.application_uri).map_err(PkiError::Own)?;
             (cert, key, None)
         }
     };
-    let x509 = CertificateStore::read_cert(&cert)?;
+    let x509 = CertificateStore::read_cert(&cert).map_err(PkiError::Own)?;
     let thumbprint = x509.thumbprint().as_hex_string();
 
     let trust = match r.trust {
@@ -239,18 +263,17 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
     fs::create_dir_all(&rejected).map_err(|e| io("rejected directory", e))?;
     let trust_unknown = match r.trust {
         Trust::Pin(pem) => {
-            let pin = X509::from_pem(pem.as_bytes())
-                .map_err(|X509Error| "server_cert_pem: not a PEM certificate".to_owned())?;
+            let pin = X509::from_pem(pem.as_bytes()).map_err(|X509Error| PkiError::PinNotPem)?;
             let name = CertificateStore::cert_file_name(&pin);
             // Only the pin is trusted; the rejected list is checked first,
             // so the pin leaves it.
-            clear_dir(&trusted)?;
+            clear_dir(&trusted).map_err(PkiError::Store)?;
             let was_rejected = rejected.join(&name);
             fs::remove_file(&was_rejected)
                 .or_else(wyrm_core::files::gone_ok)
                 .map_err(|e| io("rejected certificate", e))?;
-            let der = pin.to_der().map_err(|e| format!("server_cert_pem: {e}"))?;
-            write_file(&trusted.join(&name), &der, false)?;
+            let der = pin.to_der().map_err(|e| PkiError::Pin(e.to_string()))?;
+            write_file(&trusted.join(&name), &der, false).map_err(PkiError::Store)?;
             false
         }
         Trust::FirstUse => {
@@ -258,9 +281,9 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
             if !marker.is_file() {
                 // No session yet: what an earlier attempt stored is not
                 // trusted (see the module doc).
-                clear_dir(&trusted)?;
+                clear_dir(&trusted).map_err(PkiError::Store)?;
             }
-            let empty = dir_is_empty(&trusted)?;
+            let empty = dir_is_empty(&trusted).map_err(PkiError::Store)?;
             if empty {
                 // a marker that stayed would trust whatever comes first, unrecorded
                 fs::remove_file(&marker)
@@ -268,8 +291,7 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
                     .map_err(|e| io("first-use marker", e))?;
                 // a first use is kept or it does not happen: the store must take a
                 // file now, before anything is sent to the server
-                write_file(&store.join(TOFU_PENDING), b"", false)
-                    .map_err(|e| format!("the trust store keeps no file, so no first use: {e}"))?;
+                write_file(&store.join(TOFU_PENDING), b"", false).map_err(PkiError::NoFirstUse)?;
             }
             empty
         }
@@ -289,19 +311,23 @@ pub fn prepare(root: &Path, r: &Request<'_>) -> Result<Prepared, String> {
 /// key or certificate is written, only the empty trust directories the
 /// library wants. One directory per process, made new (mode 0700) under the
 /// temp directory with a name no other user can take first.
-pub fn plain_store() -> Result<PathBuf, String> {
+pub fn plain_store() -> Result<PathBuf, PkiError> {
     static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
     let mut dir = DIR.lock().unwrap_or_else(|p| p.into_inner());
     let d = match dir.as_ref().filter(|d| d.is_dir()) {
         Some(d) => d.clone(),
         None => {
-            let d = new_private_dir(&std::env::temp_dir(), "wyrm-opcua-none")?;
+            let d = new_private_dir(&std::env::temp_dir(), "wyrm-opcua-none")
+                .map_err(PkiError::Store)?;
             *dir = Some(d.clone());
             d
         }
     };
     for sub in ["trusted", "rejected"] {
-        fs::create_dir_all(d.join(sub)).map_err(|e| format!("pki directory: {e}"))?;
+        fs::create_dir_all(d.join(sub)).map_err(|error| PkiError::Io {
+            what: "pki directory",
+            error,
+        })?;
     }
     Ok(d)
 }
@@ -701,6 +727,7 @@ pub fn trust_rejected(store: &Path, thumbprint: &str) -> Result<bool, StoreError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opcua::crypto::{ApplicationCertificateKind, CertificateStoreConfig};
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("wyrm-opcua-pki-{}-{name}", std::process::id()));
@@ -739,14 +766,17 @@ mod tests {
         assert!(PrivateKey::from_pem(pem.as_bytes()).is_ok());
         assert!(CertificateStore::read_cert(&cert).is_ok());
         // the library reads them as its own
-        let (store, c, k) = CertificateStore::new_with_x509_data(
+        let store = CertificateStore::new(
             &root.join("store"),
-            false,
-            Some(&cert),
-            Some(&key),
-            None::<X509Data>,
+            CertificateStoreConfig::default().certificate_path(
+                ApplicationCertificateKind::RSA,
+                &cert,
+                &key,
+            ),
         );
-        assert!(c.is_some() && k.is_some());
+        assert!(store
+            .read_own_key_pair(ApplicationCertificateKind::RSA)
+            .is_ok());
         drop(store);
         // made once
         let again = generated(&root, "urn:t").unwrap();
@@ -847,7 +877,7 @@ mod tests {
         let again = prepare(&root, &req);
         fs::set_permissions(&p.store, fs::Permissions::from_mode(0o700)).unwrap();
         let e = again.expect_err("no first use without a store that keeps files");
-        assert!(e.contains("keeps no file"), "{e}");
+        assert!(matches!(e, PkiError::NoFirstUse(_)), "{e}");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -869,7 +899,16 @@ mod tests {
         // a marker that is not a file: no session counted, and it cannot go
         fs::create_dir_all(p.store.join(TOFU_OK).join("x")).unwrap();
         let e = prepare(&root, &req).expect_err("the marker stays");
-        assert!(e.contains("first-use marker"), "{e}");
+        assert!(
+            matches!(
+                e,
+                PkiError::Io {
+                    what: "first-use marker",
+                    ..
+                }
+            ),
+            "{e}"
+        );
         fs::remove_dir_all(p.store.join(TOFU_OK)).unwrap();
         // an entry of trusted/ that cannot go
         fs::create_dir_all(p.store.join("trusted").join("stuck").join("x")).unwrap();

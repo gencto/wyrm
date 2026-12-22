@@ -29,28 +29,31 @@ pub const MAX_MESSAGE: usize = 65_507;
 /// [`MAX_MESSAGE`] for msgMaxSize, an INTEGER.
 const MAX_MESSAGE_FIELD: u16 = 65_507;
 
-/// Error status names (RFC 3416), by value.
-pub const ERROR_NAMES: [&str; 19] = [
-    "noError",
-    "tooBig",
-    "noSuchName",
-    "badValue",
-    "readOnly",
-    "genErr",
-    "noAccess",
-    "wrongType",
-    "wrongLength",
-    "wrongEncoding",
-    "wrongValue",
-    "noCreation",
-    "inconsistentValue",
-    "resourceUnavailable",
-    "commitFailed",
-    "undoFailed",
-    "authorizationError",
-    "notWritable",
-    "inconsistentName",
-];
+wyrm_core::name_enum! {
+    /// The error statuses of RFC 3416 by their names, in the order of
+    /// their values (0…18).
+    pub enum ErrorStatus as "error status" without codec {
+        NoError => "noError",
+        TooBig => "tooBig",
+        NoSuchName => "noSuchName",
+        BadValue => "badValue",
+        ReadOnly => "readOnly",
+        GenErr => "genErr",
+        NoAccess => "noAccess",
+        WrongType => "wrongType",
+        WrongLength => "wrongLength",
+        WrongEncoding => "wrongEncoding",
+        WrongValue => "wrongValue",
+        NoCreation => "noCreation",
+        InconsistentValue => "inconsistentValue",
+        ResourceUnavailable => "resourceUnavailable",
+        CommitFailed => "commitFailed",
+        UndoFailed => "undoFailed",
+        AuthorizationError => "authorizationError",
+        NotWritable => "notWritable",
+        InconsistentName => "inconsistentName",
+    }
+}
 
 pub const TOO_BIG: i32 = 1;
 pub const NO_SUCH_NAME: i32 = 2;
@@ -63,8 +66,8 @@ pub const AUTHORIZATION_ERROR: i32 = 16;
 pub fn error_name(status: i32) -> String {
     usize::try_from(status)
         .ok()
-        .and_then(|i| ERROR_NAMES.get(i))
-        .map_or_else(|| format!("error {status}"), |n| (*n).to_owned())
+        .and_then(|i| ErrorStatus::ALL.get(i))
+        .map_or_else(|| format!("error {status}"), |e| e.name().to_owned())
 }
 
 /// A v2 PDU. For GetBulk, `error_status` is `non-repeaters` and

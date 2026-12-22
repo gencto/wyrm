@@ -1511,7 +1511,8 @@ fn release_index_refuses_what_does_not_verify() {
     assert!(!d.join("index.json").exists());
     ok(&["sign", &r2], Some(&seed));
     ok(&["verify", &r2, "--key", &public], None);
-    refused(&["verify", &r2], "no release key is pinned");
+    // without `--key` only the project's built-in key counts, and it did not sign this
+    refused(&["verify", &r2], "pinned release key");
     // an index is started on purpose only
     refused(&["index", "--key", &public, &r2, "index.json"], "--new");
     let said = ok(&new, None);

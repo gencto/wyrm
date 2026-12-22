@@ -20,8 +20,29 @@ use crate::args::{AddQuery, ConvertDsa, EditQuery, Explain, GetTable, Import, Ru
 use wyrm_core::{ActionMeta, NodeMeta, Perm, TypeCode, Value};
 
 pub const STATS: &str = "stats";
-/// The counters under `stats/`.
-pub const STAT_NAMES: [&str; 5] = ["queries", "rows", "lists", "subscriptions", "sink_calls"];
+wyrm_core::name_enum! {
+    /// The counters under `stats/`.
+    pub enum Stat as "counter" without codec {
+        Queries => "queries",
+        Rows => "rows",
+        Lists => "lists",
+        Subscriptions => "subscriptions",
+        SinkCalls => "sink_calls",
+    }
+}
+
+impl Stat {
+    /// The counter's place in a row of all of them.
+    pub fn index(self) -> usize {
+        match self {
+            Stat::Queries => 0,
+            Stat::Rows => 1,
+            Stat::Lists => 2,
+            Stat::Subscriptions => 3,
+            Stat::SinkCalls => 4,
+        }
+    }
+}
 /// Nodes one query takes: the folder, `table`, `enabled`.
 pub const NODES_PER_QUERY: usize = 3;
 
@@ -33,7 +54,7 @@ pub fn enabled(q: &str) -> String {
     format!("{q}/enabled")
 }
 
-pub fn stat(n: &str) -> String {
+pub fn stat(n: Stat) -> String {
     format!("{STATS}/{n}")
 }
 
@@ -143,13 +164,13 @@ pub fn stats_meta() -> NodeMeta {
     NodeMeta::folder().display("Statistics")
 }
 
-pub fn stat_meta(n: &str) -> NodeMeta {
+pub fn stat_meta(n: Stat) -> NodeMeta {
     let d = match n {
-        "queries" => "Queries",
-        "rows" => "Rows",
-        "lists" => "Lists",
-        "subscriptions" => "Subscriptions",
-        _ => "Sink calls",
+        Stat::Queries => "Queries",
+        Stat::Rows => "Rows",
+        Stat::Lists => "Lists",
+        Stat::Subscriptions => "Subscriptions",
+        Stat::SinkCalls => "Sink calls",
     };
     NodeMeta::leaf(TypeCode::Number).display(d)
 }

@@ -561,20 +561,29 @@ pub fn single_stream(endpoint: &str) -> String {
 /// (`dataflows/<id>/~val`, not its nodes) and each external link (a responder of spec 05
 /// need not answer `~val`).
 pub(crate) fn val_storages(site: &str, external: &[String]) -> String {
-    let mut storages = serde_json::Map::new();
-    let mut add = |name: String, key_expr: String| {
-        storages.insert(
-            name,
-            serde_json::json!({ "key_expr": key_expr, "volume": "memory" }),
-        );
-    };
-    add("sys".into(), format!("wy/{site}/sys/**/~val"));
-    add("flows".into(), format!("wy/{site}/dataflows/*/~val"));
+    let storages: serde_json::Map<String, serde_json::Value> = val_storage_keys(site, external)
+        .into_iter()
+        .map(|(name, key_expr)| {
+            (
+                name,
+                serde_json::json!({ "key_expr": key_expr, "volume": "memory" }),
+            )
+        })
+        .collect();
+    serde_json::json!({ "storages": storages }).to_string()
+}
+
+/// Each storage of [`val_storages`]: its name and its key expression.
+pub(crate) fn val_storage_keys(site: &str, external: &[String]) -> Vec<(String, String)> {
+    let mut keys = vec![
+        ("sys".to_owned(), format!("wy/{site}/sys/**/~val")),
+        ("flows".to_owned(), format!("wy/{site}/dataflows/*/~val")),
+    ];
     for (i, id) in external.iter().enumerate() {
-        add(
+        keys.push((
             format!("ext{i}"),
             format!("wy/{site}/downstream/{id}/**/~val"),
-        );
+        ));
     }
-    serde_json::json!({ "storages": storages }).to_string()
+    keys
 }

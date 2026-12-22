@@ -49,6 +49,7 @@ SignInData signInData(
   bool local = false,
   LocalAccounts accounts = LocalAccounts.adminsOnly,
   PasswordRefusal? refusal,
+  List<String> newer = const [],
 }) {
   final ssoOnly = stage == SignInStage.ssoOnly;
   return SignInData(
@@ -72,6 +73,7 @@ SignInData signInData(
         (stage == SignInStage.ldapDown
             ? const DirectoryDown(label: 'CORP', seconds: 5)
             : null),
+    newer: newer.lock,
   );
 }
 
@@ -87,6 +89,7 @@ Widget signIn({
   SignInData? data,
   SignInTaps? taps,
   UnlockData? unlock,
+  OfferData? offer,
 }) {
   final asked = stage == SignInStage.asked;
   return LogInScreen(
@@ -113,6 +116,7 @@ Widget signIn({
             refusal: refusal,
           ),
       unlock: unlock,
+      offer: offer,
       ssoWait: stage == SignInStage.waiting
           ? const SsoWaitData(
               label: _entra,

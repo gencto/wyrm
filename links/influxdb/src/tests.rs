@@ -106,7 +106,7 @@ fn params_are_checked() {
     let with = |k: &str, v: Value| {
         let mut c = cfg(8086);
         c.insert(k.into(), v);
-        Influx::check(&c).unwrap_err()
+        Influx::check(&c).unwrap_err().to_string()
     };
     // a null number is refused, not read as the default
     assert!(with("timeout_ms", Value::Null).contains("timeout_ms"));
@@ -122,7 +122,7 @@ fn params_are_checked() {
     c.insert("insecure_plaintext".into(), Value::Bool(true));
     assert!(Influx::check(&c).is_ok());
     c.remove("org");
-    assert!(Influx::check(&c).unwrap_err().contains("org"));
+    assert!(Influx::check(&c).unwrap_err().to_string().contains("org"));
 }
 
 #[test]
@@ -277,4 +277,46 @@ fn the_app_moves_a_batch_from_the_sink_to_influxdb() {
     assert_eq!(got.len(), 1);
     assert!(got[0].head.contains("Authorization: Token tok"));
     assert_eq!(got[0].body.lines().count(), 2, "{}", got[0].body);
+}
+
+/// The text an operator reads for each refusal.
+#[test]
+fn refusals_say_what_they_said() {
+    let said = |k: &str, v: Value| {
+        let mut c = cfg(8086);
+        match v {
+            Value::Null => c.remove(k),
+            v => c.insert(k.into(), v),
+        };
+        Influx::check(&c).unwrap_err().to_string()
+    };
+    assert_eq!(said("url", Value::Null), "params.url: https://host[:port]");
+    assert_eq!(
+        said("org", Value::from(" ")),
+        "params.org: the organization"
+    );
+    assert_eq!(said("bucket", Value::Null), "params.bucket: the bucket");
+    assert_eq!(said("org", Value::UInt(1)), "params.org: expected text");
+    assert_eq!(
+        said("url", Value::from("http://10.0.0.5:8086")),
+        "params.url: http://10.0.0.5:8086 sends the token in the clear; use https://, or \
+         insecure_plaintext"
+    );
+    assert_eq!(
+        said("url", Value::from("ftp://h")),
+        "the URL must start with http:// or https://"
+    );
+    assert_eq!(
+        said("timeout_ms", Value::UInt(5)),
+        "params.timeout_ms: 100 to 60000"
+    );
+    assert_eq!(
+        said("timeout_ms", Value::from("x")),
+        "params.timeout_ms: 100 to 60000 (expected a number)"
+    );
+    assert_eq!(
+        said("measurement", Value::from("#m")),
+        "params.measurement: not empty, not starting with # or _"
+    );
+    assert_eq!(said("oops", Value::UInt(1)), "params.oops: unknown");
 }

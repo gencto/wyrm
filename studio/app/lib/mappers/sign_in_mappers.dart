@@ -60,7 +60,8 @@ String? _label(IList<SignInMethod> methods, String? id) =>
     methods.where((m) => m.id == id).firstOrNull?.label;
 
 /// The button of the OpenID Connect method [m], with what its last
-/// attempt for [purpose] left (a failure, a start in flight).
+/// attempt for [purpose] left (a failure) or is doing: busy from the start
+/// until it ends, waiting while the browser is open.
 SsoMethodData ssoMethodDataOf(
   Selectors r,
   SignInMethod m, {
@@ -73,7 +74,9 @@ SsoMethodData ssoMethodDataOf(
     label: m.label,
     icon: m.mark.icon,
     problem: mine ? attempt.failure?.sso : null,
-    busy: mine && attempt.step == null && r.waiting.startSso,
+    busy: mine && (attempt.step != null || r.waiting.startSso),
+    waiting: mine && attempt.step != null,
+    canReopen: mine && attempt.step != null && attempt.url != null,
   );
 }
 
@@ -120,10 +123,17 @@ SignInData? signInDataOf(Selectors r) {
     local: r.session.localMode.accounts,
     directory: directory == localMethod ? null : directory,
     // Where the gateway has directories the state chooses; where it has
-    // none the form opens by the link, or as it was left last time.
+    // none the form opens by the link, or as it was left last time. With
+    // no button either (every method is of a kind this Studio does not
+    // know) there is no link: the form is open.
     localOpen: directory == null
-        ? picked == localMethod
+        ? picked == localMethod ||
+              !methods.any((m) => m.kind == SignInMethodKind.oidc)
         : directory == localMethod,
+    newer: [
+      for (final m in methods)
+        if (m.kind == SignInMethodKind.unknown) m.label,
+    ].lock,
     refusal: switch (r.login.failure) {
       .directoryUnreachable => DirectoryDown(
         label:

@@ -110,6 +110,11 @@ impl<L: Link> TestHarness<L> {
         &self.session
     }
 
+    /// The running link's handle (its trust list: `set_trust`, `withhold_trust`).
+    pub fn handle(&self) -> &LinkHandle<L> {
+        self.handle.as_ref().expect("running")
+    }
+
     pub fn key(&self, path: &str, suffix: &str) -> String {
         self.ctx().key(path, suffix)
     }

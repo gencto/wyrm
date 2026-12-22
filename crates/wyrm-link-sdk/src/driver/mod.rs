@@ -22,6 +22,7 @@ use crate::error::LinkError;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
+use wyrm_core::named::Named;
 use wyrm_core::{ActionMeta, NodeMeta, Value};
 
 /// Point name within its device.
@@ -89,8 +90,67 @@ pub enum Outcome {
     Timeout,
     /// An I/O or protocol error (neither a timeout nor an exception).
     Error,
-    /// A driver event counted in one of [`Driver::DIAG_EXTRA`] (not a request).
-    Count(&'static str),
+    /// A driver event counted in one of [`Driver::DIAG_EXTRA`] (not a
+    /// request): [`Outcome::count`].
+    Count(Counter),
+}
+
+impl Outcome {
+    /// One event of the driver's own counter `counter`, a name of the set
+    /// its [`Driver::DIAG_EXTRA`] declares.
+    pub fn count<E: Named>(counter: E) -> Self {
+        Outcome::Count(Counter {
+            set: E::NAMES,
+            slot: counter.index(),
+        })
+    }
+
+    /// Whether this is one event of the driver's own counter `counter`.
+    pub fn counts<E: Named>(&self, counter: E) -> bool {
+        *self == Outcome::count(counter)
+    }
+}
+
+/// One of a driver's own diagnostics counters, made from a name of its set
+/// by [`Outcome::count`] and by nothing else: the set and the name's place
+/// in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counter {
+    set: &'static [&'static str],
+    slot: usize,
+}
+
+impl Counter {
+    /// The counter's leaf name.
+    pub fn name(self) -> &'static str {
+        self.set.get(self.slot).copied().unwrap_or_default()
+    }
+
+    /// The counter's place among the counters `of`; `None` for a counter of
+    /// another set.
+    pub(crate) fn slot_in(self, of: &[&str]) -> Option<usize> {
+        (self.set == of && self.slot < of.len()).then_some(self.slot)
+    }
+}
+
+/// The set of a driver's own diagnostics counters ([`Driver::DIAG_EXTRA`]):
+/// the names of one `name_enum!` type, in its order, or none.
+#[derive(Debug, Clone, Copy)]
+pub struct Counters(diag::Extra);
+
+impl Counters {
+    /// No counters beside the framework's.
+    pub const NONE: Self = Self(&[]);
+
+    /// The counters `E` names, one leaf per name.
+    pub const fn of<E: Named>() -> Self {
+        Self(E::NAMES)
+    }
+
+    /// The leaf names, in order.
+    pub fn names(self) -> &'static [&'static str] {
+        self.0
+    }
 }
 
 /// The level of a node that carries driver actions ([`Driver::actions`]).
@@ -138,12 +198,17 @@ pub struct Converted {
     /// the root.
     pub connections: Vec<branch::Node>,
     /// Keys of the reply beside the framework's `created` and `reenter`
-    /// ([`REPORT_KEYS`]), which it may not use.
+    /// ([`ReportKey`]), which it may not use.
     pub report: BTreeMap<String, Value>,
 }
 
-/// The keys the framework adds to the reply of a root import.
-pub const REPORT_KEYS: [&str; 2] = ["created", "reenter"];
+wyrm_core::name_enum! {
+    /// The keys the framework adds to the reply of a root import.
+    pub enum ReportKey as "import report key" without codec {
+        Created => "created",
+        Reenter => "reenter",
+    }
+}
 
 /// What a device import ([`Driver::device_imports`]) built from another
 /// system's export: one folder with the folders and points below it.
@@ -459,9 +524,10 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// [`Driver::take_outcomes`]. Off by default.
     const DIAGNOSTICS: bool = false;
 
-    /// Driver-specific counters (leaf names) beside the standard ones,
-    /// counted by [`Outcome::Count`].
-    const DIAG_EXTRA: &'static [&'static str] = &[];
+    /// Driver-specific counters beside the standard ones: the names of a
+    /// `name_enum!` type of the driver ([`Counters::of`]), one leaf per name,
+    /// counted by [`Outcome::count`].
+    const DIAG_EXTRA: Counters = Counters::NONE;
 
     /// Folders (ruling 10): an organisational level between a device and its
     /// points, nested at most [`framework::MAX_FOLDER_DEPTH`] deep, with a
@@ -603,51 +669,44 @@ pub trait Driver: Sized + Send + Sync + 'static {
     }
 }
 
-/// Typed node state (ADR 0004), published in the branch's `status` leaf.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeState {
-    New,
-    Connecting,
-    Connected,
-    Failed,
-    Stopped,
-    StoppedByParent,
+wyrm_core::name_enum! {
+    /// Typed node state (ADR 0004), published in the branch's `status` leaf:
+    /// `~val.v` is the state's index in [`NodeState::ALL`].
+    pub enum NodeState as "node state" without codec {
+        New => "new",
+        Connecting => "connecting",
+        Connected => "connected",
+        Failed => "failed",
+        Stopped => "stopped",
+        StoppedByParent => "stopped_by_parent",
+    }
 }
 
 impl NodeState {
-    pub const NAMES: [&'static str; 6] = [
-        "new",
-        "connecting",
-        "connected",
-        "failed",
-        "stopped",
-        "stopped_by_parent",
-    ];
-
-    /// Values of the `status` enum leaf, by state (the DSA labels, plus
-    /// `Connecting`); `~val.v` is the index.
-    pub const LABELS: [&'static str; 6] = [
-        "Unknown",
-        "Connecting",
-        "Connected",
-        "Failed",
-        "Stopped",
-        "Stopped by Parent",
-    ];
-
-    pub fn name(self) -> &'static str {
-        Self::NAMES[self as usize]
+    /// The values of the `status` enum leaf, by state ([`Self::label`] of
+    /// [`Self::ALL`]); `~val.v` is the index.
+    pub fn labels() -> impl Iterator<Item = &'static str> {
+        Self::ALL.iter().map(|s| s.label())
     }
 
+    /// The state as the `status` leaf shows it (the DSA labels, plus
+    /// `Connecting`).
     pub fn label(self) -> &'static str {
-        Self::LABELS[self as usize]
+        match self {
+            Self::New => "Unknown",
+            Self::Connecting => "Connecting",
+            Self::Connected => "Connected",
+            Self::Failed => "Failed",
+            Self::Stopped => "Stopped",
+            Self::StoppedByParent => "Stopped by Parent",
+        }
     }
 }
 
 /// Reconnect delay: `1 s · 2^attempt`, capped at 60 s, scaled by
 /// `1 + 0.2 · jitter` with `jitter ∈ [-1, 1]`.
 pub fn backoff(attempt: u32, jitter: f64) -> Duration {
-    let base = 2f64.powi(attempt.min(16) as i32).min(60.0);
+    let base = f64::from(1u32 << attempt.min(16)).min(60.0);
     Duration::from_secs_f64(base * (1.0 + 0.2 * jitter.clamp(-1.0, 1.0)))
 }
 

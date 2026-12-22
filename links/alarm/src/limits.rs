@@ -22,12 +22,36 @@ pub const NODE_BUDGET: usize = 9_500;
 /// Nodes of one class without its watches: the folder, `open`, `active`, `unacked`, `alarms`,
 /// `watches`.
 pub const NODES_PER_CLASS: usize = 6;
-/// Nodes of `stats/`: the folder and its values ([`STAT_NAMES`]).
-pub const STATS_NODES: usize = 1 + STAT_NAMES.len();
-/// The counters under `stats/`.
-pub const STAT_NAMES: [&str; 7] = [
-    "open", "active", "unacked", "records", "watches", "raised", "dropped",
-];
+/// Nodes of `stats/`: the folder and its values ([`Stat`]).
+pub const STATS_NODES: usize = 1 + Stat::ALL.len();
+
+wyrm_core::name_enum! {
+    /// The counters under `stats/`.
+    pub enum Stat as "counter" without codec {
+        Open => "open",
+        Active => "active",
+        Unacked => "unacked",
+        Records => "records",
+        Watches => "watches",
+        Raised => "raised",
+        Dropped => "dropped",
+    }
+}
+
+impl Stat {
+    /// The counter's place in a row of all of them.
+    pub fn index(self) -> usize {
+        match self {
+            Stat::Open => 0,
+            Stat::Active => 1,
+            Stat::Unacked => 2,
+            Stat::Records => 3,
+            Stat::Watches => 4,
+            Stat::Raised => 5,
+            Stat::Dropped => 6,
+        }
+    }
+}
 pub const MAX_CLASSES: usize = 200;
 pub const MAX_WATCHES_PER_CLASS: usize = 500;
 /// Watches in all: one subscription each (the host bounds 1 000 subscriptions).

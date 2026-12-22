@@ -9,8 +9,14 @@
 //! Get answer comes in blocks (`Get-Request-Next`), joined here.
 //!
 //! An association is opened when first needed and kept until it is
-//! released, the stream breaks, or a request goes unanswered (then the
-//! next request associates again: the meter may have restarted).
+//! released, the stream breaks, or a request goes unanswered or is
+//! answered with what does not fit. Such an association is in doubt: the
+//! meter may still hold it. Over HDLC the SNRM of the next request ends
+//! it; over the wrapper nothing does, so the link releases it (one try
+//! within the timeout, protected when it is ciphered) before it forgets
+//! it and reports the failure. The stream stays open: other meters share
+//! it. An answer that comes late is told by what it is: only an RLRE
+//! answers an RLRQ, only an AARE an AARQ, only the invoke id a request.
 //!
 //! An HLS GMAC association ([`Auth::HlsGmac`]) is ciphered: the client's
 //! invocation counter is read through the public client (or kept here),
@@ -19,6 +25,19 @@
 //! 4 (`reply_to_HLS_authentication` of the current association) prove
 //! both sides hold the keys. Every request after it is a glo APDU, every
 //! answer is checked (tag, protection, a growing counter) and opened.
+//!
+//! The release of a ciphered association is protected: its RLRQ carries
+//! the glo-initiateRequest again, sealed with the next counter, and the
+//! glo-initiateResponse of the RLRE is checked like every answer. Over
+//! HDLC the link is closed (DISC) after it. An HLS association the meter
+//! accepted but that failed after its AARE (pass 3, pass 4, an AARE the
+//! client cannot read) is not established; the meter may hold it as
+//! pending, so the client releases it the same way before it reports the
+//! failure.
+//!
+//! The public client that reads the invocation counter is an association
+//! like any other of the stream: one a meter of the connection holds open
+//! is used and left open, else it is opened and released around the read.
 
 use crate::acse::{self, Aare, Auth, Conformance, Counter, Hls, Rejection};
 use crate::axdr::{AxdrError, Data};
@@ -153,6 +172,8 @@ pub enum ProtocolError {
     Value { attr: AttrRef, err: AxdrError },
     #[error("AARE: {0}")]
     Aare(#[from] acse::AcseError),
+    #[error("RLRE: {0}")]
+    Rlre(acse::AcseError),
     #[error("HDLC: no link")]
     NoLink,
     #[error("HDLC client address {0} > 127")]
@@ -288,6 +309,62 @@ struct Ciphered {
     server_ic: u32,
 }
 
+/// What the release of a ciphered association needs: the keys its RLRQ is
+/// sealed with and what its RLRE is checked against.
+struct Leaving {
+    hls: Arc<Hls>,
+    /// The longest APDU the AARQ proposed (the InitiateRequest again).
+    max_pdu: u16,
+    /// The meter's system title and its last invocation counter; `None`
+    /// when its AARE could not be read (the RLRE is then not checked).
+    server: Option<(SystemTitle, u32)>,
+}
+
+impl Leaving {
+    /// Check the user information of the RLRE as every answer of the
+    /// association: a glo-initiateResponse of the meter with the agreed
+    /// protection and a counter above its last. An RLRE without user
+    /// information is taken (the field is optional).
+    fn check(&self, rlre: &acse::Release) -> Result<()> {
+        let (Some(user), Some((server, last))) = (rlre.user_info.as_deref(), self.server) else {
+            return Ok(());
+        };
+        let (tag, protected) = cipher::unwrap(user).ok_or(SessionError::Protocol(
+            ProtocolError::NotCiphered("InitiateResponse"),
+        ))??;
+        let opened = cipher::open(&self.hls.keys, &server, protected)?;
+        if opened.protection != self.hls.protection {
+            return Err(CipherError::Protection {
+                got: opened.protection,
+                want: self.hls.protection,
+            }
+            .into());
+        }
+        if opened.ic <= last {
+            return Err(CipherError::Replay {
+                got: opened.ic,
+                last,
+            }
+            .into());
+        }
+        if tag != GloTag::InitiateResponse || opened.plain.first() != Some(&tag.plain()) {
+            return Err(CipherError::Malformed("glo-initiateResponse").into());
+        }
+        Ok(())
+    }
+}
+
+/// Whether the meter may hold the association after this failure of an
+/// HLS association whose AARQ it answered: not when it refused the AARQ,
+/// and nobody is told when the stream is gone or the meter is silent.
+fn left_pending(e: &SessionError) -> bool {
+    match e {
+        SessionError::Broken(_) | SessionError::Timeout(_) => false,
+        SessionError::Refused(Refused::Association(_) | Refused::Disconnected) => false,
+        SessionError::Refused(_) | SessionError::Access(_) | SessionError::Protocol(_) => true,
+    }
+}
+
 /// The highest next counter a kept counter ([`Counter::Kept`]) of this
 /// process has reached: a new stream starts above it even within the
 /// clock's step, whatever the meter.
@@ -331,6 +408,9 @@ pub struct Stats {
     pub pushes: u64,
     /// Data notifications dropped before a poll took them.
     pub pushes_dropped: u64,
+    /// Releases of an association in doubt (after a request of it went
+    /// unanswered or was answered with what does not fit).
+    pub doubt_releases: u64,
 }
 
 /// The wrapper's frames from a byte stream, whole frames only (a read cut
@@ -873,22 +953,72 @@ impl Session {
         key: &Key,
         r: std::result::Result<Result<T>, tokio::time::error::Elapsed>,
     ) -> Result<T> {
+        self.settle_doubt(key, r).0
+    }
+
+    /// [`Session::settle`], and the association it forgot: the meter may
+    /// still hold that one ([`Session::end_doubt`]).
+    fn settle_doubt<T>(
+        &mut self,
+        key: &Key,
+        r: std::result::Result<Result<T>, tokio::time::error::Elapsed>,
+    ) -> (Result<T>, Option<Assoc>) {
         let r = r.unwrap_or(Err(SessionError::Timeout(self.timeout)));
+        let mut doubt = None;
         if let Err(e) = &r {
             if matches!(e, SessionError::Timeout(_) | SessionError::Protocol(_)) {
-                self.assocs.remove(key);
+                doubt = self.assocs.remove(key);
                 self.links.remove(key);
                 // what is half read belongs to the request that timed out
                 self.hdlc = FrameReader::default();
             }
         }
-        r.map_err(|e| self.fail(e))
+        (r.map_err(|e| self.fail(e)), doubt)
     }
 
-    /// Send `apdu` and take one APDU back.
-    async fn exchange(&mut self, key: &Key, apdu: &[u8]) -> Result<Vec<u8>> {
+    /// End an association in doubt: one a request of which went
+    /// unanswered or was answered with what does not fit, forgotten here
+    /// while the meter may still hold it (the next AARQ would find it
+    /// open). Over the wrapper the link releases it, one try within the
+    /// timeout, protected when it is ciphered; the association is closed,
+    /// never the stream, and a release that fails is logged, not reported
+    /// (the request's failure is the meter's error). Over HDLC nothing is
+    /// sent: the SNRM of the next request ends what the meter holds.
+    async fn end_doubt(&mut self, key: &Key, assoc: Assoc) {
+        if self.framing != Framing::Wrapper || self.dead.is_some() {
+            return;
+        }
+        let max_pdu = assoc.proposed_max_pdu;
+        let leaving = assoc.cipher.map(|c| Leaving {
+            hls: c.hls,
+            max_pdu,
+            server: Some((c.server, c.server_ic)),
+        });
+        self.stats.doubt_releases += 1;
+        if let Err(e) = self.leave(key, leaving).await {
+            trace!("release of an association in doubt: {e}");
+        }
+    }
+
+    /// Send `apdu` and take the APDU with the tag `answer` back; any other
+    /// is late (the answer of a request that timed out), skipped and
+    /// counted, the tag of the last one left in `skipped`.
+    async fn exchange(
+        &mut self,
+        key: &Key,
+        apdu: &[u8],
+        answer: u8,
+        skipped: &mut Option<u8>,
+    ) -> Result<Vec<u8>> {
         self.send_apdu(key, apdu).await?;
-        self.recv_apdu(key).await
+        loop {
+            let got = self.recv_apdu(key).await?;
+            if got.first() == Some(&answer) {
+                return Ok(got);
+            }
+            self.stats.late += 1;
+            *skipped = got.first().copied();
+        }
     }
 
     /// Send a request and take the answer with its invoke id; others are
@@ -937,11 +1067,22 @@ impl Session {
     }
 
     /// Send an AARQ and take the AARE, bounded by the timeout (counted
-    /// when it fails).
+    /// when it fails). A meter that sent something else and no AARE in
+    /// that time answered with what is no AARE.
     async fn aarq(&mut self, key: &Key, aarq: &[u8], started: Instant) -> Result<Vec<u8>> {
+        let (mut skipped, t) = (None, self.timeout);
         let r = match self.check_alive() {
-            Ok(()) => tokio::time::timeout(self.timeout, self.exchange(key, aarq)).await,
+            Ok(()) => {
+                let exchange = self.exchange(key, aarq, acse::AARE_TAG, &mut skipped);
+                tokio::time::timeout(t, exchange).await
+            }
             Err(e) => Ok(Err(e)),
+        };
+        let r = match (r, skipped) {
+            (Err(_elapsed), Some(tag)) => Ok(Err(SessionError::Protocol(ProtocolError::Aare(
+                acse::AcseError::NotAare(tag),
+            )))),
+            (r, _) => r,
         };
         let r = self.settle(key, r);
         if let Err(e) = &r {
@@ -1013,6 +1154,12 @@ impl Session {
     /// The meter's invocation counter of the client (attribute 2 of
     /// `obis`, class 1), read through the public client of the same
     /// logical device, plus one.
+    ///
+    /// The public client's association is shared with the meters of the
+    /// stream: one that is open (a meter of the connection whose client
+    /// is the public one) is used and left open; else it is opened for
+    /// the read and released after it. A shared one the meter no longer
+    /// holds (it answers with an exception) is opened again once.
     async fn read_counter(&mut self, key: Key, obis: Obis) -> Result<u32> {
         let public = Login {
             key: Key {
@@ -1022,14 +1169,33 @@ impl Session {
             auth: Auth::None,
             max_pdu: 1024,
         };
-        self.associate_plain(&public).await?;
         let attr = AttrRef::new(ClassId::DATA, obis, 2);
-        let r = self
-            .request_open(&public.key, |id| xdlms::get_normal(id, &attr, None))
-            .await;
-        if let Err(e) = self.release(&public.key).await {
-            trace!("public association: {e}");
+        let mut shared = None;
+        if self.assocs.contains_key(&public.key) {
+            let r = self
+                .request_open(&public.key, |id| xdlms::get_normal(id, &attr, None))
+                .await;
+            match r {
+                Err(SessionError::Access(Denial::Exception(e))) => {
+                    trace!("public association: {e}: opened again");
+                    self.assocs.remove(&public.key);
+                }
+                r => shared = Some(r),
+            }
         }
+        let r = match shared {
+            Some(r) => r,
+            None => {
+                self.associate_plain(&public).await?;
+                let r = self
+                    .request_open(&public.key, |id| xdlms::get_normal(id, &attr, None))
+                    .await;
+                if let Err(e) = self.release(&public.key).await {
+                    trace!("public association: {e}");
+                }
+                r
+            }
+        };
         let last = match r? {
             Response::Get { result: Ok(d), .. } => match d {
                 Data::DoubleLongUnsigned(n) => n,
@@ -1051,7 +1217,10 @@ impl Session {
     }
 
     /// Open an HLS GMAC association: AARQ/AARE with the ciphered initiate
-    /// exchange, then pass 3 and 4. A failure leaves no association.
+    /// exchange, then pass 3 and 4. A failure leaves no association: one
+    /// the meter accepted and may hold as pending is released (a protected
+    /// RLRQ, and DISC over HDLC), so the next attempt starts on a meter
+    /// that holds none.
     async fn associate_hls(&mut self, login: &Login, hls: Arc<Hls>) -> Result<()> {
         let key = login.key;
         let started = Instant::now();
@@ -1070,13 +1239,31 @@ impl Session {
         let aare = self.aarq(&key, &aarq, started).await?;
         let r = self.open_hls(login, &hls, next, &aare).await;
         self.count(&r, started);
+        let opened = r.is_ok();
         // pass 3 is a request of its own, counted by itself
         let r = match r {
             Ok((server, stoc)) => self.pass3(&key, &hls, server, &stoc, &challenge).await,
             Err(e) => Err(e),
         };
-        if r.is_err() {
-            self.assocs.remove(&key);
+        if let Err(e) = &r {
+            // pass 3 unanswered or answered with what does not fit: its
+            // association was in doubt and is released already
+            let ended = opened && self.framing == Framing::Wrapper && !self.associated(&key);
+            let server = self
+                .assocs
+                .remove(&key)
+                .and_then(|a| a.cipher)
+                .map(|c| (c.server, c.server_ic));
+            if left_pending(e) && !ended && self.dead.is_none() {
+                let leaving = Leaving {
+                    hls,
+                    max_pdu: login.max_pdu,
+                    server,
+                };
+                if let Err(e) = self.leave(&key, Some(leaving)).await {
+                    trace!("release of a failed HLS association: {e}");
+                }
+            }
         }
         r
     }
@@ -1214,6 +1401,21 @@ impl Session {
         Ok(ic)
     }
 
+    /// The next client invocation counter of `key` after its association
+    /// is gone (its release), and the one after it kept.
+    fn spend_counter(&mut self, key: Key, counter: &Counter) -> Result<u32> {
+        let ic = self
+            .counters
+            .get(&key)
+            .copied()
+            .ok_or(SessionError::Protocol(ProtocolError::Unexpected(
+                "no counter of the association",
+            )))?;
+        let next = ic.checked_add(1).ok_or(CipherError::Exhausted)?;
+        self.used_up_to(key, counter, next);
+        Ok(ic)
+    }
+
     /// `apdu` as the association of `key` sends it: a glo APDU when it is
     /// ciphered.
     fn protect(&mut self, key: &Key, apdu: Vec<u8>) -> Result<Vec<u8>> {
@@ -1279,27 +1481,76 @@ impl Session {
         Ok(opened.plain)
     }
 
-    /// Release the association of `key` (RLRQ over the wrapper, DISC over
-    /// HDLC).
+    /// Release the association of `key`: RLRQ over the wrapper, DISC over
+    /// HDLC; a ciphered one with a protected RLRQ first on both.
     pub async fn release(&mut self, key: &Key) -> Result<()> {
-        if self.assocs.remove(key).is_none() && !self.links.contains_key(key) {
+        let assoc = self.assocs.remove(key);
+        if assoc.is_none() && !self.links.contains_key(key) {
             return Ok(());
         }
         self.check_alive()?;
+        let leaving = assoc.and_then(|a| {
+            let max_pdu = a.proposed_max_pdu;
+            a.cipher.map(|c| Leaving {
+                hls: c.hls,
+                max_pdu,
+                server: Some((c.server, c.server_ic)),
+            })
+        });
+        self.leave(key, leaving).await
+    }
+
+    /// End what the meter holds of `key`, its association here already
+    /// forgotten; `leaving`: it is (or was to be) ciphered. Each exchange
+    /// is bounded by the timeout.
+    async fn leave(&mut self, key: &Key, leaving: Option<Leaving>) -> Result<()> {
         let t = self.timeout;
-        let r = match self.framing {
-            Framing::Wrapper => tokio::time::timeout(t, self.exchange(key, &acse::RLRQ))
-                .await
-                .map(|r| r.map(drop)),
+        match self.framing {
+            Framing::Wrapper => {
+                let r = tokio::time::timeout(t, self.rlrq(key, leaving.as_ref())).await;
+                self.settle(key, r)
+            }
             Framing::Hdlc => {
+                // the release of a ciphered association is protected; one
+                // without ciphering ends with its link, as before
+                let released = match &leaving {
+                    Some(l) if self.links.contains_key(key) => {
+                        let r = tokio::time::timeout(t, self.rlrq(key, Some(l))).await;
+                        self.settle(key, r)
+                    }
+                    _ => Ok(()),
+                };
+                if matches!(released, Err(SessionError::Broken(_))) {
+                    return released;
+                }
+                // the link is closed whatever the release said
                 let addresses = match self.links.remove(key) {
                     Some(link) => (link.me, link.them),
                     None => Self::hdlc_addresses(key)?,
                 };
-                tokio::time::timeout(t, self.disc(addresses)).await
+                let r = tokio::time::timeout(t, self.disc(addresses)).await;
+                self.settle(key, r).and(released)
             }
+        }
+    }
+
+    /// RLRQ → RLRE; what is not an RLRE is late. That of a ciphered
+    /// association carries the glo-initiateRequest again (the AARQ's, with
+    /// the next counter), and the RLRE's glo-initiateResponse is checked.
+    async fn rlrq(&mut self, key: &Key, leaving: Option<&Leaving>) -> Result<()> {
+        let Some(l) = leaving else {
+            let rlre = self
+                .exchange(key, &acse::RLRQ, acse::RLRE_TAG, &mut None)
+                .await;
+            return rlre.map(drop);
         };
-        self.settle(key, r)
+        let ic = self.spend_counter(*key, &l.hls.counter)?;
+        let init = acse::initiate_request(acse::PROPOSED, l.max_pdu);
+        let sealed = cipher::seal(&l.hls.keys, l.hls.protection, &l.hls.title, ic, &init)?;
+        let rlrq = acse::rlrq(Some(&cipher::wrap(GloTag::InitiateRequest, &sealed)));
+        let apdu = self.exchange(key, &rlrq, acse::RLRE_TAG, &mut None).await?;
+        let rlre = acse::read_rlre(&apdu).map_err(ProtocolError::Rlre)?;
+        l.check(&rlre)
     }
 
     fn count<T>(&mut self, r: &Result<T>, started: Instant) {
@@ -1357,12 +1608,16 @@ impl Session {
             Ok(()) => tokio::time::timeout(self.timeout, self.ask(&key, &apdu, invoke)).await,
             Err(e) => Ok(Err(e)),
         };
-        let r = match self.settle(&key, r) {
+        let (r, doubt) = self.settle_doubt(&key, r);
+        let r = match r {
             Ok(Response::Exception(e)) => Err(SessionError::Access(Denial::Exception(e))),
             Ok(Response::ServiceError(e)) => Err(SessionError::Access(Denial::Service(e))),
             other => other,
         };
         self.count(&r, started);
+        if let Some(assoc) = doubt {
+            self.end_doubt(&key, assoc).await;
+        }
         r
     }
 
@@ -1653,15 +1908,13 @@ impl Session {
                     | Response::SetLast { block: b, .. }
                     | Response::ActionBlock { block: b, .. },
                 ) => {
-                    return Err(self.forget(
-                        key,
-                        ProtocolError::BlockTaken {
-                            got: b,
-                            sent: block,
-                        },
-                    ));
+                    let e = ProtocolError::BlockTaken {
+                        got: b,
+                        sent: block,
+                    };
+                    return Err(self.forget(key, e).await);
                 }
-                (_, other) => return Err(self.forget(key, unexpected_of(&other))),
+                (_, other) => return Err(self.forget(key, unexpected_of(&other)).await),
             }
         }
         Err(SessionError::Protocol(ProtocolError::Unexpected(
@@ -1670,10 +1923,14 @@ impl Session {
     }
 
     /// A long request broke off: the meter may still wait for its blocks,
-    /// so the association is opened again for the next request.
-    fn forget(&mut self, key: &Key, e: ProtocolError) -> SessionError {
-        self.assocs.remove(key);
+    /// so the association is in doubt ([`Session::end_doubt`]) and opened
+    /// again for the next request.
+    async fn forget(&mut self, key: &Key, e: ProtocolError) -> SessionError {
+        let doubt = self.assocs.remove(key);
         self.links.remove(key);
+        if let Some(assoc) = doubt {
+            self.end_doubt(key, assoc).await;
+        }
         SessionError::Protocol(e)
     }
 }

@@ -49,12 +49,38 @@ pub fn down_key(site: &str, link: &str, path: &str, suffix: &str) -> String {
     }
 }
 
-/// Site sections before spec 0.2.0 and their names since.
-const RENAMED: [(&str, &str); 3] = [
-    ("down", "downstream"),
-    ("up", "upstream"),
-    ("flows", "dataflows"),
-];
+crate::name_enum! {
+    /// The sections of a site's key space (spec 01): `wy/<site>/<section>/…`.
+    #[derive(PartialOrd, Ord)]
+    pub enum Section as "site section" without codec {
+        Downstream => "downstream",
+        Dataflows => "dataflows",
+        Storage => "storage",
+        Upstream => "upstream",
+        Pub => "pub",
+        Sys => "sys",
+    }
+}
+
+crate::name_enum! {
+    /// The site sections that had another name before spec 0.2.0, by that name.
+    pub enum OldSection as "site section before spec 0.2.0" without codec {
+        Down => "down",
+        Up => "up",
+        Flows => "flows",
+    }
+}
+
+impl OldSection {
+    /// The section's name since spec 0.2.0.
+    pub fn renamed(self) -> Section {
+        match self {
+            Self::Down => Section::Downstream,
+            Self::Up => Section::Upstream,
+            Self::Flows => Section::Dataflows,
+        }
+    }
+}
 
 /// A key or grant pattern stored before spec 0.2.0 (`wy/<site>/down/…`,
 /// `…/up/…`, `…/flows/…`) under its section's new name; other keys as they
@@ -64,8 +90,8 @@ pub fn renamed(key: &str) -> std::borrow::Cow<'_, str> {
     let (Some(ROOT), Some(site), Some(section)) = (segs.next(), segs.next(), segs.next()) else {
         return key.into();
     };
-    match RENAMED.iter().find(|(old, _)| *old == section) {
-        Some((_, new)) => match segs.next() {
+    match OldSection::from_name(section).map(OldSection::renamed) {
+        Some(new) => match segs.next() {
             Some(rest) => format!("{ROOT}/{site}/{new}/{rest}").into(),
             None => format!("{ROOT}/{site}/{new}").into(),
         },
@@ -87,7 +113,12 @@ pub fn route_key(route: &str, is_site: impl Fn(&str) -> bool) -> String {
     let mut start = 2;
     let mut i = 2;
     while i + 1 < segs.len() {
-        if matches!(segs[i], "downstream" | "upstream") && is_site(segs[i + 1]) {
+        // the two sections that hold peer broker nodes
+        let peers = matches!(
+            Section::from_name(segs[i]),
+            Some(Section::Downstream | Section::Upstream)
+        );
+        if peers && is_site(segs[i + 1]) {
             site = segs[i + 1];
             start = i + 2;
             i += 2;

@@ -26,27 +26,20 @@ pub(crate) fn def(v: Value) -> Result<Def, DecodeError> {
 }
 
 /// Why an export was refused.
-#[derive(Debug)]
-pub(crate) enum ExportError {
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    #[error("{0}")]
     Json(serde_json::Error),
+    #[error("an object expected")]
     NotAnObject,
+    #[error("format: {FORMAT} expected")]
     Format,
     /// A field of another type.
+    #[error("{0}: {1}")]
     Field(&'static str, serde_json::Error),
     /// A required field is absent.
+    #[error("{0}: text expected")]
     Missing(&'static str),
-}
-
-impl std::fmt::Display for ExportError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Json(e) => write!(f, "{e}"),
-            Self::NotAnObject => write!(f, "an object expected"),
-            Self::Format => write!(f, "format: {FORMAT} expected"),
-            Self::Field(k, e) => write!(f, "{k}: {e}"),
-            Self::Missing(k) => write!(f, "{k}: text expected"),
-        }
-    }
 }
 
 /// The field `k` of a JSON object as a `T`; absent and `null` are `None`.

@@ -43,13 +43,13 @@ void main() {
             signIn: [
               SignInOption(
                 id: 'entra',
-                kind: SignInKind.oidc,
+                kind: SourceKind.oidc,
                 label: 'Microsoft Entra ID',
                 icon: SignInIcon.microsoft,
               ),
               SignInOption(
                 id: 'corp',
-                kind: SignInKind.ldap,
+                kind: SourceKind.ldap,
                 label: 'CORP',
                 icon: SignInIcon.directory,
               ),

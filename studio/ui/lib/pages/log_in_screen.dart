@@ -480,6 +480,9 @@ class LogInScreen extends StatelessWidget {
       localLink: !form && local && d.sso.isNotEmpty
           ? (admins ? s.signInLocalLinkAdmin : s.signInLocalLink)
           : null,
+      newer: d.newer.isEmpty
+          ? null
+          : s.signInNewer(d.newer.length, d.newer.join(', ')),
     );
   }
 
@@ -677,10 +680,12 @@ class LogInScreen extends StatelessWidget {
           faces ? s.unlockFactEndsFaces : s.unlockFactEndsFingers,
           tone: Tone.warn,
         ),
-        OfferFactVm(
-          s.unlockFactPassword(o.site, o.passwordEveryDays),
-          tone: Tone.neutral,
-        ),
+        OfferFactVm(switch ((o.via, o.passwordEveryDays)) {
+          (final via?, final days?) => s.unlockFactSignIn(o.site, via, days),
+          (final via?, null) => s.unlockFactSignInNoDays(o.site, via),
+          (null, final days?) => s.unlockFactPassword(o.site, days),
+          (null, null) => s.unlockFactFresh(o.site),
+        }, tone: Tone.neutral),
       ],
       policy: line,
       use: s.unlockUse(name),
@@ -814,24 +819,45 @@ class LogInScreen extends StatelessWidget {
         tone: Tone.bad,
       ),
       // A company account: the gateway counts by its method's
-      // `reauth_days`, which Studio does not know (`/api/info` names only
-      // the local accounts' `password_every_days`), so no number.
-      SignedOutWhy.passwordDue => switch ((u.sso, u.via)) {
-        (final m?, _) => UnlockNoticeVm(
-          title: s.unlockDueCompanyTitle(u.site, m.label),
-          text: s.unlockDueSsoNext(m.label, u.site, name),
+      // `reauth_days` (`/api/info` `sign_in[]`). A gateway older than that
+      // field names only the local accounts' `password_every_days`, which
+      // is not this account's: then no number.
+      SignedOutWhy.passwordDue => switch ((u.sso?.label, u.via)) {
+        (final sso?, _) => UnlockNoticeVm(
+          title: switch (u.passwordEveryDays) {
+            final days? => s.unlockDueCompanyDaysTitle(u.site, sso, days),
+            null => s.unlockDueCompanyTitle(u.site, sso),
+          },
+          text: switch (u.passwordEveryDays) {
+            final days? => s.unlockDueSsoDaysNext(days, sso, name),
+            null => s.unlockDueSsoNext(sso, u.site, name),
+          },
           tone: Tone.bad,
         ),
         (null, final via?) => UnlockNoticeVm(
-          title: s.unlockDueCompanyTitle(u.site, via),
-          text: s.unlockDueDirNext(via, u.site, name),
+          title: switch (u.passwordEveryDays) {
+            final days? => s.unlockDueCompanyDaysTitle(u.site, via, days),
+            null => s.unlockDueCompanyTitle(u.site, via),
+          },
+          text: switch (u.passwordEveryDays) {
+            final days? => s.unlockDueDirDaysNext(days, via, name),
+            null => s.unlockDueDirNext(via, u.site, name),
+          },
           tone: Tone.bad,
         ),
-        (null, null) => UnlockNoticeVm(
-          title: s.unlockDueTitle(u.site, u.passwordEveryDays),
-          text: s.unlockDueText(u.passwordEveryDays, name),
-          tone: Tone.bad,
-        ),
+        (null, null) => switch (u.passwordEveryDays) {
+          final days? => UnlockNoticeVm(
+            title: s.unlockDueTitle(u.site, days),
+            text: s.unlockDueText(days, name),
+            tone: Tone.bad,
+          ),
+          // a company account whose method the gateway no longer offers
+          null => UnlockNoticeVm(
+            title: s.unlockDuePlainTitle(u.site),
+            text: s.unlockDuePlainText(name),
+            tone: Tone.bad,
+          ),
+        },
       },
       SignedOutWhy.passwordChanged => UnlockNoticeVm(
         title: s.unlockPasswordChangedTitle,

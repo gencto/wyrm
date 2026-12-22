@@ -376,7 +376,6 @@ pub fn start(
         };
         wires.add(&e.from, from, (to.clone(), Arc::from(e.to.port.as_str())));
     }
-    let states: States = Arc::new(Mutex::new(BTreeMap::new()));
     let wired: HashSet<&str> = def.edges.iter().map(|e| e.to.node.as_str()).collect();
     let mut built: Vec<Built> = Vec::new();
     for (id, n) in &running {
@@ -399,6 +398,7 @@ pub fn start(
             counted,
         });
     }
+    let states: States = Arc::new(Mutex::new(restored_for(&running, restored)));
     let mut tasks = Vec::new();
     for b in built {
         let inbox = inboxes[&b.id].clone();
@@ -413,6 +413,24 @@ pub fn start(
         inboxes,
         ctx,
     })
+}
+
+/// The states a run starts with in its map: those of `restored` that its nodes take (same id
+/// and config hash). A snapshot taken before a node reported (it is busy, or was cut at a
+/// stop) so still holds what the store held for it, and a flush never drops the record of a
+/// node that only was slow to answer. A node that has no state any more says so itself
+/// (`run_node`).
+fn restored_for(
+    running: &[(&String, &NodeDef)],
+    restored: &BTreeMap<String, (u32, Value)>,
+) -> BTreeMap<String, (u32, Value)> {
+    running
+        .iter()
+        .filter_map(|(id, n)| {
+            let (hash, st) = restored.get(*id)?;
+            (*hash == n.hash).then(|| ((*id).clone(), (n.hash, st.clone())))
+        })
+        .collect()
 }
 
 /// The routes and echoes of a set of node tasks, made from their edges.
@@ -537,7 +555,7 @@ impl RunCtx {
         }
         node.progress(&self.progress);
         node.tables(id, &self.tables);
-        let command = matches!(n.ty.as_str(), "invoke" | "set");
+        let command = crate::nodes::Core::from_name(&n.ty).is_some_and(|c| c.is_command());
         // the action block's `step` field: its events report into that step (ADR 0076)
         let step = command
             .then(|| self.progress.command_step(id, &n.cfg))
@@ -858,6 +876,24 @@ fn carry_progress(epoch: u64, out: &mut Out, counted: &Counted) {
     }
 }
 
+/// Put the state of node `id` into the run's map, for the next flush.
+fn save_state(states: &States, id: &str, hash: u32, node: &dyn Node) {
+    let state = std::panic::catch_unwind(AssertUnwindSafe(|| node.state()));
+    let mut states = states.lock().unwrap_or_else(|p| p.into_inner());
+    match state {
+        Ok(Some(st)) => {
+            states.insert(id.to_owned(), (hash, st));
+        }
+        // no state now: what the run restored for the node is no more its state (a table
+        // variable that became live)
+        Ok(None) => {
+            states.remove(id);
+        }
+        // a panic says nothing: what was there stays
+        Err(_) => {}
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "a node task takes what it owns by value: one argument per channel and handle"
@@ -878,15 +914,7 @@ async fn run_node(
     counted: Counted,
 ) {
     let stats = &counted.stats;
-    let save = |node: &dyn Node| {
-        let state = std::panic::catch_unwind(AssertUnwindSafe(|| node.state()));
-        if let Ok(Some(st)) = state {
-            states
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(id.clone(), (hash, st));
-        }
-    };
+    let save = |node: &dyn Node| save_state(&states, &id, hash, node);
     if std::panic::catch_unwind(AssertUnwindSafe(|| node.start(&io))).is_err() {
         let _ = panics.send(format!("nodes.{id}: panic in start"));
         return;

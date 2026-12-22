@@ -981,7 +981,7 @@ mixin _$GatewayUser {
  int get devices;/// Where the account comes from (ADR 0060): `local`, or the id of a
 /// company sign-in method, with its label and kind while the gateway
 /// still has the method.
- String get source; String? get sourceLabel; SignInKind? get sourceKind;
+ String get source; String? get sourceLabel; SourceKind? get sourceKind;
 /// Create a copy of GatewayUser
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1017,7 +1017,7 @@ abstract mixin class $GatewayUserCopyWith<$Res>  {
   factory $GatewayUserCopyWith(GatewayUser value, $Res Function(GatewayUser) _then) = _$GatewayUserCopyWithImpl;
 @useResult
 $Res call({
- String name, List<String> roles, bool disabled, int devices, String source, String? sourceLabel, SignInKind? sourceKind
+ String name, List<String> roles, bool disabled, int devices, String source, String? sourceLabel, SourceKind? sourceKind
 });
 
 
@@ -1043,7 +1043,7 @@ as bool,devices: null == devices ? _self.devices : devices // ignore: cast_nulla
 as int,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
 as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
-as SignInKind?,
+as SourceKind?,
   ));
 }
 
@@ -1128,7 +1128,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SourceKind? sourceKind)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayUser() when $default != null:
 return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind);case _:
@@ -1149,7 +1149,7 @@ return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SourceKind? sourceKind)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUser():
 return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind);case _:
@@ -1169,7 +1169,7 @@ return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  List<String> roles,  bool disabled,  int devices,  String source,  String? sourceLabel,  SourceKind? sourceKind)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUser() when $default != null:
 return $default(_that.name,_that.roles,_that.disabled,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind);case _:
@@ -1203,7 +1203,7 @@ class _GatewayUser extends GatewayUser {
 /// still has the method.
 @override@JsonKey() final  String source;
 @override final  String? sourceLabel;
-@override final  SignInKind? sourceKind;
+@override final  SourceKind? sourceKind;
 
 /// Create a copy of GatewayUser
 /// with the given fields replaced by the non-null parameter values.
@@ -1237,7 +1237,7 @@ abstract mixin class _$GatewayUserCopyWith<$Res> implements $GatewayUserCopyWith
   factory _$GatewayUserCopyWith(_GatewayUser value, $Res Function(_GatewayUser) _then) = __$GatewayUserCopyWithImpl;
 @override @useResult
 $Res call({
- String name, List<String> roles, bool disabled, int devices, String source, String? sourceLabel, SignInKind? sourceKind
+ String name, List<String> roles, bool disabled, int devices, String source, String? sourceLabel, SourceKind? sourceKind
 });
 
 
@@ -1263,7 +1263,7 @@ as bool,devices: null == devices ? _self.devices : devices // ignore: cast_nulla
 as int,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
 as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
-as SignInKind?,
+as SourceKind?,
   ));
 }
 

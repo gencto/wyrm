@@ -60,6 +60,25 @@ void main() {
       repeatBindingColumns(BlockCfgKey.operandValues, const []).last.key,
       'value',
     );
+    // The columns of the live table, when one is known: a menu of the
+    // usual values of the column (catalog `values: {editor: column}`); a
+    // constant has none.
+    expect(
+      repeatBindingColumns(
+        BlockCfgKey.columns,
+        ['host'],
+        columns: ['ip', 'id'],
+      ).last,
+      const ListColumn('column', choices: ['ip', 'id'], suggest: true),
+    );
+    expect(
+      repeatBindingColumns(
+        BlockCfgKey.operandValues,
+        ['host'],
+        columns: ['ip', 'id'],
+      ).last,
+      const ListColumn('value'),
+    );
   });
 
   test('columns and values are rows of an input and what binds it, and '

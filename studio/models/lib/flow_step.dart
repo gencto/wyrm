@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'repeat_row.dart';
+
 part 'flow_step.freezed.dart';
 
 /// One progress step of a flow as its definition (`~def`) declares it
@@ -47,5 +49,17 @@ abstract class FlowStep with _$FlowStep {
     /// instance `m1` of a custom block): where a row of it opens. Empty
     /// for any other step.
     @Default(IListConst([])) IList<String> repeat,
+
+    /// The step of an instance made once per item (`each`, spec 06
+    /// 0.2.47): one row of the pipeline for all its copies. Each copy's
+    /// own step (`<instance>/<n>/<id>`, in the progress map's `steps`),
+    /// its number and its item as the label, in the order of the list.
+    /// Empty for any other step.
+    @Default(IListConst([])) IList<RepeatRow> copies,
+
+    /// For a step of copies, the instance with `each`, node by node from
+    /// the flow's own level: where a copy of it opens. Empty for any
+    /// other step.
+    @Default(IListConst([])) IList<String> each,
   }) = _FlowStep;
 }

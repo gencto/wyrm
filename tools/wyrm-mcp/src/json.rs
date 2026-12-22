@@ -16,8 +16,19 @@ pub const BYTES_KEY: &str = "$bytes";
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
+/// The one way a JSON value is no wire value: a `$bytes` object that holds no base64 text.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum JsonError {
+    #[error("{BYTES_KEY} must be a base64 string")]
+    BytesNotText,
+    #[error("{BYTES_KEY}: {0}")]
+    Base64(#[from] base64::DecodeError),
+}
+
+as_text!(JsonError);
+
 /// JSON value → wire value. `{"$bytes": "<base64>"}` → `Bytes`.
-pub fn json_to_value(j: &Json) -> Result<Value, String> {
+pub fn json_to_value(j: &Json) -> Result<Value, JsonError> {
     Ok(match j {
         Json::Null => Value::Null,
         Json::Bool(b) => Value::Bool(*b),
@@ -35,12 +46,9 @@ pub fn json_to_value(j: &Json) -> Result<Value, String> {
         Json::Object(o) => {
             if let (1, Some(b)) = (o.len(), o.get(BYTES_KEY)) {
                 let Json::String(s) = b else {
-                    return Err(format!("{BYTES_KEY} must be a base64 string"));
+                    return Err(JsonError::BytesNotText);
                 };
-                return B64
-                    .decode(s)
-                    .map(Value::Bytes)
-                    .map_err(|e| format!("{BYTES_KEY}: {e}"));
+                return Ok(Value::Bytes(B64.decode(s)?));
             }
             Value::Map(
                 o.iter()

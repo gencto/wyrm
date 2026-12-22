@@ -48,7 +48,7 @@
 //!   Folders deeper than [`MAX_FOLDER_DEPTH`] go into the deepest one.
 
 use crate::codec::DType;
-use crate::{serial_path_ok, Conn, Device, ModbusDriver, Point};
+use crate::{serial_path_ok, Conn, Device, ModbusDriver, Point, Table};
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use wyrm_core::meta::ActionResult;
@@ -1036,12 +1036,13 @@ impl Conv {
                 return None;
             }
         }
+        // DSA's point types are our tables' names in upper case
         let table = n.text(TYPE).unwrap_or_default().to_ascii_lowercase();
-        if !matches!(table.as_str(), "coil" | "discrete" | "holding" | "input") {
+        let Some(table) = Table::from_name(&table) else {
             self.drop(path, TYPE, format!("unknown point type {table:?}"));
             return None;
-        }
-        let bits = matches!(table.as_str(), "coil" | "discrete");
+        };
+        let bits = table.is_bits();
         let Some(addr) = n.int(OFFSET).and_then(|a| u64::try_from(a).ok()) else {
             self.drop(path, OFFSET, "not an address 0…65535");
             return None;
@@ -1088,7 +1089,7 @@ impl Conv {
             offset = add;
         }
         let mut writable = self.bool_of(n, path, WRITABLE, false);
-        if writable && !matches!(table.as_str(), "coil" | "holding") {
+        if writable && !matches!(table, Table::Coil | Table::Holding) {
             self.drop(
                 path,
                 WRITABLE,
@@ -1108,7 +1109,7 @@ impl Conv {
             1
         };
         let params = BTreeMap::from([
-            ("table".into(), Value::Str(table)),
+            ("table".into(), Value::Str(table.name().into())),
             ("addr".into(), Value::UInt(addr)),
             ("dtype".into(), Value::from(dtype.name())),
             ("bit".into(), Value::UInt(bit)),

@@ -96,6 +96,7 @@ void main() {
               'kind': const VStr('ldap'),
               'label': const VStr('Company directory'),
               'icon': const VStr('directory'),
+              'reauth_days': const VInt(30),
             }),
           ]),
           'local': const VStr('admins_only'),
@@ -106,9 +107,10 @@ void main() {
         i.signIn.single,
         const SignInOption(
           id: 'corp',
-          kind: SignInKind.ldap,
+          kind: SourceKind.ldap,
           label: 'Company directory',
           icon: SignInIcon.directory,
+          reauthDays: 30,
         ),
       );
     });
@@ -297,12 +299,13 @@ void main() {
           ['operator'],
           source: 'corp',
           sourceLabel: 'CORP',
-          sourceKind: SignInKind.ldap,
+          sourceKind: SourceKind.ldap,
         ),
       );
       expect(company.isLocal, isFalse);
-      // A kind of method a newer gateway has is no kind here: the list of
-      // users still reads (#269).
+      // A kind of method a newer gateway has reads as unknown, not as no
+      // kind (a local account, a removed method): the list of users still
+      // reads (#269).
       final newer = GatewayUser.fromValue(
         VMap({
           'name': const VStr('ivan'),
@@ -313,7 +316,8 @@ void main() {
           'source_kind': const VStr('saml'),
         }),
       );
-      expect((newer.source, newer.sourceKind), ('badge', null));
+      expect(newer.source, 'badge');
+      expect(newer.sourceKind, SourceKind.unknown);
       expect(
         () => GatewayUser.fromValue(
           VMap({

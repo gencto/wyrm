@@ -3,21 +3,12 @@
 
 use super::*;
 
-/// The control-plane WAL stores: name in `schemas`, directory in a backup's
-/// `control` section, directory under `data_dir`.
-pub const CONTROL_STORES: [(&str, &str, &str); 4] = [
-    ("registry", "state", "state"),
-    ("flows", "flows", "flows/state"),
-    ("users", "users", "gateway/users"),
-    ("audit", "audit", "audit"),
-];
-
 /// The control-plane stores (names of `schemas`) that exist in `data_dir`.
 pub fn stores_of(data_dir: &Path) -> Vec<String> {
-    CONTROL_STORES
+    ControlStore::ALL
         .iter()
-        .filter(|(_, _, dir)| data_dir.join(dir).is_dir())
-        .map(|(name, _, _)| (*name).to_owned())
+        .filter(|s| data_dir.join(s.dir()).is_dir())
+        .map(|s| s.name().to_owned())
         .collect()
 }
 
@@ -75,10 +66,9 @@ pub fn restore_control(
     // (name in the backup, directory under data_dir, has files to put back)
     let mut swaps: Vec<(&str, &str, bool)> = Vec::new();
     for store in stores {
-        let (_, name, dir) = CONTROL_STORES
-            .iter()
-            .find(|(schema, _, _)| schema == store)
+        let known = ControlStore::from_name(store)
             .ok_or_else(|| RestoreError::UnknownStore(store.clone()))?;
+        let (name, dir) = (known.wire(), known.dir());
         if !existed.contains(store) {
             swaps.push((name, dir, false));
             continue;

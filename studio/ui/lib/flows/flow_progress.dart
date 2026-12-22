@@ -119,7 +119,12 @@ final class FlowStepInstanceVm extends Equatable {
     this.label,
     this.duration,
     this.message,
+    this.copy = false,
   });
+
+  /// A copy of an instance with a list (`each`), not a row of a `repeat`:
+  /// [row] is the copy's number and [label] its item.
+  final bool copy;
 
   /// From 0.
   final int row;
@@ -134,12 +139,14 @@ final class FlowStepInstanceVm extends Equatable {
 
   /// What it is called: its row, and its label when it has one.
   String get name => switch (label) {
+    final l? when copy => S.current.flowCopyLabelled(row, l),
+    null when copy => S.current.flowCopy(row),
     final l? => S.current.flowRowLabelled(row, l),
     null => S.current.flowRow(row),
   };
 
   @override
-  List<Object?> get props => [row, label, state, duration, message];
+  List<Object?> get props => [row, label, state, duration, message, copy];
 }
 
 /// One step of a flow (a `step` block, or a step of a repeated block),

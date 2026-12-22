@@ -367,6 +367,16 @@ abstract final class AppSizes {
   /// The remove button at the end of a list editor's row.
   static const double flowRowsRemove = 24;
 
+  /// How strong the wire of a copy is while its block shows another copy
+  /// (flow-editor.md §31): a share of its colour.
+  static const flowWireAside = 0.3;
+
+  /// The number of a copy before its item in the `Each` section.
+  static const double flowEachNumber = 22;
+
+  /// The box where items of an `Each` list are added, at its tallest.
+  static const double flowEachAddMax = 96;
+
   /// A suggest field's menu: an item, the menu at its tallest and at its
   /// narrowest.
   static const double flowSuggestItem = 32;

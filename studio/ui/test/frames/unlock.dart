@@ -596,8 +596,10 @@ Widget lock() => const LockOverlay(
 void _unlock() {}
 
 /// The idle lock of an OpenID Connect account with no key here (#269): its
-/// method's button where the password would be.
-Widget lockSso() => const LockScreen(
+/// method's button where the password would be. [waiting]: its sign-in is
+/// in the browser, so the button is busy and the card offers the browser
+/// again and Cancel.
+Widget lockSso({bool waiting = false}) => LockScreen(
   vm: LockScreenVm(
     user: 'olena.k',
     site: 'plant',
@@ -609,13 +611,16 @@ Widget lockSso() => const LockScreen(
       id: 'entra',
       label: 'Microsoft Entra ID',
       icon: AppIcon.markMicrosoft,
+      busy: waiting,
+      waiting: waiting,
+      canReopen: waiting,
     ),
   ),
   onSso: _sso,
-  child: _Shell(),
+  child: const _Shell(),
 );
 
-void _sso(String _) {}
+void _sso(LockSsoTap _) {}
 
 Widget _over(Widget dialog) => Stack(
   children: [
@@ -670,8 +675,9 @@ Widget stepUp() => _over(
 );
 
 /// Board `UnlockApp` (Account › Security); with [attrs], the person's own
-/// identity attributes on top (ADR 0061).
-Widget security({IdentityAttrsVm? attrs}) {
+/// identity attributes on top (ADR 0061). [via] and [days]: a company
+/// account, whose policy line names its method and that method's days.
+Widget security({IdentityAttrsVm? attrs, String? via, int? days = 30}) {
   final now = DateTime.now();
   return _over(
     SecurityDialog(
@@ -685,6 +691,8 @@ Widget security({IdentityAttrsVm? attrs}) {
         lockAfter: 15,
         confirmOn: true,
         policyOn: true,
+        passwordEveryDays: days,
+        via: via,
         attrs: attrs,
         devices: [
           SecurityDeviceVm(

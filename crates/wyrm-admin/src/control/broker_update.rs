@@ -233,11 +233,21 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+wyrm_core::name_enum! {
+    /// The scratch directories of an update in `data_dir`: gone at every start.
+    enum ScratchDir as "update scratch directory" without codec {
+        /// The release as it is fetched.
+        Fetch => "update.fetch",
+        /// The copy of the control plane the new binary checks.
+        Check => "update.check",
+    }
+}
+
 impl BrokerUpdate {
     pub(super) fn open(data_dir: &Path) -> Self {
         // what a broker that stopped left half done
-        for scratch in ["update.fetch", "update.check"] {
-            wyrm_core::files::discard_dir(&data_dir.join(scratch));
+        for scratch in ScratchDir::ALL {
+            wyrm_core::files::discard_dir(&data_dir.join(scratch.name()));
         }
         let order = std::fs::read(data_dir.join(ORDER_DIR).join(ORDER_FILE))
             .ok()
@@ -563,14 +573,6 @@ fn asset_url(channel: &str, asset: &Asset) -> Result<String, ChannelUrlError> {
     ))
 }
 
-/// The control-plane WAL stores and their key files, relative to `data_dir`.
-pub const STATE_STORES: [(&str, &str); 4] = [
-    ("state", "state.key"),
-    ("audit", "state.key"),
-    ("flows/state", "flows.key"),
-    ("gateway/users", "gateway/hmac.key"),
-];
-
 /// A copy of the control plane of `data_dir` in the new private directory
 /// `dest`, laid out as a `data_dir`: each WAL as of one sequence number
 /// ([`wyrm_state::replicate::copy_to`]) and the key file it is checked
@@ -581,7 +583,8 @@ pub fn state_copy(data_dir: &Path, dest: &Path) -> Result<(), StateCopyError> {
         std::fs::remove_dir_all(dest).map_err(at(dest))?;
     }
     super::backups::make_private_dir(dest)?;
-    for (dir, key_file) in STATE_STORES {
+    for store in ControlStore::COPIED {
+        let (dir, key_file) = (store.dir(), store.key_file());
         let src = data_dir.join(dir);
         if !src.is_dir() {
             continue;
@@ -673,7 +676,7 @@ pub async fn stage(
                 }),
             });
         }
-        let copy = Scratch(data_dir.join("update.check"));
+        let copy = Scratch(data_dir.join(ScratchDir::Check.name()));
         let (d, c) = (data_dir.to_owned(), copy.0.clone());
         tokio::task::spawn_blocking(move || state_copy(&d, &c))
             .await
@@ -1368,7 +1371,7 @@ pub(super) async fn update(
         if let Some(u) = archive {
             u.release(true);
         }
-        wyrm_core::files::discard_dir(&ctl2.cfg.data_dir.join("update.fetch"));
+        wyrm_core::files::discard_dir(&ctl2.cfg.data_dir.join(ScratchDir::Fetch.name()));
         ctl2.update.running.store(false, Ordering::SeqCst);
         match r {
             Ok(()) => ctl2.update.set_step(""),
@@ -1514,7 +1517,7 @@ async fn fetch_archive(
         (Some(p), _) => p,
         (None, Source::Url(url)) => {
             let bytes = crate::fetch::get(url, plan.asset.size as usize, ARCHIVE_TIMEOUT).await?;
-            let dir = d.join("update.fetch");
+            let dir = d.join(ScratchDir::Fetch.name());
             // a fresh directory: nothing an earlier fetch left goes with this one
             std::fs::remove_dir_all(&dir)
                 .or_else(wyrm_core::files::gone_ok)
@@ -1834,63 +1837,79 @@ pub(super) async fn check_updates(ctl: &Arc<Control>) -> wyrm_link_sdk::Result<O
     ]))))
 }
 
-const VALUES: [(&str, TypeCode, &str); 6] = [
-    (
-        "latest",
-        TypeCode::String,
-        "The newest wyrmd of the releases index for this host; empty without an index.",
-    ),
-    (
-        "update_available",
-        TypeCode::Bool,
-        "The releases index has a newer wyrmd than the one that runs.",
-    ),
-    (
-        "update_state",
-        TypeCode::String,
-        "Of the broker's own update: none, staged, trial, confirmed, rolled_back, failed.",
-    ),
-    (
-        "update_last",
-        TypeCode::Map,
-        "The last update: from, to, result, at, by, reason, attempts, deadline, keep_until, \
-         restored, without_s, links, backup, schemas_moved; step while one is prepared.",
-    ),
-    (
-        "update_mode",
-        TypeCode::String,
-        "updates.mode of wyrmd.json5: off, external, self.",
-    ),
-    (
-        "update_hint",
-        TypeCode::String,
-        "What stands in the way of an update, or how this broker is updated outside it.",
-    ),
-];
+wyrm_core::name_enum! {
+    /// The values of `sys` for the broker's own update.
+    enum UpdateValue as "update value" without codec {
+        Latest => "latest",
+        UpdateAvailable => "update_available",
+        UpdateState => "update_state",
+        UpdateLast => "update_last",
+        UpdateMode => "update_mode",
+        UpdateHint => "update_hint",
+    }
+}
 
-const STANDBY_VALUES: [(&str, &str); 2] = [
-    (
-        "standby_version",
-        "The wyrmd version of the standby that follows this broker; empty while none does.",
-    ),
-    (
-        "standby_update",
-        "What the standby does with an update: ordered <v>, <v> trial, <v> confirmed, \
-         <v> rolled_back, <v> failed.",
-    ),
-];
+impl UpdateValue {
+    fn type_code(self) -> TypeCode {
+        match self {
+            UpdateValue::Latest
+            | UpdateValue::UpdateState
+            | UpdateValue::UpdateMode
+            | UpdateValue::UpdateHint => TypeCode::String,
+            UpdateValue::UpdateAvailable => TypeCode::Bool,
+            UpdateValue::UpdateLast => TypeCode::Map,
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            UpdateValue::Latest => "The newest wyrmd of the releases index for this host; empty without an index.",
+            UpdateValue::UpdateAvailable => "The releases index has a newer wyrmd than the one that runs.",
+            UpdateValue::UpdateState => "Of the broker's own update: none, staged, trial, confirmed, rolled_back, failed.",
+            UpdateValue::UpdateLast => "The last update: from, to, result, at, by, reason, attempts, deadline, keep_until, \
+         restored, without_s, links, backup, schemas_moved; step while one is prepared.",
+            UpdateValue::UpdateMode => "updates.mode of wyrmd.json5: off, external, self.",
+            UpdateValue::UpdateHint => "What stands in the way of an update, or how this broker is updated outside it.",
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The values of `sys` for the update of the standby (with `updates.standby`).
+    enum StandbyValue as "standby update value" without codec {
+        StandbyVersion => "standby_version",
+        StandbyUpdate => "standby_update",
+    }
+}
+
+impl StandbyValue {
+    fn about(self) -> &'static str {
+        match self {
+            StandbyValue::StandbyVersion => {
+                "The wyrmd version of the standby that follows this broker; empty while none does."
+            }
+            StandbyValue::StandbyUpdate => {
+                "What the standby does with an update: ordered <v>, <v> trial, <v> confirmed, \
+         <v> rolled_back, <v> failed."
+            }
+        }
+    }
+}
 
 /// The values and actions of `sys` for the broker's update.
 pub(super) async fn declare(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
-    for (key, ty, about) in VALUES {
-        ctx.declare_node(key, NodeMeta::leaf(ty).attr("description", about))
-            .await?;
+    for key in UpdateValue::ALL {
+        ctx.declare_node(
+            key.name(),
+            NodeMeta::leaf(key.type_code()).attr("description", key.about()),
+        )
+        .await?;
     }
     if ctl.cfg.updates.standby {
-        for (key, about) in STANDBY_VALUES {
+        for key in StandbyValue::ALL {
             ctx.declare_node(
-                key,
-                NodeMeta::leaf(TypeCode::String).attr("description", about),
+                key.name(),
+                NodeMeta::leaf(TypeCode::String).attr("description", key.about()),
             )
             .await?;
         }
@@ -1932,12 +1951,15 @@ pub(super) async fn declare(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Resu
 async fn publish(ctx: &LinkCtx, ctl: &Control) {
     let (latest, available, state, last, hint) = ctl.update_view();
     let mut values = vec![
-        ("latest", Value::Str(latest)),
-        ("update_available", Value::Bool(available)),
-        ("update_state", Value::Str(state)),
-        ("update_last", Value::Map(last)),
-        ("update_mode", Value::from(ctl.cfg.updates.mode.name())),
-        ("update_hint", Value::Str(hint)),
+        (UpdateValue::Latest.name(), Value::Str(latest)),
+        (UpdateValue::UpdateAvailable.name(), Value::Bool(available)),
+        (UpdateValue::UpdateState.name(), Value::Str(state)),
+        (UpdateValue::UpdateLast.name(), Value::Map(last)),
+        (
+            UpdateValue::UpdateMode.name(),
+            Value::from(ctl.cfg.updates.mode.name()),
+        ),
+        (UpdateValue::UpdateHint.name(), Value::Str(hint)),
     ];
     if ctl.cfg.updates.standby {
         let (version, mut about) = ctl.standby_said().unwrap_or_default();
@@ -1948,8 +1970,8 @@ async fn publish(ctx: &LinkCtx, ctl: &Control) {
         } else if about == "none" || about.is_empty() {
             about = lock(&ctl.update.order_result).clone();
         }
-        values.push(("standby_version", Value::Str(version)));
-        values.push(("standby_update", Value::Str(about)));
+        values.push((StandbyValue::StandbyVersion.name(), Value::Str(version)));
+        values.push((StandbyValue::StandbyUpdate.name(), Value::Str(about)));
     }
     for (key, v) in values {
         if let Err(e) = ctx.update(key, v, Quality::Good, now_us()).await {

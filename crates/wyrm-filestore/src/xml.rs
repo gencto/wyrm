@@ -43,13 +43,38 @@ fn local(name: &str) -> &str {
     name.rsplit_once(':').map_or(name, |(_, l)| l)
 }
 
+/// Why a document does not parse.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum XmlError {
+    #[error("unterminated {0}")]
+    Unterminated(&'static str),
+    #[error("unknown entity &{0};")]
+    Entity(String),
+    #[error("{0} outside the root element")]
+    Outside(&'static str),
+    #[error("closing tag without an opening one")]
+    NotOpened,
+    #[error("</{close}> closes <{open}>")]
+    Mismatch { close: String, open: String },
+    #[error("more than one root element")]
+    Roots,
+    #[error("empty tag name")]
+    NoName,
+    #[error("nested deeper than {MAX_DEPTH}")]
+    Depth,
+    #[error("<{0}> is not closed")]
+    NotClosed(String),
+    #[error("no root element")]
+    NoRoot,
+}
+
 /// `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xH;`.
-fn decode_into(out: &mut String, s: &str) -> Result<(), String> {
+fn decode_into(out: &mut String, s: &str) -> Result<(), XmlError> {
     let mut rest = s;
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
-        let end = after.find(';').ok_or("unterminated entity")?;
+        let end = after.find(';').ok_or(XmlError::Unterminated("entity"))?;
         let ent = &after[..end];
         let c = match ent {
             "amp" => '&',
@@ -66,7 +91,7 @@ fn decode_into(out: &mut String, s: &str) -> Result<(), String> {
                     None
                 };
                 n.and_then(char::from_u32)
-                    .ok_or_else(|| format!("unknown entity &{ent};"))?
+                    .ok_or_else(|| XmlError::Entity(ent.to_owned()))?
             }
         };
         out.push(c);
@@ -107,7 +132,7 @@ fn tag_end(s: &str) -> Option<usize> {
 }
 
 /// Parse a document into its root element.
-pub fn parse(doc: &str) -> Result<Element, String> {
+pub fn parse(doc: &str) -> Result<Element, XmlError> {
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
     let mut rest = doc.trim_start_matches('\u{feff}');
@@ -116,7 +141,7 @@ pub fn parse(doc: &str) -> Result<Element, String> {
             if let Some(top) = stack.last_mut() {
                 decode_into(&mut top.text, rest)?;
             } else if !rest.trim().is_empty() {
-                return Err("text outside the root element".into());
+                return Err(XmlError::Outside("text"));
             }
             break;
         };
@@ -125,20 +150,20 @@ pub fn parse(doc: &str) -> Result<Element, String> {
             match stack.last_mut() {
                 Some(top) => decode_into(&mut top.text, text)?,
                 None if text.trim().is_empty() => {}
-                None => return Err("text outside the root element".into()),
+                None => return Err(XmlError::Outside("text")),
             }
         }
         rest = &rest[lt..];
         if let Some(r) = rest.strip_prefix("<!--") {
-            let end = r.find("-->").ok_or("unterminated comment")?;
+            let end = r.find("-->").ok_or(XmlError::Unterminated("comment"))?;
             rest = &r[end + 3..];
             continue;
         }
         if let Some(r) = rest.strip_prefix("<![CDATA[") {
-            let end = r.find("]]>").ok_or("unterminated CDATA")?;
+            let end = r.find("]]>").ok_or(XmlError::Unterminated("CDATA"))?;
             match stack.last_mut() {
                 Some(top) => top.text.push_str(&r[..end]),
-                None => return Err("CDATA outside the root element".into()),
+                None => return Err(XmlError::Outside("CDATA")),
             }
             rest = &r[end + 3..];
             continue;
@@ -146,29 +171,32 @@ pub fn parse(doc: &str) -> Result<Element, String> {
         if rest.starts_with("<?") {
             let end = rest
                 .find("?>")
-                .ok_or("unterminated processing instruction")?;
+                .ok_or(XmlError::Unterminated("processing instruction"))?;
             rest = &rest[end + 2..];
             continue;
         }
         if rest.starts_with("<!") {
-            let end = tag_end(rest).ok_or("unterminated declaration")?;
+            let end = tag_end(rest).ok_or(XmlError::Unterminated("declaration"))?;
             rest = &rest[end + 1..];
             continue;
         }
-        let end = tag_end(rest).ok_or("unterminated tag")?;
+        let end = tag_end(rest).ok_or(XmlError::Unterminated("tag"))?;
         let inner = &rest[1..end];
         rest = &rest[end + 1..];
         if let Some(name) = inner.strip_prefix('/') {
             let name = local(name.trim());
-            let el = stack.pop().ok_or("closing tag without an opening one")?;
+            let el = stack.pop().ok_or(XmlError::NotOpened)?;
             if el.name != name {
-                return Err(format!("</{name}> closes <{}>", el.name));
+                return Err(XmlError::Mismatch {
+                    close: name.to_owned(),
+                    open: el.name,
+                });
             }
             match stack.last_mut() {
                 Some(parent) => parent.children.push(el),
                 None => {
                     if root.is_some() {
-                        return Err("more than one root element".into());
+                        return Err(XmlError::Roots);
                     }
                     root = Some(el);
                 }
@@ -181,7 +209,7 @@ pub fn parse(doc: &str) -> Result<Element, String> {
             .split(|c: char| c.is_ascii_whitespace())
             .next()
             .filter(|n| !n.is_empty())
-            .ok_or("empty tag name")?;
+            .ok_or(XmlError::NoName)?;
         let el = Element {
             name: local(name).to_owned(),
             ..Element::default()
@@ -191,25 +219,25 @@ pub fn parse(doc: &str) -> Result<Element, String> {
                 Some(parent) => parent.children.push(el),
                 None => {
                     if root.is_some() {
-                        return Err("more than one root element".into());
+                        return Err(XmlError::Roots);
                     }
                     root = Some(el);
                 }
             }
         } else {
             if stack.len() >= MAX_DEPTH {
-                return Err(format!("nested deeper than {MAX_DEPTH}"));
+                return Err(XmlError::Depth);
             }
             if root.is_some() {
-                return Err("more than one root element".into());
+                return Err(XmlError::Roots);
             }
             stack.push(el);
         }
     }
     if let Some(open) = stack.last() {
-        return Err(format!("<{}> is not closed", open.name));
+        return Err(XmlError::NotClosed(open.name.clone()));
     }
-    root.ok_or_else(|| "no root element".into())
+    root.ok_or(XmlError::NoRoot)
 }
 
 #[cfg(test)]

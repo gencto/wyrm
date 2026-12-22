@@ -247,9 +247,8 @@ void main() {
       );
     });
 
-    test('planUnhashed = UNHASHED', () {
-      final c = _block(tools, 'pub const UNHASHED', '];');
-      expect(planUnhashed, _all(c, RegExp(r'"([a-z_]+)"'), 'UNHASHED'));
+    test('planUnhashed = name_enum! Unhashed', () {
+      expect(planUnhashed, _nameEnum(tools, 'Unhashed'));
     });
   });
 }

@@ -44,6 +44,7 @@ Confirmed 2026-11-30 (#153): the decision stays. A link-reported record is not m
 async-opcua uses `rsa` for the RSA security policies of OPC UA, and no fixed `rsa` release exists. The attack needs many timed decryptions by the server under attack; the link is a client that decrypts only the server's replies to its own session. `docs/opcua.md` states it.
 *If wrong:* an attacker who can time many of the link's decryptions on the network could recover a session key.
 *Note 2026-12-09:* `rsa` 0.10 (2026-11-08) fixes the advisory. `async-opcua` 0.19 still depends on `rsa` 0.9, so the acceptance stays until `async-opcua` moves to 0.10.
+*Note 2026-12-22:* closed. `async-opcua` 0.20.1 depends on `rsa` 0.10, no `rsa` 0.9 is left in `Cargo.lock`, and the entry is gone from `.cargo/audit.toml`.
 
 ### 9. Modbus residuals stay as built
 - A `~set` waits behind a running read action (`read_registers`, `scan_units`) on the same connection for at most the driver timeout (5 s) and may answer `timeout` (Modbus parity plan, ruling P33; `docs/modbus.md`).

@@ -118,7 +118,7 @@ without points and with `ping_s` 0 never asks.
 | `identity` | "" | On a TCP listener: the identity the meter dials in with. |
 | `max_pdu` | 1024 | The longest APDU the link takes; a longer answer comes in blocks. |
 | `max_list` | 10 | Attributes of one `Get-Request-With-List`. |
-| `keep_open` | true | Keep the association between polls; false releases it after each poll and action (RLRQ over the wrapper, DISC over HDLC). |
+| `keep_open` | true | Keep the association between polls; false releases it after each poll and action (RLRQ over the wrapper, DISC over HDLC; a ciphered association with a protected RLRQ first, §3.1). |
 | `ping_s` | 60 | A read of the clock; 0: none (a meter that only pushes). |
 | `push_timeout_s` | 0 | Points of pushes (§4.1) go `bad` when no data notification came for this long; 0: never. |
 
@@ -128,10 +128,16 @@ High level security with GMAC, security suite 0 (Green Book 9.2.7): AES-GCM
 with 128-bit keys and 12-octet tags, the global unicast key, no dedicated
 key. The association goes like this:
 
-1. The invocation counter: the link opens the public client (16) on the
-   same logical device, reads `invocation_counter` (attribute 2) and
-   releases it; it goes on from that value plus one. A meter takes a
-   ciphered APDU only with a counter above the last it took.
+1. The invocation counter: the link reads `invocation_counter`
+   (attribute 2) through the public client (16) of the same logical
+   device and goes on from that value plus one. A meter takes a ciphered
+   APDU only with a counter above the last it took. The public client's
+   association is one of the connection like any other: when a meter of
+   the same connection holds it open (a meter with `client_address` 16 on
+   that logical device), the read uses it and leaves it open; else the
+   link opens it for the read and releases it after. A shared one the
+   meter no longer holds (it answers with an exception) is opened again
+   once.
 2. AARQ: the context LN with ciphering, the client's `system_title`, the
    mechanism 2.16.756.5.8.2.5, a random challenge of 16 octets (CtoS) and
    the InitiateRequest as a `glo-initiateRequest`.
@@ -141,7 +147,8 @@ key. The association goes like this:
 4. Pass 3 and 4: the link calls `reply_to_HLS_authentication` (method 1 of
    `0.0.40.0.0.255`) with `0x10 ‖ IC ‖ GMAC(StoC)`; the meter answers with
    its own `GMAC(CtoS)`, which the link checks. A meter that cannot answer
-   it does not hold the keys, and nothing more is sent.
+   it does not hold the keys: the association is not established and the
+   link releases it (below).
 
 From then on every request is a glo APDU (`glo-get/set/action-request`)
 with the next counter, and every answer is checked before it is read: its
@@ -150,6 +157,72 @@ late or replayed answer is refused). A plain exception response is taken
 as it is; any other plain answer is an error. The keys never leave the
 sealed tree and the link logs neither them nor the plain text of a
 ciphered APDU.
+
+**Release.** The release of a ciphered association is protected: the
+RLRQ carries, as its user information, the InitiateRequest of the AARQ
+again as a `glo-initiateRequest`, sealed with the client's keys, its
+system title and the next counter (the Green Book's "RLRQ APDU carrying a
+ciphered xDLMS InitiateRequest APDU"; a meter that requires it discards a
+plain RLRQ, so that nobody without the keys can end the association). The
+link checks the RLRE: it must be an RLRE, and its user information, when
+it has one, must be the meter's `glo-initiateResponse` with the agreed
+`security` and a counter above the meter's last. An RLRE without user
+information is taken. Over the wrapper the release is this exchange; over
+HDLC the link sends it and then closes the link with DISC, whatever the
+RLRE said. A release that fails (no RLRE within `timeout_ms`, an RLRE
+that is not the meter's) leaves the association forgotten on the link's
+side; the next request opens a new one. Associations without ciphering
+are released as before: the five octets `62 03 80 01 00` over the
+wrapper, DISC alone over HDLC.
+
+**A failed authentication.** An HLS association is established only when
+pass 4 has passed; between its AARE and pass 3 the meter holds it as
+pending (`association_status` of the association object) and takes
+nothing but `reply_to_HLS_authentication`. The rule of the link: when an
+association fails after the meter accepted its AARQ — pass 3 refused, the
+meter's answer of pass 4 wrong, a reflected title or challenge, an AARE
+whose InitiateResponse the link cannot open, an exception to pass 3 — the
+link ends what the meter holds before it reports the failure: the
+protected RLRQ over the wrapper, the protected RLRQ (while the HDLC link
+is up) and DISC over HDLC, one try, bounded by `timeout_ms`. It closes
+the association, not the connection: other meters share the stream. The
+RLRE is checked only when the meter's system title is known, and its
+failure is logged, not reported (the first failure is the meter's error).
+Nothing is sent when the meter refused the AARQ (it holds nothing), when
+it did not answer, or when the stream is gone. The next attempt is a new
+AARQ with a new challenge and a counter above every one used.
+
+**An association in doubt.** When a request of an open association gets
+no answer within `timeout_ms`, or an answer that does not fit (a ciphered
+answer that fails its checks, an answer of another kind, a block out of
+order), the link no longer knows what the meter holds: the meter may
+still hold the association, and an AARQ for it would find it open. The
+DLMS model ends such an association by a release or by disconnecting the
+layer below it. The rule of the link, for every association (without
+ciphering, LLS, HLS, and the public client's that reads the counter,
+shared or not):
+
+- Over the wrapper the link sends one release before it forgets the
+  association and reports the failure: the five octets for an
+  association without ciphering, the protected RLRQ for a ciphered one.
+  One try, bounded by `timeout_ms`; its failure is logged, not reported
+  (the request's failure is the meter's error). So a request that goes
+  unanswered takes up to twice `timeout_ms`.
+- Over HDLC nothing is sent: the SNRM of the next request resets the
+  link, and that ends the association on the meter.
+- The connection stays open either way: other meters share it. A meter
+  that answers neither the request nor the release is left; it may hold
+  the association until its own inactivity timeout or until the next
+  AARQ.
+- Nothing is sent for an AARQ that got no answer: no association was
+  open, and a meter that is away is asked once a poll, not twice.
+
+An answer that comes late (after its request timed out) is told by what
+it is, because the wrapper carries only the addresses: only an RLRE
+answers a release, only an AARE an AARQ, and a request takes only the
+answer with its invoke id. Anything else is skipped and counted (`late`
+of the session). A meter that answers an AARQ with something else and no
+AARE within `timeout_ms` fails with `AARE: …` as before, after that time.
 
 The counter is the IV of AES-GCM together with the system title, so the
 link never uses one twice with a key. A counter that is read starts at the
@@ -268,10 +341,10 @@ comes back by the next poll (no optimistic update). A point of an
 | What | Node |
 |---|---|
 | A refusal of one attribute (`object-undefined`, `read-write-denied`, …) | that point `bad`, the meter stays connected |
-| No answer within `timeout_ms` | the meter's values `uncertain/stale`, then `bad/comm_fail`; the meter fails |
+| No answer within `timeout_ms` | the meter's values `uncertain/stale`, then `bad/comm_fail`; the meter fails; over the wrapper the link releases the association first (§3.1, an association in doubt) |
 | The association refused (a wrong password or wrong HLS keys: `authentication-failure`) | the meter fails with the AARE's diagnostic in `error` |
-| HLS pass 3 refused, or the meter's answer to the challenge does not match | the meter fails (`HLS: …`); nothing more is sent on that association |
-| A ciphered answer whose tag does not match, of another protection or with an old counter | the meter fails; the next request associates again |
+| HLS pass 3 refused, or the meter's answer to the challenge does not match | the meter fails (`HLS: …`); the link releases the pending association (§3.1) and the next attempt associates anew |
+| A ciphered answer whose tag does not match, of another protection or with an old counter | the meter fails; over the wrapper the link releases the association (§3.1); the next request associates again |
 | The stream closed, an I/O error | the connection fails, its meters `stopped_by_parent`; the framework reconnects with back-off |
 | An answer that does not parse | the meter fails; HDLC frames with a bad check sequence are skipped and counted |
 
@@ -396,8 +469,19 @@ point.
   ‖ counter; the tag over `SC ‖ AK` and the cipher text (or `SC ‖ AK ‖
   plain` when only authenticated). Checked against the worked example of
   the Green Book (`cipher::tests::green_book_vectors`). The client's
-  counter is used once: the f(StoC) of pass 3 and each APDU take their
-  own.
+  counter is used once: the f(StoC) of pass 3, each APDU and the
+  InitiateRequest of a release take their own. `f(StoC)` and `f(CtoS)`
+  are checked against the Green Book's "HLS example using
+  authentication-mechanism 5 with GMAC" (`green_book_hls_vectors`: CtoS
+  `K56iVagY`, StoC `P6wRJ21F`, tags `1A52FE7DD3E72748973C1E28` and
+  `FE1466AFB3DBCD4F9389E2B7`).
+- Release of a ciphered association: `62 len 80 01 00 BE len 04 len
+  <glo-initiateRequest>`, answered by `63 len 80 01 00 BE len 04 len
+  <glo-initiateResponse>` (reason normal, the user information an octet
+  string as in the AARQ). Checked against the RLRQ and RLRE of the Green
+  Book's examples with a ciphered application context
+  (`acse::tests::protected_release_vectors`) and built as Gurux DLMS
+  builds it (`useProtectedRelease`, its default).
 
 ## 9. Simulator
 
@@ -415,6 +499,7 @@ wyrm-dlms-sim --listen 127.0.0.1:4060 --hdlc     # HDLC over TCP
 wyrm-dlms-sim --dial 127.0.0.1:4061              # dials a TCP listener of the link
 wyrm-dlms-sim --password 12345678                # LLS
 DLMS_SIM_EK=<32 hex> DLMS_SIM_AK=<32 hex> wyrm-dlms-sim --hls   # HLS GMAC
+DLMS_SIM_EK=… DLMS_SIM_AK=… wyrm-dlms-sim --hls --strict-release # takes only a protected release
 wyrm-dlms-sim --push-every 10                    # a data notification every 10 s
 DLMS_SIM_EK=… DLMS_SIM_AK=… wyrm-dlms-sim --hls --dial 127.0.0.1:4061 \
   --push-every 10 --push-only                    # a meter that only pushes
@@ -440,8 +525,25 @@ stops answering, or stops altogether. With `Meter::with_hls` (the binary's
 title `5759520012345678`), counts the client's invocation counter in
 `0.0.43.1.0.255` (the public client may read only that), refuses an old
 counter, and can answer the client's challenge wrongly
-(`forge_hls_answer`) or break one rule of a ciphered answer (`hls_fault`). The tests in
-`links/dlms/tests/sim.rs` run the link against it.
+(`forge_hls_answer`) or break one rule of a ciphered answer (`hls_fault`).
+
+It keeps one association for each client and server address of a
+connection (wrapper ports, HDLC addresses), as a meter does, so the
+public client and a management client are open side by side. A ciphered
+association, open or pending, is released by a protected RLRQ (the
+InitiateRequest checked as the AARQ's: keys, title, protection, a counter
+above the last) and answers with its ciphered InitiateResponse; one that
+does not pass is discarded and the association stays. With
+`Meter::strict_release` (`--strict-release`) a plain RLRQ of a ciphered
+association is discarded too; without it the plain RLRQ releases it. It
+counts `releases`, `protected_releases`, `releases_refused`,
+`reassociations` (an AARQ for an association that was open or pending: a
+client that did not release it) and `disconnects` (HDLC DISC). Two
+faults for the tests of an association in doubt: `Meter::lose_answers`
+(the answers to the next requests are lost) and `Meter::hold_answers`
+(they come late, just before the answer to the next APDU of the
+association; wrapper only). The tests in `links/dlms/tests/sim.rs` run
+the link against it.
 
 ## 10. Known limits
 
@@ -450,10 +552,28 @@ counter, and can answer the client's challenge wrongly
   (ECDSA, ECDH), mechanisms 2–4 and 6/7, key transfer (`key_transfer` of
   the security setup), general-glo and general-ded ciphering. A counter
   kept by the link (`invocation_counter` empty) is not stored: it follows
-  the clock (§3.1). The release of a ciphered association is the plain
-  RLRQ, without a ciphered InitiateRequest.
-- HLS checked against the Green Book example and the simulator; not yet
-  against another implementation (Gurux) or a real meter.
+  the clock (§3.1).
+- The release of a ciphered association is always protected (no param
+  for a plain one): a meter that takes only the plain RLRQ of a ciphered
+  association leaves the release unanswered for `timeout_ms`; the link
+  then goes on as after any failed release. A plain RLRE to a protected
+  RLRQ is taken (its user information is optional), so the RLRE proves
+  the meter only when it carries the InitiateResponse.
+- HLS checked against the Green Book examples (ciphering, `f(StoC)` and
+  `f(CtoS)`, the protected RLRQ and RLRE) and the simulator; not yet
+  against a running implementation (Gurux) or a real meter. The release
+  after a failed authentication and the shared public client are checked
+  against the simulator only: what a real meter does with a pending
+  association (how long it holds it, whether it answers the RLRQ) is not
+  known from a device.
+- The release of an association in doubt (§3.1) is checked against the
+  simulator only. Not known from a device: whether a meter answers an
+  RLRQ while it still works on the request that timed out, and what it
+  does with an AARQ for an association it holds. A ciphered answer that
+  comes later than the release (after the next association is open)
+  fails the request it arrives in (its counter is old), and that
+  association is released in turn. The count of these releases
+  (`Stats::doubt_releases`) is in the session only, not in the tree.
 - Short name referencing is not supported (logical names only).
 - Pushes: over TCP and serial only (not UDP), security suite 0 with the
   global unicast key, `general-glo-ciphering` (not general-ciphering or a

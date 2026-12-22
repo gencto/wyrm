@@ -86,8 +86,35 @@ pub fn temp_dir(name: &str) -> PathBuf {
 /// process must do the same, or the log tests' level control has no
 /// subscriber behind it.
 pub fn open_daemon(cfg: Config, exe: PathBuf) -> Result<Daemon, wyrmd::Error> {
-    let _ = wyrm_admin::logs::install_quiet();
+    if traced() {
+        let _ = wyrm_admin::logs::install();
+    } else {
+        let _ = wyrm_admin::logs::install_quiet();
+    }
     Daemon::open(cfg, exe)
+}
+
+/// `WYRM_E2E_TRACE=1`: the brokers' log on stdout (with `RUST_LOG`) and one line per wait
+/// of [`eventually`] with the time it took, to see what a broker did while a test waited
+/// (run with `--nocapture`).
+pub fn traced() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WYRM_E2E_TRACE").is_some())
+}
+
+/// One line of a traced run, with the wall clock of the brokers' log lines.
+pub fn trace(text: std::fmt::Arguments<'_>) {
+    if traced() {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let (h, m, s) = (
+            t.as_secs() / 3600 % 24,
+            t.as_secs() / 60 % 60,
+            t.as_secs() % 60,
+        );
+        println!("E2E {h:02}:{m:02}:{s:02}.{:03}Z {text}", t.subsec_millis());
+    }
 }
 
 pub struct Env {
@@ -244,10 +271,17 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,
 {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_secs(secs);
+    trace(format_args!("wait: {what} (≤ {secs} s)"));
     loop {
         if let Some(v) = f().await {
+            let took = start.elapsed().as_secs_f32();
+            trace(format_args!("done: {what} in {took:.1} s of {secs}"));
             return v;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            trace(format_args!("TIMEOUT: {what} after {secs} s"));
         }
         assert!(tokio::time::Instant::now() < deadline, "timeout: {what}");
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -523,7 +557,13 @@ pub fn upstream_entry(site: &str, quic: u16, dir: &std::path::Path, me: &str) ->
     )
 }
 
-/// Plain client session to a loopback `tcp/` listener.
+/// Plain client session to a loopback `tcp/` listener, once it listens.
+///
+/// A broker that starts, or rebuilds its router (ADR 0006), has no listener for a while:
+/// the first start of a broker took 8 s with six copies of this binary on a loaded host,
+/// and a rebuild may wait `QUIC_PORT_WAIT` (30 s) for its peer ports alone. One
+/// `zenoh::open` gives up after its `connect/timeout_ms`, so the session is tried until
+/// the listener is there, as `Env::start_on` waits for its own.
 pub async fn loopback_session(port: u16) -> zenoh::Session {
     let mut zc = zenoh::Config::default();
     zc.insert_json5("mode", r#""client""#).unwrap();
@@ -532,7 +572,23 @@ pub async fn loopback_session(port: u16) -> zenoh::Session {
     zc.insert_json5("scouting/multicast/enabled", "false")
         .unwrap();
     zc.insert_json5("connect/timeout_ms", "5000").unwrap();
-    zenoh::open(zc).await.unwrap()
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        // a refused connect costs nothing; Zenoh would try again only after 1, 2, 4 s
+        let listens = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+        let why = match listens {
+            true => match zenoh::open(zc.clone()).await {
+                Ok(s) => return s,
+                Err(e) => e.to_string(),
+            },
+            false => "nothing listens".to_owned(),
+        };
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no session on tcp {port} in 60 s: {why}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 pub async fn replies(s: &zenoh::Session, key: &str) -> Vec<String> {

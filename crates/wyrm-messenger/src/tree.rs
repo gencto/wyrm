@@ -22,49 +22,100 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, TypeCode, Value};
 use crate::model::{Format, Kind, MsgKind, Recipient, Template, User};
 
 pub const STATS: &str = "stats";
-pub const STAT_NAMES: [&str; 4] = ["bots", "sent", "failed", "rejected"];
+wyrm_core::name_enum! {
+    /// The link's counters under `stats`.
+    #[derive(PartialOrd, Ord)]
+    pub enum Stat as "counter" without codec {
+        Bots => "bots",
+        Sent => "sent",
+        Failed => "failed",
+        Rejected => "rejected",
+    }
+}
 
-pub const BOT_LEAVES: [(&str, TypeCode, &str); 9] = [
-    ("status", TypeCode::Enum, "no_token (Set token), checking, ready, waiting (after an error), failed (see error), disabled"),
-    ("error", TypeCode::String, "The last error."),
-    ("username", TypeCode::String, "The bot's own name on the platform."),
-    ("sent", TypeCode::Number, "Messages delivered since the link started."),
-    ("failed", TypeCode::Number, "Messages the platform refused."),
-    ("dropped", TypeCode::Number, "Messages the full queue let go."),
-    ("queued", TypeCode::Number, "Messages waiting to be sent."),
-    ("rejected", TypeCode::Number, "Updates from chats or accounts that are not allowed."),
-    ("last_sent", TypeCode::String, "UTC time of the last delivered message."),
-];
+wyrm_core::name_enum! {
+    /// The leaves of a bot, in order.
+    pub enum BotLeaf as "bot leaf" without codec {
+        Status => "status",
+        Error => "error",
+        Username => "username",
+        Sent => "sent",
+        Failed => "failed",
+        Dropped => "dropped",
+        Queued => "queued",
+        Rejected => "rejected",
+        LastSent => "last_sent",
+    }
+}
 
-pub const USER_LEAVES: [(&str, TypeCode, &str); 7] = [
-    (
-        "status",
-        TypeCode::Enum,
-        "pending (waits for /start <code>), active, disabled",
-    ),
-    (
-        "level",
-        TypeCode::String,
-        "read: /get; write: /get, /set, /do.",
-    ),
-    ("select", TypeCode::String, "Keys its commands may name."),
-    (
-        "chat_id",
-        TypeCode::String,
-        "The paired chat account (its numeric id).",
-    ),
-    ("paired", TypeCode::String, "UTC time of pairing."),
-    (
-        "last_seen",
-        TypeCode::String,
-        "UTC time of the last command.",
-    ),
-    (
-        "commands",
-        TypeCode::Number,
-        "Commands since the link started.",
-    ),
-];
+impl BotLeaf {
+    pub fn ty(self) -> TypeCode {
+        match self {
+            BotLeaf::Status => TypeCode::Enum,
+            BotLeaf::Error => TypeCode::String,
+            BotLeaf::Username => TypeCode::String,
+            BotLeaf::Sent => TypeCode::Number,
+            BotLeaf::Failed => TypeCode::Number,
+            BotLeaf::Dropped => TypeCode::Number,
+            BotLeaf::Queued => TypeCode::Number,
+            BotLeaf::Rejected => TypeCode::Number,
+            BotLeaf::LastSent => TypeCode::String,
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            BotLeaf::Status => "no_token (Set token), checking, ready, waiting (after an error), failed (see error), disabled",
+            BotLeaf::Error => "The last error.",
+            BotLeaf::Username => "The bot's own name on the platform.",
+            BotLeaf::Sent => "Messages delivered since the link started.",
+            BotLeaf::Failed => "Messages the platform refused.",
+            BotLeaf::Dropped => "Messages the full queue let go.",
+            BotLeaf::Queued => "Messages waiting to be sent.",
+            BotLeaf::Rejected => "Updates from chats or accounts that are not allowed.",
+            BotLeaf::LastSent => "UTC time of the last delivered message.",
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The leaves of a chat user, in order.
+    pub enum UserLeaf as "user leaf" without codec {
+        Status => "status",
+        Level => "level",
+        Select => "select",
+        ChatId => "chat_id",
+        Paired => "paired",
+        LastSeen => "last_seen",
+        Commands => "commands",
+    }
+}
+
+impl UserLeaf {
+    pub fn ty(self) -> TypeCode {
+        match self {
+            UserLeaf::Status => TypeCode::Enum,
+            UserLeaf::Level => TypeCode::String,
+            UserLeaf::Select => TypeCode::String,
+            UserLeaf::ChatId => TypeCode::String,
+            UserLeaf::Paired => TypeCode::String,
+            UserLeaf::LastSeen => TypeCode::String,
+            UserLeaf::Commands => TypeCode::Number,
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            UserLeaf::Status => "pending (waits for /start <code>), active, disabled",
+            UserLeaf::Level => "read: /get; write: /get, /set, /do.",
+            UserLeaf::Select => "Keys its commands may name.",
+            UserLeaf::ChatId => "The paired chat account (its numeric id).",
+            UserLeaf::Paired => "UTC time of pairing.",
+            UserLeaf::LastSeen => "UTC time of the last command.",
+            UserLeaf::Commands => "Commands since the link started.",
+        }
+    }
+}
 
 pub fn stat(n: &str) -> String {
     format!("{STATS}/{n}")
@@ -506,10 +557,8 @@ pub fn bot_node(kind: Kind) -> NodeMeta {
 
 pub fn bot_status() -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
-        .enum_values([
-            "no_token", "checking", "ready", "waiting", "failed", "disabled",
-        ])
-        .attr("description", BOT_LEAVES[0].2)
+        .enum_values(crate::State::NAMES.iter().copied())
+        .attr("description", BotLeaf::Status.about())
 }
 
 pub fn enabled_node() -> NodeMeta {
@@ -639,8 +688,8 @@ pub fn user_node(u: &User) -> NodeMeta {
 
 pub fn user_status() -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
-        .enum_values(["pending", "active", "disabled"])
-        .attr("description", USER_LEAVES[0].2)
+        .enum_values(crate::model::UserStatus::NAMES.iter().copied())
+        .attr("description", UserLeaf::Status.about())
 }
 
 pub fn user_actions() -> Vec<(&'static str, ActionMeta)> {

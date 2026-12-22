@@ -547,26 +547,82 @@ The catalog says what each port is for: `kind` of a type (`trigger`, `binding`, 
 
 `table_add_row`, `table_edit_rows`, `table_remove_rows` change the table of a `table` variable of the same flow.
 
-- **`table`** (`editor: node_ref`, `of_type: table`) is a dropdown of the flow's blocks of that type. An id that no such block has reads `No table variable of this flow has this id` under the field.
-- **Reference line.** The canvas draws a thin dashed line from the editor's header to its variable's header, with a small ring at the variable. It is no wire: nothing hit-tests it, so it is not dragged, not selected and not unbound by a double click.
-- **A fed variable.** When a wire feeds the variable's `in`, the engine refuses to edit it. The editor's header shows a caution mark, the line turns amber, and the `table` field says `This variable takes its table from a wire, so the engine refuses to edit it…`.
+- **`table`** (`editor: node_ref`, `of_type: table`) is a dropdown of the blocks of that type the editor may name. The engine resolves the id to the nearest block of that id, from the editor's own level outwards (`edits::check`); Studio does the same (`nearestBlock`). On the top canvas these are the flow's table variables. Inside a custom block entered from an instance they are the block's own, then those of each level around it that no nearer block of the same id hides.
+- **No such variable.** An id whose nearest block is missing, or is no `table`, reads `No table variable of this flow has this id` under the field; the id stays in the menu so it is read beside the warning. A custom block opened from the palette stands in no flow: the levels around it are not known, so an id that is not in the block gives no warning (an id that is there and is no table still does).
+- **Reference line.** The canvas draws a thin dashed line from the editor's header to its variable's header, with a small ring at the variable. It is no wire: nothing hit-tests it, so it is not dragged, not selected and not unbound by a double click. A variable of an outer level is not on the canvas, so it has no line.
+- **A fed variable.** When a wire feeds the variable's `in` (at the level that has the variable), the engine refuses to edit it. The editor's header shows a caution mark, the line turns amber, and the `table` field says `This variable takes its table from a wire, so the engine refuses to edit it…`.
 - **`cells`** (and `row`; `keys: {editor: column, of: table}`) are rows of a column and a value (the rows editor). The column offers the columns of the variable's live table and takes any other text. A value reads as JSON when it is JSON (`7`, `true`), else as text; an empty value is null. A `cell.<column>` input stays off the block until a wire or a pin puts it there.
+- **A cell's port follows its column.** One change of the rows where one column goes and one comes is a rename: the wire into `cell.<old>`, a wire from its echo output and the port's pin move to `cell.<new>`. A column that only goes takes its wire and its pin with it. The config, the wires and the pins change in one state (`SetParamPortsAction`), one undo step.
 
 ## 29. The condition builder (ADR 0077 §3)
 
 A parameter whose `items` have operators grouped by kind (`items[].groups`) is a list of conditions: `table_filter`, `table_edit_rows`, `table_remove_rows`. The inspector draws it as one builder, not as rows.
 
-- **A condition** is a line of column and operator, and its value under them. The operators are the catalog's `choices`, narrowed to the column's kind from the live table (`groups`: number + time for numbers, text + time for texts, bool for flags, `any` always; all of them when the kind is not known). Signs for the comparisons (`=`, `≠`, `<`, `≤`, `>`, `≥`), words for the rest. The value is hidden when the operator is in `no_value`.
+- **A condition** is a line of column, operator and remove; under it its value, the tools that move it up and down (none for the only line) and the port button. The operators are the catalog's `choices`, narrowed to the column's kind from the live table (`groups`: number + time for numbers, text + time for texts, bool for flags, `any` always, an operator in no group always; all of them when the kind is not known). Signs for the comparisons (`=`, `≠`, `<`, `≤`, `>`, `≥`), words for the rest, in English and Ukrainian.
+- **The operator a condition holds is always in its menu.** When the live table says the column holds another kind of value, it stays last in the menu, in amber, as `<operator> (does not suit this column)`. An operator this Studio has no word for (a newer engine's) shows under the engine's name, takes one value, and is written back as it was.
+- **Types.** The operator, the match, the kinds of the groups and the filter's mode are enums in `models` (`CondOp`/`CondOperator`, `CondMatch`, `ValueKind`, `FilterMode`), each read from its wire name in one place (`fromWire`). `ui` has its own (`ConditionOp`, `ConditionMatch`, `PassMode`) with the words; `app/lib/mappers/flow_condition_mappers.dart` maps between them. The builder hands on typed edits (`ConditionItemEdit`), never a JSON text and never a wire name.
+- **The form of the value** follows the operator: none (`no_value`: `is_empty`, `is_true`, …); one field; two fields `From`/`To` for `between`; chips for `in`. An item of `in` is added with Enter, so it may hold a comma. `between` is good with two numbers; any other stored value (`1,2,3`, one number) reads `Between takes two numbers. The broker refuses this value (spec 06 0.2.49).`, as the engine matches no row with it.
+- **Values stay as stored.** An edit writes only the condition it changes. A value whose text and operator did not change keeps its stored type and form: a list `["a,b", "c"]` stays that list, a text of one space stays, a number stays a number. A changed value is typed by its operator: a number or a bool for a comparison, the text for a text operator (`equals 5` compares with the text `5`), `[low, high]` for `between`, a list for `in`.
+- **A new condition** starts with the first operator and no column. It stays in the builder only, out of the draft, until it names a column and an operator: the engine refuses a condition without them. A group enters the draft with its first such condition. A condition that is in the draft stays there while it is edited.
 - **A value from a wire.** Each condition has the port `value.<n>` (numbered through the whole list, a group's conditions in place). The link button puts it on the block; bound, the field shows what comes in, read only.
-- **Match All / Any** for the list (the block's `match`, folded into the builder while no wire feeds it), one level of groups with their own match, and `mode` keep/remove for the filter.
+- **The port follows its condition.** Remove, move up or down, and a change of the groups renumber the conditions; the wire into `value.<n>`, a wire from its echo output and the port's pin go with their condition to its new number. The wire and the pin of a removed condition are removed. All of it is one state (`SetConditionsAction` → `SetParamPortsAction`) and one undo step. The whole list typed in the viewer has no memory of which condition was which: there a port keeps its number while a condition of that number exists.
+- **Match All / Any** for the list (the block's `match`, folded into the builder while no wire feeds it), one level of groups with their own match and their own move and remove tools, and `mode` keep/remove for the filter.
 - **Advanced** switches to the `expr` text. While it is not empty the expression picks the rows; going back asks first and empties it.
-- **Bounds.** At most 32 conditions (`Add` is off and says so) and at most 256 items in an `in` list (the field says so and the list is not written). The editor also refuses to write a longer list typed in another way.
+- **Bounds.** At most 32 conditions (`Add` is off and says so) and at most 256 items in an `in` list (the field says so and the item is not added). The editor also refuses to write a longer list typed in another way.
 - **Counts.** A filter shows `<count> of <total> rows` from its live outputs.
-
-The value goes to the engine typed by its operator: a number or a bool for a comparison, the text for a text operator (`equals 5` compares with the text `5`), a pair for `between` (`1, 5`), the text of a list for `in`.
+- **On the canvas** the port of a condition is labelled by its column and, for a comparison, its sign (`n <`); an operator said in words is said by the builder only.
 
 ## 30. Column pickers (ADR 0077 §5)
 
 A parameter or an item key with `editor: column` or `columns` and `of: <port>` is picked from the columns of the live table that comes into that port (for a table editor, `of: table` names its variable, and its live table is read). `column` is a text with the columns in a menu; `columns` is an ordered list (add, move up, move down, remove). With no live table known, a column is typed as free text. Item keys of a list of maps (`table_map_columns` `mapping.from`, `table_join` `rename.from`) take the same menu in the rows editor.
 
-Goldens: `flow_trigger_ports`, `flow_table_editor`, `flow_conditions`.
+- **Several columns are stored as a list of names** (`["name", "Flow rate, m3/h"]`), which the engine's `name_list` reads; a name keeps its spaces and commas. The picker hands the list on typed (`RowColumns` → `PickColumnsAction`). A comma text of an older draft (`name,zone`) is read as its names and becomes a list at the next change. No column picked is `null`.
+- **A repeat's `columns`** (`{<input>: <column>}`, catalog `values: {editor: column, of: in}`) offers the columns of the repeat's live table in the `column` cell of its rows; `values` (constants) has no menu.
+- **Keys of a list of maps.** The header of a key the catalog marks `required` carries ` *`; its tooltip says `Required field` and the catalog's description of the key.
+
+Goldens: `flow_trigger_ports`, `flow_table_editor`, `flow_conditions`, `flow_conditions_empty`, `flow_conditions_advanced`, `flow_condition_forms`, `flow_condition_forms_uk`, `flow_table_no_table`, `flow_columns_field`.
+
+## 31. Each: an instance made once per item (spec 06 0.2.47, ADR 0076 amendment 2026-12-21)
+
+An instance of a custom block (`block:<name>`) may carry `each: {items: [<text>], input?: <block input>}`. The engine's compiler makes one copy of the block per item at deploy: copy `n` (from 0) is `<instance>/<n>`. It puts the item where a path of an `invoke` or `set` block inside has `{item}` as a whole segment, and gives it to the block input `input` as a constant. The raw `~def` holds no copies. Studio shows them from the list.
+
+### Model
+
+- **Edges.** `FlowEdge` keeps the instance as its block and the copy in `fromCopy` / `toCopy`. `<id>/<n>.<port>` is read as a copy only when `<id>` is an instance with the key `each` and `<n>` is a decimal number without a leading zero. It is written back the same way (`sourceWire`, `targetWire`). Every block-level operation (delete, rename, marks) works on the instance.
+- **Logic.** `business/lib/wyrm/flow_each.dart`: `eachOf`, `cfgWithEach`, the checks, `eachEdited` (one edit of the list with its wires), `eachRefusalsOf`. Off means the instance has no `each` key.
+- **The copy shown.** `flowEditor.shownCopies` (instance → copy) is editor state, not part of the definition. The default is copy 0.
+
+### Inspector: the `Each` section
+
+Under the rows of an instance of a custom block (`EachSection`).
+
+- **Switch.** On writes `each: {items: []}` and turns the wires of the instance's outputs into wires of copy 0. Off removes the key and the copy numbers (one wire per input is kept).
+- **Items.** One row per item: its copy number, the text, move up, move down, remove. The section says that the number of a copy is the place of its item and that wires move with their item.
+- **Add.** A box of several lines and `Add`. The text is split on white space, `,` and `;` (no item may hold them), so a pasted column adds every line.
+- **Input.** `Item goes to input`: `None`, or an input of the block that is not read-only and has no constant in `values`.
+- **Checks, as you type**, with the engine's rules, under the item they are about: empty, starts with `~`, a character outside `[A-Za-z0-9_.-]`, longer than 128 bytes, in the list twice (the later one). More than 1000 items is said on the list. The input: not an input of the block, read-only, a constant in `values` too.
+- **Place.** An instance inside a block that an instance with a list uses, or that a `repeat` runs, takes no list: the switch is off and the section says why.
+- **The engine's words.** A refusal of Validate or Deploy that names `nodes.<id>.each…` is shown in the section: `.items[<i>]` under item `i`, `.input` under the input, the rest on the list.
+
+### Wires
+
+- The engine refuses an edge from `<instance>.<port>`: Studio never writes one. A wire drawn from an output of the instance reads the copy shown (`<instance>/<n>.<port>`). A wire into an input feeds every copy (`<instance>.<input>`).
+- **A wire stays with its item.** Moving an item numbers the copies again and the wires with them. Removing an item removes the wires of its copy in the same undo step.
+- **A copy not in the list.** A wire that names a copy past the list is drawn in the fault colour with a chip `Copy n`. The section counts such wires and offers `Remove them`. This is the state right after the switch goes on (copy 0, no item yet) and of a definition edited elsewhere.
+
+### Canvas
+
+- The header of the instance has a chip `×N` (the number of copies).
+- Under its rows is the copy picker `‹ n · item ›`. The block shows the live values of that copy's outputs. The wires of the copy shown are drawn full, the wires of other copies dim.
+- `Open inside` opens the block as the copy shown runs it: the row bar of §20 with `Copy n · item`, the picker, `of N`, and `An edit here changes the block for every copy`. The engine's ids of a copy (`<instance>/<n>/<inner>`) have the shape of a repeat's row, so the frame, the watch list and the bar are the same code (`FlowFrame.row`, `RowBarView.copy`).
+
+### Steps
+
+`flowStepsOf` inlines the block of an instance with a list once. A step inside is one row of the pipeline, `<instance>/<id>`, with `FlowStep.copies` (copy `n`: step `<instance>/<n>/<id>`, label = the item). An empty list makes no step. See `flow-progress.md` §10.
+
+### Not built
+
+- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one.
+- `Create custom block` from a selection that takes a wire from a copy outside it writes that wire without its copy number.
+
+Goldens: `flow_each_empty`, `flow_each_filled`, `flow_each_invalid`, `flow_each_canvas`, `flow_progress_popup_copies`. Tests: `business/test/flow_each_test.dart`, `ui/test/each_section_test.dart`, `app/test/flow_each_test.dart`.

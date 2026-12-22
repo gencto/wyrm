@@ -30,6 +30,7 @@
 //! opendnp3 2.x (`secauth`) implemented them.
 
 use crate::app::{self, Control, Function, Iin};
+use crate::channel::Diag;
 use crate::objects::Qualifier;
 use aes::cipher::consts::U16;
 use aes::cipher::{BlockDecrypt, BlockEncrypt, BlockSizeUser, KeyInit};
@@ -102,15 +103,6 @@ wyrm_core::wire_enum! {
         MaxSessionKeyStatusRequestsExceeded = 12 => "MAX_SESSION_KEY_STATUS_REQUESTS_EXCEEDED",
     }
 }
-
-/// Diagnostic counter: challenges answered (master) or sent (outstation).
-pub const CHALLENGES: &str = "auth_challenges";
-/// Diagnostic counter: session keys changed.
-pub const KEY_CHANGES: &str = "auth_key_changes";
-/// Diagnostic counter: aggressive mode requests sent or taken.
-pub const AGGRESSIVE: &str = "auth_aggressive";
-/// Diagnostic counter: authentications refused or failed.
-pub const FAILURES: &str = "auth_failures";
 
 /// Why authentication did not succeed. The text never holds a key or a MAC.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -888,12 +880,21 @@ impl Stats {
     }
 
     /// Each counter's increase since the last take, by its diagnostic name.
-    pub fn take(&self) -> [(&'static str, u64); 4] {
+    pub fn take(&self) -> [(Diag, u64); 4] {
         [
-            (CHALLENGES, self.challenges.swap(0, Ordering::Relaxed)),
-            (KEY_CHANGES, self.key_changes.swap(0, Ordering::Relaxed)),
-            (AGGRESSIVE, self.aggressive.swap(0, Ordering::Relaxed)),
-            (FAILURES, self.failures.swap(0, Ordering::Relaxed)),
+            (
+                Diag::AuthChallenges,
+                self.challenges.swap(0, Ordering::Relaxed),
+            ),
+            (
+                Diag::AuthKeyChanges,
+                self.key_changes.swap(0, Ordering::Relaxed),
+            ),
+            (
+                Diag::AuthAggressive,
+                self.aggressive.swap(0, Ordering::Relaxed),
+            ),
+            (Diag::AuthFailures, self.failures.swap(0, Ordering::Relaxed)),
         ]
     }
 }

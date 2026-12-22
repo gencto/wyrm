@@ -1,9 +1,11 @@
 import 'package:business/redux/common/action.dart';
+import 'package:business/redux/flow_editor/actions/connect_ports_action.dart';
 import 'package:business/redux/flow_editor/actions/drop_point_on_input_action.dart';
 import 'package:business/redux/flow_editor/actions/move_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/palette_menu_action.dart';
 import 'package:business/redux/flow_editor/actions/pick_palette_entry_action.dart';
 import 'package:business/redux/flow_editor/actions/rename_custom_block_action.dart';
+import 'package:business/redux/flow_editor/actions/select_blocks_action.dart';
 import 'package:business/wyrm/flow_view/block_view.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/flow_view/menu_view.dart';
@@ -498,6 +500,14 @@ extension BlockViewVm on BlockView {
     preview: ghost,
     openable: openable,
     opensRow: this.opensRow,
+    copies: switch (copies) {
+      final c? => BlockCopiesVm(
+        count: c.count,
+        shown: c.shown ?? 0,
+        item: c.item,
+      ),
+      null => null,
+    },
     rows: [for (final r in rows) r.vm],
     variadic: variadic?.vm,
     step: step?.state.vm,
@@ -532,6 +542,9 @@ extension WireViewVm on WireView {
     toPort,
     writes: writes,
     firesAtDeploy: firesAtDeploy,
+    copy: fromCopy,
+    aside: aside,
+    dangling: dangling,
   );
 }
 
@@ -569,6 +582,18 @@ extension BlocksMovedAction on BlocksMoved {
   MoveBlocksAction get action => MoveBlocksAction({
     for (final MapEntry(:key, :value) in to.entries) key: (value.dx, value.dy),
   }, tag: nudge ? const UndoTag(UndoKind.nudge) : null);
+}
+
+/// A wire let go on a row, as the binding it makes.
+extension WireDroppedAction on WireDropped {
+  ConnectPortsAction get action =>
+      ConnectPortsAction(from.block, from.port, block, port);
+}
+
+/// A click or a marquee on blocks, as the selection it makes.
+extension BlocksSelectedAction on BlocksSelected {
+  SelectBlocksAction get action =>
+      SelectBlocksAction(ids, add: add, toggle: toggle);
 }
 
 /// What the create dialog handed back, as the block to make.

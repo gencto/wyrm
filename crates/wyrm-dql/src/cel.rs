@@ -13,6 +13,8 @@ use ::cel::objects::{Key, Map};
 use ::cel::{Context, Program, Value as Cel};
 use wyrm_core::Value;
 
+use crate::error::CelError;
+
 /// Longest expression text, bytes.
 pub const MAX_EXPR: usize = 1024;
 /// Macros (`map`, `filter`, `all`, `exists`, `exists_one`) in one expression, chained.
@@ -44,12 +46,12 @@ const ACCU: &str = "@result";
 /// - a list literal holds at most [`MAX_LIST_LITERAL`] items.
 ///
 /// Outside macros, `+` and literals grow the result by what the text (≤ 1 KiB) writes.
-fn check_cost(e: &::cel::IdedExpr) -> Result<(), String> {
+fn check_cost(e: &::cel::IdedExpr) -> Result<(), CelError> {
     let mut macros = 0;
     walk(e, false, &mut macros)
 }
 
-fn walk(e: &::cel::IdedExpr, body: bool, macros: &mut usize) -> Result<(), String> {
+fn walk(e: &::cel::IdedExpr, body: bool, macros: &mut usize) -> Result<(), CelError> {
     use ::cel::common::ast::{EntryExpr, Expr};
     let entries = |es: &[::cel::common::ast::IdedEntryExpr], macros: &mut usize| {
         for en in es {
@@ -61,24 +63,20 @@ fn walk(e: &::cel::IdedExpr, body: bool, macros: &mut usize) -> Result<(), Strin
                 EntryExpr::StructField(f) => walk(&f.value, body, macros)?,
             }
         }
-        Ok::<(), String>(())
+        Ok::<(), CelError>(())
     };
     match &e.expr {
         Expr::Comprehension(c) => {
             if body {
-                return Err("CEL: a macro inside another macro: chain them instead \
-                            (list.filter(…).map(…))"
-                    .into());
+                return Err(CelError::NestedMacro);
             }
             *macros += 1;
             if *macros > MAX_MACROS {
-                return Err(format!("CEL: at most {MAX_MACROS} macros in an expression"));
+                return Err(CelError::Macros);
             }
             // the range may itself be a macro: a chain, outside this one's body
             if grows(&c.iter_range) {
-                return Err("CEL: no + in a macro's range (it would run the macro on a \
-                            longer list than a value holds)"
-                    .into());
+                return Err(CelError::RangeGrows);
             }
             walk(&c.iter_range, false, macros)?;
             walk(&c.loop_cond, true, macros)?;
@@ -101,7 +99,7 @@ fn walk(e: &::cel::IdedExpr, body: bool, macros: &mut usize) -> Result<(), Strin
                     },
                     _ => {}
                 }
-                return Err("CEL: no + inside a macro (it would grow each item)".into());
+                return Err(CelError::BodyGrows);
             }
             if let Some(t) = &call.target {
                 walk(t, body, macros)?;
@@ -110,24 +108,22 @@ fn walk(e: &::cel::IdedExpr, body: bool, macros: &mut usize) -> Result<(), Strin
         }
         Expr::List(l) => {
             if body {
-                return Err("CEL: no list literal inside a macro".into());
+                return Err(CelError::ListInMacro);
             }
             if l.elements.len() > MAX_LIST_LITERAL {
-                return Err(format!(
-                    "CEL: a list literal of at most {MAX_LIST_LITERAL} items"
-                ));
+                return Err(CelError::ListLiteral);
             }
             l.elements.iter().try_for_each(|x| walk(x, body, macros))
         }
         Expr::Map(m) => {
             if body {
-                return Err("CEL: no map literal inside a macro".into());
+                return Err(CelError::MapInMacro);
             }
             entries(&m.entries, macros)
         }
         Expr::Struct(st) => {
             if body {
-                return Err("CEL: no struct literal inside a macro".into());
+                return Err(CelError::StructInMacro);
             }
             entries(&st.entries, macros)
         }
@@ -137,10 +133,10 @@ fn walk(e: &::cel::IdedExpr, body: bool, macros: &mut usize) -> Result<(), Strin
 }
 
 /// The pattern of `matches()`: literal text that compiles within [`MAX_REGEX`].
-fn check_pattern(p: Option<&::cel::IdedExpr>) -> Result<(), String> {
+fn check_pattern(p: Option<&::cel::IdedExpr>) -> Result<(), CelError> {
     use ::cel::common::ast::{Expr, LiteralValue};
     let Some(Expr::Literal(LiteralValue::String(s))) = p.map(|p| &p.expr) else {
-        return Err("CEL: matches() takes its pattern as literal text".into());
+        return Err(CelError::PatternNotLiteral);
     };
     regex::RegexBuilder::new(s.inner())
         .size_limit(MAX_REGEX)
@@ -149,12 +145,8 @@ fn check_pattern(p: Option<&::cel::IdedExpr>) -> Result<(), String> {
         .build()
         .map(|_| ())
         .map_err(|e| match e {
-            regex::Error::CompiledTooBig(_) => {
-                format!(
-                    "CEL: matches(): the pattern is too large (at most {MAX_REGEX} bytes compiled)"
-                )
-            }
-            e => format!("CEL: matches(): {e}"),
+            regex::Error::CompiledTooBig(_) => CelError::PatternTooLarge,
+            e => CelError::Pattern(e),
         })
 }
 
@@ -182,10 +174,76 @@ fn grows(e: &::cel::IdedExpr) -> bool {
     }
 }
 
-/// Meta fields bound as variables (always, `null` when the node has none).
-pub const META_FIELDS: [&str; 10] = [
-    "path", "name", "type", "unit", "writable", "is", "display", "attr", "actions", "quality",
-];
+wyrm_core::name_enum! {
+    /// Meta fields bound as variables (always, `null` when the node has none).
+    pub enum MetaField as "meta field" without codec {
+        Path => "path",
+        Name => "name",
+        Type => "type",
+        Unit => "unit",
+        Writable => "writable",
+        Is => "is",
+        Display => "display",
+        Attr => "attr",
+        Actions => "actions",
+        Quality => "quality",
+    }
+}
+
+impl MetaField {
+    /// Only a full `~meta` holds it: a one-level list does not carry it.
+    pub fn full_only(self) -> bool {
+        matches!(self, Self::Attr | Self::Actions)
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The two maps every row binds beside its fields and columns.
+    pub enum RowVar as "row variable" without codec {
+        /// The row's columns by name.
+        Row => "row",
+        /// The fields of the row's node.
+        Meta => "meta",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The CEL macros: each binds the name of its first argument.
+    enum Macro as "CEL macro" without codec {
+        All => "all",
+        Exists => "exists",
+        ExistsOne => "exists_one",
+        Map => "map",
+        Filter => "filter",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The words CEL reserves: none of them names a column on its own.
+    enum Reserved as "CEL reserved word" without codec {
+        True => "true",
+        False => "false",
+        Null => "null",
+        In => "in",
+        As => "as",
+        Break => "break",
+        Const => "const",
+        Continue => "continue",
+        Else => "else",
+        For => "for",
+        Function => "function",
+        If => "if",
+        Import => "import",
+        Let => "let",
+        Loop => "loop",
+        Package => "package",
+        Namespace => "namespace",
+        Return => "return",
+        Var => "var",
+        Void => "void",
+        While => "while",
+    }
+}
 
 /// A compiled CEL expression.
 #[derive(Debug, Clone)]
@@ -201,20 +259,23 @@ impl PartialEq for Expr {
 }
 
 impl Expr {
-    pub fn compile(src: &str) -> Result<Self, String> {
+    pub fn compile(src: &str) -> Result<Self, CelError> {
         let src = src.trim();
         if src.is_empty() {
-            return Err("an empty expression".into());
+            return Err(CelError::Empty);
         }
         if src.len() > MAX_EXPR {
-            return Err(format!("an expression is at most {MAX_EXPR} bytes"));
+            return Err(CelError::TooLong);
         }
         // the parser's report spans lines with a caret; its first line says what is wrong
         let prog = Program::compile(src).map_err(|e| {
             let e = e.to_string();
-            format!(
-                "CEL: {}",
-                e.lines().next().unwrap_or(&e).trim_start_matches("ERROR: ")
+            CelError::Syntax(
+                e.lines()
+                    .next()
+                    .unwrap_or(&e)
+                    .trim_start_matches("ERROR: ")
+                    .to_owned(),
             )
         })?;
         check_cost(prog.expression())?;
@@ -243,8 +304,9 @@ impl Expr {
 /// `.map(x, …)`, `.filter(x, …)`.
 fn macro_vars(src: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for m in [".all(", ".exists(", ".exists_one(", ".map(", ".filter("] {
-        for (i, _) in src.match_indices(m) {
+    for m in Macro::ALL {
+        let m = format!(".{}(", m.name());
+        for (i, _) in src.match_indices(&m) {
             let rest = &src[i + m.len()..];
             if let Some((v, _)) = rest.split_once(',') {
                 let v = v.trim();
@@ -280,12 +342,18 @@ pub struct Row {
 
 impl Row {
     pub fn new(meta: &BTreeMap<String, Value>, cols: &[(String, Value)]) -> Self {
-        let mut vars = HashMap::with_capacity(META_FIELDS.len() + cols.len() + 2);
+        let mut vars = HashMap::with_capacity(MetaField::ALL.len() + cols.len() + 2);
         let mut row = HashMap::with_capacity(cols.len());
-        for f in META_FIELDS {
-            vars.insert(f.to_owned(), meta.get(f).map(to_cel).unwrap_or(Cel::Null));
+        for f in MetaField::NAMES {
+            vars.insert(
+                (*f).to_owned(),
+                meta.get(*f).map(to_cel).unwrap_or(Cel::Null),
+            );
         }
-        vars.insert("meta".to_owned(), to_cel(&Value::Map(meta.clone())));
+        vars.insert(
+            RowVar::Meta.name().to_owned(),
+            to_cel(&Value::Map(meta.clone())),
+        );
         for (k, v) in cols {
             let cv = to_cel(v);
             if is_ident(k) {
@@ -295,7 +363,10 @@ impl Row {
                 row.insert(Key::String(Arc::new(k.clone())), cv);
             }
         }
-        vars.insert("row".to_owned(), Cel::Map(Map { map: Arc::new(row) }));
+        vars.insert(
+            RowVar::Row.name().to_owned(),
+            Cel::Map(Map { map: Arc::new(row) }),
+        );
         Row {
             vars,
             lookups: Default::default(),
@@ -315,7 +386,7 @@ impl Row {
     }
 
     /// Evaluate `e` over this row; `base` holds CEL's functions.
-    pub fn eval(&self, base: &Context<'static, 'static>, e: &Expr) -> Result<Value, String> {
+    pub fn eval(&self, base: &Context<'static, 'static>, e: &Expr) -> Result<Value, CelError> {
         use std::sync::atomic::Ordering::Relaxed;
         self.lookups.store(0, Relaxed);
         self.over.store(false, Relaxed);
@@ -329,11 +400,9 @@ impl Row {
         c.set_variable_resolver(self);
         let r = e.prog.execute(&c);
         if self.over.load(Relaxed) {
-            return Err(format!(
-                "CEL: too costly for one row ({MAX_LOOKUPS} variable lookups or the time bound)"
-            ));
+            return Err(CelError::TooCostly);
         }
-        from_cel(r.map_err(|e| e.to_string())?)
+        from_cel(r?)
     }
 
     fn spent(&self) -> bool {
@@ -368,32 +437,8 @@ pub fn is_ident(s: &str) -> bool {
     let mut cs = s.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !matches!(
-            s,
-            "true"
-                | "false"
-                | "null"
-                | "in"
-                | "as"
-                | "break"
-                | "const"
-                | "continue"
-                | "else"
-                | "for"
-                | "function"
-                | "if"
-                | "import"
-                | "let"
-                | "loop"
-                | "package"
-                | "namespace"
-                | "return"
-                | "var"
-                | "void"
-                | "while"
-                | "meta"
-                | "row"
-        )
+        && Reserved::from_name(s).is_none()
+        && RowVar::from_name(s).is_none()
 }
 
 /// A value as CEL; one of more than [`MAX_VALUE_ITEMS`] items (all levels; text, bytes and map
@@ -455,24 +500,22 @@ fn to_cel_all(v: &Value) -> Cel {
 
 /// A CEL result as a value, within the bounds of a bound value; a function, an opaque or a
 /// struct value is an error. Map keys become text.
-pub fn from_cel(v: Cel) -> Result<Value, String> {
+pub fn from_cel(v: Cel) -> Result<Value, CelError> {
     let v = from_cel_all(v)?;
     if items(&v, MAX_VALUE_ITEMS + 1) > MAX_VALUE_ITEMS {
-        return Err(format!(
-            "a result of more than {MAX_VALUE_ITEMS} items (text counts one per 16 bytes)"
-        ));
+        return Err(CelError::ResultTooLarge);
     }
     Ok(v)
 }
 
-fn from_cel_all(v: Cel) -> Result<Value, String> {
+fn from_cel_all(v: Cel) -> Result<Value, CelError> {
     Ok(match v {
         Cel::Null => Value::Null,
         Cel::Bool(b) => Value::Bool(b),
         Cel::Int(i) => Value::Int(i),
         Cel::UInt(u) => Value::UInt(u),
         Cel::Float(f) if f.is_finite() => Value::Float(f),
-        Cel::Float(_) => return Err("not a finite number".into()),
+        Cel::Float(_) => return Err(CelError::NotFinite),
         Cel::String(s) => Value::Str(s.as_ref().clone()),
         Cel::Bytes(b) => Value::Bytes(b.as_ref().clone()),
         Cel::List(l) => Value::Array(
@@ -494,8 +537,8 @@ fn from_cel_all(v: Cel) -> Result<Value, String> {
             }
             Value::Map(out)
         }
-        Cel::Function(name, _) => return Err(format!("a function ({name}), not a value")),
-        Cel::Opaque(_) | Cel::Struct(_) => return Err("not a plain value".into()),
+        Cel::Function(name, _) => return Err(CelError::Function(name.to_string())),
+        Cel::Opaque(_) | Cel::Struct(_) => return Err(CelError::NotPlain),
     })
 }
 
@@ -547,14 +590,14 @@ mod tests {
             .unwrap()
             .variables();
         assert_eq!(vars, vec!["value".to_owned()]);
-        let e = Expr::compile("1 +").unwrap_err();
+        let e = Expr::compile("1 +").unwrap_err().to_string();
         assert!(e.starts_with("CEL: ") && !e.contains('\n'), "{e}");
     }
 
     #[test]
     fn the_cost_of_a_row_is_bounded() {
         let refused = |src: &str, why: &str| {
-            let e = Expr::compile(src).unwrap_err();
+            let e = Expr::compile(src).unwrap_err().to_string();
             assert!(e.contains(why), "{src}: {e}");
         };
         // the reviewer's case: nested maps over a 30-item list, 4.8 s per row at 5 levels
@@ -685,7 +728,7 @@ mod tests {
         let pairs = ["l == l"; 6].join(" && ");
         let e = Expr::compile(&format!("l.exists(a, {pairs} && s.matches('c'))")).unwrap();
         let t = std::time::Instant::now();
-        let err = r.eval(&b, &e).unwrap_err();
+        let err = r.eval(&b, &e).unwrap_err().to_string();
         assert!(err.contains("too costly"), "{err}");
         assert!(
             t.elapsed() < std::time::Duration::from_millis(500),
@@ -700,7 +743,11 @@ mod tests {
         // a result past the bound of a value is an error, not a large row
         // (two copies: 1 800 items, cheap enough to stay below the time bound on a slow runner)
         let big = Expr::compile("l + l").unwrap();
-        assert!(r.eval(&b, &big).unwrap_err().contains("more than"));
+        assert!(r
+            .eval(&b, &big)
+            .unwrap_err()
+            .to_string()
+            .contains("more than"));
         // map keys and text count toward a value's size
         let wide = Value::Map(
             (0..200)

@@ -50,7 +50,7 @@ use wyrm_link_sdk::driver::{
     Changed, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Remote, Served,
     Target, Tree,
 };
-use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ReplySink, Secret};
+use wyrm_link_sdk::{Args, Caller, Link, LinkCtx, LinkError, ReplySink, Secret};
 
 tokio::task_local! {
     /// The link's PKI directory while connection params are parsed.
@@ -950,38 +950,11 @@ impl Driver for OpcuaDriver {
                 "browse",
                 // Commissioning: it walks the server's address space (not
                 // only the configured points) and holds the connection.
-                ActionMeta::new()
+                Browse::action()
                     .level(Perm::Config)
                     .display("Browse")
                     .timeout_ms(ACTION_MS)
-                    .result(ActionResult::Type(TypeCode::Array))
-                    .param(
-                        "node",
-                        ParamMeta {
-                            default: Some(Value::Str("i=85".into())),
-                            ..ParamMeta::of(TypeCode::String)
-                                .display("Node ID")
-                                .description("start node; i=85 is the Objects folder")
-                        },
-                    )
-                    .param(
-                        "depth",
-                        ParamMeta {
-                            default: Some(Value::UInt(1)),
-                            ..ParamMeta::of(TypeCode::Number)
-                                .display("Depth")
-                                .description("levels below the node, 1…5")
-                        },
-                    )
-                    .param(
-                        "limit",
-                        ParamMeta {
-                            default: Some(Value::UInt(500)),
-                            ..ParamMeta::of(TypeCode::Number)
-                                .display("Limit")
-                                .description("at most this many nodes, 1…5000")
-                        },
-                    ),
+                    .result(ActionResult::Type(TypeCode::Array)),
             )],
             Level::Connection => vec![(
                 "get_endpoints",
@@ -1036,10 +1009,10 @@ impl Driver for OpcuaDriver {
         _conn: &Conn,
         target: Target<'_, Self>,
         action: &str,
-        args: &Value,
+        given: &Value,
     ) -> Result<Value, LinkError> {
         let empty = BTreeMap::new();
-        let args = match args {
+        let args = match given {
             Value::Map(m) => m,
             _ => &empty,
         };
@@ -1055,16 +1028,11 @@ impl Driver for OpcuaDriver {
         };
         match (target, action) {
             (Target::Device { dev, .. }, "browse") => {
-                let node = match args.get("node") {
-                    None | Some(Value::Null) => "i=85".to_owned(),
-                    Some(Value::Str(s)) => s.clone(),
-                    Some(_) => return Err(bad("node", "expected a node id")),
-                };
-                let node = conv::parse_node(&node).map_err(|e| bad("node", e))?;
-                let depth = u32::try_from(arg_uint(args, "depth", 1, (1, 5))?)
-                    .map_err(|e| bad("depth", e.to_string()))?;
-                let limit = usize::try_from(arg_uint(args, "limit", 500, (1, 5000))?)
-                    .map_err(|e| bad("limit", e.to_string()))?;
+                let a = Browse::decode(given.clone())?;
+                let node = conv::parse_node(&a.node).map_err(|e| bad("node", e))?;
+                // both within their declared bounds
+                let depth = u32::try_from(a.depth).map_err(|e| bad("depth", e.to_string()))?;
+                let limit = usize::try_from(a.limit).map_err(|e| bad("limit", e.to_string()))?;
                 t.browse(dev, &node, depth, limit).await
             }
             (Target::Connection, "get_endpoints") => t.get_endpoints().await,
@@ -1124,23 +1092,31 @@ impl Driver for OpcuaDriver {
     }
 }
 
-/// A whole-number arg in `min..=max`, `default` when absent.
-fn arg_uint(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-    default: u64,
-    (min, max): (u64, u64),
-) -> Result<u64, LinkError> {
-    let n = match args.get(name) {
-        None | Some(Value::Null) => default,
-        Some(v) => v
-            .to_int()
-            .map_err(|e| bad(name, format!("expected a whole number ({e})")))?,
-    };
-    if n < min || n > max {
-        return Err(bad(name, format!("{n} not in {min}…{max}")));
-    }
-    Ok(n)
+/// `browse {node = i=85, depth = 1, limit = 500}`.
+#[derive(Args)]
+struct Browse {
+    #[param(
+        display = "Node ID",
+        desc = "start node; i=85 is the Objects folder",
+        default = String::from("i=85")
+    )]
+    node: String,
+    #[param(
+        display = "Depth",
+        desc = "levels below the node, 1…5",
+        default = 1,
+        min = 1,
+        max = 5
+    )]
+    depth: u64,
+    #[param(
+        display = "Limit",
+        desc = "at most this many nodes, 1…5000",
+        default = 500,
+        min = 1,
+        max = 5000
+    )]
+    limit: u64,
 }
 
 // ---------- the link ----------

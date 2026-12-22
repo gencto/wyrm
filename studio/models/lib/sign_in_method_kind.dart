@@ -5,4 +5,7 @@ enum SignInMethodKind {
 
   /// LDAP / Active Directory: the name and the password, in the form.
   ldap,
+
+  /// A kind of a newer gateway: this Studio cannot sign in with it.
+  unknown,
 }

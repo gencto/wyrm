@@ -93,8 +93,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Arrival, Changed, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome,
-    ParamEnum, Params, PointId, Reading, Remote, Served, Target,
+    Arrival, Changed, Counters, Driver, DriverError, FolderImport, Framework, Later, Level,
+    Outcome, ParamEnum, Params, PointId, Reading, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -1899,14 +1899,7 @@ impl Driver for Dnp3Driver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] = &[
-        channel::UNSOLICITED,
-        channel::DROPPED,
-        sav5::CHALLENGES,
-        sav5::KEY_CHANGES,
-        sav5::AGGRESSIVE,
-        sav5::FAILURES,
-    ];
+    const DIAG_EXTRA: Counters = Counters::of::<channel::Diag>();
     /// A poll answers from the image the channel keeps all along.
     const STALE_WHILE_WAITING: bool = false;
 

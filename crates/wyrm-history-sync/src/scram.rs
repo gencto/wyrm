@@ -32,6 +32,32 @@ pub fn client_first(user: &str, nonce: &str) -> (String, String) {
     (format!("n,,{bare}"), bare)
 }
 
+/// Why a SCRAM exchange stops: the server's message is not one this client goes on with.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ScramError {
+    #[error("scram: mandatory extension")]
+    Extension,
+    #[error("scram: bad server-first message")]
+    ServerFirst,
+    #[error("scram: the server nonce does not extend ours")]
+    Nonce,
+    #[error("scram: iteration count {0}")]
+    Iterations(u32),
+    #[error("scram: bad salt")]
+    Salt,
+    /// The server's own `e=` text.
+    #[error("scram: the server refused: {0}")]
+    Refused(String),
+    #[error("scram: the server's signature does not match (not the server we think)")]
+    Signature,
+}
+
+impl From<ScramError> for String {
+    fn from(e: ScramError) -> Self {
+        e.to_string()
+    }
+}
+
 /// Upper bound on the server's iteration count: a hostile server cannot make the link spin.
 pub const MAX_ITERATIONS: u32 = 600_000;
 
@@ -42,27 +68,29 @@ pub fn client_final(
     nonce: &str,
     client_first_bare: &str,
     server_first: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), ScramError> {
     let (mut r, mut s, mut i) = (None, None, None);
     for part in server_first.split(',') {
         match part.split_once('=') {
             Some(("r", v)) => r = Some(v),
             Some(("s", v)) => s = Some(v),
             Some(("i", v)) => i = v.parse::<u32>().ok(),
-            Some(("m", _)) => return Err("scram: mandatory extension".into()),
+            Some(("m", _)) => return Err(ScramError::Extension),
             _ => {}
         }
     }
     let (Some(r), Some(s), Some(i)) = (r, s, i) else {
-        return Err("scram: bad server-first message".into());
+        return Err(ScramError::ServerFirst);
     };
     if !r.starts_with(nonce) || r.len() == nonce.len() {
-        return Err("scram: the server nonce does not extend ours".into());
+        return Err(ScramError::Nonce);
     }
     if !(1..=MAX_ITERATIONS).contains(&i) {
-        return Err(format!("scram: iteration count {i}"));
+        return Err(ScramError::Iterations(i));
     }
-    let salt = B64.decode(s).map_err(|_| "scram: bad salt")?;
+    let salt = B64
+        .decode(s)
+        .map_err(|_: base64::DecodeError| ScramError::Salt)?;
     let salted = hi(password.as_bytes(), &salt, i);
     let client_key = hmac(&salted, b"Client Key");
     let stored_key: [u8; 32] = wyrm_core::hex::sha256(client_key);
@@ -83,13 +111,13 @@ pub fn client_final(
 }
 
 /// Check the server's final message against the signature [`client_final`] expects.
-pub fn check_server_final(server_final: &str, expected: &str) -> Result<(), String> {
+pub fn check_server_final(server_final: &str, expected: &str) -> Result<(), ScramError> {
     if let Some(e) = server_final.strip_prefix("e=") {
-        return Err(format!("scram: the server refused: {e}"));
+        return Err(ScramError::Refused(e.to_owned()));
     }
     match server_final.split(',').find_map(|p| p.strip_prefix("v=")) {
         Some(v) if same(v.as_bytes(), expected.as_bytes()) => Ok(()),
-        _ => Err("scram: the server's signature does not match (not the server we think)".into()),
+        _ => Err(ScramError::Signature),
     }
 }
 
@@ -163,7 +191,11 @@ mod tests {
 
     #[test]
     fn hostile_server_first() {
-        let bad = |sf: &str| client_final("pw", "abc", "n=,r=abc", sf).unwrap_err();
+        let bad = |sf: &str| {
+            client_final("pw", "abc", "n=,r=abc", sf)
+                .unwrap_err()
+                .to_string()
+        };
         assert!(bad("r=xyz,s=AAAA,i=4096").contains("nonce"));
         assert!(
             bad("r=abc,s=AAAA,i=4096").contains("nonce"),

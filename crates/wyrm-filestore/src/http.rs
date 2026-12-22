@@ -44,31 +44,67 @@ pub struct Endpoint {
     pub prefix: String,
 }
 
+/// Why a store's URL is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EndpointError {
+    #[error("must start with http:// or https://")]
+    Scheme,
+    #[error("no user or password in the URL")]
+    Credentials,
+    #[error("bad IPv6 host")]
+    Ipv6,
+    #[error("bad port")]
+    Port,
+    #[error("spaces, control or non-ASCII characters in the URL")]
+    Chars,
+    #[error("bad host")]
+    Host,
+    #[error("no query or fragment in the URL")]
+    Query,
+    #[error("character {0:?} in the path (percent-encode it)")]
+    PathChar(char),
+}
+
+impl From<UrlError> for EndpointError {
+    fn from(e: UrlError) -> Self {
+        match e {
+            UrlError::NoScheme | UrlError::Scheme => Self::Scheme,
+            UrlError::Credentials => Self::Credentials,
+            UrlError::Ipv6 | UrlError::Ipv6Address(_) => Self::Ipv6,
+            UrlError::Port => Self::Port,
+            UrlError::Chars => Self::Chars,
+            UrlError::NoHost | UrlError::Host => Self::Host,
+        }
+    }
+}
+
+/// Why a store's TLS settings give no config.
+#[derive(Debug, thiserror::Error)]
+pub enum TlsError {
+    #[error("tls: {0}")]
+    Versions(rustls::Error),
+    #[error("ca_pem: give ca_pem or insecure_skip_verify, not both")]
+    Both,
+    #[error("ca_pem: {0}")]
+    Pem(rustls_pki_types::pem::Error),
+    #[error("ca_pem: {0}")]
+    Certificate(rustls::Error),
+    #[error("ca_pem: no certificate")]
+    NoCertificate,
+}
+
 impl Endpoint {
-    pub fn parse(url: &str) -> Result<Self, String> {
-        let u = HttpUrl::parse(url.trim(), SchemeCase::Any).map_err(|e| {
-            match e {
-                UrlError::NoScheme | UrlError::Scheme => "must start with http:// or https://",
-                UrlError::Credentials => "no user or password in the URL",
-                UrlError::Ipv6 | UrlError::Ipv6Address(_) => "bad IPv6 host",
-                UrlError::Port => "bad port",
-                UrlError::Chars => "spaces, control or non-ASCII characters in the URL",
-                UrlError::NoHost | UrlError::Host => "bad host",
-            }
-            .to_owned()
-        })?;
+    pub fn parse(url: &str) -> Result<Self, EndpointError> {
+        let u = HttpUrl::parse(url.trim(), SchemeCase::Any)?;
         if u.url.query.is_some() || u.url.fragment.is_some() {
-            return Err("no query or fragment in the URL".into());
+            return Err(EndpointError::Query);
         }
         let prefix = u.url.path.trim_end_matches('/').to_owned();
         if let Some(b) = prefix
             .bytes()
             .find(|b| !b.is_ascii_graphic() || b"\\\"<>`{}|^".contains(b))
         {
-            return Err(format!(
-                "character {:?} in the path (percent-encode it)",
-                b as char
-            ));
+            return Err(EndpointError::PathChar(char::from(b)));
         }
         Ok(Endpoint {
             tls: u.tls,
@@ -118,16 +154,16 @@ static SYSTEM_ROOTS: LazyLock<Vec<rustls_pki_types::CertificateDer<'static>>> =
 pub fn tls_config(
     ca_pem: &str,
     insecure_skip_verify: bool,
-) -> Result<Arc<rustls::ClientConfig>, String> {
+) -> Result<Arc<rustls::ClientConfig>, TlsError> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::CertificateDer;
     let provider = Arc::new(wyrm_core::tls::provider());
     let b = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
-        .map_err(|e| format!("tls: {e}"))?;
+        .map_err(TlsError::Versions)?;
     let b = if insecure_skip_verify {
         if !ca_pem.trim().is_empty() {
-            return Err("ca_pem: give ca_pem or insecure_skip_verify, not both".into());
+            return Err(TlsError::Both);
         }
         b.dangerous()
             .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
@@ -140,11 +176,11 @@ pub fn tls_config(
             }
         } else {
             for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
-                let cert = cert.map_err(|e| format!("ca_pem: {e}"))?;
-                roots.add(cert).map_err(|e| format!("ca_pem: {e}"))?;
+                let cert = cert.map_err(TlsError::Pem)?;
+                roots.add(cert).map_err(TlsError::Certificate)?;
             }
             if roots.is_empty() {
-                return Err("ca_pem: no certificate".into());
+                return Err(TlsError::NoCertificate);
             }
         }
         b.with_root_certificates(roots)
@@ -519,7 +555,9 @@ impl Http {
     async fn connect(&self) -> Result<Live, String> {
         let e = &self.endpoint;
         // never link-local or metadata addresses, whatever the name resolves to (review FS-4)
-        let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(&e.host, e.port).await?;
+        let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(&e.host, e.port)
+            .await
+            .map_err(|e| e.to_string())?;
         let mut last = format!("resolve {}: no address", e.host);
         let mut tcp = None;
         for a in addrs {
@@ -786,7 +824,11 @@ mod tests {
             "http://minio_1:9000/",
             "https://h/a%2Fb/",
         ] {
-            assert_eq!(Endpoint::parse(s), old_parse(s), "{s}");
+            assert_eq!(
+                Endpoint::parse(s).map_err(|e| e.to_string()),
+                old_parse(s),
+                "{s}"
+            );
         }
         for s in [
             "ftp://x",

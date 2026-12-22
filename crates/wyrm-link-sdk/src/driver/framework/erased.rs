@@ -299,7 +299,7 @@ impl<D: Driver> Erased for Shim<D> {
     }
 
     fn diag_extra(&self) -> &'static [&'static str] {
-        D::DIAG_EXTRA
+        D::DIAG_EXTRA.names()
     }
 
     fn folders(&self) -> bool {

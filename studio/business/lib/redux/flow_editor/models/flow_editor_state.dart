@@ -62,5 +62,6 @@ abstract class FlowEditorState with _$FlowEditorState {
 
     /// The repeated step the popup shows open, by its name.
     String? pipelineRow,
+    @Default(IMapConst({})) IMap<String, int> shownCopies,
   }) = _FlowEditorState;
 }

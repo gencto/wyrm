@@ -21,10 +21,12 @@ import 'session.dart';
 SignInMethod signInMethodOf(SignInOption o) => SignInMethod(
   id: o.id,
   kind: switch (o.kind) {
-    SignInKind.oidc => SignInMethodKind.oidc,
-    SignInKind.ldap => SignInMethodKind.ldap,
+    SourceKind.oidc => SignInMethodKind.oidc,
+    SourceKind.ldap => SignInMethodKind.ldap,
+    SourceKind.unknown => SignInMethodKind.unknown,
   },
   label: o.label,
+  reauthDays: o.reauthDays,
   mark: switch (o.icon) {
     SignInIcon.microsoft => SignInMark.microsoft,
     SignInIcon.google => SignInMark.google,

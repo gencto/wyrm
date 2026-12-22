@@ -17,6 +17,8 @@ impl std::fmt::Display for PlanError {
     }
 }
 
+impl std::error::Error for PlanError {}
+
 fn bad(why: impl Into<String>) -> PlanError {
     PlanError(why.into())
 }

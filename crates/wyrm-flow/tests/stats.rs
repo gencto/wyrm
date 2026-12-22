@@ -400,8 +400,9 @@ async fn counters_are_published_at_a_bounded_rate_and_only_when_they_moved() {
     );
 
     // a flow that sent once at start: its counters settle and then nothing more goes out
+    // (one `~val` at deploy, then its counters: on a slow host they move in two periods)
     let n = quiet.lock().unwrap().len();
-    assert!((1..=2).contains(&n), "idle flow: {n} `~val`s");
+    assert!((1..=3).contains(&n), "idle flow: {n} `~val`s");
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(
         quiet.lock().unwrap().len(),

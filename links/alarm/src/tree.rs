@@ -26,15 +26,23 @@ use crate::actions::{
     AckAll, Acknowledge, AddClass, AddNote, AddSink, AddWatch, ClassArgs, EditSink, EditWatch,
     GetAlarms, Import, Normal, Purge, Raise, RecordArg, ResetSink, SinkNext,
 };
-use crate::limits::{NODES_PER_CLASS, STAT_NAMES};
+use crate::limits::{Stat, NODES_PER_CLASS};
 use crate::model::{rfc3339, ClassDef, WatchDef};
 use crate::sinks::Sink;
 use crate::Micros;
 
-pub const STATS: &str = "stats";
-pub const SINKS: &str = "sinks";
+wyrm_core::name_enum! {
+    /// The nodes of the link's root that are its own: no class takes such an id.
+    pub enum Own as "node of the link" without codec {
+        Stats => "stats",
+        Sinks => "sinks",
+    }
+}
 
-pub fn stat(n: &str) -> String {
+pub const STATS: &str = Own::Stats.name();
+pub const SINKS: &str = Own::Sinks.name();
+
+pub fn stat(n: Stat) -> String {
     format!("{STATS}/{n}")
 }
 pub fn sink(s: &str) -> String {
@@ -133,15 +141,15 @@ pub fn stats_meta() -> NodeMeta {
     NodeMeta::folder().display("Statistics")
 }
 
-pub fn stat_meta(n: &str) -> NodeMeta {
+pub fn stat_meta(n: Stat) -> NodeMeta {
     let (d, about) = match n {
-        "open" => ("Open", "Records active or unacknowledged."),
-        "active" => ("Active", "Records not yet normal."),
-        "unacked" => ("Unacknowledged", "Records nobody acknowledged."),
-        "records" => ("Records", "Records kept on disk."),
-        "watches" => ("Watches", "Watches of every class."),
-        "raised" => ("Raised", "Records made since the link started."),
-        _ => (
+        Stat::Open => ("Open", "Records active or unacknowledged."),
+        Stat::Active => ("Active", "Records not yet normal."),
+        Stat::Unacked => ("Unacknowledged", "Records nobody acknowledged."),
+        Stat::Records => ("Records", "Records kept on disk."),
+        Stat::Watches => ("Watches", "Watches of every class."),
+        Stat::Raised => ("Raised", "Records made since the link started."),
+        Stat::Dropped => (
             "Dropped",
             "Records the store refused since the link started.",
         ),
@@ -149,10 +157,6 @@ pub fn stat_meta(n: &str) -> NodeMeta {
     NodeMeta::leaf(TypeCode::Number)
         .display(d)
         .attr("description", about)
-}
-
-pub fn stat_names() -> [&'static str; STAT_NAMES.len()] {
-    STAT_NAMES
 }
 
 pub fn sinks_meta() -> NodeMeta {

@@ -57,21 +57,30 @@ pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>
 /// Ports and config check: no input; `row`, `index`, `label` and `column.<name>`.
 pub(crate) fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
     only(cfg, MapParam::NAMES)?;
-    let mut outputs = vec![
-        (MapOutput::Row.name().to_owned(), PortType::Map),
-        (MapOutput::Index.name().to_owned(), PortType::Number),
-        (MapOutput::Label.name().to_owned(), PortType::Any),
-    ];
-    outputs.extend(
+    let mut p = fixed_ports();
+    p.outputs.extend(
         super::decode::map_columns(cfg)?
             .into_iter()
             .map(|c| (format!("{COLUMN}{c}"), PortType::Any)),
     );
-    Ok(Ports {
-        inputs: Vec::new(),
-        outputs,
-        echoes: Vec::new(),
-    })
+    Ok(p)
+}
+
+/// The ports of `ty` when it is `map` ([`crate::nodes::fixed_ports`]); the outputs
+/// `column.<name>` come after them.
+pub(crate) fn fixed(ty: &str) -> Option<Ports> {
+    (ty == TYPE).then(fixed_ports)
+}
+
+fn fixed_ports() -> Ports {
+    Ports::new(
+        &[],
+        &[
+            (MapOutput::Row.name(), PortType::Map),
+            (MapOutput::Index.name(), PortType::Number),
+            (MapOutput::Label.name(), PortType::Any),
+        ],
+    )
 }
 
 /// A node of `map` (config checked by [`ports`]).

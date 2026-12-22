@@ -73,7 +73,7 @@ void main() {
       roles: ['engineer', 'operator'],
       source: 'entra',
       sourceLabel: 'Entra ID',
-      sourceKind: SignInKind.oidc,
+      sourceKind: SourceKind.oidc,
       groups: ['OT-Engineers', 'All-Staff'],
       groupRoles: ['engineer'],
       // noon UTC of 5 Feb 1971: the same day in every time zone

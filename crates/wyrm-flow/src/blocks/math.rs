@@ -16,78 +16,68 @@ use wyrm_core::Value;
 const DEG: f64 = 0.017_453_292_519_943_295;
 const RAD: f64 = 57.295_779_513_082_32;
 
-/// A one-input math block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Op {
-    Factorial,
-    Log,
-    Power,
-    Root,
-    Bound,
-    RoundUp,
-    RoundDown,
-    FormatNumber,
-    ParseNumber,
-    Sin,
-    Cos,
-    Tan,
-    Cot,
-    Asin,
-    Acos,
-    Atan,
-    ToDegrees,
-    ToRadians,
+wyrm_core::name_enum! {
+    /// A one-input math block.
+    pub(super) enum Op as "math block" without codec {
+        Factorial => "factorial",
+        Log => "log",
+        Power => "power",
+        Root => "root",
+        Bound => "bound",
+        RoundUp => "round_up",
+        RoundDown => "round_down",
+        FormatNumber => "format_number",
+        ParseNumber => "parse_number",
+        Sin => "sin",
+        Cos => "cos",
+        Tan => "tan",
+        Cot => "cot",
+        Asin => "asin",
+        Acos => "acos",
+        Atan => "atan",
+        ToDegrees => "to_degrees",
+        ToRadians => "to_radians",
+    }
 }
 
-pub(super) const OPS: &[(&str, Op)] = &[
-    ("factorial", Op::Factorial),
-    ("log", Op::Log),
-    ("power", Op::Power),
-    ("root", Op::Root),
-    ("bound", Op::Bound),
-    ("round_up", Op::RoundUp),
-    ("round_down", Op::RoundDown),
-    ("format_number", Op::FormatNumber),
-    ("parse_number", Op::ParseNumber),
-    ("sin", Op::Sin),
-    ("cos", Op::Cos),
-    ("tan", Op::Tan),
-    ("cot", Op::Cot),
-    ("asin", Op::Asin),
-    ("acos", Op::Acos),
-    ("atan", Op::Atan),
-    ("to_degrees", Op::ToDegrees),
-    ("to_radians", Op::ToRadians),
-];
-
-/// A block over its variable inputs: statistics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stat {
-    Average,
-    Median,
-    Mode,
-    StdDeviation,
-    Variance,
+wyrm_core::name_enum! {
+    /// A block over its variable inputs: statistics.
+    pub(super) enum Stat as "statistics block" without codec {
+        Average => "average",
+        Median => "median",
+        Mode => "mode",
+        StdDeviation => "std_deviation",
+        Variance => "variance",
+    }
 }
 
-pub(super) const STATS: &[(&str, Stat)] = &[
-    ("average", Stat::Average),
-    ("median", Stat::Median),
-    ("mode", Stat::Mode),
-    ("std_deviation", Stat::StdDeviation),
-    ("variance", Stat::Variance),
-];
+wyrm_core::name_enum! {
+    /// The named numbers of `constant`.
+    pub enum Constant as "constant" without codec {
+        Pi => "pi",
+        E => "e",
+        Sqrt2 => "sqrt2",
+        Ln2 => "ln2",
+        Ln10 => "ln10",
+        Log2E => "log2e",
+        Log10E => "log10e",
+    }
+}
 
-/// The named numbers of `constant`.
-pub const CONSTANTS: &[(&str, f64)] = &[
-    ("pi", std::f64::consts::PI),
-    ("e", std::f64::consts::E),
-    ("sqrt2", std::f64::consts::SQRT_2),
-    ("ln2", std::f64::consts::LN_2),
-    ("ln10", std::f64::consts::LN_10),
-    ("log2e", std::f64::consts::LOG2_E),
-    ("log10e", std::f64::consts::LOG10_E),
-];
+impl Constant {
+    pub const fn value(self) -> f64 {
+        use std::f64::consts;
+        match self {
+            Self::Pi => consts::PI,
+            Self::E => consts::E,
+            Self::Sqrt2 => consts::SQRT_2,
+            Self::Ln2 => consts::LN_2,
+            Self::Ln10 => consts::LN_10,
+            Self::Log2E => consts::LOG2_E,
+            Self::Log10E => consts::LOG10_E,
+        }
+    }
+}
 
 /// The default pattern of `format_number`: grouped, up to three places.
 pub const DEFAULT_FORMAT: &str = "#,##0.###";
@@ -100,7 +90,7 @@ fn one_in(params: Vec<Param>, outputs: &'static [(&'static str, PortType)]) -> S
         inputs: &["in"],
         params,
         items: false,
-        outputs,
+        outputs: outputs.to_vec(),
     }
 }
 
@@ -148,7 +138,7 @@ pub(super) fn stat_shape() -> Shape {
         inputs: &[],
         params: vec![],
         items: true,
-        outputs: &[("out", Any)],
+        outputs: vec![("out", Any)],
     }
 }
 
@@ -157,7 +147,7 @@ pub(super) fn constant_shape() -> Shape {
         inputs: &[],
         params: vec![param("name", Value::Str("pi".into()), true)],
         items: false,
-        outputs: &[("out", Number)],
+        outputs: vec![("out", Number)],
     }
 }
 
@@ -186,10 +176,7 @@ fn places(v: &Value) -> i32 {
 
 pub(super) fn constant(name: &Value) -> Value {
     match name {
-        Value::Str(n) => CONSTANTS
-            .iter()
-            .find(|(c, _)| c == n)
-            .map_or(Value::Null, |(_, x)| Value::Float(*x)),
+        Value::Str(n) => Constant::from_name(n).map_or(Value::Null, |c| Value::Float(c.value())),
         _ => Value::Null,
     }
 }

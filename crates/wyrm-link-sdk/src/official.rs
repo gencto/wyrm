@@ -25,15 +25,108 @@ pub const INDEX_TAG: &str = "links-index";
 pub const KEYWORD: &str = "official";
 /// The manifest's place in the workspace.
 pub const PATH: &str = "links/official.json";
-/// Hosts a process package can be built for ([`package::host_of_triple`]).
-pub const HOSTS: [&str; 6] = [
-    "linux-aarch64",
-    "linux-armv6",
-    "linux-armv7",
-    "linux-x86_64",
-    "macos-aarch64",
-    "macos-x86_64",
-];
+wyrm_core::name_enum! {
+    /// Hosts a process package can be built for ([`package::host_of_triple`]).
+    pub enum Host as "official host" without codec {
+        LinuxAarch64 => "linux-aarch64",
+        LinuxArmv6 => "linux-armv6",
+        LinuxArmv7 => "linux-armv7",
+        LinuxX86_64 => "linux-x86_64",
+        MacosAarch64 => "macos-aarch64",
+        MacosX86_64 => "macos-x86_64",
+    }
+}
+
+/// What is wrong with one link of the manifest.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LinkFault {
+    #[error("twice")]
+    Twice,
+    #[error("{what} {text:?}: 1 to {max} bytes, one line")]
+    Text {
+        what: &'static str,
+        text: String,
+        max: usize,
+    },
+    #[error("crate: required")]
+    NoCrate,
+    #[error("version {0:?}")]
+    Version(String),
+    #[error("min_broker {0:?}: major.minor.patch")]
+    MinBroker(String),
+    #[error("no form: builtin, wasm or process")]
+    NoForm,
+    #[error("a process form needs `hosts`")]
+    NoHosts,
+    #[error("package: {0}")]
+    Package(#[source] package::NameError),
+    #[error("package {0} twice in the manifest")]
+    PackageTwice(String),
+    #[error("builtin: {0}")]
+    Builtin(#[source] package::NameError),
+    #[error("driver {0} twice in the manifest")]
+    DriverTwice(String),
+}
+
+/// What is wrong with one built zip against the manifest.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BuiltFault {
+    #[error("package {0} is not in the manifest")]
+    NotInManifest(String),
+    #[error("kind {have}, the manifest says {want}")]
+    Kind {
+        have: PackageForm,
+        want: PackageForm,
+    },
+    #[error("version {have}, the manifest says {want}")]
+    Version { have: String, want: String },
+    #[error("link protocol {have}, the manifest says {want}")]
+    Protocol { have: u32, want: u32 },
+    #[error("state {state} reads {reads:?}, {file} says state {its_state} reads {its_reads:?}")]
+    State {
+        state: u32,
+        reads: Vec<u32>,
+        /// The first zip of the same form.
+        file: String,
+        its_state: u32,
+        its_reads: Vec<u32>,
+    },
+    #[error("host {0} is not official")]
+    Host(String),
+}
+
+/// Why the official manifest, or an index made from it, is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum OfficialError {
+    #[error("manifest: {0}")]
+    Json(#[source] serde_json::Error),
+    #[error("manifest: format {format:?}, not {}", FORMAT)]
+    Format { format: String },
+    #[error("manifest: releases {0:?}: an https URL without a trailing '/'")]
+    Releases(String),
+    #[error("manifest: host {host:?}: one of {}, once", Host::NAMES.join(", "))]
+    Host { host: String },
+    #[error("manifest: id: {0}")]
+    Id(#[source] package::NameError),
+    #[error("manifest: {id}: {fault}")]
+    Link { id: String, fault: LinkFault },
+    #[error("{file}: {fault}")]
+    Built { file: String, fault: BuiltFault },
+    #[error("{0}: no zip of the wasm form")]
+    NoWasmZip(String),
+    #[error("{0}: more than one zip of the wasm form")]
+    ManyWasmZips(String),
+    #[error("{name}: more than one zip for {host}")]
+    ManyZipsForHost { name: String, host: String },
+    #[error("{name}: no zip for {host}")]
+    NoZipForHost { name: String, host: String },
+    /// The index could not be written as JSON.
+    #[error("{0}")]
+    Encode(#[source] serde_json::Error),
+    /// The index a broker would read does not pass its check.
+    #[error("{0}")]
+    Index(#[from] package::IndexError),
+}
 
 const MAX_TITLE: usize = 64;
 const MAX_SUMMARY: usize = 200;
@@ -172,9 +265,13 @@ pub struct Built {
     pub sha256: String,
 }
 
-fn text(what: &str, v: &str, max: usize) -> Result<(), String> {
+fn text(what: &'static str, v: &str, max: usize) -> Result<(), LinkFault> {
     if v.trim().is_empty() || v.len() > max || v.chars().any(char::is_control) || v.trim() != v {
-        return Err(format!("{what} {v:?}: 1 to {max} bytes, one line"));
+        return Err(LinkFault::Text {
+            what,
+            text: v.to_owned(),
+            max,
+        });
     }
     Ok(())
 }
@@ -202,66 +299,60 @@ pub fn valid_min_broker(v: &str) -> bool {
 }
 
 /// Parse and check a manifest.
-pub fn parse(bytes: &[u8]) -> Result<Official, String> {
-    let o: Official = serde_json::from_slice(bytes).map_err(|e| format!("manifest: {e}"))?;
+pub fn parse(bytes: &[u8]) -> Result<Official, OfficialError> {
+    let o: Official = serde_json::from_slice(bytes).map_err(OfficialError::Json)?;
     if o.format != FORMAT {
-        return Err(format!("manifest: format {:?}, not {FORMAT}", o.format));
+        return Err(OfficialError::Format { format: o.format });
     }
     let https =
         wyrm_core::weburl::HttpUrl::parse(&o.releases, wyrm_core::weburl::SchemeCase::Lower)
             .is_ok_and(|u| u.tls && u.url.query.is_none() && u.url.fragment.is_none());
     if !https || o.releases.ends_with('/') {
-        return Err(format!(
-            "manifest: releases {:?}: an https URL without a trailing '/'",
-            o.releases
-        ));
+        return Err(OfficialError::Releases(o.releases));
     }
     let mut hosts = HashSet::new();
     for h in &o.hosts {
-        if !HOSTS.contains(&h.as_str()) || !hosts.insert(h.as_str()) {
-            return Err(format!(
-                "manifest: host {h:?}: one of {}, once",
-                HOSTS.join(", ")
-            ));
+        if Host::from_name(h).is_none() || !hosts.insert(h.as_str()) {
+            return Err(OfficialError::Host { host: h.clone() });
         }
     }
     let (mut ids, mut names, mut drivers) = (HashSet::new(), HashSet::new(), HashSet::new());
     for l in &o.links {
-        let bad = |what: String| format!("manifest: {}: {what}", l.id);
-        package::valid_name(&l.id).map_err(|e| format!("manifest: id: {e}"))?;
+        let bad = |fault: LinkFault| OfficialError::Link {
+            id: l.id.clone(),
+            fault,
+        };
+        package::valid_name(&l.id).map_err(OfficialError::Id)?;
         if !ids.insert(l.id.as_str()) {
-            return Err(bad("twice".into()));
+            return Err(bad(LinkFault::Twice));
         }
         text("title", &l.title, MAX_TITLE).map_err(bad)?;
         text("summary", &l.summary, MAX_SUMMARY).map_err(bad)?;
         if l.krate.is_empty() {
-            return Err(bad("crate: required".into()));
+            return Err(bad(LinkFault::NoCrate));
         }
         if !package::valid_version(&l.version) {
-            return Err(bad(format!("version {:?}", l.version)));
+            return Err(bad(LinkFault::Version(l.version.clone())));
         }
         if !valid_min_broker(&l.min_broker) {
-            return Err(bad(format!(
-                "min_broker {:?}: major.minor.patch",
-                l.min_broker
-            )));
+            return Err(bad(LinkFault::MinBroker(l.min_broker.clone())));
         }
         if l.forms.names().is_empty() {
-            return Err(bad("no form: builtin, wasm or process".into()));
+            return Err(bad(LinkFault::NoForm));
         }
         if l.forms.process.is_some() && o.hosts.is_empty() {
-            return Err(bad("a process form needs `hosts`".into()));
+            return Err(bad(LinkFault::NoHosts));
         }
         for name in [&l.forms.wasm, &l.forms.process].into_iter().flatten() {
-            package::valid_name(name).map_err(|e| bad(format!("package: {e}")))?;
+            package::valid_name(name).map_err(|e| bad(LinkFault::Package(e)))?;
             if !names.insert(name.as_str()) {
-                return Err(bad(format!("package {name} twice in the manifest")));
+                return Err(bad(LinkFault::PackageTwice(name.clone())));
             }
         }
         if let Some(d) = &l.forms.builtin {
-            package::valid_name(d).map_err(|e| bad(format!("builtin: {e}")))?;
+            package::valid_name(d).map_err(|e| bad(LinkFault::Builtin(e)))?;
             if !drivers.insert(d.as_str()) {
-                return Err(bad(format!("driver {d} twice in the manifest")));
+                return Err(bad(LinkFault::DriverTwice(d.clone())));
             }
         }
     }
@@ -310,17 +401,17 @@ impl Official {
         built: &[Built],
         base: Option<&str>,
         partial: bool,
-    ) -> Result<Vec<RepoEntry>, String> {
+    ) -> Result<Vec<RepoEntry>, OfficialError> {
         let url = |file: &str| match base {
             Some(b) => format!("{}/{file}", b.trim_end_matches('/')),
             None => file.to_owned(),
         };
         for b in built {
             if self.by_package(&b.manifest.name).is_none() {
-                return Err(format!(
-                    "{}: package {} is not in the manifest",
-                    b.file, b.manifest.name
-                ));
+                return Err(OfficialError::Built {
+                    file: b.file.clone(),
+                    fault: BuiltFault::NotInManifest(b.manifest.name.clone()),
+                });
             }
         }
         let mut index = Vec::new();
@@ -333,33 +424,38 @@ impl Official {
                 let zips: Vec<&Built> = built.iter().filter(|b| &b.manifest.name == name).collect();
                 for b in &zips {
                     let m = &b.manifest;
-                    let bad = |what: String| format!("{}: {what}", b.file);
+                    let bad = |fault: BuiltFault| OfficialError::Built {
+                        file: b.file.clone(),
+                        fault,
+                    };
                     if m.kind != form {
-                        return Err(bad(format!("kind {}, the manifest says {form}", m.kind)));
+                        return Err(bad(BuiltFault::Kind {
+                            have: m.kind,
+                            want: form,
+                        }));
                     }
                     if m.version != l.version {
-                        return Err(bad(format!(
-                            "version {}, the manifest says {}",
-                            m.version, l.version
-                        )));
+                        return Err(bad(BuiltFault::Version {
+                            have: m.version.clone(),
+                            want: l.version.clone(),
+                        }));
                     }
                     if m.wyrm_link != l.wyrm_link {
-                        return Err(bad(format!(
-                            "link protocol {}, the manifest says {}",
-                            m.wyrm_link, l.wyrm_link
-                        )));
+                        return Err(bad(BuiltFault::Protocol {
+                            have: m.wyrm_link,
+                            want: l.wyrm_link,
+                        }));
                     }
                     // one entry per form: its hosts write and read the same store format
                     let first = &zips[0].manifest;
                     if (m.state(), m.reads_state()) != (first.state(), first.reads_state()) {
-                        return Err(bad(format!(
-                            "state {} reads {:?}, {} says state {} reads {:?}",
-                            m.state(),
-                            m.reads_state(),
-                            zips[0].file,
-                            first.state(),
-                            first.reads_state()
-                        )));
+                        return Err(bad(BuiltFault::State {
+                            state: m.state(),
+                            reads: m.reads_state(),
+                            file: zips[0].file.clone(),
+                            its_state: first.state(),
+                            its_reads: first.reads_state(),
+                        }));
                     }
                 }
                 let mut e = RepoEntry {
@@ -380,32 +476,41 @@ impl Official {
                 if form == PackageForm::Wasm {
                     match zips.as_slice() {
                         [] if partial => continue,
-                        [] => return Err(format!("{name}: no zip of the wasm form")),
+                        [] => return Err(OfficialError::NoWasmZip(name.clone())),
                         [b] => {
                             e.url = Some(url(&b.file));
                             e.sha256 = Some(b.sha256.clone());
                         }
-                        _ => return Err(format!("{name}: more than one zip of the wasm form")),
+                        _ => return Err(OfficialError::ManyWasmZips(name.clone())),
                     }
                 } else {
                     let mut assets = BTreeMap::new();
                     for b in &zips {
                         for host in b.manifest.entries.keys() {
                             if !self.hosts.contains(host) {
-                                return Err(format!("{}: host {host} is not official", b.file));
+                                return Err(OfficialError::Built {
+                                    file: b.file.clone(),
+                                    fault: BuiltFault::Host(host.clone()),
+                                });
                             }
                             let a = Asset {
                                 url: url(&b.file),
                                 sha256: b.sha256.clone(),
                             };
                             if assets.insert(host.clone(), a).is_some() {
-                                return Err(format!("{name}: more than one zip for {host}"));
+                                return Err(OfficialError::ManyZipsForHost {
+                                    name: name.clone(),
+                                    host: host.clone(),
+                                });
                             }
                         }
                     }
                     if let Some(h) = self.hosts.iter().find(|h| !assets.contains_key(*h)) {
                         if !partial {
-                            return Err(format!("{name}: no zip for {h}"));
+                            return Err(OfficialError::NoZipForHost {
+                                name: name.clone(),
+                                host: h.clone(),
+                            });
                         }
                     }
                     if assets.is_empty() {
@@ -418,7 +523,7 @@ impl Official {
         }
         index.sort_by(|a, b| a.name.cmp(&b.name));
         // what a broker will read must pass its check
-        let text = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
+        let text = serde_json::to_vec(&index).map_err(OfficialError::Encode)?;
         package::parse_index(&text)?;
         Ok(index)
     }
@@ -553,7 +658,7 @@ mod tests {
     #[test]
     fn index_refuses_what_the_manifest_does_not_say() {
         let o = manifest();
-        let err = |b: Vec<Built>| o.index(&b, None, false).unwrap_err();
+        let err = |b: Vec<Built>| o.index(&b, None, false).unwrap_err().to_string();
         let mut b = all();
         b.push(built("rogue", "1.0.0", None));
         assert!(err(b).contains("not in the manifest"));
@@ -609,7 +714,7 @@ mod tests {
             ("\"alarm-process\"", "\"modbus\"", "package modbus twice"),
             ("\"1.2.0\"", "\"1 2\"", "version"),
         ] {
-            let e = edit(from, to).unwrap_err();
+            let e = edit(from, to).unwrap_err().to_string();
             assert!(e.contains(why), "{why}: {e}");
         }
         assert!(parse(br#"{"format":"wyrm-official-links/1","releases":"https://x/r","hosts":[],"links":[],"sha":1}"#).is_err());

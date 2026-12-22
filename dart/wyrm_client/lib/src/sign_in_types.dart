@@ -40,6 +40,27 @@ enum SignInKind implements WireName {
   static SignInKind? fromWire(String s) => wireByName(values, s);
 }
 
+/// The kind of the method an account comes from (`source_kind` of a user)
+/// and of a method a gateway offers (`/api/info` `sign_in[].kind`). Open,
+/// unlike [SignInKind]: a newer gateway may name a kind this client does
+/// not have, and that reads as [unknown], so the record still decodes and
+/// nothing takes it for another kind.
+enum SourceKind {
+  oidc,
+  ldap,
+  unknown;
+
+  /// Null for no kind (a local account, a method removed since).
+  static SourceKind? fromWire(String? s) => s == null ? null : of(s);
+
+  /// The kind named [s]; [unknown] for a name this client does not have.
+  static SourceKind of(String s) => switch (SignInKind.fromWire(s)) {
+    SignInKind.oidc => oidc,
+    SignInKind.ldap => ldap,
+    null => unknown,
+  };
+}
+
 /// The mark on a method's button (`store.rs` `Icon`). The set grows: a mark
 /// this client does not know decodes as [generic].
 enum SignInIcon implements WireName {
@@ -249,18 +270,29 @@ abstract class SignInOption with _$SignInOption {
 
   const factory SignInOption({
     required String id,
-    required SignInKind kind,
+
+    /// [SourceKind.unknown]: a kind of a newer gateway, which this client
+    /// cannot sign in with.
+    required SourceKind kind,
     required String label,
     @Default(SignInIcon.generic) SignInIcon icon,
+
+    /// Every how many days a device key of this method's people needs a
+    /// full sign-in (in place of `devices.password_every_days`). Null from
+    /// a gateway older than the field (2026-12-22).
+    int? reauthDays,
   }) = _SignInOption;
 
+  /// `id`, `kind` and `label` are required; a `kind` this client does not
+  /// know is [SourceKind.unknown], so the other methods still decode.
   factory SignInOption.fromValue(Value v, [String path = 'SignInOption']) {
     final m = WireMap.of(v, path);
     return SignInOption(
       id: m.str('id'),
-      kind: m.name('kind', SignInKind.values),
+      kind: SourceKind.of(m.str('kind')),
       label: m.str('label'),
       icon: SignInIcon.fromWire(m.strOr('icon', '')) ?? SignInIcon.generic,
+      reauthDays: m.integerOrNull('reauth_days'),
     );
   }
 }
@@ -758,9 +790,9 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
     required String source,
     String? sourceLabel,
 
-    /// Null for a local account, for a method that was removed, and for a
-    /// kind this client does not know.
-    SignInKind? sourceKind,
+    /// Null for a local account and for a method that was removed;
+    /// [SourceKind.unknown] for a kind this client does not know.
+    SourceKind? sourceKind,
     String? subject,
     @Default(<String>[]) List<String> groups,
     @Default(<String>[]) List<String> groupRoles,
@@ -792,9 +824,7 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
       devices: m.integer('devices'),
       source: m.str('source'),
       sourceLabel: m.strOrNull('source_label'),
-      // a kind this client does not know is no kind, as for a removed
-      // method
-      sourceKind: SignInKind.fromWire(m.strOr('source_kind', '')),
+      sourceKind: SourceKind.fromWire(m.strOrNull('source_kind')),
       subject: m.strOrNull('subject'),
       groups: m.stringsOr('groups'),
       groupRoles: m.stringsOr('group_roles'),

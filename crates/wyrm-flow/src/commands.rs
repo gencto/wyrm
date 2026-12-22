@@ -29,8 +29,8 @@
 use crate::def::Map;
 use crate::modes::{InvokeOn, SetOn};
 use crate::nodes::{
-    b, command_target, f, only, pick_of, req_s, truthy, ConfigError, Io, Mode, Msg, Node, Out,
-    Payload, PortType, Ports, SinkOp,
+    b, command_target, f, only, pick_of, req_s, truthy, ConfigError, Core, Io, Mode, Msg, Node,
+    Out, Payload, PortType, Ports, SinkOp,
 };
 use crate::watch::Probe;
 use std::collections::BTreeMap;
@@ -41,6 +41,37 @@ use wyrm_core::decode::{item, Record};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{Quality, Status, Value};
 use wyrm_link_sdk::now_us;
+
+wyrm_core::name_enum! {
+    /// The parameters of `invoke`.
+    enum InvokeParam as "invoke parameter" without codec {
+        Path => "path",
+        Action => "action",
+        Args => "args",
+        On => "on",
+        AllowBad => "allow_bad",
+        IntervalMs => "interval_ms",
+        AutoRun => "auto_run",
+        Enabled => "enabled",
+        RunOnStart => "run_on_start",
+        Step => "step",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `set`.
+    enum SetParam as "set parameter" without codec {
+        Path => "path",
+        On => "on",
+        Deadband => "deadband",
+        AllowBad => "allow_bad",
+        IntervalMs => "interval_ms",
+        AutoRun => "auto_run",
+        Enabled => "enabled",
+        RunOnStart => "run_on_start",
+        Step => "step",
+    }
+}
 
 /// The shortest `interval_ms` above 0.
 pub const MIN_INTERVAL_MS: f64 = 100.0;
@@ -82,12 +113,35 @@ fn args_of(cfg: &Map) -> Result<Map, ConfigError> {
     }
 }
 
-/// Ports and config check of `invoke` and `set`.
-pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
+/// The ports of `invoke` and `set` that no config changes ([`crate::nodes::fixed_ports`]): the
+/// arguments of an `invoke` (`arg.<name>`) come after them.
+pub(crate) fn fixed(ty: Core) -> Ports {
     use PortType::*;
+    let inputs = [
+        ("in", Any),
+        ("trigger", Any),
+        ("in.interval_ms", Number),
+        ("in.auto_run", Bool),
+        ("in.enabled", Bool),
+    ];
+    let answer = [("out", Any), ("result", Any)];
+    let events = [("sent", Map), ("ok", Map), ("error", Map)];
+    let state = [("running", Bool), ("last_run", Number)];
+    let outputs: Vec<(&str, PortType)> = answer
+        .iter()
+        .filter(|_| ty == Core::Invoke)
+        .chain(&events)
+        .chain(&state)
+        .copied()
+        .collect();
+    Ports::new(&inputs, &outputs)
+}
+
+/// Ports and config check of `invoke` and `set`.
+pub(crate) fn ports(ty: Core, cfg: &Map) -> Result<Ports, ConfigError> {
     req_s(cfg, "path")?;
     b(cfg, "allow_bad", false)?;
-    b(cfg, "auto_run", ty == "set")?;
+    b(cfg, "auto_run", ty == Core::Set)?;
     b(cfg, "enabled", true)?;
     b(cfg, "run_on_start", false)?;
     // ADR 0076: the step it reports into (checked to name a step at compiler step 7b)
@@ -95,69 +149,22 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     if !interval_ok(f(cfg, "interval_ms")?.unwrap_or(0.0)) {
         return Err(ConfigError::Interval);
     }
-    let mut inputs: Vec<(String, PortType)> = vec![
-        ("in".into(), Any),
-        ("trigger".into(), Any),
-        ("in.interval_ms".into(), Number),
-        ("in.auto_run".into(), Bool),
-        ("in.enabled".into(), Bool),
-    ];
-    let events = [("sent", Map), ("ok", Map), ("error", Map)];
-    let state = [("running", Bool), ("last_run", Number)];
-    let mut outputs: Vec<(String, PortType)> = Vec::new();
-    if ty == "invoke" {
-        only(
-            cfg,
-            &[
-                "path",
-                "action",
-                "args",
-                "on",
-                "allow_bad",
-                "interval_ms",
-                "auto_run",
-                "enabled",
-                "run_on_start",
-                "step",
-            ],
-        )?;
+    let mut p = fixed(ty);
+    if ty == Core::Invoke {
+        only(cfg, InvokeParam::NAMES)?;
         req_s(cfg, "action")?;
         pick_of(cfg, "on", InvokeOn::Any)?;
-        inputs.extend(
+        p.inputs.extend(
             arg_names(cfg)?
                 .into_iter()
-                .map(|n| (format!("arg.{n}"), Any)),
+                .map(|n| (format!("arg.{n}"), PortType::Any)),
         );
-        outputs.extend([("out".to_owned(), Any), ("result".to_owned(), Any)]);
     } else {
-        only(
-            cfg,
-            &[
-                "path",
-                "on",
-                "deadband",
-                "allow_bad",
-                "interval_ms",
-                "auto_run",
-                "enabled",
-                "run_on_start",
-                "step",
-            ],
-        )?;
+        only(cfg, SetParam::NAMES)?;
         pick_of(cfg, "on", SetOn::Change)?;
         f(cfg, "deadband")?;
     }
-    outputs.extend(
-        events
-            .iter()
-            .chain(&state)
-            .map(|(n, t)| ((*n).to_owned(), *t)),
-    );
-    Ok(Ports {
-        inputs,
-        outputs,
-        echoes: Vec::new(),
-    })
+    Ok(p)
 }
 
 /// Edge detection of `invoke.on`. The last sample is kept as it came: a table stays shared.
@@ -252,8 +259,14 @@ pub(crate) fn build(
     cfg: &Map,
     mode: &Mode,
 ) -> Result<Box<dyn Node>, ConfigError> {
-    ports(ty, cfg)?;
-    let what = if ty == "invoke" {
+    // any type but `invoke` is built as a `set`, as before the ports took the typed name
+    let core = if ty == Core::Invoke.name() {
+        Core::Invoke
+    } else {
+        Core::Set
+    };
+    ports(core, cfg)?;
+    let what = if core == Core::Invoke {
         What::Invoke {
             action: req_s(cfg, "action")?.to_owned(),
             args: args_of(cfg)?,
@@ -480,10 +493,14 @@ impl Command {
 
     /// A sample on `trigger` by the one rule of the trigger ports ([`crate::trigger::fires`]):
     /// an event runs the command, and so does a value that differs from the last one there;
-    /// `null` and a sample born at the start run nothing. A command also never acts on bad
-    /// data (without `allow_bad`).
+    /// `null`, a sample born at the start and a sample of quality `bad` run nothing; with
+    /// `allow_bad` a bad sample runs the command as a good one does.
     fn triggered(&mut self, m: &Msg) -> bool {
-        self.trigger.take(m) && (m.q != Quality::Bad || self.allow_bad)
+        if self.allow_bad {
+            self.trigger.take_any(m)
+        } else {
+            self.trigger.take(m)
+        }
     }
 }
 
