@@ -939,7 +939,15 @@ void main() {
           outMark: out ? PortMark.bound : PortMark.none,
         );
 
-    Future<void> pump(WidgetTester t) async {
+    const copies = [
+      FlowWireVm('j', 'out', 'a', 'in', copy: 0, aside: true, under: true),
+      FlowWireVm('j', 'out', 'a', 'in', copy: 1),
+    ];
+
+    Future<void> pump(
+      WidgetTester t, {
+      List<FlowWireVm> wires = copies,
+    }) async {
       moved.clear();
       freed.clear();
       asked.clear();
@@ -965,18 +973,7 @@ void main() {
                   rows: [row('other', wired: false)],
                 ),
               ],
-              wires: const [
-                FlowWireVm(
-                  'j',
-                  'out',
-                  'a',
-                  'in',
-                  copy: 0,
-                  aside: true,
-                  under: true,
-                ),
-                FlowWireVm('j', 'out', 'a', 'in', copy: 1),
-              ],
+              wires: wires,
               onSelect: (_) {},
               onBind: (_) {},
               onRebind: moved.add,
@@ -1045,6 +1042,39 @@ void main() {
       await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await t.pumpAndSettle();
       expect(freed, [free]);
+    });
+
+    testWidgets('a click that slips on a chip or a line changes nothing', (
+      t,
+    ) async {
+      await pump(t);
+      final box = t.getRect(chip(0));
+      for (final from in [box.center, box.centerLeft - const Offset(3, 0)]) {
+        final g = await drag(t, from, from + const Offset(5, 0));
+        await g.up();
+        await t.pumpAndSettle();
+      }
+      expect(freed, isEmpty);
+      expect(moved, isEmpty);
+    });
+
+    testWidgets('a wire of no copy has no chip, not even under the pointer; '
+        'one between two copies names both', (t) async {
+      await pump(
+        t,
+        wires: const [
+          FlowWireVm('j', 'out', 'a', 'in'),
+          FlowWireVm('j', 'out', 'a', 'in', toCopy: 1, under: true),
+          FlowWireVm('j', 'out', 'a', 'in', copy: 2, toCopy: 3, under: true),
+        ],
+      );
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(t.getCenter(find.text('to')));
+      await t.pumpAndSettle();
+      expect(find.text('Copy 0'), findsNothing);
+      expect(find.text('Copy 1'), findsOneWidget);
+      expect(find.text('Copy 2 → 3'), findsOneWidget);
     });
 
     testWidgets('at the port, the wire the input shows', (t) async {

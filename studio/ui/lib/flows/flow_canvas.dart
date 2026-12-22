@@ -70,6 +70,9 @@ final class FlowWireVm extends Equatable {
   final bool dangling;
   final int? missing;
 
+  /// It reads or feeds one copy of an instance.
+  bool get ofCopy => (copy ?? toCopy) != null;
+
   /// The copy its chip names.
   int get named => missing ?? copy ?? toCopy ?? 0;
 
@@ -1309,7 +1312,11 @@ class _FlowCanvasState extends State<FlowCanvas> {
     if (over == null) {
       // Let go on the canvas, not on a field: a picked-up wire unbinds.
       final onBlock = _blockAt(_blocks, w.pointer) != null;
-      if (picked != null && !onBlock) {
+      // One taken by its line and let go on it was a click that slipped.
+      final slipped =
+          (picked?.byLine ?? false) &&
+          _lineAt(w.pointer)?.ref == picked?.wire.ref;
+      if (picked != null && !onBlock && !slipped) {
         widget.onUnbind(WireUnbound(picked.spot.ref, picked.wire.ref));
       }
       return;
@@ -1573,8 +1580,9 @@ class _FlowCanvasState extends State<FlowCanvas> {
                                 ),
                           for (final w in wires)
                             if (!w.dangling &&
-                                (lanes.chipped(byId, w) ||
-                                    lanes.isShared(w) && w == hovered))
+                                lanes.isShared(w) &&
+                                w.ofCopy &&
+                                (lanes.chipped(byId, w) || w == hovered))
                               if (lanes.line(byId, w) case final line?)
                                 Positioned.fromRect(
                                   rect: line.chip,
@@ -1952,7 +1960,7 @@ final class _Lanes {
   /// Whether [w] has a chip of its own: it is one of several wires, it
   /// names a copy, and the chips beside it do not lie on one another.
   bool chipped(Map<String, FlowBlockVm> byId, FlowWireVm w) {
-    if (!isShared(w) || (w.copy ?? w.toCopy) == null) {
+    if (!isShared(w) || !w.ofCopy) {
       return false;
     }
     final ends = _portsOf(byId, w);
@@ -2044,12 +2052,19 @@ class _CopyChip extends StatelessWidget {
             Radius.circular(AppRadii.toggle),
           ),
         ),
-        child: Text(
-          S.current.flowCopy(wire.named),
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: FontSizes.xs,
-            color: wire.aside && !lit ? c.text3 : c.text1,
+        // Two copies of two digits are wider than the chip.
+        child: FittedBox(
+          fit: .scaleDown,
+          child: Text(
+            switch ((wire.copy, wire.toCopy)) {
+              (final from?, final to?) => '${S.current.flowCopy(from)} → $to',
+              _ => S.current.flowCopy(wire.named),
+            },
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: FontSizes.xs,
+              color: wire.aside && !lit ? c.text3 : c.text1,
+            ),
           ),
         ),
       ),

@@ -233,7 +233,7 @@ sequenceDiagram
     User->>UI: onMenuPick
     UI->>VM: onMenuPick()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(nodes.tab, nodes.action, nodes.menu)
+    A1->>ST: copyWith(nodes.tab, nodes.action, nodes.actionPoint, nodes.menu)
 ```
 
 ## onPoint
@@ -342,7 +342,7 @@ sequenceDiagram
     User->>UI: onClear
     UI->>VM: onClear()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(nodes.checked, nodes.marked, nodes.point, nodes.anchor)
+    A1->>ST: copyWith(nodes.checked, nodes.marked, nodes.point, nodes.action, nodes.actionPoint, nodes.anchor)
 ```
 
 ## onCopy
@@ -427,13 +427,11 @@ sequenceDiagram
     actor User
     participant UI as ExplorerPage
     participant VM as ExplorerPageConnector
-    participant A1 as SetActionAction
-    participant ST as AppState
+    participant A1 as a.picked
 
     User->>UI: onAction
     UI->>VM: onAction()
     VM->>A1: dispatchSync
-    A1->>ST: copyWith(nodes.action)
 ```
 
 ## onHistoryRange
@@ -1095,18 +1093,18 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onNoteLink` | `GoAction.workspace` | — |
 | `onOpenMenu` | `OpenNodeMenuAction` | `nodes.menu, nodes.menuAsked` |
 | `onMenuShown` | `CloseNodeMenuAction` | `nodes.menu` |
-| `onMenuPick` | `PickNodeActionAction` | `nodes.tab, nodes.action, nodes.menu` |
+| `onMenuPick` | `PickNodeActionAction` | `nodes.tab, nodes.action, nodes.actionPoint, nodes.menu` |
 | `onPoint` | `SelectPointAction.toggle` | — |
 | `onHistory` | `OpenPointHistoryAction` | — |
 | `onCheck` | `CheckPointsAction.toggle` | `nodes.checked` |
 | `onRange` | `CheckPointsAction.range` | `nodes.checked` |
 | `onCheckAll` | `CheckPointsAction.all` | `nodes.checked` |
-| `onClear` | `ClearSelectionAction` | `nodes.checked, nodes.marked, nodes.point, nodes.anchor` |
+| `onClear` | `ClearSelectionAction` | `nodes.checked, nodes.marked, nodes.point, nodes.action, nodes.actionPoint, nodes.anchor` |
 | `onCopy` | `CopyKeysAction` | `problems.notices` |
 | `onCopyValue` | `CopyValueAction` | `problems.notices` |
 | `onToggleAssistant` | `SetDrawerAction.toggle` | `assistant.drawer` |
 | `onTab` | `OpenExplorerTabAction` | — |
-| `onAction` | `SetActionAction` | `nodes.action` |
+| `onAction` | `a.picked` | — |
 | `onHistoryRange` | `PickHistoryRangeAction` | — |
 | `onTrendWindow` | `ZoomHistoryAction` | — |
 | `onTrendReset` | `SetHistoryWindowAction` | `nodes.historyWindow` |

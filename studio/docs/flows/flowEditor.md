@@ -562,13 +562,11 @@ sequenceDiagram
     actor User
     participant UI as FlowEditorPage
     participant VM as FlowEditorPageConnector
-    participant A1 as RebindFieldAction
-    participant ST as AppState
+    participant A1 as w.action
 
     User->>UI: onRebind
     UI->>VM: onRebind()
     VM->>A1: dispatchSync
-    A1->>ST: dispatchSync(RebindEdgeAction)
 ```
 
 ## onResize
@@ -785,7 +783,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onSaveViewer` | `action` | — |
 | `onBind` | `w.action` | — |
 | `onUnbind` | `action` | — |
-| `onRebind` | `RebindFieldAction` | — |
+| `onRebind` | `w.action` | — |
 | `onResize` | `ResizeBlockAction` | — |
 | `onFieldChanged` | `action` | — |
 | `onFieldUnbind` | `action` | — |
