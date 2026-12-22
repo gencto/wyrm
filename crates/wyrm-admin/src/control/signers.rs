@@ -18,6 +18,36 @@ use wyrm_core::decode::{self, DecodeError, Record};
 /// How often each upstream site is asked for its keys.
 const FOLLOW_EVERY: Duration = Duration::from_secs(10);
 
+/// The pause before the next round when an upstream site gave no answer; it doubles up to
+/// [`FOLLOW_EVERY`]. The first round of a broker comes before its link to the upstream is
+/// up, and a round can meet the upstream's own rebuild: neither may cost a whole
+/// [`FOLLOW_EVERY`], or a key takes that much longer on every hop of a chain.
+const ASK_AGAIN_FIRST: Duration = Duration::from_millis(250);
+
+/// The pauses between the rounds of [`follow_signers`].
+struct Pace {
+    again: Duration,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            again: ASK_AGAIN_FIRST,
+        }
+    }
+
+    /// The pause after a round; `silent`: an upstream site gave no answer in it.
+    fn after(&mut self, silent: bool) -> Duration {
+        if !silent {
+            self.again = ASK_AGAIN_FIRST;
+            return FOLLOW_EVERY;
+        }
+        let pause = self.again;
+        self.again = (pause * 2).min(FOLLOW_EVERY);
+        pause
+    }
+}
+
 /// Signing site → keys (hex).
 type KeySet = BTreeMap<String, Vec<String>>;
 
@@ -294,14 +324,29 @@ pub(super) async fn refresh_signing_keys(ctx: &LinkCtx, ctl: &Control, shown: &m
     }
 }
 
-/// Ask every upstream site for its signing keys; a change is stored and
-/// rebuilds the broker (every trust list follows), the same keys again
-/// change nothing.
+/// `true` when the keys `got` from an upstream site change a trust list of this broker, which
+/// only a rebuild puts in force. Its flow keys (ADR 0075) are in no list unless this broker
+/// takes them from it (`flows`: `allow_config` and `allow_flow_config`): stored for the day
+/// it does (that switch rebuilds), they cost no rebuild now. An upstream's flow key comes
+/// and goes with its flows, and a rebuild closes every session of this broker.
+fn changes_trust(stored: &Signers, got: &Signers, flows: bool) -> bool {
+    stored.write != got.write
+        || stored.config != got.config
+        || (flows && stored.flow_config != got.flow_config)
+}
+
+/// Ask every upstream site for its signing keys; a change is stored and, when it changes a
+/// trust list ([`changes_trust`]), rebuilds the broker (every trust list follows), the same
+/// keys again change nothing.
 pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
     let mut refused: HashMap<String, String> = HashMap::new();
+    let mut pace = Pace::new();
     loop {
+        let mut silent = false;
         for u in ctl.peers().upstream {
             let Some(got) = ask(&ctx, &u).await else {
+                debug!(site = %u, "no signing keys from the upstream: asked again soon");
+                silent = true;
                 continue;
             };
             if let Err(e) = check_signers(&got.write)
@@ -324,6 +369,8 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
             if stored == got {
                 continue;
             }
+            let flows = flow_config_from(&ctl.peers()).contains(&u);
+            let rebuild = changes_trust(&stored, &got, flows);
             match ctl.apply(Op::SetSigners {
                 upstream: u.clone(),
                 keys: got.write,
@@ -332,13 +379,17 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
             }) {
                 Ok(()) => {
                     ctl.record("system", AuditOp::Signers, &u, Status::Ok, "");
-                    info!(site = %u, "upstream signing keys changed: rebuilding");
-                    ctl.schedule_reload();
+                    if rebuild {
+                        info!(site = %u, "upstream signing keys changed: rebuilding");
+                        ctl.schedule_reload();
+                    } else {
+                        debug!(site = %u, "upstream flow keys stored: not taken here, no rebuild");
+                    }
                 }
                 Err(e) => warn!(site = %u, "upstream signing keys: {e}"),
             }
         }
-        tokio::time::sleep(FOLLOW_EVERY).await;
+        tokio::time::sleep(pace.after(silent)).await;
     }
 }
 
@@ -430,6 +481,43 @@ mod tests {
     }
     use crate::control::tests::control;
     use crate::registry::{PeerDef, PeerDir};
+
+    /// Only a change of a trust list rebuilds: the flow keys of an upstream that this broker
+    /// does not take flow keys from are stored without one.
+    #[test]
+    fn flow_keys_not_taken_rebuild_nothing() {
+        let set = |flow: Option<u8>| Signers {
+            write: one("central", key(40)),
+            config: one("central", key(40)),
+            flow_config: flow.map(|k| one("central", key(k))).unwrap_or_default(),
+        };
+        // the upstream's flow key comes, changes, goes
+        for (a, b) in [(None, Some(41)), (Some(41), Some(42)), (Some(41), None)] {
+            assert!(!changes_trust(&set(a), &set(b), false), "{a:?} {b:?}");
+            assert!(changes_trust(&set(a), &set(b), true), "{a:?} {b:?}");
+        }
+        assert!(!changes_trust(&set(Some(41)), &set(Some(41)), true));
+        // the keys of people rebuild whatever the flow switch says
+        let mut other = set(None);
+        other.write = one("central", key(43));
+        assert!(changes_trust(&set(None), &other, false));
+        let mut other = set(None);
+        other.config = one("central", key(43));
+        assert!(changes_trust(&set(None), &other, false));
+    }
+
+    /// A round without an answer is asked again soon, each time later up to the usual
+    /// period; an answer puts the short pause back.
+    #[test]
+    fn a_silent_upstream_is_asked_again_soon() {
+        let mut pace = Pace::new();
+        assert_eq!(pace.after(false), FOLLOW_EVERY);
+        let ms = |p: &mut Pace| p.after(true).as_millis();
+        let pauses: Vec<u128> = (0..8).map(|_| ms(&mut pace)).collect();
+        assert_eq!(pauses, [250, 500, 1000, 2000, 4000, 8000, 10_000, 10_000]);
+        assert_eq!(pace.after(false), FOLLOW_EVERY);
+        assert_eq!(ms(&mut pace), 250);
+    }
 
     fn key(seed: u8) -> VerifyingKey {
         ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key()
