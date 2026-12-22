@@ -12,7 +12,6 @@ import 'package:business/redux/flow_editor/actions/leave_block_action.dart';
 import 'package:business/redux/flow_editor/actions/new_flow_action.dart';
 import 'package:business/redux/flow_editor/actions/open_flow_editor_action.dart';
 import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
-import 'package:business/redux/flow_editor/actions/rebind_field_action.dart';
 import 'package:business/redux/flow_editor/actions/resize_block_action.dart';
 import 'package:business/redux/flow_editor/actions/run_block_action.dart';
 import 'package:business/redux/flow_editor/actions/save_scope_prompt_action.dart';
@@ -208,8 +207,8 @@ class _Factory extends VmFactory<AppState, FlowEditorPageConnector, _Vm>
       onViewField: (r) => _run(view.onRow(r, SetViewedFieldAction.at)),
       onSaveViewer: (text) => _run(view.savedViewer(text)),
       onBind: (w) => dispatchSync(w.action),
-      onUnbind: (r) => _run(view.onRow(r, UnbindFieldAction.new)),
-      onRebind: (w) => dispatchSync(RebindFieldAction(w.from.end, w.to.end)),
+      onUnbind: (u) => _run(view.unbound(u)),
+      onRebind: (w) => dispatchSync(w.action),
       onResize: (r) => dispatchSync(ResizeBlockAction(r.block, add: r.add)),
       onFieldChanged: (t) => _run(view.fieldTyped(t)),
       onFieldUnbind: (i) => _run(view.onField(i, UnbindFieldAction.new)),
@@ -327,7 +326,7 @@ class _Vm extends Vm {
   final ValueChanged<RowRef> onViewField;
   final ValueChanged<String> onSaveViewer;
   final ValueChanged<WireDropped> onBind;
-  final ValueChanged<RowRef> onUnbind;
+  final ValueChanged<WireUnbound> onUnbind;
   final ValueChanged<WireMoved> onRebind;
   final ValueChanged<BlockResized> onResize;
   final ValueChanged<RowTyped> onFieldChanged;

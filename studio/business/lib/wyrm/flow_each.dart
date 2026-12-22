@@ -8,6 +8,7 @@ import 'package:models/flow_draft.dart';
 import 'package:models/flow_edge.dart';
 import 'package:models/flow_problem.dart';
 import 'package:models/flow_problem_kind.dart';
+import 'package:models/port_end.dart';
 
 import 'mappers/block_cfg.dart';
 import 'mappers/flow_blocks.dart';
@@ -235,6 +236,55 @@ int? shownCopyOf(FlowBlock? b, IMap<String, int> picked) {
 int? sendingCopyOf(FlowBlock? b, IMap<String, int> picked) =>
     copiesOf(b) == null ? null : (shownCopyOf(b, picked) ?? 0);
 
+/// The wire that input `<to>.<toPort>` shows, of the wires of [d] into it:
+/// an input has one wire of each copy of an instance at most, and those of
+/// other blocks in a definition written elsewhere. It is the first of the
+/// copies shown ([picked], as [shownCopyOf] reads it), else the first. The
+/// field's value, its source, and what `Unbind` and a pick at the port take
+/// are this wire's. Null when none feeds the input.
+FlowEdge? wireInto(
+  FlowDraft? d,
+  String to,
+  String? toPort,
+  IMap<String, int> picked,
+) {
+  FlowEdge? first;
+  for (final e in d?.edges ?? const <FlowEdge>[]) {
+    if (e.to != to || e.toPort != toPort) {
+      continue;
+    }
+    if (_ofShown(d, e.from, e.fromCopy, picked) &&
+        _ofShown(d, e.to, e.toCopy, picked)) {
+      return e;
+    }
+    first ??= e;
+  }
+  return first;
+}
+
+/// [wireInto] of every input of [d] that has a wire, by the input.
+Map<PortEnd, FlowEdge> wiresShown(FlowDraft d, IMap<String, int> picked) {
+  final out = <PortEnd, FlowEdge>{};
+  final settled = <PortEnd>{};
+  for (final e in d.edges) {
+    final at = e.target;
+    if (settled.contains(at)) {
+      continue;
+    }
+    if (_ofShown(d, e.from, e.fromCopy, picked) &&
+        _ofShown(d, e.to, e.toCopy, picked)) {
+      settled.add(at);
+      out[at] = e;
+    } else {
+      out[at] ??= e;
+    }
+  }
+  return out;
+}
+
+bool _ofShown(FlowDraft? d, String id, int? copy, IMap<String, int> picked) =>
+    copy == null || copy == shownCopyOf(d?.blocks[id], picked);
+
 /// The wires of [d] that name a copy of instance [id] its list does not
 /// have (`<id>/<n>` with `n` past the list): the engine refuses them.
 int danglingWiresOf(FlowDraft d, String id) {
@@ -371,17 +421,22 @@ FlowDraft? eachEdited(FlowDraft d, String id, EachEdit edit) {
         return null;
       }
       // An input takes one wire: of several copies' wires into one input,
-      // the first stays.
+      // the first stays; so of the copies' wires from one output into one
+      // input, which are one wire now.
       final fed = <String>{};
+      final made = <FlowEdge>{};
       return put(
         null,
         edges: [
           for (final e in d.edges)
             if (e.to != id || fed.add(e.toPort))
               if (e.from == id || e.to == id)
-                e.copyWith(
-                  fromCopy: e.from == id ? null : e.fromCopy,
-                  toCopy: e.to == id ? null : e.toCopy,
+                ?_once(
+                  made,
+                  e.copyWith(
+                    fromCopy: e.from == id ? null : e.fromCopy,
+                    toCopy: e.to == id ? null : e.toCopy,
+                  ),
                 )
               else
                 e,
@@ -455,6 +510,9 @@ FlowDraft? eachEdited(FlowDraft d, String id, EachEdit edit) {
           : d.copyWith(edges: left);
   }
 }
+
+/// [e] the first time it is asked for, else null.
+FlowEdge? _once(Set<FlowEdge> made, FlowEdge e) => made.add(e) ? e : null;
 
 /// [edges] with the copies of instance [id] numbered again: copy `n` of
 /// the [count] there were is copy `to(n)` now; null: its item went, and

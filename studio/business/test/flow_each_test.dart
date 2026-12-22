@@ -1,15 +1,20 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/connect_ports_action.dart';
+import 'package:business/redux/flow_editor/actions/disconnect_edge_action.dart';
 import 'package:business/redux/flow_editor/actions/edit_each_action.dart';
 import 'package:business/redux/flow_editor/actions/enter_block_action.dart';
 import 'package:business/redux/flow_editor/actions/leave_block_action.dart';
 import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
 import 'package:business/redux/flow_editor/actions/open_repeat_row_action.dart';
+import 'package:business/redux/flow_editor/actions/paste_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/pick_step_action.dart';
+import 'package:business/redux/flow_editor/actions/rebind_field_action.dart';
+import 'package:business/redux/flow_editor/actions/remove_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/set_flow_ports_action.dart';
 import 'package:business/redux/flow_editor/actions/show_copy_action.dart';
 import 'package:business/redux/flow_editor/actions/show_repeat_row_action.dart';
+import 'package:business/redux/flow_editor/actions/unbind_field_action.dart';
 import 'package:business/redux/flow_editor/actions/undo_flow_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/flow_def.dart';
@@ -24,12 +29,17 @@ import 'package:business/wyrm/mappers/flow_blocks.dart';
 import 'package:business/wyrm/mappers/flow_canvas.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/field_id.dart';
+import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
+import 'package:models/flow_edge.dart';
 import 'package:models/flow_problem.dart';
 import 'package:models/flow_problem_kind.dart';
 import 'package:models/flow_step_state.dart';
 import 'package:models/freshness.dart';
+import 'package:models/json_value.dart';
 import 'package:models/live_value.dart';
+import 'package:models/port_end.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -829,6 +839,154 @@ void main() {
         ..dispatchSync(ShowCopyAction('j', 3))
         ..dispatchSync(ShowCopyAction('a', 0));
       expect(identical(store.state, before), isTrue);
+    });
+
+    group('the wires of several copies into one input', () {
+      const wires = [
+        ['go.out', 'j.n'],
+        ['j/0.result', 'a.in'],
+        ['j/1.result', 'a.in'],
+        ['j/2.result', 'a.in'],
+      ];
+      final fanned = read(fleetDef(edges: wires));
+      late Store<AppState> store;
+      setUp(
+        () => store = fakeStore(
+          initial: opened().copyWith.flowEditor(draft: fanned),
+        ),
+      );
+      List<Object?> edges() =>
+          defJsonOf(store.state.flowEditor.draft!, 0)['edges']! as List;
+      List<List<String>> without(int i) => [...wires]..removeAt(i);
+
+      test('Unbind takes the wire of the copy shown, one step of the '
+          'history', () {
+        store
+          ..dispatchSync(ShowCopyAction('j', 1))
+          ..dispatchSync(UnbindFieldAction('a', const FieldId.input('in')));
+        expect(edges(), without(2));
+        store.dispatchSync(UndoFlowAction());
+        expect(edges(), wires);
+      });
+
+      FlowEdge copy(int n) => FlowEdge(
+        from: 'j',
+        fromPort: 'result',
+        fromCopy: n,
+        to: 'a',
+        toPort: 'in',
+      );
+
+      test('the wire picked goes, the others stay; a wire no longer there '
+          'changes nothing', () {
+        store.dispatchSync(
+          UnbindFieldAction('a', const FieldId.input('in'), wire: copy(2)),
+        );
+        expect(edges(), without(3));
+        final before = store.state;
+        store.dispatchSync(DisconnectEdgeAction('a', 'in', wire: copy(2)));
+        expect(identical(store.state, before), isTrue);
+      });
+
+      test('the wire picked moves with its copy, the others stay', () {
+        store.dispatchSync(RebindFieldAction(copy(1), PortEnd('c', 'in')));
+        expect(edges(), [
+          ...without(2),
+          ['j/1.result', 'c.in'],
+        ]);
+        store.dispatchSync(UndoFlowAction());
+        expect(edges(), wires);
+      });
+
+      test('the last value is kept only when the last wire goes', () {
+        FlowBlock a() => store.state.flowEditor.draft!.blocks['a']!;
+        void take(int n) => store.dispatchSync(
+          DisconnectEdgeAction(
+            'a',
+            'in',
+            wire: copy(n),
+            param: 'k',
+            keep: JsonValue.of(n),
+          ),
+        );
+        take(0);
+        take(1);
+        expect(a().cfg.containsKey('k'), isFalse, reason: 'fed still');
+        take(2);
+        expect(a().cfg['k'], 2);
+      });
+
+      test('one wire is the one its input shows; the others are drawn as '
+          'wires under it', () {
+        List<(int?, bool, bool)> shown() => [
+          for (final w in view(store).wires)
+            if (w.to == 'a') (w.fromCopy, w.aside, w.under),
+        ];
+        expect(shown(), [
+          (0, false, false),
+          (1, true, true),
+          (2, true, true),
+        ]);
+        store.dispatchSync(ShowCopyAction('j', 2));
+        expect(shown(), [
+          (0, true, true),
+          (1, true, true),
+          (2, false, false),
+        ]);
+      });
+
+      test('copied together, the instance and what it feeds keep every '
+          'wire; the instance removed takes them all', () {
+        store.dispatchSync(PasteBlocksAction.duplicate(fanned, {'j', 'a'}));
+        final pasted = [
+          for (final e in store.state.flowEditor.draft!.edges)
+            if (e.to != 'a' && e.from != 'go') e,
+        ];
+        expect([for (final e in pasted) e.fromCopy], [0, 1, 2]);
+        expect({for (final e in pasted) e.target}, hasLength(1));
+        store
+          ..dispatchSync(UndoFlowAction())
+          ..dispatchSync(RemoveBlocksAction({'j'}));
+        expect(edges(), isEmpty);
+      });
+
+      test('an item taken out takes the wire of its copy alone', () {
+        store.dispatchSync(EditEachAction('j', const EachRemoved(1)));
+        expect(edges(), [
+          ['go.out', 'j.n'],
+          ['j/0.result', 'a.in'],
+          ['j/1.result', 'a.in'],
+        ]);
+      });
+
+      test('a wire into one copy stays its own on another input, and '
+          'replaces only what fed that copy there', () {
+        final into = read(
+          fleetDef(
+            edges: const [
+              ['go.out', 'j/1.n'],
+              ['a.out', 'j/1.site'],
+              ['c.out', 'j/2.site'],
+            ],
+          ),
+        );
+        store = fakeStore(initial: opened().copyWith.flowEditor(draft: into))
+          ..dispatchSync(
+            RebindFieldAction(into.edges.first, PortEnd('j', 'site')),
+          );
+        expect(edges(), [
+          ['c.out', 'j/2.site'],
+          ['go.out', 'j/1.site'],
+        ]);
+      });
+
+      test('switched off, an input keeps one wire of the instance', () {
+        final off = eachEdited(fanned, 'j', const EachSwitched(on: false))!;
+        expect(defJsonOf(off, 0)['edges'], [
+          ['go.out', 'j.n'],
+          ['j.result', 'a.in'],
+        ]);
+      });
     });
 
     test('an edit of the list is one step of the history, its wires in '

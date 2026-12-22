@@ -582,7 +582,9 @@ void main() {
           fromPort: 'out',
           toBlock: 'm',
           to: field('m', 'modulo'),
-          replacing: PortEnd('add', 'in.0'),
+          replacing: d.edges.firstWhere(
+            (e) => e.target == PortEnd('add', 'in.0'),
+          ),
         ),
         isNull,
       );
@@ -755,13 +757,14 @@ void main() {
     );
 
     test('a picked-up wire moves to another input and keeps its source', () {
+      FlowEdge into(String to, String port) => s.state.flowEditor.draft!.edges
+          .firstWhere((e) => e.to == to && e.toPort == port);
       s
         ..dispatchSync(ConnectPortsAction('c', 'out', 'gate', 'in.input_max'))
         ..dispatchSync(ConnectPortsAction('sum', 'out', 'gate', 'in'))
         ..dispatchSync(
           RebindEdgeAction(
-            'gate',
-            'in.input_max',
+            into('gate', 'in.input_max'),
             'gate',
             'in',
             param: 'input_max',
@@ -777,11 +780,11 @@ void main() {
         reason: 'the input it left keeps its last value',
       );
 
-      s.dispatchSync(RebindEdgeAction('gate', 'in', 'sum', 'in.1'));
+      s.dispatchSync(RebindEdgeAction(into('gate', 'in'), 'sum', 'in.1'));
       expect(edges(), [
         ['c.out', 'sum.in.1'],
       ]);
-      s.dispatchSync(RebindEdgeAction('sum', 'in.1', 'c', 'in'));
+      s.dispatchSync(RebindEdgeAction(into('sum', 'in.1'), 'c', 'in'));
       expect(edges(), [
         ['c.out', 'sum.in.1'],
       ], reason: 'not into its own source');

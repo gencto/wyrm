@@ -284,7 +284,8 @@ final class WireView extends Equatable {
     this.fromCopy,
     this.toCopy,
     this.aside = false,
-    this.dangling = false,
+    this.under = false,
+    this.missing,
   });
 
   /// The copy of an instance made once per item whose port it is at each
@@ -295,8 +296,13 @@ final class WireView extends Equatable {
   /// It is the wire of a copy the block does not show now: drawn dim.
   final bool aside;
 
-  /// It names a copy the list does not have: the engine refuses it.
-  final bool dangling;
+  /// Its input shows another of its wires ([wireInto]).
+  final bool under;
+
+  /// The copy it names that the list does not have; null: it names none
+  /// such. The engine refuses it.
+  final int? missing;
+  bool get dangling => missing != null;
 
   final String from;
   final String fromPort;
@@ -321,7 +327,8 @@ final class WireView extends Equatable {
     fromCopy,
     toCopy,
     aside,
-    dangling,
+    under,
+    missing,
   ];
 }
 
@@ -529,37 +536,46 @@ IList<WireView> wireViewsOf(
   FlowDraft d,
   Map<String, List<FlowField>> fields, {
   IMap<String, int> shownCopies = const IMapConst({}),
-}) => [
-  for (final e in d.edges)
-    () {
-      // The port of one copy of an instance made once per item: the wire
-      // of the copy shown is drawn as any wire, another copy's dim, one of
-      // a copy the list does not have as refused.
-      bool past(String id, int? copy) =>
-          copy != null && copy >= (copiesOf(d.blocks[id]) ?? 0);
-      bool other(String id, int? copy) =>
-          copy != null && copy != shownCopyOf(d.blocks[id], shownCopies);
-      final dangling = past(e.from, e.fromCopy) || past(e.to, e.toCopy);
-      final writes = writesTo(d.blocks[e.to]?.type) && e.to != blockOutputsId;
-      // A parameter's echo and a variable's value send at start: into a
-      // device they write at every deploy (ADR 0038 §6, `blocks.rs`).
-      final fromParam =
-          fields[e.from]?.where((f) => f.sends(e.fromPort)).firstOrNull?.kind ==
-          FieldKind.param;
-      return WireView(
-        from: e.from,
-        fromPort: e.fromPort,
-        to: e.to,
-        toPort: e.toPort,
-        writes: writes,
-        // Only `in` acts on a value sent at start; a trigger, an
-        // argument and a behaviour never do (ADR 0040 §2).
-        firesAtDeploy: writes && fromParam && e.target.known == EnginePort.in_,
-        fromCopy: e.fromCopy,
-        toCopy: e.toCopy,
-        dangling: dangling,
-        aside:
-            !dangling && (other(e.from, e.fromCopy) || other(e.to, e.toCopy)),
-      );
-    }(),
-].lock;
+}) {
+  final shown = wiresShown(d, shownCopies);
+  return [
+    for (final e in d.edges)
+      () {
+        // The port of one copy of an instance made once per item: the wire
+        // of the copy shown is drawn as any wire, another copy's dim, one of
+        // a copy the list does not have as refused.
+        int? past(String id, int? copy) =>
+            copy != null && copy >= (copiesOf(d.blocks[id]) ?? 0) ? copy : null;
+        bool other(String id, int? copy) =>
+            copy != null && copy != shownCopyOf(d.blocks[id], shownCopies);
+        final missing = past(e.from, e.fromCopy) ?? past(e.to, e.toCopy);
+        final writes = writesTo(d.blocks[e.to]?.type) && e.to != blockOutputsId;
+        // A parameter's echo and a variable's value send at start: into a
+        // device they write at every deploy (ADR 0038 §6, `blocks.rs`).
+        final fromParam =
+            fields[e.from]
+                ?.where((f) => f.sends(e.fromPort))
+                .firstOrNull
+                ?.kind ==
+            FieldKind.param;
+        return WireView(
+          from: e.from,
+          fromPort: e.fromPort,
+          to: e.to,
+          toPort: e.toPort,
+          writes: writes,
+          // Only `in` acts on a value sent at start; a trigger, an
+          // argument and a behaviour never do (ADR 0040 §2).
+          firesAtDeploy:
+              writes && fromParam && e.target.known == EnginePort.in_,
+          fromCopy: e.fromCopy,
+          toCopy: e.toCopy,
+          missing: missing,
+          under: e != shown[e.target],
+          aside:
+              missing == null &&
+              (other(e.from, e.fromCopy) || other(e.to, e.toCopy)),
+        );
+      }(),
+  ].lock;
+}

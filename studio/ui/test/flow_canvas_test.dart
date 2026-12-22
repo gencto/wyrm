@@ -200,9 +200,9 @@ void main() {
               onSelect: (id) => setState(() => selected = {id}),
               onBind: (w) => bound.add((w.from, w.block, w.port)),
               onRebind: (w) => rebound.add(
-                (w.from.block, w.from.port, w.to.block, w.to.port),
+                (w.wire.to.block, w.wire.to.port, w.to.block, w.to.port),
               ),
-              onUnbind: (r) => unbound.add((r.block, rowOf(r))),
+              onUnbind: (u) => unbound.add((u.row.block, rowOf(u.row))),
               onResize: (r) => resized.add((r.block, r.add)),
               refusal: TestQuery(
                 (ask) =>
@@ -913,5 +913,147 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
     expect(viewed, [('b', 'p:input_max')]);
+  });
+
+  group('several wires into one input', () {
+    // a wire of each of two copies of `j` into `a.in`; copy 1 is shown
+    WireRefVm wire(int copy) => WireRefVm(
+      const PortRefVm('j', 'out'),
+      const PortRefVm('a', 'in'),
+      fromCopy: copy,
+    );
+    final moved = <WireMoved>[];
+    final freed = <WireUnbound>[];
+    final asked = <BindAsk>[];
+
+    FieldRowVm row(String id, {bool out = false, bool wired = true}) =>
+        FieldRowVm(
+          id: id,
+          label: id,
+          name: id,
+          inPort: out ? null : 'in',
+          outPort: out ? 'out' : null,
+          inMark: out
+              ? PortMark.none
+              : (wired ? PortMark.bound : PortMark.free),
+          outMark: out ? PortMark.bound : PortMark.none,
+        );
+
+    Future<void> pump(WidgetTester t) async {
+      moved.clear();
+      freed.clear();
+      asked.clear();
+      screen(t);
+      await t.pumpWidget(
+        frame(
+          SizedBox(
+            width: 1000,
+            height: 700,
+            child: FlowCanvas(
+              blocks: [
+                FlowBlockVm(
+                  id: 'j',
+                  x: 40,
+                  y: 200,
+                  rows: [row('from', out: true)],
+                ),
+                FlowBlockVm(id: 'a', x: 600, y: 200, rows: [row('to')]),
+                FlowBlockVm(
+                  id: 'b',
+                  x: 600,
+                  y: 400,
+                  rows: [row('other', wired: false)],
+                ),
+              ],
+              wires: const [
+                FlowWireVm(
+                  'j',
+                  'out',
+                  'a',
+                  'in',
+                  copy: 0,
+                  aside: true,
+                  under: true,
+                ),
+                FlowWireVm('j', 'out', 'a', 'in', copy: 1),
+              ],
+              onSelect: (_) {},
+              onBind: (_) {},
+              onRebind: moved.add,
+              onUnbind: freed.add,
+              onClear: () {},
+              onMove: (_) {},
+              refusal: TestQuery((ask) {
+                asked.add(ask);
+                return null;
+              }),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Finder chip(int copy) => find.byKey(ValueKey('wire-j/$copy-a/null'));
+
+    testWidgets('each has its own chip, and is moved by it alone', (t) async {
+      await pump(t);
+      expect(find.text('Copy 0'), findsOneWidget);
+      expect(find.text('Copy 1'), findsOneWidget);
+      expect(
+        t.getRect(chip(0)).overlaps(t.getRect(chip(1))),
+        isFalse,
+      );
+      final g = await drag(
+        t,
+        t.getCenter(chip(0)),
+        t.getCenter(find.text('other')),
+      );
+      await t.pump();
+      expect(chip(0), findsNothing, reason: 'the wire is in the hand');
+      expect(chip(1), findsOneWidget, reason: 'the other stays');
+      await g.up();
+      await t.pumpAndSettle();
+      expect(moved, [WireMoved(wire(0), const PortRefVm('b', 'in'))]);
+      expect(asked.last.replacing, wire(0));
+      expect(freed, isEmpty);
+    });
+
+    testWidgets('its line picks it too; let go on the canvas, or by a double '
+        'or an Alt-click, it alone unbinds', (t) async {
+      await pump(t);
+      // beside the chip of copy 0, on its line
+      final line = t.getRect(chip(0)).centerLeft - const Offset(3, 0);
+      final g = await drag(t, line, const Offset(300, 600));
+      await g.up();
+      await t.pumpAndSettle();
+      final free = WireUnbound(const RowRef('a', 0), wire(0));
+      expect(freed, [free]);
+
+      freed.clear();
+      await t.tap(chip(0));
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tap(chip(1));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(freed, isEmpty, reason: 'two wires clicked once each');
+      await t.tap(chip(1));
+      await t.pumpAndSettle();
+      expect(freed, [WireUnbound(const RowRef('a', 0), wire(1))]);
+
+      freed.clear();
+      await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await t.tap(chip(0));
+      await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await t.pumpAndSettle();
+      expect(freed, [free]);
+    });
+
+    testWidgets('at the port, the wire the input shows', (t) async {
+      await pump(t);
+      final port = Offset(603, t.getCenter(find.text('to')).dy);
+      final g = await drag(t, port, const Offset(300, 600));
+      await g.up();
+      await t.pumpAndSettle();
+      expect(freed, [WireUnbound(const RowRef('a', 0), wire(1))]);
+    });
   });
 }

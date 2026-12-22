@@ -107,6 +107,7 @@ InspectorHeadVm? _head(
 
 void _rowRef(RowRef _) {}
 void _bindWire(WireDropped _) {}
+void _unbound(WireUnbound _) {}
 void _moveWire(WireMoved _) {}
 void _resize(BlockResized _) {}
 void _moved(BlocksMoved _) {}
@@ -419,7 +420,7 @@ FlowEditorPage _bind({
   onSelect: _id,
   onBind: _bindWire,
   onRebind: _moveWire,
-  onUnbind: _rowRef,
+  onUnbind: _unbound,
   onResize: _resize,
   refusal: _refusal,
   onClear: () {},
@@ -919,7 +920,7 @@ FlowEditorPage flowTreeDrag() => FlowEditorPage(
   onSelect: _id,
   onBind: _bindWire,
   onRebind: _moveWire,
-  onUnbind: _rowRef,
+  onUnbind: _unbound,
   onResize: _resize,
   refusal: _refusal,
   onClear: () {},
@@ -1810,7 +1811,7 @@ FlowEditorPage _wave2({
   onSelect: _id,
   onBind: _bindWire,
   onRebind: _moveWire,
-  onUnbind: _rowRef,
+  onUnbind: _unbound,
   onResize: _resize,
   refusal: _refusal,
   onOpen: _id,
@@ -2728,18 +2729,18 @@ FlowEditorPage flowRepeatRow({
 );
 
 /// What an [flowEach] frame shows of the list.
-enum EachFrame { empty, filled, invalid, canvas }
+enum EachFrame { empty, filled, invalid, canvas, fanned }
 
 /// An instance of the custom block `install` made once per site (`each`,
 /// flow-editor.md §31): the count on its header, the copy picker under
 /// its rows, the wires of its copies (the copy shown full, another dim, a
 /// copy not in the list flagged), and the `Each` section of the inspector:
-/// empty, filled, with what the engine would refuse, and with the block
-/// on another copy.
+/// empty, filled, with what the engine would refuse, with the block on
+/// another copy, and with a wire of every copy into one input.
 FlowEditorPage flowEach(EachFrame f) {
   final items = switch (f) {
     EachFrame.empty => const <EachItemVm>[],
-    EachFrame.filled || EachFrame.canvas => const [
+    EachFrame.filled || EachFrame.canvas || EachFrame.fanned => const [
       EachItemVm('edge'),
       EachItemVm('plant-1'),
       EachItemVm('hq.eu'),
@@ -2836,6 +2837,17 @@ FlowEditorPage flowEach(EachFrame f) {
             _r('in', ''),
         ],
       ),
+      if (f == EachFrame.fanned)
+        FlowBlockVm(
+          id: 'last',
+          icon: _signOf('hub'),
+          title: 'last',
+          caption: const ['hub'],
+          x: 640 + _m,
+          y: 300 + _m,
+          width: 200,
+          rows: [_r('in', 'running', ins: 'bound', tone: ValueTone.bound)],
+        ),
       if (f == EachFrame.invalid)
         FlowBlockVm(
           id: 'old_site',
@@ -2868,6 +2880,17 @@ FlowEditorPage flowEach(EachFrame f) {
           aside: shown != 1,
         ),
       ],
+      if (f == EachFrame.fanned)
+        for (final (n, _) in items.indexed)
+          FlowWireVm(
+            'install',
+            'result',
+            'last',
+            'in',
+            copy: n,
+            aside: shown != n,
+            under: shown != n,
+          ),
       if (f == EachFrame.invalid)
         const FlowWireVm(
           'install',

@@ -60,7 +60,7 @@ final class RowRef extends Equatable {
   List<Object?> get props => [block, row];
 }
 
-/// The input end of a wire: engine input [port] of block [block].
+/// An end of a wire: engine port [port] of block [block].
 final class PortRefVm extends Equatable {
   const PortRefVm(this.block, this.port);
 
@@ -84,27 +84,54 @@ final class WireDropped extends Equatable {
   List<Object?> get props => [from, block, port];
 }
 
-/// The wire into [from], picked up and let go on input [to]: moves it.
-final class WireMoved extends Equatable {
-  const WireMoved(this.from, this.to);
+/// Which wire: its ends, with the copy of an instance made once per item
+/// it reads ([fromCopy]) or feeds ([toCopy]). An input may have a wire of
+/// each copy, all between the same two ports (flow-editor.md §31).
+final class WireRefVm extends Equatable {
+  const WireRefVm(this.from, this.to, {this.fromCopy, this.toCopy});
 
   final PortRefVm from;
+  final int? fromCopy;
+  final PortRefVm to;
+  final int? toCopy;
+
+  @override
+  List<Object?> get props => [from, fromCopy, to, toCopy];
+}
+
+/// [wire], picked up and let go on input [to]: moves it.
+final class WireMoved extends Equatable {
+  const WireMoved(this.wire, this.to);
+
+  final WireRefVm wire;
   final PortRefVm to;
 
   @override
-  List<Object?> get props => [from, to];
+  List<Object?> get props => [wire, to];
+}
+
+/// The bound input at row [row] let go of [wire]; null: of the wire it
+/// shows.
+final class WireUnbound extends Equatable {
+  const WireUnbound(this.row, [this.wire]);
+
+  final RowRef row;
+  final WireRefVm? wire;
+
+  @override
+  List<Object?> get props => [row, wire];
 }
 
 /// Whether row [to] (drawn as [row]) takes a wire from [from]: the question
-/// a dragged wire asks of the row it is over. [replacing] is the input a
-/// picked-up wire leaves.
+/// a dragged wire asks of the row it is over. [replacing] is the wire
+/// picked up, as it was.
 final class BindAsk extends Equatable {
   const BindAsk(this.from, this.to, this.row, {this.replacing});
 
   final FieldRefVm from;
   final RowRef to;
   final FieldRowVm row;
-  final PortRefVm? replacing;
+  final WireRefVm? replacing;
 
   @override
   List<Object?> get props => [from, to, row, replacing];

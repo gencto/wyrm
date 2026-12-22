@@ -48,6 +48,40 @@ void main() {
           .where((e) => '$e'.contains('h1'))
           .toList();
 
+  testWidgets('the wires of two copies into one input: the chip of one '
+      'unbinds it alone', (t) async {
+    final d = wired(
+      each: {
+        'items': ['edge', 'plant'],
+      },
+    );
+    final app = FlowApp(
+      def: {
+        ...d,
+        'edges': [
+          ...(tankDef()['edges']! as List<Object?>),
+          ['h1/1.y', 'seen.in.0'],
+          ['h1/0.y', 'seen.in.0'],
+        ],
+      },
+    );
+    await app.pump(t);
+    List<Object?> into() => [
+      for (final e in edgesOf(app))
+        if (e case [final from, 'seen.in.0']) from,
+    ];
+    expect(into(), ['h1/1.y', 'h1/0.y']);
+
+    final chip = key('wire-h1/1-seen/null');
+    await t.tap(chip);
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tap(chip);
+    await app.settle(t);
+    expect(into(), ['h1/0.y']);
+    expect(chip, findsNothing, reason: 'one wire: the plain line');
+    await app.leave(t);
+  });
+
   testWidgets('the section switches the list on, adds pasted lines, moves '
       'an item with its wire; the block shows a copy', (t) async {
     final app = FlowApp(def: wired());

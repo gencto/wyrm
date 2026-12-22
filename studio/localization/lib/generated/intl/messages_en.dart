@@ -6907,6 +6907,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "windowMaximize": MessageLookupByLibrary.simpleMessage("Maximize"),
     "windowMinimize": MessageLookupByLibrary.simpleMessage("Minimize"),
     "windowRestore": MessageLookupByLibrary.simpleMessage("Restore"),
+    "wireCopyNote": MessageLookupByLibrary.simpleMessage(
+      "One of several wires into this input: drag it to another input, or off to unbind it; a double click unbinds it",
+    ),
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Set by the data type: its _wswap, _bswap or _wbswap suffix.",
     ),

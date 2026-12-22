@@ -366,6 +366,13 @@ abstract final class AppSizes {
   /// (flow-editor.md §31): a share of its colour.
   static const flowWireAside = 0.3;
 
+  /// The chip of a wire of one copy, where an input has several; how far
+  /// from its line such a wire is picked; how wide the lines of one input
+  /// part at most.
+  static const double flowCopyChipWidth = 64;
+  static const double flowWireHit = 6;
+  static const double flowLanesMax = 240;
+
   /// The number of a copy before its item in the `Each` section.
   static const double flowEachNumber = 22;
 

@@ -400,7 +400,13 @@ void main() {
     test('moving the wire off an operand leaves its value', () {
       s
         ..dispatchSync(ConnectPortsAction('n', 'out', 'c', 'in.0'))
-        ..dispatchSync(RebindEdgeAction('c', 'in.0', 'c', 'in.1'));
+        ..dispatchSync(
+          RebindEdgeAction(
+            const FlowEdge(from: 'n', fromPort: 'out', to: 'c', toPort: 'in.0'),
+            'c',
+            'in.1',
+          ),
+        );
       expect(operandValueOf(b('c'), 'in.0').raw, 'AHU-');
       expect(s.state.flowEditor.draft!.edges.single.toPort, 'in.1');
     });

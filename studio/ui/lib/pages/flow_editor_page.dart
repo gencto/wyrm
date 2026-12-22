@@ -222,7 +222,7 @@ class FlowEditorPage extends StatelessWidget {
   final ValueChanged<WireMoved> onRebind;
 
   /// A bound input of the canvas unbound.
-  final ValueChanged<RowRef> onUnbind;
+  final ValueChanged<WireUnbound> onUnbind;
 
   /// − or + of a block's variable inputs.
   final ValueChanged<BlockResized>? onResize;

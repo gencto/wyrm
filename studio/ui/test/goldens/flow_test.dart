@@ -390,6 +390,10 @@ void main() {
     (t) => shoot(t, 'flow_each_canvas', flowEach(EachFrame.canvas)),
   );
   testWidgets(
+    'each: the wires of three copies into one input, side by side',
+    (t) => shoot(t, 'flow_each_fanned', flowEach(EachFrame.fanned)),
+  );
+  testWidgets(
     'a repeat selected: Open a row, and its row binding',
     (t) => shoot(t, 'flow_repeat_block', flowRepeatBlock()),
   );

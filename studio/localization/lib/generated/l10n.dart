@@ -26689,6 +26689,16 @@ class S {
     );
   }
 
+  /// `One of several wires into this input: drag it to another input, or off to unbind it; a double click unbinds it`
+  String get wireCopyNote {
+    return Intl.message(
+      'One of several wires into this input: drag it to another input, or off to unbind it; a double click unbinds it',
+      name: 'wireCopyNote',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Copy {copy}`
   String flowCopy(int copy) {
     return Intl.message('Copy $copy', name: 'flowCopy', desc: '', args: [copy]);

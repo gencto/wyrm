@@ -3279,6 +3279,7 @@
     "eachCopyTip": "Блок показує цю копію: значення її виходів. Зв'язок, який ви проводите від виходу, читає цю копію.",
     "eachWireDangling": "Цей зв'язок називає копію {copy}, якої немає у списку",
     "@eachWireDangling": {"placeholders": {"copy": {"type": "int"}}},
+    "wireCopyNote": "Один із кількох дротів у цей вхід: перетягни його на інший вхід або вбік, щоб відв'язати; подвійний клік теж відв'язує",
     "flowCopy": "Копія {copy}",
     "@flowCopy": {"placeholders": {"copy": {"type": "int"}}},
     "flowCopyLabelled": "Копія {copy} · {label}",

@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/flow_edge.dart';
 import 'package:models/json_value.dart';
+import 'package:models/port_end.dart';
 
 import '../../../wyrm/mappers/flow_blocks.dart';
 import '../../../wyrm/mappers/flow_canvas.dart';
@@ -8,24 +9,20 @@ import '../../../wyrm/mappers/flow_canvas.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
-/// Moves the wire into `<oldTo>.<oldToPort>` so that it feeds
-/// `<to>.<toPort>` instead (a wire picked up from its input and dropped on
-/// another, spec §4). Its source stays; a wire already into the new input
-/// is replaced, as by `ConnectPortsAction`. The input it leaves keeps the
-/// last value it had when it is a parameter: [keep] into `cfg.<param>`, as
-/// `DisconnectEdgeAction` does.
+/// Moves [wire] so that it feeds `<to>.<toPort>` instead (a wire picked up
+/// from its input and dropped on another, spec §4). Its source stays, and
+/// the other wires into the input it leaves. A wire already into the new
+/// input is replaced, as by `ConnectPortsAction`. The input it leaves keeps
+/// the last value it had when it is a parameter: [keep] into `cfg.<param>`,
+/// as `DisconnectEdgeAction` does.
+///
+/// A wire into one copy of an instance stays that copy's on another input
+/// of the instance; it replaces what fed that copy there, not the wires of
+/// the other copies.
 class RebindEdgeAction extends Action {
-  RebindEdgeAction(
-    this.oldTo,
-    this.oldToPort,
-    this.to,
-    this.toPort, {
-    this.param,
-    this.keep,
-  });
+  RebindEdgeAction(this.wire, this.to, this.toPort, {this.param, this.keep});
 
-  final String oldTo;
-  final String oldToPort;
+  final FlowEdge wire;
   final String to;
   final String toPort;
   final String? param;
@@ -37,16 +34,17 @@ class RebindEdgeAction extends Action {
   @override
   AppState? reduce() {
     final d = flowEditor.draft;
-    if (d == null || (oldTo == to && oldToPort == toPort)) {
+    if (d == null ||
+        wire.target == PortEnd(to, toPort) ||
+        wire.from == to ||
+        !d.edges.contains(wire)) {
       return null;
     }
-    final wire = d.edges
-        .where((e) => e.to == oldTo && e.toPort == oldToPort)
-        .firstOrNull;
-    if (wire == null || wire.from == to) {
-      return null;
-    }
-    final b = d.blocks[oldTo];
+    final copy = wire.to == to ? wire.toCopy : null;
+    bool replaced(FlowEdge e) =>
+        e.target == PortEnd(to, toPort) &&
+        (copy == null || e.toCopy == null || e.toCopy == copy);
+    final b = d.blocks[wire.to];
     final param = this.param;
     // A live value comes from the wire: it is kept only when it is JSON
     // within the bound, since the inspector reads the config as JSON while
@@ -54,8 +52,12 @@ class RebindEdgeAction extends Action {
     // kept: the parameter shows its default again.
     final keep = this.keep;
     final blocks =
-        b != null && param != null && keep != null && keep is! JsonNull
-        ? d.blocks.add(oldTo, b.copyWith(cfg: b.cfg.add(param, keep.raw)))
+        b != null &&
+            param != null &&
+            keep != null &&
+            keep is! JsonNull &&
+            !d.edges.any((e) => e != wire && e.target == wire.target)
+        ? d.blocks.add(wire.to, b.copyWith(cfg: b.cfg.add(param, keep.raw)))
         : d.blocks;
     return state.copyWith.flowEditor(
       scopePrompt: scopeAsked(flowEditor.allTypes, d, to, toPort)
@@ -66,20 +68,8 @@ class RebindEdgeAction extends Action {
         d.copyWith(
           blocks: blocks,
           edges: d.edges
-              .removeWhere(
-                (e) =>
-                    (e.to == oldTo && e.toPort == oldToPort) ||
-                    (e.to == to && e.toPort == toPort),
-              )
-              .add(
-                FlowEdge(
-                  from: wire.from,
-                  fromPort: wire.fromPort,
-                  fromCopy: wire.fromCopy,
-                  to: to,
-                  toPort: toPort,
-                ),
-              ),
+              .removeWhere((e) => e == wire || replaced(e))
+              .add(wire.copyWith(to: to, toPort: toPort, toCopy: copy)),
         ),
       ),
       dirty: true,

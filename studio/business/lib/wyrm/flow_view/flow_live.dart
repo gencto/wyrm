@@ -224,9 +224,7 @@ final class FlowLive {
       }
       if (k.startsWith(inPrefix)) {
         final port = k.substring(inPrefix.length);
-        final wire = d.edges
-            .where((e) => e.to == b.id && e.toPort == port)
-            .firstOrNull;
+        final wire = wireInto(d, b.id, port, shownCopies);
         final src = wire == null ? null : d.blocks[wire.from];
         if (wire == null || src == null) {
           // An unbound operand holds its typed constant (ADR 0038 §7).

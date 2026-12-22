@@ -7016,6 +7016,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "windowMaximize": MessageLookupByLibrary.simpleMessage("Розгорнути"),
     "windowMinimize": MessageLookupByLibrary.simpleMessage("Згорнути"),
     "windowRestore": MessageLookupByLibrary.simpleMessage("Відновити"),
+    "wireCopyNote": MessageLookupByLibrary.simpleMessage(
+      "Один із кількох дротів у цей вхід: перетягни його на інший вхід або вбік, щоб відв\'язати; подвійний клік теж відв\'язує",
+    ),
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),

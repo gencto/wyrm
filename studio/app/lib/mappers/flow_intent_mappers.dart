@@ -10,6 +10,7 @@ import 'package:business/redux/flow_editor/actions/set_conditions_action.dart';
 import 'package:business/redux/flow_editor/actions/set_field_pin_action.dart';
 import 'package:business/redux/flow_editor/actions/show_copy_action.dart';
 import 'package:business/redux/flow_editor/actions/type_field_action.dart';
+import 'package:business/redux/flow_editor/actions/unbind_field_action.dart';
 import 'package:business/wyrm/flow_each.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
@@ -37,6 +38,12 @@ extension FlowViewIntents on FlowView {
         final row? => act(r.block, row),
         null => null,
       };
+
+  /// The canvas let go of a wire.
+  Action? unbound(WireUnbound u) => onRow(
+    u.row,
+    (block, row) => UnbindFieldAction(block, row, wire: u.wire?.edge),
+  );
 
   /// [act] on the field of the selected block at the inspector's row [i].
   Action? onField(int i, Action? Function(String block, RowId row) act) =>

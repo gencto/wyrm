@@ -596,7 +596,7 @@ An instance of a custom block (`block:<name>`) may carry `each: {items: [<text>]
 
 Under the rows of an instance of a custom block (`EachSection`).
 
-- **Switch.** On writes `each: {items: []}` and turns the wires of the instance's outputs into wires of copy 0. Off removes the key and the copy numbers (one wire per input is kept).
+- **Switch.** On writes `each: {items: []}` and turns the wires of the instance's outputs into wires of copy 0. Off removes the key and the copy numbers (one wire per input is kept, and one of the copies' wires between the same two ports).
 - **Items.** One row per item: its copy number, the text, move up, move down, remove. The section says that the number of a copy is the place of its item and that wires move with their item.
 - **Add.** A box of several lines and `Add`. The text is split on white space, `,` and `;` (no item may hold them), so a pasted column adds every line.
 - **Input.** `Item goes to input`: `None`, or an input of the block that is not read-only and has no constant in `values`.
@@ -616,6 +616,12 @@ Under the rows of an instance of a custom block (`EachSection`).
 
 - The header of the instance has a chip `×N` (the number of copies).
 - Under its rows is the copy picker `‹ n · item ›`. The block shows the live values of that copy's outputs. The wires of the copy shown are drawn full, the wires of other copies dim.
+- **Several wires into one input.** A definition may have a wire of each copy into one input (`j/1.result` and `j/2.result` → `a.in`). A wire is all of its six parts: both blocks, both ports, both copies (`FlowEdge`, `WireRefVm`), so each is a wire of its own.
+  - *Drawn.* Wires between the same two ports would be one line: their middles part, one chip `Copy n` on each (the lines part by 240 at most; when that is too little for the chips to lie side by side, only the wire under the pointer has one). An input with one wire is drawn as before.
+  - *Picked.* The line or the chip of such a wire lights it, drags it to another input or off, and unbinds it with a double click or an Alt-click. The others stay. One step of the history.
+  - *The wire the input shows* (`wireInto`): the first whose copy its block shows, else the first. The value of the field, its source, `Unbind` in the inspector, and a drag, a double click or an Alt-click at the port are about this one. The input shows the next one then. An input that loses one of several wires stays bound: the last value is kept as its typed value only when the last wire goes.
+  - *Replaced.* A new wire into an input, or a wire moved to it, replaces all the wires that are there (§4), as before. A wire of one copy moved to another input of its instance (`j/1.a` → `j/1.b`) stays that copy's and leaves the wires of the other copies there.
+  - *The switch off* makes the copies' wires from one output into one input one wire.
 - `Open inside` opens the block as the copy shown runs it: the row bar of §20 with `Copy n · item`, the picker, `of N`, and `An edit here changes the block for every copy`. The engine's ids of a copy (`<instance>/<n>/<inner>`) have the shape of a repeat's row, so the frame, the watch list and the bar are the same code (`FlowFrame.row`, `RowBarView.copy`).
 
 ### Steps
@@ -624,6 +630,6 @@ Under the rows of an instance of a custom block (`EachSection`).
 
 ### Not built
 
-- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one. The engine does not need one: a wire into the instance feeds every copy. The canvas also cannot tell the wires of several copies into one input apart: picking the wire up from that input moves the first and removes the others, and unbinding the input removes them all.
+- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one. The engine does not need one: a wire into the instance feeds every copy.
 
-Goldens: `flow_each_empty`, `flow_each_filled`, `flow_each_invalid`, `flow_each_canvas`, `flow_progress_popup_copies`. Tests: `business/test/flow_each_test.dart`, `ui/test/each_section_test.dart`, `app/test/flow_each_test.dart`.
+Goldens: `flow_each_empty`, `flow_each_filled`, `flow_each_invalid`, `flow_each_canvas`, `flow_each_fanned`, `flow_progress_popup_copies`. Tests: `business/test/flow_each_test.dart`, `ui/test/each_section_test.dart`, `app/test/flow_each_test.dart`.

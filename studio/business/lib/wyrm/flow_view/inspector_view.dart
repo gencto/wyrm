@@ -23,6 +23,7 @@ import 'package:wyrm_client/wyrm_client.dart' show TypeCode;
 
 import '../decode/block_glyph.dart';
 import '../decode/table_value.dart';
+import '../flow_each.dart';
 import '../mappers/block_cfg.dart';
 import '../mappers/config_text.dart';
 import '../mappers/flow_blocks.dart';
@@ -791,6 +792,7 @@ InspectorView inspectorViewOf(
   bool triggerPorts = false,
   LiveValue? Function(String) Function(FlowBlock)? liveOf,
   EachSectionView? each,
+  IMap<String, int> shownCopies = const IMapConst({}),
   OuterLevels outer = const OuterLevels.none(),
 }) {
   final edges = d.edges;
@@ -846,6 +848,7 @@ InspectorView inspectorViewOf(
           inLabelOf,
           t,
           keyed: keyed,
+          shownCopies: shownCopies,
           runOff: runOff,
           scopeProblemOf: scopeProblemOf,
           group: groupOf(t, b, f),
@@ -1161,6 +1164,7 @@ InspectorRow _row(
   FieldLabel Function(String block, String port) inLabelOf,
   NodeType? t, {
   required ScopedKey? keyed,
+  required IMap<String, int> shownCopies,
   required Off<RunOffReason>? runOff,
   required ScopeProblem? Function(String scope) scopeProblemOf,
   required FieldGroup group,
@@ -1179,7 +1183,7 @@ InspectorRow _row(
   final engine = f.label == FieldLabel.text(f.name) ? '' : f.name;
   final into = f.inPort == null
       ? null
-      : d.edges.where((e) => e.to == b.id && e.toPort == f.inPort).firstOrNull;
+      : wireInto(d, b.id, f.inPort, shownCopies);
   final hint = f.spec?.description ?? '';
   if (into != null) {
     // The value that comes in, not where it comes from (owner decision

@@ -89,7 +89,7 @@ final class WireRefusalQuery extends QueryVm<BindAsk, BindRefusalVm?> {
                   question.from.end,
                   question.to.block,
                   row,
-                  replacing: question.replacing?.end,
+                  replacing: question.replacing?.edge,
                 ),
               )
               ?.vm,

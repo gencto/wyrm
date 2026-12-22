@@ -5,6 +5,7 @@ import 'package:models/field_id.dart';
 import 'package:models/field_label.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
+import 'package:models/flow_edge.dart';
 import 'package:models/node_type.dart';
 import 'package:models/port_end.dart';
 
@@ -207,7 +208,7 @@ final class WireAsk extends Equatable {
   final PortEnd from;
   final String block;
   final RowId row;
-  final PortEnd? replacing;
+  final FlowEdge? replacing;
 
   @override
   List<Object?> get props => [from, block, row, replacing];

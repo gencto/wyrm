@@ -1773,7 +1773,7 @@ Refused? bindRefusal(
   required String fromPort,
   required String toBlock,
   required FlowField to,
-  PortEnd? replacing,
+  FlowEdge? replacing,
 }) {
   final inPort = to.inPort;
   if (inPort == null) {
@@ -1815,7 +1815,7 @@ Refused? bindRefusal(
     final next = <String, List<String>>{};
     for (final e in d.edges) {
       if ((e.to == toBlock && e.toPort == inPort) ||
-          e.target == replacing ||
+          e == replacing ||
           d.blocks[e.to]?.type.known == KnownBlock.delay) {
         continue;
       }

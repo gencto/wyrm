@@ -3363,6 +3363,7 @@
     "eachCopyTip": "The block shows this copy: the values of its outputs. A wire you draw from an output reads this copy.",
     "eachWireDangling": "This wire names copy {copy}, which is not in the list",
     "@eachWireDangling": {"placeholders": {"copy": {"type": "int"}}},
+    "wireCopyNote": "One of several wires into this input: drag it to another input, or off to unbind it; a double click unbinds it",
     "flowCopy": "Copy {copy}",
     "@flowCopy": {"placeholders": {"copy": {"type": "int"}}},
     "flowCopyLabelled": "Copy {copy} · {label}",

@@ -4,6 +4,7 @@ import 'package:business/redux/flow_editor/actions/drop_point_on_input_action.da
 import 'package:business/redux/flow_editor/actions/move_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/palette_menu_action.dart';
 import 'package:business/redux/flow_editor/actions/pick_palette_entry_action.dart';
+import 'package:business/redux/flow_editor/actions/rebind_field_action.dart';
 import 'package:business/redux/flow_editor/actions/rename_custom_block_action.dart';
 import 'package:business/redux/flow_editor/actions/select_blocks_action.dart';
 import 'package:business/wyrm/flow_view/block_view.dart';
@@ -19,6 +20,7 @@ import 'package:flutter/foundation.dart';
 import 'package:models/block_glyph.dart';
 import 'package:models/block_nature.dart';
 import 'package:models/field_id.dart';
+import 'package:models/flow_edge.dart';
 import 'package:models/flow_edit.dart';
 import 'package:models/palette_entry.dart';
 import 'package:models/palette_tab.dart';
@@ -543,8 +545,11 @@ extension WireViewVm on WireView {
     writes: writes,
     firesAtDeploy: firesAtDeploy,
     copy: fromCopy,
+    toCopy: toCopy,
     aside: aside,
+    under: under,
     dangling: dangling,
+    missing: missing,
   );
 }
 
@@ -571,7 +576,24 @@ extension FieldRefEnd on FieldRefVm {
   PortEnd get end => PortEnd(block, port);
 }
 
-/// The input end of a wire.
+/// A wire the canvas names, as the edge it is.
+extension WireRefEdge on WireRefVm {
+  FlowEdge get edge => FlowEdge(
+    from: from.block,
+    fromPort: from.port,
+    fromCopy: fromCopy,
+    to: to.block,
+    toPort: to.port,
+    toCopy: toCopy,
+  );
+}
+
+/// A wire picked up and let go on another input.
+extension WireMovedAction on WireMoved {
+  RebindFieldAction get action => RebindFieldAction(wire.edge, to.end);
+}
+
+/// An end of a wire.
 extension PortRefEnd on PortRefVm {
   PortEnd get end => PortEnd(block, port);
 }

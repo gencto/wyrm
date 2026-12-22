@@ -38,6 +38,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:models/block_type.dart';
 import 'package:models/field_id.dart';
 import 'package:models/flow_draft.dart';
+import 'package:models/flow_edge.dart';
 import 'package:models/flow_edit.dart';
 import 'package:models/live_value.dart';
 import 'package:models/palette_entry.dart';
@@ -352,7 +353,12 @@ void main() {
         ..dispatchSync(ConnectPortsAction('level', 'out', 'count', 'in.step'))
         ..dispatchSync(
           RebindFieldAction(
-            PortEnd('count', 'in.step'),
+            const FlowEdge(
+              from: 'level',
+              fromPort: 'out',
+              to: 'count',
+              toPort: 'in.step',
+            ),
             PortEnd('count', 'in.initial'),
           ),
         );

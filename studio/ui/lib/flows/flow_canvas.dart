@@ -36,19 +36,42 @@ final class FlowWireVm extends Equatable {
     this.writes = false,
     this.firesAtDeploy = false,
     this.copy,
+    this.toCopy,
     this.aside = false,
+    this.under = false,
     this.dangling = false,
+    this.missing,
   });
+
+  WireRefVm get ref => WireRefVm(
+    PortRefVm(from, fromPort),
+    PortRefVm(to, toPort),
+    fromCopy: copy,
+    toCopy: toCopy,
+  );
 
   /// The copy of its source this wire reads (an instance with a list,
   /// flow-editor.md §31); null: the source is one block.
   final int? copy;
 
+  /// The copy of its target this wire alone feeds; null: the input of the
+  /// block, or of every copy.
+  final int? toCopy;
+
   /// The wire of a copy the source block does not show now: drawn dim.
   final bool aside;
 
-  /// Its copy is not in the list: drawn as a fault, with a chip.
+  /// Its input has several wires and shows another one: a pick at the
+  /// port takes that one, this one is picked by its line or its chip.
+  final bool under;
+
+  /// Its copy is not in the list: drawn as a fault, with a chip that
+  /// names it ([missing]).
   final bool dangling;
+  final int? missing;
+
+  /// The copy its chip names.
+  int get named => missing ?? copy ?? toCopy ?? 0;
 
   final String from;
   final String fromPort;
@@ -72,8 +95,11 @@ final class FlowWireVm extends Equatable {
     writes,
     firesAtDeploy,
     copy,
+    toCopy,
     aside,
+    under,
     dangling,
+    missing,
   ];
 }
 
@@ -97,6 +123,9 @@ final class FlowWireVm extends Equatable {
 ///   an output) picks its wire up: let go on another input, it moves
 ///   there; on the empty canvas, it unbinds;
 /// - a double click or an Alt-click on a bound input unbinds it;
+/// - an input with several wires (one of each copy of an instance, spec
+///   §31) gives the one it shows; each is picked by its own line or its
+///   `Copy n` chip, with the same drag, double click and Alt-click;
 /// - the pointer over a bound field lights its wire and its source row (the
 ///   field shows the value that comes in, not where it comes from);
 /// - Space + drag, the middle button, the wheel and two fingers on a
@@ -164,7 +193,7 @@ class FlowCanvas extends StatefulWidget {
 
   /// Double click or Alt-click on a bound input, or its wire picked up and
   /// let go on the empty canvas.
-  final ValueChanged<RowRef> onUnbind;
+  final ValueChanged<WireUnbound> onUnbind;
 
   /// − or + of a block's variable inputs.
   final ValueChanged<BlockResized>? onResize;
@@ -351,12 +380,14 @@ final class _Spot {
   int get hashCode => Object.hash(block, key);
 }
 
-/// The input a picked-up wire leaves: its end and its row.
+/// A picked-up wire, and the row of the input it leaves; [byLine]: it was
+/// taken by its own line, not at the port.
 final class _Picked {
-  const _Picked(this.end, this.spot);
+  const _Picked(this.wire, this.spot, {this.byLine = false});
 
-  final PortRefVm end;
+  final FlowWireVm wire;
   final _Spot spot;
+  final bool byLine;
 }
 
 final class _Wire extends _Press {
@@ -365,7 +396,7 @@ final class _Wire extends _Press {
   /// The output the wire comes from.
   final FieldRefVm from;
 
-  /// The input a picked-up wire leaves.
+  /// The wire as it was, when it is one picked up.
   final _Picked? picked;
   Offset pointer = Offset.zero;
 
@@ -397,10 +428,16 @@ class _FlowCanvasState extends State<FlowCanvas> {
   /// of the app's own clock, so a busy machine (or a test's clock) does not
   /// stretch the time between two clicks.
   _Spot? _lastClick;
+
+  /// The wire of [_lastClick], when its line was clicked and not the row.
+  WireRefVm? _lastWire;
   Timer? _clickWait;
 
   /// The bound field under the pointer.
   _Spot? _hover;
+
+  /// The wire whose own line or chip is under the pointer.
+  WireRefVm? _hoverLine;
 
   /// Where the mouse was last, on the screen: where a paste lands.
   Offset? _pointer;
@@ -878,10 +915,53 @@ class _FlowCanvasState extends State<FlowCanvas> {
       r.inPort != null &&
       (r.inMark == PortMark.bound || r.inMark == PortMark.write);
 
+  /// The wire of an input with several whose chip or line is at [p]; a
+  /// line only where no block covers it. Any other wire is picked at its
+  /// input.
+  FlowWireVm? _lineAt(Offset p) {
+    final byId = {for (final b in _blocks) b.id: b};
+    final lanes = _Lanes(widget.wires);
+    FlowWireVm? near;
+    var best = AppSizes.flowWireHit;
+    final covered = _blockAt(_blocks, p) != null;
+    for (final w in lanes.shared) {
+      final line = lanes.line(byId, w);
+      if (line == null) {
+        continue;
+      }
+      if (lanes.chipped(byId, w) && line.chip.contains(p)) {
+        return w;
+      }
+      final d = covered ? double.infinity : line.distance(p);
+      if (d < best) {
+        best = d;
+        near = w;
+      }
+    }
+    return near;
+  }
+
+  /// The row of the input [w] feeds, on the block as it is drawn.
+  _Spot? _spotOf(FlowWireVm w) {
+    final b = widget.blocks.where((b) => b.id == w.to).firstOrNull;
+    final i = b?.rows.indexWhere((r) => r.inPort == w.toPort) ?? -1;
+    return b == null || i < 0 ? null : _Spot(b.id, i, b.rows[i].id);
+  }
+
+  /// The wire input [port] of block [block] shows, of those into it.
+  FlowWireVm? _wireInto(String block, String? port) {
+    final into = widget.wires.where((w) => w.to == block && w.toPort == port);
+    return into.where((w) => !w.under).firstOrNull ?? into.firstOrNull;
+  }
+
   void _hoverAt(PointerHoverEvent e) {
     _pointer = e.position;
     final p = _local(e.position);
-    final b = _blockAt(_blocks, p);
+    final line = _lineAt(p)?.ref;
+    if (line != _hoverLine) {
+      setState(() => _hoverLine = line);
+    }
+    final b = line == null ? _blockAt(_blocks, p) : null;
     final i = b?.rowAt(p);
     final next = b != null && i != null && _bound(b.rows[i])
         ? _Spot(b.id, i, b.rows[i].id)
@@ -891,8 +971,11 @@ class _FlowCanvasState extends State<FlowCanvas> {
     }
   }
 
-  /// The wire into the bound field under the pointer.
+  /// The wire under the pointer, or into the bound field under it.
   FlowWireVm? _hovered(Map<String, FlowBlockVm> byId) {
+    if (_hoverLine case final line?) {
+      return widget.wires.where((w) => w.ref == line).firstOrNull;
+    }
     final h = _hover;
     if (h == null) {
       return null;
@@ -901,9 +984,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
         .where((r) => r.id == h.key)
         .firstOrNull
         ?.inPort;
-    return widget.wires
-        .where((w) => w.to == h.block && w.toPort == port)
-        .firstOrNull;
+    return _wireInto(h.block, port);
   }
 
   void _cancel() => setState(() {
@@ -932,6 +1013,21 @@ class _FlowCanvasState extends State<FlowCanvas> {
       return;
     }
     final blocks = _blocks;
+    final line = _lineAt(p);
+    final at = line == null ? null : _spotOf(line);
+    if (line != null && at != null) {
+      if (flowGestureHeld(.unbind, .click)) {
+        _press = null;
+        widget.onUnbind(WireUnbound(at.ref, line.ref));
+        return;
+      }
+      _press = _Wire(
+        e.position,
+        FieldRefVm(line.from, line.fromPort),
+        picked: _Picked(line, at, byLine: true),
+      )..pointer = p;
+      return;
+    }
     final b = _blockAt(blocks, p);
     if (b == null) {
       _press = _Marquee(
@@ -974,18 +1070,18 @@ class _FlowCanvasState extends State<FlowCanvas> {
     final r = b.rows[i];
     if (_bound(r) && flowGestureHeld(.unbind, .click)) {
       _press = null;
-      widget.onUnbind(RowRef(b.id, i));
+      widget.onUnbind(
+        WireUnbound(RowRef(b.id, i), _wireInto(b.id, r.inPort)?.ref),
+      );
       return;
     }
     if (_bound(r) && (b.onLeftPort(p) || r.outPort == null)) {
-      final w = widget.wires
-          .where((w) => w.to == b.id && w.toPort == r.inPort)
-          .firstOrNull;
+      final w = _wireInto(b.id, r.inPort);
       if (w != null) {
         _press = _Wire(
           e.position,
           FieldRefVm(w.from, w.fromPort),
-          picked: _Picked(PortRefVm(b.id, r.inPort!), _Spot(b.id, i, r.id)),
+          picked: _Picked(w, _Spot(b.id, i, r.id)),
         )..pointer = p;
         return;
       }
@@ -1129,7 +1225,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
           ..refusal = picked?.spot == spot
               ? null
               : widget.refusal?.ask(
-                  BindAsk(w.from, spot.ref, r, replacing: picked?.end),
+                  BindAsk(w.from, spot.ref, r, replacing: picked?.wire.ref),
                 );
       }
     }
@@ -1180,8 +1276,11 @@ class _FlowCanvasState extends State<FlowCanvas> {
         if (narrow) {
           widget.onSelect(anchor);
         }
-      case _Wire(dragging: false, picked: _Picked(:final spot)):
-        _click(spot);
+      case _Wire(
+        dragging: false,
+        picked: _Picked(:final spot, :final wire, :final byLine),
+      ):
+        _click(spot, line: byLine ? wire.ref : null);
       case _Wire(dragging: false):
         final b = _blockAt(_blocks, p);
         final i = b?.rowAt(p);
@@ -1211,7 +1310,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
       // Let go on the canvas, not on a field: a picked-up wire unbinds.
       final onBlock = _blockAt(_blocks, w.pointer) != null;
       if (picked != null && !onBlock) {
-        widget.onUnbind(picked.spot.ref);
+        widget.onUnbind(WireUnbound(picked.spot.ref, picked.wire.ref));
       }
       return;
     }
@@ -1231,18 +1330,19 @@ class _FlowCanvasState extends State<FlowCanvas> {
     final to = PortRefVm(over.block, inPort);
     if (picked == null) {
       widget.onBind(WireDropped(w.from, over.block, inPort));
-    } else if (picked.end != to) {
-      widget.onRebind(WireMoved(picked.end, to));
+    } else if (picked.wire.ref.to != to) {
+      widget.onRebind(WireMoved(picked.wire.ref, to));
     }
   }
 
-  /// A click on row [spot]; the second within 400 ms on a bound input
-  /// unbinds it.
-  void _click(_Spot spot) {
+  /// A click on row [spot], or on [line], a wire into it; the second within
+  /// 400 ms on a bound input unbinds it.
+  void _click(_Spot spot, {WireRefVm? line}) {
     final last = _lastClick;
     _clickWait?.cancel();
-    if (last != spot) {
+    if (last != spot || _lastWire != line) {
       _lastClick = spot;
+      _lastWire = line;
       _clickWait = Timer(Motion.flowDoubleClick, () {
         _lastClick = null;
         _clickWait = null;
@@ -1258,7 +1358,9 @@ class _FlowCanvasState extends State<FlowCanvas> {
         .where((r) => r.id == spot.key)
         .firstOrNull;
     if (r != null && _bound(r)) {
-      widget.onUnbind(spot.ref);
+      widget.onUnbind(
+        WireUnbound(spot.ref, line ?? _wireInto(spot.block, r.inPort)?.ref),
+      );
     }
   }
 
@@ -1303,10 +1405,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
     final picked = wire?.picked;
     final wires = [
       for (final w in widget.wires)
-        if (picked == null ||
-            w.to != picked.end.block ||
-            w.toPort != picked.end.port)
-          w,
+        if (w.ref != picked?.wire.ref) w,
     ];
     final selected = {
       for (final b in blocks)
@@ -1323,6 +1422,8 @@ class _FlowCanvasState extends State<FlowCanvas> {
     // The pointer over a bound field: its wire over the blocks, its source
     // row lit.
     final hovered = _press == null ? _hovered(byId) : null;
+    // Every wire keeps its place while one of them is dragged away.
+    final lanes = _Lanes(widget.wires);
     final source = hovered == null
         ? null
         : byId[hovered.from]?.rows
@@ -1340,8 +1441,8 @@ class _FlowCanvasState extends State<FlowCanvas> {
           : MouseCursor.defer,
       onExit: (_) {
         _pointer = null;
-        if (_hover != null) {
-          setState(() => _hover = null);
+        if (_hover != null || _hoverLine != null) {
+          setState(() => _hover = _hoverLine = null);
         }
       },
       child: ColoredBox(
@@ -1413,6 +1514,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
                               painter: _Grid(c.line1),
                               foregroundPainter: _Wires(
                                 wires: wires,
+                                lanes: lanes,
                                 byId: byId,
                                 teal: c.good,
                                 ember: c.ember,
@@ -1441,6 +1543,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
                               child: CustomPaint(
                                 painter: _Wires(
                                   wires: front,
+                                  lanes: lanes,
                                   byId: byId,
                                   teal: c.good,
                                   ember: c.ember,
@@ -1456,7 +1559,7 @@ class _FlowCanvasState extends State<FlowCanvas> {
                           ),
                           for (final w in wires)
                             if (w.firesAtDeploy)
-                              if (_mid(byId, w) case final m?)
+                              if (lanes.line(byId, w)?.mid case final m?)
                                 Positioned(
                                   left: m.dx - AppSizes.flowWarnChipWidth / 2,
                                   top: m.dy - AppSizes.flowWarnChip / 2,
@@ -1469,16 +1572,25 @@ class _FlowCanvasState extends State<FlowCanvas> {
                                   ),
                                 ),
                           for (final w in wires)
+                            if (!w.dangling &&
+                                (lanes.chipped(byId, w) ||
+                                    lanes.isShared(w) && w == hovered))
+                              if (lanes.line(byId, w) case final line?)
+                                Positioned.fromRect(
+                                  rect: line.chip,
+                                  child: _CopyChip(w, lit: w == hovered),
+                                ),
+                          for (final w in wires)
                             if (w.dangling)
-                              if (_mid(byId, w) case final m?)
+                              if (lanes.line(byId, w)?.mid case final m?)
                                 Positioned(
                                   left: m.dx - AppSizes.flowWarnChipWidth / 2,
                                   top: m.dy - AppSizes.flowWarnChip / 2,
                                   width: AppSizes.flowWarnChipWidth,
                                   child: Center(
                                     child: _WarnChip(
-                                      S.current.flowCopy(w.copy ?? 0),
-                                      S.current.eachWireDangling(w.copy ?? 0),
+                                      S.current.flowCopy(w.named),
+                                      S.current.eachWireDangling(w.named),
                                     ),
                                   ),
                                 ),
@@ -1730,19 +1842,144 @@ class _CanvasTools extends StatelessWidget {
   }
 }
 
-/// The middle of [w]'s curve, if both its ends are drawn.
-Offset? _mid(Map<String, FlowBlockVm> byId, FlowWireVm w) {
-  final p1 = byId[w.from]?.portAt(w.fromPort, output: true);
-  final p2 = byId[w.to]?.portAt(w.toPort, output: false);
-  if (p1 == null || p2 == null) {
-    return null;
-  }
-  final dx = _dx(p1, p2);
-  // A cubic at t = 1/2: (p1 + 3 c1 + 3 c2 + p2) / 8.
-  return Offset(
-    (p1.dx + 3 * (p1.dx + dx) + 3 * (p2.dx - dx) + p2.dx) / 8,
-    (p1.dy + 3 * p1.dy + 3 * p2.dy + p2.dy) / 8,
+/// The line of one wire: the S-curve between its ports, its middle moved
+/// by `bow` when wires between the same two ports lie side by side.
+final class _Line {
+  _Line(this.p1, this.p2, Offset bow)
+    : c1 = Offset(p1.dx + _dx(p1, p2), p1.dy) + bow * (4 / 3),
+      c2 = Offset(p2.dx - _dx(p1, p2), p2.dy) + bow * (4 / 3);
+
+  final Offset p1;
+  final Offset c1;
+  final Offset c2;
+  final Offset p2;
+
+  Path get path => Path()
+    ..moveTo(p1.dx, p1.dy)
+    ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
+
+  Offset get mid => _at(0.5);
+
+  /// Where the chip of a wire of one copy is.
+  Rect get chip => Rect.fromCenter(
+    center: mid,
+    width: AppSizes.flowCopyChipWidth,
+    height: AppSizes.flowWarnChip,
   );
+
+  Offset _at(double t) {
+    final u = 1 - t;
+    return p1 * (u * u * u) +
+        c1 * (3 * u * u * t) +
+        c2 * (3 * u * t * t) +
+        p2 * (t * t * t);
+  }
+
+  /// How far [p] is from the line (measured to its chords).
+  double distance(Offset p) {
+    var best = double.infinity;
+    var a = p1;
+    for (var i = 1; i <= _steps; i++) {
+      final b = _at(i / _steps);
+      final ab = b - a;
+      final ap = p - a;
+      final t = ab.distanceSquared == 0
+          ? 0.0
+          : ((ap.dx * ab.dx + ap.dy * ab.dy) / ab.distanceSquared).clamp(
+              0.0,
+              1.0,
+            );
+      best = math.min(best, (ap - ab * t).distance);
+      a = b;
+    }
+    return best;
+  }
+
+  static const _steps = 24;
+}
+
+/// How the wires into one input lie beside each other (spec §31): wires
+/// between the same two ports — one of each copy of an instance — would be
+/// one line, so their middles part, each with its chip. The only wire
+/// between two ports is the plain curve.
+final class _Lanes {
+  _Lanes(List<FlowWireVm> wires) {
+    final into = <PortRefVm, int>{};
+    for (final w in wires) {
+      into.update(w.ref.to, (n) => n + 1, ifAbsent: () => 1);
+    }
+    for (final w in wires) {
+      if (into[w.ref.to]! > 1) {
+        shared.add(w);
+        final beside = _beside[_ends(w)] ??= [];
+        _at[w.ref] = beside.length;
+        beside.add(w.ref);
+      }
+    }
+  }
+
+  /// The wires of inputs that have several.
+  final List<FlowWireVm> shared = [];
+  final Map<WireRefVm, int> _at = {};
+  final Map<WireRefVm, List<WireRefVm>> _beside = {};
+
+  static WireRefVm _ends(FlowWireVm w) => WireRefVm(w.ref.from, w.ref.to);
+
+  bool isShared(FlowWireVm w) => _at.containsKey(w.ref);
+
+  int _count(FlowWireVm w) => _beside[_ends(w)]?.length ?? 1;
+
+  /// How far apart the middles are, across the way between the ports: one
+  /// chip and its gap, less when all of them would not fit
+  /// ([AppSizes.flowLanesMax]).
+  static double _step(Offset across, int count) {
+    final chip = math.min(
+      (AppSizes.flowCopyChipWidth + AppSpacing.xs) / across.dx.abs(),
+      (AppSizes.flowWarnChip + AppSpacing.xs) / across.dy.abs(),
+    );
+    return math.min(chip, AppSizes.flowLanesMax / math.max(1, count - 1));
+  }
+
+  static Offset _across(Offset p1, Offset p2) {
+    final way = p2 - p1;
+    if (way.distance == 0) {
+      return const Offset(0, 1);
+    }
+    final n = Offset(-way.dy, way.dx) / way.distance;
+    return n.dy < 0 ? -n : n;
+  }
+
+  /// Whether [w] has a chip of its own: it is one of several wires, it
+  /// names a copy, and the chips beside it do not lie on one another.
+  bool chipped(Map<String, FlowBlockVm> byId, FlowWireVm w) {
+    if (!isShared(w) || (w.copy ?? w.toCopy) == null) {
+      return false;
+    }
+    final ends = _portsOf(byId, w);
+    if (ends == null) {
+      return false;
+    }
+    final n = _across(ends.p1, ends.p2);
+    return _step(n, _count(w)) >= _step(n, 1);
+  }
+
+  /// The line of [w], if both its ends are drawn.
+  _Line? line(Map<String, FlowBlockVm> byId, FlowWireVm w) {
+    final plain = _portsOf(byId, w);
+    final count = _count(w);
+    if (plain == null || count < 2) {
+      return plain;
+    }
+    final n = _across(plain.p1, plain.p2);
+    final lane = (_at[w.ref] ?? 0) - (count - 1) / 2;
+    return _Line(plain.p1, plain.p2, n * (lane * _step(n, count)));
+  }
+
+  static _Line? _portsOf(Map<String, FlowBlockVm> byId, FlowWireVm w) {
+    final p1 = byId[w.from]?.portAt(w.fromPort, output: true);
+    final p2 = byId[w.to]?.portAt(w.toPort, output: false);
+    return p1 == null || p2 == null ? null : _Line(p1, p2, Offset.zero);
+  }
 }
 
 double _dx(Offset p1, Offset p2) {
@@ -1776,6 +2013,44 @@ class _WarnChip extends StatelessWidget {
         child: Text(
           text,
           style: TextStyle(fontSize: FontSizes.xs, color: c.warn),
+        ),
+      ),
+    );
+  }
+}
+
+/// The chip of a wire of one copy, on its line where an input has several:
+/// which copy it is, and the place to pick it by.
+class _CopyChip extends StatelessWidget {
+  const _CopyChip(this.wire, {required this.lit});
+
+  final FlowWireVm wire;
+  final bool lit;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Tooltip(
+      message: S.current.wireCopyNote,
+      child: Container(
+        key: ValueKey(
+          'wire-${wire.from}/${wire.copy}-${wire.to}/${wire.toCopy}',
+        ),
+        alignment: .center,
+        decoration: BoxDecoration(
+          color: c.ground2,
+          border: .all(color: lit ? c.good : c.line1),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(AppRadii.toggle),
+          ),
+        ),
+        child: Text(
+          S.current.flowCopy(wire.named),
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: FontSizes.xs,
+            color: wire.aside && !lit ? c.text3 : c.text1,
+          ),
         ),
       ),
     );
@@ -1833,6 +2108,7 @@ class _Grid extends CustomPainter {
 class _Wires extends CustomPainter {
   _Wires({
     required this.wires,
+    required this.lanes,
     required this.byId,
     required this.teal,
     required this.ember,
@@ -1845,6 +2121,9 @@ class _Wires extends CustomPainter {
   });
 
   final List<FlowWireVm> wires;
+
+  /// Where the wires of one input lie beside each other.
+  final _Lanes lanes;
 
   /// The colour of the reference lines (spec §28: a block that names
   /// another in a parameter, a table editor and its variable), and of one
@@ -1900,20 +2179,14 @@ class _Wires extends CustomPainter {
   final (Offset, Offset)? pending;
   final Color pendingColor;
 
-  static Path _curve(Offset p1, Offset p2) {
-    final dx = _dx(p1, p2);
-    return Path()
-      ..moveTo(p1.dx, p1.dy)
-      ..cubicTo(p1.dx + dx, p1.dy, p2.dx - dx, p2.dy, p2.dx, p2.dy);
-  }
+  static Path _curve(Offset p1, Offset p2) => _Line(p1, p2, Offset.zero).path;
 
   @override
   void paint(Canvas canvas, Size size) {
     _refs(canvas);
     for (final w in wires) {
-      final p1 = byId[w.from]?.portAt(w.fromPort, output: true);
-      final p2 = byId[w.to]?.portAt(w.toPort, output: false);
-      if (p1 == null || p2 == null) {
+      final line = lanes.line(byId, w);
+      if (line == null) {
         continue;
       }
       final lit = w == highlight;
@@ -1925,7 +2198,7 @@ class _Wires extends CustomPainter {
           : base;
       if (lit) {
         canvas.drawPath(
-          _curve(p1, p2),
+          line.path,
           Paint()
             ..color = color.withValues(alpha: 0.25)
             ..style = .stroke
@@ -1934,7 +2207,7 @@ class _Wires extends CustomPainter {
         );
       }
       canvas.drawPath(
-        _curve(p1, p2),
+        line.path,
         Paint()
           ..color = color
           ..style = .stroke
@@ -1959,6 +2232,7 @@ class _Wires extends CustomPainter {
   @override
   bool shouldRepaint(_Wires old) =>
       old.wires != wires ||
+      old.lanes != lanes ||
       old.byId != byId ||
       old.pending != pending ||
       old.pendingColor != pendingColor ||
