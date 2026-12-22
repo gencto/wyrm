@@ -231,7 +231,7 @@ impl Admin {
             .get(id)
             .is_some_and(|d| d.driver == AGENT_DRIVER)
         {
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::AgentKey, id);
         }
     }
 }

@@ -274,7 +274,7 @@ pub struct Control {
     secrets: crate::secrets::SecretStore,
     supervisor: Arc<Supervisor>,
     host: Arc<dyn EmbeddedHost>,
-    reload: mpsc::UnboundedSender<()>,
+    reload: mpsc::UnboundedSender<RebuildAsk>,
     peers: Mutex<PeerConfig>,
     /// Broker start (unix seconds), `sys/start_time`; survives reloads.
     started: u64,
@@ -456,7 +456,7 @@ impl Control {
     pub fn open(
         cfg: ControlConfig,
         host: Arc<dyn EmbeddedHost>,
-    ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<()>), Error> {
+    ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<RebuildAsk>), Error> {
         std::fs::create_dir_all(&cfg.data_dir)?;
         let key = secret::load_or_create_key(&cfg.data_dir.join("state.key"))?;
         let mut store = Store::<Registry>::open(cfg.data_dir.join("state"), &key)?;

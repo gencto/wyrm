@@ -110,7 +110,7 @@ pub(super) async fn enroll_upstreams(ctl: Arc<Control>, ctx: LinkCtx) {
                 });
             if let Some(name) = due {
                 warn!(cert = %name, "certificate ends within 30 days: rebuilding to renew it");
-                ctl.schedule_reload();
+                ctl.schedule_reload(Rebuild::Certificate, &name);
             }
         }
         let waiting: Vec<PeerDef> = ctl
@@ -191,7 +191,7 @@ pub(super) async fn enroll_upstreams(ctl: Arc<Control>, ctx: LinkCtx) {
                     let _ = ctx
                         .update(&k, Value::Str(cert_summary(&cert)), Quality::Good, now_us())
                         .await;
-                    ctl.schedule_reload();
+                    ctl.schedule_reload(Rebuild::Upstream, &def.site);
                     ("issued".to_owned(), None)
                 }
                 Ok(Answer::Pending) => (
@@ -605,7 +605,7 @@ impl Admin {
         self.ctl
             .record(sub, AuditOp::PeerRemove, site, Status::Ok, "upstream");
         self.ctx.remove_node(&format!("upstream/{site}")).await?;
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Upstream, site);
         Ok(None)
     }
 
@@ -808,7 +808,7 @@ impl Admin {
                 now_us(),
             )
             .await?;
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Upstream, site);
         Ok(())
     }
 
@@ -846,7 +846,7 @@ impl Admin {
                 now_us(),
             )
             .await?;
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Upstream, site);
         Ok(())
     }
 
@@ -883,7 +883,7 @@ impl Admin {
                 now_us(),
             )
             .await?;
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Upstream, site);
         Ok(())
     }
 }

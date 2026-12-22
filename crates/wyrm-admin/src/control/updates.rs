@@ -32,7 +32,7 @@ use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
     encode_params, install_detail, now_s, outcome, packages, rejected, secret, Admin, BusyOwned,
-    Control, StoredParams, INSTALL_TIMEOUT_MS,
+    Control, Rebuild, StoredParams, INSTALL_TIMEOUT_MS,
 };
 use crate::audit::AuditOp;
 use crate::registry::{
@@ -960,6 +960,11 @@ impl Control {
             })
     }
 
+    /// Is the broker taken for a restore with `mode: replace` or its own update?
+    pub fn is_replacing(&self) -> bool {
+        self.replacing.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Take the broker for a restore with `mode: replace`: `busy` while an
     /// operation holds a package or a link, or another replace is staged.
     /// `false` gives it back (the restore was refused).
@@ -1697,7 +1702,7 @@ impl Admin {
         }
         if granted {
             // the router ACL and every link's trust list follow
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::Grants, &new.name);
         }
         Ok(params_changed)
     }

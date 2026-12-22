@@ -381,7 +381,7 @@ pub(super) async fn follow_signers(ctl: Arc<Control>, ctx: LinkCtx) {
                     ctl.record("system", AuditOp::Signers, &u, Status::Ok, "");
                     if rebuild {
                         info!(site = %u, "upstream signing keys changed: rebuilding");
-                        ctl.schedule_reload();
+                        ctl.schedule_reload(Rebuild::UpstreamKeys, &u);
                     } else {
                         debug!(site = %u, "upstream flow keys stored: not taken here, no rebuild");
                     }

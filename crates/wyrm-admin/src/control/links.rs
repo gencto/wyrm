@@ -289,7 +289,7 @@ impl Admin {
             .record(sub, op, id, Status::Ok, &format!("rev {rev}"));
         if def.driver == AGENT_DRIVER {
             // allowed_prefixes scope its key in every link's trust list
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::AgentKey, id);
         } else if def.mode != Mode::External {
             self.stop_link(id, sub).await?;
             self.start_link(id, sub).await?;
@@ -419,7 +419,7 @@ impl Admin {
 
     pub(super) async fn remove(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
         if self.unlink(id, sub).await? {
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::Links, id);
         }
         Ok(())
     }
@@ -461,7 +461,7 @@ impl Admin {
             reload |= self.unlink(id, sub).await?;
         }
         if reload {
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::Links, "clear_conns");
         }
         Ok((!gone.is_empty()).then(|| Value::Array(gone.into_iter().map(Value::Str).collect())))
     }
@@ -552,7 +552,7 @@ impl Admin {
         if changed {
             self.restart_for_grants(id, sub).await?;
         }
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Grants, id);
         Ok(())
     }
 
@@ -613,7 +613,7 @@ impl Admin {
                 .map_err(|e| LinkError::internal(e.to_string()))?;
             self.restart_for_grants(&id, sub).await?;
         }
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Grants, "history sinks");
         Ok(())
     }
 
@@ -631,7 +631,7 @@ impl Admin {
         }
         self.stop_link(id, sub).await?;
         if let Err(e) = self.start_link(id, sub).await {
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::Grants, id);
             return Err(e);
         }
         Ok(())

@@ -5,6 +5,45 @@ use super::*;
 
 pub(super) type Running = Arc<AsyncMutex<HashMap<String, Box<dyn RunningLink>>>>;
 
+wyrm_core::name_enum! {
+    /// What changed when the router has to be rebuilt (ADR 0006): an input of its ACL, of a
+    /// trust list or of its config.
+    pub enum Rebuild as "rebuild reason" without codec {
+        /// A link installed, admitted, taken back to quarantine or removed.
+        Links => "links",
+        /// Grants of a requester link.
+        Grants => "grants",
+        /// An agent link's key or its `allowed_prefixes`.
+        AgentKey => "agent_key",
+        /// The signing keys an upstream site publishes.
+        UpstreamKeys => "upstream_keys",
+        /// An upstream site: its certificate, its switches, its removal.
+        Upstream => "upstream",
+        /// A downstream broker admitted or taken back to quarantine.
+        Downstream => "downstream",
+        /// A certificate of this broker that is due.
+        Certificate => "certificate",
+        /// Nodes a restore added to the broker storage.
+        Storage => "storage",
+    }
+}
+
+/// A request for a rebuild, made when its change was stored.
+#[derive(Debug, Clone, Copy)]
+pub struct RebuildAsk {
+    pub why: Rebuild,
+    pub at: std::time::Instant,
+}
+
+impl RebuildAsk {
+    pub fn new(why: Rebuild) -> Self {
+        Self {
+            why,
+            at: std::time::Instant::now(),
+        }
+    }
+}
+
 /// Admin state bound to one broker instance.
 pub struct Attached {
     pub(super) admin: Option<LinkHandle<Admin>>,
@@ -339,12 +378,15 @@ impl Control {
         })
     }
 
-    pub(super) fn schedule_reload(&self) {
-        let tx = self.reload.clone();
+    /// Ask the host for a rebuild of the router: `why`, and the link, site or package
+    /// (`what`) it is for. Called when the change is stored.
+    pub(super) fn schedule_reload(&self, why: Rebuild, what: &str) {
+        info!(site = %self.cfg.site, reason = why.name(), what, "router rebuild asked for");
+        let (tx, ask) = (self.reload.clone(), RebuildAsk::new(why));
         tokio::spawn(async move {
             // Let the current reply leave first.
             tokio::time::sleep(Duration::from_millis(300)).await;
-            let _ = tx.send(());
+            let _ = tx.send(ask);
         });
     }
 

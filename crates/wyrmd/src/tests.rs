@@ -1240,3 +1240,26 @@ fn alarm_defaults_are_the_links() {
         wyrm_link_alarm::limits::DEFAULT_MAX_RECORDS
     );
 }
+
+/// A change stored before the router's build began is in it: its request, which comes 300 ms
+/// after the change, rebuilds nothing. A later one does.
+#[tokio::test]
+async fn a_request_older_than_the_router_rebuilds_nothing() {
+    use wyrm_admin::Rebuild;
+    let (tx, mut asks) = tokio::sync::mpsc::unbounded_channel();
+    tx.send(RebuildAsk::new(Rebuild::Links)).unwrap();
+    tx.send(RebuildAsk::new(Rebuild::Grants)).unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    let built = std::time::Instant::now();
+    tx.send(RebuildAsk::new(Rebuild::UpstreamKeys)).unwrap();
+    let ask = rebuild_after(&mut asks, built, "s").await.unwrap();
+    assert_eq!(ask.why, Rebuild::UpstreamKeys);
+    tx.send(RebuildAsk {
+        why: Rebuild::Links,
+        at: built,
+    })
+    .unwrap();
+    assert!(rebuild_after(&mut asks, built, "s").await.is_some());
+    drop(tx);
+    assert!(rebuild_after(&mut asks, built, "s").await.is_none());
+}

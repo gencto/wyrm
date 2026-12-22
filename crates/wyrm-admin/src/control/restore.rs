@@ -1326,7 +1326,14 @@ impl Admin {
             .as_ref()
             .is_some_and(|o| o.driver == AGENT_DRIVER && o.params != r.def.params);
         if grants || agent_params {
-            ctl.schedule_reload();
+            ctl.schedule_reload(
+                if grants {
+                    Rebuild::Grants
+                } else {
+                    Rebuild::AgentKey
+                },
+                &id,
+            );
         }
         let sections: Vec<&str> = r.manifest.sections.iter().map(|s| s.name.name()).collect();
         ctl.record(

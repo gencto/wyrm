@@ -2161,18 +2161,27 @@ async fn flows_configure_brokers_below() {
         gw.connect().await.unwrap()
     };
     let root = login("root", "below-root-pw").await;
+    // why a read failed, each time it changes: a closed connection, or no answer of the site
+    let why = std::cell::RefCell::new(String::new());
     let groups = |site: &'static str| {
-        let root = &root;
+        let (root, why) = (&root, &why);
         async move {
-            root.children(&format!("wy/{site}/sys/history"))
-                .await
-                .ok()
-                .map(|v| v.into_iter().map(|(n, _)| n).collect::<Vec<_>>())
+            match root.children(&format!("wy/{site}/sys/history")).await {
+                Ok(v) => Some(v.into_iter().map(|(n, _)| n).collect::<Vec<_>>()),
+                Err(e) => {
+                    let e = format!("{site}: {e} (closed: {})", root.is_closed());
+                    if *why.borrow() != e {
+                        eprintln!("{e}");
+                        why.replace(e);
+                    }
+                    None
+                }
+            }
         }
     };
     // every site below is up and reachable through central
     for site in ["edge", "plant", "side", "farm"] {
-        eventually(&format!("{site}'s history from central"), 40, || async {
+        eventually(&format!("{site}'s first read from central"), 40, || async {
             groups(site).await
         })
         .await;
@@ -2259,9 +2268,11 @@ async fn flows_configure_brokers_below() {
     assert!(signer_sites(&c, "farm", "flow_config").await.is_empty());
     for (id, site) in [("fs", "side"), ("ff", "farm")] {
         // a read through central may miss once while a hop rebuilds: read until it answers
-        let names = eventually(&format!("{site}'s history from central"), 20, || async {
-            groups(site).await
-        })
+        let names = eventually(
+            &format!("{site}'s watch groups from central"),
+            20,
+            || async { groups(site).await },
+        )
         .await;
         assert!(
             !names.contains(&format!("g_{site}")),

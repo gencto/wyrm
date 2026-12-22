@@ -25,8 +25,8 @@ use tokio::sync::oneshot;
 use wyrm_admin::audit::AuditOp;
 use wyrm_admin::control::{ALARM_LINK, DQL_LINK, SCHEDULER_LINK, STORAGE_LINK};
 use wyrm_admin::{
-    Attached, ConfigLink, Control, ControlConfig, EmbeddedHost, Mode, PeerConfig, RunningLink,
-    UpstreamConf,
+    Attached, ConfigLink, Control, ControlConfig, EmbeddedHost, Mode, PeerConfig, RebuildAsk,
+    RunningLink, UpstreamConf,
 };
 use wyrm_core::Value;
 use wyrm_flow::{Engine, EngineStart, FlowHost};

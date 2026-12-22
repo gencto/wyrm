@@ -10,7 +10,7 @@ pub struct Daemon {
     /// Opened once: every broker build restarts the storage link on it.
     pub(super) storage: Arc<wyrm_storage::Store>,
     pub(super) gateway: Option<Arc<Gateway>>,
-    pub(super) reload: tokio::sync::mpsc::UnboundedReceiver<()>,
+    pub(super) reload: tokio::sync::mpsc::UnboundedReceiver<RebuildAsk>,
 }
 
 /// The control plane's config: its keys (the flow key and the gateway's, at their caps),
@@ -365,7 +365,16 @@ impl Daemon {
                 .flatten()
                 .chain(self.cfg.listen.iter().map(String::as_str))
                 .collect();
+            let asked = std::time::Instant::now();
             let busy = wait_udp_free(&ports, QUIC_PORT_WAIT).await;
+            let waited = asked.elapsed();
+            if waited > PORT_WAIT_TOLD {
+                tracing::info!(
+                    site = %self.cfg.site,
+                    ms = waited.as_millis(),
+                    "waited for the QUIC ports of the router before"
+                );
+            }
             for ep in self
                 .cfg
                 .listen
@@ -389,6 +398,8 @@ impl Daemon {
                     "QUIC enrollment port in use: downstream brokers cannot enroll until a restart"
                 );
             }
+            // what is stored by now is in this router
+            let built = std::time::Instant::now();
             let broker = Broker::start(
                 &self.cfg,
                 &self.ctl,
@@ -410,7 +421,7 @@ impl Daemon {
                     tracing::info!("stop requested from sys: stopping for a restart");
                     false
                 }
-                r = self.reload.recv() => r.is_some(),
+                r = rebuild_after(&mut self.reload, built, &self.cfg.site) => r.is_some(),
             };
             if reload {
                 // A standby (ADR 0036) must not take the closed listeners
@@ -436,13 +447,31 @@ impl Daemon {
             if !reload {
                 break;
             }
-            // Coalesce bursts (several installs in a row).
-            while self.reload.try_recv().is_ok() {}
             // the peers see this broker leave before they see it come back
             tokio::time::sleep(REJOIN_GAP).await;
-            tracing::info!("ACL changed: rebuilding the router runtime");
+            tracing::info!(site = %self.cfg.site, "rebuilding the router runtime");
         }
         Ok(())
+    }
+}
+
+/// The next request for a rebuild that the router built from `built` on does not have yet;
+/// `None` when nobody can ask any more. A change is stored before its request is made, so a
+/// router whose build began after the request has it: the second of two changes in a burst,
+/// or one made while the old router stopped, whose request comes 300 ms later.
+pub(super) async fn rebuild_after(
+    asks: &mut tokio::sync::mpsc::UnboundedReceiver<RebuildAsk>,
+    built: std::time::Instant,
+    site: &str,
+) -> Option<RebuildAsk> {
+    loop {
+        let ask = asks.recv().await?;
+        let reason = ask.why.name();
+        if ask.at >= built {
+            tracing::info!(site, reason, "the router has to be rebuilt");
+            return Some(ask);
+        }
+        tracing::info!(site, reason, "no rebuild: this router has the change");
     }
 }
 
@@ -462,6 +491,9 @@ const REJOIN_GAP: Duration = Duration::from_millis(300);
 /// restart in the same process) to let the QUIC peer ports go: one
 /// deadline for all of them.
 const QUIC_PORT_WAIT: Duration = Duration::from_secs(30);
+
+/// A wait for the QUIC ports longer than this is in the log.
+const PORT_WAIT_TOLD: Duration = Duration::from_secs(1);
 
 /// How long a standby waits for a rebuild (ADR 0036): the QUIC port wait
 /// and the router build, with room to spare. Released as soon as the

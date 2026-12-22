@@ -10,7 +10,7 @@
 - **What survives a rebuild** is owned by the `Daemon`: the admin `Control` (registry, audit, CA, link secrets, supervisor with its child processes), the `FlowHost` (flow store, flow signing key) and the `Gateway` (user store, signing key, sessions, WebSocket tickets). **What is rebuilt** is the `Broker`: router runtime, storage/REST plugins, one in-process session, the admin responder with its watchers, embedded links, the flow engine and the gateway's HTTP/WS server.
 - **Order.** Start: build the runtime, open the in-process session, attach admin + embedded links + process supervision, spawn the flow engine, then `runtime.start()` opens the listeners (so the first remote query finds their queryables and tokens), then the gateway server. Stop: gateway server, flow engine, admin (watchers, embedded links, responder), then `session.close()` before `runtime.close()`.
 - **Process links are not restarted.** `Attached::stop` leaves processes running; on the next attach `Supervisor::start` is a no-op for a live process. The processes reconnect by themselves and re-publish `~meta`/`~val` when the `wy/<site>/sys/broker` liveliness token returns (`LinkConfig::republish_on`).
-- **Coalescing is partial.** After the old broker has stopped, `run_until` drains the reload signals already queued (e.g. several installs in a row) and rebuilds once. A signal that arrives after the drain causes one more rebuild.
+- **One rebuild per state** (amended 2026-12-22). A change is stored first, then `Control::schedule_reload(why, what)` notes the time and its reason (`Rebuild`: `links`, `grants`, `agent_key`, `upstream_keys`, `upstream`, `downstream`, `certificate`, `storage`) and sends the request 300 ms later. `run_until` compares that time with the start of the router's build: a request older than the build is in the router already and rebuilds nothing (the second change of a burst, or one made while the old router stopped). Each request, each rebuild and each request passed over is in the log at `info` with site and reason. Before, the queue was drained once after the old router had stopped, and a request still in its 300 ms then cost one more rebuild.
 - **ACL shape.** Default deny.
   - Each remote link gets, by certificate CN and only over `tls`: everything on `wy/<site>/downstream/<id>/**`, `query`/`reply` on its own `sys/links/<id>/~act/hello`, ingress `put` on `sys/audit/<id>`, and liveliness on `sys/broker` (`broker-watch`).
   - Loopback (`tcp`, `unixsock-stream`) in `prod` and operator CNs (over `tls`) are requesters only: they ask (query, subscribe, liveliness) and receive (put, delete, reply, liveliness token) on `wy/<site>/**` and on `wy/<d>/**` of every downstream site, but cannot put, serve queries or declare tokens outside `**/@adv/sub/**` (advanced subscriber bookkeeping; `@adv/pub` belongs to the owning link only).
@@ -34,7 +34,7 @@
 
 ## Open
 - ~~Failed rebuild orphans process links~~ — fixed: `run_until` calls `Control::shutdown` also when `Broker::start`/`stop` fails.
-- **Coalescing** relies on a fixed 300 ms delay plus one drain; there is no debounce window.
+- ~~Coalescing relies on a fixed 300 ms delay plus one drain~~ — done 2026-12-22: requests carry their time.
 - PID adoption of process links (see Consequences).
 
 ## Alternatives

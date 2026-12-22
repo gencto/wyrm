@@ -2212,7 +2212,7 @@ impl Admin {
                     .map_err(BrokerRestoreError::Task)?
                     .map_err(BrokerRestoreError::StorageApply)?;
                 // the storage link reads its store again
-                ctl.schedule_reload();
+                ctl.schedule_reload(Rebuild::Storage, "restore");
             }
             done.push(format!("storage: {n} nodes added"));
         }

@@ -386,7 +386,7 @@ impl Admin {
             // New trusted key: running links restart with the new trust list.
             ctl.ensure_agent_key(&def)
                 .map_err(|e| LinkError::internal(e.to_string()))?;
-            ctl.schedule_reload();
+            ctl.schedule_reload(Rebuild::AgentKey, &id);
         }
         declare_link(&self.ctx, &def).await?;
         updates::declare_restore_points(&self.ctx, ctl, &id).await?;
@@ -409,11 +409,11 @@ impl Admin {
                 reply.insert("key".into(), Value::Str(cert.key.display().to_string()));
                 reply.insert("ca".into(), Value::Str(ctl.ca_path().display().to_string()));
             }
-            ctl.schedule_reload();
+            ctl.schedule_reload(Rebuild::Links, &id);
         } else {
             start_embedded(ctl, &self.ctx, &self.embedded, &def).await?;
             if ctl.cfg.per_link_router_rules {
-                ctl.schedule_reload();
+                ctl.schedule_reload(Rebuild::Links, &id);
             }
         }
         Ok(Some(Value::Map(reply)))
@@ -563,7 +563,7 @@ impl Admin {
                     .map_err(InstallError::Restart)?;
             }
             if !def.requester.is_empty() {
-                self.ctl.schedule_reload();
+                self.ctl.schedule_reload(Rebuild::Grants, link);
             }
         }
         Ok(message)

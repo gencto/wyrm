@@ -206,7 +206,7 @@ pub(super) async fn admit(
     }
     declare_link(ctx, &def).await?;
     updates::declare_restore_points(ctx, ctl, &def.id).await?;
-    ctl.schedule_reload();
+    ctl.schedule_reload(Rebuild::Links, cn);
     Ok(token)
 }
 
@@ -448,7 +448,7 @@ impl Admin {
                 "",
             );
             refresh_quarantine(&self.ctx, &self.ctl).await?;
-            self.ctl.schedule_reload();
+            self.ctl.schedule_reload(Rebuild::Downstream, id);
             return Ok(None);
         }
         let def = self.def(id)?;
@@ -470,7 +470,7 @@ impl Admin {
         self.ctl
             .record(sub, AuditOp::Deauthorize, id, Status::Ok, "");
         self.revoke_link_grants(&def.id, sub);
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Links, id);
         Ok(None)
     }
 
@@ -513,7 +513,7 @@ impl Admin {
         );
         let _ = self.ctx.remove_node(&format!("quarantine/{site}")).await;
         refresh_quarantine(&self.ctx, &self.ctl).await?;
-        self.ctl.schedule_reload();
+        self.ctl.schedule_reload(Rebuild::Downstream, site);
         Ok(())
     }
 
