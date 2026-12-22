@@ -546,7 +546,11 @@ async fn close_left_transports(runtime: &Runtime) {
         );
         let rt = runtime.clone();
         // a task of its own: a close of a runtime whose tables a Zenoh panic poisoned panics
-        let _ = tokio::spawn(async move { rt.close().await }).await;
+        match tokio::spawn(async move { rt.close().await }).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "the second close of the router runtime"),
+            Err(e) => tracing::warn!(error = %e, "the second close of the router runtime ended"),
+        }
     }
 }
 
