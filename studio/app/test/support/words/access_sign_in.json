@@ -414,7 +414,7 @@
     "selectable: ou=people,dc=corp,dc=example",
     "selectable: типовий фільтр шлюзу (коротке імʼя або імʼя@домен)",
     "selectable: з memberOf людини · також вкладені групи",
-    "selectable: 5 с на сервер · повторний вхід кожні 30 дн.",
+    "selectable: 5 с на сервер · повторний вхід раз на 30 днів",
     "selectable: не зіставлено",
     "tip: corp"
   ],
