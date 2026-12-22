@@ -75,6 +75,30 @@ pub enum ViewerCaError {
     Request(String),
     #[error("{0}")]
     Failed(String),
+    /// The broker's host did not tell what it is reached at.
+    #[error("cannot read {0}")]
+    OwnUnknown(String),
+}
+
+/// What the broker's own host is reached at: a viewer server gets none of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnNames {
+    /// Names, `*.<name>` for one label below, and addresses, as text.
+    pub names: Vec<String>,
+    /// Short host names: such a name alone and every name it is the first label of.
+    pub hosts: Vec<String>,
+}
+
+impl OwnNames {
+    /// `host`, in the form a record holds, is one of these.
+    pub fn has(&self, host: &str) -> bool {
+        let first = match host.parse::<IpAddr>() {
+            Ok(_) => None,
+            Err(_) => host.split('.').next(),
+        };
+        self.names.iter().any(|o| is_own(o, host))
+            || first.is_some_and(|f| self.hosts.iter().any(|h| h.eq_ignore_ascii_case(f)))
+    }
 }
 
 /// The site's CA as the gateway uses it: `wyrmd` gives it ([`Gateway::set_viewer_ca`]), the
@@ -87,8 +111,9 @@ pub trait ViewerCa: Send + Sync + 'static {
     /// key.
     fn issue(&self, id: &str, names: &[String], csr_pem: &str) -> Result<Issued, ViewerCaError>;
     /// The names and addresses of the broker's own host: the CA vouches for none of them to
-    /// a viewer server. Read again at each issue.
-    fn own_names(&self) -> Vec<String>;
+    /// a viewer server. Read again at each issue; one that cannot be read whole is an error,
+    /// and nothing is issued.
+    fn own_names(&self) -> Result<OwnNames, ViewerCaError>;
 }
 
 /// Why a call about viewer servers was refused.
@@ -99,6 +124,8 @@ pub(crate) enum ViewerError {
     /// A name the gateway does not vouch for, as it was sent.
     #[error("{0}: not a name a viewer server can have")]
     Name(String),
+    #[error("the names of the broker's own host are not known: {0}")]
+    OwnUnknown(String),
     #[error("csr: {0}")]
     Csr(String),
     #[error("{0}")]
@@ -127,6 +154,7 @@ impl From<ViewerCaError> for ViewerError {
         match e {
             ViewerCaError::Request(why) => Self::Csr(why),
             ViewerCaError::Failed(why) => Self::Gateway(crate::Error::Config(why)),
+            e @ ViewerCaError::OwnUnknown(_) => Self::OwnUnknown(e.to_string()),
         }
     }
 }
@@ -156,6 +184,12 @@ impl From<ViewerError> for ApiError {
                 e.extra.push(("name", Value::Str(name)));
                 e
             }
+            ViewerError::OwnUnknown(_) => ApiError::coded(
+                StatusCode::SERVICE_UNAVAILABLE,
+                Status::Busy,
+                "own_names_unknown",
+                &text,
+            ),
             ViewerError::Csr(_) => bad("csr_refused"),
             ViewerError::Bad(m) => ApiError::bad(m),
             ViewerError::Exists => conflict("viewer_exists"),
@@ -249,20 +283,20 @@ impl Gateway {
 
     /// Refuse a name of the broker's own host among `names` (all of [`host_of`]).
     fn refuse_own(&self, ca: &dyn ViewerCa, names: &[String]) -> Result<(), ViewerError> {
-        let mut own = ca.own_names();
-        own.extend(self.tls_names());
-        own.push(self.cfg.listen.ip().to_string());
+        let mut own = ca.own_names()?;
+        own.names.extend(self.tls_names());
+        own.names.push(self.cfg.listen.ip().to_string());
         let urls = [
             self.public_base(),
             self.cfg.mcp.as_ref().map(|m| m.public_url.clone()),
         ];
-        own.extend(
+        own.names.extend(
             urls.into_iter()
                 .flatten()
                 .filter_map(|u| Url::parse(&u).ok())
                 .map(|u| u.host.text()),
         );
-        match names.iter().find(|n| own.iter().any(|o| is_own(o, n))) {
+        match names.iter().find(|n| own.has(n)) {
             Some(n) => Err(ViewerError::Name(n.clone())),
             None => Ok(()),
         }
@@ -572,5 +606,20 @@ mod tests {
         assert!(is_own("2001:db8:0::7", "2001:db8::7"));
         assert!(!is_own("10.0.0.7", "10.0.0.70"));
         assert!(!is_own("plant", "10.0.0.7"));
+        let own = OwnNames {
+            names: Vec::new(),
+            hosts: vec!["Hall-PC".into(), "10".into()],
+        };
+        for raw in [
+            "hall-pc",
+            "HALL-PC.",
+            "hall-pc.local",
+            "Hall-Pc.any.example.",
+        ] {
+            assert!(own.has(&host_of(raw).unwrap()), "{raw}");
+        }
+        for raw in ["views.hall-pc", "hall-pc2.local", "10.0.0.7"] {
+            assert!(!own.has(&host_of(raw).unwrap()), "{raw}");
+        }
     }
 }

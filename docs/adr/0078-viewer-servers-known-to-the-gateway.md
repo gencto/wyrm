@@ -92,7 +92,7 @@ What a client (Studio) builds against. Bodies and answers are canonical CBOR (`a
 - `csr`: one PEM PKCS #10 request, at most 16 KiB, signed by its own key. The key must be P-256. The request's subject, names and extensions are not read.
 - `name`: 1 to 64 characters, no control characters. `port`: 1 to 65535. At most 32 records; one record per key.
 - `names`: 1 to 16. Each is an IP address or a DNS name (letters, digits, `-`; labels of 1 to 63, 253 in all; the last label not a number). The gateway lower-cases them, drops a trailing dot, unwraps an IPv4-mapped address and drops repeats: the record's `names` are the form that counts.
-- Refused names: a wildcard; `localhost` and names below it; loopback, unspecified, multicast, broadcast and IPv6 link-local addresses; every name or address of the broker's own host: what the gateway's certificate names (a wildcard there covers one label), its listen address, the host's addresses and host name, `wyrm-<site>.local`, `tls_names`, and the hosts of `public_url`, `peers.enroll` and the standby. So a computer that runs both the broker and Studio gets no record for its own address: a browser there uses loopback.
+- Refused names: a wildcard; `localhost` and names below it; loopback, unspecified, multicast, broadcast and IPv6 link-local addresses; every name or address of the broker's own host: what the gateway's certificate names (a wildcard there covers one label), its listen address, every address of the host's interfaces, the host's name (its short form alone and as the first label of any name: `<short>`, `<short>.local`, `<short>.<domain>`), `wyrm-<site>.local`, `tls_names`, and the hosts of `public_url`, `peers.enroll` and the standby. So a viewer server on the broker's own computer gets no record for that computer's address or name. A browser there uses loopback; others reach it by a DNS name of its own that points to the computer (an alias such as `views.<domain>`), and the record holds that name.
 - The certificate: `serverAuth` only, CN `viewer:<id>`, `names` as its subject alternative names, valid from one day before to 90 days after the issue. Renew it when less than 30 days are left. Names cannot be edited: a computer with a new address gets a new record.
 - A removed or disabled record gets no certificate and its headers and return address stop at once. A certificate already issued stays valid to its end: nothing revokes it.
 
@@ -105,6 +105,7 @@ Refusals:
 | 400 | `name_refused` + `name: text` | a name the gateway does not vouch for; also at a renewal, when the name has become the broker's own since |
 | 400 | `csr_refused` | not a request, a wrong signature, not a P-256 key |
 | 400 | – | another field is wrong |
+| 503 | `own_names_unknown` | the host's own name or addresses cannot be read: nothing is issued, at a renewal neither; try again |
 | 409 | `viewer_exists` | a record with this key exists |
 | 409 | `too_many_viewers` | 32 records |
 | 404 | – | no such record (admin routes) |

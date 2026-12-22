@@ -104,6 +104,14 @@ pub fn host_addrs() -> Vec<IpAddr> {
     }
 }
 
+/// Every address of this host's interfaces, also those [`host_addrs`] keeps out of the
+/// gateway's certificate, for what must not be taken for this host (ADR 0078 §2). Unlike
+/// there, addresses that cannot be read are an error.
+pub fn own_addrs() -> std::io::Result<Vec<IpAddr>> {
+    let list = if_addrs::get_if_addrs()?;
+    Ok(list.iter().map(if_addrs::Interface::ip).collect())
+}
+
 /// The IPv6 address flags of `/proc/net/if_inet6` (its fifth column, the low byte of the
 /// kernel's `IFA_F_*`) that keep an address out of the certificate: `TEMPORARY` 0x01,
 /// `DADFAILED` 0x08, `DEPRECATED` 0x20, `TENTATIVE` 0x40.

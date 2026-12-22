@@ -2,7 +2,7 @@
 //! the audit of gateway events.
 
 use super::*;
-use wyrm_gateway::viewers::{Issued, ViewerCaError};
+use wyrm_gateway::viewers::{Issued, OwnNames, ViewerCaError};
 
 /// Gateway user management from the command line (`wyrmd user …`). The
 /// stores are locked while wyrmd runs, so this works on a stopped broker;
@@ -537,8 +537,8 @@ impl wyrm_gateway::viewers::ViewerCa for SiteViewerCa {
         })
     }
 
-    fn own_names(&self) -> Vec<String> {
-        own_names(&self.cfg)
+    fn own_names(&self) -> Result<OwnNames, ViewerCaError> {
+        own_names(&self.cfg, HostSelf::read())
     }
 }
 
@@ -550,13 +550,47 @@ fn viewer_refusal(e: wyrm_admin::secret::ViewerCsrError) -> ViewerCaError {
     }
 }
 
+/// What the host tells of itself: its name and the addresses of its interfaces.
+pub(super) struct HostSelf {
+    pub(super) name: Option<String>,
+    pub(super) addrs: std::io::Result<Vec<std::net::IpAddr>>,
+}
+
+impl HostSelf {
+    pub(super) fn read() -> Self {
+        Self {
+            // no `uname` off Unix: the name Windows gives every process
+            name: gateway_tls::hostname().or_else(|| std::env::var("COMPUTERNAME").ok()),
+            addrs: gateway_tls::own_addrs(),
+        }
+    }
+}
+
 /// Every name and address this broker's host (and its standby's) is reached at, as far as
 /// the configuration and the host tell: a certificate for one of them would pass as the
-/// broker's own.
-fn own_names(cfg: &Config) -> Vec<String> {
+/// broker's own. An error when the host does not tell: the list would miss names unnoticed.
+pub(super) fn own_names(cfg: &Config, host: HostSelf) -> Result<OwnNames, ViewerCaError> {
+    let unknown = |why: String| ViewerCaError::OwnUnknown(why);
+    let addrs = host
+        .addrs
+        .map_err(|e| unknown(format!("the host's addresses: {e}")))?;
+    let name = host
+        .name
+        .filter(|n| !n.trim().is_empty())
+        .ok_or_else(|| unknown("the host's name".into()))?;
+    let short = name.trim().split('.').next().unwrap_or_default().to_owned();
+    // as it is, and as the DNS label the gateway's certificate has
+    let label = announce::host_label(&short);
+    let hosts: Vec<String> = [short, label]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect();
+    if hosts.is_empty() {
+        return Err(unknown("the host's name".into()));
+    }
     let mut out = cfg.tls_names.clone();
-    out.extend(gateway_tls::hostname());
-    out.extend(gateway_tls::host_addrs().iter().map(ToString::to_string));
+    out.push(name);
+    out.extend(addrs.iter().map(ToString::to_string));
     out.push(format!("{}.local", announce::site_host(&cfg.site)));
     if let Some(g) = &cfg.gateway {
         // the names `tls: "site_ca"` gives the gateway, `<hostname>.local` among them
@@ -572,7 +606,7 @@ fn own_names(cfg: &Config) -> Vec<String> {
         .chain(cfg.standby.as_ref().map(|s| s.peer.as_str()))
         .chain(pair.as_deref());
     out.extend(endpoints.filter_map(endpoint_host));
-    out
+    Ok(OwnNames { names: out, hosts })
 }
 
 /// The host of `quic/<host>:<port>?…`, `<host>:<port>` or `<host>`, IPv6 without brackets.

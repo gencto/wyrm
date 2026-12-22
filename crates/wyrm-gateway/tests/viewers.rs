@@ -22,7 +22,7 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use wyrm_core::codec::{from_slice, to_vec};
 use wyrm_core::{Status, Value};
-use wyrm_gateway::viewers::{Issued, ViewerCa, ViewerCaError};
+use wyrm_gateway::viewers::{Issued, OwnNames, ViewerCa, ViewerCaError};
 use wyrm_gateway::{
     viewer_request, AuditEvent, ClientAddr, DevicePolicy, Gateway, GatewayConfig, StepUp,
 };
@@ -39,18 +39,19 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// A CA that keeps what it was asked for; `own` are the broker's names.
 struct TestCa {
-    own: Mutex<Vec<String>>,
+    /// `None`: the host does not tell.
+    own: Mutex<Option<Vec<String>>>,
     asked: Mutex<Vec<(String, Vec<String>)>>,
 }
 
 impl TestCa {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            own: Mutex::new(vec![
+            own: Mutex::new(Some(vec![
                 "broker.example".into(),
                 "10.0.0.1".into(),
                 "*.gw.example".into(),
-            ]),
+            ])),
             asked: Mutex::default(),
         })
     }
@@ -76,8 +77,14 @@ impl ViewerCa for TestCa {
         })
     }
 
-    fn own_names(&self) -> Vec<String> {
-        self.own.lock().unwrap().clone()
+    fn own_names(&self) -> Result<OwnNames, ViewerCaError> {
+        let names = self.own.lock().unwrap().clone();
+        names
+            .map(|names| OwnNames {
+                names,
+                hosts: vec!["hall".into()],
+            })
+            .ok_or_else(|| ViewerCaError::OwnUnknown("the host's addresses".into()))
     }
 }
 
@@ -410,10 +417,25 @@ async fn a_viewer_server_is_added_listed_and_renewed() {
     );
     assert_eq!(env.http("POST", &path, None, csr(&key)).await.0, 200);
     // a name the broker has taken since: no further certificate for it
-    env.ca.own.lock().unwrap().push("desk.example".into());
+    let taken =
+        |names: Option<Vec<String>>| std::mem::replace(&mut *env.ca.own.lock().unwrap(), names);
+    let before = taken(Some(vec!["desk.example".into()]));
     let (st, v) = env.http("POST", &path, None, csr(&key)).await;
     assert_eq!((st, code(&v).as_deref()), (400, Some("name_refused")));
-    env.ca.own.lock().unwrap().pop();
+    // the host does not tell its own names: nothing is issued, new or renewed
+    taken(None);
+    let issued = env.ca.asked.lock().unwrap().len();
+    for (st, v) in [
+        env.http("POST", &path, None, csr(&key)).await,
+        env.add_viewer(&admin, &ViewerKey::new(), &["new.example"])
+            .await,
+    ] {
+        assert_eq!((st, code(&v).as_deref()), (503, Some("own_names_unknown")));
+    }
+    assert_eq!(env.ca.asked.lock().unwrap().len(), issued);
+    let (_, all) = env.http("GET", "/api/viewers", Some(&admin), None).await;
+    assert!(matches!(&all, Value::Array(a) if a.len() == 1), "{all:?}");
+    taken(before);
 
     let one = format!("/api/viewers/{id}");
     assert_eq!(env.http("DELETE", &one, Some(&admin), None).await.0, 200);
@@ -478,6 +500,9 @@ async fn a_viewer_server_is_refused() {
         "10.0.0.1",
         "::ffff:10.0.0.1",
         "a.gw.example",
+        "hall",
+        "HALL.local.",
+        "hall.any.example",
         "*.example",
         "localhost",
         "127.0.0.1",

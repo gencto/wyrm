@@ -1411,7 +1411,7 @@ async fn a_viewer_certificate_opens_no_session() {
         ctl: std::sync::Weak::new(),
         cfg: Arc::new(cfg),
     };
-    let own = ca.own_names();
+    let own = ca.own_names().unwrap();
     for name in [
         "10.0.0.1",
         "broker.example",
@@ -1419,11 +1419,59 @@ async fn a_viewer_certificate_opens_no_session() {
         "enroll.example",
         "wyrm-plant.local",
     ] {
-        assert!(own.iter().any(|o| o == name), "{name}: {own:?}");
+        assert!(own.has(name), "{name}: {own:?}");
     }
     // a broker that stops signs nothing
     assert!(ca.issue(&id, &[], &csr).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ADR 0078 §2: what the host tells of itself, an address the gateway's certificate leaves
+/// out as well; a host that does not tell is an error, not a shorter list.
+#[test]
+fn own_names_of_the_host() {
+    use wyrm_gateway::viewers::ViewerCaError;
+    let cfg = Config::from_json5(r#"{ site: "plant" }"#).unwrap();
+    let host = |name: Option<&str>, addrs: std::io::Result<Vec<&str>>| HostSelf {
+        name: name.map(str::to_owned),
+        addrs: addrs.map(|l| l.iter().map(|a| a.parse().unwrap()).collect()),
+    };
+    let own = own_names(
+        &cfg,
+        host(
+            Some("Hall_PC.corp.example"),
+            Ok(vec!["2001:db8::abcd", "10.0.0.5"]),
+        ),
+    )
+    .unwrap();
+    for name in [
+        "2001:db8::abcd",
+        "10.0.0.5",
+        "hall-pc",
+        "hall-pc.local",
+        "hall-pc.other.example",
+        "wyrm-plant.local",
+    ] {
+        assert!(own.has(name), "{name}: {own:?}");
+    }
+    assert!(!own.has("views.corp.example") && !own.has("10.0.0.6"));
+    // every address of the interfaces, those `host_addrs` drops too
+    let all = crate::gateway_tls::own_addrs().unwrap();
+    assert!(all.iter().any(std::net::IpAddr::is_loopback), "{all:?}");
+    for a in crate::gateway_tls::host_addrs() {
+        assert!(all.contains(&a), "{a}");
+    }
+    let failed = || Err(std::io::Error::other("no interfaces"));
+    for h in [
+        host(Some("hall"), failed()),
+        host(None, Ok(vec!["10.0.0.5"])),
+        host(Some(" "), Ok(vec!["10.0.0.5"])),
+    ] {
+        assert!(matches!(
+            own_names(&cfg, h),
+            Err(ViewerCaError::OwnUnknown(_))
+        ));
+    }
 }
 
 /// The host of an endpoint, of `host:port` and of a bare host.
