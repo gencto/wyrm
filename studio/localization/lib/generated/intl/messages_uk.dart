@@ -2159,7 +2159,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "З нею файл відкривається на будь-якому брокері. Без неї приватні дані запечатуються для цього сайту й відкриваються лише на брокері з його ключами. Studio її не зберігає.",
     ),
     "bakPassphraseNote": MessageLookupByLibrary.simpleMessage(
-      "Запечатує ключі, секрети й секрети лінків (Argon2id). Без неї ключі не потрапляють у файл, а секрети лінків запечатуються для цього сайту. Studio її не зберігає.",
+      "Запечатує ключі, секрети й секрети лінків (Argon2id). Без неї ключі не потрапляють у файл, а сам файл відкривається лише на брокері з ключами цього сайту. Studio її не зберігає.",
     ),
     "bakPassphraseShort": m43,
     "bakProgressSub": MessageLookupByLibrary.simpleMessage(

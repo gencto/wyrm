@@ -12576,10 +12576,10 @@ class S {
     );
   }
 
-  /// `Seals Keys and secrets and the links' secrets (Argon2id). Without it the keys stay out and link secrets are sealed for this site. Studio never stores it.`
+  /// `Seals Keys and secrets and the links' secrets (Argon2id). Without it the keys stay out, and the file opens only on a broker with this site's keys. Studio never stores it.`
   String get bakPassphraseNote {
     return Intl.message(
-      'Seals Keys and secrets and the links\' secrets (Argon2id). Without it the keys stay out and link secrets are sealed for this site. Studio never stores it.',
+      'Seals Keys and secrets and the links\' secrets (Argon2id). Without it the keys stay out, and the file opens only on a broker with this site\'s keys. Studio never stores it.',
       name: 'bakPassphraseNote',
       desc: '',
       args: [],

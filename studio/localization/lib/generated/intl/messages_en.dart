@@ -2146,7 +2146,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "With it the file opens on any broker. Without it Private data is sealed for this site and opens only on a broker with its keys. Studio never stores it.",
     ),
     "bakPassphraseNote": MessageLookupByLibrary.simpleMessage(
-      "Seals Keys and secrets and the links\' secrets (Argon2id). Without it the keys stay out and link secrets are sealed for this site. Studio never stores it.",
+      "Seals Keys and secrets and the links\' secrets (Argon2id). Without it the keys stay out, and the file opens only on a broker with this site\'s keys. Studio never stores it.",
     ),
     "bakPassphraseShort": m43,
     "bakProgressSub": MessageLookupByLibrary.simpleMessage(
