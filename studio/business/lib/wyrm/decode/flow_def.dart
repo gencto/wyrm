@@ -152,7 +152,7 @@ FlowRead _read(String id, Value def) {
         };
         switch (ends) {
           case (final a?, final b?):
-            edges.add(_edgeOf(a, b, blocks));
+            edges.add(edgeOfEnds(a, b, (id) => blocks[id]));
           default:
             throw _Bad('edges[$n]', 'not <node>.<port>');
         }
@@ -240,13 +240,16 @@ PortEnd? portEndOf(String? s) {
       : PortEnd(s.substring(0, i), s.substring(i + 1));
 }
 
-/// The edge from [a] to [b]. An end written `<node>/<n>.<port>` whose
-/// `<node>` is an instance of [blocks] made once per item (`each`, spec 06
-/// 0.2.47) is the port of its copy `n`: the edge keeps the instance as its
-/// block and the copy's number beside it. Any other end stays as written.
-FlowEdge _edgeOf(PortEnd a, PortEnd b, Map<String, FlowBlock> blocks) {
-  final from = _copyEndOf(a.block, blocks);
-  final to = _copyEndOf(b.block, blocks);
+/// The edge from [a] to [b], ends as a definition names them (an edge, a
+/// custom block's `to` and `from`). An end written `<node>/<n>.<port>`
+/// whose `<node>` is an instance among the nodes of its level ([block], by
+/// id) made once per item (`each`, spec 06 0.2.47) is the port of its copy
+/// `n`: the edge keeps the instance as its block and the copy's number
+/// beside it ([FlowEdge.writtenSource] gives the end back). Any other end
+/// stays as written.
+FlowEdge edgeOfEnds(PortEnd a, PortEnd b, FlowBlock? Function(String) block) {
+  final from = _copyEndOf(a.block, block);
+  final to = _copyEndOf(b.block, block);
   return FlowEdge(
     from: from?.node ?? a.block,
     fromPort: a.port,
@@ -267,13 +270,13 @@ final class _CopyEnd {
 
 /// The copy [id] names (`<node>/<n>`, `n` a decimal number as the engine
 /// writes it: no sign, no leading zero) of an instance with `each` among
-/// [blocks]; null for any other id.
-_CopyEnd? _copyEndOf(String id, Map<String, FlowBlock> blocks) {
+/// the nodes [block] finds; null for any other id.
+_CopyEnd? _copyEndOf(String id, FlowBlock? Function(String) block) {
   final cut = id.indexOf('/');
   if (cut <= 0) {
     return null;
   }
-  final node = blocks[id.substring(0, cut)];
+  final node = block(id.substring(0, cut));
   final n = id.substring(cut + 1);
   if (node == null ||
       node.type is! CustomType ||
