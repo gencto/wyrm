@@ -104,7 +104,7 @@ pub fn viewer_request(
     ]))
 }
 
-/// The one value of header `name`; `None` for none, several or one that is not text.
+/// The value of header `name` when it is there once and is text.
 fn one<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut all = h.get_all(name).iter();
     let v = all.next()?;

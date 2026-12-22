@@ -275,7 +275,7 @@ impl Cuts {
     }
 }
 
-/// `token` is one of a session for one project, live or not.
+/// `token` has the form of a session for one project; whether one lives is not asked.
 pub(crate) fn is_cut_token(token: &str) -> bool {
     token.starts_with(PREFIX)
 }
