@@ -32,7 +32,7 @@ What a link can do today:
       const KIND: &'static str;
       const VERSION: &'static str;
       /// Check the target's params before anything connects; an unknown key is an error.
-      fn check(cfg: &Map) -> Result<(), String>;
+      fn check(cfg: &Map) -> Result<(), ParamError>;
       /// Open and authenticate (TCP or TLS through the host), with the secret from Set Password.
       fn connect(net: &mut dyn Host, cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError>;
       /// Create the table, index or bucket if the parameters allow; safe to repeat.
