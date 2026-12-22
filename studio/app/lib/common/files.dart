@@ -165,6 +165,14 @@ String? safeFileName(String name) {
   return last;
 }
 
+/// The folder the user chose, as a path. The picker answers with a URI; one
+/// that is no file (Android's `content://`) has no path to write by, and is
+/// as no choice.
+Future<String?> _pickedDirectory(String? dialogTitle) async {
+  final uri = await FilePicker.pickDirectory(dialogTitle: dialogTitle);
+  return uri != null && uri.isScheme('file') ? uri.toFilePath() : null;
+}
+
 /// Asks for a folder and opens a file for `<folder>/<name>` in it. [name]
 /// goes through [safeFileName]; one that is refused becomes [fallback]. A
 /// file of that name is never replaced: the new one gets ` (2)`, ` (3)`, …
@@ -177,7 +185,7 @@ Future<SavingFile?> saveInto(
 }) async {
   final dir = await switch (directoryPicker) {
     final pick? => pick(dialogTitle),
-    null => FilePicker.getDirectoryPath(dialogTitle: dialogTitle),
+    null => _pickedDirectory(dialogTitle),
   };
   if (dir == null) {
     return null;
