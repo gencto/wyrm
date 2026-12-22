@@ -222,7 +222,9 @@ async fn two_brokers_over_quic() {
         let p = wyrm_gateway::Principal {
             name: format!("{role}1"),
             roles: vec![role.to_owned()],
-            grants: wyrm_gateway::RoleTable::default().grants("central", &[role.to_owned()]),
+            rights: wyrm_gateway::RoleTable::default()
+                .grants("central", &[role.to_owned()])
+                .into(),
             claims: wyrm_gateway::SessionClaims {
                 sub: format!("{role}1"),
                 roles: vec![role.to_owned()],

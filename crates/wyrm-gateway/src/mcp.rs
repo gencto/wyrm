@@ -52,8 +52,14 @@ impl InGateway {
         Me {
             sub: p.name.clone(),
             roles: p.roles.clone(),
-            grants: p.grants.list.iter().map(|g| (g.k.clone(), g.p)).collect(),
-            max: p.grants.max,
+            grants: p
+                .rights
+                .role_grants()
+                .list
+                .iter()
+                .map(|g| (g.k.clone(), g.p))
+                .collect(),
+            max: p.rights.max(),
             exp: p.claims.exp,
             site: self.st.gw.site().to_owned(),
         }

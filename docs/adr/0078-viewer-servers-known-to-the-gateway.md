@@ -160,7 +160,7 @@ A header pair that does not hold (unknown, removed or disabled record, wrong key
 
 - `project`: 1 to 128 characters, no control characters; shown in `/api/me` and the audit, checked against nothing.
 - `keys`: 1 to 512, each at most 512 bytes, the body at most 128 KiB. A key is a node, `wy/<site>/<section>/…` with `<site>` this site or a site below it, or `<node>/**` for the node and all below it. `<node>` holds no `*`, no `$` and no `~` segment; `wy/<site>/**` is refused (name the section).
-- A node key covers the node itself: its meta, value, history, `~set`, its actions. It covers no child. `list` and `children` answer only children that are covered.
+- A node key covers the node itself: its meta, value, history, `~set`, its actions. It covers no child. `list` and `children` answer only children that are covered; the meta of a covered node still names its children, as it does for any role.
 - `write` (default `false`): `true` = up to `write`, else `read`. Never `config`. Keys in the section `sys` stay at `read`.
 - The rights at each request are the lower of the person's roles now and this cut, on the real key: a cut on a site below gives nothing on this site. Roles taken away shrink the session, roles given later widen it only inside the cut.
 - `exp` = the earlier of 12 h from now and the end of the session it came from. It also ends with that session: password changed, signed out everywhere, account disabled or removed, device removed. A stop of the gateway ends it too (it is kept in memory only): the tab is opened again.

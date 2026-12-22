@@ -56,7 +56,7 @@ mod decode;
 mod op;
 
 use crate::http::{bearer, ApiError, AppState};
-use crate::{AuditEvent, Gateway, Grants, Principal, Refusal};
+use crate::{AuditEvent, Gateway, Principal, Refusal, Rights};
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -107,13 +107,14 @@ pub(crate) async fn upgrade(
 ) -> Response {
     let p = match query_ticket(&uri) {
         Some(t) => st.gw.redeem_ticket(&t),
-        None => bearer(&headers).and_then(|t| st.gw.authenticate(&t)),
+        None => bearer(&headers).and_then(|t| st.gw.authenticate_any(&t)),
     };
     let Some(p) = p else {
         return ApiError::unauthenticated().into_response();
     };
-    // a ticket is made for a person alone; a bearer is checked here (ADR 0049)
-    if !p.is_person() {
+    // a ticket is made for a person alone, or for a session for one project a person made
+    // (ADR 0078); a bearer is checked here (ADR 0049)
+    if !p.opens_socket() {
         return ApiError::not_a_person().into_response();
     }
     if let Err(e) = crate::http::has_role(&st.gw, &p) {
@@ -211,7 +212,7 @@ impl Conn {
             .map_err(|_| ClientError::new(Status::InvalidMessage, "the task record is not CBOR"))?;
         let plan = Plan::parse(&doc, site).map_err(refused)?;
         let sign = plan
-            .select(&ask, |k| p.grants.perm(&self.gw.as_own(k)))
+            .select(&ask, |k| p.rights.perm(&self.gw, k))
             .map_err(refused)?;
         // a step at `config` is a config change: the step-up holds before any token is signed
         // (security review of PR 86, item 1)
@@ -275,7 +276,7 @@ struct Conn {
     /// The sessions of the `list` and `subscribe` streams ([`crate::pool`]).
     streams: Arc<crate::pool::Pool>,
     out: mpsc::Sender<Out>,
-    grants: watch::Sender<Arc<Grants>>,
+    grants: watch::Sender<Arc<Rights>>,
     inflight: Arc<Semaphore>,
     /// A person's own login over a person's transport (see [`serve_frames`]).
     human: bool,
@@ -409,13 +410,12 @@ pub(crate) async fn serve_frames<St, Si>(
         session: st.session.clone(),
         streams: st.streams.clone(),
         out: out_tx.clone(),
-        grants: watch::channel(Arc::new(p.grants.clone())).0,
+        grants: watch::channel(Arc::new(p.rights.clone())).0,
         inflight: Arc::new(Semaphore::new(MAX_INFLIGHT)),
         human: transport_human && p.is_person(),
         me: watch::channel(None).0,
     });
-    let claims = p.claims.clone();
-    let left = Duration::from_secs(claims.exp.saturating_sub(wyrm_core::clock::now_s()));
+    let left = Duration::from_secs(p.claims.exp.saturating_sub(wyrm_core::clock::now_s()));
     let expiry = tokio::time::sleep(left);
     tokio::pin!(expiry);
     let mut recheck = tokio::time::interval(st.gw.cfg.recheck);
@@ -437,10 +437,10 @@ pub(crate) async fn serve_frames<St, Si>(
                 Some(WsIn::Other) => {}
             },
             _ = &mut expiry => break Some((4001, "session expired")),
-            _ = recheck.tick() => match conn.gw.resolve(claims.clone()) {
+            _ = recheck.tick() => match conn.gw.again(&p) {
                 Some(np) => {
                     conn.update_me(&np);
-                    conn.update_grants(np.grants);
+                    conn.update_grants(np.rights);
                 }
                 None => break Some((4001, "session revoked")),
             },
@@ -471,7 +471,7 @@ impl Conn {
         let _ = self.out.send(Out::Frame(v)).await;
     }
 
-    fn update_grants(&self, g: Grants) {
+    fn update_grants(&self, g: Rights) {
         self.grants.send_if_modified(|cur| {
             if **cur == g {
                 false
@@ -516,7 +516,7 @@ impl Conn {
             }
         };
         // Current roles and state of the user, not those at login.
-        let Some(p) = self.gw.resolve(login.claims.clone()) else {
+        let Some(p) = self.gw.again(login) else {
             self.send(err_frame(
                 req.id,
                 Status::PermissionDenied.code(),
@@ -525,7 +525,7 @@ impl Conn {
             .await;
             return false;
         };
-        self.update_grants(p.grants.clone());
+        self.update_grants(p.rights.clone());
         let Req { id, key, op } = req;
         let name = op.name();
         let (right, run) = op.route();
@@ -561,17 +561,26 @@ impl Conn {
             // at a watch key, as reading the point it records (ADR 0020, the DSA double
             // check), else as its Get History; elsewhere as reading the point's value
             if !key.starts_with(&format!("wy/{}/sys/history/", self.gw.site())) {
-                return p.grants.perm(&format!("{own}/~val")) >= Perm::Read;
+                return p.rights.perm(&self.gw, &format!("{key}/~val")) >= Perm::Read;
             }
             let sites = self.gw.sites.borrow().clone();
             match crate::overlay::point_of(&sites, &key) {
+                // a session for one project names both
                 Some(point) => {
-                    p.grants.perm(&format!("{}/~val", self.gw.as_own(point))) >= Perm::Read
+                    p.rights.perm(&self.gw, &format!("{point}/~val")) >= Perm::Read
+                        && p.rights.cut_level(&key) >= Perm::Read
                 }
-                None => p.grants.perm(&format!("{own}/~act/get_history")) >= Perm::Config,
+                None => p.rights.perm(&self.gw, &format!("{key}/~act/get_history")) >= Perm::Config,
             }
         };
-        if !op::allowed(&right, &p.grants, &own, history) {
+        let held = op::allowed(
+            &right,
+            &key,
+            |k| p.rights.perm(&self.gw, k),
+            |k, need| p.rights.any(&self.gw, k, need),
+            history,
+        );
+        if !held {
             self.send(self.deny(&p, id, name, &key)).await;
             return true;
         }
@@ -708,7 +717,7 @@ impl Conn {
         let at_config = match once {
             Once::Set(value) => {
                 what.insert("value".to_owned(), value.clone());
-                p.grants.perm(&format!("{own}/~set")) >= Perm::Config
+                p.rights.perm(&self.gw, &format!("{key}/~set")) >= Perm::Config
                     && match c.meta(key).await {
                         Ok(m) => m.writable == Some(wyrm_core::meta::Writable::Config),
                         Err(_) => true,
@@ -725,7 +734,10 @@ impl Conn {
                 let deploy =
                     call.action == "deploy" && own == format!("wy/{}/dataflows", self.gw.site());
                 deploy
-                    || (p.grants.perm(&format!("{own}/~act/{}", call.action)) >= Perm::Config
+                    || (p
+                        .rights
+                        .perm(&self.gw, &format!("{key}/~act/{}", call.action))
+                        >= Perm::Config
                         && match c.meta_expanded(key).await {
                             Ok(m) => m
                                 .actions
@@ -776,9 +788,10 @@ impl Conn {
                 Ok(kids) => {
                     let g = self.grants.borrow().clone();
                     let sites = self.gw.sites.borrow().clone();
+                    let own = self.gw.as_own(&key);
                     let kids = kids
                         .into_iter()
-                        .filter(|k| visible_child(&g, &self.gw.as_own(&key), &k.name))
+                        .filter(|k| visible_child(&g, &own, &key, &k.name))
                         .map(|k| child_value(&laid(&sites, &key, k)))
                         .collect();
                     ok_frame(id, Some(Value::Array(kids)))
@@ -896,7 +909,7 @@ impl Conn {
                     let parent = self.gw.as_own(&key);
                     for c in kids.values() {
                         let k = format!("{}/{}", key, c.name);
-                        if sites.get(&k) != new.get(&k) && visible_child(&g, &parent, &c.name) {
+                        if sites.get(&k) != new.get(&k) && visible_child(&g, &parent, &key, &c.name) {
                             let ev = event_frame(id, "changed", child_fields(&laid(&new, &key, c.clone())));
                             if self.out.send(Out::Frame(ev)).await.is_err() {
                                 return;
@@ -921,7 +934,7 @@ impl Conn {
             }
             let g = grants.borrow().clone();
             let parent = self.gw.as_own(&key);
-            let see = |name: &str| visible_child(&g, &parent, name);
+            let see = |name: &str| visible_child(&g, &parent, &key, name);
             let lay = |c: Child| laid(&sites, &key, c);
             let ev = match ev {
                 ListEvent::Refreshed(kids) => {
@@ -994,7 +1007,7 @@ impl Conn {
 /// filter can run. `None`: the stream may bring keys of any site (a test's stream).
 fn value_filter(
     gw: &Arc<Gateway>,
-    grants: &watch::Sender<Arc<Grants>>,
+    grants: &watch::Sender<Arc<Rights>>,
     pattern: Option<&str>,
 ) -> (Recheck, impl Fn(&str) -> bool + Send + Sync + 'static) {
     // A pattern names its site (`check_key`), so every key of its stream is of that site.
@@ -1023,7 +1036,7 @@ thread_local! {
 /// client stream buffers a value, with the grants of that moment.
 fn read_filter(
     gw: Arc<Gateway>,
-    grants: watch::Receiver<Arc<Grants>>,
+    grants: watch::Receiver<Arc<Rights>>,
 ) -> impl Fn(&str) -> bool + Send + Sync + 'static {
     move |key: &str| {
         let fresh = || may_read(&gw, &grants.borrow(), key, &mut String::new());
@@ -1043,11 +1056,12 @@ fn read_filter(
 
 /// The user may read the value of the node `key` (the first grant matching this very
 /// key). `own` is a buffer for the key the grants are asked about; what it held is lost.
-fn may_read(gw: &Gateway, g: &Grants, key: &str, own: &mut String) -> bool {
+fn may_read(gw: &Gateway, g: &Rights, key: &str, own: &mut String) -> bool {
     own.clear();
     gw.as_own_into(key, own);
     own.push_str("/~val");
-    g.perm(own) >= Perm::Read
+    // the cut of a session for one project is asked about the node: the same for its value
+    g.perm_as(own, key) >= Perm::Read
 }
 
 /// When the pump of a `subscribe` checks a value's rights again. The stream's filter
@@ -1064,7 +1078,7 @@ fn may_read(gw: &Gateway, g: &Grants, key: &str, own: &mut String) -> bool {
 /// can still be pushed after the pump saw the buffer empty, and nothing tells the pump
 /// when the last such value is in.
 struct Recheck {
-    grants: watch::Receiver<Arc<Grants>>,
+    grants: watch::Receiver<Arc<Rights>>,
     /// [`Gateway::sites_gen`] when the stream began; `None` for a stream of this site's
     /// keys, which the downstream sites do not concern.
     sites: Option<u64>,
@@ -1194,8 +1208,12 @@ where
     true
 }
 
-fn visible_child(g: &Grants, parent: &str, name: &str) -> bool {
-    g.perm(&format!("{parent}/{name}/~meta")) >= Perm::List
+/// `own`: `parent` as the own site's key.
+fn visible_child(g: &Rights, own: &str, parent: &str, name: &str) -> bool {
+    g.perm_as(
+        &format!("{own}/{name}/~meta"),
+        &format!("{parent}/{name}/~meta"),
+    ) >= Perm::List
 }
 
 /// `wy/<site>` or below; a valid key expression; no `~` segments; no
@@ -1333,7 +1351,7 @@ fn laid(sites: &crate::overlay::Sites, parent: &str, mut c: Child) -> Child {
 /// its own tests and measurements (`tests/frame_path.rs`, docs/backlog.md §14).
 #[cfg(feature = "testkit")]
 pub mod testkit {
-    use super::{mpsc, watch, Arc, Gateway, Grants, Out, ValEvent, WsOut, OUT_QUEUE};
+    use super::{mpsc, watch, Arc, Gateway, Out, Rights, ValEvent, WsOut, OUT_QUEUE};
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1424,7 +1442,7 @@ pub mod testkit {
 
     /// The rights check of one sample: `grants` let the user read the value of `key`.
     /// `own` is the buffer the value path keeps for it.
-    pub fn may_read(gw: &Gateway, grants: &Grants, key: &str, own: &mut String) -> bool {
+    pub fn may_read(gw: &Gateway, grants: &Rights, key: &str, own: &mut String) -> bool {
         super::may_read(gw, grants, key, own)
     }
 
@@ -1436,7 +1454,7 @@ pub mod testkit {
         /// stream.
         pub feed: Callback<ZSample>,
         /// The connection's grants: a send is what a re-read of the user does.
-        pub grants: watch::Sender<Arc<Grants>>,
+        pub grants: watch::Sender<Arc<Rights>>,
         /// To run to the end of the stream: every event the grants allow goes as a frame
         /// through the connection's queue and its writer task to the wire. `false`: the
         /// writer task did not end by itself.
@@ -1444,7 +1462,7 @@ pub mod testkit {
     }
 
     /// [`Served`] of stream `id` for a user with `grants`, its frames to `wire`.
-    pub fn serve_values(gw: Arc<Gateway>, grants: Grants, id: u64, wire: Arc<Wire>) -> Served {
+    pub fn serve_values(gw: Arc<Gateway>, grants: Rights, id: u64, wire: Arc<Wire>) -> Served {
         let (tx, _) = watch::channel(Arc::new(grants));
         let (recheck, filter) = super::value_filter(&gw, &tx, None);
         let (feed, mut stream) = wyrm_client::testkit::value_stream_filtered(filter);
@@ -1466,6 +1484,7 @@ pub mod testkit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Grants;
     use std::pin::Pin;
     use std::task::{Context, Poll};
     use wyrm_core::ptok::Grant;
@@ -1680,9 +1699,10 @@ mod tests {
         let mut own = "wy/a/key/longer/than/any/of/the/keys/below/~val".repeat(4);
         let (mut allowed, mut denied) = (0, 0);
         for g in &sets {
+            let rights = Rights::from(g.clone());
             for key in keys {
                 let want = old(g, key);
-                assert_eq!(may_read(&gw, g, key, &mut own), want, "{key} {g:?}");
+                assert_eq!(may_read(&gw, &rights, key, &mut own), want, "{key} {g:?}");
                 let mut into = "left".to_owned();
                 gw.as_own_into(key, &mut into);
                 assert_eq!(into, format!("left{}", gw.as_own(key)));
@@ -1708,7 +1728,7 @@ mod tests {
     fn a_change_of_sites_concerns_the_streams_of_downstream_sites() {
         let (gw, dir) = bare_gateway("recheck-sites");
         gw.set_downstream_sites(vec!["edge".into()]);
-        let (tx, _) = watch::channel(Arc::new(Grants::new(vec![])));
+        let (tx, _) = watch::channel(Arc::new(Grants::new(vec![]).into()));
         let (mut own, _) = value_filter(&gw, &tx, Some("wy/s/downstream/**"));
         let (mut edge, _) = value_filter(&gw, &tx, Some("wy/edge/downstream/**"));
         let (mut any, _) = value_filter(&gw, &tx, None);
@@ -1719,7 +1739,7 @@ mod tests {
             "this site's keys: the sites do not concern them"
         );
         assert!(edge.needed(&gw) && any.needed(&gw));
-        tx.send_replace(Arc::new(Grants::new(vec![])));
+        tx.send_replace(Arc::new(Grants::new(vec![]).into()));
         assert!(own.needed(&gw), "the grants concern every stream");
         let _ = std::fs::remove_dir_all(&dir);
     }

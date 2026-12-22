@@ -26,6 +26,7 @@
 
 pub mod approve;
 mod client;
+mod cut;
 pub mod devices;
 mod http;
 mod limit;
@@ -46,6 +47,7 @@ pub mod viewers;
 pub mod ws;
 
 pub use client::{viewer_request, ClientAddr};
+pub use cut::{Cut, Rights};
 pub use devices::{DevicePolicy, StepUp};
 pub use oauth::McpConfig;
 pub use roles::{with_grant, Grants, RoleTable};
@@ -189,6 +191,9 @@ pub struct UserTokens {
     grants: Vec<wyrm_core::ptok::Grant>,
     max: Perm,
     downstream: Vec<String>,
+    /// Of a session for one project: a token gives no more than it, and an action token
+    /// says that the caller has no right on any other key.
+    cut: Option<Arc<Cut>>,
 }
 
 impl UserTokens {
@@ -226,6 +231,10 @@ impl UserTokens {
         if site != self.site && !self.downstream.iter().any(|d| d == site) {
             return None;
         }
+        // a session for one project approves nothing
+        if self.cut.is_some() {
+            return None;
+        }
         self.for_site(site)
             .max(level.min(self.max))
             .ttl(approve::APPROVAL_TTL)
@@ -253,9 +262,17 @@ impl Refusal {
 impl wyrm_client::TokenSource for UserTokens {
     fn token(&self, key: &str) -> Option<Vec<u8>> {
         let site = key.strip_prefix("wy/")?.split('/').next()?;
-        (site == self.site || self.downstream.iter().any(|d| d == site))
-            .then(|| self.for_site(site).token(key))
-            .flatten()
+        if site != self.site && !self.downstream.iter().any(|d| d == site) {
+            return None;
+        }
+        let tokens = self.for_site(site);
+        let Some(cut) = &self.cut else {
+            return tokens.token(key);
+        };
+        match cut.level(key) {
+            Perm::None => None,
+            level => tokens.max(self.max.min(level)).auth(Vec::new()).token(key),
+        }
     }
 }
 
@@ -407,6 +424,15 @@ pub enum AuditEvent {
         viewer: String,
         change: &'static str,
     },
+    /// A session for one project (ADR 0078) was `created` or `ended` by its tab.
+    ViewerSession {
+        user: String,
+        project: String,
+        keys: usize,
+        write: bool,
+        change: &'static str,
+        ip: ClientAddr,
+    },
 }
 
 type AuditHook = Arc<dyn Fn(AuditEvent) + Send + Sync>;
@@ -416,7 +442,8 @@ type AuditHook = Arc<dyn Fn(AuditEvent) + Send + Sync>;
 pub struct Principal {
     pub name: String,
     pub roles: Vec<String>,
-    pub grants: Grants,
+    /// What the session may do: the roles' grants, narrowed for a session of one project.
+    pub rights: Rights,
     pub claims: SessionClaims,
 }
 
@@ -492,6 +519,8 @@ pub struct Gateway {
     pub(crate) signin: signin::State,
     /// The site's CA for viewer servers (ADR 0078), given by the broker.
     viewer_ca: RwLock<Option<Arc<dyn viewers::ViewerCa>>>,
+    /// The sessions for one project (ADR 0078).
+    cuts: cut::Cuts,
 }
 
 /// What the gateway reads from the certificate it serves.
@@ -672,6 +701,7 @@ impl Gateway {
             setup: Mutex::new(()),
             setup_unreadable: AtomicBool::new(false),
             viewer_ca: RwLock::new(None),
+            cuts: cut::Cuts::default(),
             cfg,
         });
         gw.seed_sign_in()?;
@@ -726,9 +756,9 @@ impl Gateway {
         self.ticket_for(p, session)
     }
 
-    /// A ticket for `p`, the principal of `session`; `None` unless `p` is a person.
+    /// A ticket for `p`, the principal of `session`; `None` unless `p` opens a socket.
     pub(crate) fn ticket_for(&self, p: Principal, session: &str) -> Option<(String, u64)> {
-        if !p.is_person() {
+        if !p.opens_socket() {
             return None;
         }
         let now = wyrm_core::clock::now_s();
@@ -771,7 +801,8 @@ impl Gateway {
         if wyrm_core::clock::now_s() >= k.exp {
             return None;
         }
-        self.authenticate(&k.session).filter(Principal::is_person)
+        self.authenticate_any(&k.session)
+            .filter(Principal::opens_socket)
     }
 
     pub fn site(&self) -> &str {
@@ -821,6 +852,7 @@ impl Gateway {
                 Value::Map(std::collections::BTreeMap::from([
                     ("me_stream".to_owned(), Value::Bool(true)),
                     ("viewers".to_owned(), Value::Bool(self.viewers_on())),
+                    ("viewer_session".to_owned(), Value::Bool(true)),
                 ])),
             ),
             (
@@ -1553,6 +1585,10 @@ impl Gateway {
     }
 
     pub(crate) fn resolve(&self, claims: SessionClaims) -> Option<Principal> {
+        // never the claims of a full session (ADR 0078)
+        if claims.amr == Amr::Viewer {
+            return None;
+        }
         let now = wyrm_core::clock::now_s();
         let u = {
             let store = self.store();
@@ -1580,7 +1616,7 @@ impl Gateway {
         let roles = u.roles_at(now);
         Some(Principal {
             name: claims.sub.clone(),
-            grants: self.grants_of(&roles),
+            rights: self.grants_of(&roles).into(),
             roles,
             claims,
         })
@@ -1646,28 +1682,29 @@ impl Gateway {
     /// token (a sink query of an action at `write`, say) gets none from it.
     pub fn tokens_for(&self, p: &Principal) -> UserTokens {
         let max = if self.step_up_on() && !self.confirmed(p) {
-            p.grants.max.min(Perm::Write)
+            p.rights.max().min(Perm::Write)
         } else {
-            p.grants.max
+            p.rights.max()
         };
         UserTokens {
             site: self.cfg.site.clone(),
             signing: self.signing.clone(),
             sub: format!("user:{}", p.name),
-            grants: p.grants.list.clone(),
+            grants: p.rights.role_grants().list.clone(),
             max,
             downstream: self
                 .downstream_sites
                 .read()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone(),
+            cut: p.rights.cut().cloned(),
         }
     }
 
     /// May `p` manage users: `config` on all of `wy/<site>/sys/**`.
     pub fn is_admin(&self, p: &Principal) -> bool {
-        p.grants
-            .covers(&format!("wy/{}/sys/**", self.cfg.site), Perm::Config)
+        p.rights
+            .covers(self, &format!("wy/{}/sys/**", self.cfg.site), Perm::Config)
     }
 
     /// Serve until `shutdown` resolves. Binds `cfg.listen` (see

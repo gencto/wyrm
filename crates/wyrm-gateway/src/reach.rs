@@ -2,15 +2,15 @@
 //! `reach` of `GET /api/me` and of the WebSocket `me` stream.
 //!
 //! The answer comes from the same functions the proxy checks a request with:
-//! [`Grants::any`] (some part of the section, as a `subscribe` of a pattern) and
-//! [`Grants::covers`] (all of it), on the section's key as the own site's
+//! [`Rights::any`] (some part of the section, as a `subscribe` of a pattern) and
+//! [`Rights::covers`] (all of it), on the section's key as the own site's
 //! ([`crate::Gateway::as_own`]). A downstream site is checked as the own site, so one
 //! answer per section holds for the own site and for every downstream site the
 //! gateway reaches. A cap that the gateway does not hold (a downstream broker's
 //! `allow_config`, the level of each action) is not in it: a client still tries
 //! and shows the refusal.
 
-use crate::{Gateway, Grants};
+use crate::{Gateway, Rights};
 use std::collections::BTreeMap;
 use wyrm_core::{Perm, Value};
 
@@ -44,13 +44,21 @@ pub struct SectionReach {
 pub struct Reach(pub BTreeMap<Section, SectionReach>);
 
 impl Reach {
-    /// The reach of `grants` on the site `site`, the key of each section taken as the
-    /// proxy takes a request's key (`own` maps it to the own site's key).
-    pub fn of(grants: &Grants, site: &str, own: impl Fn(&str) -> String) -> Self {
+    /// The reach on `sites`: `any` and `covers` answer for the key of a section of one of
+    /// them, as the proxy asks for a request's key. `any` of a section is the highest over
+    /// the sites, `all` the lowest.
+    fn of(
+        sites: &[&str],
+        any: impl Fn(&str, Perm) -> bool,
+        covers: impl Fn(&str, Perm) -> bool,
+    ) -> Self {
         let sections = Section::ALL
             .iter()
             .map(|s| {
-                let key = own(&format!("wy/{site}/{}/**", s.name()));
+                let keys: Vec<String> = sites
+                    .iter()
+                    .map(|site| format!("wy/{site}/{}/**", s.name()))
+                    .collect();
                 let highest = |holds: &dyn Fn(Perm) -> bool| {
                     LEVELS
                         .iter()
@@ -59,8 +67,8 @@ impl Reach {
                         .unwrap_or(Perm::None)
                 };
                 let reach = SectionReach {
-                    any: highest(&|p| grants.any(&key, p)),
-                    all: highest(&|p| grants.covers(&key, p)),
+                    any: highest(&|p| keys.iter().any(|k| any(k, p))),
+                    all: highest(&|p| keys.iter().all(|k| covers(k, p))),
                 };
                 (*s, reach)
             })
@@ -94,21 +102,37 @@ impl Reach {
 }
 
 impl Gateway {
-    /// What `grants` reach on this gateway's site, and through it on every downstream
-    /// site (see the module doc).
-    pub fn reach(&self, grants: &Grants) -> Reach {
-        Reach::of(grants, self.site(), |k| self.as_own(k))
+    /// What `rights` reach on this gateway's site, and through it on every downstream
+    /// site (see the module doc). The keys of a session for one project name their site, so
+    /// its answer is over all of them.
+    pub fn reach(&self, rights: &Rights) -> Reach {
+        let below = if rights.cut().is_some() {
+            self.downstream_sites
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+        } else {
+            Vec::new()
+        };
+        let sites: Vec<&str> = std::iter::once(self.site())
+            .chain(below.iter().map(String::as_str))
+            .collect();
+        Reach::of(
+            &sites,
+            |k, p| rights.any(self, k, p),
+            |k, p| rights.covers(self, k, p),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RoleTable;
+    use crate::{Grants, RoleTable};
     use wyrm_core::ptok::Grant;
 
     fn reach(g: &Grants) -> Reach {
-        Reach::of(g, "s", str::to_owned)
+        Reach::of(&["s"], |k, p| g.any(k, p), |k, p| g.covers(k, p))
     }
 
     fn at(any: Perm, all: Perm) -> SectionReach {
@@ -209,7 +233,7 @@ mod tests {
             if let Some(max) = case.get("max") {
                 grants.max = perm(max);
             }
-            let r = Reach::of(&grants, site, str::to_owned);
+            let r = Reach::of(&[site], |k, p| grants.any(k, p), |k, p| grants.covers(k, p));
             for s in Section::ALL {
                 let want = match case["reach"].get(s.name()) {
                     Some(w) => at(perm(&w[0]), perm(&w[1])),

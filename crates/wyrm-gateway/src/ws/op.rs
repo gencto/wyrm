@@ -5,7 +5,6 @@
 //! and how it runs. That table is an exhaustive `match` with no `_` arm: an
 //! op is not served until it is written there with its right.
 
-use crate::Grants;
 use std::collections::BTreeMap;
 use wyrm_core::{Perm, Value};
 
@@ -210,21 +209,22 @@ impl Op {
     }
 }
 
-/// Does `right` hold for grants `g` on the key `own` (the key as the own
-/// site's)? `history` answers [`Right::History`], which needs the sites the
+/// Does `right` hold on `key`? `perm` and `any` are the caller's rights
+/// ([`crate::Rights`]); `history` answers [`Right::History`], which needs the sites the
 /// gateway reaches.
 pub(crate) fn allowed(
     right: &Right,
-    g: &Grants,
-    own: &str,
+    key: &str,
+    perm: impl Fn(&str) -> Perm,
+    any: impl Fn(&str, Perm) -> bool,
     history: impl FnOnce() -> bool,
 ) -> bool {
     match right {
         Right::OwnStream => true,
         Right::On(needs) => needs
             .iter()
-            .all(|(suffix, perm)| g.perm(&format!("{own}/{suffix}")) >= *perm),
-        Right::Any(suffix, perm) => g.any(&format!("{own}/{suffix}"), *perm),
+            .all(|(suffix, need)| perm(&format!("{key}/{suffix}")) >= *need),
+        Right::Any(suffix, need) => any(&format!("{key}/{suffix}"), *need),
         Right::History => history(),
     }
 }
@@ -232,7 +232,12 @@ pub(crate) fn allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Grants;
     use wyrm_core::ptok::Grant;
+
+    fn holds(right: &Right, g: &Grants, key: &str, history: impl FnOnce() -> bool) -> bool {
+        allowed(right, key, |k| g.perm(k), |k, p| g.any(k, p), history)
+    }
 
     /// The audit names a refused op as the op itself: `DeniedFor` holds every op name,
     /// spelled the same (it was the op's text before it was typed).
@@ -331,12 +336,12 @@ mod tests {
                 Right::OwnStream | Right::History => continue,
             };
             assert!(
-                allowed(&right, &grants(need), key, || false),
+                holds(&right, &grants(need), key, || false),
                 "{}",
                 name.name()
             );
             assert!(
-                !allowed(&right, &grants(below(need)), key, || true),
+                !holds(&right, &grants(below(need)), key, || true),
                 "{}",
                 name.name()
             );
@@ -353,15 +358,12 @@ mod tests {
                 p: Perm::List,
             },
         ]);
-        assert!(!allowed(&right, &g, key, || true));
+        assert!(!holds(&right, &g, key, || true));
         // history asks the gateway
-        assert!(allowed(&Right::History, &grants(Perm::None), key, || true));
-        assert!(!allowed(
-            &Right::History,
-            &grants(Perm::Config),
-            key,
-            || false
-        ));
+        assert!(holds(&Right::History, &grants(Perm::None), key, || true));
+        assert!(!holds(&Right::History, &grants(Perm::Config), key, || {
+            false
+        }));
     }
 
     /// An op this gateway does not serve, and an op without what it needs, are refused

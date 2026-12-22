@@ -56,6 +56,9 @@ wyrm_core::name_enum! {
         /// A company sign-in in the browser (OIDC, ADR 0060). A company LDAP sign-in is a
         /// password login.
         Sso => "sso",
+        /// A session for one project (ADR 0078, [`crate::cut`]), made from a person's session:
+        /// kept by the gateway, never the claims of a signed token.
+        Viewer => "view",
     }
 }
 
@@ -71,7 +74,7 @@ impl Amr {
     pub fn is_person(self) -> bool {
         match self {
             Amr::Password | Amr::Device | Amr::Sso => true,
-            Amr::OAuth => false,
+            Amr::OAuth | Amr::Viewer => false,
         }
     }
 }

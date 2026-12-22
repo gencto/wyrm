@@ -210,7 +210,7 @@ async fn embedded_scheduler_drives_a_process_link() {
     let user = |name: &str, grants: wyrm_gateway::Grants| {
         let mut q = p.clone();
         q.name = name.to_owned();
-        q.grants = grants;
+        q.rights = grants.into();
         q
     };
     let writer = user("sched-user", gw.grants_of(&["sched".to_owned()]));

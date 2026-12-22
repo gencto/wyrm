@@ -472,6 +472,23 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
         AuditEvent::ViewerChanged { by, viewer, change } => {
             ctl.record(&by, AuditOp::ViewerServer, &viewer, Status::Ok, change)
         }
+        AuditEvent::ViewerSession {
+            user,
+            project,
+            keys,
+            write,
+            change,
+            ip,
+        } => {
+            let level = if write { "write" } else { "read" };
+            ctl.record(
+                "gateway",
+                AuditOp::ViewerSession,
+                &user,
+                Status::Ok,
+                &ip.detail(&format!("{change} {level} keys={keys} project={project:?}")),
+            )
+        }
         e => ctl.record("gateway", AuditOp::Event, "", Status::Ok, &format!("{e:?}")),
     }
 }

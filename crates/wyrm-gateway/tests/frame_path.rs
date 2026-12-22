@@ -30,7 +30,7 @@ use wyrm_bench::{Allocs, Perf, Usage};
 use wyrm_client::ValEvent;
 use wyrm_core::{Quality, Sample, Value};
 use wyrm_gateway::ws::testkit::{self, Wire};
-use wyrm_gateway::{Gateway, GatewayConfig, Grants};
+use wyrm_gateway::{Gateway, GatewayConfig, Grants, Rights};
 use zenoh::handlers::Callback;
 use zenoh::sample::{Sample as ZSample, SampleBuilder};
 
@@ -66,13 +66,13 @@ fn round(keys: &[String], t: u64) -> Vec<ZSample> {
 }
 
 /// A gateway of its own (no server, no session) and the grants of a `viewer`.
-fn gateway(name: &str) -> (Arc<Gateway>, Grants, std::path::PathBuf) {
+fn gateway(name: &str) -> (Arc<Gateway>, Rights, std::path::PathBuf) {
     let dir =
         std::env::temp_dir().join(format!("wyrm-gateway-frames-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let cfg = GatewayConfig::new(SITE, &dir, "127.0.0.1:0".parse().unwrap());
     let gw = Gateway::open(cfg, b"test state key").unwrap();
-    let grants = gw.grants_of(&["viewer".to_owned()]);
+    let grants = gw.grants_of(&["viewer".to_owned()]).into();
     (gw, grants, dir)
 }
 
@@ -141,11 +141,12 @@ fn values_that_waited_across_a_change_of_rights_are_checked_again() {
         .enable_all()
         .build()
         .unwrap();
-    let all = || {
+    let all = || -> Rights {
         Grants::new(vec![Grant {
             k: format!("wy/{SITE}/**"),
             p: Perm::Read,
         }])
+        .into()
     };
     let mine = |k: &str| format!("wy/{SITE}/downstream/mock/{k}");
     let edge = "wy/edge/downstream/mock/e0".to_owned();
@@ -166,7 +167,7 @@ fn values_that_waited_across_a_change_of_rights_are_checked_again() {
     assert_eq!(serve(&|_| {}), [mine("a"), mine("b"), edge.clone()]);
     // `b` is taken away while its value waits
     let b_gone = |sv: &testkit::Served| {
-        sv.grants.send_replace(Arc::new(Grants::new(vec![
+        let left = Grants::new(vec![
             Grant {
                 k: format!("wy/{SITE}/downstream/mock/b/**"),
                 p: Perm::None,
@@ -175,12 +176,13 @@ fn values_that_waited_across_a_change_of_rights_are_checked_again() {
                 k: format!("wy/{SITE}/**"),
                 p: Perm::Read,
             },
-        ])));
+        ]);
+        sv.grants.send_replace(Arc::new(left.into()));
     };
     assert_eq!(serve(&b_gone), [mine("a"), edge.clone()]);
     // everything is taken away
     let none = |sv: &testkit::Served| {
-        sv.grants.send_replace(Arc::new(Grants::new(vec![])));
+        sv.grants.send_replace(Arc::new(Grants::new(vec![]).into()));
     };
     assert!(serve(&none).is_empty());
     // the site `edge` is no longer a downstream one: its key is no longer this site's

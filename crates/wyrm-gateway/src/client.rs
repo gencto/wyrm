@@ -4,14 +4,15 @@
 //! right, session or body hangs on it. One that does not hold is as absent: the request
 //! counts at the address of its connection.
 
+use crate::cut::{is_cut_token, not_here, CutPath};
 use crate::devices::{valid_device_id, KeyAlg};
-use crate::http::{ApiError, AppState};
+use crate::http::{bearer, ApiError, AppState};
 use crate::Gateway;
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use std::fmt;
@@ -174,8 +175,15 @@ impl Gateway {
     }
 }
 
-/// Before every route: who the request counts at, once, for the handlers' [`ClientAddr`].
+/// Before every route: who the request counts at, once, for the handlers' [`ClientAddr`];
+/// and a session for one project is refused on every path that is not open to it, so no
+/// route has to know of it.
 pub(crate) async fn identify(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
+    if CutPath::from_name(req.uri().path()).is_none()
+        && bearer(req.headers()).is_some_and(|t| is_cut_token(&t))
+    {
+        return not_here().into_response();
+    }
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

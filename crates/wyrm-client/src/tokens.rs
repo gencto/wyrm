@@ -31,6 +31,8 @@ pub struct SigningTokens {
     max: Perm,
     ttl: Duration,
     args: Option<[u8; 32]>,
+    /// `auth` of an action token instead of `grants`.
+    auth: Option<Vec<Grant>>,
 }
 
 impl SigningTokens {
@@ -49,7 +51,16 @@ impl SigningTokens {
             max: Perm::Config,
             ttl: Duration::from_secs(60),
             args: None,
+            auth: None,
         }
+    }
+
+    /// What an action token says of the caller's rights on other keys (claim `auth`, spec
+    /// 04) in place of the grants. Empty: none, so an action does nothing for this caller
+    /// beyond its own node.
+    pub fn auth(mut self, auth: Vec<Grant>) -> Self {
+        self.auth = Some(auth);
+        self
     }
 
     /// Bind every token to one request payload: its SHA-256 (claim `args`, spec 04 0.2.14).
@@ -123,7 +134,9 @@ impl TokenSource for SigningTokens {
             jti: new_jti()?,
             site: self.site.clone(),
             // an action may act for the caller on keys it names (spec 04 `auth`): only there
-            auth: key.contains("/~act/").then(|| self.grants.clone()),
+            auth: key
+                .contains("/~act/")
+                .then(|| self.auth.as_ref().unwrap_or(&self.grants).clone()),
             args: self.args,
         };
         let token = sign(&self.key, &claims);
@@ -184,5 +197,13 @@ mod tests {
         let c = claims_of(&src.token("wy/s/downstream/dql/~act/run").unwrap());
         assert_eq!(c.grants.len(), 1);
         assert_eq!(c.auth.as_deref().map(<[Grant]>::len), Some(2));
+        // "none" is said, not left out: a token without `auth` is read as before the claim
+        let c = claims_of(
+            &src.auth(Vec::new())
+                .token("wy/s/downstream/dql/~act/run")
+                .unwrap(),
+        );
+        assert_eq!(c.auth, Some(Vec::new()));
+        assert_eq!(c.grants[0].p, Perm::Read);
     }
 }

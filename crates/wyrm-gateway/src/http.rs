@@ -1,6 +1,7 @@
 //! HTTP(S) server: routes, CBOR bodies, bearer auth, TLS (rustls + ring).
 
 use crate::client::ClientAddr;
+use crate::cut::CutPath;
 use crate::devices::{Purpose, Refused};
 use crate::users::MAX_PASSWORD;
 use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError, SetupRefused};
@@ -229,6 +230,7 @@ fn router(st: AppState) -> Router {
         .route("/api/users/{name}/disabled", post(set_disabled))
         .merge(crate::signin::api::routes())
         .merge(crate::viewers::routes())
+        .merge(crate::cut::routes())
         .route("/api/ws-ticket", post(ws_ticket))
         .route("/api/ws", get(crate::ws::upgrade))
         // The body is read in the handler after the checks, with its own limit.
@@ -595,7 +597,7 @@ pub(crate) fn body_map(body: &[u8]) -> Result<BTreeMap<String, Value>, ApiError>
 /// The field `k` of a body as a `T`, by the one decoder of its type
 /// ([`ArgValue`]); absent and `null` are `None`. A value of another type is
 /// refused as `<k>: <wants>`.
-fn field<T: ArgValue>(
+pub(crate) fn field<T: ArgValue>(
     m: &mut BTreeMap<String, Value>,
     k: &str,
     wants: &str,
@@ -707,12 +709,16 @@ impl FromRequestParts<AppState> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, ApiError> {
+        let path = parts.uri.path();
         let p = bearer(&parts.headers)
-            .and_then(|t| st.gw.authenticate(&t))
+            .and_then(|t| match CutPath::from_name(path) {
+                Some(_) => st.gw.authenticate_any(&t),
+                None => st.gw.authenticate(&t),
+            })
             .ok_or_else(ApiError::unauthenticated)?;
         // a company account signed in with no role can only ask for access and look at
         // itself (ADR 0060 §3.3)
-        if NoRolePath::from_name(parts.uri.path()).is_none() {
+        if NoRolePath::from_name(path).is_none() {
             has_role(&st.gw, &p)?;
         }
         Ok(Auth(p))
@@ -795,9 +801,9 @@ async fn ws_ticket(State(st): State<AppState>, headers: HeaderMap) -> ApiResult 
     let session = bearer(&headers).ok_or_else(ApiError::unauthenticated)?;
     let p = st
         .gw
-        .authenticate(&session)
+        .authenticate_any(&session)
         .ok_or_else(ApiError::unauthenticated)?;
-    if !p.is_person() {
+    if !p.opens_socket() {
         return Err(ApiError::not_a_person());
     }
     has_role(&st.gw, &p)?;
@@ -976,8 +982,8 @@ async fn check_invoke(
     let gw = &st.gw;
     let (key, action) = (&q.key, &q.action);
     // A downstream site is checked as the own site (ADR 0018).
-    let own = gw.as_own(key);
-    crate::ws::check_key(gw.site(), &own, false).map_err(|e| ApiError::bad(e.to_string()))?;
+    crate::ws::check_key(gw.site(), &gw.as_own(key), false)
+        .map_err(|e| ApiError::bad(e.to_string()))?;
     wyrm_core::keyspace::validate_segment(action)
         .map_err(|_| ApiError::bad("action: valid segment required"))?;
     let deny = || {
@@ -989,8 +995,8 @@ async fn check_invoke(
         });
         ApiError::forbidden()
     };
-    let act_key = format!("{own}/~act/{action}");
-    if p.grants.perm(&act_key) < Perm::Read {
+    let act_key = format!("{key}/~act/{action}");
+    if p.rights.perm(gw, &act_key) < Perm::Read {
         return Err(deny());
     }
     let c = wyrm_client::WyrmClient::new(st.session.clone())
@@ -1014,7 +1020,7 @@ async fn check_invoke(
     }
     // The action's own level, before 64 MiB arrive (the link checks again).
     let level = am.level.unwrap_or(Perm::Read).max(Perm::Read);
-    if p.grants.perm(&act_key) < level {
+    if p.rights.perm(gw, &act_key) < level {
         return Err(deny());
     }
     // a config action of a session not confirmed (ADR 0050 §1.3)
@@ -1048,16 +1054,15 @@ pub(crate) fn me_value(gw: &Gateway, p: &Principal) -> Value {
 
 /// The fields of [`me_value`].
 fn me_map(gw: &Gateway, p: &Principal) -> BTreeMap<String, Value> {
-    let grants = p
-        .grants
-        .list
-        .iter()
-        .map(|g| {
-            map([
-                ("k", Value::Str(g.k.clone())),
-                ("p", Value::from(g.p.name())),
-            ])
-        })
+    let told: Vec<(String, Perm)> = if p.rights.cut().is_some() {
+        p.rights.cut_grants(gw)
+    } else {
+        let all = p.rights.role_grants().list.iter();
+        all.map(|g| (g.k.clone(), g.p)).collect()
+    };
+    let grants = told
+        .into_iter()
+        .map(|(k, p)| map([("k", Value::Str(k)), ("p", Value::from(p.name()))]))
         .collect();
     // A company user also learns where its roles come from (ADR 0060 §3.2): the Welcome
     // names them, and screens limited to company groups read the groups.
@@ -1077,16 +1082,19 @@ fn me_map(gw: &Gateway, p: &Principal) -> BTreeMap<String, Value> {
             Value::Array(p.roles.iter().cloned().map(Value::Str).collect()),
         ),
         ("grants".to_owned(), Value::Array(grants)),
-        ("max".to_owned(), Value::from(p.grants.max.name())),
+        ("max".to_owned(), Value::from(p.rights.max().name())),
         ("exp".to_owned(), Value::UInt(p.claims.exp)),
         // The site the gateway serves (peer sites: its `upstream` and
         // `downstream` sections).
         ("site".to_owned(), Value::Str(gw.site().to_owned())),
         // what the grants reach per section, by the proxy's own check (ADR 0062)
-        ("reach".to_owned(), gw.reach(&p.grants).to_value()),
+        ("reach".to_owned(), gw.reach(&p.rights).to_value()),
         // the user management endpoints answer this user
         ("admin".to_owned(), Value::Bool(gw.is_admin(p))),
     ]);
+    if let Some(v) = crate::cut::me_field(p) {
+        out.insert("viewer".to_owned(), v);
+    }
     out
 }
 
@@ -1225,7 +1233,12 @@ async fn info(State(st): State<AppState>, from: ClientAddr) -> ApiResult {
 }
 
 /// `POST /api/me/sign-out`: sign out everywhere (every session, every device key).
-async fn sign_out(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
+/// A session for one project ends itself alone (ADR 0078).
+async fn sign_out(State(st): State<AppState>, from: ClientAddr, Auth(p): Auth) -> ApiResult {
+    if let Some(c) = p.rights.cut() {
+        st.gw.end_cut(&p, c, from);
+        return Ok(ok());
+    }
     st.gw.end_sessions(&p.name)?;
     changed(&st.gw, &p, &p.name, "sign_out");
     Ok(ok())

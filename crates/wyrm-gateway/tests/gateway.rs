@@ -1004,7 +1004,7 @@ fn grants_stay_within_a_token() {
     let p = wyrm_gateway::Principal {
         name: "many".into(),
         roles: user.roles.clone(),
-        grants: gw.grants_of(&user.roles),
+        rights: gw.grants_of(&user.roles).into(),
         claims: wyrm_gateway::SessionClaims {
             sub: "many".into(),
             roles: user.roles.clone(),
@@ -1671,7 +1671,7 @@ fn downstream_sites_map_to_own_roles() {
     let p = wyrm_gateway::Principal {
         name: "op".into(),
         roles: vec!["admin".into()],
-        grants: RoleTable::default().grants(SITE, &["admin".into()]),
+        rights: RoleTable::default().grants(SITE, &["admin".into()]).into(),
         claims: wyrm_gateway::SessionClaims {
             sub: "op".into(),
             roles: vec!["admin".into()],
@@ -1685,7 +1685,9 @@ fn downstream_sites_map_to_own_roles() {
         },
     };
     let mut p = p;
-    p.grants = RoleTable::default().grants(SITE, &["operator".into()]);
+    p.rights = RoleTable::default()
+        .grants(SITE, &["operator".into()])
+        .into();
     let t = gw.tokens_for(&p);
     let claims = |tok: Vec<u8>| -> wyrm_core::PtokClaims {
         let parts = wyrm_core::ptok::split(&tok).unwrap();
@@ -2360,7 +2362,9 @@ fn an_approval_token_is_for_one_step_and_one_body() {
     let p = wyrm_gateway::Principal {
         name: "eng".into(),
         roles: vec!["engineer".into()],
-        grants: RoleTable::default().grants(SITE, &["engineer".into()]),
+        rights: RoleTable::default()
+            .grants(SITE, &["engineer".into()])
+            .into(),
         claims: wyrm_gateway::SessionClaims {
             sub: "eng".into(),
             roles: vec!["engineer".into()],
@@ -2408,7 +2412,7 @@ fn an_approval_token_is_for_one_step_and_one_body() {
         .is_none());
     // a viewer: the token cannot give more than the user's own level
     let mut v = p.clone();
-    v.grants = RoleTable::default().grants(SITE, &["viewer".into()]);
+    v.rights = RoleTable::default().grants(SITE, &["viewer".into()]).into();
     let c = claims(
         gw.tokens_for(&v)
             .approval(&key, Perm::Config, [0; 32])
@@ -2697,8 +2701,407 @@ async fn info_names_the_me_stream() {
         &map([
             ("me_stream", Value::Bool(true)),
             ("viewers", Value::Bool(false)),
+            ("viewer_session", Value::Bool(true)),
         ])
     );
     assert_eq!(get(&info, "reach"), &Value::Null);
+    env.stop().await;
+}
+
+// ADR 0078 §4: a session for one project.
+
+fn cut_body(keys: &[&str], write: bool) -> Value {
+    map([
+        ("project", Value::from("hall-1")),
+        (
+            "keys",
+            Value::Array(keys.iter().map(|k| Value::from(*k)).collect()),
+        ),
+        ("write", Value::Bool(write)),
+    ])
+}
+
+impl Env {
+    async fn cut(&self, token: &str, keys: &[&str], write: bool) -> (u16, Value) {
+        self.http(
+            "POST",
+            "/api/viewer-session",
+            Some(token),
+            Some(cut_body(keys, write)),
+        )
+        .await
+    }
+
+    async fn cut_session(&self, token: &str, keys: &[&str], write: bool) -> String {
+        let (st, v) = self.cut(token, keys, write).await;
+        assert_eq!(st, 200, "{v:?}");
+        text(&v, "session")
+    }
+}
+
+/// The socket is closed by the gateway with 4001 within `wait`.
+async fn closed_4001(ws: &mut Ws, wait: Duration) {
+    let code = tokio::time::timeout(wait, async {
+        loop {
+            match ws.s.next().await {
+                Some(Ok(Message::Close(c))) => break c.map(|c| u16::from(c.code)),
+                Some(Ok(_)) => {}
+                other => panic!("no close frame: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("closed in time");
+    assert_eq!(code, Some(4001));
+}
+
+/// What the cut leaves out is out of reach over the WebSocket too: a wider list, subscribe
+/// or read, a `config` right of the person, another site.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_session_reaches_its_keys_alone() {
+    let env = Env::start("cut-ws", wyrm_gateway::SESSION_TTL).await;
+    let root = env.session("root", ADMIN_PW).await;
+    let g0 = format!("{ROOT}/g0/**");
+    let one = format!("{ROOT}/g1/p1");
+    let read = env.cut_session(&root, &[&g0, &one], false).await;
+
+    let (st, me) = env.http("GET", "/api/me", Some(&read), None).await;
+    assert_eq!(st, 200, "{me:?}");
+    assert_eq!(text(&me, "sub"), "root");
+    assert_eq!(text(&me, "max"), "read");
+    assert_eq!(get(&me, "admin"), &Value::Bool(false));
+    assert_eq!(
+        get(&me, "viewer"),
+        &map([
+            ("project", Value::from("hall-1")),
+            ("write", Value::Bool(false))
+        ])
+    );
+    assert_eq!(
+        get(&me, "grants"),
+        &Value::Array(
+            [&g0, &one]
+                .iter()
+                .map(|k| map([("k", Value::from(k.as_str())), ("p", Value::from("read"))]))
+                .collect()
+        )
+    );
+    assert_eq!(reach_of(&me, "downstream", "any"), "read");
+    assert_eq!(reach_of(&me, "downstream", "all"), "none");
+    assert_eq!(reach_of(&me, "sys", "any"), "none");
+
+    let mut ws = env.ws(&read).await;
+    assert!(is_ok(
+        &ws.call("meta", &format!("{ROOT}/g0/p0"), vec![]).await
+    ));
+    assert!(is_ok(&ws.call("meta", &one, vec![]).await));
+    for (op, key) in [
+        ("meta", format!("{ROOT}/g1/p3")),
+        ("meta", format!("wy/{SITE}/sys")),
+        ("subscribe", format!("{ROOT}/g1/p3")),
+        ("subscribe", format!("wy/{SITE}/storage/**")),
+        ("history", format!("{ROOT}/g1/p3")),
+        ("list", format!("wy/{SITE}/sys/users")),
+    ] {
+        let r = ws.call(op, &key, vec![]).await;
+        assert_eq!(
+            err_status(&r),
+            Some(Status::PermissionDenied),
+            "{op} {key}: {r:?}"
+        );
+    }
+    let r = ws.call("children", &format!("{ROOT}/g0"), vec![]).await;
+    assert_eq!(names(get(&r, "result")), ["p0", "p2", "p4"]);
+    // a subscribe wider than the cut gives the values of the cut alone
+    let sid = ws.send("subscribe", &format!("{ROOT}/**"), vec![]).await;
+    assert!(is_ok(&ws.reply(sid).await));
+    let mut keys = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        keys.insert(text(&ws.event(sid).await, "key"));
+    }
+    assert!(
+        keys.iter()
+            .all(|k| *k == one || k.starts_with(&format!("{ROOT}/g0/"))),
+        "{keys:?}"
+    );
+    assert!(keys.contains(&one), "{keys:?}");
+
+    // read only: neither a value nor a writing action, though the person may
+    let p0 = format!("{ROOT}/g0/p0");
+    let set = || vec![("value", Value::Float(4.0))];
+    let r = ws.call("set", &p0, set()).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+
+    // with `write`: its keys, and no action of a node above them
+    let write = env.cut_session(&root, &[&g0], true).await;
+    let mut ws = env.ws(&write).await;
+    let r = ws.call("set", &p0, set()).await;
+    assert!(is_ok(&r), "{r:?}");
+    let r = ws.call("set", &one, set()).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    let r = ws
+        .call("invoke", ROOT, vec![("action", Value::from("reset"))])
+        .await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    env.stop().await;
+}
+
+/// A subscribe and a list of a node above the cut show its children in the cut alone; a
+/// person with less than the cut asks for keeps what the roles give.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_session_is_no_more_than_the_roles() {
+    let env = Env::start("cut-roles", wyrm_gateway::SESSION_TTL).await;
+    let root = env.session("root", ADMIN_PW).await;
+    let guest = env.add_user(&root, "guest", &["limited"]).await;
+    let tree = format!("{ROOT}/**");
+    let tok = env.cut_session(&guest, &[&tree], true).await;
+    let (_, me) = env.http("GET", "/api/me", Some(&tok), None).await;
+    assert_eq!(text(&me, "max"), "read", "{me:?}");
+    let mut ws = env.ws(&tok).await;
+    let r = ws.call("children", ROOT, vec![]).await;
+    assert_eq!(names(get(&r, "result")), ["g0"], "g1 is `none` to them");
+    let r = ws.call("meta", &format!("{ROOT}/g1/p1"), vec![]).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied));
+    let r = ws
+        .call(
+            "set",
+            &format!("{ROOT}/g0/p0"),
+            vec![("value", Value::Float(1.0))],
+        )
+        .await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied));
+    env.stop().await;
+}
+
+/// No route but its own takes a cut session, whatever the person may do; it makes no
+/// further session, and its keys are checked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_session_opens_no_other_route() {
+    let env = Env::start("cut-routes", wyrm_gateway::SESSION_TTL).await;
+    let root = env.session("root", ADMIN_PW).await;
+    let tree = format!("{ROOT}/**");
+    let cut = env.cut_session(&root, &[&tree], true).await;
+    let invoke = format!("/api/invoke?key={ROOT}&action=reset");
+    for (method, path) in [
+        ("POST", "/api/viewer-session"),
+        ("POST", invoke.as_str()),
+        ("GET", "/api/users"),
+        ("POST", "/api/users"),
+        ("GET", "/api/users/root"),
+        ("GET", "/api/viewers"),
+        ("POST", "/api/viewers"),
+        ("GET", "/api/devices"),
+        ("POST", "/api/devices"),
+        ("POST", "/api/me/password"),
+        ("POST", "/api/confirm"),
+        ("GET", "/api/access-request"),
+        ("GET", "/api/sign-in/methods"),
+        ("POST", "/api/sso/entra/start"),
+        ("GET", "/oauth/authorize"),
+        ("POST", "/oauth/token"),
+        ("POST", "/mcp"),
+        ("GET", "/mcp"),
+        ("GET", "/api/me/"),
+        ("GET", "/api/no-such-route"),
+    ] {
+        let (st, v) = env.http(method, path, Some(&cut), None).await;
+        assert_eq!(st, 403, "{method} {path}: {v:?}");
+        assert_eq!(get(&v, "code"), &Value::from("viewer_session"), "{path}");
+    }
+    // the library's own door for a full session does not take it either
+    assert!(env.gw.authenticate(&cut).is_none());
+    // and a signed token that claims to be one is nobody's
+    let forged = wyrm_gateway::session::SessionKey::derive(b"test state key").mint(
+        &wyrm_gateway::SessionClaims {
+            sub: "root".into(),
+            roles: vec!["admin".into()],
+            exp: wyrm_core::clock::now_s() + 600,
+            iat: wyrm_core::clock::now_s(),
+            jti: [9; 16],
+            gen: env.gw.user("root").unwrap().gen,
+            amr: wyrm_gateway::Amr::Viewer,
+            auth_at: 0,
+            dev: None,
+        },
+    );
+    assert_eq!(env.http("GET", "/api/me", Some(&forged), None).await.0, 401);
+
+    // who makes one, and of what
+    assert_eq!(
+        env.http(
+            "POST",
+            "/api/viewer-session",
+            None,
+            Some(cut_body(&[&tree], false))
+        )
+        .await
+        .0,
+        401
+    );
+    for keys in [
+        vec![],
+        vec!["wy/**"],
+        vec!["wy/test/**"],
+        vec!["wy/*/downstream/mock"],
+        vec!["wy/other/downstream/mock"],
+        vec!["wy/test/downstream/mock/~act/reset"],
+    ] {
+        let (st, v) = env.cut(&root, &keys, false).await;
+        assert_eq!(st, 400, "{keys:?}: {v:?}");
+    }
+    let many: Vec<String> = (0..513).map(|i| format!("{ROOT}/x{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert_eq!(env.cut(&root, &many, false).await.0, 400);
+    assert_eq!(env.cut(&root, &many[..512], false).await.0, 200);
+    env.stop().await;
+}
+
+/// It ends by itself, with its parent, and with the ninth of a person; its sign-out leaves
+/// the parent and the other ones alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_session_ends_with_its_parent() {
+    let recheck = Duration::from_millis(200);
+    let env = Env::start_cfg("cut-end", |cfg| cfg.recheck = recheck).await;
+    let root = env.session("root", ADMIN_PW).await;
+    let guest = env.add_user(&root, "guest", &["operator"]).await;
+    let tree = format!("{ROOT}/**");
+    let status = |t: String| {
+        let env = &env;
+        async move { env.http("GET", "/api/me", Some(&t), None).await.0 }
+    };
+    let (st, v) = env.cut(&guest, &[&tree], false).await;
+    assert_eq!(st, 200);
+    let (_, parent) = env.http("GET", "/api/me", Some(&guest), None).await;
+    let (Value::UInt(exp), Value::UInt(end)) = (get(&v, "exp"), get(&parent, "exp")) else {
+        panic!("{v:?} {parent:?}")
+    };
+    assert!(exp <= end && *exp <= wyrm_core::clock::now_s() + 12 * 3600);
+
+    // sign-out of one
+    let (a, b) = (
+        text(&v, "session"),
+        env.cut_session(&guest, &[&tree], false).await,
+    );
+    let mut ws = env.ws(&a).await;
+    let (st, _) = env.http("POST", "/api/me/sign-out", Some(&a), None).await;
+    assert_eq!(st, 200);
+    closed_4001(&mut ws, Duration::from_secs(5)).await;
+    assert_eq!(status(a).await, 401);
+    assert_eq!(status(b.clone()).await, 200);
+    assert_eq!(status(guest.clone()).await, 200);
+
+    // the oldest of nine goes
+    let mut all = vec![b];
+    for _ in 0..8 {
+        all.push(env.cut_session(&guest, &[&tree], false).await);
+    }
+    assert_eq!(status(all[0].clone()).await, 401);
+    assert_eq!(status(all[1].clone()).await, 200);
+
+    // a role taken away narrows an open socket, all of them end it
+    let live = all.pop().unwrap();
+    let mut ws = env.ws(&live).await;
+    assert!(is_ok(&ws.call("meta", ROOT, vec![]).await));
+    let sid = ws.send("subscribe", &tree, vec![]).await;
+    assert!(is_ok(&ws.reply(sid).await));
+    env.gw
+        .set_roles("guest", vec!["flows_only".into()])
+        .unwrap();
+    let r = ws.call("meta", ROOT, vec![]).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+
+    // the parent ends: a disabled account, with no frame sent
+    env.gw.set_disabled("guest", true).unwrap();
+    closed_4001(&mut ws, Duration::from_secs(5)).await;
+    assert_eq!(status(live.clone()).await, 401);
+    env.gw.set_disabled("guest", false).unwrap();
+
+    // sign-out of the person ends every one
+    let again = env.session("guest", "user password").await;
+    let cut = env
+        .cut_session(&again, &[&format!("wy/{SITE}/dataflows/**")], false)
+        .await;
+    assert_eq!(status(cut.clone()).await, 200);
+    let mut ws = env.ws(&cut).await;
+    env.http("POST", "/api/me/sign-out", Some(&again), None)
+        .await;
+    closed_4001(&mut ws, Duration::from_secs(5)).await;
+    assert_eq!(status(cut).await, 401);
+
+    let audit = env.audit.lock().unwrap().clone();
+    let count = |c: &str| {
+        audit
+            .iter()
+            .filter(|e| matches!(e, AuditEvent::ViewerSession { user, change, .. } if user == "guest" && *change == c))
+            .count()
+    };
+    assert_eq!((count("created"), count("ended")), (11, 1));
+    env.stop().await;
+}
+
+/// The end of the parent's own time is the end of the cut session, on an open socket too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_session_does_not_outlive_its_parent() {
+    let env = Env::start("cut-ttl", Duration::from_secs(3)).await;
+    let root = env.session("root", ADMIN_PW).await;
+    let cut = env
+        .cut_session(&root, &[&format!("{ROOT}/**")], false)
+        .await;
+    let mut ws = env.ws(&cut).await;
+    closed_4001(&mut ws, Duration::from_secs(6)).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(env.http("GET", "/api/me", Some(&cut), None).await.0, 401);
+    env.stop().await;
+}
+
+/// The token a cut session's request carries: its own key at the cut's level, never
+/// `config`, and "no right on another key" said to the link.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tokens_of_a_cut_session_say_no_more_than_it() {
+    use wyrm_client::TokenSource;
+    let env = Env::start("cut-tokens", wyrm_gateway::SESSION_TTL).await;
+    env.gw.set_downstream_sites(vec!["edge".into()]);
+    let root = env.session("root", ADMIN_PW).await;
+    let keys = [
+        format!("{ROOT}/**"),
+        "wy/edge/downstream/plc/**".to_owned(),
+        format!("wy/{SITE}/sys/links/**"),
+    ];
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let cut = env.cut_session(&root, &keys, true).await;
+    let ticket = env.ticket(&cut).await.unwrap();
+    let p = env.gw.redeem_ticket(&ticket).unwrap();
+    assert!(!p.is_person() && !env.gw.is_admin(&p));
+    let t = env.gw.tokens_for(&p);
+    let claims = |key: &str| -> Option<wyrm_core::PtokClaims> {
+        let tok = t.token(key)?;
+        Some(from_slice(wyrm_core::ptok::split(&tok).unwrap().claims).unwrap())
+    };
+    for key in [
+        format!("{ROOT}/~act/reset"),
+        "wy/edge/downstream/plc/~act/reset".to_owned(),
+    ] {
+        let c = claims(&key).unwrap();
+        assert_eq!(c.auth, Some(Vec::new()), "{key}");
+        assert_eq!(c.max, Perm::Write);
+        assert_eq!(c.grants.len(), 1);
+        assert_eq!(c.grants[0].k, key);
+    }
+    // the broker's own section: read at most
+    let c = claims(&format!("wy/{SITE}/sys/links/~act/grant")).unwrap();
+    assert_eq!(c.max, Perm::Read);
+    for key in [
+        format!("wy/{SITE}/downstream/other/~act/reset"),
+        format!("wy/{SITE}/downstream/plc/~act/reset"),
+        "wy/edge/downstream/mock/~val".to_owned(),
+        format!("wy/{SITE}/dataflows/~act/deploy"),
+    ] {
+        assert!(claims(&key).is_none(), "{key}");
+    }
+    assert!(
+        t.approval(&format!("{ROOT}/~act/reset"), Perm::Write, [0; 32])
+            .is_none(),
+        "it approves nothing"
+    );
     env.stop().await;
 }

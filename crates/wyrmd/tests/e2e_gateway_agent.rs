@@ -377,7 +377,9 @@ async fn gateway_in_wyrmd() {
     for role in ["viewer", "engineer"] {
         let mut q = p.clone();
         q.name = format!("{role}-user");
-        q.grants = wyrm_gateway::RoleTable::default().grants(SITE, &[role.to_owned()]);
+        q.rights = wyrm_gateway::RoleTable::default()
+            .grants(SITE, &[role.to_owned()])
+            .into();
         let cu = WyrmClient::new(env.session().await)
             .with_tokens(Arc::new(gw.tokens_for(&q)))
             .with_timeout(Duration::from_secs(3));
@@ -393,7 +395,9 @@ async fn gateway_in_wyrmd() {
     for (role, allowed) in [("viewer", false), ("operator", true)] {
         let mut q = p.clone();
         q.name = format!("{role}-user");
-        q.grants = wyrm_gateway::RoleTable::default().grants(SITE, &[role.to_owned()]);
+        q.rights = wyrm_gateway::RoleTable::default()
+            .grants(SITE, &[role.to_owned()])
+            .into();
         let cu = WyrmClient::new(env.session().await)
             .with_tokens(Arc::new(gw.tokens_for(&q)))
             .with_timeout(Duration::from_secs(3));
