@@ -42,7 +42,8 @@ pub fn engine() -> Engine {
     e.register_fn("now_ms", now_ms_signed);
     e.register_fn("clamp", |x: f64, lo: f64, hi: f64| x.clamp(lo, hi));
     e.register_fn("round", |x: f64, n: i64| {
-        let p = 10f64.powi(n.clamp(0, 12) as i32);
+        // at most 12 places
+        let p = 10f64.powi(i32::try_from(n.max(0)).map_or(12, |n| n.min(12)));
         (x * p).round() / p
     });
     e.register_fn("lerp", |a: f64, b: f64, t: f64| a + (b - a) * t);

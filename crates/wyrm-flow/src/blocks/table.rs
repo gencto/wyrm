@@ -7,6 +7,7 @@
 //! column: a row's index is its place from 0.
 
 use std::collections::BTreeMap;
+use wyrm_core::decode::borrowed;
 use wyrm_core::Value;
 
 /// Rows of one table at most.
@@ -84,28 +85,27 @@ impl Table {
         }
     }
 
+    /// A map with `rows`: meant as a table, whether or not it reads as one.
+    pub fn has_rows(v: &Value) -> bool {
+        matches!(v, Value::Map(m) if m.contains_key("rows"))
+    }
+
     /// A table input. `None`: not a table, or past a bound.
     pub fn from_value(v: &Value) -> Option<Table> {
         match v {
             Value::Map(m) => {
-                let Some(Value::Array(rows)) = m.get("rows") else {
-                    return None;
-                };
+                let rows = borrowed::items(m.get("rows")?)?;
                 let columns = match m.get("columns") {
-                    Some(Value::Array(c)) => c
+                    Some(c) => borrowed::items(c)?
                         .iter()
                         .map(|n| match n {
                             Value::Str(s) => Some(s.clone()),
                             // a reference column `{name, type}`
-                            Value::Map(c) => match c.get("name") {
-                                Some(Value::Str(s)) => Some(s.clone()),
-                                _ => None,
-                            },
+                            Value::Map(c) => borrowed::text(c.get("name")?).map(str::to_owned),
                             _ => None,
                         })
                         .collect::<Option<Vec<String>>>()?,
                     None => Vec::new(),
-                    _ => return None,
                 };
                 Self::of_rows(columns, rows)
             }

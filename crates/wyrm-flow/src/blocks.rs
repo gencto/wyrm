@@ -96,6 +96,14 @@ impl N {
         }
     }
 
+    /// `x` as an integer when it is a whole number a float holds exactly, else as it is.
+    fn whole(x: f64) -> N {
+        match wyrm_core::value::whole(x) {
+            Ok(i) if x.abs() < 9.0e15 => N::I(i),
+            Ok(_) | Err(_) => N::F(x),
+        }
+    }
+
     fn op(self, o: N, int: fn(i64, i64) -> Option<i64>, float: fn(f64, f64) -> f64) -> N {
         match (self, o) {
             (N::I(a), N::I(b)) => int(a, b).map_or(N::F(float(a as f64, b as f64)), N::I),
@@ -129,8 +137,22 @@ fn num(v: &Value) -> Option<N> {
 /// not a finite number, or is below 0, is `None`.
 fn whole(v: &Value, max: usize) -> Option<usize> {
     let x = num(v)?.f();
-    (x >= 0.0).then_some(if x >= max as f64 { max } else { x as usize })
+    (x >= 0.0).then(|| up_to(x, max))
 }
+
+/// `x` without its fraction, between 0 and `max`; NaN is 0. Past 2^53, where a float no longer
+/// holds every integer, it is `max`.
+fn up_to<T: TryFrom<i64> + Ord + Default + Copy>(x: f64, max: T) -> T {
+    if x.is_nan() || x <= 0.0 {
+        return T::default();
+    }
+    let n = wyrm_core::value::whole(x.trunc()).ok();
+    n.and_then(|n| T::try_from(n).ok())
+        .map_or(max, |n| n.min(max))
+}
+
+/// The most places the rounding blocks give.
+const MAX_PLACES: i32 = 20;
 
 /// A value as a bool: numbers other than 0; text `true`, or a number other than 0, or any
 /// other text; `false`, empty text and `null` are false (`null` gives `fallback`); a list or
@@ -1329,6 +1351,11 @@ impl Block {
             .collect()
     }
 
+    /// The last sample on `port`, shared; `null` when there was none.
+    fn given(&self, port: &str) -> Payload {
+        self.values.get(port).cloned().unwrap_or_default()
+    }
+
     /// The last sample on `in`.
     fn in_value(&self) -> &Value {
         self.in_sample().map_or(&Value::Null, Payload::get)
@@ -1496,11 +1523,7 @@ impl Block {
 
     /// A variable: `in`, else its `value`, as its type.
     fn variable(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let v = self.var_value(
-            self.values
-                .get("in")
-                .map_or(self.param("value"), Payload::get),
-        );
+        let v = self.var_value(self.in_sample().map_or(self.param("value"), Payload::get));
         self.send("out", v, q, t, out);
     }
 
@@ -1520,7 +1543,7 @@ impl Block {
     /// The value of the `table` variable now.
     fn table_now(&self, q: Quality) -> (Value, Quality) {
         let owned = self.owned.as_ref().and_then(|o| o.table.as_ref());
-        let v = match (self.values.get("in"), owned) {
+        let v = match (self.in_sample(), owned) {
             (Some(v), _) => v.get(),
             (None, Some(t)) if !self.table_is_live() => t,
             _ => self.param("value"),
@@ -1604,15 +1627,10 @@ impl Block {
 
     /// `round`: `in` to `precision` places, as a number and as text.
     fn round(&mut self, q: Quality, t: u64, out: &mut Out) {
-        let places = num(self.param("precision")).map_or(0, |n| n.f().clamp(0.0, 20.0) as i32);
+        let places = num(self.param("precision")).map_or(0, |n| up_to(n.f(), MAX_PLACES));
         let v = num(self.in_value()).map(|n| {
             if places == 0 {
-                let r = n.f().round();
-                if r.abs() < 9.0e15 {
-                    N::I(r as i64)
-                } else {
-                    N::F(r)
-                }
+                N::whole(n.f().round())
             } else {
                 let f = 10f64.powi(places);
                 N::F((n.f() * f).round() / f)
@@ -1620,8 +1638,7 @@ impl Block {
         });
         let text = v.map_or(Value::Null, |n| {
             // `places` places, trailing zeros trimmed down to `min_precision`
-            let min = num(self.param("min_precision"))
-                .map_or(places, |m| m.f().clamp(0.0, f64::from(places)) as i32);
+            let min = num(self.param("min_precision")).map_or(places, |m| up_to(m.f(), places));
             Value::Str(fixed(n.f(), places, min))
         });
         self.send("out", v.map_or(Value::Null, N::value), q, t, out);
@@ -1636,15 +1653,10 @@ impl Block {
                 a.checked_div(b).map_or(Value::Null, Value::Int),
                 a.checked_rem_euclid(b).map_or(Value::Null, Value::Int),
             ),
-            (Some(a), Some(b)) => {
-                let qf = (a.f() / b.f()).trunc();
-                let quot = if qf.abs() < 9.0e15 {
-                    Value::Int(qf as i64)
-                } else {
-                    N::F(qf).value()
-                };
-                (quot, N::F(a.f().rem_euclid(b.f())).value())
-            }
+            (Some(a), Some(b)) => (
+                N::whole((a.f() / b.f()).trunc()).value(),
+                N::F(a.f().rem_euclid(b.f())).value(),
+            ),
             _ => (Value::Null, Value::Null),
         };
         self.send("quotient", quot, q, t, out);
@@ -1717,7 +1729,7 @@ impl Block {
         let Some(index) = self.items.iter().position(|n| n == port) else {
             return;
         };
-        let v = self.values.get(port).cloned().unwrap_or_default();
+        let v = self.given(port);
         if v == Value::Null && truth(self.param("ignore_null"), true) {
             return;
         }
@@ -1789,7 +1801,7 @@ impl Block {
                         let n = src.chars().count() as f64;
                         let e = e.f();
                         let end = if e < 0.0 { (n + e).max(0.0) } else { e.min(n) };
-                        (end as usize).saturating_sub(start)
+                        up_to(end, usize::MAX).saturating_sub(start)
                     }
                     (None, None) => MAX_TEXT,
                 };
@@ -2121,7 +2133,7 @@ impl Block {
         if self.born || !self.items.iter().any(|n| n == port) {
             return;
         }
-        let v = self.values.get(port).cloned().unwrap_or_default();
+        let v = self.given(port);
         if v == Value::Null {
             return;
         }
@@ -2211,7 +2223,7 @@ impl Block {
     /// `time_window_s` only the rows that recent.
     fn record(&mut self, port: &str, q: Quality, t: u64, out: &mut Out) {
         if port == "reset" {
-            let v = self.values.get("reset").cloned().unwrap_or_default();
+            let v = self.given(port);
             if !self.fired {
                 return;
             }
@@ -2220,7 +2232,7 @@ impl Block {
                 .map(|tb| tb.rows.into_iter().collect())
                 .unwrap_or_default();
         } else if self.items.iter().any(|n| n == port) {
-            let v = self.values.get(port).cloned().unwrap_or_default();
+            let v = self.given(port);
             if !truth(self.param("enabled"), true)
                 || (v == Value::Null && truth(self.param("ignore_null"), false))
             {
@@ -2251,20 +2263,10 @@ impl Block {
             .map(N::f)
             .filter(|w| *w > 0.0)
         {
-            let newest = self
-                .rows
-                .back()
-                .and_then(|r| r.get("t"))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
+            let at = |r: &Map| r.get("t")?.as_f64();
+            let newest = self.rows.back().and_then(at).unwrap_or(0.0);
             let cut = newest - w * 1e6;
-            while self
-                .rows
-                .front()
-                .and_then(|r| r.get("t"))
-                .and_then(Value::as_f64)
-                .is_some_and(|x| x < cut)
-            {
+            while self.rows.front().and_then(at).is_some_and(|x| x < cut) {
                 self.rows.pop_front();
             }
         }
@@ -2292,7 +2294,7 @@ impl Block {
         let size = num(self.param("page_size")).map(N::f);
         // no size or below 0: one page of all; 0: an empty page
         let size = match size {
-            Some(s) if s >= 0.0 => s.min(table::MAX_ROWS as f64) as usize,
+            Some(s) if s >= 0.0 => up_to(s, table::MAX_ROWS),
             _ => n.max(1),
         };
         let pages = if size == 0 {
@@ -2375,14 +2377,15 @@ impl Block {
     /// `now`'s clock: `interval_ms`, none when it is 0 (only on samples of `in`).
     fn now_every(&self) -> Option<Duration> {
         let ms = num(self.param("interval_ms")).map_or(NOW_INTERVAL_MS as f64, N::f);
-        (ms >= MIN_INTERVAL_MS).then(|| Duration::from_millis(ms.min(MAX_INTERVAL_MS) as u64))
+        (ms >= MIN_INTERVAL_MS)
+            .then(|| Duration::from_millis(up_to(ms.min(MAX_INTERVAL_MS), u64::MAX)))
     }
 
     /// `ms` of `debounce` and `throttle`.
     fn hold(&self) -> Duration {
         // not a finite number: the default; `num` gives no NaN, so the clamp is total
         let ms = num(self.param("ms")).map_or(DEFAULT_HOLD_MS, N::f);
-        Duration::from_millis(ms.clamp(0.0, MAX_HOLD_MS) as u64)
+        Duration::from_millis(up_to(ms.min(MAX_HOLD_MS), u64::MAX))
     }
 
     /// A variable's value in its type.
@@ -2683,5 +2686,85 @@ mod ops_tests {
         assert_eq!(ops.case_op, CaseOp::Gt);
         ops.set(Kind::Plain(Plain::Case), "<=").unwrap();
         assert_eq!(ops.case_op, CaseOp::Le);
+    }
+}
+
+#[cfg(test)]
+mod whole_tests {
+    use super::*;
+
+    /// The numbers where a cast and a checked conversion could differ.
+    fn edges() -> Vec<f64> {
+        let e53 = wyrm_core::value::MAX_EXACT_FLOAT;
+        let e63 = 9_223_372_036_854_775_808.0;
+        let up = [
+            0.0,
+            5e-324,
+            0.5,
+            0.999,
+            1.0,
+            1.5,
+            2.0,
+            3.0,
+            19.9,
+            20.0,
+            20.5,
+            21.0,
+            62.0,
+            63.0,
+            170.0,
+            170.5,
+            171.0,
+            4096.0,
+            9999.5,
+            10_000.0,
+            10_001.0,
+            1e15,
+            8.999_999e15,
+            9.0e15,
+            9.0e15 + 1.0,
+            e53 - 1.0,
+            e53,
+            e53 + 2.0,
+            e63 / 2.0,
+            e63,
+            e63 * 2.0,
+            1e300,
+            f64::MAX,
+            f64::INFINITY,
+        ];
+        let mut all: Vec<f64> = up.iter().flat_map(|x| [*x, -x]).collect();
+        all.push(f64::NAN);
+        all
+    }
+
+    /// The conversions give what the casts they replaced gave: `as` cuts the fraction,
+    /// saturates and makes NaN a 0.
+    #[test]
+    fn a_checked_conversion_gives_what_the_cast_gave() {
+        for x in edges() {
+            for max in [0, 1, 63, 171, table::MAX_ROWS, MAX_TEXT, 86_400_000] {
+                assert_eq!(up_to(x, max), (x as usize).min(max), "{x} up to {max}");
+            }
+            assert_eq!(up_to(x, MAX_PLACES), x.clamp(0.0, 20.0) as i32, "{x}");
+            let cast = if x.is_finite() && x.fract() == 0.0 && x.abs() < 9.0e15 {
+                Value::Int(x as i64)
+            } else {
+                N::F(x).value()
+            };
+            assert_eq!(N::whole(x).value(), cast, "{x}");
+        }
+    }
+
+    /// `usize::MAX` is no bound but "all": past 2^53 the count is `max` already, which skips
+    /// and takes as much of a text as the cast did.
+    #[test]
+    fn past_2_pow_53_a_count_is_its_bound() {
+        let e53 = wyrm_core::value::MAX_EXACT_FLOAT;
+        assert_eq!(up_to(e53, usize::MAX), 1 << 53);
+        assert_eq!(up_to(e53 + 2.0, usize::MAX), usize::MAX);
+        assert_eq!(whole(&Value::Float(-0.5), 9), None);
+        assert_eq!(whole(&Value::Float(-0.0), 9), Some(0));
+        assert_eq!(whole(&Value::UInt(u64::MAX), 9), Some(9));
     }
 }

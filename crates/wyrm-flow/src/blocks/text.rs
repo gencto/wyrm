@@ -1,7 +1,7 @@
 //! Text and codec blocks of the third set (ADR 0044): `left`, `right`, `trim`, Base64, URL
 //! components, camel case, hashes and JSON. Pure functions over a [`View`].
 
-use super::{bounded_text, num, param, Outs, Shape, View, MAX_TEXT, N};
+use super::{bounded_text, num, param, up_to, Outs, Shape, View, MAX_TEXT, N};
 use crate::nodes::PortType::{self, *};
 use base64::Engine as _;
 use std::collections::BTreeMap;
@@ -94,14 +94,7 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
                     nul
                 };
             };
-            let k = num(v.p("length")).map_or(0, |n| {
-                let x = n.f();
-                if x < 0.0 {
-                    0
-                } else {
-                    x.min(MAX_TEXT as f64) as usize
-                }
-            });
+            let k = num(v.p("length")).map_or(0, |n| up_to(n.f(), MAX_TEXT));
             let n = s.chars().count();
             let part: String = if op == Op::Left {
                 s.chars().take(k).collect()

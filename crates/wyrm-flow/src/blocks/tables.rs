@@ -829,9 +829,7 @@ fn from_json(v: &View) -> Outs {
     };
     let at = select(&j, &ptext(v, "selector"));
     let t = match at {
-        Some(Value::Map(m)) if m.contains_key("rows") => {
-            Table::from_value(at.unwrap_or(&Value::Null))
-        }
+        Some(v) if Table::has_rows(v) => Table::from_value(v),
         Some(Value::Array(a)) => Some(flatten(a)),
         Some(m @ Value::Map(_)) => Some(flatten(std::slice::from_ref(m))),
         _ => None,
@@ -1078,10 +1076,10 @@ fn group_by(v: &View) -> Outs {
     let blank = truth(v.p("include_blank"), false);
     let mut keys: Vec<String> = Vec::new();
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, r) in t.rows.iter().enumerate() {
-        let k = match r.get(&base) {
-            None | Some(Value::Null) => String::new(),
-            Some(x) => bounded_text(x).unwrap_or_default(),
+    for i in 0..t.rows.len() {
+        let k = match t.cell(i, &base) {
+            Value::Null => String::new(),
+            x => bounded_text(x).unwrap_or_default(),
         };
         if k.is_empty() && !blank {
             continue;
@@ -1274,7 +1272,7 @@ fn row_cells(v: &View) -> Outs {
 /// `table_from_map`: a map as a table of one row, or a table value as it is.
 fn from_map(v: &View) -> Outs {
     match v.inv {
-        Value::Map(m) if !m.contains_key("rows") => {
+        Value::Map(m) if !Table::has_rows(v.inv) => {
             let t = Table {
                 columns: m.keys().cloned().collect(),
                 rows: vec![m.clone()],
@@ -1856,15 +1854,15 @@ fn transpose(t: &Table, v: &View) -> Table {
         names.push(cols.add(name));
     }
     let cols = cols.list;
+    let headers = cols.iter().any(|c| c == "headers");
     let mut out = Table::new(cols);
     for c in t.columns.iter().filter(|c| !ignore.contains(c)) {
         let mut row = BTreeMap::new();
-        row.insert("headers".to_owned(), Value::Str(c.clone()));
+        if headers {
+            row.insert("headers".to_owned(), Value::Str(c.clone()));
+        }
         for (n, name) in names.iter().enumerate() {
             row.insert(name.clone(), t.cell(n, c).clone());
-        }
-        if !out.columns.contains(&"headers".to_owned()) {
-            row.remove("headers");
         }
         out.rows.push(row);
     }
@@ -1967,11 +1965,11 @@ fn rollup(t: &Table, v: &View) -> Option<Table> {
             dt.minute(),
             dt.second(),
         );
-        let fl = |x: i8, n: i64| (i64::from(x) / n * n) as i8;
+        let fl = |x: i8, n: i64| i8::try_from(i64::from(x) / n * n).ok();
         let civil = match unit {
-            's' => jiff::civil::DateTime::new(y, mo, d, h, mi, fl(s, n), 0),
-            'm' => jiff::civil::DateTime::new(y, mo, d, h, fl(mi, n), 0, 0),
-            'h' => jiff::civil::DateTime::new(y, mo, d, fl(h, n), 0, 0, 0),
+            's' => jiff::civil::DateTime::new(y, mo, d, h, mi, fl(s, n)?, 0),
+            'm' => jiff::civil::DateTime::new(y, mo, d, h, fl(mi, n)?, 0, 0),
+            'h' => jiff::civil::DateTime::new(y, mo, d, fl(h, n)?, 0, 0, 0),
             'd' => jiff::civil::DateTime::new(y, mo, d, 0, 0, 0, 0),
             'w' => {
                 let back =

@@ -6,7 +6,7 @@
 //! number to the last digit on every target the broker ships for. `+ − × ÷` and `sqrt` are
 //! exact by IEEE 754 and stay as they are.
 
-use super::{fixed, num, param, s, Outs, Param, Shape, View, MAX_LIST, N};
+use super::{fixed, num, param, s, up_to, Outs, Param, Shape, View, MAX_LIST, MAX_PLACES, N};
 use crate::nodes::PortType::{self, *};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
@@ -158,11 +158,7 @@ fn fl(x: f64) -> Value {
 
 /// A whole float as an integer while it is exact, else as a float.
 fn whole_or_float(x: f64) -> Value {
-    if x.is_finite() && x.fract() == 0.0 && x.abs() < 9.0e15 {
-        Value::Int(x as i64)
-    } else {
-        fl(x)
-    }
+    N::whole(x).value()
 }
 
 fn number(v: &Value) -> Option<f64> {
@@ -171,7 +167,7 @@ fn number(v: &Value) -> Option<f64> {
 
 /// Places for the rounding blocks: 0 to 20 (not a number or below 0: 0).
 fn places(v: &Value) -> i32 {
-    number(v).map_or(0, |p| p.clamp(0.0, 20.0) as i32)
+    number(v).map_or(0, |p| up_to(p, MAX_PLACES))
 }
 
 pub(super) fn constant(name: &Value) -> Value {
@@ -194,7 +190,7 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
             let e = number(v.p("exponent"));
             out(match (num(v.inv), e) {
                 (Some(N::I(a)), Some(e)) if e.fract() == 0.0 && (0.0..64.0).contains(&e) => a
-                    .checked_pow(e as u32)
+                    .checked_pow(up_to(e, 63))
                     .map_or_else(|| fl(libm::pow(a as f64, e)), Value::Int),
                 (Some(a), Some(e)) => fl(libm::pow(a.f(), e)),
                 _ => Value::Null,
@@ -293,23 +289,21 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
 /// `n!` of the whole part of `x` (below 1: 1). An integer up to 20!, a float up to 170!, then
 /// `null` (not finite).
 pub(super) fn factorial(x: f64) -> Value {
-    let n = x.trunc();
-    if n > 170.0 {
+    let n = up_to(x, 171);
+    if n > 170 {
         return Value::Null;
     }
     let mut i: i64 = 1;
     let mut f: f64 = 1.0;
-    let mut k = 2.0;
     let mut exact = true;
-    while k <= n {
+    for k in 2..=n {
         if exact {
-            match i.checked_mul(k as i64) {
+            match i.checked_mul(i64::from(k)) {
                 Some(j) => i = j,
                 None => exact = false,
             }
         }
-        f *= k;
-        k += 1.0;
+        f *= f64::from(k);
     }
     if exact {
         Value::Int(i)
@@ -543,6 +537,48 @@ fn mode<V: Borrow<Value>>(items: &[V]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `n!` over a float counter, as it was before the counter was an integer.
+    fn factorial_by_float(x: f64) -> Value {
+        let n = x.trunc();
+        if n > 170.0 {
+            return Value::Null;
+        }
+        let (mut i, mut f, mut k, mut exact) = (1i64, 1.0f64, 2.0f64, true);
+        while k <= n {
+            if exact {
+                match i.checked_mul(k as i64) {
+                    Some(j) => i = j,
+                    None => exact = false,
+                }
+            }
+            f *= k;
+            k += 1.0;
+        }
+        if exact {
+            Value::Int(i)
+        } else {
+            fl(f)
+        }
+    }
+
+    #[test]
+    fn a_factorial_is_the_same_to_the_last_digit() {
+        let whole = (-2..=173).map(f64::from);
+        let rest = [
+            0.5,
+            1.9,
+            20.5,
+            170.9,
+            1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        for x in whole.chain(rest) {
+            assert_eq!(factorial(x), factorial_by_float(x), "{x}");
+        }
+    }
 
     fn view<'a>(inv: &'a Value, params: &'a BTreeMap<String, Value>) -> View<'a> {
         View {

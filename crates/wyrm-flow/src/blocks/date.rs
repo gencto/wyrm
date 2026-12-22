@@ -406,9 +406,9 @@ fn loose(t: &str) -> Option<DateTime> {
 
 /// A whole part of a date block (`year`, `day`, …), truncated; `None` when it is no number.
 fn part(v: &View, name: &str) -> Option<i64> {
-    num(v.p(name)).map(|n| match n {
-        N::I(i) => i,
-        N::F(x) => x.trunc().clamp(-1e15, 1e15) as i64,
+    num(v.p(name)).and_then(|n| match n {
+        N::I(i) => Some(i),
+        N::F(x) => wyrm_core::value::whole(x.trunc().clamp(-1e15, 1e15)).ok(),
     })
 }
 
