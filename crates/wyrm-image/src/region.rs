@@ -137,14 +137,13 @@ impl ConfigFiles {
         ]
         .into_iter()
         .filter_map(|(file, key, path)| {
-            let member = key.rsplit('.').next().unwrap_or(key);
-            (self.get(file).is_some() && !names(&self.wyrmd_json5, member, path)).then_some(
-                ImageError::NotNamed {
+            let (section, member) = key.split_once('.').unwrap_or(("", key));
+            (self.get(file).is_some() && !names(&self.wyrmd_json5, section, member, path))
+                .then_some(ImageError::NotNamed {
                     file: file.name(),
                     key,
                     path,
-                },
-            )
+                })
         })
     }
 

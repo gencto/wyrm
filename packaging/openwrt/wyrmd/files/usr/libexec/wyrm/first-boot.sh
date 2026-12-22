@@ -21,7 +21,7 @@
 # Exit codes:
 #   0  applied: every file is in place, the region is wiped, the marker is written
 #   3  the region is empty: nothing to do, nothing changed (but when a first boot lost
-#      power between its wipe and its marker: the wipe is done again, the marker written)
+#      power in its wipe or before its marker: the wipe is done again, the marker written)
 #   4  refused: the region is damaged or holds what is not allowed (also keys for an
 #      image without an SSH server); nothing was applied
 #   5  not finished: a file could not be put, SSH could not be set up for the keys or
@@ -87,6 +87,24 @@ refuse() {
     say "nothing was applied"
     cleanup
     exit 4
+}
+# damaged REASON: a region with the full magic that does not hold a whole payload. Beside
+# the record of a first boot that did not end it is what a wipe cut by a power loss left
+# (the zeros reached the medium, the first block did not): the rest of a configuration
+# that is in place already, so it is wiped again. Without that record it is refused.
+damaged() {
+    if [ -e "$applied" ] && [ ! -e "$marker" ]; then
+        cleanup
+        wipe || {
+            say "the config region at $dev could not be wiped"
+            exit 5
+        }
+        : > "$marker"
+        sync
+        say "the config region is wiped: its configuration was applied before"
+        exit 3
+    fi
+    refuse "the config region is damaged: $*"
 }
 unfinished() {
     say "$*"
@@ -216,11 +234,11 @@ set -f
 # shellcheck disable=SC2046 # eight numbers, split on purpose
 set -- $(range 8 8 | hexdump -v -e '1/1 "%u "')
 if [ $# -ne 8 ] || [ "$(($4 + $5 + $6 + $7 + $8))" -ne 0 ]; then
-    refuse "the config region is damaged: its length does not fit the region"
+    damaged "its length does not fit the region"
 fi
 len=$(($1 + $2 * 256 + $3 * 65536))
 if [ "$len" -gt "$MAX_PAYLOAD" ]; then
-    refuse "the config region is damaged: its length does not fit the region"
+    damaged "its length does not fit the region"
 fi
 want_sum=$(range 16 32 | hex)
 
@@ -239,11 +257,11 @@ if [ "$(size_of "$stage/payload.tar")" -ne "$len" ]; then
 fi
 sum=$(sha256sum < "$stage/payload.tar" | cut -d' ' -f1)
 if [ "$sum" != "$want_sum" ]; then
-    refuse "the config region is damaged: the SHA-256 of its payload does not match"
+    damaged "the SHA-256 of its payload does not match"
 fi
 rest=$((REGION_SIZE - HEADER_SIZE - len))
 if [ "$(range $((HEADER_SIZE + len)) "$rest" | tr -d '\000' | count)" -ne 0 ]; then
-    refuse "the config region is damaged: bytes after its payload"
+    damaged "bytes after its payload"
 fi
 
 # ---- 2. the archive -------------------------------------------------------------------
@@ -363,12 +381,16 @@ for_broker() {
 # put NAME PLACE MODE [broker]: a new file beside the place, then one rename over it.
 # Every place is in a directory only root writes while this runs (the setup directory is
 # made new and opened to the broker's group after its file is in place). A directory at
-# the place is refused: `mv` would move into it.
+# the place is refused and a link there is removed first: `mv` would move into the
+# directory, or into the one the link names.
 put() {
     p_dir=${2%/*}
     mkdir -p "$p_dir" || return 1
     if [ -d "$2" ] && [ ! -L "$2" ]; then
         return 1
+    fi
+    if [ -L "$2" ]; then
+        rm -f "$2" || return 1
     fi
     rm -f "$2.wyrm-new"
     cat "$files/$1" > "$2.wyrm-new" || return 1

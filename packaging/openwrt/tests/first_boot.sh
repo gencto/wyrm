@@ -351,6 +351,46 @@ a_torn_wipe_is_wiped_again() {
     want_empty_region
 }
 
+# A wipe whose zeros reached the card and whose first block did not: the full magic before
+# a payload that is gone. The configuration is in place, so the region is wiped again; on a
+# device without that record, or whose first boot ended, such a region is refused.
+a_wipe_without_its_first_block_is_wiped_again() {
+    setup_device tornlate
+    full_region "$t/region"
+    dd if="$t/region" of="$t/head" bs=4096 count=1 2>/dev/null
+    first_boot
+    want "first exit code" "$rc" 0
+    after=$(state)
+    dd if="$t/head" of="$t/region" conv=notrunc 2>/dev/null
+    rm "$t/etc/wyrm/.first-boot-done"
+    first_boot
+    want "second exit code ($(cat "$t/err"))" "$rc" 3
+    want "state" "$(state)" "$after"
+    want_empty_region
+    [ -e "$t/etc/wyrm/.first-boot-done" ] || fail "no marker"
+
+    dd if="$t/head" of="$t/region" conv=notrunc 2>/dev/null
+    first_boot
+    want "exit code after a first boot that ended" "$rc" 4
+    rm "$t/etc/wyrm/.first-boot-done" "$t/etc/wyrm/.first-boot-applied"
+    first_boot
+    want "exit code on a device without a configuration" "$rc" 4
+}
+
+# A link at a file's place, to a directory: the file takes the place of the link, and
+# nothing is written where the link leads.
+a_link_to_a_directory_leads_nowhere() {
+    setup_device linkdir
+    full_region "$t/region"
+    mkdir -p "$t/outside.d"
+    rm -f "$t/etc/config/network"
+    ln -s "$t/outside.d" "$t/etc/config/network"
+    first_boot
+    want "exit code ($(cat "$t/err"))" "$rc" 0
+    want "files where the link led" "$(ls "$t/outside.d")" ""
+    want_file "$t/etc/config/network" "$NETWORK" "-rw-------"
+}
+
 # The person's keys are in the image and SSH cannot be turned on for them: the region is
 # kept, the broker's configuration is not put, the next boot tries again.
 ssh_that_cannot_be_set_up_keeps_the_region() {
@@ -581,7 +621,8 @@ an_unknown_zone_is_a_warning() {
 
 for test in applies_all_files setup_is_for_the_broker_only only_the_config first_boot_twice \
     empty_region_exits_3 half_applied_is_applied_again a_power_loss_after_the_wipe \
-    a_torn_wipe_is_wiped_again ssh_that_cannot_be_set_up_keeps_the_region \
+    a_torn_wipe_is_wiped_again a_wipe_without_its_first_block_is_wiped_again \
+    a_link_to_a_directory_leads_nowhere ssh_that_cannot_be_set_up_keeps_the_region \
     keys_without_an_ssh_server_apply_nothing a_link_in_the_setup_directory_leads_nowhere a_flipped_byte_applies_nothing \
     a_bad_member_name_applies_nothing a_link_applies_nothing a_bad_region_applies_nothing \
     bad_content_applies_nothing a_site_the_device_does_not_take_applies_nothing \

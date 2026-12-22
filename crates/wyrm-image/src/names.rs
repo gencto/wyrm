@@ -91,16 +91,35 @@ fn tokens(text: &str) -> Vec<Token> {
     out
 }
 
-/// `text` holds the member `key: "path"` somewhere: the key bare or quoted, the path a string
-/// in either kind of quotes without an escape. A comment does not count, nor does the same
-/// text inside a string. The object that holds the member is not looked at (`setup_file` and
-/// `seed_dir` are keys of one section each).
-pub(crate) fn names(text: &str, key: &str, path: &str) -> bool {
-    tokens(text).windows(3).any(|window| match window {
-        [Token::Word(k), Token::Colon, Token::Text(Some(p))]
-        | [Token::Text(Some(k)), Token::Colon, Token::Text(Some(p))] => k == key && p == path,
-        _ => false,
-    })
+/// `text` holds the member `key: "path"` of the section `section` (a member of the outermost
+/// object): the keys bare or quoted, the path a string in either kind of quotes without an
+/// escape. A comment does not count, nor does the same text inside a string or in another
+/// object.
+pub(crate) fn names(text: &str, section: &str, key: &str, path: &str) -> bool {
+    let is = |t: Option<&Token>, name: &str| matches!(t, Some(Token::Word(k) | Token::Text(Some(k))) if k == name);
+    let tokens = tokens(text);
+    let mut depth = 0usize;
+    // the level below the outermost object that is open is `section`
+    let mut inside = false;
+    for (i, token) in tokens.iter().enumerate() {
+        let before = |n: usize| i.checked_sub(n).and_then(|at| tokens.get(at));
+        match token {
+            Token::Open => {
+                if depth == 1 {
+                    inside = before(1) == Some(&Token::Colon) && is(before(2), section);
+                }
+                depth = depth.saturating_add(1);
+            }
+            Token::Close => depth = depth.saturating_sub(1),
+            Token::Colon if depth == 2 && inside && is(before(1), key) => {
+                if matches!(tokens.get(i + 1), Some(Token::Text(Some(p))) if p == path) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The values of the members `key` of the outermost object of `text`, in their order, as
@@ -158,8 +177,24 @@ mod tests {
             "{ gateway: {\n  // the hash\n  setup_file /* here */ : /* it */ \"/p\",\n} }",
             r#"{ note: "setup_file: '/x'", gateway: { 'setup_file': "/p" } }"#,
         ] {
-            assert!(names(text, "setup_file", "/p"), "{text}");
+            assert!(names(text, "gateway", "setup_file", "/p"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_member_of_another_section_is_not_the_one() {
+        for text in [
+            r#"{ packages: { setup_file: "/p" } }"#,
+            r#"{ setup_file: "/p" }"#,
+            r#"{ gateway: { mcp: { setup_file: "/p" } } }"#,
+            r#"{ gateway: { }, packages: { setup_file: "/p" } }"#,
+            r#"{ peers: { gateway: { setup_file: "/p" } } }"#,
+            r#"{ gateway: "x", links: [{ setup_file: "/p" }] }"#,
+        ] {
+            assert!(!names(text, "gateway", "setup_file", "/p"), "{text}");
+        }
+        let text = r#"{ links: [{ a: 1 }], gateway: { mcp: { a: 1 }, setup_file: "/p" } }"#;
+        assert!(names(text, "gateway", "setup_file", "/p"));
     }
 
     #[test]
@@ -182,9 +217,14 @@ mod tests {
             "",
             "/* never closed setup_file: \"/p\"",
         ] {
-            assert!(!names(text, "setup_file", "/p"), "{text}");
+            assert!(!names(text, "gateway", "setup_file", "/p"), "{text}");
         }
         // an unclosed string ends the text: what it holds is a string
-        assert!(names("{ setup_file: \"/p", "setup_file", "/p"));
+        assert!(names(
+            "{ gateway: { setup_file: \"/p",
+            "gateway",
+            "setup_file",
+            "/p"
+        ));
     }
 }

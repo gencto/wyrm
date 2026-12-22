@@ -314,12 +314,28 @@ fn setup(
     let Some(path) = hash_file else {
         return Ok((None, None));
     };
-    let text = Zeroizing::new(read_text(path)?);
+    let text = read_hash(path)?;
     let hash = text.trim();
     if !hex::is_hex(hash, 32) {
         return Err(ImageCmdError::BadSetupHash(path.to_owned()));
     }
     Ok((Some(hash.to_ascii_lowercase()), None))
+}
+
+/// Most bytes of a file that holds a setup hash (64 hex digits and white space).
+const MAX_HASH_FILE: u64 = 1024;
+
+/// The text of a setup hash file, read no further than [`MAX_HASH_FILE`]: a longer file, or
+/// one that is no text, holds no hash.
+fn read_hash(path: &Path) -> Result<Zeroizing<String>> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    File::open(path)
+        .and_then(|f| f.take(MAX_HASH_FILE + 1).read_to_end(&mut bytes))
+        .map_err(io_err("read", path))?;
+    match std::str::from_utf8(&bytes) {
+        Ok(text) if bytes.len() as u64 <= MAX_HASH_FILE => Ok(Zeroizing::new(text.to_owned())),
+        _ => Err(ImageCmdError::BadSetupHash(path.to_owned())),
+    }
 }
 
 /// An image file as its raw bytes: a gzip file (told by its first two bytes) is unpacked
@@ -590,6 +606,12 @@ mod tests {
             assert!(matches!(e, ImageCmdError::BadSetupHash(_)), "{bad}");
             assert!(bad.is_empty() || !e.to_string().contains(bad));
         }
+        // a file without an end is not read to its end
+        #[cfg(unix)]
+        assert!(matches!(
+            setup(Some(Path::new("/dev/zero")), false),
+            Err(ImageCmdError::BadSetupHash(_))
+        ));
         std::fs::remove_file(&path).unwrap();
         assert!(matches!(
             setup(Some(&path), false),

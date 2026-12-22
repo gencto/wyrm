@@ -97,7 +97,7 @@ here. In this order, and nothing is changed before step 4:
 | Exit code | Meaning |
 |---|---|
 | 0 | applied, region wiped, marker written |
-| 3 | empty region: nothing to do, nothing changed |
+| 3 | empty region: nothing to do, nothing changed; or a first boot that applied everything lost power in its wipe: the wipe is done again, the marker written |
 | 4 | refused: damaged, or something not allowed; nothing applied |
 | 5 | not finished: a file could not be put, SSH could not be set up for the keys, or the region could not be wiped; the region is kept |
 
