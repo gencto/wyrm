@@ -10,6 +10,7 @@ use crate::http::{
     body_map, cbor, http_request, map, ok, required, step_up, text, Admin, ApiError, ApiResult,
     AppState,
 };
+use crate::signin::sso::Return;
 use crate::users::Op;
 use crate::{AuditEvent, Gateway, Principal};
 use axum::body::Bytes;
@@ -279,6 +280,34 @@ impl Gateway {
             .get(id)
             .filter(|v| v.enabled)
             .cloned()
+    }
+
+    /// A company sign-in from the page of the record `id` returns to it: `on` is the host of
+    /// the browser's address bar, and must be one of the record's names.
+    pub(crate) fn viewer_name(&self, id: &str, on: &str) -> Option<Return> {
+        let bare = on
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(on);
+        let name = host_of(bare)?;
+        self.viewer_return(id, &name)?;
+        Some(Return::Viewer {
+            id: id.to_owned(),
+            name,
+        })
+    }
+
+    /// Where a sign-in of [`Gateway::viewer_name`] returns, from the record as it is now;
+    /// `None` once it is removed, disabled or without that name.
+    pub(crate) fn viewer_return(&self, id: &str, name: &str) -> Option<String> {
+        let v = self.viewer(id)?;
+        let host = v.names.iter().find(|n| *n == name)?;
+        let port = v.port;
+        Some(if host.contains(':') {
+            format!("https://[{host}]:{port}/viewer/sso")
+        } else {
+            format!("https://{host}:{port}/viewer/sso")
+        })
     }
 
     /// Refuse a name of the broker's own host among `names` (all of [`host_of`]).

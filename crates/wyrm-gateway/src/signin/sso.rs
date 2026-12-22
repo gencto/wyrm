@@ -1,7 +1,8 @@
 //! Sign-ins through the browser in progress (ADR 0060 §4, RFC 8252). An attempt is made
 //! by `start`, found again by the `state` the IdP returns, and ended by `exchange`:
 //!
-//! * the return address is one of two forms only ([`Return::parse`]): no open redirect;
+//! * the return address is one of two forms ([`Return::parse`]) or a viewer server an
+//!   administrator told the gateway about (ADR 0078): no open redirect;
 //! * the `state` of an attempt is taken once: a second callback with it finds nothing;
 //! * the one-time code of a finished attempt lives 60 s, is bound to the attempt and to
 //!   the client's PKCE verifier, and any try to exchange it ends the attempt (a replayed
@@ -29,6 +30,10 @@ pub(crate) enum Return {
     Scheme,
     /// `http://127.0.0.1:<port>/sso`, the port chosen by the client (Windows, Linux).
     Loopback(u16),
+    /// The page of a viewer server (ADR 0078 §5): its record and the one of the record's
+    /// names the browser is on. The address is made from the record at the callback
+    /// ([`crate::Gateway::viewer_return`]).
+    Viewer { id: String, name: String },
     /// The gateway's own sign-in page (`/oauth/authorize`): no redirect leaves it.
     Page,
 }
@@ -46,16 +51,22 @@ impl Return {
             .then_some(Return::Loopback(port))
     }
 
-    /// The address the browser is sent to with the attempt and its one-time code.
+    /// The address of a native client the browser is sent to with the attempt and its
+    /// one-time code; the other forms have none of their own.
     pub(crate) fn url(&self, attempt: &str, code: &str) -> Option<String> {
         let base = match self {
             Return::Scheme => "wyrm-studio://sso".to_owned(),
             Return::Loopback(port) => format!("http://127.0.0.1:{port}/sso"),
-            Return::Page => return None,
+            Return::Viewer { .. } | Return::Page => return None,
         };
-        let query = serde_urlencoded::to_string([("attempt", attempt), ("code", code)]).ok()?;
-        Some(format!("{base}?{query}"))
+        with_code(&base, attempt, code)
     }
+}
+
+/// `base` with the attempt and its one-time code.
+pub(crate) fn with_code(base: &str, attempt: &str, code: &str) -> Option<String> {
+    let query = serde_urlencoded::to_string([("attempt", attempt), ("code", code)]).ok()?;
+    Some(format!("{base}?{query}"))
 }
 
 /// What an attempt is for.
@@ -127,6 +138,7 @@ pub(crate) struct Returned {
 pub(crate) struct Taken {
     pub method: String,
     pub purpose: Purpose,
+    pub ret: Return,
     pub outcome: Outcome,
 }
 
@@ -227,6 +239,11 @@ impl Attempts {
         }
     }
 
+    /// Forget `attempt`: nobody can exchange it.
+    pub(crate) fn drop_attempt(&self, attempt: &str) {
+        self.lock().remove(attempt);
+    }
+
     /// End `attempt` with its `code` (and the verifier of the client that started it; the
     /// gateway's own page has none). The attempt is removed whatever was sent: a wrong
     /// code, a wrong verifier or a late one gets `None` and nothing is left to try again.
@@ -246,6 +263,7 @@ impl Attempts {
         bound.then_some(Taken {
             method: a.method,
             purpose: a.purpose,
+            ret: a.ret,
             outcome: done.outcome,
         })
     }

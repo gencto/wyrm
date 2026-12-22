@@ -28,6 +28,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use wyrm_core::codec::{from_slice, to_vec};
 use wyrm_core::Value;
+use wyrm_gateway::viewers::{Issued, OwnNames, ViewerCa, ViewerCaError};
 use wyrm_gateway::{AuditEvent, Gateway, GatewayConfig};
 use wyrm_link_sdk::harness::{isolated_config, SITE};
 
@@ -2630,5 +2631,205 @@ async fn no_attribute_value_in_any_log_line() {
     assert!(!logged.is_empty(), "the subscriber saw the gateway");
     for v in [DISPLAY, PHONE, "Boss Man"] {
         assert!(!logged.contains(v), "{v} in the log");
+    }
+}
+
+/// ADR 0078 §5: a sign-in started on the page of a viewer server returns to that server, by
+/// the address of its record alone, and ends with the record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_returns_to_a_viewer_server() {
+    let env = Env::start("sso-viewer").await;
+    let (idp, server) = idp().await;
+    let issuer = idp.lock().unwrap().issuer.clone();
+    let admin = env.admin().await;
+    env.ok("POST", "/api/sign-in/methods", &admin, oidc_method(&issuer))
+        .await;
+    env.gw.set_viewer_ca(Arc::new(NoCa));
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let csr = rcgen::CertificateParams::default()
+        .serialize_request(&key)
+        .unwrap()
+        .pem()
+        .unwrap();
+    let added = env
+        .call(
+            "POST",
+            "/api/viewers",
+            Some(&admin),
+            Some(map([
+                ("name", Value::from("Desk")),
+                ("names", list(&["desk.example", "fd00::7"])),
+                ("port", Value::UInt(8447)),
+                ("csr", Value::from(csr.as_str())),
+            ])),
+        )
+        .await
+        .body;
+    let id = text(get(&added, "viewer"), "id");
+    let to = format!("viewer:{id}");
+    let start = |ret: &str, on: Option<&str>, purpose: &str| {
+        let mut m = BTreeMap::from([
+            ("client".to_owned(), Value::from("viewer")),
+            ("return".to_owned(), Value::from(ret)),
+            ("challenge".to_owned(), Value::from(s256(VERIFIER).as_str())),
+            ("purpose".to_owned(), Value::from(purpose)),
+        ]);
+        if let Some(on) = on {
+            m.insert("viewer_name".into(), Value::from(on));
+        }
+        Value::Map(m)
+    };
+    // to the IdP and back: where the browser is sent
+    let back = |started: Value| {
+        let (env, idp) = (&env, &idp);
+        async move {
+            let q = query(&text(&started, "url"));
+            let code = format!("code-{}", q["state"]);
+            idp.lock().unwrap().codes.insert(
+                code.clone(),
+                (
+                    q["code_challenge"].clone(),
+                    q["nonce"].clone(),
+                    q["redirect_uri"].clone(),
+                ),
+            );
+            env.call(
+                "GET",
+                &format!("/api/sso/entra/callback?state={}&code={code}", q["state"]),
+                None,
+                None,
+            )
+            .await
+        }
+    };
+    let path = "/api/sso/entra/start";
+
+    // one answer for every return that is not a name of an enabled record
+    for (ret, on) in [
+        (to.as_str(), None),
+        (to.as_str(), Some("other.example")),
+        (to.as_str(), Some("desk.example:9000")),
+        (to.as_str(), Some("desk.example/x")),
+        (to.as_str(), Some("desk.example@evil.example")),
+        ("viewer:", Some("desk.example")),
+        ("viewer:0123", Some("desk.example")),
+    ] {
+        let r = env
+            .call("POST", path, None, Some(start(ret, on, "login")))
+            .await;
+        assert_eq!(
+            (r.status, r.code()),
+            (400, "viewer_return".into()),
+            "{ret} {on:?}"
+        );
+    }
+    for ret in [
+        "https://desk.example:8447/viewer/sso",
+        "https://evil.example/viewer/sso",
+    ] {
+        let r = env
+            .call(
+                "POST",
+                path,
+                None,
+                Some(start(ret, Some("desk.example"), "login")),
+            )
+            .await;
+        assert_eq!(r.status, 400, "{ret}");
+    }
+    let r = env
+        .call(
+            "POST",
+            path,
+            Some(&admin),
+            Some(start(&to, Some("desk.example"), "test")),
+        )
+        .await;
+    assert_eq!(r.status, 400, "a test shows claims: Studio only");
+
+    // the good path, by name and by address
+    for (on, base) in [
+        ("Desk.Example", "https://desk.example:8447/viewer/sso?"),
+        ("[fd00::7]", "https://[fd00::7]:8447/viewer/sso?"),
+    ] {
+        let r = env
+            .call("POST", path, None, Some(start(&to, Some(on), "login")))
+            .await;
+        assert_eq!(r.status, 200, "{:?}", r.body);
+        let attempt = text(&r.body, "attempt");
+        let l = back(r.body).await.header("location").unwrap();
+        assert!(l.starts_with(base), "{l}");
+        let q = query(&l);
+        assert_eq!(q["attempt"], attempt);
+        // bound to the verifier of the page that started it, once
+        let r = exchange(&env, &attempt, &q["code"], VERIFIER).await;
+        assert_eq!(r.status, 200, "{:?}", r.body);
+        assert!(!text(&r.body, "session").is_empty());
+        let r = exchange(&env, &attempt, &q["code"], VERIFIER).await;
+        assert_eq!(r.status, 401);
+    }
+    let r = env
+        .call(
+            "POST",
+            path,
+            None,
+            Some(start(&to, Some("desk.example"), "login")),
+        )
+        .await;
+    let attempt = text(&r.body, "attempt");
+    let q = query(&back(r.body).await.header("location").unwrap());
+    let r = exchange(&env, &attempt, &q["code"], &"w".repeat(48)).await;
+    assert_eq!(r.status, 401, "another page's verifier");
+
+    // disabled between the callback and the exchange, then before the callback
+    let enable = |on: bool| map([("enabled", Value::Bool(on))]);
+    let enabled = format!("/api/viewers/{id}/enabled");
+    let begin = || {
+        env.call(
+            "POST",
+            path,
+            None,
+            Some(start(&to, Some("desk.example"), "login")),
+        )
+    };
+    let r = begin().await;
+    let attempt = text(&r.body, "attempt");
+    let q = query(&back(r.body).await.header("location").unwrap());
+    let r = begin().await;
+    let late = text(&r.body, "attempt");
+    env.ok("POST", &enabled, &admin, enable(false)).await;
+    assert_eq!(
+        exchange(&env, &attempt, &q["code"], VERIFIER).await.status,
+        401
+    );
+    let page = back(r.body).await;
+    assert_eq!(page.status, 400, "the gateway's own page");
+    assert!(page.header("location").is_none());
+    env.ok("POST", &enabled, &admin, enable(true)).await;
+    assert_eq!(exchange(&env, &late, "x", VERIFIER).await.status, 401);
+    server.abort();
+}
+
+/// A CA for records alone.
+struct NoCa;
+
+impl ViewerCa for NoCa {
+    fn key_of(&self, csr: &str) -> Result<Vec<u8>, ViewerCaError> {
+        use rcgen::PublicKeyData;
+        rcgen::CertificateSigningRequestParams::from_pem(csr)
+            .map(|c| c.public_key.subject_public_key_info())
+            .map_err(|e| ViewerCaError::Request(e.to_string()))
+    }
+
+    fn issue(&self, _: &str, _: &[String], _: &str) -> Result<Issued, ViewerCaError> {
+        Ok(Issued {
+            certificate: "certificate".into(),
+            ca: vec![1],
+            not_after: 4_000_000_000,
+        })
+    }
+
+    fn own_names(&self) -> Result<OwnNames, ViewerCaError> {
+        Ok(OwnNames::default())
     }
 }

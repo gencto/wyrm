@@ -75,7 +75,7 @@ pub(crate) fn session_body(session: String, exp: u64, who: &SignedIn) -> Value {
 
 // ---------- the browser flow ----------
 
-/// `POST /api/sso/<id>/start {client, return, challenge, device?, purpose?}` →
+/// `POST /api/sso/<id>/start {client, return, viewer_name?, challenge, device?, purpose?}` →
 /// `{url, attempt}`. `purpose`: `login` (default, no session), `test` (an admin's *Sign in
 /// as you to test*) or `confirm` (a step-up of the caller's session).
 async fn start(
@@ -93,10 +93,22 @@ async fn start(
     let challenge = text(&mut m, "challenge")?;
     let device = opt_text(&mut m, "device")?.filter(|d| d.len() <= 64);
     let purpose = opt_text(&mut m, "purpose")?;
-    let Some(ret) = sso::Return::parse(&ret) else {
-        return Err(ApiError::bad(
-            "return: wyrm-studio://sso or http://127.0.0.1:<port>/sso",
-        ));
+    let ret = match ret.strip_prefix("viewer:") {
+        // the record and one of its names; the address itself is never the client's
+        Some(viewer) => {
+            let on = opt_text(&mut m, "viewer_name")?.unwrap_or_default();
+            st.gw.viewer_name(viewer, &on).ok_or_else(|| {
+                ApiError::coded(
+                    StatusCode::BAD_REQUEST,
+                    wyrm_core::Status::InvalidParameter,
+                    "viewer_return",
+                    "return: not a name of a viewer server of this gateway",
+                )
+            })?
+        }
+        None => sso::Return::parse(&ret).ok_or_else(|| {
+            ApiError::bad("return: wyrm-studio://sso, http://127.0.0.1:<port>/sso or viewer:<id>")
+        })?,
     };
     // S256 of 32..96 bytes is 43 characters of base64url
     if challenge.len() != 43
@@ -113,6 +125,9 @@ async fn start(
     };
     let purpose = match purpose.as_deref() {
         None | Some("login") => sso::Purpose::Login { device },
+        Some("test") if matches!(ret, sso::Return::Viewer { .. }) => {
+            return Err(ApiError::bad("purpose: login or confirm"))
+        }
         Some("test") => {
             let p = who()?;
             if !st.gw.is_admin(&p) {

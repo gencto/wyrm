@@ -1024,15 +1024,28 @@ impl Gateway {
         if let Err(e) = &outcome {
             warn!(method = id, why = ?e, "oidc: a sign-in did not complete");
         }
-        match self.signin.attempts.finish(&r.attempt, outcome) {
-            Some((code, ret)) => match ret.url(&r.attempt, &code) {
-                Some(url) => CallbackEnd::Redirect(url),
-                None => CallbackEnd::Page {
+        let Some((code, ret)) = self.signin.attempts.finish(&r.attempt, outcome) else {
+            return CallbackEnd::Lost;
+        };
+        let url = match &ret {
+            sso::Return::Page => {
+                return CallbackEnd::Page {
                     attempt: r.attempt,
                     code,
-                },
-            },
-            None => CallbackEnd::Lost,
+                }
+            }
+            sso::Return::Viewer { id, name } => self
+                .viewer_return(id, name)
+                .and_then(|base| sso::with_code(&base, &r.attempt, &code)),
+            sso::Return::Scheme | sso::Return::Loopback(_) => ret.url(&r.attempt, &code),
+        };
+        match url {
+            Some(url) => CallbackEnd::Redirect(url),
+            // the viewer server was removed or disabled while the person was at the IdP
+            None => {
+                self.signin.attempts.drop_attempt(&r.attempt);
+                CallbackEnd::Lost
+            }
         }
     }
 
@@ -1109,6 +1122,12 @@ impl Gateway {
             self.failed("", ip, "sso_code");
             return Err(LoginError::Invalid);
         };
+        if let sso::Return::Viewer { id, name } = &t.ret {
+            if self.viewer_return(id, name).is_none() {
+                self.failed("", ip, "sso_viewer");
+                return Err(LoginError::Invalid);
+            }
+        }
         let (person, refresh) = t.outcome.map_err(|f| self.sso_failure(&t.method, f))?;
         match t.purpose {
             sso::Purpose::Login { device } => {

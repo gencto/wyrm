@@ -538,6 +538,28 @@ Tested against an IdP and a directory simulated in the test process
 26 and OpenLDAP over LDAPS with methods set up in Studio, on a Raspberry Pi
 gateway. Not yet run against Entra ID, Google or Active Directory.
 
+### Viewer servers (ADR 0078)
+
+A viewer server is a computer that shows published views to browsers and passes their requests on to the gateway (Studio does this). It works without the gateway knowing it: browsers then warn about its certificate, and the gateway counts and audits all its viewers as one address. A record changes that.
+
+What an administrator does:
+
+1. Open the viewer server's settings in Studio and add it to the broker (`POST /api/viewers`). This needs the `admin` role, and a confirmation where `gateway.devices.step_up` is `config`.
+2. Give every name and address browsers use for that computer. The names cannot be changed later: for a new address, add a new record and remove the old one. The broker's own names and addresses are refused.
+3. Install the site's CA on the computers that open the views, as for the gateway itself (`wyrmd ca fingerprint` prints what to compare).
+
+What the record gives:
+
+- A certificate from the site's CA for these names, for 90 days. The viewer server renews it by itself; no person is needed.
+- The address of each browser in the log-in limit and in the audit. The audit detail then ends with ` via=viewer:<id>`.
+- Company sign-in from the page of a published view. Nothing is registered at the IdP for it: the redirect URI stays the gateway's.
+
+To end it, disable or remove the record (`POST /api/viewers/<id>/enabled`, `DELETE /api/viewers/<id>`). Its headers, its return address and its renewals stop at once. A certificate it already has stays valid to its end: when the computer was taken over, tell the people who use it as well.
+
+`GET /api/viewers` lists the records with the SHA-256 of each key. The audit has `viewer_server` for each change and `viewer_session` for each session that *Open in browser* makes for one project. Such a session reads the keys of the project (and writes them when the project allows it), never more than its person may, and ends with that person's session or when the broker stops.
+
+**Upgrade:** the users store goes to SCHEMA 9. Existing accounts are kept. An older `wyrmd` does not open the store afterwards, so take a backup before the update if you may go back.
+
 ### Seed packages (ADR 0051 §1)
 
 A broker made from an image can install link packages on its first start.

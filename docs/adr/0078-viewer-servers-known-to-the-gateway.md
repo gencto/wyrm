@@ -1,6 +1,6 @@
 # ADR 0078 — Viewer servers the gateway knows
 
-**Status:** proposed · 2026-12-22, not built. Touches ADR 0057 (published views), ADR 0009 (gateway trust), ADR 0050 (public `/api/info`, device keys), ADR 0051 (site CA for the gateway), ADR 0060 (company sign-in).
+**Status:** proposed · 2026-12-22, gateway built 2026-12-23 (amendment 1 is the contract; Studio's side is not built). Touches ADR 0057 (published views), ADR 0009 (gateway trust), ADR 0050 (public `/api/info`, device keys), ADR 0051 (site CA for the gateway), ADR 0060 (company sign-in).
 
 ## Context
 
@@ -199,3 +199,7 @@ The browser comes back to `https://<viewer_name>:<port>/viewer/sso?attempt=…&c
 - `/api/ws-ticket` belongs to `/api/ws`: a browser cannot set a header on a WebSocket.
 - The record keeps no private data and no end of the certificate; `POST /api/viewers` answers the CA too.
 - Names cannot be edited; `enabled` can.
+
+### What breaks
+
+The users store goes to SCHEMA 9: accounts, devices and sign-in methods are kept, and an older broker does not open the store afterwards. In a standby pair both hosts take the new version. `wyrm_gateway::Principal` has `rights` in place of `grants`.
