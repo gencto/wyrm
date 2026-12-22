@@ -123,6 +123,18 @@ struct FieldAttrs {
     named: bool,
 }
 
+impl FieldAttrs {
+    /// For an enum field: the trait its set is read through and the reader
+    /// of `params::field` (`named`: a `Named` set, else a `ParamEnum`).
+    fn set(&self, params: &Tokens) -> (Tokens, Tokens) {
+        if self.named {
+            (quote!(::wyrm_core::named::Named), quote!(named))
+        } else {
+            (quote!(#params::ParamEnum), quote!(enumv))
+        }
+    }
+}
+
 fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
     let mut a = FieldAttrs::default();
     for attr in attrs.iter().filter(|a| a.path().is_ident("param")) {
@@ -298,6 +310,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
         };
         let ty = &f.ty;
         let a = field_attrs(&f.attrs)?;
+        let (set, read) = a.set(&params);
         let kind = kind_of(ty, a.is_enum)?;
         let name = a.name.clone().unwrap_or_else(|| ident.to_string());
         let tc = match kind {
@@ -308,11 +321,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
         };
         let mut spec = quote!(#params::ParamSpec::new(#name, #tc));
         if kind == Kind::Enum {
-            spec = if a.named {
-                quote!(#spec.one_of(<#ty as ::wyrm_core::named::Named>::NAMES))
-            } else {
-                quote!(#spec.one_of(<#ty as #params::ParamEnum>::NAMES))
-            };
+            spec = quote!(#spec.one_of(<#ty as #set>::NAMES));
         }
         if let Some(d) = &a.default {
             let v = default_value(d, kind)?;
@@ -383,19 +392,15 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
             Kind::Bool => quote!(#ident: #params::field::bool(m, #name)?),
             Kind::Int { .. } => quote!(#ident: #params::field::int::<#ty>(m, #name)?),
             Kind::Float => quote!(#ident: #params::field::f64(m, #name)? as #ty),
-            Kind::Enum if a.named => quote!(#ident: #params::field::named::<#ty>(m, #name)?),
-            Kind::Enum => quote!(#ident: #params::field::enumv::<#ty>(m, #name)?),
+            Kind::Enum => quote!(#ident: #params::field::#read::<#ty>(m, #name)?),
         });
         let value = match kind {
             Kind::Str => quote!(::wyrm_core::Value::Str(::std::clone::Clone::clone(&self.#ident))),
             Kind::Bool => quote!(::wyrm_core::Value::Bool(self.#ident)),
             Kind::Float => quote!(::wyrm_core::Value::Float(self.#ident as f64)),
             Kind::Int { .. } => quote!(#params::field::whole(self.#ident)),
-            Kind::Enum if a.named => quote!(::wyrm_core::Value::Str(::std::string::String::from(
-                ::wyrm_core::named::Named::name(self.#ident)
-            ))),
             Kind::Enum => quote!(::wyrm_core::Value::Str(::std::string::String::from(
-                #params::ParamEnum::name(self.#ident)
+                #set::name(self.#ident)
             ))),
         };
         writes.push(quote!(m.insert(::std::string::String::from(#name), #value);));
