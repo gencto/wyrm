@@ -467,6 +467,9 @@ pub enum BrokerRestoreError {
     StorageClosed,
     #[error("the backup has no storage tree")]
     NoStorageTree,
+    /// The storage tree of the backup is no CBOR.
+    #[error("storage tree: {0}")]
+    StorageTreeCbor(#[source] wyrm_core::codec::CodecError),
     /// The storage tree of the backup is CBOR and no list of storage nodes.
     #[error("storage tree: {0}")]
     StorageTree(#[source] wyrm_core::decode::DecodeError),
@@ -549,6 +552,7 @@ impl BrokerRestoreError {
             | BrokerRestoreError::StorageClosed
             | BrokerRestoreError::NoStorageTree
             | BrokerRestoreError::StorageTree(_)
+            | BrokerRestoreError::StorageTreeCbor(_)
             | BrokerRestoreError::StorageApply(_) => Status::InvalidParameter,
         }
     }
@@ -2176,9 +2180,9 @@ impl Admin {
         }
         if has(SectionName::Storage) {
             let store = ctl.storage().ok_or(BrokerRestoreError::StorageClosed)?;
-            let tree = tree
-                .and_then(|b| wyrm_core::codec::from_slice(&b).ok())
-                .ok_or(BrokerRestoreError::NoStorageTree)?;
+            let tree = tree.ok_or(BrokerRestoreError::NoStorageTree)?;
+            let tree =
+                wyrm_core::codec::from_slice(&tree).map_err(BrokerRestoreError::StorageTreeCbor)?;
             let changes =
                 replication::parse_changes(tree).map_err(BrokerRestoreError::StorageTree)?;
             let put: Vec<_> = changes
@@ -3563,6 +3567,10 @@ mod tests {
             (B::StorageClosed, Invalid),
             (B::NoStorageTree, Invalid),
             (B::StorageTree(shape()), Invalid),
+            (
+                B::StorageTreeCbor(wyrm_core::codec::CodecError::Decode("end".into())),
+                Invalid,
+            ),
             (B::StorageApply(wyrm_storage::Error::Io(io())), Invalid),
         ]
     }

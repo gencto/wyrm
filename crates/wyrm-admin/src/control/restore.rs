@@ -293,8 +293,8 @@ pub enum RestoreError {
     /// A step after the install of a new link failed (`error`), and the link
     /// stays.
     #[error(
-        "{error}; link {id}, which this restore installed, stays without what the backup \
-         holds for it beyond its settings: {why}"
+        "{error}; link {id}, which this restore installed, stays and does not run; what the \
+         backup holds for it beyond its settings may be missing: {why}"
     )]
     LinkStays {
         id: String,
@@ -2621,8 +2621,8 @@ mod tests {
         said(
             &stays(Kept::Certificate),
             "the backup holds a framework tree without its store key; link l2, which this \
-             restore installed, stays without what the backup holds for it beyond its \
-             settings: it has a certificate, and the id of a link removed with one is never \
+             restore installed, stays and does not run; what the backup holds for it \
+             beyond its settings may be missing: it has a certificate, and the id of a link removed with one is never \
              used again, so the broker does not remove it on its own. Install its link backup \
              again with sys/links ▸ install_backup (an existing link is replaced in place), \
              or remove it and restore it under another id",
@@ -2630,16 +2630,16 @@ mod tests {
         said(
             &stays(Kept::External),
             "the backup holds a framework tree without its store key; link l2, which this \
-             restore installed, stays without what the backup holds for it beyond its \
-             settings: it has a certificate, and the id of a link removed with one is never \
+             restore installed, stays and does not run; what the backup holds for it \
+             beyond its settings may be missing: it has a certificate, and the id of a link removed with one is never \
              used again, so the broker does not remove it on its own. Its token was shown to \
              nobody and nothing connects as it: remove it and restore it under another id",
         );
         said(
             &stays(Kept::NotRemoved(LinkError::internal("no"))),
             "the backup holds a framework tree without its store key; link l2, which this \
-             restore installed, stays without what the backup holds for it beyond its \
-             settings: it was not removed (no). Remove it with sys/links ▸ remove, then \
+             restore installed, stays and does not run; what the backup holds for it \
+             beyond its settings may be missing: it was not removed (no). Remove it with sys/links ▸ remove, then \
              restore again",
         );
         said(
