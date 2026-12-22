@@ -123,7 +123,7 @@ impl Stats {
                 self.bump(Count::Requests.slot());
                 self.bump(Count::Errors.slot());
             }
-            Outcome::Count(c) => match extra.iter().position(|n| *n == c.name()) {
+            Outcome::Count(c) => match c.slot_in(extra) {
                 Some(i) => self.bump(Count::ALL.len() + i),
                 None => tracing::debug!("unknown diagnostics counter {}", c.name()),
             },

@@ -813,10 +813,10 @@ pub struct PointParams {
         desc = "$.a.b, $.items[0].v, $.items[?(@.id==\"x\")].v, $.items[*].v"
     )]
     pub path: String,
-    #[param(name = "type", enum, default = "number", display = "Value type")]
+    #[param(name = "type", named, default = "number", display = "Value type")]
     pub vtype: ValueType,
     #[param(
-        enum,
+        named,
         default = "none",
         display = "Aggregate",
         desc = "several matches ([*], filters): none = exactly one value"

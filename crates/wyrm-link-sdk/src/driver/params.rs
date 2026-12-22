@@ -368,6 +368,16 @@ pub mod field {
         }
     }
 
+    /// A `#[param(named)]` field: [`enumv`] for a [`Named`] set.
+    pub fn named<E: Named>(m: &BTreeMap<String, Value>, k: &str) -> Result<E> {
+        match get(m, k)? {
+            Value::Str(s) => {
+                E::from_name(s).ok_or_else(|| bad(k, format!("expected one of {:?}", E::NAMES)))
+            }
+            _ => Err(bad(k, "expected a name")),
+        }
+    }
+
     pub fn enumv<E: ParamEnum>(m: &BTreeMap<String, Value>, k: &str) -> Result<E> {
         match get(m, k)? {
             Value::Str(s) => {
@@ -380,25 +390,16 @@ pub mod field {
 
 /// Enum parameter type: names on the wire, a Rust enum in code.
 ///
-/// A set declared once by `wyrm_core::name_enum!` (or a `wire_enum!` read by
-/// name) is one already, through [`Named`]: the same type is the
-/// `#[param(enum)]` field of a node's params and the `#[param(choice)]`
-/// argument of an action, with no bridge to keep in step. A set that is a
-/// parameter and nothing else derives it (`#[derive(ParamEnum)]`).
+/// For a set that is a parameter and nothing else (`#[derive(ParamEnum)]`,
+/// field `#[param(enum)]`). A set declared once by `wyrm_core::name_enum!`
+/// (or a `wire_enum!` read by name) needs no impl of this trait: its field is
+/// `#[param(named)]` and is read through [`Named`], with the same schema and
+/// the same refusals, so the type that is the `#[param(choice)]` argument of
+/// an action is the node's parameter too, with no bridge to keep in step.
 pub trait ParamEnum: Sized + Copy {
     const NAMES: &'static [&'static str];
     fn from_name(s: &str) -> Option<Self>;
     fn name(self) -> &'static str;
-}
-
-impl<T: Named> ParamEnum for T {
-    const NAMES: &'static [&'static str] = <T as Named>::NAMES;
-    fn from_name(s: &str) -> Option<Self> {
-        <T as Named>::from_name(s)
-    }
-    fn name(self) -> &'static str {
-        Named::name(self)
-    }
 }
 
 #[cfg(test)]

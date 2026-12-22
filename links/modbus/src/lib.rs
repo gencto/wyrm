@@ -294,7 +294,7 @@ pub struct Device {
     pub unit: u8,
     #[param(enum, default = "probe", display = "Ping")]
     pub ping: Ping,
-    #[param(enum, default = "holding", display = "Probe table")]
+    #[param(named, default = "holding", display = "Probe table")]
     pub probe_table: Table,
     #[param(default = 0, display = "Probe address")]
     pub probe_addr: u16,
@@ -447,7 +447,7 @@ impl Params for Point {
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let dtype_name = field::string(m, "dtype")?;
         let p = Point {
-            table: field::enumv(m, "table")?,
+            table: field::named(m, "table")?,
             addr: field::int(m, "addr")?,
             dtype: DType::from_name(&dtype_name).ok_or_else(|| {
                 LinkError::invalid_parameter(format!("dtype: unknown {dtype_name}"))

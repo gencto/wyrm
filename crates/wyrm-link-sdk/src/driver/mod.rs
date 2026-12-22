@@ -99,7 +99,10 @@ impl Outcome {
     /// One event of the driver's own counter `counter`, a name of the set
     /// its [`Driver::DIAG_EXTRA`] declares.
     pub fn count<E: Named>(counter: E) -> Self {
-        Outcome::Count(Counter(counter.name()))
+        Outcome::Count(Counter {
+            set: E::NAMES,
+            slot: counter.index(),
+        })
     }
 
     /// Whether this is one event of the driver's own counter `counter`.
@@ -109,14 +112,24 @@ impl Outcome {
 }
 
 /// One of a driver's own diagnostics counters, made from a name of its set
-/// by [`Outcome::count`] and by nothing else.
+/// by [`Outcome::count`] and by nothing else: the set and the name's place
+/// in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Counter(&'static str);
+pub struct Counter {
+    set: &'static [&'static str],
+    slot: usize,
+}
 
 impl Counter {
     /// The counter's leaf name.
     pub fn name(self) -> &'static str {
-        self.0
+        self.set.get(self.slot).copied().unwrap_or_default()
+    }
+
+    /// The counter's place among the counters `of`; `None` for a counter of
+    /// another set.
+    pub(crate) fn slot_in(self, of: &[&str]) -> Option<usize> {
+        (self.set == of && self.slot < of.len()).then_some(self.slot)
     }
 }
 
