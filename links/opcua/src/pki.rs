@@ -727,6 +727,7 @@ pub fn trust_rejected(store: &Path, thumbprint: &str) -> Result<bool, StoreError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opcua::crypto::{ApplicationCertificateKind, CertificateStoreConfig};
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("wyrm-opcua-pki-{}-{name}", std::process::id()));
@@ -765,14 +766,17 @@ mod tests {
         assert!(PrivateKey::from_pem(pem.as_bytes()).is_ok());
         assert!(CertificateStore::read_cert(&cert).is_ok());
         // the library reads them as its own
-        let (store, c, k) = CertificateStore::new_with_x509_data(
+        let store = CertificateStore::new(
             &root.join("store"),
-            false,
-            Some(&cert),
-            Some(&key),
-            None::<X509Data>,
+            CertificateStoreConfig::default().certificate_path(
+                ApplicationCertificateKind::RSA,
+                &cert,
+                &key,
+            ),
         );
-        assert!(c.is_some() && k.is_some());
+        assert!(store
+            .read_own_key_pair(ApplicationCertificateKind::RSA)
+            .is_ok());
         drop(store);
         // made once
         let again = generated(&root, "urn:t").unwrap();

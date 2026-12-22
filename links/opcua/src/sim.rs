@@ -29,7 +29,7 @@
 //! Endpoints at `/`: None, Basic256Sha256 Sign and SignAndEncrypt, with
 //! anonymous, user [`USER`]/[`PASSWORD`] and (optionally) an X.509 user.
 
-use opcua::crypto::{CertificateStore, SecurityPolicy, X509Data};
+use opcua::crypto::{ApplicationCertificateKind, CertificateStore, SecurityPolicy, X509Data};
 use opcua::server::address_space::{AccessLevel, VariableBuilder};
 use opcua::server::diagnostics::NamespaceMetadata;
 use opcua::server::node_manager::memory::{simple_node_manager, SimpleNodeManager};
@@ -131,9 +131,15 @@ pub fn ensure_server_cert(pki_dir: &Path) -> Result<(), CertError> {
         alt_host_names: alt,
         certificate_duration_days: 3650,
     };
-    CertificateStore::create_certificate_and_key(&data, true, &cert, &key)
-        .map(|_| ())
-        .map_err(CertError)
+    CertificateStore::create_certificate_and_key(
+        ApplicationCertificateKind::RSA,
+        &data,
+        true,
+        &cert,
+        &key,
+    )
+    .map(|_| ())
+    .map_err(CertError)
 }
 
 fn var(id: &NodeId, name: &str) -> VariableBuilder {

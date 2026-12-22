@@ -16,7 +16,7 @@ use opcua::client::{
     Client, ClientBuilder, IdentityToken, MonitoredItem, Session, SessionPollResult,
     SubscriptionActivity, SubscriptionCallbacks,
 };
-use opcua::crypto::{PrivateKey, SecurityPolicy, X509};
+use opcua::crypto::{CertificateValidationContext, PrivateKey, SecurityPolicy, X509};
 use opcua::types::{
     AttributeId, BrowseDescription, BrowseDirection, BrowseResultMaskFlags, DataChangeFilter,
     DataChangeTrigger, DataValue, EndpointDescription, ExtensionObject, MessageSecurityMode,
@@ -290,9 +290,10 @@ pub fn token_policy_allowed(
 
 /// Write the channel's policy into user token policies with an empty
 /// security policy URI. Part 4 (7.41) says empty means the channel's
-/// policy; async-opcua 0.19 reads it so for passwords but as None for
-/// X.509 tokens, which it then sends without a signature. A channel
-/// without security keeps empty URIs.
+/// policy. async-opcua reads it so since 0.20 (0.19 took None for X.509
+/// tokens and sent them without a signature); the link's own check of the
+/// token policy reads the URI as written here. A channel without security
+/// keeps empty URIs.
 pub fn fill_token_policies(ep: &mut EndpointDescription, channel: SecurityPolicy) {
     if channel == SecurityPolicy::None {
         return;
@@ -486,6 +487,17 @@ impl ClientSession {
                     .trust_server_certs(false);
             }
         }
+        // A channel without security checks no certificate. Since 0.20 the
+        // library checks the server's before it protects a user token with
+        // it on such a channel; `identity_allowed` lets a user identity onto
+        // one only to this host, where the certificate is taken as before.
+        if p.security_mode == Mode::None && is_loopback(&p.endpoint) {
+            b = b.certificate_validator(
+                |_: &X509,
+                 _: &CertificateValidationContext<'_>|
+                 -> Result<(), opcua::types::Error> { Ok(()) },
+            );
+        }
         let mut client = b.client().map_err(|e| transport(e.join("; ")))?;
         let id = identity(conn)?;
 
@@ -496,8 +508,8 @@ impl ClientSession {
             .get_server_endpoints_from_url(p.endpoint.as_str())
             .await
             .map_err(|e| transport(open_error(e.status(), conn, prep.as_ref(), None)))?;
-        let mut ep =
-            Client::find_matching_endpoint(&eps, &p.endpoint, policy, mode).ok_or_else(|| {
+        let mut ep = Client::find_matching_endpoint(&eps, &p.endpoint, policy, mode, None)
+            .ok_or_else(|| {
                 transport(format!(
                     "the server has no endpoint {} / {mode:?} at {}",
                     policy.to_str(),
