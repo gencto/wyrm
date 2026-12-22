@@ -16,6 +16,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/key_kind.dart';
+import 'package:models/sign_in_mark.dart';
+import 'package:models/sign_in_method.dart';
+import 'package:models/sign_in_method_kind.dart';
 import 'package:storage/storage.dart';
 import 'package:ui/theme/common.dart';
 import 'package:wyrm_client/wyrm_client.dart'
@@ -180,6 +183,49 @@ void main() {
       contains('The last read failed: these values are from the time below.'),
     );
     expect(got.any((w) => w.startsWith('From Entra ID, read ')), isTrue);
+  }, variant: mac);
+
+  testWidgets('a company account: the policy line names its method and the '
+      "days of that method, not the local accounts' (#269)", (t) async {
+    t.view.physicalSize = const Size(1400, 2400);
+    addTearDown(t.view.reset);
+    await S.load(const Locale('en'));
+    final s = stateAt(DateTime.now(), confirm: false);
+    AppState company(int? reauthDays) => s.copyWith(
+      site: s.site.copyWith(method: 'entra', source: 'Entra ID'),
+      session: s.session.copyWith(
+        signInMethods: [
+          SignInMethod(
+            id: 'entra',
+            kind: SignInMethodKind.oidc,
+            label: 'Entra ID',
+            mark: SignInMark.microsoft,
+            reauthDays: reauthDays,
+          ),
+        ].lock,
+      ),
+    );
+
+    expect(
+      await words(t, company(7)),
+      contains(
+        'plant’s policy: devices on · up to 5 · sign-in with Entra ID every '
+        '7 days. An administrator sees and removes devices in Access › '
+        'Users.',
+      ),
+    );
+    // a gateway older than reauth_days in /api/info: no number
+    await t.pumpWidget(const SizedBox());
+    final older = await words(t, company(null));
+    expect(
+      older,
+      contains(
+        'plant’s policy: devices on · up to 5 · a fresh sign-in with Entra '
+        'ID from time to time. An administrator sees and removes devices in '
+        'Access › Users.',
+      ),
+    );
+    expect(older.any((w) => w.contains('30 days')), isFalse);
   }, variant: mac);
 
   testWidgets('without the step-up and with a wrong password', (t) async {

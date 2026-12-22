@@ -8,6 +8,9 @@ import '../indicators/unlock_method.dart';
 import '../pages/log_in_data.dart';
 import 'lock_overlay.dart';
 
+export 'lock_overlay.dart'
+    show LockSsoAgain, LockSsoCancel, LockSsoStart, LockSsoTap;
+
 /// Why the lock is still on after a try.
 sealed class LockProblem extends Equatable {
   const LockProblem();
@@ -119,8 +122,9 @@ class LockScreen extends StatelessWidget {
   final VoidCallback? onUnlock;
   final ValueChanged<String>? onPassword;
 
-  /// The button of [LockScreenVm.sso]: its method id.
-  final ValueChanged<String>? onSso;
+  /// The button of [LockScreenVm.sso], and *Open the browser again* and
+  /// *Cancel* while that sign-in waits for the browser.
+  final ValueChanged<LockSsoTap>? onSso;
   final VoidCallback? onLogOut;
   final VoidCallback? onActivity;
 
@@ -166,6 +170,14 @@ class LockScreen extends StatelessWidget {
           },
         ),
         null => null,
+      },
+      ssoWait: switch (v.sso) {
+        final m? when m.waiting => LockSsoWaitVm(
+          text: s.lockSsoWaiting(m.label),
+          again: m.canReopen ? s.signInOpenAgain : null,
+          cancel: s.cancel,
+        ),
+        _ => null,
       },
       logOut: s.logOut,
       passwordLabel: s.unlockPasswordFor(v.user),

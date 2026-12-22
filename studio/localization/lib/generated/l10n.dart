@@ -16907,19 +16907,19 @@ class S {
     return Intl.message('Forget', name: 'securityForget', desc: '', args: []);
   }
 
-  /// `{site}’s policy: devices {state} · up to {max} · password every {days} days{confirm}. An administrator sees and removes devices in Access › Users.`
+  /// `{site}’s policy: devices {state} · up to {max} · {again}{confirm}. An administrator sees and removes devices in Access › Users.`
   String securityPolicy(
     Object site,
     Object state,
     Object max,
-    Object days,
+    Object again,
     Object confirm,
   ) {
     return Intl.message(
-      '$site’s policy: devices $state · up to $max · password every $days days$confirm. An administrator sees and removes devices in Access › Users.',
+      '$site’s policy: devices $state · up to $max · $again$confirm. An administrator sees and removes devices in Access › Users.',
       name: 'securityPolicy',
       desc: '',
-      args: [site, state, max, days, confirm],
+      args: [site, state, max, again, confirm],
     );
   }
 
@@ -26801,6 +26801,148 @@ class S {
       name: 'condItemRemove',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `password every {days} days`
+  String securityPolicyPassword(Object days) {
+    return Intl.message(
+      'password every $days days',
+      name: 'securityPolicyPassword',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `sign-in with {label} every {days} days`
+  String securityPolicySignIn(Object label, Object days) {
+    return Intl.message(
+      'sign-in with $label every $days days',
+      name: 'securityPolicySignIn',
+      desc: '',
+      args: [label, days],
+    );
+  }
+
+  /// `a fresh sign-in with {label} from time to time`
+  String securityPolicySignInNoDays(Object label) {
+    return Intl.message(
+      'a fresh sign-in with $label from time to time',
+      name: 'securityPolicySignInNoDays',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `a fresh sign-in from time to time`
+  String get securityPolicyFresh {
+    return Intl.message(
+      'a fresh sign-in from time to time',
+      name: 'securityPolicyFresh',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{site} asks for a sign-in with {label} once every {days} days.`
+  String unlockFactSignIn(Object site, Object label, Object days) {
+    return Intl.message(
+      '$site asks for a sign-in with $label once every $days days.',
+      name: 'unlockFactSignIn',
+      desc: '',
+      args: [site, label, days],
+    );
+  }
+
+  /// `{site} asks for a fresh sign-in with {label} from time to time.`
+  String unlockFactSignInNoDays(Object site, Object label) {
+    return Intl.message(
+      '$site asks for a fresh sign-in with $label from time to time.',
+      name: 'unlockFactSignInNoDays',
+      desc: '',
+      args: [site, label],
+    );
+  }
+
+  /// `{site} asks for a fresh sign-in from time to time.`
+  String unlockFactFresh(Object site) {
+    return Intl.message(
+      '$site asks for a fresh sign-in from time to time.',
+      name: 'unlockFactFresh',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{site} asks for a sign-in with {label} every {days} days`
+  String unlockDueCompanyDaysTitle(Object site, Object label, Object days) {
+    return Intl.message(
+      '$site asks for a sign-in with $label every $days days',
+      name: 'unlockDueCompanyDaysTitle',
+      desc: '',
+      args: [site, label, days],
+    );
+  }
+
+  /// `It was {days} days since the last sign-in with {label} here. {name} works again after the sign-in.`
+  String unlockDueSsoDaysNext(Object days, Object label, Object name) {
+    return Intl.message(
+      'It was $days days since the last sign-in with $label here. $name works again after the sign-in.',
+      name: 'unlockDueSsoDaysNext',
+      desc: '',
+      args: [days, label, name],
+    );
+  }
+
+  /// `It was {days} days since the last sign-in with {label} here. Log in with the password; {name} works again after this login.`
+  String unlockDueDirDaysNext(Object days, Object label, Object name) {
+    return Intl.message(
+      'It was $days days since the last sign-in with $label here. Log in with the password; $name works again after this login.',
+      name: 'unlockDueDirDaysNext',
+      desc: '',
+      args: [days, label, name],
+    );
+  }
+
+  /// `{site} asks for a fresh sign-in`
+  String unlockDuePlainTitle(Object site) {
+    return Intl.message(
+      '$site asks for a fresh sign-in',
+      name: 'unlockDuePlainTitle',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `{name} works again after this login.`
+  String unlockDuePlainText(Object name) {
+    return Intl.message(
+      '$name works again after this login.',
+      name: 'unlockDuePlainText',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Finish signing in with {label} in your browser. Studio unlocks when the browser comes back.`
+  String lockSsoWaiting(Object label) {
+    return Intl.message(
+      'Finish signing in with $label in your browser. Studio unlocks when the browser comes back.',
+      name: 'lockSsoWaiting',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `{count, plural, =1{{labels} needs a newer WYRM Studio.} other{{labels} need a newer WYRM Studio.}}`
+  String signInNewer(num count, Object labels) {
+    return Intl.plural(
+      count,
+      one: '$labels needs a newer WYRM Studio.',
+      other: '$labels need a newer WYRM Studio.',
+      name: 'signInNewer',
+      desc: '',
+      args: [count, labels],
     );
   }
 }

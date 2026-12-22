@@ -1,6 +1,9 @@
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/common/action.dart';
 import 'package:business/redux/login/models/login_state.dart';
-import 'package:business/redux/selectors.dart';
+import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
+import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
+import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/wyrm/discovery.dart' show FoundTag, RangeFault;
 import 'package:business/wyrm/log_in_page.dart';
 import 'package:flutter/foundation.dart' show ValueChanged;
@@ -26,7 +29,7 @@ import 'package:ui/overlays/lock_screen.dart';
 import 'package:ui/overlays/step_up_dialog.dart';
 import 'package:ui/overlays/step_up_screen.dart';
 import 'package:ui/pages/log_in_data.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
+import 'package:wyrm_client/wyrm_client.dart' show Perm, SsoPurpose;
 
 import '../common/studio_version.dart';
 import 'device_mappers.dart';
@@ -250,6 +253,15 @@ extension RefusalCodeReason on RefusalCode {
   };
 }
 
+/// The action of a [tap] on the lock's company sign-in: the method's
+/// button is a fresh sign-in of the same account (`confirm`), the links
+/// act on the one that waits for the browser.
+Action lockSsoActionOf(LockSsoTap tap) => switch (tap) {
+  LockSsoStart(:final id) => StartSsoAction(id, purpose: SsoPurpose.confirm),
+  LockSsoAgain() => OpenSsoAgainAction(),
+  LockSsoCancel() => CancelSsoAction(),
+};
+
 /// The idle lock as [r] reads it (board `UnlockLock`); null while Studio
 /// is not locked. An account of an OpenID Connect method gets its button
 /// in place of the password ([lockSsoOf]).
@@ -327,7 +339,7 @@ UnlockData unlockDataOf(Selectors r, UnlockForm form, HostPlatform platform) {
     host: field.mainHost,
     withStandby: field.standbyUri != null,
     down: r.login.down,
-    passwordEveryDays: r.device.passwordEveryDays,
+    passwordEveryDays: r.fullSignInEveryDays(r.device.keyMethod),
     lastUsed: r.device.lastUsedAt,
     keyShown: r.device.keyShown,
     keyAdded: r.device.keyAddedAt,
@@ -386,7 +398,8 @@ OfferData? offerDataOf(Selectors r, HostPlatform platform) =>
         user: r.site.userName,
         role: r.site.role ?? '',
         maxPerUser: r.device.maxPerUser,
-        passwordEveryDays: r.device.passwordEveryDays,
+        passwordEveryDays: r.fullSignInEveryDays(r.site.method),
+        via: r.site.source,
         standbyHost: r.login.field.standbyUri?.host,
         busy: r.waiting.enableDevice,
       )

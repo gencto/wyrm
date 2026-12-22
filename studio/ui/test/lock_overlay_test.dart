@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/indicators/app_icon.dart';
+import 'package:ui/indicators/arc_spinner.dart';
 import 'package:ui/indicators/biometric_icon.dart';
 import 'package:ui/indicators/unlock_method.dart';
 import 'package:ui/overlays/lock_overlay.dart';
@@ -89,6 +90,8 @@ void main() {
       required bool keyHere,
       required ValueChanged<String> onSso,
       SsoMethodData sso = entra,
+      VoidCallback? onSsoAgain,
+      VoidCallback? onSsoCancel,
     }) => frame(
       LockScreen(
         vm: LockScreenVm(
@@ -101,7 +104,11 @@ void main() {
         ),
         onUnlock: keyHere ? () {} : null,
         onPassword: (_) => fail('no password for this account'),
-        onSso: onSso,
+        onSso: (tap) => switch (tap) {
+          LockSsoStart(:final id) => onSso(id),
+          LockSsoAgain() => onSsoAgain?.call(),
+          LockSsoCancel() => onSsoCancel?.call(),
+        },
         child: const SizedBox.expand(),
       ),
     );
@@ -150,6 +157,90 @@ void main() {
         find.text(S.current.signInSsoRefused('plant', 'Microsoft Entra ID')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('while the browser is open: a busy button that starts no '
+        'second sign-in, Open the browser again and Cancel', (tester) async {
+      final asked = <String>[];
+      var again = 0;
+      var cancelled = 0;
+      // with a key here too: the waiting sign-in keeps its button
+      await tester.pumpWidget(
+        locked(
+          keyHere: true,
+          onSso: asked.add,
+          onSsoAgain: () => again++,
+          onSsoCancel: () => cancelled++,
+          sso: const SsoMethodData(
+            id: 'entra',
+            label: 'Microsoft Entra ID',
+            icon: AppIcon.markMicrosoft,
+            busy: true,
+            waiting: true,
+            canReopen: true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byType(ArcSpinner), findsOneWidget);
+      expect(
+        find.text(
+          'Finish signing in with Microsoft Entra ID in your browser. '
+          'Studio unlocks when the browser comes back.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Continue with Microsoft Entra ID'));
+      expect(asked, isEmpty, reason: 'one sign-in at a time');
+
+      await tester.tap(find.text('Open the browser again'));
+      await tester.tap(find.text('Cancel'));
+      expect((again, cancelled), (1, 1));
+      expect(find.text('Log out'), findsOneWidget);
+    });
+
+    testWidgets('while it starts: busy, nothing to cancel or open yet', (
+      tester,
+    ) async {
+      final asked = <String>[];
+      await tester.pumpWidget(
+        locked(
+          keyHere: false,
+          onSso: asked.add,
+          sso: const SsoMethodData(
+            id: 'entra',
+            label: 'Microsoft Entra ID',
+            icon: AppIcon.markMicrosoft,
+            busy: true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Continue with Microsoft Entra ID'));
+      expect(asked, isEmpty);
+      expect(find.text('Open the browser again'), findsNothing);
+      expect(find.text('Cancel'), findsNothing);
+    });
+
+    testWidgets('no address to open: Cancel alone', (tester) async {
+      await tester.pumpWidget(
+        locked(
+          keyHere: false,
+          onSso: (_) {},
+          sso: const SsoMethodData(
+            id: 'entra',
+            label: 'Microsoft Entra ID',
+            icon: AppIcon.markMicrosoft,
+            busy: true,
+            waiting: true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Open the browser again'), findsNothing);
+      expect(find.text('Cancel'), findsOneWidget);
     });
   });
 }

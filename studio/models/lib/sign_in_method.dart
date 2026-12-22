@@ -20,5 +20,10 @@ abstract class SignInMethod with _$SignInMethod {
 
     /// The mark drawn beside the label.
     required SignInMark mark,
+
+    /// Every how many days a device key of this method's people needs a
+    /// full sign-in; null when the gateway does not say (one older than
+    /// `reauth_days` in `/api/info`).
+    int? reauthDays,
   }) = _SignInMethod;
 }

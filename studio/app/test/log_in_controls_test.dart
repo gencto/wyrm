@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/device/actions/lock_action.dart';
+import 'package:business/redux/sso_attempt/models/sso_attempt_state.dart';
 import 'package:business/wyrm/discovery.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:device_key/testing.dart';
@@ -11,6 +12,9 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
+import 'package:models/sign_in_mark.dart';
+import 'package:models/sign_in_method.dart';
+import 'package:models/sign_in_method_kind.dart';
 import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
 import 'package:ui/buttons/unlock_button.dart';
@@ -487,6 +491,75 @@ void main() {
       expect(app.gateway.logins, logins + 1);
       expect(app.store.state.device.locked, isFalse);
       expect(app.store.state.session.token, isNotNull);
+      await app.leave(t);
+    }, variant: mac);
+
+    testWidgets('an OpenID Connect account: one sign-in at a time while the '
+        'browser is open, Open the browser again, Cancel, and Log out '
+        'ends it (#269)', (t) async {
+      final session = FakeSession(
+        who: identityOf(
+          subject: 'user:olena',
+          site: 'plant',
+          roles: ['engineer'],
+          max: 'config',
+        ).copyWith(source: 'entra', sourceLabel: 'Microsoft Entra ID'),
+        devices: FakeDevices(site: 'plant', origin: gw),
+      );
+      final app = LogInApp(login: FakeLogin(session: session));
+      await app.logIn(t);
+      app.put(
+        (a) => a.copyWith.session(
+          signInMethods: const [
+            SignInMethod(
+              id: 'entra',
+              kind: SignInMethodKind.oidc,
+              label: 'Microsoft Entra ID',
+              mark: SignInMark.microsoft,
+            ),
+          ].lock,
+        ),
+      );
+      app.store.dispatchSync(LockAction());
+      await app.pumpLock(t);
+      int starts() =>
+          session.signIn.calls.where((c) => c == 'sso start entra').length;
+      final button = find.text('Continue with Microsoft Entra ID');
+
+      await t.tap(button);
+      await app.settle(t);
+      expect(starts(), 1);
+      expect(app.web.opened, hasLength(1));
+      expect(app.ssoReturn.listening, isTrue);
+
+      // the button is busy: a second press starts no second sign-in
+      await t.tap(button);
+      await app.settle(t);
+      expect(starts(), 1);
+      expect(app.web.opened, hasLength(1));
+
+      await t.tap(find.text('Open the browser again'));
+      await app.settle(t);
+      expect(starts(), 1, reason: 'the same attempt');
+      expect(app.web.opened, hasLength(2));
+
+      await t.tap(find.text('Cancel'));
+      await app.settle(t);
+      expect(app.ssoReturn.listening, isFalse);
+      expect(app.store.state.ssoAttempt, const SsoAttemptState());
+      expect(app.store.state.device.locked, isTrue);
+      expect(find.text('Cancel'), findsNothing);
+
+      // after Cancel the button starts a new one; Log out ends that too
+      await t.tap(button);
+      await app.settle(t);
+      expect(starts(), 2);
+      expect(app.ssoReturn.listening, isTrue);
+      await t.tap(find.text('Log out'));
+      await app.settle(t);
+      expect(app.store.state.session.token, isNull);
+      expect(app.ssoReturn.listening, isFalse);
+      expect(depsOf(app.store).sso, isNull);
       await app.leave(t);
     }, variant: mac);
   });

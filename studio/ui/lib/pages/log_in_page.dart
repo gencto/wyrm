@@ -705,6 +705,11 @@ class _LogInPageState extends State<LogInPage> {
             ),
           ),
         ),
+      if (vm.newer case final newer?)
+        Rise(
+          order: 3,
+          child: Text(newer, textAlign: .center, style: small),
+        ),
     ];
   }
 
@@ -899,6 +904,7 @@ final class SignInFormVm extends Equatable {
     this.refusal,
     this.outlined = false,
     this.localLink,
+    this.newer,
   });
 
   /// One button per sign-in in the browser.
@@ -936,6 +942,10 @@ final class SignInFormVm extends Equatable {
   /// `SignInSsoOnly`).
   final String? localLink;
 
+  /// `<labels> needs a newer WYRM Studio.`: the methods of a kind this
+  /// Studio does not know, under every way it has.
+  final String? newer;
+
   @override
   List<Object?> get props => [
     sso,
@@ -949,6 +959,7 @@ final class SignInFormVm extends Equatable {
     refusal,
     outlined,
     localLink,
+    newer,
   ];
 }
 
