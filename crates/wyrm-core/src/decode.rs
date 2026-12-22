@@ -312,6 +312,7 @@ pub fn map_of<T: ArgValue>(path: &str, v: Value) -> Result<BTreeMap<String, T>, 
 /// value of another type; none allocates.
 pub mod borrowed {
     use crate::Value;
+    use std::collections::BTreeMap;
 
     /// The text of a text value.
     pub fn text(v: &Value) -> Option<&str> {
@@ -326,6 +327,32 @@ pub mod borrowed {
         match v {
             Value::Bool(b) => Some(*b),
             _ => None,
+        }
+    }
+
+    /// An unsigned integer value (a `UInt` alone: no `Int`, no whole float).
+    pub fn uint(v: &Value) -> Option<u64> {
+        match v {
+            Value::UInt(u) => Some(*u),
+            _ => None,
+        }
+    }
+
+    /// The map of a map value.
+    pub fn map(v: &Value) -> Option<&BTreeMap<String, Value>> {
+        match v {
+            Value::Map(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// A field left out: absent, `null` or the empty text (a form's untouched
+    /// secret).
+    pub fn left_out(v: Option<&Value>) -> bool {
+        match v {
+            None | Some(Value::Null) => true,
+            Some(Value::Str(s)) => s.is_empty(),
+            Some(_) => false,
         }
     }
 
@@ -425,6 +452,21 @@ mod tests {
         assert_eq!(e.to_string(), "s.a: expected a number");
         assert!(code::<crate::Quality>(&mut Value::UInt(0)).is_ok());
         assert!(code::<crate::Quality>(&mut Value::UInt(250)).is_err());
+    }
+
+    #[test]
+    fn a_borrowed_read_takes_its_own_type_alone() {
+        assert_eq!(borrowed::uint(&Value::UInt(3)), Some(3));
+        assert_eq!(borrowed::uint(&Value::Int(3)), None);
+        assert_eq!(borrowed::uint(&Value::Float(3.0)), None);
+        assert!(borrowed::map(&map(vec![])).is_some());
+        assert!(borrowed::map(&Value::Null).is_none());
+        for v in [None, Some(Value::Null), Some(Value::from(""))] {
+            assert!(borrowed::left_out(v.as_ref()));
+        }
+        for v in [Value::from(" "), Value::Bool(false), Value::Bytes(vec![])] {
+            assert!(!borrowed::left_out(Some(&v)));
+        }
     }
 
     #[test]

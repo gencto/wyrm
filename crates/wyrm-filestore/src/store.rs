@@ -38,7 +38,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, Notify, Semaphore};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
-use wyrm_core::decode::{DecodeError, Record};
+use wyrm_core::decode::{borrowed, DecodeError, Record};
 use wyrm_core::meta::{ActionResult, ParamMeta, GROUP_EDIT, GROUP_NEW};
 use wyrm_core::{keyspace, ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{normalize, ParamSpec};
@@ -264,11 +264,7 @@ fn parse<B: Backend>(raw: &Map) -> Result<(B::Params, Common)> {
 /// every field when none is marked) stays the same, as the driver
 /// framework does: `config` must not point a stored key at another host.
 fn keep_secrets(schema: &[ParamSpec], old: &Map, new: &Map) -> Map {
-    let missing = |m: &Map, n: &str| match m.get(n) {
-        None | Some(Value::Null) => true,
-        Some(Value::Str(s)) => s.is_empty(),
-        _ => false,
-    };
+    let missing = |m: &Map, n: &str| borrowed::left_out(m.get(n));
     let mut cand = new.clone();
     let mut kept = Vec::new();
     for s in schema.iter().filter(|s| s.secret) {

@@ -3,6 +3,7 @@
 
 use crate::error::{LinkError, Result};
 use std::collections::BTreeMap;
+use wyrm_core::decode::borrowed;
 use wyrm_core::Value;
 
 /// A driver config that can be built from `~def.params`.
@@ -57,8 +58,7 @@ impl<'a> Fields<'a> {
 
     pub fn str(&self, key: &str) -> Result<&'a str> {
         match self.get(key) {
-            Some(Value::Str(s)) => Ok(s),
-            Some(_) => Err(bad(&self.at, key, "expected a string")),
+            Some(v) => borrowed::text(v).ok_or_else(|| bad(&self.at, key, "expected a string")),
             None => Err(bad(&self.at, key, "missing")),
         }
     }
@@ -94,8 +94,9 @@ impl<'a> Fields<'a> {
     pub fn bool_or(&self, key: &str, default: bool) -> Result<bool> {
         match self.get(key) {
             None => Ok(default),
-            Some(Value::Bool(b)) => Ok(*b),
-            Some(_) => Err(bad(&self.at, key, "expected true or false")),
+            Some(v) => {
+                borrowed::flag(v).ok_or_else(|| bad(&self.at, key, "expected true or false"))
+            }
         }
     }
 
@@ -117,7 +118,8 @@ impl<'a> Fields<'a> {
     pub fn list(&self, key: &str) -> Result<Vec<Fields<'a>>> {
         match self.get(key) {
             None => Ok(Vec::new()),
-            Some(Value::Array(items)) => items
+            Some(v) => borrowed::items(v)
+                .ok_or_else(|| bad(&self.at, key, "expected an array"))?
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
@@ -129,7 +131,6 @@ impl<'a> Fields<'a> {
                     Fields::at(v, &at)
                 })
                 .collect(),
-            Some(_) => Err(bad(&self.at, key, "expected an array")),
         }
     }
 }

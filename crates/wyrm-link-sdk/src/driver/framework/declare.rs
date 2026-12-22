@@ -236,11 +236,7 @@ pub(super) fn form(drv: Drv, schema: &[ParamSpec], prefill: Option<&Map>) -> Act
 /// fields, or every field when none is marked) stays the same: a caller
 /// with `config` must not point a stored password at another host.
 pub(super) fn keep_secrets(schema: &[ParamSpec], old: &Value, new: &Value) -> Value {
-    let missing = |m: &Map, n: &str| match m.get(n) {
-        None | Some(Value::Null) => true,
-        Some(Value::Str(s)) => s.is_empty(),
-        _ => false,
-    };
+    let missing = |m: &Map, n: &str| wyrm_core::decode::borrowed::left_out(m.get(n));
     let old_m = map_of(old);
     let mut cand = map_of(new);
     let mut kept = Vec::new();

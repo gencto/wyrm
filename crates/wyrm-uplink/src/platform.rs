@@ -15,7 +15,7 @@ use wyrm_link_api::{AppError, Host, ListChange, ReqId, SubId};
 use crate::decode::{self, FormFlag, FormNumber, FormText, Keys};
 use crate::{Lost, Up, Upstream};
 use wyrm_core::args::Fault;
-use wyrm_core::decode::DecodeError;
+use wyrm_core::decode::{borrowed, DecodeError};
 
 pub type Map = BTreeMap<String, Value>;
 
@@ -779,24 +779,21 @@ impl Def {
     }
 
     pub fn str(&self, k: &str) -> &str {
-        match self.extra.get(k) {
-            Some(Value::Str(s)) => s,
-            _ => "",
-        }
+        self.extra.get(k).and_then(borrowed::text).unwrap_or("")
     }
 
     pub fn uint(&self, k: &str, default: u64) -> u64 {
-        match self.extra.get(k) {
-            Some(Value::UInt(u)) => *u,
-            _ => default,
-        }
+        self.extra
+            .get(k)
+            .and_then(borrowed::uint)
+            .unwrap_or(default)
     }
 
     pub fn flag(&self, k: &str, default: bool) -> bool {
-        match self.extra.get(k) {
-            Some(Value::Bool(b)) => *b,
-            _ => default,
-        }
+        self.extra
+            .get(k)
+            .and_then(borrowed::flag)
+            .unwrap_or(default)
     }
 
     /// The MQTT client id: the field, else the platform's, else `wyrm-<site>-<name>`.
