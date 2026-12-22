@@ -2,6 +2,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/connect_ports_action.dart';
 import 'package:business/redux/flow_editor/actions/edit_each_action.dart';
+import 'package:business/redux/flow_editor/actions/enter_block_action.dart';
 import 'package:business/redux/flow_editor/actions/leave_block_action.dart';
 import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
 import 'package:business/redux/flow_editor/actions/open_repeat_row_action.dart';
@@ -20,6 +21,7 @@ import 'package:business/wyrm/flow_view/each_view.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/flow_view/row_bar_view.dart';
 import 'package:business/wyrm/mappers/flow_blocks.dart';
+import 'package:business/wyrm/mappers/flow_canvas.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/flow_draft.dart';
@@ -578,6 +580,184 @@ void main() {
       expect(
         copiesStateOf(const [FlowStepState.failed, FlowStepState.running]),
         FlowStepState.running,
+      );
+    });
+  });
+
+  group('a wire of one copy across the boundary of a custom block', () {
+    Object? blockOf(FlowDraft d, String name) =>
+        (defJsonOf(d, 0)['blocks']! as Map<String, Object?>)[name];
+    CustomBlockSpec named(String name, Subflow sub) => CustomBlockSpec(
+      name: name,
+      inputs: [for (final p in sub.inputs) 'i_${p.name}'],
+      outputs: [for (final p in sub.outputs) 'o_${p.name}'],
+    );
+
+    test('Create custom block: a copy outside that feeds the selection '
+        'keeps its number, and two copies are two inputs', () {
+      final d = read(
+        fleetDef(
+          edges: [
+            ['j/1.result', 'a.in'],
+            ['j/2.result', 'c.in'],
+          ],
+        ),
+      );
+      final sub = extractSubflow(d, {'a', 'c'});
+      expect(
+        [for (final p in sub.inputs) (p.name, p.outside.single.wire)],
+        [('a', 'j/1.result'), ('c', 'j/2.result')],
+        reason: 'the dialog says which copy feeds each input',
+      );
+      final (next, id) = createCustomBlock(d, {'a', 'c'}, named('nb', sub))!;
+      expect(id, 'nb1');
+      expect(defJsonOf(next, 0)['edges'], [
+        ['j/1.result', 'nb1.i_a'],
+        ['j/2.result', 'nb1.i_c'],
+      ], reason: 'never from the instance itself: the engine refuses it');
+    });
+
+    test('Create custom block: the selection feeds one copy outside; the '
+        'wire still feeds that copy alone', () {
+      final d = read(
+        fleetDef(
+          edges: [
+            ['go.out', 'a.in'],
+            ['a.out', 'j/1.n'],
+          ],
+        ),
+      );
+      final sub = extractSubflow(d, {'a'});
+      final (next, _) = createCustomBlock(d, {'a'}, named('nb', sub))!;
+      expect(defJsonOf(next, 0)['edges'], [
+        ['go.out', 'nb1.i_a'],
+        ['nb1.o_a', 'j/1.n'],
+      ]);
+    });
+
+    test('Create custom block: the instance with the list goes inside; '
+        'the new ports name its copies', () {
+      final d = read(
+        fleetDef(
+          edges: [
+            ['go.out', 'j/1.n'],
+            ['j/0.result', 'a.in'],
+            ['j/2.result', 'c.in'],
+          ],
+        ),
+      );
+      final sub = extractSubflow(d, {'j', 'a'});
+      final (next, _) = createCustomBlock(d, {'j', 'a'}, named('nb', sub))!;
+      expect(
+        blockOf(next, 'nb'),
+        containsPair('inputs', [
+          {
+            'name': 'i_n',
+            'to': ['j/1.n'],
+          },
+        ]),
+      );
+      expect(
+        blockOf(next, 'nb'),
+        containsPair('outputs', [
+          {'name': 'o_result', 'from': 'j/2.result'},
+        ]),
+      );
+      expect(
+        blockOf(next, 'nb'),
+        containsPair('edges', [
+          ['j/0.result', 'a.in'],
+        ]),
+      );
+      expect(defJsonOf(next, 0)['edges'], [
+        ['go.out', 'nb1.i_n'],
+        ['nb1.o_result', 'c.in'],
+      ]);
+    });
+
+    // A block whose inside holds the instance with the list.
+    final outer = read({
+      ...fleetDef(edges: const []),
+      'blocks': {
+        'job': job,
+        'outer': {
+          'nodes': {
+            'j': {
+              'type': 'block:job',
+              'each': {
+                'items': ['edge', 'plant-1', 'hq.eu'],
+              },
+            },
+            'h': {'type': 'hub'},
+          },
+          'inputs': [
+            {'name': 'x', 'to': 'h.in'},
+            {
+              'name': 'w',
+              'to': ['j/2.n'],
+            },
+          ],
+          'outputs': [
+            {'name': 'y', 'from': 'j/1.result'},
+            {'name': 'z', 'from': 'h.out'},
+          ],
+          'edges': <Object?>[],
+        },
+      },
+    });
+    Store<AppState> inside() => fakeStore(
+      initial: AppState.initial().copyWith
+          .flowEditor(
+            flowId: 'fleet',
+            route: 'fleet',
+            draft: outer,
+            deployed: outer,
+          )
+          .copyWith
+          .site(name: 'p'),
+    )..dispatchSync(EnterBlockAction('outer'));
+
+    test("inside a block, a port's wire of one copy is a wire of the "
+        'instance with its copy', () {
+      final edges = inside().state.flowEditor.draft!.edges;
+      expect(
+        [
+          for (final e in edges)
+            if (e.from == 'j' || e.to == 'j')
+              (e.from, e.fromCopy, e.to, e.toCopy),
+        ],
+        [
+          (blockInputsId, null, 'j', 2),
+          ('j', 1, blockOutputsId, null),
+        ],
+      );
+    });
+
+    test('inside a block, a wire drawn from an output of the instance to '
+        'Outputs reads the copy shown; one from Inputs feeds every copy', () {
+      final store = inside()
+        ..dispatchSync(ShowCopyAction('j', 2))
+        ..dispatchSync(ConnectPortsAction('j', 'result', blockOutputsId, 'z'))
+        ..dispatchSync(ConnectPortsAction(blockInputsId, 'x', 'j', 'n'))
+        ..dispatchSync(LeaveBlockAction());
+      final block = blockOf(store.state.flowEditor.draft!, 'outer');
+      expect(
+        block,
+        containsPair('outputs', [
+          {'name': 'y', 'from': 'j/1.result'},
+          {'name': 'z', 'from': 'j/2.result'},
+        ]),
+        reason: 'never from the instance itself: the engine refuses it',
+      );
+      expect(
+        block,
+        containsPair('inputs', [
+          {
+            'name': 'x',
+            'to': ['h.in', 'j.n'],
+          },
+          {'name': 'w', 'to': <Object?>[]},
+        ]),
       );
     });
   });
