@@ -129,6 +129,7 @@ Iteration 1 is done when `wyr bench` prints numbers on ARM64 against targets in 
 ## Conventions
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` must pass.
 - Rust rules (denied workspace lints, no `unwrap`/`expect` in product code, `// SAFETY:` per unsafe op, baselined C1–C14, exceptions counted as A1–A6; an action's arguments are one `#[derive(Args)]` struct, the only way in `wyrm-admin`, `wyrm-storage` and `links/alarm` (C12; a portable link takes the derive from `wyrm-link-api`)): `docs/rust-rules.md`; `python3 tool/check_rust_rules.py` must pass; counts only go down and a lower count is committed at once (`--lower`).
+- A closed set of names is one `wyrm_core::name_enum!` type (`Named`: `name()`, `from_name`, `NAMES`, `index()`), never a table of strings beside the code: a driver's own diagnostics counters (`const DIAG_EXTRA: Counters = Counters::of::<Diag>()`, an event is `Outcome::count(Diag::Reopens)`; ADR 0004 amendment 2026-12-22), a node parameter that is such a set (`#[param(named)]` in `#[derive(Params)]`), the control-plane stores (`wyrm_admin::stores::ControlStore`: name, wire name, directory, key file).
 - Pin `zenoh` to an exact version in `Cargo.toml`; upgrade quarterly with the fixture suite.
 - Drivers: all I/O with timeouts, no `unwrap` on network paths, honest quality (`uncertain/stale` → `bad/comm_fail`), profiles declared before nodes.
 - QoS: `~set/~act` → Priority InteractiveHigh + Block + express; `~val` → Data + Drop; `~meta` → DataHigh + Block.
