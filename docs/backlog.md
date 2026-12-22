@@ -278,7 +278,8 @@ test waits 10 s for the snapshot on the first version of this fix),
 `peers::tests` on paused time,
 e2e `a_live_list_from_above_never_lists_an_empty_link`. Other places that
 see a token before a route: the process link `hello` and the standby's polls
-retry anyway; `follow_signers` loses one 10 s round; the flow `liveliness`
+retry anyway; `follow_signers` asks a silent upstream again after 250 ms,
+doubled up to its 10 s round (2026-12-22); the flow `liveliness`
 source and `live_tokens` (`*_connected` counts) report tokens, not routes;
 reads of a peer's own sections (`wy/<d>/sys`, `storage`, `dataflows`) have
 no link token, so they keep two tries and can still fail once in the gap.
@@ -361,6 +362,33 @@ ones (TCP, 60 rounds) did not show it: the other end must close too.
 **Open:** take the Zenoh release that carries #2899 (or the resources
 rework named there) and loop the two e2e tests again. Until then the panic
 text in a rebuild's stderr is known noise.
+
+**Found (2026-12-22): three more costs of a rebuild, each worked around in
+`wyrmd`.** Looped e2e `e2e_peers` on a loaded machine (six copies of the
+binary at once, load average about 100).
+- A transport left in a closed runtime (the second defect named in #2898).
+  A count of the transports after `Runtime::close` showed one that stayed
+  8 s and more. It holds its QUIC endpoint: the next start waited the whole
+  `QUIC_PORT_WAIT` (30 s, the broker absent), then ran without its peer
+  listener, and the downstream broker kept its connection to the dead
+  runtime and did not dial again. `Broker::stop` now counts the transports
+  after the close and closes the runtime again while one is left
+  (`close_left_transports`).
+- A router that takes the place of one that left. Zenoh sends a router's
+  declarations to the *new* children of its routing trees, compared by node
+  index (`protocol/network.rs`, `compute_trees`), and the graph gives a free
+  index to the next node. A broker whose old runtime left and whose new one
+  joined between two tree computations of its peer is not new there: it
+  gets none of the peer's queryables and tokens (its queries to the peer
+  find nothing, at once; the peer still reads it). Seen as a broker that
+  never read its upstream's signing keys: 4 of 79 runs, none of 72 with a
+  pause of 300 ms between the two runtimes (`REJOIN_GAP`). Read from the
+  Zenoh source, not traced inside Zenoh; not reported upstream yet.
+- A value put before its storage subscribed. The storage manager starts
+  each storage on a task of its own; the admin attached at once and a value
+  that never changes again was in no storage (one run of 72:
+  `sys/upstream/<u>/allow_flow_config/~val` "not present"). `Broker::start`
+  now waits until every `~val` storage has its subscriber (`storages_ready`).
 
 **Open: a panic on the live runtime.** No panic of this kind was seen on a
 running router, but #2624 shows one can exist. It would poison the live
