@@ -97,6 +97,6 @@ domain.
 ## Errors
 
 One connection per message. A refused login (530, 534, 535, 538) makes the bot `failed` until
-Set Token; 421 and other 4xx answers back off up to a minute and keep the message (5 attempts);
+Set Token, and `error` says the server's codes without its words; 421 and other 4xx answers back off up to a minute and keep the message (5 attempts);
 any other 5xx (an unknown recipient, a sender the server does not allow) drops that message and
 counts it `failed`, with the server's answer in `error`.

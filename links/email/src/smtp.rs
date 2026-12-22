@@ -33,6 +33,23 @@ impl Reply {
     fn text(&self) -> String {
         self.lines.join(" ")
     }
+
+    /// ` <class>.<subject>.<detail>` when the reply starts with an enhanced status code
+    /// (RFC 3463), else nothing.
+    fn enhanced(&self) -> String {
+        let code = self
+            .lines
+            .first()
+            .and_then(|l| l.split(' ').next())
+            .unwrap_or_default();
+        let parts: Vec<&str> = code.split('.').collect();
+        let number = |p: &&str| (1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+        if parts.len() == 3 && parts.iter().all(number) {
+            format!(" {code}")
+        } else {
+            String::new()
+        }
+    }
 }
 
 /// The first full reply in `buf`, and how many bytes it took; `None` while it is incomplete.
@@ -58,9 +75,13 @@ fn parse_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, String> {
     Ok(None)
 }
 
-/// What a code means for the queue.
+/// What a code means for the queue. A refused login is told by its codes alone: a server
+/// may repeat in its words what it was sent.
 pub fn class(step: &str, r: &Reply) -> Fail {
-    let msg = format!("smtp {step}: {} {}", r.code, r.text());
+    let msg = match step {
+        "AUTH" => format!("smtp AUTH: {}{}", r.code, r.enhanced()),
+        _ => format!("smtp {step}: {} {}", r.code, r.text()),
+    };
     match r.code {
         530 | 534 | 535 | 538 => Fail::Auth(msg),
         421 | 450..=499 => Fail::Transient(msg),
@@ -360,5 +381,27 @@ mod tests {
         assert!(matches!(class("AUTH", &r(535)), Fail::Auth(_)));
         assert!(matches!(class("RCPT", &r(451)), Fail::Transient(_)));
         assert!(matches!(class("RCPT", &r(550)), Fail::Rejected(_)));
+    }
+
+    /// A refused login is told by its codes; the server's words stay out, those of
+    /// every other step are kept.
+    #[test]
+    fn a_refused_login_is_told_by_its_codes() {
+        let r = |line: &str| Reply {
+            code: 535,
+            lines: vec![line.into(), "more".into()],
+        };
+        for (line, want) in [
+            ("5.7.8 bad: AHUAc2VjcmV0", "smtp AUTH: 535 5.7.8"),
+            ("AHUAc2VjcmV0", "smtp AUTH: 535"),
+            ("5.7.8AHUAc2VjcmV0 x", "smtp AUTH: 535"),
+            ("5.7777.8 x", "smtp AUTH: 535"),
+        ] {
+            assert_eq!(class("AUTH", &r(line)), Fail::Auth(want.into()));
+        }
+        assert_eq!(
+            class("MAIL", &r("5.7.1 no such sender")),
+            Fail::Auth("smtp MAIL: 535 5.7.1 no such sender more".into())
+        );
     }
 }
