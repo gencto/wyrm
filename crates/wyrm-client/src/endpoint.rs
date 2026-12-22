@@ -17,6 +17,25 @@ pub struct TlsFiles {
     pub key: PathBuf,
 }
 
+/// Why a client config is not made for an endpoint value.
+#[derive(Debug, thiserror::Error)]
+pub enum EndpointError {
+    #[error("{0}: tls/quic endpoints need the CA, a certificate and its key")]
+    NoTlsFiles(String),
+    #[error("{}: path must be UTF-8 text", .0.display())]
+    Path(PathBuf),
+    #[error("endpoint: illegal character")]
+    IllegalCharacter,
+    #[error("endpoint: none given")]
+    NoneGiven,
+    /// Zenoh refused a value of its config.
+    #[error("zenoh config {key}: {cause}")]
+    Config {
+        key: &'static str,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+}
+
 /// The endpoints of a value: comma-separated, in order, blanks dropped.
 pub fn split(endpoints: &str) -> Vec<&str> {
     endpoints
@@ -61,14 +80,15 @@ fn one_plaintext_off_loopback(endpoint: &str) -> bool {
 
 /// `transport/link/tls` (json5) for `endpoint`: mTLS for `tls/`/`quic/`,
 /// which need `tls`; `None` for other endpoints.
-pub fn tls_section(endpoint: &str, tls: Option<&TlsFiles>) -> Result<Option<String>, String> {
+pub fn tls_section(
+    endpoint: &str,
+    tls: Option<&TlsFiles>,
+) -> Result<Option<String>, EndpointError> {
     if !is_tls(endpoint) {
         return Ok(None);
     }
     let Some(t) = tls else {
-        return Err(format!(
-            "{endpoint}: tls/quic endpoints need the CA, a certificate and its key"
-        ));
+        return Err(EndpointError::NoTlsFiles(endpoint.to_owned()));
     };
     // A json5 string; `\` (Windows paths) and `"` escaped.
     let path = |p: &PathBuf| match p.to_str() {
@@ -76,7 +96,7 @@ pub fn tls_section(endpoint: &str, tls: Option<&TlsFiles>) -> Result<Option<Stri
             "\"{}\"",
             s.replace('\\', "\\\\").replace('"', "\\\"")
         )),
-        _ => Err(format!("{}: path must be UTF-8 text", p.display())),
+        _ => Err(EndpointError::Path(p.clone())),
     };
     Ok(Some(format!(
         "{{ root_ca_certificate: {}, connect_certificate: {}, connect_private_key: {}, enable_mtls: true }}",
@@ -88,22 +108,25 @@ pub fn tls_section(endpoint: &str, tls: Option<&TlsFiles>) -> Result<Option<Stri
 
 /// Client-mode Zenoh config for `endpoint` (one, or several comma-separated
 /// in the order to try), no scouting.
-pub fn client_config(endpoint: &str, tls: Option<&TlsFiles>) -> Result<zenoh::Config, String> {
+pub fn client_config(
+    endpoint: &str,
+    tls: Option<&TlsFiles>,
+) -> Result<zenoh::Config, EndpointError> {
     if endpoint
         .chars()
         .any(|c| c == '"' || c == '\\' || c.is_control())
     {
-        return Err("endpoint: illegal character".into());
+        return Err(EndpointError::IllegalCharacter);
     }
     let list = split(endpoint);
     if list.is_empty() {
-        return Err("endpoint: none given".into());
+        return Err(EndpointError::NoneGiven);
     }
     let quoted: Vec<String> = list.iter().map(|e| format!("\"{e}\"")).collect();
     let mut zc = zenoh::Config::default();
-    let mut set = |k: &str, v: &str| {
-        zc.insert_json5(k, v)
-            .map_err(|e| format!("zenoh config {k}: {e}"))
+    let mut set = |key: &'static str, v: &str| {
+        zc.insert_json5(key, v)
+            .map_err(|cause| EndpointError::Config { key, cause })
     };
     set("mode", r#""client""#)?;
     set("connect/endpoints", &format!("[{}]", quoted.join(",")))?;
@@ -130,7 +153,15 @@ mod tests {
         assert!(off("tcp/192.168.1.10:7447#iface=eth0"));
 
         assert_eq!(tls_section("tcp/127.0.0.1:7447", None).unwrap(), None);
-        assert!(tls_section("tls/127.0.0.1:7448", None).is_err());
+        assert_eq!(
+            tls_section("tls/127.0.0.1:7448", None)
+                .unwrap_err()
+                .to_string(),
+            "tls/127.0.0.1:7448: tls/quic endpoints need the CA, a certificate and its key"
+        );
+        let said = |e: &str| client_config(e, None).unwrap_err().to_string();
+        assert_eq!(said(" , "), "endpoint: none given");
+        assert_eq!(said("tcp/a\"b:1"), "endpoint: illegal character");
         let f = TlsFiles {
             ca: "ca.pem".into(),
             cert: "c\"x.pem".into(),
