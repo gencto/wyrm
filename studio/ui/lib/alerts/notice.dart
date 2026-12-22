@@ -35,9 +35,12 @@ final class NoticeVm extends Equatable {
 
 /// Board *Design system* §06 notices: radius 8, the tone's tint and line.
 class Notice extends StatelessWidget {
-  const Notice({required this.vm, super.key});
+  const Notice({required this.vm, this.trailing, super.key});
 
   final NoticeVm vm;
+
+  /// What the notice offers, at its right (a small button).
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +103,7 @@ class Notice extends StatelessWidget {
               ],
             ),
           ),
+          ?trailing,
         ],
       ),
     );

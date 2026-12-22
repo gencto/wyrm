@@ -10,6 +10,7 @@ class DiscardChangesAction extends Action {
     table: const IMapConst({}),
     view: const IListConst([]),
     message: null,
+    answered: const IListConst([]),
     open: false,
   );
 }

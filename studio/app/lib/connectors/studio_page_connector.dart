@@ -59,7 +59,6 @@ class StudioPageConnector extends StatelessWidget {
         onSite: vm.onSite,
         onSearch: vm.onSearch,
         onReview: vm.onReview,
-        onCloseReview: vm.onCloseReview,
         onApply: vm.onApply,
         onDiscard: vm.onDiscard,
         onRemoveChange: vm.onRemoveChange,
@@ -107,6 +106,7 @@ class _Factory extends VmFactory<AppState, StudioPageConnector, _Vm>
         reviewError: changes.message?.shown(changes.actionTitle),
         applying: waiting.applyChanges,
         cards: [for (final c in changes.reviewCards) c.data],
+        answered: [for (final a in changes.reviewAnswered) a.data],
         level: site.downstreamLevel.access,
         audit: changes.reviewAudit,
         links: searchLinksOf(this),
@@ -118,8 +118,7 @@ class _Factory extends VmFactory<AppState, StudioPageConnector, _Vm>
       onTab: (t) => dispatch(GoAction.workspace(t.workspace)),
       onSite: (s) => dispatch(SwitchSiteAction(s)),
       onSearch: (pick) => dispatch(SearchGoAction(pick)),
-      onReview: () => dispatch(SetOpenAction(true)),
-      onCloseReview: () => dispatch(SetOpenAction(false)),
+      onReview: (open) => dispatch(SetOpenAction(open)),
       onApply: () => dispatch(ApplyChangesAction()),
       onDiscard: () => dispatch(DiscardChangesAction()),
       onRemoveChange: (id) => dispatch(RemoveChangeAction(id)),
@@ -141,7 +140,6 @@ class _Vm extends Vm {
     required this.onSite,
     required this.onSearch,
     required this.onReview,
-    required this.onCloseReview,
     required this.onApply,
     required this.onDiscard,
     required this.onRemoveChange,
@@ -157,8 +155,7 @@ class _Vm extends Vm {
   final ValueChanged<WorkspaceTab> onTab;
   final ValueChanged<String> onSite;
   final ValueChanged<SearchPick> onSearch;
-  final VoidCallback onReview;
-  final VoidCallback onCloseReview;
+  final ValueChanged<bool> onReview;
   final VoidCallback onApply;
   final VoidCallback onDiscard;
   final ValueChanged<String> onRemoveChange;

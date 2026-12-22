@@ -7,6 +7,7 @@ import 'package:models/studio_notice.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../redux/app_state.dart';
+import '../redux/nodes/actions/invoke_node_action.dart';
 import 'decode/node_glyph.dart';
 import 'freshness.dart';
 import 'keys.dart';
@@ -190,6 +191,30 @@ List<String> viewedViaOf(AppState s) => _Shell(s).viewedVia;
 Set<String> awaySitesOf(AppState s) => _Shell(s).awaySites;
 
 List<ReviewCard> reviewCardsOf(AppState s) => _Shell(s).reviewCards;
+
+/// An action the last apply ran that answered, as the review drawer lists
+/// it: its [title], the [key] of its node, and the [id] of its answer
+/// (`InvokeNodeAction.resultId`) that `Show` gives back.
+final class ReviewAnswered {
+  const ReviewAnswered({
+    required this.id,
+    required this.title,
+    required this.key,
+  });
+
+  final String id;
+  final String title;
+  final String key;
+}
+
+List<ReviewAnswered> reviewAnsweredOf(AppState s) => [
+  for (final a in s.changes.answered)
+    ReviewAnswered(
+      id: InvokeNodeAction.resultId(a.key, a.action),
+      title: actionTitleOf(s, a.key, a.action),
+      key: a.key,
+    ),
+];
 
 /// What a human reads for [action] of the node [key]: its `display` when
 /// the node's meta is read and says one, else its name made readable.

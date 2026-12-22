@@ -162,6 +162,23 @@ final class ReviewCardData extends Equatable {
   ];
 }
 
+/// An action the last apply ran that answered: its title, the full key of
+/// its node, and the id `Show` gives back.
+final class ReviewAnsweredData extends Equatable {
+  const ReviewAnsweredData({
+    required this.id,
+    required this.title,
+    required this.key,
+  });
+
+  final String id;
+  final String title;
+  final String key;
+
+  @override
+  List<Object?> get props => [id, title, key];
+}
+
 /// A link of the site, for the search palette.
 final class SearchLinkVm extends Equatable {
   const SearchLinkVm({required this.id, this.driver});
@@ -191,7 +208,8 @@ final class SearchNodeVm extends Equatable {
   List<Object?> get props => [key, title, icon];
 }
 
-/// What the search palette picked.
+/// Where the shell is asked to go: what the search palette picked, or the
+/// `Show` of an answer in the review drawer.
 sealed class SearchPick extends Equatable {
   const SearchPick();
 }
@@ -214,6 +232,17 @@ final class PickSite extends SearchPick {
 
   @override
   List<Object?> get props => [site];
+}
+
+/// An action the last apply ran that answered ([ReviewAnsweredData.id]):
+/// its node in Explorer with the action picked, so the answer is on screen.
+final class PickAnswer extends SearchPick {
+  const PickAnswer(this.id);
+
+  final String id;
+
+  @override
+  List<Object?> get props => [id];
 }
 
 /// A node to show in Explorer, by its full key.
@@ -249,6 +278,7 @@ final class StudioFrameVm extends Equatable {
     this.reviewError,
     this.applying = false,
     this.cards = const [],
+    this.answered = const [],
     this.level,
     this.audit = 'sys/audit',
     this.links = const [],
@@ -294,6 +324,10 @@ final class StudioFrameVm extends Equatable {
   final bool applying;
   final List<ReviewCardData> cards;
 
+  /// The actions the last apply ran that answered; they go with a new
+  /// stage, a new apply and Discard all.
+  final List<ReviewAnsweredData> answered;
+
   /// The user's level under `downstream` of the site on screen; null in
   /// a frame that says no rights line.
   final AccessLevel? level;
@@ -335,6 +369,7 @@ final class StudioFrameVm extends Equatable {
     reviewError,
     applying,
     cards,
+    answered,
     level,
     audit,
     links,
@@ -359,7 +394,6 @@ class StudioFrame extends StatelessWidget {
     required this.onSite,
     required this.onSearch,
     required this.onReview,
-    required this.onCloseReview,
     required this.onApply,
     required this.onDiscard,
     required this.onRemoveChange,
@@ -382,8 +416,10 @@ class StudioFrame extends StatelessWidget {
   final ValueChanged<WorkspaceTab> onTab;
   final ValueChanged<String> onSite;
   final ValueChanged<SearchPick> onSearch;
-  final VoidCallback onReview;
-  final VoidCallback onCloseReview;
+
+  /// `Review and apply` opens the review drawer (true); its close button
+  /// and the scrim close it (false).
+  final ValueChanged<bool> onReview;
   final VoidCallback onApply;
   final VoidCallback onDiscard;
   final ValueChanged<String> onRemoveChange;
@@ -579,7 +615,7 @@ class StudioFrame extends StatelessWidget {
         ),
         onSite: onSite,
         onSearch: search,
-        onReview: onReview,
+        onReview: () => onReview(true),
         onLogOut: onLogOut,
         onSecurity: onSecurity,
         onProblems: onProblems,
@@ -608,13 +644,18 @@ class StudioFrame extends StatelessWidget {
                 onDetails: onProblemDetails,
               ),
             ),
-      onScrim: onCloseReview,
+      onScrim: () => onReview(false),
       drawerTop: vm.window.trailing > 0 ? WindowControls.height : 0,
       drawer: !vm.reviewOpen
           ? null
           : ReviewPanel(
               cards: _cards,
               error: vm.reviewError?.detail,
+              answered: [
+                for (final a in vm.answered)
+                  AnsweredVm(id: a.id, title: a.title, key_: _short(a.key)),
+              ],
+              onShow: (id) => onSearch(PickAnswer(id)),
               applying: vm.applying,
               labels: ReviewLabels(
                 title: s.stagedChanges(vm.cards.length),
@@ -636,7 +677,7 @@ class StudioFrame extends StatelessWidget {
               ),
               onApply: onApply,
               onDiscard: onDiscard,
-              onClose: onCloseReview,
+              onClose: () => onReview(false),
               onRemove: onRemoveChange,
             ),
       // Stale while revalidate (docs/studio.md §6.7): the workspace keeps

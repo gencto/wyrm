@@ -1,6 +1,9 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/changes/actions/apply_changes_action.dart';
+import 'package:business/redux/changes/actions/discard_changes_action.dart';
+import 'package:business/redux/changes/actions/set_open_action.dart';
+import 'package:business/redux/common/action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
@@ -8,20 +11,25 @@ import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/nodes/actions/invoke_node_action.dart';
 import 'package:business/redux/nodes/actions/retrieve_history_action.dart';
 import 'package:business/redux/nodes/actions/retrieve_node_detail_action.dart';
+import 'package:business/redux/nodes/actions/select_answered_action.dart';
 import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:business/redux/nodes/actions/stage_invoke_action.dart';
 import 'package:business/redux/nodes/actions/stage_value_action.dart';
 import 'package:business/redux/nodes/actions/toggle_node_action.dart';
 import 'package:business/wyrm/calls.dart';
+import 'package:business/wyrm/explorer.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/answered_action.dart';
 import 'package:models/apply_refusal.dart';
 import 'package:models/change_op.dart';
 import 'package:models/change_side.dart';
 import 'package:models/error_kind.dart';
+import 'package:models/explorer_tab.dart';
 import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/quality.dart' as studio;
+import 'package:models/staged_change.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'support/fake_wyrm.dart';
@@ -361,6 +369,120 @@ void main() {
     );
   });
 
+  group('the actions an apply ran that answered', () {
+    const dev = 'wy/central/downstream/m/dev';
+    const dev2 = 'wy/central/downstream/m/dev2';
+    const exported = AnsweredAction(key: dev, action: 'export');
+
+    setUp(() {
+      api.invokes['$dev ▸ export'] = [
+        Value.from({'format': 'wyrm-driver-branch/1', 'name': 'dev'}),
+      ];
+      // an acknowledgement and no answer at all say nothing to show
+      api.invokes['$dev2 ▸ restart'] = [
+        Value.from({'success': true}),
+      ];
+      api.invokes['$dev2/t1 ▸ remove'] = [const VNull()];
+    });
+
+    test('are listed, and keep the review open though nothing is '
+        'staged', () async {
+      api.metas[dev] = NodeMeta(
+        actions: {
+          'export': ActionMeta(display: 'Export branch')..level = Perm.config,
+        },
+      );
+      await s.dispatchAndWait(RetrieveNodeDetailAction(dev));
+      s
+        ..dispatchSync(StageInvokeAction(dev, 'export', const {}))
+        ..dispatchSync(StageInvokeAction(dev2, 'restart', const {}))
+        ..dispatchSync(StageInvokeAction('$dev2/t1', 'remove', const {}))
+        ..dispatchSync(SetOpenAction(true));
+
+      await s.dispatchAndWait(ApplyChangesAction());
+
+      expect(s.state.changes.view, isEmpty);
+      expect(s.state.changes.answered, [exported]);
+      expect(s.state.changes.open, isTrue);
+      expect(
+        [
+          for (final a in SelectChanges(s.state).reviewAnswered)
+            (a.id, a.title),
+        ],
+        [(InvokeNodeAction.resultId(dev, 'export'), 'Export branch')],
+      );
+    });
+
+    test('an apply with no answer closes the review, as before', () async {
+      s
+        ..dispatchSync(StageInvokeAction(dev2, 'restart', const {}))
+        ..dispatchSync(SetOpenAction(true));
+
+      await s.dispatchAndWait(ApplyChangesAction());
+
+      expect(s.state.changes.answered, isEmpty);
+      expect(s.state.changes.open, isFalse);
+    });
+
+    test('go away with a new stage, a new apply and Discard all, as the '
+        'refusal does', () async {
+      Future<void> export() async {
+        s.dispatchSync(StageInvokeAction(dev, 'export', const {}));
+        await s.dispatchAndWait(ApplyChangesAction());
+        expect(s.state.changes.answered, [exported]);
+      }
+
+      await export();
+      s.dispatchSync(StageInvokeAction(dev2, 'restart', const {}));
+      expect(s.state.changes.answered, isEmpty, reason: 'a new stage');
+
+      await export();
+      s.dispatchSync(DiscardChangesAction());
+      expect(s.state.changes.answered, isEmpty, reason: 'Discard all');
+
+      await export();
+      s.dispatchSync(_Restage(dev2));
+      await s.dispatchAndWait(ApplyChangesAction());
+      expect(s.state.changes.answered, isEmpty, reason: 'a new apply');
+    });
+
+    test('Show selects the node and the action, on the Actions tab, and '
+        'closes the review: the answer is on screen', () async {
+      s.dispatchSync(StageInvokeAction(dev, 'export', const {}));
+      await s.dispatchAndWait(ApplyChangesAction());
+      expect(ExplorerView(s.state).answer, isNull);
+
+      await s.dispatchAndWait(
+        SelectAnsweredAction(InvokeNodeAction.resultId(dev, 'export')),
+      );
+
+      final n = s.state.nodes;
+      expect(
+        (n.selectedNode, n.tab, n.action),
+        (
+          dev,
+          ExplorerTab.actions,
+          'export',
+        ),
+      );
+      expect(s.state.changes.open, isFalse);
+      expect(
+        ExplorerView(s.state).answer?.answer.lines,
+        contains('  "name": "dev"'),
+      );
+      expect(
+        api.calls.where((c) => c.op == 'meta').map((c) => c.key),
+        contains(dev),
+        reason: 'the node is read as a selection reads it',
+      );
+    });
+
+    test('Show of an answer that is not listed anymore does nothing', () async {
+      await s.dispatchAndWait(SelectAnsweredAction('$dev ▸ export'));
+      expect(s.state.nodes.selectedNode, isNull);
+    });
+  });
+
   test('an answer success false is a user error with its message', () async {
     api.invokes['wy/central/sys/links ▸ install_zip'] = [
       Value.from({'success': false, 'message': 'no entry for this host'}),
@@ -390,4 +512,29 @@ void main() {
     expect(s.state.nodes.history.last.quality, studio.Quality.bad);
     expect(s.state.nodes.historyKey, 'wy/central/downstream/m/fan');
   });
+}
+
+/// A change staged without `AddChangesAction` (which drops the list of
+/// answers): what is left for the next apply to replace.
+class _Restage extends Action {
+  _Restage(this.key);
+
+  final String key;
+
+  @override
+  AppState reduce() {
+    final c = StagedChange(
+      id: 'again',
+      op: ChangeOp.edit,
+      key: key,
+      field: 'restart',
+      to: const ChangeSide.none(),
+      level: Perm.write,
+      action: 'restart',
+    );
+    return state.copyWith.changes(
+      table: state.changes.table.add(c.id, c),
+      view: state.changes.view.add(c.id),
+    );
+  }
 }

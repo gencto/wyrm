@@ -77,6 +77,10 @@ void main() {
   );
   testWidgets('review', (t) => shoot(t, 'explorer_review', explorerReview()));
   testWidgets(
+    'review: the applied actions that answered, with Show',
+    (t) => shoot(t, 'explorer_review_answered', explorerReviewAnswered()),
+  );
+  testWidgets(
     'review: an action that answered it did not succeed',
     (t) => shoot(t, 'explorer_review_declined', explorerReviewDeclined()),
   );

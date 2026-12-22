@@ -174,6 +174,23 @@ final class ReviewRefusalVm extends Equatable {
   List<Object?> get props => [action, said];
 }
 
+/// An action the last apply ran that answered, as the drawer lists it.
+final class AnsweredVm extends Equatable {
+  const AnsweredVm({required this.id, required this.title, required this.key_});
+
+  /// What `Show` gives back.
+  final String id;
+
+  /// The action's title (`Export`).
+  final String title;
+
+  /// Its node's key, shortened (`…/tcp-boiler/plc1`).
+  final String key_;
+
+  @override
+  List<Object?> get props => [id, title, key_];
+}
+
 /// The words of the review drawer, localized by the connector.
 final class ReviewLabels {
   const ReviewLabels({
@@ -232,6 +249,8 @@ class ReviewPanel extends StatelessWidget {
     required this.onRemove,
     this.onAsk,
     this.error,
+    this.answered = const [],
+    this.onShow,
     this.applying = false,
     super.key,
   });
@@ -246,6 +265,11 @@ class ReviewPanel extends StatelessWidget {
 
   /// The broker's refusal of the last apply.
   final String? error;
+
+  /// The actions the last apply ran that answered, each with `Show`
+  /// ([onShow], given its id): its answer in Explorer.
+  final List<AnsweredVm> answered;
+  final ValueChanged<String>? onShow;
   final bool applying;
 
   @override
@@ -339,6 +363,24 @@ class ReviewPanel extends StatelessWidget {
                         message: labels.refused,
                         detail: e,
                         tone: .bad,
+                      ),
+                    ),
+                    Gaps.reviewCards,
+                  ],
+                  for (final a in answered) ...[
+                    Notice(
+                      vm: NoticeVm(
+                        message: S.current.actionAnswered(a.title),
+                        detail: a.key_,
+                        tone: .good,
+                      ),
+                      trailing: Button.quiet(
+                        label: S.current.showAnswer,
+                        size: .small,
+                        onPressed: switch (onShow) {
+                          final show? => () => show(a.id),
+                          null => null,
+                        },
                       ),
                     ),
                     Gaps.reviewCards,

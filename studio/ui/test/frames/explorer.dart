@@ -759,6 +759,43 @@ Widget explorerReviewDeclined() => explorerReview(
   ),
 );
 
+/// The review drawer after an apply that left nothing staged: it stays
+/// open for the actions that answered, each with `Show`.
+Widget explorerReviewAnswered() => _shell(
+  _page(),
+  changes: 0,
+  drawer: ReviewPanel(
+    cards: const [],
+    answered: const [
+      AnsweredVm(
+        id: 'export',
+        title: 'Export',
+        key_: '…/tcp-boiler/plc1',
+      ),
+      AnsweredVm(
+        id: 'sunspec',
+        title: 'Create points from SunSpec models',
+        key_: '…/rtu-line1/inverter-roof-east-12',
+      ),
+    ],
+    onShow: _none,
+    labels: const ReviewLabels(
+      title: 'No staged changes',
+      rights: 'Site plant · applied with your rights: olena, operator (write)',
+      apply: 'Apply 0 changes',
+      discard: 'Discard all',
+      empty: 'Nothing staged. Edit a value or a parameter to stage it.',
+      note: 'Each write is checked by the link and recorded in sys/audit. A value shows only after it is read back.',
+      audit: 'sys/audit',
+      refused: 'The broker refused a change',
+    ),
+    onApply: () {},
+    onDiscard: () {},
+    onClose: () {},
+    onRemove: _none,
+  ),
+);
+
 /// The review drawer open over the screen.
 Widget explorerReview({ReviewRefusalVm? refusal}) => _shell(
   _page(),

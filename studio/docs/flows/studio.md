@@ -53,7 +53,7 @@ sequenceDiagram
     UI->>VM: onSearch()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(switch (pick) {PickWorkspace(: final tab) => GoAction.workspace(tab.workspace), PickSite(: final site) => SwitchSiteAction(site), PickKey(: final key) => ExploreAction(key)})
+    A1->>ST: dispatchAndWait(switch (pick) {PickWorkspace(: final tab) => GoAction.workspace(tab.workspace), PickSite(: final site) => SwitchSiteAction(site), PickKey(: final key) => ExploreAction(key), PickAnswer(: final id) => ShowAnswerAction(id)})
 ```
 
 ## onReview
@@ -69,23 +69,6 @@ sequenceDiagram
 
     User->>UI: onReview
     UI->>VM: onReview()
-    VM->>A1: dispatch
-    A1->>ST: copyWith(changes.open)
-```
-
-## onCloseReview
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as StudioPage
-    participant VM as StudioPageConnector
-    participant A1 as SetOpenAction
-    participant ST as AppState
-
-    User->>UI: onCloseReview
-    UI->>VM: onCloseReview()
     VM->>A1: dispatch
     A1->>ST: copyWith(changes.open)
 ```
@@ -123,7 +106,7 @@ sequenceDiagram
     User->>UI: onDiscard
     UI->>VM: onDiscard()
     VM->>A1: dispatch
-    A1->>ST: copyWith(changes.table, changes.view, changes.message, changes.open)
+    A1->>ST: copyWith(changes.table, changes.view, changes.message, changes.answered, changes.open)
 ```
 
 ## onRemoveChange
@@ -345,9 +328,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onSite` | `SwitchSiteAction` | — |
 | `onSearch` | `SearchGoAction` | — |
 | `onReview` | `SetOpenAction` | `changes.open` |
-| `onCloseReview` | `SetOpenAction` | `changes.open` |
 | `onApply` | `ApplyChangesAction` | — |
-| `onDiscard` | `DiscardChangesAction` | `changes.table, changes.view, changes.message, changes.open` |
+| `onDiscard` | `DiscardChangesAction` | `changes.table, changes.view, changes.message, changes.answered, changes.open` |
 | `onRemoveChange` | `RemoveChangeAction` | `changes.table, changes.view, changes.open` |
 | `onLogOut` | `LeaveOnLogOutAction` | — |
 | `onProblems` | `OpenProblemsAction` | `problems.open, problems.unread` |

@@ -398,6 +398,21 @@ class S {
     );
   }
 
+  /// `{action} answered`
+  String actionAnswered(String action) {
+    return Intl.message(
+      '$action answered',
+      name: 'actionAnswered',
+      desc: '',
+      args: [action],
+    );
+  }
+
+  /// `Show`
+  String get showAnswer {
+    return Intl.message('Show', name: 'showAnswer', desc: '', args: []);
+  }
+
   /// `Needs {level} · you have it`
   String needsLevelYouHaveIt(Object level) {
     return Intl.message(

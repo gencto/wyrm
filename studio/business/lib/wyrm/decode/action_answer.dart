@@ -43,6 +43,18 @@ ActionAnswer actionAnswerOf(List<Value> rows) {
   );
 }
 
+/// The [rows] an action answered say something worth showing: any row
+/// that is not null and not a bare acknowledgement (a map of `success`
+/// alone). `{success: true, message}` says its message; no row, a null or
+/// `{success: true}` only says that the action ran.
+bool answerSays(List<Value> rows) => rows.any(
+  (r) => switch (r) {
+    VNull() => false,
+    VMap(:final v) => v.keys.any((k) => k != 'success'),
+    _ => true,
+  },
+);
+
 /// The answer [a] as the text of a JSON file: the rows as they came, with
 /// nothing cut (a table on screen shows its first 200 records and six
 /// fields; the file has all). One row is that value; several, or none, are

@@ -6,9 +6,11 @@ import 'package:ui/shell/studio_frame.dart';
 import '../mappers/shell_mappers.dart';
 import 'explore_action.dart';
 import 'go_action.dart';
+import 'show_answer_action.dart';
 
-/// Goes where the search palette's [pick] says: a workspace of the rail,
-/// a site to view, or a node shown in Explorer. One intent, one dispatch.
+/// Goes where a [pick] of the shell says: the search palette's (a workspace
+/// of the rail, a site to view, a node shown in Explorer), or the review
+/// drawer's `Show` of an answer. One intent, one dispatch.
 class SearchGoAction extends Action {
   SearchGoAction(this.pick);
 
@@ -20,6 +22,7 @@ class SearchGoAction extends Action {
       PickWorkspace(:final tab) => GoAction.workspace(tab.workspace),
       PickSite(:final site) => SwitchSiteAction(site),
       PickKey(:final key) => ExploreAction(key),
+      PickAnswer(:final id) => ShowAnswerAction(id),
     });
     return null;
   }

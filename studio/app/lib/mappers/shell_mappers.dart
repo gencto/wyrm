@@ -144,6 +144,11 @@ extension ReviewCardDataOf on ReviewCard {
   );
 }
 
+extension ReviewAnsweredDataOf on ReviewAnswered {
+  ReviewAnsweredData get data =>
+      ReviewAnsweredData(id: id, title: title, key: key);
+}
+
 /// The links the top bar's search offers.
 List<SearchLinkVm> searchLinksOf(Selectors r) => [
   for (final id in r.links.view)

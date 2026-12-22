@@ -1,4 +1,6 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/action_answer.dart';
+import 'package:models/answered_action.dart';
 import 'package:models/apply_refusal.dart';
 import 'package:models/call_refusal.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -23,7 +25,8 @@ import '../../nodes/actions/retrieve_details_action.dart';
 /// applied change touched is read again, so the points table shows the new
 /// `cfg`. What an applied action answered is kept where a run-now action
 /// keeps its answer (`nodes.answers`), so the Explorer shows it under the
-/// action.
+/// action; the actions whose answer says something ([answerSays]) are
+/// listed in `changes.answered`, for the review drawer's `Show`.
 class ApplyChangesAction extends Action with WaitingAction {
   @override
   Future<AppState?> reduce() async {
@@ -31,6 +34,7 @@ class ApplyChangesAction extends Action with WaitingAction {
     final done = <String>{};
     final touched = <String>{};
     final answers = <String, ActionAnswer>{};
+    final answered = <AnsweredAction>[];
     ApplyRefusal? refusal;
     for (final id in changes.view) {
       final c = changes.table[id];
@@ -57,6 +61,9 @@ class ApplyChangesAction extends Action with WaitingAction {
           answers[InvokeNodeAction.resultId(c.key, action)] = actionAnswerOf(
             rows,
           );
+          if (answerSays(rows)) {
+            answered.add(AnsweredAction(key: c.key, action: action));
+          }
         } else {
           await api.set(c.key, Value.from(c.value));
         }
@@ -71,7 +78,7 @@ class ApplyChangesAction extends Action with WaitingAction {
     }
     // What was applied leaves the list at once, shown; then the keys it
     // touched are read again, and this action ends with that read.
-    dispatchSync(_Applied(done, refusal, answers));
+    dispatchSync(_Applied(done, refusal, answers, answered.lock));
     if (touched.isNotEmpty) {
       await dispatchAndWait(
         RetrieveDetailsAction(touched.toList(), force: true),
@@ -82,14 +89,17 @@ class ApplyChangesAction extends Action with WaitingAction {
 }
 
 /// The list as an apply leaves it: the [done] changes gone, the broker's
-/// [message] for the first refused one kept, and the [answers] of the
-/// applied actions.
+/// [message] for the first refused one kept, the [answers] of the applied
+/// actions, and those of them that said something ([answered]). The review
+/// stays open for a refusal and for an answer to show, though nothing is
+/// staged anymore: `Review and apply` cannot open it then.
 class _Applied extends Action {
-  _Applied(this.done, this.message, this.answers);
+  _Applied(this.done, this.message, this.answers, this.answered);
 
   final Set<String> done;
   final ApplyRefusal? message;
   final Map<String, ActionAnswer> answers;
+  final IList<AnsweredAction> answered;
 
   @override
   AppState reduce() {
@@ -99,7 +109,11 @@ class _Applied extends Action {
           table: changes.table.removeWhere((k, _) => done.contains(k)),
           view: left,
           message: message,
-          open: message != null || (changes.open && left.isNotEmpty),
+          answered: answered,
+          open:
+              message != null ||
+              answered.isNotEmpty ||
+              (changes.open && left.isNotEmpty),
         )
         .copyWith
         .nodes(answers: state.nodes.answers.addMap(answers));

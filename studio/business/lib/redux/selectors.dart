@@ -5,6 +5,7 @@ import 'package:models/action_answer.dart';
 import 'package:models/agent_config.dart';
 import 'package:models/agent_task.dart';
 import 'package:models/answer_fault.dart';
+import 'package:models/answered_action.dart';
 import 'package:models/apply_refusal.dart';
 import 'package:models/approval_mode.dart';
 import 'package:models/approval_refusal.dart';
@@ -3118,10 +3119,16 @@ extension type SelectChanges(AppState _state) {
   /// Returns reviewAudit
   String get reviewAudit => reviewAuditOf(_state);
 
+  /// The actions the last apply ran that answered, with their titles.
+  List<ReviewAnswered> get reviewAnswered => reviewAnsweredOf(_state);
+
   /// The title of [action] of the node [key], as the review drawer names
   /// it.
   String actionTitle(String key, String action) =>
       actionTitleOf(_state, key, action);
+
+  /// Returns answered
+  IList<AnsweredAction> get answered => _state.changes.answered;
 }
 
 extension type SelectHistorian(AppState _state) {
