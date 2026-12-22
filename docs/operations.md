@@ -183,6 +183,27 @@ Notes:
   `docker compose pull && docker compose up -d` (updates mode `external`,
   "A broker that updates itself" below).
 
+### The self-check (exit code 70)
+
+A process that lives is not a broker that serves: a panic inside Zenoh on the
+live router poisons its routing tables, and nothing restarts a process that
+stays up. So `wyrmd` reads one own value (`wy/<site>/sys/version`) through its
+router every 10 s. A round has 5 s; three rounds in a row without an answer
+end the process with **exit code 70**, and the supervisor starts it again. The
+journal has a warning for each round and one error at the end.
+
+- A supervisor that restarts on failure is required (`Restart=always` above,
+  `respawn` of procd, `restart: unless-stopped`). Nothing is flushed: the
+  start recovers as after a kill (§1).
+- A slow host is not a dead one. A read that does not come back is waited for,
+  not asked again, so one read has 35 s.
+- Nothing counts while the router is rebuilt (each router has a check of its
+  own, from zero), while the broker is replaced by an update or a restore, on
+  a standby, which has no router, and before the first answer.
+- In the trial of an update (below) the guard reads no exit code but 76: an
+  exit 70 is one more start that did not end the trial, and after three of
+  them it goes back to the old version. Outside a trial it does nothing.
+
 ### Certificate keys and TLS key exchange
 
 The site CA (`data_dir/pki`) of a new site, and every certificate it issues

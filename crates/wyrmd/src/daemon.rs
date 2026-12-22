@@ -323,6 +323,23 @@ impl Daemon {
         })
     }
 
+    /// The self-check of the router `broker` (it serves until the check is dropped).
+    fn self_check(&self, broker: &Broker) -> Option<selfcheck::SelfCheck> {
+        let ctl = self.ctl.clone();
+        #[cfg(not(feature = "test-next"))]
+        let pace = selfcheck::PACE;
+        #[cfg(feature = "test-next")]
+        let pace = selfcheck::Stall::arm();
+        selfcheck::SelfCheck::start(
+            pace,
+            selfcheck::read_version(broker.session(), &self.cfg.site),
+            move || ctl.is_replacing(),
+            selfcheck::end_process,
+        )
+        .map_err(|e| tracing::error!(error = %e, "no self-check of this router"))
+        .ok()
+    }
+
     pub fn control(&self) -> Arc<Control> {
         self.ctl.clone()
     }
@@ -413,6 +430,7 @@ impl Daemon {
             }
             self.ctl.release_standby();
             tracing::info!(site = %self.cfg.site, locators = ?broker.locators(), "broker up");
+            let check = self.self_check(&broker);
             let reload = tokio::select! {
                 _ = shutdown.as_mut() => false,
                 // a restore staged in `restore.pending` (ADR 0048 §3.6):
@@ -423,6 +441,8 @@ impl Daemon {
                 }
                 r = rebuild_after(&mut self.reload, built, &self.cfg.site) => r.is_some(),
             };
+            // before anything of this router stops: from here on no probe counts
+            drop(check);
             if reload {
                 // A standby (ADR 0036) must not take the closed listeners
                 // for an absence: it waits until the router is back (or the

@@ -402,19 +402,17 @@ binary at once, load average about 100).
   `sys/upstream/<u>/allow_flow_config/~val` "not present"). `Broker::start`
   now waits until every `~val` storage has its subscriber (`storages_ready`).
 
-**Open: a panic on the live runtime.** No panic of this kind was seen on a
-running router, but #2624 shows one can exist. It would poison the live
-tables lock: every later routing call panics on `write().unwrap()`
-(transport tasks, and the WYRM task that calls the session), while the
-serve loop of `Daemon::serve` waits on its `select!` and the process stays
-up. systemd sees a live process, so nothing restarts it: the broker would
-be half-dead silently. Proposal, not built: a self-check task of the
-daemon that reads one own key (`wy/<site>/sys/version`) through the
-in-process session every 10 s under `catch_unwind` with a 5 s timeout and,
-after three failures in a row with no rebuild in progress, logs an error
-and ends the process with a non-zero code (`Restart=always` starts it
-clean). A panic hook that ends the process on any Zenoh panic is not the
-answer: it would end a healthy broker on the harmless panic above.
+**Done (2026-12-22): a panic on the live runtime.** None was seen on a running
+router in service, but #2624 shows one can exist. It poisons the live tables
+lock: every later routing call panics on `write().unwrap()`, while the serve
+loop of `Daemon::serve` waits on its `select!` and the process stays up, so
+systemd restarts nothing. `wyrmd::selfcheck` reads `wy/<site>/sys/version`
+through the in-process session every 10 s, on a thread of its own (tasks
+blocked on that lock can hold every worker, and then no timer of the runtime
+fires); three rounds of 5 s without an answer end the process with exit code
+70 (`docs/operations.md` "The self-check"). A panic hook that ends the process
+on any Zenoh panic is not the answer: it would end a healthy broker on the
+harmless panic above.
 
 ## 7. Config values cannot be changed in Metrics
 

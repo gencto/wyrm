@@ -1440,3 +1440,58 @@ async fn every_action_has_a_name_people_read() {
     assert!(actions > 300, "only {actions} actions walked");
     env.stop().await;
 }
+
+/// docs/backlog.md §6: a router that does not answer any more ends the process, and with an
+/// exit code, so the supervisor starts the broker again. A real process of the test build
+/// (`wyrmd_next`), which blocks every worker of its runtime a while after the start: neither a
+/// timer nor a signal handler of that runtime runs then.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_router_that_stops_answering_ends_the_process() {
+    use std::os::unix::process::ExitStatusExt;
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("selfcheck-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let exe = root.join("wyrmd_next");
+    std::fs::hard_link(env!("CARGO_BIN_EXE_wyrmd_next"), &exe).unwrap();
+    std::fs::write(
+        root.join("test-build.json"),
+        format!(
+            r#"{{"version": "{}", "stall": {{"after_ms": 6000, "every_ms": 200, "limit_ms": 1000}}}}"#,
+            wyrmd::update::bump_minor(env!("CARGO_PKG_VERSION"), 1)
+        ),
+    )
+    .unwrap();
+    let port = free_port();
+    let cfg = root.join("wyrmd.json5");
+    std::fs::write(
+        &cfg,
+        format!(
+            r#"{{ site: "{SITE}", data_dir: "{}", listen: ["tcp/127.0.0.1:{port}"] }}"#,
+            root.join("data").display()
+        ),
+    )
+    .unwrap();
+    let log = std::fs::File::create(root.join("log")).unwrap();
+    let mut child = tokio::process::Command::new(&exe)
+        .arg("-c")
+        .arg(&cfg)
+        .env("RUST_LOG", "info")
+        .stdout(log)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(90), child.wait()).await;
+    let log = std::fs::read_to_string(root.join("log")).unwrap();
+    let status = status
+        .unwrap_or_else(|_| panic!("the process still runs:\n{log}"))
+        .unwrap();
+    assert_eq!(
+        (status.code(), status.signal()),
+        (Some(i32::from(wyrmd::selfcheck::EXIT)), None),
+        "{log}"
+    );
+    assert!(log.contains("the router does not answer"), "{log}");
+    let _ = std::fs::remove_dir_all(&root);
+}

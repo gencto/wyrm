@@ -209,6 +209,10 @@ pub struct TestBuild {
     /// Added to the SCHEMA this build says it writes, by store.
     #[serde(default)]
     pub schema_bump: BTreeMap<String, u32>,
+    /// The router stops answering (the test of the self-check).
+    #[cfg(feature = "test-next")]
+    #[serde(default)]
+    pub stall: Option<crate::selfcheck::Stall>,
 }
 
 /// What this binary is: the version, the target, the SCHEMA of every

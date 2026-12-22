@@ -220,6 +220,10 @@ fn user_cmd(cfg: &Config, cmd: UserCmd) -> Result<(), Error> {
 /// passes `None`.
 pub fn main(test: Option<crate::update::TestBuild>) -> Result<ExitCode, Error> {
     wyrm_admin::release::set_identity(crate::update::identity(test.as_ref()));
+    #[cfg(feature = "test-next")]
+    if let Some(s) = test.as_ref().and_then(|t| t.stall) {
+        crate::selfcheck::STALL.get_or_init(|| s);
+    }
     let mut args = Args::parse();
     if matches!(args.cmd, Some(Cmd::Release(_))) {
         let Some(Cmd::Release(cmd)) = args.cmd.take() else {
@@ -268,9 +272,32 @@ pub fn main(test: Option<crate::update::TestBuild>) -> Result<ExitCode, Error> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    // on a thread with known stack bounds (musl: see `run_on_big_stack`)
-    wyrm_link_sdk::process::run_on_big_stack(move || rt.block_on(run(args)))
-        .map_err(|e| format!("cannot start the runtime thread: {e}"))?
+    // A runtime whose workers are all blocked never ends `run`: the self-check then ends the
+    // process from here, past it.
+    let (ends, end) = std::sync::mpsc::channel();
+    crate::selfcheck::END.set(ends.clone()).ok();
+    std::thread::Builder::new().spawn(move || {
+        // on a thread with known stack bounds (musl: see `run_on_big_stack`); a panic goes on
+        // in `main`
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wyrm_link_sdk::process::run_on_big_stack(move || rt.block_on(run(args)))
+                .map_err(|e| format!("cannot start the runtime thread: {e}"))?
+        }));
+        ends.send(End::Returned(r)).ok();
+    })?;
+    match end.recv()? {
+        End::Returned(Ok(r)) => r,
+        End::Returned(Err(p)) => std::panic::resume_unwind(p),
+        End::Dead => Ok(ExitCode::from(crate::selfcheck::EXIT)),
+    }
+}
+
+/// How the command line ends.
+pub(crate) enum End {
+    /// `run` returned, or panicked.
+    Returned(std::thread::Result<Result<ExitCode, Error>>),
+    /// The self-check found the router dead.
+    Dead,
 }
 
 async fn run(args: Args) -> Result<ExitCode, Error> {

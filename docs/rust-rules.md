@@ -181,7 +181,7 @@ stdout. Command lines (`tools/wyr`, `wyrm-agent`, `wyrmd`'s `cli` module and
 `wyrmd release`, the `wyrm-*-sim` simulators) allow `print_stdout` once, at
 their crate or module root. An exit code goes back to `main` as a
 `std::process::ExitCode` (`wyrmd`: `check` → 1, a given-up update trial →
-`TRIAL_EXIT`; `wyrm-agent`, `wyrm-mcp`, `wyr` on an error), so the runtime
+`TRIAL_EXIT`, a dead router → `selfcheck::EXIT`; `wyrm-agent`, `wyrm-mcp`, `wyr` on an error), so the runtime
 shuts down and every `Drop` runs first. clippy does not lint `exit` inside
 `main`, so this holds there too by review. `std::process::exit` stays only in
 `wyr`'s `out!`, where a closed stdout ends the CLI and nothing is open.

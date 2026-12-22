@@ -13,6 +13,7 @@ pub mod arbiter;
 pub mod cli;
 pub mod gateway_tls;
 mod rejoin;
+pub mod selfcheck;
 pub mod standby;
 pub mod update;
 
