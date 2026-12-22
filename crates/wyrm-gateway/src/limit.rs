@@ -106,11 +106,17 @@ impl LoginLimiter {
 
     /// `true` for the first refusal of `(user, ip)` in a window: the one to
     /// audit. With the table full, nothing more is audited until records
-    /// expire (the refusal itself still holds).
+    /// expire (the refusal itself still holds). A viewer server at its own bound is one
+    /// refusal, whatever addresses it names.
     pub fn note_refusal(&self, user: &str, from: ClientAddr) -> bool {
         let now = Instant::now();
+        let bound = self.max * VIEWER_FACTOR as usize;
+        let k = from
+            .viewer()
+            .map(Key::Viewer)
+            .filter(|k| self.recent(&mut self.lock(), k, now) >= bound)
+            .unwrap_or_else(|| Key::User(user.to_owned(), bucket(from.ip())));
         let mut n = self.noted.lock().unwrap_or_else(|p| p.into_inner());
-        let k = Key::User(user.to_owned(), bucket(from.ip()));
         if n.get(&k)
             .is_some_and(|t| now.duration_since(*t) < self.window)
         {
@@ -252,6 +258,10 @@ mod tests {
             l.failed(&format!("u{i}"), named(i));
         }
         assert!(!l.allowed("u", named(1000)), "a new address, a new name");
+        // and is audited as one refusal
+        assert!(l.note_refusal("u", named(1000)));
+        assert!(!l.note_refusal("w", named(1001)));
+        assert!(l.note_refusal("w", addr("10.1.3.233")), "not its own");
         assert!(l.allowed("u", ClientAddr::through(addr("10.9.9.9").ip(), [8; 16])));
         assert!(l.allowed("u", addr("10.9.9.9")), "without the server");
         // the named address is the same address without it

@@ -1518,6 +1518,9 @@ async fn a_socket_is_only_for_a_persons_login() {
     });
     // the token is good: the session key verifies it and the user is as at login
     assert!(env.gw.authenticate(&oauth).is_some());
+    // nor a session for one project (ADR 0078)
+    let (st, v) = env.cut(&oauth, &[ROOT], false).await;
+    assert_eq!((st, text(&v, "code").as_str()), (403, "person_required"));
     // no ticket: 403 with the gateway's error shape, a refusal (≥ 0x20)
     let (st, v) = env.http("POST", "/api/ws-ticket", Some(&oauth), None).await;
     assert_eq!(st, 403, "{v:?}");
@@ -1870,6 +1873,20 @@ async fn history_follows_point_grants() {
         Some(Status::PermissionDenied),
         "a watch not laid on anything: as its Get History (config)"
     );
+    // ADR 0078: a session for one project needs the watch and the point in its keys
+    let p0 = format!("{ROOT}/g0/p0");
+    for (keys, ok) in [
+        (vec![p0.as_str()], false),
+        (vec![w1.as_str()], false),
+        (vec![p0.as_str(), w1.as_str()], true),
+    ] {
+        let mut cut = env.ws(&env.cut_session(&admin, &keys, false).await).await;
+        let r = cut.call("history", &w1, args()).await;
+        assert_eq!(is_ok(&r), ok, "{keys:?}: {r:?}");
+        if !ok {
+            assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+        }
+    }
     // the overlay goes: p0 again, without the mark
     put_sites(Value::Map(BTreeMap::new())).await;
     let ev = ws.event(id).await;
@@ -2138,6 +2155,13 @@ async fn a_user_reads_a_plan_and_approves_the_ticked_steps() {
     ];
     let r = root.call("invoke", &task, forged).await;
     assert!(!is_ok(&r), "{r:?}");
+
+    // ADR 0078: a session for one project approves nothing, whoever's it is and whatever
+    // its keys
+    let all = format!("{task}/**");
+    let mut cut = env.ws(&env.cut_session(&admin, &[&all], true).await).await;
+    let r = cut.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
 
     // §2: a step outside the user's grants, and a config step for a user with write:
     // refused whole before anything is sent, the step and the missing right named

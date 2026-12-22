@@ -546,7 +546,7 @@ What an administrator does:
 
 1. Open the viewer server's settings in Studio and add it to the broker (`POST /api/viewers`). This needs the `admin` role, and a confirmation where `gateway.devices.step_up` is `config`.
 2. Give every name and address browsers use for that computer. The names cannot be changed later: for a new address, add a new record and remove the old one. The broker's own names and addresses are refused.
-3. Install the site's CA on the computers that open the views, as for the gateway itself (`wyrmd ca fingerprint` prints what to compare).
+3. Install the site's CA on the computers that open the views, the one `POST /api/viewers` answers as `ca`. It is the gateway's CA too, unless the gateway has a certificate of your own (`tls_cert`): then the computers need both.
 
 What the record gives:
 
