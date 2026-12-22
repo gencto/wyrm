@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'file_write_fault.dart';
 import 'notice_kind.dart';
 import 'system_notice.dart';
 import 'withheld_args.dart';
@@ -22,8 +23,12 @@ abstract class StudioNotice with _$StudioNotice {
     /// How many keys were copied ([NoticeKind.keysCopied]).
     @Default(0) int count,
 
-    /// Where a file went ([NoticeKind.planSaved]).
+    /// Where a file went ([NoticeKind.planSaved],
+    /// [NoticeKind.answerSaved]).
     String? path,
+
+    /// Why a file was not written ([NoticeKind.answerNotSaved]).
+    FileWriteFault? fault,
 
     /// The arguments a saved plan left out ([NoticeKind.planSaved]).
     @Default(IListConst([])) IList<WithheldArgs> leftOut,

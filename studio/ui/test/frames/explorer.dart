@@ -4,6 +4,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/charts/trend.dart';
+import 'package:ui/containers/action_card.dart';
 import 'package:ui/containers/side_panels.dart';
 import 'package:ui/forms/param_form.dart';
 import 'package:ui/indicators/app_icon.dart';
@@ -464,6 +465,8 @@ ExplorerPage _page({
   RecordedPointsVm? recorded,
   TrendVm? trend,
   List<HistoryRowVm> historyRows = const [],
+  List<ActionCardGroupVm> actionGroups = const [],
+  ResultVm? result,
 }) => ExplorerPage(
   site: 'plant',
   tree: tree ?? _tree(),
@@ -504,6 +507,10 @@ ExplorerPage _page({
   recorded: recorded,
   trend: trend,
   historyRows: historyRows,
+  actionGroups: actionGroups,
+  onAction: _none,
+  result: result,
+  onSaveResult: _none,
   onClear: () {},
   inspector: inspector ?? _pointInspector(),
   panels: panels,
@@ -686,6 +693,58 @@ Widget explorerHistoryPoint() {
 /// Nothing selected: the device's parameters and diagnostics.
 Widget explorerDevice() => _shell(
   _page(points: _points(select: false), inspector: _deviceInspector()),
+);
+
+/// The Actions tab of a device after Export was applied: its answer under
+/// the cards, with `Save as…` beside the result's title.
+Widget explorerResult() => _shell(
+  _page(
+    tab: .actions,
+    inspector: _deviceInspector(),
+    actionGroups: const [
+      ActionCardGroupVm(
+        staged: true,
+        cards: [
+          ActionCardVm(
+            id: 'add_point',
+            title: 'Add point',
+            level: .config,
+            params: 4,
+          ),
+          ActionCardVm(
+            id: 'export',
+            title: 'Export',
+            level: .config,
+            params: 0,
+            result: 'map',
+            selected: true,
+          ),
+        ],
+      ),
+    ],
+    result: const ResultVm(
+      action: 'Export',
+      count: 1,
+      lines: [
+        '{',
+        '  "format": "wyrm-driver-branch/1",',
+        '  "kind": "device",',
+        '  "name": "plc1",',
+        '  "params": {',
+        '    "unit": 1,',
+        '    "ping": "probe"',
+        '  },',
+        '  "children": [',
+        '    {',
+        '      "kind": "point",',
+        '      "name": "t1"',
+        '    }',
+        '  ]',
+        '}',
+      ],
+    ),
+  ),
+  changes: 0,
 );
 
 /// The review drawer after an apply that stopped at an action which

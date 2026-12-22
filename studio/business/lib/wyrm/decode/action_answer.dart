@@ -24,7 +24,9 @@ ActionAnswer actionAnswerOf(List<Value> rows) {
         _ => const <Map<String, Value>>[],
       },
   ];
-  final lines = [for (final r in rows) prettyJson(toDart(r))];
+  final lines = [
+    for (final r in rows) prettyJson(toDart(r)).split('\n'),
+  ];
   final columns = {for (final r in records) ...r.keys}.take(6).toList();
   final table = records.length == lines.length || records.length > 1;
   return ActionAnswer(
@@ -36,8 +38,37 @@ ActionAnswer actionAnswerOf(List<Value> rows) {
           ].lock
         : const IListConst([]),
     count: records.isEmpty ? lines.length : records.length,
-    lines: [for (final l in lines) ...l.split('\n')].lock,
+    lines: [for (final l in lines) ...l].lock,
+    rowLines: [for (final l in lines) l.length].lock,
   );
+}
+
+/// The answer [a] as the text of a JSON file: the rows as they came, with
+/// nothing cut (a table on screen shows its first 200 records and six
+/// fields; the file has all). One row is that value; several, or none, are
+/// an array of them. Indented as [prettyJson] writes it: the text of the
+/// lines on screen, so the file says what the screen says.
+String answerJson(ActionAnswer a) {
+  if (a.rowLines.length == 1) {
+    return a.lines.join('\n');
+  }
+  if (a.rowLines.isEmpty) {
+    return '[]';
+  }
+  final out = StringBuffer('[\n');
+  var at = 0;
+  for (final (i, n) in a.rowLines.indexed) {
+    for (var l = 0; l < n; l++) {
+      out
+        ..write('  ')
+        ..write(a.lines[at + l])
+        ..write(l + 1 < n ? '\n' : '');
+    }
+    at += n;
+    out.write(i + 1 < a.rowLines.length ? ',\n' : '\n');
+  }
+  out.write(']');
+  return out.toString();
 }
 
 /// A field as its JSON line reads it back: bytes in base64.

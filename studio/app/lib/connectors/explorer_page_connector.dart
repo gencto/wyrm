@@ -39,6 +39,7 @@ import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/explorer_page.dart';
 
 import '../common/forms.dart';
+import '../common/save_answer_action.dart';
 import '../common/side_panels.dart';
 import '../common/tab_visibility.dart';
 import '../common/value_viewer.dart';
@@ -125,6 +126,7 @@ class ExplorerPageConnector extends StatelessWidget {
         actionGroups: vm.shown.actionGroups.unlockView,
         onAction: vm.onAction,
         result: vm.shown.result,
+        onSaveResult: vm.onSaveResult,
         range: vm.shown.range,
         onHistoryRange: vm.onHistoryRange,
         trend: vm.shown.trend,
@@ -139,7 +141,6 @@ class ExplorerPageConnector extends StatelessWidget {
         inspector: vm.shown.inspector,
         submit: vm.submit,
         onReadAgain: vm.onReadAgain,
-        onCloseInspector: vm.onCloseInspector,
         panels: vm.shown.panelWidths,
         onPanelWidth: (side, w) => vm.onPanelWidth(PanelWidth(side, w)),
         viewer: vm.shown.viewer,
@@ -201,12 +202,8 @@ class _Factory extends VmFactory<AppState, ExplorerPageConnector, _Vm>
       onHistoryRange: (r) => dispatch(PickHistoryRangeAction(r.range)),
       onTrendWindow: (w) => dispatchSync(ZoomHistoryAction(w.start, w.end)),
       onTrendReset: () => dispatchSync(SetHistoryWindowAction(null)),
-      onCloseInspector: () => dispatchSync(SetActionAction(null)),
       onReadAgain: (key) => dispatch(RetryReadAction(key)),
-      onTool: (t) => switch (t.command) {
-        final c? => dispatch(RunExplorerCommandAction(c)),
-        null => null,
-      },
+      onTool: (t) => dispatch(RunExplorerCommandAction(t.command)),
       onSetPoll: (s) => dispatchSync(StagePollAction(s)),
       onParam: (e) =>
           dispatchSync(StagePointEditAction(e.node, e.param, argOf(e.value))),
@@ -219,6 +216,7 @@ class _Factory extends VmFactory<AppState, ExplorerPageConnector, _Vm>
         null => null,
       },
       onCloseViewer: () => dispatchSync(SetViewedPointAction(null)),
+      onSaveResult: (title) => dispatch(SaveAnswerAction(folderTitle: title)),
     );
   }
 }
@@ -254,7 +252,6 @@ class _Vm extends Vm {
     required this.onHistoryRange,
     required this.onTrendWindow,
     required this.onTrendReset,
-    required this.onCloseInspector,
     required this.onReadAgain,
     required this.onTool,
     required this.onSetPoll,
@@ -263,6 +260,7 @@ class _Vm extends Vm {
     required this.onTapFlowEditor,
     required this.onViewPoint,
     required this.onCloseViewer,
+    required this.onSaveResult,
   }) : super(
          equals: [shown, submit, onCopyValue != null, onViewPoint != null],
        );
@@ -295,11 +293,10 @@ class _Vm extends Vm {
   final VoidCallback? onCopyValue;
   final VoidCallback onToggleAssistant;
   final ValueChanged<ExplorerTabTag> onTab;
-  final ValueChanged<String> onAction;
+  final ValueChanged<String?> onAction;
   final ValueChanged<HistoryRangeTag> onHistoryRange;
   final ValueChanged<TrendWindow> onTrendWindow;
   final VoidCallback onTrendReset;
-  final VoidCallback onCloseInspector;
   final ValueChanged<String> onReadAgain;
   final ValueChanged<ExplorerTool> onTool;
   final ValueChanged<double> onSetPoll;
@@ -308,4 +305,5 @@ class _Vm extends Vm {
   final ValueChanged<String> onTapFlowEditor;
   final VoidCallback? onViewPoint;
   final VoidCallback onCloseViewer;
+  final ValueChanged<String> onSaveResult;
 }

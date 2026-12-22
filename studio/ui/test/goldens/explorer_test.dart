@@ -71,6 +71,10 @@ void main() {
     ),
   );
   testWidgets('device', (t) => shoot(t, 'explorer_device', explorerDevice()));
+  testWidgets(
+    'the answer of an action, with Save as…',
+    (t) => shoot(t, 'explorer_result', explorerResult()),
+  );
   testWidgets('review', (t) => shoot(t, 'explorer_review', explorerReview()));
   testWidgets(
     'review: an action that answered it did not succeed',

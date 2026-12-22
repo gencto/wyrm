@@ -2508,6 +2508,41 @@ class S {
     );
   }
 
+  /// `Save as…`
+  String get saveAnswerAs {
+    return Intl.message('Save as…', name: 'saveAnswerAs', desc: '', args: []);
+  }
+
+  /// `Save the answer of {action}`
+  String saveAnswerTitle(String action) {
+    return Intl.message(
+      'Save the answer of $action',
+      name: 'saveAnswerTitle',
+      desc: '',
+      args: [action],
+    );
+  }
+
+  /// `Saved {path}`
+  String answerSaved(String path) {
+    return Intl.message(
+      'Saved $path',
+      name: 'answerSaved',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `Cannot save the answer`
+  String get answerNotSaved {
+    return Intl.message(
+      'Cannot save the answer',
+      name: 'answerNotSaved',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `{n, plural, =1{1 row} other{{n} rows}}`
   String rowsAnswered(num n) {
     return Intl.plural(

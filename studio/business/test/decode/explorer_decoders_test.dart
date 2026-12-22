@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:business/wyrm/decode/action_answer.dart';
 import 'package:business/wyrm/decode/audit_entry.dart';
 import 'package:business/wyrm/decode/decoded.dart';
@@ -117,6 +120,52 @@ void main() {
         Value.from({'vendor': 'acme'}),
       ]);
       expect(a.lines.unlock, ['{', '  "vendor": "acme"', '}']);
+    });
+  });
+
+  group('an answer as the JSON of a file', () {
+    test('one row is that value, as indented JSON', () {
+      final row = {
+        'format': 'wyrm-driver-branch/1',
+        'points': [
+          {'name': 't1', 'addr': 10, 'note': 'line one\nline two'},
+          <String, Object?>{},
+        ],
+      };
+      final json = answerJson(actionAnswerOf([Value.from(row)]));
+      expect(json, const JsonEncoder.withIndent('  ').convert(row));
+      expect(jsonDecode(json), row);
+    });
+
+    test('several rows are an array of them, none are an empty one', () {
+      final rows = [
+        {'addr': 10, 'value': 215},
+        'done',
+        [1, 2],
+      ];
+      expect(
+        answerJson(actionAnswerOf([for (final r in rows) Value.from(r)])),
+        const JsonEncoder.withIndent('  ').convert(rows),
+      );
+      expect(answerJson(actionAnswerOf(const [])), '[]');
+    });
+
+    test('a table of more rows than the screen shows is written whole', () {
+      final rows = [
+        for (var i = 0; i < 300; i++) {'addr': i},
+      ];
+      final a = actionAnswerOf([Value.from(rows)]);
+      expect(a.rows, hasLength(200));
+      expect(jsonDecode(answerJson(a)), rows);
+    });
+
+    test('the file says what the lines on screen say, bytes too', () {
+      final a = actionAnswerOf([
+        VMap({
+          'raw': VBytes(Uint8List.fromList([1, 2, 3])),
+        }),
+      ]);
+      expect(answerJson(a), a.lines.join('\n'));
     });
   });
 

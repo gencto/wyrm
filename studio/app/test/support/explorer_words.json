@@ -1004,6 +1004,7 @@
     "read_registers · 1 parameter · returns stream",
     "Result · Read registers",
     "2 rows",
+    "Save as…",
     "Addr",
     "Value",
     "10",

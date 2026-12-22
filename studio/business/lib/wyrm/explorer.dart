@@ -778,17 +778,22 @@ final class ExplorerActionGroup extends Equatable {
 /// [title] and its columns' labels.
 final class ExplorerAnswer extends Equatable {
   const ExplorerAnswer({
+    required this.key,
+    required this.action,
     required this.title,
     required this.answer,
     required this.columns,
   });
 
+  /// The node and the name of its action that answered.
+  final String key;
+  final String action;
   final String title;
   final ActionAnswer answer;
   final List<String> columns;
 
   @override
-  List<Object?> get props => [title, answer, columns];
+  List<Object?> get props => [key, action, title, answer, columns];
 }
 
 /// A point's history range in µs since the epoch: [start]…[end].
@@ -1846,6 +1851,8 @@ extension type ExplorerView(AppState _state) {
     }
     return switch (_nodes.answers[InvokeNodeAction.resultId(sel, a)]) {
       final r? => ExplorerAnswer(
+        key: sel,
+        action: a,
         title: labelOf(a, display: actionOf(sel, a)?.display),
         answer: r,
         columns: [for (final c in r.columns) humanize(c)],

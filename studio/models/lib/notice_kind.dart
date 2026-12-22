@@ -18,6 +18,13 @@ enum NoticeKind {
   /// arguments in `StudioNotice.leftOut`.
   planSaved,
 
+  /// The answer of a node's action was saved as a file
+  /// (`StudioNotice.path`).
+  answerSaved,
+
+  /// It could not be written (`StudioNotice.fault` says why).
+  answerNotSaved,
+
   /// The gateway says the session's rights changed (ADR 0062): the rail
   /// and the screens follow them.
   rightsChanged,

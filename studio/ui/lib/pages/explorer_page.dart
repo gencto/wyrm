@@ -107,6 +107,7 @@ class ExplorerPage extends StatefulWidget {
     this.actionGroups = const [],
     this.onAction,
     this.result,
+    this.onSaveResult,
     this.range = HistoryRangeTag.hour,
     this.onHistoryRange,
     this.trend,
@@ -121,7 +122,6 @@ class ExplorerPage extends StatefulWidget {
     this.inspector,
     this.submit,
     this.onReadAgain,
-    this.onCloseInspector,
     this.panels = const SidePanelWidths(),
     this.onPanelWidth,
     this.viewer,
@@ -244,8 +244,16 @@ class ExplorerPage extends StatefulWidget {
   final ValueChanged<ParamEdit>? onParam;
 
   final List<ActionCardGroupVm> actionGroups;
-  final ValueChanged<String>? onAction;
+
+  /// An action card was picked (its name); null closes the action's form
+  /// (the point and node inspectors have no close: they are part of the
+  /// layout).
+  final ValueChanged<String?>? onAction;
   final ResultVm? result;
+
+  /// `Save as…` beside the result's title: the answer goes to a file in a
+  /// folder the user picks; it is given the title of the folder picker.
+  final ValueChanged<String>? onSaveResult;
 
   final HistoryRangeTag range;
   final ValueChanged<HistoryRangeTag>? onHistoryRange;
@@ -284,10 +292,6 @@ class ExplorerPage extends StatefulWidget {
   /// `Read again` in the inspector's `read failed` mark: the key of the
   /// node whose reads failed.
   final ValueChanged<String>? onReadAgain;
-
-  /// Closes an action's form (the point and node inspectors have no close:
-  /// they are part of the layout).
-  final VoidCallback? onCloseInspector;
 
   /// The tree and inspector widths the viewer chose (§1).
   final SidePanelWidths panels;
@@ -1406,6 +1410,13 @@ class _ExplorerPageState extends State<ExplorerPage> {
               tone: .good,
             ),
           ),
+          const Spacer(),
+          if (_w.onSaveResult case final save?)
+            Button.quiet(
+              label: S.current.saveAnswerAs,
+              size: .small,
+              onPressed: () => save(S.current.saveAnswerTitle(r.action)),
+            ),
         ],
       ),
       if (r.rows.isNotEmpty)
@@ -1538,7 +1549,10 @@ class _ExplorerPageState extends State<ExplorerPage> {
         eyebrow: S.current.insAction,
         title: ins.title,
         width: 320,
-        onClose: _w.onCloseInspector,
+        onClose: switch (_w.onAction) {
+          final pick? => () => pick(null),
+          null => null,
+        },
         header: Column(
           crossAxisAlignment: .start,
           spacing: 8,

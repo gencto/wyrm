@@ -489,23 +489,6 @@ sequenceDiagram
     A1->>ST: copyWith(nodes.historyWindow)
 ```
 
-## onCloseInspector
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as ExplorerPage
-    participant VM as ExplorerPageConnector
-    participant A1 as SetActionAction
-    participant ST as AppState
-
-    User->>UI: onCloseInspector
-    UI->>VM: onCloseInspector()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(nodes.action)
-```
-
 ## onReadAgain
 
 ```mermaid
@@ -641,6 +624,25 @@ sequenceDiagram
     UI->>VM: onCloseViewer()
     VM->>A1: dispatchSync
     A1->>ST: copyWith(nodes.viewedPoint)
+```
+
+## onSaveResult
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ExplorerPage
+    participant VM as ExplorerPageConnector
+    participant A1 as SaveAnswerAction
+    participant ST as AppState
+
+    User->>UI: onSaveResult
+    UI->>VM: onSaveResult()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(ShowNoticeAction)
+    A1->>ST: dispatchAndWait(ShowNoticeAction)
 ```
 
 ## AssistantDrawer ▸ ticks.onToggle
@@ -1108,7 +1110,6 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onHistoryRange` | `PickHistoryRangeAction` | — |
 | `onTrendWindow` | `ZoomHistoryAction` | — |
 | `onTrendReset` | `SetHistoryWindowAction` | `nodes.historyWindow` |
-| `onCloseInspector` | `SetActionAction` | `nodes.action` |
 | `onReadAgain` | `RetryReadAction` | — |
 | `onTool` | `RunExplorerCommandAction` | — |
 | `onSetPoll` | `StagePollAction` | — |
@@ -1117,6 +1118,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onTapFlowEditor` | `GoAction.push` | — |
 | `onViewPoint` | `SetViewedPointAction` | `nodes.viewedPoint` |
 | `onCloseViewer` | `SetViewedPointAction` | `nodes.viewedPoint` |
+| `onSaveResult` | `SaveAnswerAction` | — |
 | `AssistantDrawer ▸ ticks.onToggle` | `SetStepTickAction` | `assistant.unticked, assistant.refusals` |
 | `AssistantDrawer ▸ rows.onToggle` | `SetRowPickAction` | `assistant.rowPicks` |
 | `AssistantDrawer ▸ onPick` | `SetOptionPickAction.of` | `assistant.picks` |

@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:app/common/files.dart';
 import 'package:app/connectors/assistant_page_connector.dart';
+import 'package:app/mappers/notice_mappers.dart';
 import 'package:app/mappers/shell_mappers.dart';
 import 'package:app/navigation/go_action.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -10,10 +12,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/explorer_tab.dart';
+import 'package:models/file_write_fault.dart';
+import 'package:models/notice_kind.dart';
+import 'package:models/studio_notice.dart';
 import 'package:ui/buttons/segmented_tabs.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/indicators/arc_spinner.dart';
+import 'package:ui/models/tone.dart';
 import 'package:ui/trees/node_tree.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -342,6 +348,83 @@ void main() {
           '${Value.from({'start': 10})}',
         ],
       );
+    });
+
+    testWidgets('Save as… writes the answer as JSON into the folder picked, '
+        'never over a file, and says where', (t) async {
+      final dir = Directory.systemTemp.createTempSync('wyrm-answer');
+      addTearDown(() {
+        directoryPicker = null;
+        dir.deleteSync(recursive: true);
+      });
+      String? asked;
+      directoryPicker = (title) async {
+        asked = title;
+        return dir.path;
+      };
+      final app = ExplorerApp();
+      await app.pump(t);
+      await tap(t, app, 'plc1');
+      await tab(t, app, 'Actions');
+      await tap(t, app, 'Read registers');
+      await t.enterText(find.byType(TextFormField).last, '10');
+      await tap(t, app, 'Run now');
+
+      await tap(t, app, 'Save as…');
+      expect(asked, 'Save the answer of Read registers');
+      final file = File('${dir.path}/plc1-read_registers.json');
+      expect(file.readAsStringSync(), endsWith(']\n'));
+      expect(jsonDecode(file.readAsStringSync()), [
+        {'addr': 10, 'value': 215},
+        {'addr': 11, 'value': 0},
+      ]);
+      expect(Directory(dir.path).listSync(), hasLength(1), reason: 'no .part');
+      StudioNotice last() => app.store.state.problems.notices.last;
+      expect((last().kind, last().path), (NoticeKind.answerSaved, file.path));
+      expect(last().toast.title, 'Saved ${file.path}');
+
+      // a second save never replaces the first
+      file.writeAsStringSync('mine');
+      await tap(t, app, 'Save as…');
+      expect(file.readAsStringSync(), 'mine');
+      expect(
+        File('${dir.path}/plc1-read_registers (2).json').existsSync(),
+        isTrue,
+      );
+    });
+
+    testWidgets('Save as… that cannot write says so, and leaves the picker '
+        'without a word', (t) async {
+      final dir = Directory.systemTemp.createTempSync('wyrm-answer');
+      addTearDown(() {
+        directoryPicker = null;
+        dir.deleteSync(recursive: true);
+      });
+      final app = ExplorerApp();
+      await app.pump(t);
+      await tap(t, app, 'plc1');
+      await tab(t, app, 'Actions');
+      await tap(t, app, 'Read registers');
+      await t.enterText(find.byType(TextFormField).last, '10');
+      await tap(t, app, 'Run now');
+
+      directoryPicker = (_) async => null;
+      await tap(t, app, 'Save as…');
+      expect(app.store.state.problems.notices, isEmpty);
+
+      // a folder that is gone when the file is written
+      directoryPicker = (_) async => '${dir.path}/gone';
+      await tap(t, app, 'Save as…');
+      final n = app.store.state.problems.notices.last;
+      expect(
+        (n.kind, n.fault),
+        (NoticeKind.answerNotSaved, FileWriteFault.failed),
+      );
+      expect(n.toast.title, 'Cannot save the answer');
+      expect(n.toast.tone, Tone.bad);
+      expect(n.toast.line, S.current.sysWriteFailed);
+      expect(dir.listSync(), isEmpty);
+      expect(app.errors, isEmpty);
     });
 
     testWidgets('a point: edit in place, poll, new value', (t) async {

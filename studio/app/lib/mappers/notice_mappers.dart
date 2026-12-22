@@ -28,6 +28,8 @@ extension StudioNoticeToast on StudioNotice {
           LeftOutVm(step: l.step, names: l.names.unlockView),
       ],
     ),
+    (null, NoticeKind.answerSaved) => ToastVm.answerSaved(id, path: path ?? ''),
+    (null, NoticeKind.answerNotSaved) => ToastVm.answerNotSaved(id, fault?.ui),
     (null, NoticeKind.rightsChanged) => ToastVm.rightsChanged(id),
     // a notice that names nothing says nothing: never made by an action
     (null, null) => ToastVm(id: id, tone: .good, title: '', seconds: 3),

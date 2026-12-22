@@ -112,6 +112,23 @@ final class ToastVm extends Equatable {
           ),
   );
 
+  /// The answer of a node's action was saved as the file [path]: a toast
+  /// in `good` for 3 s.
+  factory ToastVm.answerSaved(int id, {required String path}) => ToastVm(
+    id: id,
+    tone: Tone.good,
+    seconds: 3,
+    title: S.current.answerSaved(path),
+  );
+
+  /// It could not be written, and why ([fault]): a toast in `bad` for 8 s.
+  factory ToastVm.answerNotSaved(int id, SysWriteFault? fault) => ToastVm(
+    id: id,
+    tone: Tone.bad,
+    title: S.current.answerNotSaved,
+    line: fault?.text ?? '',
+  );
+
   final int id;
   final String _title;
   final String _line;

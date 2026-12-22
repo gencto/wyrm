@@ -20,5 +20,10 @@ abstract class ActionAnswer with _$ActionAnswer {
 
     /// Each row as indented JSON, split into lines.
     @Default(IListConst([])) IList<String> lines,
+
+    /// How many of [lines] each row answered takes, in order: with it the
+    /// lines are the whole answer, row by row, as it came (a file of it is
+    /// written from them, nothing is kept twice).
+    @Default(IListConst([])) IList<int> rowLines,
   }) = _ActionAnswer;
 }
