@@ -125,17 +125,6 @@ wyrm_core::name_enum! {
     }
 }
 
-/// The set as a parameter of the driver framework (`#[param(enum)]`).
-impl ParamEnum for Table {
-    const NAMES: &'static [&'static str] = Table::NAMES;
-    fn from_name(s: &str) -> Option<Self> {
-        Table::from_name(s)
-    }
-    fn name(self) -> &'static str {
-        Table::name(self)
-    }
-}
-
 impl Table {
     fn is_bits(self) -> bool {
         matches!(self, Table::Coil | Table::Discrete)

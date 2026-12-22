@@ -6,6 +6,7 @@
 use crate::error::{LinkError, Result};
 use std::collections::BTreeMap;
 use wyrm_core::meta::{Editor, ParamMeta};
+use wyrm_core::named::Named;
 use wyrm_core::{TypeCode, Value};
 
 /// One parameter of a node kind.
@@ -378,10 +379,26 @@ pub mod field {
 }
 
 /// Enum parameter type: names on the wire, a Rust enum in code.
+///
+/// A set declared once by `wyrm_core::name_enum!` (or a `wire_enum!` read by
+/// name) is one already, through [`Named`]: the same type is the
+/// `#[param(enum)]` field of a node's params and the `#[param(choice)]`
+/// argument of an action, with no bridge to keep in step. A set that is a
+/// parameter and nothing else derives it (`#[derive(ParamEnum)]`).
 pub trait ParamEnum: Sized + Copy {
     const NAMES: &'static [&'static str];
     fn from_name(s: &str) -> Option<Self>;
     fn name(self) -> &'static str;
+}
+
+impl<T: Named> ParamEnum for T {
+    const NAMES: &'static [&'static str] = <T as Named>::NAMES;
+    fn from_name(s: &str) -> Option<Self> {
+        <T as Named>::from_name(s)
+    }
+    fn name(self) -> &'static str {
+        Named::name(self)
+    }
 }
 
 #[cfg(test)]

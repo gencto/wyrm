@@ -56,7 +56,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{Args, ParamEnum, Params};
@@ -772,23 +772,30 @@ impl Params for Dev {
 
 // ---------- point ----------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
-pub enum ValueType {
-    Number,
-    Bool,
-    String,
+wyrm_core::name_enum! {
+    /// What a point's matches become. Declared by name once: a point's
+    /// `type` parameter and the `type` argument of `test_selector` are the
+    /// same set.
+    pub enum ValueType as "value type" without codec {
+        Number => "number",
+        Bool => "bool",
+        String => "string",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
-pub enum Aggregate {
-    /// Exactly one value must be found.
-    None,
-    First,
-    Sum,
-    Max,
-    Min,
-    Avg,
-    Count,
+wyrm_core::name_enum! {
+    /// How several matches become one value: a point's `aggregate`
+    /// parameter and the `aggregate` argument of `test_selector`.
+    pub enum Aggregate as "aggregate" without codec {
+        /// Exactly one value must be found.
+        None => "none",
+        First => "first",
+        Sum => "sum",
+        Max => "max",
+        Min => "min",
+        Avg => "avg",
+        Count => "count",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
@@ -1701,9 +1708,9 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     ])))
 }
 
-/// `test_selector {path, type?, aggregate?}`. The two choices are sets of
-/// the driver framework (`ParamEnum`): they come as their names, and an empty
-/// text (a form's empty field) is not given.
+/// `test_selector {path, type?, aggregate?}`. The two choices are the sets
+/// of a point's parameters: they come as their names, and an empty text (a
+/// form's empty field) is not given.
 #[derive(Args)]
 struct TestSelector {
     #[param(
@@ -1714,32 +1721,21 @@ struct TestSelector {
     #[param(
         name = "type",
         nonempty,
+        choice,
         display = "Value type",
-        desc = "also convert the matches to one value",
-        suggest = ValueType::NAMES.iter().copied()
+        desc = "also convert the matches to one value"
     )]
-    vtype: Option<String>,
-    #[param(
-        nonempty,
-        display = "Aggregate",
-        suggest = Aggregate::NAMES.iter().copied()
-    )]
-    aggregate: Option<String>,
-}
-
-/// A choice of the set `E` from its name.
-fn choice<E: ParamEnum>(name: &str, text: Option<&str>) -> Result<Option<E>, LinkError> {
-    text.map(|s| E::from_name(s).ok_or_else(|| bad(name, format!("unknown {s}"))))
-        .transpose()
+    vtype: Option<ValueType>,
+    #[param(nonempty, choice, display = "Aggregate")]
+    aggregate: Option<Aggregate>,
 }
 
 fn test_selector(t: &Transport, dev: &Dev, args: Value) -> Result<Value, LinkError> {
     let a = TestSelector::decode(args)?;
     let path = a.path;
     let sel = Selector::parse(&path).map_err(|e| bad("path", e))?;
-    let vtype: Option<ValueType> = choice("type", a.vtype.as_deref())?;
-    let aggregate: Aggregate =
-        choice("aggregate", a.aggregate.as_deref())?.unwrap_or(Aggregate::None);
+    let vtype = a.vtype;
+    let aggregate = a.aggregate.unwrap_or(Aggregate::None);
     let kept = t.last(&dev.req.key()).ok_or_else(|| {
         LinkError::new(
             Status::NotFound,
