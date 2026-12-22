@@ -175,7 +175,8 @@ pub(super) async fn admit(
             "{cn:?} is a downstream site (downstream/{cn} is its broker node)"
         )));
     }
-    crate::secrets::lint_params(&params, "params").map_err(LinkError::invalid_parameter)?;
+    crate::secrets::lint_params(&params, "params")
+        .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
     let (token_hash, token) = ctl.new_token_for(cn, Mode::External)?;
     let queued = reg.quarantine.contains_key(cn);
     if queued {

@@ -333,7 +333,8 @@ impl Admin {
         if ctl.registry().links.contains_key(&id) {
             return Err(LinkError::invalid_parameter(format!("link {id} exists")));
         }
-        crate::secrets::lint_params(&params, "params").map_err(LinkError::invalid_parameter)?;
+        crate::secrets::lint_params(&params, "params")
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
         if mode != Mode::External && package.is_none() {
             if !compiled {
                 return Err(LinkError::invalid_parameter(format!(

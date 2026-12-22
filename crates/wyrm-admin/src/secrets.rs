@@ -536,17 +536,28 @@ pub fn mask_config(v: &mut serde_json::Value, shown: &[&str]) {
     walk(v, &mut Vec::new(), shown);
 }
 
+/// A param that holds a secret; the path of the param first ([`lint_params`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SecretInParams {
+    #[error("{0}: looks like a secret; use links/<id>/~act/set_secret")]
+    Name(String),
+    #[error(
+        "{0}: a PEM private key; enter it in the link's add/edit action or use links/<id>/~act/set_secret"
+    )]
+    PemKey(String),
+    #[error("{0}: looks like a key (long hex); use links/<id>/~act/set_secret")]
+    LongHex(String),
+}
+
 /// Lint at install (wiki: "params ... looks like a password/key → move to
 /// secrets"): keys named like secrets, or long hex strings.
-pub fn lint_params(v: &Value, path: &str) -> Result<(), String> {
+pub fn lint_params(v: &Value, path: &str) -> Result<(), SecretInParams> {
     match v {
         Value::Map(m) => {
             for (k, v) in m {
                 let p = format!("{path}.{k}");
                 if secret_name(k) {
-                    return Err(format!(
-                        "{p}: looks like a secret; use links/<id>/~act/set_secret"
-                    ));
+                    return Err(SecretInParams::Name(p));
                 }
                 lint_params(v, &p)?;
             }
@@ -557,14 +568,10 @@ pub fn lint_params(v: &Value, path: &str) -> Result<(), String> {
             }
         }
         Value::Str(s) if s.contains("PRIVATE KEY-----") => {
-            return Err(format!(
-                "{path}: a PEM private key; enter it in the link's add/edit action or use links/<id>/~act/set_secret"
-            ));
+            return Err(SecretInParams::PemKey(path.to_owned()));
         }
         Value::Str(s) if s.len() >= 32 && s.chars().all(|c| c.is_ascii_hexdigit()) => {
-            return Err(format!(
-                "{path}: looks like a key (long hex); use links/<id>/~act/set_secret"
-            ));
+            return Err(SecretInParams::LongHex(path.to_owned()));
         }
         _ => {}
     }
@@ -937,18 +944,28 @@ mod tests {
         assert!(lint_params(&ok, "params").is_ok());
         for bad in ["password", "api_key", "dlms_key", "Secret", "key_pem"] {
             let v = Value::Map(BTreeMap::from([(bad.to_owned(), Value::from("x"))]));
-            assert!(lint_params(&v, "params").is_err(), "{bad}");
+            assert_eq!(
+                lint_params(&v, "params").unwrap_err().to_string(),
+                format!("params.{bad}: looks like a secret; use links/<id>/~act/set_secret")
+            );
         }
         let hex = Value::Map(BTreeMap::from([(
             "x".into(),
             Value::from("00112233445566778899aabbccddeeff"),
         )]));
-        assert!(lint_params(&hex, "params").is_err());
+        assert_eq!(
+            lint_params(&hex, "params").unwrap_err().to_string(),
+            "params.x: looks like a key (long hex); use links/<id>/~act/set_secret"
+        );
         let pem = Value::Map(BTreeMap::from([(
             "client".into(),
             Value::from("-----BEGIN PRIVATE KEY-----\nMC4\n-----END PRIVATE KEY-----\n"),
         )]));
-        assert!(lint_params(&pem, "params").is_err());
+        assert_eq!(
+            lint_params(&pem, "params").unwrap_err().to_string(),
+            "params.client: a PEM private key; enter it in the link's add/edit action or use \
+             links/<id>/~act/set_secret"
+        );
         // certificates are public
         let cert = Value::Map(BTreeMap::from([(
             "ca_pem".into(),

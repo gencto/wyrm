@@ -232,7 +232,8 @@ impl Admin {
                 "defined in wyrmd.json5; change it there",
             ));
         }
-        crate::secrets::lint_params(&params, "params").map_err(LinkError::invalid_parameter)?;
+        crate::secrets::lint_params(&params, "params")
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
         if def.driver == AGENT_DRIVER {
             check_agent_refs(&params)?;
         }
