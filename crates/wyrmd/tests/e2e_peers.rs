@@ -91,17 +91,8 @@ async fn two_brokers_over_quic() {
         let _ = e_rx.await;
     }));
 
-    let mut zc = zenoh::Config::default();
-    zc.insert_json5("mode", r#""client""#).unwrap();
-    zc.insert_json5(
-        "connect/endpoints",
-        &format!(r#"["tcp/127.0.0.1:{c_tcp}"]"#),
-    )
-    .unwrap();
-    zc.insert_json5("scouting/multicast/enabled", "false")
-        .unwrap();
-    zc.insert_json5("connect/timeout_ms", "5000").unwrap();
-    let session = zenoh::open(zc).await.unwrap();
+    // central starts in the background: the session waits for its listener
+    let session = loopback_session(c_tcp).await;
     let c = WyrmClient::new(session.clone())
         .with_tokens(Arc::new(SigningTokens::new(key, "edge")))
         .with_timeout(Duration::from_secs(3));
@@ -112,6 +103,14 @@ async fn two_brokers_over_quic() {
             .await
             .contains(&"central".to_owned())
             .then_some(())
+    })
+    .await;
+    // `sys/signing_keys` shows a key once edge has stored it, 300 ms before the rebuild
+    // that puts it in force (`schedule_reload`). Edge's links take central's key at that
+    // rebuild, so a write with it answers only on the rebuilt edge. Without this wait the
+    // 4 s count of `slow` below ran across the rebuild (three runs of three).
+    eventually("edge's rebuild for central's keys", 30, || async {
+        c.set("wy/edge/downstream/mock/g0/p0", 0.0).await.ok()
     })
     .await;
     // edge does not allow central `config`: it passes central's keys on
@@ -150,16 +149,7 @@ async fn two_brokers_over_quic() {
         (last_val(&c, &format!("{down}/connected")).await == Some(Value::Bool(true))).then_some(())
     })
     .await;
-    let mut ez = zenoh::Config::default();
-    ez.insert_json5("mode", r#""client""#).unwrap();
-    ez.insert_json5(
-        "connect/endpoints",
-        &format!(r#"["tcp/127.0.0.1:{e_tcp}"]"#),
-    )
-    .unwrap();
-    ez.insert_json5("scouting/multicast/enabled", "false")
-        .unwrap();
-    let ec = WyrmClient::new(zenoh::open(ez).await.unwrap()).with_timeout(Duration::from_secs(3));
+    let ec = WyrmClient::new(loopback_session(e_tcp).await).with_timeout(Duration::from_secs(3));
     eventually("edge sees central connected", 10, || async {
         (last_val(&ec, "wy/edge/upstream/central/connected").await == Some(Value::Bool(true)))
             .then_some(())
@@ -360,17 +350,8 @@ async fn chain_of_three_brokers() {
             let _ = rx.await;
         })));
     }
-    let mut zc = zenoh::Config::default();
-    zc.insert_json5("mode", r#""client""#).unwrap();
-    zc.insert_json5(
-        "connect/endpoints",
-        &format!(r#"["tcp/127.0.0.1:{c_tcp}"]"#),
-    )
-    .unwrap();
-    zc.insert_json5("scouting/multicast/enabled", "false")
-        .unwrap();
-    zc.insert_json5("connect/timeout_ms", "5000").unwrap();
-    let session = zenoh::open(zc).await.unwrap();
+    // central starts in the background: the session waits for its listener
+    let session = loopback_session(c_tcp).await;
     let c = WyrmClient::new(session.clone())
         .with_tokens(Arc::new(SigningTokens::new(key.clone(), "plant")))
         .with_timeout(Duration::from_secs(3));
@@ -378,6 +359,20 @@ async fn chain_of_three_brokers() {
     // plant); wait before timing anything
     eventually("plant trusts central's keys", 40, || async {
         (signer_sites(&c, "plant", "write").await == ["central", "edge", "plant"]).then_some(())
+    })
+    .await;
+    // The keys show in `sys/signing_keys` 300 ms before the rebuild that puts them in
+    // force, and plant can learn them while edge still rebuilds for them. A write with
+    // central's key answers only on the rebuilt broker: edge's rebuild, then plant's last.
+    let ce = WyrmClient::new(session.clone())
+        .with_tokens(Arc::new(SigningTokens::new(key.clone(), "edge")))
+        .with_timeout(Duration::from_secs(3));
+    eventually("edge's rebuild for central's keys", 30, || async {
+        ce.set("wy/edge/downstream/mock/g0/p0", 0.0).await.ok()
+    })
+    .await;
+    eventually("plant's rebuild for central's keys", 30, || async {
+        c.set("wy/plant/downstream/pm/g0/p0", 0.0).await.ok()
     })
     .await;
     // edge allows central `config`, so it passes central's keys on for
@@ -453,9 +448,6 @@ async fn chain_of_three_brokers() {
     })
     .await;
     let none = || Value::Map(Default::default());
-    let ce = WyrmClient::new(session.clone())
-        .with_tokens(Arc::new(SigningTokens::new(key, "edge")))
-        .with_timeout(Duration::from_secs(3));
     eventually("central runs an edge sys action", 20, || async {
         ce.invoke_one("wy/edge/sys", "get_permissions", none())
             .await
@@ -470,11 +462,17 @@ async fn chain_of_three_brokers() {
         let backups = "wy/edge/sys/backups";
         let junk = b"not a backup".to_vec();
         let begin = args_map(&[("size", Value::UInt(junk.len() as u64))]);
-        let Some(Value::Map(m)) = ce
-            .invoke_one(backups, "restore_begin", begin)
-            .await
-            .expect("restore_begin from above")
-        else {
+        // The edge can rebuild once more here (each change of central's key sets is a
+        // rebuild) and an upload begun while it does answers `busy: try again`.
+        let begun = eventually("restore_begin from above", 30, || async {
+            match ce.invoke_one(backups, "restore_begin", begin.clone()).await {
+                Ok(v) => Some(v),
+                Err(e) if e.is(wyrm_core::Status::Busy) => None,
+                Err(e) => panic!("restore_begin from above: {e}"),
+            }
+        })
+        .await;
+        let Some(Value::Map(m)) = begun else {
             panic!("restore_begin: a map");
         };
         let Some(Value::Str(upload)) = m.get("upload").cloned() else {
@@ -1174,7 +1172,6 @@ async fn runtime_peers_over_quic() {
         )
         .await;
     assert!(wrong.is_err(), "authorize with another key");
-    let e_watch = BrokerWatch::at(loopback_session(e_tcp).await, "edge").await;
     c.invoke_one(
         "wy/central/sys/quarantine/edge",
         "approve",
@@ -1183,13 +1180,30 @@ async fn runtime_peers_over_quic() {
     .await
     .expect("authorize");
     // The edge rebuilds its router twice: for the certificate, and once connected for
-    // central's signing keys (ADR 0018), which it reads at once and every 10 s. A request
-    // to the edge that meets either rebuild has no answer.
-    e_watch.rebuilt("edge's rebuild for its certificate").await;
-    e_watch
-        .rebuilt("edge's rebuild for central's signing keys")
-        .await;
-    assert!(e_ctl.registry().signers.contains_key("central"));
+    // central's signing keys (ADR 0018), which it asks for until it has them. A request
+    // to the edge that meets either rebuild has no answer. The second can follow the first
+    // within a second, too close for a client of the edge to see two (its session comes
+    // back after 1, 2, 4 s), so the wait is for what the second brings: a key of central
+    // alone writes on the edge.
+    let above = |key: ed25519_dalek::SigningKey| async move {
+        WyrmClient::new(loopback_session(c_tcp).await)
+            .with_tokens(Arc::new(SigningTokens::new(key, "edge")))
+            .with_timeout(Duration::from_secs(3))
+    };
+    eventually("edge's rebuild for central's signing keys", 90, || async {
+        e_ctl
+            .registry()
+            .signers
+            .contains_key("central")
+            .then_some(())?;
+        above(central_only.clone())
+            .await
+            .set("wy/edge/downstream/mock/g0/p0", 0.0)
+            .await
+            .ok()
+    })
+    .await;
+    let e_watch = BrokerWatch::at(loopback_session(e_tcp).await, "edge").await;
     edge_seen("edge links seen from central").await;
     let e = client(e_tcp, "edge").await;
     let mut shown: Vec<String> = e
@@ -1379,11 +1393,6 @@ async fn runtime_peers_over_quic() {
     // 9. allow_flow_config (ADR 0075) is set on the broker itself: a key of central that the
     //    edge trusts at config through allow_config (a LimitedKey, not one of the edge's own
     //    admin keys) runs a sys action there but cannot set it
-    let above = |key: ed25519_dalek::SigningKey| async move {
-        WyrmClient::new(loopback_session(c_tcp).await)
-            .with_tokens(Arc::new(SigningTokens::new(key, "edge")))
-            .with_timeout(Duration::from_secs(3))
-    };
     eventually("central's other admin key reaches the edge", 30, || async {
         above(central_only.clone())
             .await
@@ -2121,6 +2130,7 @@ async fn flows_configure_brokers_below() {
     // side lets central run sys actions, not central's flows
     let side_up = up("central", "side").replace(" }", ", allow_config: true }");
     let side = open_daemon(middle("side", 22, side_up, "farm"), exe.clone()).unwrap();
+    let side_ctl = side.control();
     let plant = open_daemon(leaf("plant", 23, both(up("edge", "plant"))), exe.clone()).unwrap();
     let farm = open_daemon(leaf("farm", 24, both(up("side", "farm"))), exe).unwrap();
     let mut senders = Vec::new();
@@ -2162,6 +2172,30 @@ async fn flows_configure_brokers_below() {
         })
         .await;
     }
+    // A read answers on a broker that has yet to rebuild for the keys from above (ADR 0018:
+    // central's keys on edge and side, then theirs and central's on plant and farm). Every
+    // site allows `config`, so a sys action of central's admin answers there only once the
+    // last of those rebuilds is done: nothing below runs across one.
+    for site in ["edge", "side", "plant", "farm"] {
+        eventually(&format!("{site} takes central's keys"), 60, || async {
+            root.invoke(
+                &format!("wy/{site}/sys"),
+                "get_permissions",
+                Value::Map(BTreeMap::new()),
+            )
+            .await
+            .ok()
+        })
+        .await;
+    }
+    // side takes no flow key from central: it stores what central publishes and does not
+    // rebuild for it. Its token is watched from here to the end of the config flows.
+    let side_token = c
+        .session()
+        .liveliness()
+        .declare_subscriber("wy/side/sys/broker")
+        .await
+        .unwrap();
 
     // the flow's own site: never config there (no sys target, no device at config)
     let e = deploy(&root, config_flow("own", "wy/central/sys/history", "g_own"))
@@ -2202,10 +2236,8 @@ async fn flows_configure_brokers_below() {
         },
     )
     .await;
-    assert!(signer_sites(&c, "edge", "flow_config")
-        .await
-        .contains(&"central".to_owned()));
-    // with both switches on every hop: edge directly, plant through edge
+    // with both switches on every hop: edge directly, plant through edge. Each takes the
+    // flow's token only after its rebuild for the flow key, so both are settled after this.
     for site in ["edge", "plant"] {
         let g = format!("g_{site}");
         eventually(&format!("central's flow configures {site}"), 30, || async {
@@ -2213,6 +2245,9 @@ async fn flows_configure_brokers_below() {
         })
         .await;
     }
+    assert!(signer_sites(&c, "edge", "flow_config")
+        .await
+        .contains(&"central".to_owned()));
     // side does not allow central's flows: it trusts and passes on no flow key; farm allows
     // side, but no hop above it passed central's key on (every hop decides)
     assert!(signer_sites(&c, "side", "flow_config").await.is_empty());
@@ -2268,6 +2303,22 @@ async fn flows_configure_brokers_below() {
             "{site}"
         );
     }
+    // side has stored central's flow key (its next round after the first deploy) and has
+    // not rebuilt for it: a rebuild starts 300 ms after the keys are stored
+    eventually("side stores central's flow key", 30, || async {
+        let stored = side_ctl.registry().flow_config_signers;
+        stored
+            .get("central")
+            .is_some_and(|m| !m.is_empty())
+            .then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        side_token.try_recv().unwrap().is_none(),
+        "side rebuilt for a flow key it does not take"
+    );
+    drop(side_token);
     // but side lets central's users run sys actions (allow_config): only flows are held back
     root.invoke(
         "wy/side/sys",
@@ -2508,10 +2559,14 @@ async fn flows_configure_brokers_below() {
     // central first, then every hop below as it reads its upstream's keys again
     for site in ["central", "edge", "plant"] {
         eventually(&format!("{site} drops central's flow key"), 60, || async {
-            (!signer_sites(&c, site, "flow_config")
-                .await
-                .contains(&"central".to_owned()))
-            .then_some(())
+            // an answer without the key: no answer (a hop rebuilds) says nothing
+            let key = format!("wy/{site}/sys/signing_keys");
+            let Some(Value::Map(sets)) = last_val(&c, &key).await else {
+                return None;
+            };
+            let has =
+                matches!(sets.get("flow_config"), Some(Value::Map(f)) if f.contains_key("central"));
+            (!has).then_some(())
         })
         .await;
     }
