@@ -2074,9 +2074,26 @@ only: allocations per sample as before (`hub3` 19, `table_fanout4` 5 051).
 
 Left open in #254: the LAN `subscribe` p99 (needs a wired client on a quiet
 host); the glibc build's idle RSS (49.7 against 32.8 MiB; `MALLOC_ARENA_MAX=2`
-saves about 8 MiB under load); the musl build's extra CPU; the historian's
-group start (57 s for 10 000 watches); the 59 ms that parsing and writing a
+saves about 8 MiB under load; closed 2026-12-22, see below); the musl build's
+extra CPU; the historian's group start (57 s for 10 000 watches); the 59 ms that parsing and writing a
 10 000-row table costs on this core.
+
+**The shipped glibc build's memory (2026-12-22, Pi 4B).** The static glibc
+binary of the release workflow (0.4.1, aarch64, ADR 0055), a broker of its own
+per row, read from `smaps_rollup` 40 s after the start, one run each:
+
+| Allocator setting | Idle: RSS / private | Mock 1000 points × 5 Hz: RSS / private |
+|---|---|---|
+| none (as shipped) | 35.8 / 5.6 MiB | 40.0 / 9.3 MiB |
+| `MALLOC_ARENA_MAX=1` | 35.2 / 5.0 MiB | 39.6 / 8.9 MiB |
+| `MALLOC_ARENA_MAX=2` | 35.2 / 5.0 MiB | 40.0 / 9.3 MiB |
+| arenas 2, trim and mmap thresholds 128 KiB, no top pad | 35.2 / 4.9 MiB | 39.6 / 8.9 MiB |
+
+About 30 MiB of the RSS are pages of the binary itself, which the kernel can
+drop; the heap is 5 to 9 MiB. No allocator setting saves more than 0.7 MiB, so
+none is set. The 49.7 MiB of the first run were another build (native, linked
+dynamically). Not measured here: 50k samples/s, where two arenas saved 8 MiB
+on that build.
 
 That 59 ms was mostly the sort, not the parse (2026-12-03, a profile on the
 M4 Max: about 65 % in `sort_rows`, which read and converted both cells of a
