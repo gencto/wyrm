@@ -39,7 +39,7 @@ After a successful password login and before Welcome, once per gateway, user and
 ### Unlock (`Unlock`, `UnlockPrompt`, `UnlockWindows`)
 On start, when a device key exists for the last gateway and user, the form becomes:
 - `Welcome back` / `Unlock to open the tree of <site>.`;
-- the account card: initials 44, user · role, `host + standby` with a status dot from the probe, `<name> · <when>` at the right;
+- the account card: initials 44, user · role, `host + standby` with a status dot from the probe, `<name> · <when>` at the right, or under them when it does not fit beside them; the name and the host wrap and are never cut (#269);
 - the round button 104 with the platform icon, `Unlock with <name>`, `Or press Enter`;
 - links `Use the password` and `Another account or gateway`;
 - the footer `Key in <store> · added <date>`.
