@@ -2017,6 +2017,21 @@ async fn a_binary_runs_with_no_environment_and_a_time_limit() {
             if status.code() == Some(3) && said == "broken"),
         "{err}"
     );
+    // the last 800 characters start inside the user part of a URL: it is shown as
+    // everywhere, without that part
+    let long = "x".repeat(785);
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho 'at https://user:s3cret@h/ {long}' >&2; exit 3\n"),
+    )
+    .unwrap();
+    let err = run_binary(&script, &[], t).await.unwrap_err();
+    assert!(
+        matches!(&err, RunError::Failed { said, .. }
+            if *said == format!("at https://h/ {long}")),
+        "{err}"
+    );
+    std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
     let err = run_binary(
         &script,
         &["slow".into()],

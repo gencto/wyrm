@@ -472,10 +472,10 @@ pub async fn run_binary(
         })?
         .map_err(|e| io(bin, e))?;
     let tail = |b: &[u8]| {
-        let s = String::from_utf8_lossy(b);
-        let s = s.trim();
+        // the URLs first: a cut inside one would hide where it starts
+        let s = wyrm_core::weburl::shown_in(String::from_utf8_lossy(b).trim());
         let start = s.char_indices().rev().nth(799).map_or(0, |(i, _)| i);
-        wyrm_core::weburl::shown_in(&s[start..])
+        s.split_at(start).1.to_owned()
     };
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())

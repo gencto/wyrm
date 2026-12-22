@@ -135,39 +135,81 @@ pub fn split_scheme(text: &str) -> Option<(&str, &str)> {
     scheme_ok(scheme).then_some((scheme, rest))
 }
 
+/// What stands for a part that is left out whole.
+const LEFT_OUT: &str = "…";
+
 /// `text`, a URL or what was meant as one, as it may be shown and stored: without a user
 /// or password, a query or a fragment (each may hold a credential). It need not parse:
-/// what cannot be told apart from a credential is left out.
+/// what cannot be told apart from a credential is left out. A second URL in the path is
+/// shown the same way.
 pub fn shown(text: &str) -> String {
     if let Ok(u) = Url::parse(text) {
-        return format!("{}://{}{}", u.scheme, u.authority, u.path);
+        return format!("{}://{}{}", u.scheme, u.authority, shown_path(&u.path));
     }
     let (scheme, rest) = split_scheme(text).unwrap_or(("", text));
     // a password may hold `?`, `#` or `/`: the last `@` first
     let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // `name:` with no port after it may be a user and a password, whatever follows
+    let rest = if authority.contains(':') && host_port(authority).is_err() {
+        LEFT_OUT.to_owned()
+    } else {
+        format!("{authority}{}", shown_path(path))
+    };
     match scheme {
-        "" => rest.to_owned(),
+        "" => rest,
         s => format!("{s}://{rest}"),
     }
 }
 
+/// A path with every URL in it as [`shown`] gives it.
+fn shown_path(path: &str) -> String {
+    let Some(start) = url_start(path) else {
+        return path.to_owned();
+    };
+    let (before, url) = path.split_at(start);
+    format!("{before}{}", shown(url))
+}
+
+/// Where the first URL of `text` starts: at the scheme before its first `://`.
+fn url_start(text: &str) -> Option<usize> {
+    let (before, _) = text.split_once("://")?;
+    let scheme = before
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    let (_, scheme) = before.split_at(scheme.len());
+    let scheme = scheme.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+    before.len().checked_sub(scheme.len())
+}
+
 /// `text` (what a program said) with every URL in it as [`shown`] gives it. A URL ends at
-/// white space, a quote or an angle bracket.
+/// white space, or before it at a quote or an angle bracket; when the text up to the white
+/// space has an `@`, a `?` or a `#`, or no port after `name:`, the quote may belong to a
+/// credential and the URL ends at the white space. Cut a text after this, never before: a
+/// URL without its start is not seen.
 pub fn shown_in(text: &str) -> String {
-    let end = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '<' | '>');
+    let quote = |c: char| matches!(c, '\'' | '"' | '`' | '<' | '>');
+    let mark = |c: char| quote(c) || matches!(c, '.' | ',' | ';' | ':' | ')');
     let mut out = String::with_capacity(text.len());
-    for word in text.split_inclusive(end) {
-        let (word, stop) = match word.char_indices().next_back() {
-            Some((i, c)) if end(c) => word.split_at(i),
-            _ => (word, ""),
-        };
-        if word.contains("://") {
-            out.push_str(&shown(word));
-        } else {
-            out.push_str(word);
+    for word in text.split_inclusive(char::is_whitespace) {
+        let (mut word, space) = word.split_at(word.trim_end().len());
+        while let Some(start) = url_start(word) {
+            let (before, url) = word.split_at(start);
+            out.push_str(before);
+            let (short, after) = url.split_at(url.find(quote).unwrap_or(url.len()));
+            let plain = shown(short.trim_end_matches(mark));
+            if url.contains(['@', '?', '#']) || plain.ends_with(LEFT_OUT) {
+                let whole = url.trim_end_matches(mark);
+                out.push_str(&shown(whole));
+                word = url.split_at(whole.len()).1;
+                break;
+            }
+            out.push_str(&plain);
+            out.push_str(short.split_at(short.trim_end_matches(mark).len()).1);
+            word = after;
         }
-        out.push_str(stop);
+        out.push_str(word);
+        out.push_str(space);
     }
     out
 }
@@ -361,6 +403,22 @@ mod tests {
             ("https://u:s3/cret@h/a?x=s3cret", "https://h/a"),
             ("user:s3cret@h/a", "h/a"),
             ("file:///tmp/x", "file:///tmp/x"),
+            // no port after `name:`
+            ("https://user:s3cret", "https://…"),
+            ("https://user:s3cret/a", "https://…"),
+            ("user:s3cret", "…"),
+            ("https://[::1]:8443/ü", "https://[::1]:8443/ü"),
+            // a URL in the path
+            ("https://h/x/http://u:s3cret@i/y", "https://h/x/http://i/y"),
+            (
+                "https://h/x,https://u:s3cret@i/y?z",
+                "https://h/x,https://i/y",
+            ),
+            ("https://h/x,https://u:s3cret", "https://h/x,https://…"),
+            (
+                "https://u:s3cret@h/x,https://i/y",
+                "https://h/x,https://i/y",
+            ),
         ] {
             assert_eq!(shown(url), want);
         }
@@ -368,6 +426,40 @@ mod tests {
             shown_in("unable to access 'https://h/x?token=s3cret/': 404\nsee <http://u:s3cret@h/>"),
             "unable to access 'https://h/x': 404\nsee <http://h/>"
         );
+        for (text, want) in [
+            // a quote in a credential
+            ("at 'https://u:s3'cret@h/a': 404", "at 'https://h/a': 404"),
+            ("at https://u:s3\"cret@h:8443: no", "at https://h:8443: no"),
+            ("at \"https://h/a?t=s3'cret\", no", "at \"https://h/a\", no"),
+            ("at 'https://u:s3'cret no", "at 'https://… no"),
+            // several URLs in one word
+            (
+                "https://h/x,https://u:s3cret@i/y no",
+                "https://h/x,https://i/y no",
+            ),
+            (
+                "'https://h/x','https://u:s3cret@i/y'",
+                "'https://h/x','https://i/y'",
+            ),
+            (
+                "\"https://h/x\",\"https://u:s3cret\"",
+                "\"https://h/x\",\"https://…\"",
+            ),
+        ] {
+            assert_eq!(shown_in(text), want);
+        }
+        // as it was
+        for text in [
+            "at 'https://h.example:8443': refused",
+            "at https://h.example:8443: refused",
+            "see <https://h/a>, \"https://h/b\" and (https://h/c).",
+            "{\"a\":\"https://h/a\",\"b\":\"http://[::1]:80\"}",
+            "'https://h/@scope/pkg'",
+            "user@h: a:b ? # 'x'",
+            "",
+        ] {
+            assert_eq!(shown_in(text), text);
+        }
     }
 
     #[test]
@@ -594,6 +686,8 @@ mod tests {
             }
             let _ = Url::parse(&s);
             let _ = HttpUrl::parse(&s, SchemeCase::Any);
+            let _ = shown(&s);
+            let _ = shown_in(&s);
         }
     }
 }
