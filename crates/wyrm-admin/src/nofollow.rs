@@ -197,16 +197,17 @@ fn open_entry(
 /// their parent. `Ok(None)`: it is not there. For a file whose name came
 /// from a listing made earlier (the standby asks for it by name).
 pub fn open_under(root: &Path, rel: &str) -> Result<Option<File>, NofollowError> {
+    let segs: Vec<&str> = rel.split('/').collect();
+    // the whole name first: the answer does not depend on what is there
+    if segs.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
+        return Err(NofollowError::NotPlain(rel.to_owned()));
+    }
     let mut dir = open_nofollow(root, true).map_err(|source| NofollowError::Io {
         path: root.to_owned(),
         source,
     })?;
     let mut path = root.to_owned();
-    let segs: Vec<&str> = rel.split('/').collect();
     for (i, seg) in segs.iter().enumerate() {
-        if seg.is_empty() || *seg == "." || *seg == ".." {
-            return Err(NofollowError::NotPlain(rel.to_owned()));
-        }
         let last = i + 1 == segs.len();
         let Some(e) = open_entry(&dir, &path, std::ffi::OsStr::new(seg), !last)? else {
             return Ok(None);
@@ -429,6 +430,13 @@ mod tests {
         assert_eq!(read("links/l1/data/store/p0").unwrap().unwrap(), b"page");
         assert_eq!(read("links/l1/data/store/none").unwrap(), None);
         assert_eq!(read("links/l2/data/x").unwrap(), None);
+        // the name is judged as a whole, whatever is there
+        for rel in ["none//x", "none/../x", "none/"] {
+            assert!(
+                matches!(read(rel), Err(NofollowError::NotPlain(_))),
+                "{rel}"
+            );
+        }
         assert!(matches!(
             read("links/l1/data/../../../outside/secret"),
             Err(NofollowError::NotPlain(_))

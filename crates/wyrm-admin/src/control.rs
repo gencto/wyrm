@@ -755,7 +755,7 @@ mod links_actions {
                 let a = InstallUrl::decode(args)?;
                 let r = match crate::fetch::get(&a.url, packages::MAX_ZIP, FETCH_TIMEOUT).await {
                     Ok(zip) => {
-                        let source = format!("url {}", a.url);
+                        let source = format!("url {}", wyrm_core::weburl::shown(a.url.trim()));
                         admin
                             .install_package(&a.link.name, zip, source, sub, a.opts)
                             .await
@@ -772,6 +772,7 @@ mod links_actions {
                 // file:// only in the dev profile (tests, a local checkout)
                 let r = match crate::git::clone_zip(url, git_ref, admin.ctl.cfg.dev, &root).await {
                     Ok((zip, commit)) => {
+                        let url = wyrm_core::weburl::shown(url);
                         let source = format!("git {url} {git_ref} {commit}");
                         admin
                             .install_package(&a.link.name, zip, source, sub, a.opts)

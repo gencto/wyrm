@@ -244,8 +244,8 @@ and **message** (what happened, or why it failed).
 |---|---|---|
 | from Driver | Link ID, Driver (the drivers this broker hosts, as choices), Mode, Params | A built-in driver as `embedded`, `process` or `external`. |
 | from Zip | Name, Zip (a file you choose) | Installs the package in the zip and runs it as link *Name*. |
-| from Url | Name, Url | Downloads a package zip, then as *from Zip*. |
-| from Git | Name, Url, Ref | Clones a repository that holds a **built** package, then as *from Zip*. |
+| from Url | Name, Url | Downloads a package zip, then as *from Zip*. The package's `source` and the audit keep the URL without its `?query`. |
+| from Git | Name, Url, Ref | Clones a repository that holds a **built** package, then as *from Zip*. Public repositories only: a URL with a user, a password or a `?query` is refused. |
 | from Repository | Name, Package | Takes a package from the index in `packages.repository`, checks its SHA-256, then as *from Zip*. |
 | from WASM | Name, Component (a `.wasm` file) | Wraps one component as a WASM package named *Name* and runs it. |
 

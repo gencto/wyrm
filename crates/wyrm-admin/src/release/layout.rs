@@ -448,7 +448,8 @@ impl Layout {
 
 /// Run `bin` with `argv` and nothing of this process's environment, and
 /// wait at most `timeout`: its standard output when it exits with 0, else
-/// the end of what it wrote. No shell is involved.
+/// the end of what it wrote (a URL in it as [`wyrm_core::weburl::shown`] gives
+/// it). No shell is involved.
 pub async fn run_binary(
     bin: &Path,
     argv: &[std::ffi::OsString],
@@ -474,7 +475,7 @@ pub async fn run_binary(
         let s = String::from_utf8_lossy(b);
         let s = s.trim();
         let start = s.char_indices().rev().nth(799).map_or(0, |(i, _)| i);
-        s[start..].to_owned()
+        wyrm_core::weburl::shown_in(&s[start..])
     };
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())

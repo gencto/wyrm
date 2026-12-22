@@ -5,12 +5,14 @@
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use wyrm_core::weburl::{split_scheme, HttpUrl, SchemeCase, UrlError};
+use wyrm_core::weburl::{shown, shown_in, split_scheme, HttpUrl, SchemeCase, UrlError};
 use zip::write::SimpleFileOptions;
 
 const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_FILES: usize = 1000;
 const MAX_BYTES: u64 = 256 << 20;
+/// Most of what `git` said that a refusal repeats, in characters.
+const MAX_SAID: usize = 512;
 
 /// Why a clone gave no package.
 #[derive(Debug, thiserror::Error)]
@@ -19,9 +21,12 @@ pub enum GitError {
     #[error("url: no credentials in the URL (only public repositories)")]
     Credentials,
     /// Not `https://` (`dev`: nor `file://` where the dev profile takes it),
-    /// with whitespace, or longer than 512 bytes.
+    /// with whitespace, or longer than 512 bytes. `url`: as [`shown`] gives it.
     #[error("url {url}: https:// only{}", if *.dev { " (or file:// in dev)" } else { "" })]
     Url { url: String, dev: bool },
+    /// A `?query` or `#fragment`: a public repository needs none.
+    #[error("url: no ?query or #fragment in the URL (only public repositories)")]
+    Query,
     /// Not a branch or tag name (it could be read as an option).
     #[error("ref {0:?}: a branch or tag name")]
     Ref(String),
@@ -36,7 +41,8 @@ pub enum GitError {
     /// `git` did not start.
     #[error("git: {0} (is git installed?)")]
     NotStarted(#[source] std::io::Error),
-    /// `git clone` ended with a failure: its exit status and what it said.
+    /// `git clone` ended with a failure: its exit status and the end of what
+    /// it said ([`said`]).
     #[error("git clone: {stderr}")]
     Clone {
         status: std::process::ExitStatus,
@@ -83,8 +89,7 @@ fn valid_ref(r: &str) -> bool {
 
 /// Check the clone source: `https://` always; `file://` only when
 /// `allow_file` (the `dev` profile, for tests). Never an option, never
-/// credentials in the URL: it is kept as the package source (registry,
-/// `sys/packages`, audit), so a token in it would be on show.
+/// credentials in the URL and no query: only public repositories are cloned.
 pub fn check_url(url: &str, allow_file: bool) -> Result<(), GitError> {
     // `file://` has no host for the URL parser: it is the dev profile's alone
     let file = allow_file
@@ -97,11 +102,29 @@ pub fn check_url(url: &str, allow_file: bool) -> Result<(), GitError> {
     };
     if !ok || url.contains(char::is_whitespace) || url.len() > 512 {
         return Err(GitError::Url {
-            url: url.to_owned(),
+            url: shown(url),
             dev: allow_file,
         });
     }
+    if url.contains(['?', '#']) {
+        return Err(GitError::Query);
+    }
     Ok(())
+}
+
+/// What `git` wrote, as a refusal repeats it: URLs as [`shown`] gives them, the
+/// directory of the clone by a name of its own, the last [`MAX_SAID`] characters.
+fn said(stderr: &[u8], dir: &Path) -> String {
+    let text = shown_in(&String::from_utf8_lossy(stderr));
+    let text = text.replace(&*dir.to_string_lossy(), "<clone>");
+    let text = text.trim();
+    let skip = text.chars().count().saturating_sub(MAX_SAID);
+    if skip == 0 {
+        return text.to_owned();
+    }
+    std::iter::once('…')
+        .chain(text.chars().skip(skip))
+        .collect()
 }
 
 /// Clone `url` at `git_ref` (default branch when empty) into a temp
@@ -167,10 +190,9 @@ async fn clone_in(
         }
     };
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
         return Err(GitError::Clone {
             status: out.status,
-            stderr: err.trim().to_owned(),
+            stderr: said(&out.stderr, dir),
         });
     }
     let head = tokio::process::Command::new("git")
@@ -332,10 +354,37 @@ mod tests {
         assert!(matches!(err, GitError::Credentials), "{err}");
         let shown = format!("{err} {err:?}");
         assert!(!shown.contains("tok3n"), "{shown}");
+        // whatever else is wrong with the URL, what may be a credential is not repeated
+        for (url, dev) in [
+            ("https://user:tok3n@h/a b", false),
+            ("http://h/x?token=tok3n", false),
+            ("https://h/x?token=tok3n", false),
+            ("https://h/x#tok3n", true),
+            ("file:///x?tok3n", true),
+        ] {
+            let err = check_url(url, dev).unwrap_err();
+            let shown = format!("{err} {err:?}");
+            assert!(!shown.contains("tok3n"), "{shown}");
+        }
         assert!(matches!(
             check_url("http://git.example/x.git", true),
             Err(GitError::Url { dev: true, .. })
         ));
+    }
+
+    /// What `git` said is bounded and repeats neither a URL's query nor a host path.
+    #[test]
+    fn what_git_said_is_filtered() {
+        let dir = Path::new("/data/packages/.git-0a");
+        assert_eq!(
+            super::said(
+                b"fatal: '/data/packages/.git-0a/x': see 'https://h/x?token=tok3n'\n",
+                dir
+            ),
+            "fatal: '<clone>/x': see 'https://h/x'"
+        );
+        let long = super::said("é".repeat(5000).as_bytes(), dir);
+        assert_eq!(long.chars().count(), MAX_SAID + 1);
     }
 
     /// Every refusal says what it said as text: these are the answers of
@@ -365,6 +414,10 @@ mod tests {
                 dev: true,
             },
             "url ftp://h/x: https:// only (or file:// in dev)",
+        );
+        said(
+            &E::Query,
+            "url: no ?query or #fragment in the URL (only public repositories)",
         );
         said(&E::Ref("-c".into()), "ref \"-c\": a branch or tag name");
         said(&E::Root(io()), "no");

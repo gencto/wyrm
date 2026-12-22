@@ -67,9 +67,8 @@ pub enum PackageError {
     ZipWrite(#[source] zip::result::ZipError),
     #[error("{0}")]
     ZipWriteIo(#[source] std::io::Error),
-    /// A name in the zip that leaves the package's directory; the name as
-    /// the archive reader shows it.
-    #[error("unsafe path {0}")]
+    /// A name in the zip that leaves the package's directory, or no UTF-8.
+    #[error("unsafe path {0:?}")]
     UnsafePath(String),
     #[error("{}: symlinks are not allowed", .0.display())]
     Symlink(PathBuf),
@@ -524,9 +523,9 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     let mut total = 0u64;
     for i in 0..archive.len() {
         let mut f = archive.by_index(i).map_err(PackageError::Zip)?;
-        let rel = f
-            .enclosed_name()
-            .ok_or_else(|| PackageError::UnsafePath(format!("{:?}", f.name())))?;
+        let rel = f.enclosed_name().ok_or_else(|| {
+            PackageError::UnsafePath(String::from_utf8_lossy(f.name_raw()).into_owned())
+        })?;
         if f.is_symlink() {
             return Err(PackageError::Symlink(rel));
         }
@@ -954,10 +953,7 @@ pub(crate) mod tests {
         said(&E::Zip(zip()), "zip: specified file not found in archive");
         said(&E::ZipWrite(zip()), "specified file not found in archive");
         said(&E::ZipWriteIo(io()), "no");
-        said(
-            &E::UnsafePath(r#"Ok("../evil")"#.into()),
-            r#"unsafe path Ok("../evil")"#,
-        );
+        said(&E::UnsafePath("../evil".into()), r#"unsafe path "../evil""#);
         said(&E::Symlink(p()), "bin/run: symlinks are not allowed");
         said(&E::NotRegular(p()), "bin/run: not a regular file");
         said(
@@ -1131,7 +1127,7 @@ pub(crate) mod tests {
                     (MANIFEST, &manifest(""), 0o644),
                     ("../evil", b"x", 0o644),
                 ]),
-                |e| matches!(e, PackageError::UnsafePath(name) if name.contains("../evil")),
+                |e| matches!(e, PackageError::UnsafePath(name) if name == "../evil"),
             ),
             (
                 zip_of(&[(

@@ -135,6 +135,43 @@ pub fn split_scheme(text: &str) -> Option<(&str, &str)> {
     scheme_ok(scheme).then_some((scheme, rest))
 }
 
+/// `text`, a URL or what was meant as one, as it may be shown and stored: without a user
+/// or password, a query or a fragment (each may hold a credential). It need not parse:
+/// what cannot be told apart from a credential is left out.
+pub fn shown(text: &str) -> String {
+    if let Ok(u) = Url::parse(text) {
+        return format!("{}://{}{}", u.scheme, u.authority, u.path);
+    }
+    let (scheme, rest) = split_scheme(text).unwrap_or(("", text));
+    // a password may hold `?`, `#` or `/`: the last `@` first
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    match scheme {
+        "" => rest.to_owned(),
+        s => format!("{s}://{rest}"),
+    }
+}
+
+/// `text` (what a program said) with every URL in it as [`shown`] gives it. A URL ends at
+/// white space, a quote or an angle bracket.
+pub fn shown_in(text: &str) -> String {
+    let end = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '<' | '>');
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_inclusive(end) {
+        let (word, stop) = match word.char_indices().next_back() {
+            Some((i, c)) if end(c) => word.split_at(i),
+            _ => (word, ""),
+        };
+        if word.contains("://") {
+            out.push_str(&shown(word));
+        } else {
+            out.push_str(word);
+        }
+        out.push_str(stop);
+    }
+    out
+}
+
 /// `text` with every byte percent-encoded (`%XX`, uppercase) but the unreserved
 /// characters of RFC 3986 (`A-Z a-z 0-9 - . _ ~`): a query value, a path segment, a
 /// form field. The one encoder of the workspace: a `+` or a space never passes.
@@ -310,6 +347,28 @@ impl HttpUrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shown_url_has_no_user_query_or_fragment() {
+        for (url, want) in [
+            ("https://h.example:8443/a/b", "https://h.example:8443/a/b"),
+            ("https://h/a?token=s3cret", "https://h/a"),
+            ("https://h/a#s3cret", "https://h/a"),
+            ("https://h/@scope/pkg", "https://h/@scope/pkg"),
+            ("https://user:s3cret@h/a", "https://h/a"),
+            ("https://user:s3cret@h/a b", "https://h/a b"),
+            ("https://u:s3?cret@h/a", "https://h/a"),
+            ("https://u:s3/cret@h/a?x=s3cret", "https://h/a"),
+            ("user:s3cret@h/a", "h/a"),
+            ("file:///tmp/x", "file:///tmp/x"),
+        ] {
+            assert_eq!(shown(url), want);
+        }
+        assert_eq!(
+            shown_in("unable to access 'https://h/x?token=s3cret/': 404\nsee <http://u:s3cret@h/>"),
+            "unable to access 'https://h/x': 404\nsee <http://h/>"
+        );
+    }
 
     #[test]
     fn parts() {

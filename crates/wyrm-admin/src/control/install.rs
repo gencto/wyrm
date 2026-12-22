@@ -662,8 +662,8 @@ impl Admin {
                 got,
             });
         }
-        self.install_package(link, zip, format!("repository {index}"), sub, opts)
-            .await
+        let source = format!("repository {}", wyrm_core::weburl::shown(&index));
+        self.install_package(link, zip, source, sub, opts).await
     }
 
     pub(super) async fn remove_package(

@@ -537,7 +537,7 @@ async fn install_link_from_url_repository_git() {
     files.insert("/v1.zip".to_owned(), (200, String::new(), v1.clone()));
     files.insert("/v2.zip".to_owned(), (200, String::new(), v2.clone()));
     files.insert(
-        "/moved".to_owned(),
+        "/moved?token=t0k".to_owned(),
         (302, "Location: /v1.zip\r\n".to_owned(), Vec::new()),
     );
     let port = serve_files(files.clone()).await;
@@ -617,14 +617,18 @@ async fn install_link_from_url_repository_git() {
     // from Url, through a redirect
     let (ok, msg) = call(
         "install_url",
-        args(&[("name", "u1"), ("url", &url("/moved"))]),
+        args(&[("name", "u1"), ("url", &url("/moved?token=t0k"))]),
     )
     .await;
     assert!(ok, "{msg}");
     assert_eq!(env.ctl.registry().packages["mockpkg"].version, "1.0.0");
-    assert!(env.ctl.registry().packages["mockpkg"]
-        .source
-        .starts_with("url "));
+    // stored without the query, here and in the audit
+    assert_eq!(
+        env.ctl.registry().packages["mockpkg"].source,
+        format!("url {}", url("/moved"))
+    );
+    let audit = env.ctl.audit_tail(1000);
+    assert!(!audit.iter().any(|r| r.detail.contains("t0k")));
     // plain http off loopback is refused
     let (ok, msg) = call(
         "install_url",
