@@ -306,6 +306,22 @@ void main() {
     );
   });
 
+  test('a staged action keeps its answer rows when it is applied', () async {
+    const dev = 'wy/central/downstream/m/dev';
+    api.invokes['$dev ▸ export'] = [
+      Value.from({'format': 'wyrm-driver-branch/1', 'name': 'dev'}),
+    ];
+    s.dispatchSync(StageInvokeAction(dev, 'export', const {}));
+
+    await s.dispatchAndWait(ApplyChangesAction());
+
+    expect(s.state.changes.table, isEmpty);
+    expect(
+      s.state.nodes.answers[InvokeNodeAction.resultId(dev, 'export')]?.lines,
+      contains('  "format": "wyrm-driver-branch/1",'),
+    );
+  });
+
   test('an answer success false is a user error with its message', () async {
     api.invokes['wy/central/sys/links ▸ install_zip'] = [
       Value.from({'success': false, 'message': 'no entry for this host'}),

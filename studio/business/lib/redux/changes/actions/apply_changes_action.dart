@@ -1,8 +1,11 @@
+import 'package:models/action_answer.dart';
 import 'package:models/call_refusal.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/decode/action_answer.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../nodes/actions/invoke_node_action.dart';
 import '../../nodes/actions/retrieve_details_action.dart';
 
 /// Applies the staged changes the user has the level for, in the order they
@@ -14,13 +17,16 @@ import '../../nodes/actions/retrieve_details_action.dart';
 /// refused change and the ones after it stay, and the broker's message is
 /// kept in `changes.message` for the review panel. The meta of every key an
 /// applied change touched is read again, so the points table shows the new
-/// `cfg`.
+/// `cfg`. What an applied action answered is kept where a run-now action
+/// keeps its answer (`nodes.answers`), so the Explorer shows it under the
+/// action.
 class ApplyChangesAction extends Action with WaitingAction {
   @override
   Future<AppState?> reduce() async {
     final api = deps.wyrm;
     final done = <String>{};
     final touched = <String>{};
+    final answers = <String, ActionAnswer>{};
     CallRefusal? refusal;
     for (final id in changes.view) {
       final c = changes.table[id];
@@ -31,9 +37,12 @@ class ApplyChangesAction extends Action with WaitingAction {
       }
       try {
         if (c.action case final action?) {
-          await api
+          final rows = await api
               .invoke(c.key, action, Value.from(c.args.unlock))
-              .drain<void>();
+              .toList();
+          answers[InvokeNodeAction.resultId(c.key, action)] = actionAnswerOf(
+            rows,
+          );
         } else {
           await api.set(c.key, Value.from(c.value));
         }
@@ -50,7 +59,7 @@ class ApplyChangesAction extends Action with WaitingAction {
     }
     // What was applied leaves the list at once, shown; then the keys it
     // touched are read again, and this action ends with that read.
-    dispatchSync(_Applied(done, refusal));
+    dispatchSync(_Applied(done, refusal, answers));
     if (touched.isNotEmpty) {
       await dispatchAndWait(
         RetrieveDetailsAction(touched.toList(), force: true),
@@ -61,21 +70,26 @@ class ApplyChangesAction extends Action with WaitingAction {
 }
 
 /// The list as an apply leaves it: the [done] changes gone, the broker's
-/// [message] for the first refused one kept.
+/// [message] for the first refused one kept, and the [answers] of the
+/// applied actions.
 class _Applied extends Action {
-  _Applied(this.done, this.message);
+  _Applied(this.done, this.message, this.answers);
 
   final Set<String> done;
   final CallRefusal? message;
+  final Map<String, ActionAnswer> answers;
 
   @override
   AppState reduce() {
     final left = changes.view.removeWhere(done.contains);
-    return state.copyWith.changes(
-      table: changes.table.removeWhere((k, _) => done.contains(k)),
-      view: left,
-      message: message,
-      open: message != null || (changes.open && left.isNotEmpty),
-    );
+    return state.copyWith
+        .changes(
+          table: changes.table.removeWhere((k, _) => done.contains(k)),
+          view: left,
+          message: message,
+          open: message != null || (changes.open && left.isNotEmpty),
+        )
+        .copyWith
+        .nodes(answers: state.nodes.answers.addMap(answers));
   }
 }

@@ -99,6 +99,8 @@ The node's kind picks the frame. It comes from its place, its profile (`is`) and
 ## 7. Staging and review
 Edits to points (poll, register, unit, writable, add, remove) are staged in the session, not sent. `Review and apply <n>` opens the drawer (width min(500, 100 %), scrim `rgba(5,7,8,0.66)`): title `<n> staged changes`, `Site <site> · applied with your rights: <user>, <role> (<level>)`, one card per change (op chip, key, `field from → to`, the level it needs and whether the user has it), and the footer `Each write is checked by the link and recorded in sys/audit/<link>. A value shows only after it is read back.` with `Apply <k> changes` and, when some need a higher level, `Ask an admin for <m>`.
 
+A staged action that answers (`returns map`: `export`, `create_from_sunspec`) keeps its answer when it is applied, where an action that runs at once keeps its own: the result under the node's actions, shown while that action is selected. A staged action that is refused shows the broker's message in the drawer and stays staged.
+
 ## 8. States
 Loading (tree rows as skeletons, table header with 6 skeleton rows) · empty device (`No points yet` + `Add point`, `Import CSV or DSA tree`) · offline (banner under the top bar, values greyed, quality `stale`) · no rights for an action (disabled with the reason) · action error (`{code, message}` under the form, verbatim).
 
