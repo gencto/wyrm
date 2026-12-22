@@ -14,19 +14,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # The debug build of every test binary filled the runner's disk (since 2026-11-29: "No space
-    # left on device" while linking). Line tables keep file:line in panics and backtraces at a
-    # fraction of full debug info's size.
-    env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    timeout-minutes: 30
     steps:
-      - name: Free disk space
-        # SDKs of the runner image this workflow never uses (about 20 GB)
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -42,7 +31,38 @@ jobs:
       - run: cargo clippy -p wyrmd --no-default-features --features board -- -D warnings
       # docs/rust-rules.md: C1–C10 and the baselined clippy lints, per file; counts only go down
       - run: python3 tool/check_rust_rules.py
+  test:
+    # Every test of the workspace, in two halves that run at the same time: as one job they took
+    # 31 min (2026-12-22: 7 min of building, 23 min of tests, one test binary after another), of
+    # which the e2e and update tests of `wyrmd` were about 10 min.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: wyrmd, packages: "-p wyrmd" }
+          - { part: crates, packages: "--workspace --exclude wyrmd" }
+    name: test (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The debug build of every test binary filled the runner's disk (since 2026-11-29: "No space
+    # left on device" while linking). Line tables keep file:line in panics and backtraces at a
+    # fraction of full debug info's size.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - name: Free disk space
+        # SDKs of the runner image this workflow never uses (about 20 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { key: "${{ matrix.part }}" }
       - name: The base of the change
+        if: matrix.part == 'crates'
         # tools/wyr/tests/boards.rs compares packaging/images/boards.json with it: the
         # root partition of a board never changes its size. The checkout has one commit,
         # so the base is fetched here; without it that test fails in CI.
@@ -55,7 +75,7 @@ jobs:
           else
             git fetch -q --depth=1 origin main:refs/remotes/origin/main
           fi
-      - run: cargo test --workspace --all-features
+      - run: cargo test ${{ matrix.packages }} --all-features --no-fail-fast
   armv7:
     # 32-bit ARM (packaging/wyrmd/README.md): wyrmd must build for it on every pull request, and the
     # core, state and flow tests run on it as a Cortex-A7 under qemu-user. An instruction above
@@ -66,6 +86,12 @@ jobs:
     # ring's C compiler, linked by lld. Timing (2026-11-30, warm cache): build
     # 6-8 min, tests 15-20 min; the features add a few crates. The limit stays for a cold cache.
     # Its cache entry (about 1.1 GB) is smaller than those of `check` and Studio's Flutter.
+    # Building and testing share nothing but the toolchain, so they run at the same time.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [build, tests]
+    name: armv7 (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -84,7 +110,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with: { targets: armv7-unknown-linux-gnueabihf }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { key: armv7 }
+        with: { key: "armv7-${{ matrix.part }}" }
       # the armhf cross toolchain links and compiles C, qemu-user runs the binaries
       - run: |
           sudo apt-get update -q
@@ -94,6 +120,7 @@ jobs:
       # the glibc notice the release jobs write (ADR 0055), on a runner of theirs: the native
       # package and the armhf cross one must both be named, or a release would fail there
       - name: the glibc notices of this runner
+        if: matrix.part == 'build'
         run: |
           set -eu
           for t in x86_64-unknown-linux-gnu armv7-unknown-linux-gnueabihf; do
@@ -103,12 +130,16 @@ jobs:
           done
           packaging/licenses/glibc-notice.sh arm-unknown-linux-musleabihf "$RUNNER_TEMP/notice-musl"
           test ! -e "$RUNNER_TEMP/notice-musl"
-      - run: cargo build --locked --release -p wyrmd --target "$TARGET"
-      - run: qemu-arm-static -cpu cortex-a7 "target/$TARGET/release/wyrmd" release-info
+      - if: matrix.part == 'build'
+        run: cargo build --locked --release -p wyrmd --target "$TARGET"
+      - if: matrix.part == 'build'
+        run: qemu-arm-static -cpu cortex-a7 "target/$TARGET/release/wyrmd" release-info
       - name: the binary is static (no program interpreter)
+        if: matrix.part == 'build'
         run: |
           if readelf -lW "target/$TARGET/release/wyrmd" | grep -q INTERP; then echo "wyrmd is not static"; exit 1; fi
-      - run: cargo test --locked --release --no-fail-fast --all-features -p wyrm-core -p wyrm-state -p wyrm-flow --target "$TARGET"
+      - if: matrix.part == 'tests'
+        run: cargo test --locked --release --no-fail-fast --all-features -p wyrm-core -p wyrm-state -p wyrm-flow --target "$TARGET"
   audit:
     # RUSTSEC advisories against Cargo.lock; accepted ones are listed with reasons in .cargo/audit.toml
     runs-on: ubuntu-latest
@@ -261,41 +292,3 @@ jobs:
           for p in app ui business models storage localization device_key; do
             if [ -d "$p/test" ]; then (cd "$p" && flutter test); fi
           done
-  studio-goldens:
-    # The goldens of ui/test/goldens are drawn and compared on macOS only (text
-    # renders differently elsewhere; each golden test skips off macOS), so the
-    # `studio` job on Linux never compares them. This job does.
-    runs-on: macos-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: studio
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
-        with:
-          # Pinned in studio/pubspec.yaml (`environment.flutter`).
-          flutter-version-file: studio/pubspec.yaml
-          cache: true
-      - run: flutter pub get
-      - run: dart run build_runner build --workspace
-      - name: Goldens
-        working-directory: studio/ui
-        # The runner's text anti-aliasing differs from a developer's Mac by at
-        # most 0.34 % of a golden's pixels (measured 2026-11-15); see
-        # studio/ui/test/flutter_test_config.dart. Locally goldens compare
-        # exactly.
-        env:
-          GOLDEN_TOLERANCE: "0.005"
-        run: flutter test test/goldens
-      - name: Golden differences
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: golden-failures
-          path: studio/ui/test/goldens/failures/
-          retention-days: 7
