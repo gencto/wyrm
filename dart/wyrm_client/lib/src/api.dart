@@ -6,6 +6,7 @@ import 'package:wyrm_core/wyrm_core.dart';
 
 import 'gateway_types.dart';
 import 'sign_in_types.dart';
+import 'viewer_types.dart';
 
 /// A failed request: a spec-04 status and a message.
 class WyrmException implements Exception {
@@ -28,6 +29,12 @@ class WyrmException implements Exception {
   SignInRefusal? get signInRefusal {
     final c = code;
     return c == null ? null : SignInRefusal.fromWire(c);
+  }
+
+  /// The refusal as a [ViewerRefusal] (ADR 0078); null for any other code.
+  ViewerRefusal? get viewerRefusal {
+    final c = code;
+    return c == null ? null : ViewerRefusal.fromWire(c);
   }
 
   /// What a sign-in refusal says beside its code (the servers that did not

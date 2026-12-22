@@ -15,6 +15,7 @@ import 'package:wyrm_core/wyrm_core.dart';
 
 import 'attr_types.dart';
 import 'sign_in_types.dart';
+import 'viewer_types.dart';
 
 part 'gateway_types.freezed.dart';
 
@@ -411,11 +412,22 @@ abstract class GatewayFeatures with _$GatewayFeatures {
   const factory GatewayFeatures({
     /// The WebSocket op `me` ([WyrmApi.me]).
     @Default(false) bool meStream,
+
+    /// `/api/viewers…`, the signed headers of a viewer server and
+    /// `return: "viewer:<id>"` (ADR 0078).
+    @Default(false) bool viewers,
+
+    /// `POST /api/viewer-session`: a session cut to one project (ADR 0078).
+    @Default(false) bool viewerSession,
   }) = _GatewayFeatures;
 
   factory GatewayFeatures.fromValue(Value v, String path) {
     final m = WireMap.of(v, path);
-    return GatewayFeatures(meStream: m.booleanOr('me_stream', false));
+    return GatewayFeatures(
+      meStream: m.booleanOr('me_stream', false),
+      viewers: m.booleanOr('viewers', false),
+      viewerSession: m.booleanOr('viewer_session', false),
+    );
   }
 }
 
@@ -478,6 +490,10 @@ abstract class GatewayIdentity with _$GatewayIdentity {
     /// When they were read, seconds since the Unix epoch.
     int? attrsAt,
     @Default(AttrState.none) AttrState attrsState,
+
+    /// The project this session is cut to (ADR 0078); null for every other
+    /// session.
+    ViewerScope? viewer,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -508,6 +524,12 @@ abstract class GatewayIdentity with _$GatewayIdentity {
       attrs: IdentityAttr.mapOf(m['attrs']),
       attrsAt: m.integerOrNull('attrs_at'),
       attrsState: AttrState.fromWire(m.strOr('attrs_state', '')),
+      viewer: m.has('viewer')
+          ? ViewerScope.fromValue(
+              VMap(m.map('viewer').fields),
+              'GatewayIdentity.viewer',
+            )
+          : null,
     );
   }
 }

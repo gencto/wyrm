@@ -21,3 +21,4 @@ export 'src/gateway_net_io.dart'
 export 'src/gateway_types.dart';
 export 'src/reconnect.dart';
 export 'src/sign_in_types.dart';
+export 'src/viewer_types.dart';
