@@ -1,13 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../buttons/button.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// Asks for one name (a new page of a view): a title, a note, a field and
-/// the two buttons. Nothing is confirmed with an empty name.
+/// the two buttons. Nothing is confirmed with an empty name, or with one
+/// that [accepts] refuses.
 class NameDialog extends StatefulWidget {
   const NameDialog({
     required this.title,
@@ -15,6 +17,8 @@ class NameDialog extends StatefulWidget {
     required this.label,
     required this.confirm,
     required this.cancel,
+    this.initial = '',
+    this.accepts,
     super.key,
   });
 
@@ -24,6 +28,13 @@ class NameDialog extends StatefulWidget {
   final String confirm;
   final String cancel;
 
+  /// What the field holds at first.
+  final String initial;
+
+  /// Whether a name, trimmed, may be confirmed; null: any that is not
+  /// empty.
+  final TextAccepted? accepts;
+
   /// Shows it; the name as typed, trimmed, or null when cancelled.
   static Future<String?> ask(
     BuildContext context, {
@@ -32,6 +43,8 @@ class NameDialog extends StatefulWidget {
     required String label,
     required String confirm,
     required String cancel,
+    String initial = '',
+    TextAccepted? accepts,
   }) => showDialog<String>(
     context: context,
     builder: (_) => NameDialog(
@@ -40,6 +53,8 @@ class NameDialog extends StatefulWidget {
       label: label,
       confirm: confirm,
       cancel: cancel,
+      initial: initial,
+      accepts: accepts,
     ),
   );
 
@@ -48,7 +63,7 @@ class NameDialog extends StatefulWidget {
 }
 
 class _NameDialogState extends State<NameDialog> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.initial);
 
   @override
   void initState() {
@@ -62,7 +77,10 @@ class _NameDialogState extends State<NameDialog> {
     super.dispose();
   }
 
-  bool get _named => _text.text.trim().isNotEmpty;
+  bool get _named {
+    final name = _text.text.trim();
+    return name.isNotEmpty && (widget.accepts?.call(name) ?? true);
+  }
 
   void _done() {
     if (_named) {

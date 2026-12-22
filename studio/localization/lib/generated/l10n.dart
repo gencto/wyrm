@@ -26026,6 +26026,56 @@ class S {
     );
   }
 
+  /// `Change the port…`
+  String get viewsActSharePort {
+    return Intl.message(
+      'Change the port…',
+      name: 'viewsActSharePort',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Shared views use the port {port}.`
+  String viewsActSharePortNote(int port) {
+    return Intl.message(
+      'Shared views use the port $port.',
+      name: 'viewsActSharePortNote',
+      desc: '',
+      args: [port],
+    );
+  }
+
+  /// `Port of the shared views`
+  String get viewsPortTitle {
+    return Intl.message(
+      'Port of the shared views',
+      name: 'viewsPortTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A number from 1024 to 65535. Links copied before stop working.`
+  String get viewsPortNote {
+    return Intl.message(
+      'A number from 1024 to 65535. Links copied before stop working.',
+      name: 'viewsPortNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Port`
+  String get viewsPortLabel {
+    return Intl.message('Port', name: 'viewsPortLabel', desc: '', args: []);
+  }
+
+  /// `Change`
+  String get viewsPortConfirm {
+    return Intl.message('Change', name: 'viewsPortConfirm', desc: '', args: []);
+  }
+
   /// `Open in browser`
   String get viewsActOpenBrowser {
     return Intl.message(

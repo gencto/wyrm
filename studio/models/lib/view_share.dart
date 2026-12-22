@@ -23,6 +23,9 @@ abstract class ViewShare with _$ViewShare {
     /// computers may open the views, over HTTPS; off: this computer only.
     @Default(false) bool network,
 
+    /// The port the server is to listen on (kept in Studio's settings).
+    @Default(ViewShare.defaultPort) int portSetting,
+
     /// The address of this computer other computers reach it at, while
     /// the server listens for them; null: this computer only.
     String? host,
@@ -33,6 +36,13 @@ abstract class ViewShare with _$ViewShare {
   }) = _ViewShare;
 
   const ViewShare._();
+
+  /// The port the server listens on unless a person picked another.
+  static const defaultPort = 8480;
+
+  /// A port a person may pick: those below 1024 are the system's, which
+  /// lets no ordinary program listen there.
+  static bool portAllowed(int port) => port >= 1024 && port <= 65535;
 
   /// Where the views are served now; null while they are not.
   String? get address => switch ((port, host)) {

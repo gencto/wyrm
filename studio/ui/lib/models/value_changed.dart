@@ -31,6 +31,9 @@ typedef OptionPicked = void Function(String question, String option);
 /// The menu item [item] was picked for [entry] (a palette entry, a block).
 typedef MenuPicked = void Function(String entry, String item);
 
+/// Whether [text], as typed, may be confirmed.
+typedef TextAccepted = bool Function(String text);
+
 /// [entry] was renamed to [name].
 typedef Renamed = void Function(String entry, String name);
 

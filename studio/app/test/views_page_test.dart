@@ -348,6 +348,26 @@ void main() {
       findsOneWidget,
     );
 
+    // Another port: a number a program may use, or no Change.
+    await tapShown(tester, find.text('Change the port…'));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('name-dialog-field'));
+    expect(find.descendant(of: field, matching: find.text('8480')), findsOne);
+    for (final refused in ['80', '65536', 'x']) {
+      await tester.enterText(field, refused);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      expect(field, findsOneWidget, reason: refused);
+    }
+    await tester.enterText(field, '9090');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change'));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(store.state.views.share.portSetting, 9090);
+    expect(find.text('Shared views use the port 9090.'), findsOneWidget);
+
     await tapShown(tester, find.text('Stop sharing views'));
     await tester.pumpAndSettle();
     expect(store.state.views.share.on, isFalse);

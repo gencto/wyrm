@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:models/view_share.dart';
 import 'package:models/view_share_fault.dart';
 import 'package:wyrm_client/wyrm_client.dart' show GatewaySession;
 
@@ -34,21 +35,20 @@ class ViewerShareService extends DisposableServiceInterface {
     required this._listener,
     required this._project,
     this._webRoot,
-    this.port = defaultPort,
+    this._port = ViewShare.defaultPort,
     this._tlsDirectory,
     this._clock = DateTime.now,
     this._pageParent,
   });
-
-  /// The port the server listens on unless told another.
-  static const defaultPort = 8480;
 
   final ViewerShareServiceListener _listener;
   final ServedProject _project;
 
   /// The directory of the viewer's web build; null: none is packed.
   final Directory? _webRoot;
-  final int port;
+
+  /// The port the server is to listen on; 0: any free one.
+  int _port;
 
   /// Where Studio keeps its own certificate; null: one per run.
   final String? _tlsDirectory;
@@ -81,6 +81,23 @@ class ViewerShareService extends DisposableServiceInterface {
   Future<void> setNetwork({required bool on}) {
     _network = on;
     return _apply(restart: true);
+  }
+
+  /// The port to listen on from now on; the server moves there at once.
+  Future<void> setPort(int port) {
+    if (port == _port) {
+      return Future.value();
+    }
+    _port = port;
+    return _apply(restart: true);
+  }
+
+  /// Studio locked: a link of *Open in browser* that nobody used yet
+  /// opens nothing any more, for it carries the session of the person who
+  /// left. The views stay shared: each viewer has a log-in of their own.
+  void dropLinks() {
+    _server?.handoffs.clear();
+    _dropPages();
   }
 
   /// Somebody is logged in on [gateway]; [client] makes the client that
@@ -131,7 +148,7 @@ class ViewerShareService extends DisposableServiceInterface {
     );
     try {
       if (!_network) {
-        final at = await server.start(port: port);
+        final at = await server.start(port: _port);
         _server = server;
         _open = open;
         _listener.onShare(port: at);
@@ -140,7 +157,7 @@ class ViewerShareService extends DisposableServiceInterface {
       final own = await _lanAddresses();
       final host = own.isEmpty ? Platform.localHostname : own.first;
       final certificate = _certificate(own);
-      final at = await server.start(port: port, tls: certificate.context());
+      final at = await server.start(port: _port, tls: certificate.context());
       _server = server;
       _open = open;
       _served = certificate.fingerprint;
@@ -152,7 +169,7 @@ class ViewerShareService extends DisposableServiceInterface {
       );
     } on SocketException catch (e) {
       open.close(force: true);
-      _log.warning('share views: port $port: ${e.osError?.message}');
+      _log.warning('share views: port $_port: ${e.osError?.message}');
       // "Not permitted" and "access denied" (the system does not let
       // Studio listen) are not a busy port.
       final refused = const {1, 13, 10013}.contains(e.osError?.errorCode);
@@ -243,13 +260,15 @@ class ViewerShareService extends DisposableServiceInterface {
   /// How often [renewIfDue] runs.
   static const renewCheck = Duration(hours: 1);
 
+  void _dropPages() => _pages
+    ..forEach(dropHandoffPage)
+    ..clear();
+
   Future<void> _stop() async {
     final server = _server;
     _server = null;
     _served = null;
-    _pages
-      ..forEach(dropHandoffPage)
-      ..clear();
+    _dropPages();
     await server?.stop();
     _open?.close(force: true);
     _open = null;

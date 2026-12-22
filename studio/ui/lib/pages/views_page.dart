@@ -68,6 +68,9 @@ enum ViewsAction {
   /// Switch *Open to the network*: other computers, over HTTPS.
   shareNetwork,
 
+  /// Pick the port the views are served on.
+  sharePort,
+
   /// Open the project in this computer's browser with Studio's session.
   openBrowser,
 }
@@ -94,7 +97,7 @@ final class ViewsShareVm extends Equatable {
   final String? address;
   final ViewsShareFault? fault;
 
-  /// The port it was to listen on, for the fault's text.
+  /// The port the views are served on, by the setting.
   final int port;
 
   /// *Open to the network* is on.
@@ -409,6 +412,12 @@ class ViewsPage extends StatelessWidget {
                 ),
                 _ => s.viewsActShareNetworkWaits,
               },
+            ),
+            ActionRowVm(
+              id: ViewsAction.sharePort,
+              icon: AppIcon.actionEdit,
+              title: s.viewsActSharePort,
+              description: s.viewsActSharePortNote(vm.share.port),
             ),
             ActionRowVm(
               id: ViewsAction.openBrowser,

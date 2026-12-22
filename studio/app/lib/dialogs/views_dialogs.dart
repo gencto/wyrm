@@ -10,6 +10,7 @@ import 'package:business/redux/views/actions/remove_view_project_action.dart';
 import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/set_view_share_action.dart';
 import 'package:business/redux/views/actions/set_view_share_network_action.dart';
+import 'package:business/redux/views/actions/set_view_share_port_action.dart';
 import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
 import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/views/new_view_project.dart';
@@ -19,6 +20,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_meta.dart';
+import 'package:models/view_share.dart';
 import 'package:ui/overlays/bind_dialog.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/overlays/name_dialog.dart';
@@ -108,6 +110,8 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
         context,
         SetViewShareNetworkAction(on: !share.network),
       );
+    case .sharePort:
+      await pickSharePort(context);
     case .openBrowser:
       await StoreProvider.dispatchAndWait<AppState>(
         context,
@@ -123,6 +127,31 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
           );
         }
       }
+  }
+}
+
+/// *Change the port…*: asks the port the shared views are served on.
+Future<void> pickSharePort(BuildContext context) async {
+  final now = StoreProvider.state<AppState>(context).views.share.portSetting;
+  final typed = await NameDialog.ask(
+    context,
+    title: S.current.viewsPortTitle,
+    message: S.current.viewsPortNote,
+    label: S.current.viewsPortLabel,
+    confirm: S.current.viewsPortConfirm,
+    cancel: S.current.cancel,
+    initial: '$now',
+    accepts: (text) => switch (int.tryParse(text)) {
+      final port? => ViewShare.portAllowed(port),
+      null => false,
+    },
+  );
+  final port = int.tryParse(typed ?? '');
+  if (port != null && port != now && context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      SetViewSharePortAction(port),
+    );
   }
 }
 

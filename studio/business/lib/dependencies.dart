@@ -52,6 +52,7 @@ import 'redux/services/wyrm_connection/wyrm_connection_dispatcher.dart';
 import 'redux/site/actions/reload_shown_action.dart';
 import 'redux/views/actions/set_view_share_action.dart';
 import 'redux/views/actions/set_view_share_network_action.dart';
+import 'redux/views/actions/set_view_share_port_action.dart';
 import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
@@ -532,6 +533,9 @@ class AppDependencies {
     await accessWatch.start();
     await gatewayBrowser.start();
     await viewerShare.start();
+    if (await settings.get<int>(SetViewSharePortAction.key) case final port?) {
+      await _store.dispatchAndWait(SetViewSharePortAction(port));
+    }
     if (await settings.get<bool>(SetViewShareNetworkAction.key) ?? false) {
       await _store.dispatchAndWait(SetViewShareNetworkAction(on: true));
     }

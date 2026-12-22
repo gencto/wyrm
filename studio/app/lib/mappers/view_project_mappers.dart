@@ -1,5 +1,4 @@
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/services/viewer_share/viewer_share.dart';
 import 'package:models/view_project_entry.dart';
 import 'package:models/view_project_status.dart';
 import 'package:models/view_project_template.dart';
@@ -35,7 +34,7 @@ ViewsShareVm viewsShareOf(ViewShare share) => ViewsShareVm(
     ViewShareFault.failed => .failed,
     null => null,
   },
-  port: ViewerShareService.defaultPort,
+  port: share.portSetting,
 );
 
 /// Studio's bar over the kept project on screen; null when none is.

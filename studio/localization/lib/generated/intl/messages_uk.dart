@@ -1657,74 +1657,77 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m701(address) =>
       "Studio показує опубліковані екрани за адресою ${address}, доки працює.";
 
-  static String m702(roles) =>
+  static String m702(port) =>
+      "Екрани, якими ви ділитеся, використовують порт ${port}.";
+
+  static String m703(roles) =>
       "тільки адміністратори (були ролі ${roles}; оберіть групи в «Деталі…»)";
 
-  static String m703(n) => "${n} активних";
+  static String m704(n) => "${n} активних";
 
-  static String m704(who, when) => "${who} · ${when}";
+  static String m705(who, when) => "${who} · ${when}";
 
-  static String m705(action, key) => "Виконати ${action} на ${key}?";
+  static String m706(action, key) => "Виконати ${action} на ${key}?";
 
-  static String m706(value, key) => "Записати ${value} у ${key}?";
+  static String m707(value, key) => "Записати ${value} у ${key}?";
 
-  static String m707(n) => "v${n} · чернетку змінено";
+  static String m708(n) => "v${n} · чернетку змінено";
 
-  static String m708(id) => "Його id буде ${id}";
+  static String m709(id) => "Його id буде ${id}";
 
-  static String m709(roles) =>
+  static String m710(roles) =>
       "Цей екран був обмежений ролями ${roles}. Тепер екрани відкриваються за групами компанії, тому до збереження його відкривають тільки адміністратори. Назвіть групи тут; якщо зберегти без груп, його зможуть відкрити всі, хто увійшов.";
 
-  static String m710(n) =>
+  static String m711(n) =>
       "${Intl.plural(n, zero: 'немає сторінок', one: '1 сторінка', few: '${n} сторінки', many: '${n} сторінок', other: '${n} сторінки')}";
 
-  static String m711(n) => "v${n} опубліковано";
+  static String m712(n) => "v${n} опубліковано";
 
-  static String m712(name) =>
+  static String m713(name) =>
       "${name} з чернеткою і всіма версіями буде видалено з цього комп\'ютера. Скасувати це не можна.";
 
-  static String m713(page) => "Сторінки ${page} немає.";
+  static String m714(page) => "Сторінки ${page} немає.";
 
-  static String m714(action, key) => "Виконано ${action} на ${key}";
+  static String m715(action, key) => "Виконано ${action} на ${key}";
 
-  static String m715(action, key, answer) =>
+  static String m716(action, key, answer) =>
       "Виконано ${action} на ${key}: ${answer}";
 
-  static String m716(value, key) => "Записано ${value} у ${key}";
+  static String m717(value, key) => "Записано ${value} у ${key}";
 
-  static String m717(port) =>
+  static String m718(port) =>
       "Увімкнено, але екрани не показано: порт ${port} зайнятий іншою програмою.";
 
-  static String m718(part) => "${part} немає в каталозі";
+  static String m719(part) => "${part} немає в каталозі";
 
-  static String m719(n, who, when) => "v${n} · ${who} · ${when}";
+  static String m720(n, who, when) => "v${n} · ${who} · ${when}";
 
-  static String m720(n) => "v${n} відкликано";
+  static String m721(n) => "v${n} відкликано";
 
-  static String m721(n, who) => "${n} чекають на допуск: ${who}";
+  static String m722(n, who) => "${n} чекають на допуск: ${who}";
 
-  static String m722(value) => "було ${value}";
+  static String m723(value) => "було ${value}";
 
-  static String m723(n) => "Групи спостереження · ${n}";
+  static String m724(n) => "Групи спостереження · ${n}";
 
-  static String m724(mode) =>
+  static String m725(mode) =>
       "З require_approval «${mode}» план вибраного варіанта виконує кроки запису без людини. Мітка — здогад асистента, а не перевірка. Прочитайте плитку, перш ніж вибрати її.";
 
-  static String m725(role, by, end) => "${role} — надано, ${by} (${end})";
+  static String m726(role, by, end) => "${role} — надано, ${by} (${end})";
 
-  static String m726(roles, method) => "${roles} — з ваших груп у ${method}";
+  static String m727(roles, method) => "${roles} — з ваших груп у ${method}";
 
-  static String m727(user) => "Вітаємо, ${user}";
+  static String m728(user) => "Вітаємо, ${user}";
 
-  static String m728(value) => "запустив би на ${value}";
+  static String m729(value) => "запустив би на ${value}";
 
-  static String m729(value) => "надіслав би ${value}";
+  static String m730(value) => "надіслав би ${value}";
 
-  static String m730(value) => "записав би ${value}";
+  static String m731(value) => "записав би ${value}";
 
-  static String m731(level) => "Щоб увімкнути, потрібен рівень ${level}";
+  static String m732(level) => "Щоб увімкнути, потрібен рівень ${level}";
 
-  static String m732(site) => "wyrmd на ${site}";
+  static String m733(site) => "wyrmd на ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -6757,6 +6760,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "Опубліковані екрани відкриваються в браузері на цьому комп\'ютері. Кожен глядач входить під своїм обліковим записом.",
     ),
     "viewsActShareOn": m701,
+    "viewsActSharePort": MessageLookupByLibrary.simpleMessage("Змінити порт…"),
+    "viewsActSharePortNote": m702,
     "viewsActShareStop": MessageLookupByLibrary.simpleMessage(
       "Припинити показ екранів",
     ),
@@ -6775,25 +6780,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsActionRunning": MessageLookupByLibrary.simpleMessage(
       "Дія виконується…",
     ),
-    "viewsAdminsOnly": m702,
-    "viewsAlarmsActive": m703,
+    "viewsAdminsOnly": m703,
+    "viewsAlarmsActive": m704,
     "viewsAlarmsNone": MessageLookupByLibrary.simpleMessage(
       "Немає активних тривог",
     ),
     "viewsBack": MessageLookupByLibrary.simpleMessage("Назад"),
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("погана якість"),
     "viewsCancel": MessageLookupByLibrary.simpleMessage("Скасувати"),
-    "viewsChangedBy": m704,
+    "viewsChangedBy": m705,
     "viewsClosed": MessageLookupByLibrary.simpleMessage("закрито"),
     "viewsColChanged": MessageLookupByLibrary.simpleMessage("Змінено"),
     "viewsColPages": MessageLookupByLibrary.simpleMessage("Сторінки"),
     "viewsColState": MessageLookupByLibrary.simpleMessage("Стан"),
     "viewsColView": MessageLookupByLibrary.simpleMessage("Екран"),
-    "viewsConfirmRun": m705,
+    "viewsConfirmRun": m706,
     "viewsConfirmRunTitle": MessageLookupByLibrary.simpleMessage(
       "Виконати цю дію?",
     ),
-    "viewsConfirmSet": m706,
+    "viewsConfirmSet": m707,
     "viewsConfirmSetTitle": MessageLookupByLibrary.simpleMessage(
       "Записати це значення?",
     ),
@@ -6803,7 +6808,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsDensityKiosk": MessageLookupByLibrary.simpleMessage("Кіоск"),
     "viewsDensityPanel": MessageLookupByLibrary.simpleMessage("Панель"),
     "viewsDetailsTitle": MessageLookupByLibrary.simpleMessage("Деталі екрана"),
-    "viewsDraftChanged": m707,
+    "viewsDraftChanged": m708,
     "viewsEmpty": MessageLookupByLibrary.simpleMessage(
       "Документ нічого не малює.",
     ),
@@ -6846,7 +6851,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewsNew": MessageLookupByLibrary.simpleMessage("Новий екран"),
     "viewsNewDescription": MessageLookupByLibrary.simpleMessage("Опис"),
-    "viewsNewId": m708,
+    "viewsNewId": m709,
     "viewsNewIdNone": MessageLookupByLibrary.simpleMessage(
       "Введіть назву з літерою або цифрою.",
     ),
@@ -6879,27 +6884,35 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsOpensKnown": MessageLookupByLibrary.simpleMessage(
       "Групи, які знає Studio",
     ),
-    "viewsOpensLegacy": m709,
+    "viewsOpensLegacy": m710,
     "viewsOpensNote": MessageLookupByLibrary.simpleMessage(
       "Опублікований екран відкривають тільки люди цих груп компанії (і адміністратори); локальний обліковий запис відкриває його, тільки коли жодну групу не названо. Це визначає, хто бачить екрани, а не дані: кожне значення і дія все одно потребують власних прав глядача.",
     ),
-    "viewsPagesCount": m710,
+    "viewsPagesCount": m711,
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Вставити JSONL"),
     "viewsPasted": MessageLookupByLibrary.simpleMessage("Вставлене"),
+    "viewsPortConfirm": MessageLookupByLibrary.simpleMessage("Змінити"),
+    "viewsPortLabel": MessageLookupByLibrary.simpleMessage("Порт"),
+    "viewsPortNote": MessageLookupByLibrary.simpleMessage(
+      "Число від 1024 до 65535. Раніше скопійовані посилання перестануть працювати.",
+    ),
+    "viewsPortTitle": MessageLookupByLibrary.simpleMessage(
+      "Порт для спільних екранів",
+    ),
     "viewsProject": MessageLookupByLibrary.simpleMessage("Проєкт"),
-    "viewsPublished": m711,
+    "viewsPublished": m712,
     "viewsRefine": MessageLookupByLibrary.simpleMessage(
       "Застосувати уточнення",
     ),
-    "viewsRemoveMessage": m712,
+    "viewsRemoveMessage": m713,
     "viewsRemoveTitle": MessageLookupByLibrary.simpleMessage(
       "Видалити цей екран?",
     ),
     "viewsResult": MessageLookupByLibrary.simpleMessage("Остання дія"),
-    "viewsResultNoPage": m713,
-    "viewsResultRan": m714,
-    "viewsResultRanAnswer": m715,
-    "viewsResultWrote": m716,
+    "viewsResultNoPage": m714,
+    "viewsResultRan": m715,
+    "viewsResultRanAnswer": m716,
+    "viewsResultWrote": m717,
     "viewsRun": MessageLookupByLibrary.simpleMessage("Виконати"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("працює"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Зразок"),
@@ -6907,7 +6920,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsSaveProject": MessageLookupByLibrary.simpleMessage(
       "Зберегти в Studio",
     ),
-    "viewsShareBusy": m717,
+    "viewsShareBusy": m718,
     "viewsShareFailed": MessageLookupByLibrary.simpleMessage(
       "Увімкнено, але екрани не показано: сервер не запустився. Дивись журнал.",
     ),
@@ -6927,12 +6940,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsTemplateEmpty": MessageLookupByLibrary.simpleMessage("Порожній"),
     "viewsTitle": MessageLookupByLibrary.simpleMessage("Екрани"),
     "viewsUncertain": MessageLookupByLibrary.simpleMessage("непевне"),
-    "viewsUnknownPart": m718,
-    "viewsVersionLine": m719,
+    "viewsUnknownPart": m719,
+    "viewsVersionLine": m720,
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Стіл"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Панель 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
-    "viewsWithdrawn": m720,
+    "viewsWithdrawn": m721,
     "viewsWrite": MessageLookupByLibrary.simpleMessage("Записати"),
     "viewsYes": MessageLookupByLibrary.simpleMessage("так"),
     "waitNotRead": MessageLookupByLibrary.simpleMessage(
@@ -6944,25 +6957,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Чекає в карантині",
     ),
-    "waitingToBeLetIn": m721,
+    "waitingToBeLetIn": m722,
     "warnLiveTable": MessageLookupByLibrary.simpleMessage(
       "Ця змінна бере таблицю з дроту, тому рушій відмовляється її редагувати. Від\'єднайте її вхід або виберіть іншу змінну.",
     ),
     "warnNoTable": MessageLookupByLibrary.simpleMessage(
       "Жодна таблична змінна цього флоу не має такого id",
     ),
-    "wasValue": m722,
+    "wasValue": m723,
     "wasWord": MessageLookupByLibrary.simpleMessage("було"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Група спостереження"),
-    "watchGroups": m723,
-    "waysCaution": m724,
+    "watchGroups": m724,
+    "waysCaution": m725,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "Вибір — це нове прохання. Його план перевіряють, і він чекає на ваше схвалення крок за кроком.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Що далі"),
-    "welcomeRoleByHand": m725,
-    "welcomeRolesFromGroups": m726,
-    "welcomeUser": m727,
+    "welcomeRoleByHand": m726,
+    "welcomeRolesFromGroups": m727,
+    "welcomeUser": m728,
     "whatItRead": MessageLookupByLibrary.simpleMessage("Що прочитано"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "На брокері може бути вимкнено gateway.announce (захищені сайти), або його gateway слухає лише loopback.",
@@ -7023,10 +7036,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),
-    "wouldRun": m728,
-    "wouldSend": m729,
-    "wouldWrite": m730,
-    "writableNeeds": m731,
+    "wouldRun": m729,
+    "wouldSend": m730,
+    "wouldWrite": m731,
+    "writableNeeds": m732,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "Неправильний користувач або пароль. Попросіть адміністратора скинути пароль; gateway ніколи не надсилає його поштою.",
     ),
@@ -7039,7 +7052,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsSites": MessageLookupByLibrary.simpleMessage("Сайти"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("Система"),
     "wsViews": MessageLookupByLibrary.simpleMessage("Екрани"),
-    "wyrmdOn": m732,
+    "wyrmdOn": m733,
     "yes": MessageLookupByLibrary.simpleMessage("так"),
     "youTag": MessageLookupByLibrary.simpleMessage("ВИ"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Ваші відповіді"),

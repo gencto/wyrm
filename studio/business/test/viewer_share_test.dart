@@ -111,6 +111,42 @@ void main() {
     },
   );
 
+  test('another port: the server moves there at once', () async {
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = probe.port;
+    await probe.close();
+    final taken = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(taken.close);
+    final s = service(webRoot: root, port: taken.port);
+    addTearDown(s.dispose);
+    await s.setOn(on: true);
+    await s.attach(gateway, HttpClient.new);
+    expect(seen.all.last, ViewShareFault.portBusy.name);
+
+    await s.setPort(port);
+    expect(seen.all.last, 'on');
+    expect(await status(port), 200);
+    final told = seen.all.length;
+    await s.setPort(port);
+    expect(seen.all, hasLength(told), reason: 'the same port: nothing to do');
+  });
+
+  test('Studio locked: a link nobody used opens nothing, the views stay '
+      'shared', () async {
+    const held = GatewaySession(session: 's-1', exp: 1800000000);
+    final s = service(webRoot: root);
+    addTearDown(s.dispose);
+    await s.setOn(on: true);
+    await s.attach(gateway, HttpClient.new);
+    final link = s.openLink('a', held)!;
+    final page = File.fromUri(s.openPage('a', held)!);
+
+    s.dropLinks();
+    expect(await fetchHandoff(link, handoffCodeOf(link)!), isNull);
+    expect(page.existsSync(), isFalse);
+    expect(await status(link.port), 200);
+  });
+
   test('it says why it does not serve', () async {
     final none = service();
     await none.setOn(on: true);
