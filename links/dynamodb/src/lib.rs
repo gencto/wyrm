@@ -170,6 +170,19 @@ fn error_type(r: &Response) -> String {
         .unwrap_or_default()
 }
 
+wyrm_core::name_enum! {
+    /// The `__type`s that pass by waiting: the batch is sent again.
+    enum WaitError as "error to wait for" without codec {
+        Throughput => "ProvisionedThroughputExceededException",
+        Throttling => "ThrottlingException",
+        RequestLimit => "RequestLimitExceeded",
+        Limit => "LimitExceededException",
+        Internal => "InternalServerError",
+        /// A table just made is not active yet; a missing one shows its error meanwhile.
+        NoTable => "ResourceNotFoundException",
+    }
+}
+
 /// What an answer means for the batch.
 fn judge(r: &Response, what: &str) -> Result<(), TargetError> {
     if (200..300).contains(&r.status) {
@@ -177,17 +190,7 @@ fn judge(r: &Response, what: &str) -> Result<(), TargetError> {
     }
     let kind = error_type(r);
     let msg = format!("dynamodb {what}: {} {}", r.status, r.text(300));
-    let wait = r.status >= 500
-        || matches!(
-            kind.as_str(),
-            "ProvisionedThroughputExceededException"
-                | "ThrottlingException"
-                | "RequestLimitExceeded"
-                | "LimitExceededException"
-                | "InternalServerError"
-                // a table just made is not active yet; a missing one shows its error meanwhile
-                | "ResourceNotFoundException"
-        );
+    let wait = r.status >= 500 || WaitError::from_name(&kind).is_some();
     // an item over the size limit refuses that row; any other validation error (a key that
     // does not fit the table) stops (review HS-1)
     let too_large = kind == "ValidationException" && msg.to_ascii_lowercase().contains("size");

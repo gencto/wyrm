@@ -27,7 +27,7 @@ use hyper::Method;
 use std::time::Duration;
 use wyrm_filestore::backend::{join, not_empty, status_error};
 use wyrm_filestore::http::{range_reply, tls_config, Endpoint, Http, Request, Response};
-use wyrm_filestore::util::{amz_date, parse_rfc3339, pct_encode};
+use wyrm_filestore::util::{amz_date, is_dots, parse_rfc3339, pct_encode};
 use wyrm_filestore::{xml, Backend, Entry, Error, FileStore, Limits, Scan};
 use wyrm_link_sdk::{LinkError, ParamEnum, Params};
 
@@ -474,11 +474,7 @@ impl Backend for S3Store {
             ));
         }
         let prefix = p.prefix.trim().trim_matches('/').to_owned();
-        if prefix
-            .split('/')
-            .any(|s| s.is_empty() || s == "." || s == "..")
-            && !prefix.is_empty()
-        {
+        if prefix.split('/').any(|s| s.is_empty() || is_dots(s)) && !prefix.is_empty() {
             return Err(bad("prefix", "no empty, '.' or '..' folders"));
         }
         let access = p.access_key_id.trim().to_owned();

@@ -40,7 +40,7 @@ impl DataType {
 
 fn varint(out: &mut Vec<u8>, mut v: u64) {
     loop {
-        let b = (v & 0x7f) as u8;
+        let b = v.to_le_bytes()[0] & 0x7f;
         v >>= 7;
         if v == 0 {
             out.push(b);
@@ -162,13 +162,14 @@ fn read_varint(b: &[u8]) -> Option<(u64, usize)> {
 }
 
 /// Fields of one message: `(field, wire, bytes of the field's value)`; a varint or fixed value
-/// comes as its raw bytes.
-fn fields(mut b: &[u8]) -> Option<Vec<(u32, u8, &[u8])>> {
+/// comes as its raw bytes. A tag is an `uint32` varint: of a longer one the field is its low
+/// 32 bits.
+fn fields(mut b: &[u8]) -> Option<Vec<(u64, u64, &[u8])>> {
     let mut out = Vec::new();
     while !b.is_empty() {
         let (k, n) = read_varint(b)?;
         b = &b[n..];
-        let (field, wire) = ((k >> 3) as u32, (k & 7) as u8);
+        let (field, wire) = ((k >> 3) & u64::from(u32::MAX), k & 7);
         let (val, rest) = match wire {
             0 => {
                 let (_, n) = read_varint(b)?;

@@ -163,6 +163,16 @@ fn create(table: &str) -> String {
     )
 }
 
+wyrm_core::name_enum! {
+    /// The SQLSTATEs that pass by waiting, besides the class 53 (insufficient resources).
+    enum WaitState as "sqlstate to wait for" without codec {
+        SerializationFailure => "40001",
+        DeadlockDetected => "40P01",
+        LockNotAvailable => "55P03",
+        QueryCanceled => "57014",
+    }
+}
+
 /// A server error: its SQLSTATE and message.
 #[derive(Debug, Clone, PartialEq)]
 struct PgError {
@@ -177,7 +187,7 @@ impl PgError {
         let c = self.code.as_str();
         if c.starts_with("08") || c.starts_with("57P") {
             TargetError::Reconnect(msg)
-        } else if c.starts_with("53") || matches!(c, "40001" | "40P01" | "55P03" | "57014") {
+        } else if c.starts_with("53") || WaitState::from_name(c).is_some() {
             TargetError::Retry(msg)
         } else if c.starts_with("22") || c.starts_with("23") || c == "54000" {
             // data exception, integrity constraint, a value too large: the rows, not the
