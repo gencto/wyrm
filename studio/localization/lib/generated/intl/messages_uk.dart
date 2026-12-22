@@ -57,13 +57,13 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m16(id) => "невідомо: потрібен config на sys/links/${id}";
 
   static String m17(count) =>
-      "${Intl.plural(count, one: 'Застосувати 1 зміну', few: 'Застосувати ${count} зміни', other: 'Застосувати ${count} змін')}";
+      "${Intl.plural(count, one: 'Застосувати ${count} зміну', few: 'Застосувати ${count} зміни', other: 'Застосувати ${count} змін')}";
 
   static String m18(n) =>
-      "${Intl.plural(n, one: '1 крок без позначки змінює щось і виконується власним ключем агента; його не можна пропустити. Щоб зупинити його, відхиліть план.', few: '${n} кроки без позначки змінюють щось і виконуються власним ключем агента; їх не можна пропустити. Щоб зупинити їх, відхиліть план.', other: '${n} кроків без позначки змінюють щось і виконуються власним ключем агента; їх не можна пропустити. Щоб зупинити їх, відхиліть план.')}";
+      "${Intl.plural(n, one: '${n} крок без позначки змінює щось і виконується власним ключем агента; його не можна пропустити. Щоб зупинити його, відхиліть план.', few: '${n} кроки без позначки змінюють щось і виконуються власним ключем агента; їх не можна пропустити. Щоб зупинити їх, відхиліть план.', other: '${n} кроків без позначки змінюють щось і виконуються власним ключем агента; їх не можна пропустити. Щоб зупинити їх, відхиліть план.')}";
 
   static String m19(n) =>
-      "${Intl.plural(n, one: 'Схвалити 1 зміну й запустити', few: 'Схвалити ${n} зміни й запустити', other: 'Схвалити ${n} змін і запустити')}";
+      "${Intl.plural(n, one: 'Схвалити ${n} зміну й запустити', few: 'Схвалити ${n} зміни й запустити', other: 'Схвалити ${n} змін і запустити')}";
 
   static String m20(site) =>
       "Це завдання на сайті ${site}. Цей шлюз підписує схвалення лише для завдань власного сайту. Схваліть його через шлюз сайту ${site}.";
@@ -100,7 +100,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m33(size, rights) => "Близько ${size} · ${rights}";
 
   static String m34(days) =>
-      "Створюються під час роботи брокера і зберігаються на ньому ${days} днів. Завантажте копію або надішліть у файлове сховище.";
+      "Створюються під час роботи брокера і зберігаються на ньому ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}. Завантажте копію або надішліть у файлове сховище.";
 
   static String m35(name) => "Виберіть теку для ${name}";
 
@@ -148,10 +148,11 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m55(link) => "Резервна копія лінка ${link}";
 
-  static String m56(days) => "Зберігається в резервних копіях ${days} днів.";
+  static String m56(days) =>
+      "Зберігається в резервних копіях ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}.";
 
   static String m57(days) =>
-      "Завантажується частинами, коли готова; також зберігається на брокері ${days} днів.";
+      "Завантажується частинами, коли готова; також зберігається на брокері ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}.";
 
   static String m58(prop, part) => "Прив\'язати ${prop} елемента ${part}";
 
@@ -228,7 +229,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m89(title) => "${title} (процес)";
 
   static String m90(n) =>
-      "${Intl.plural(n, one: '1 блок стає', few: '${n} блоки стають', other: '${n} блоків стають')} одним блоком цього флоу. Дроти, що перетинають його межу, стають його входами та виходами.";
+      "${Intl.plural(n, one: '${n} блок стає', few: '${n} блоки стають', other: '${n} блоків стають')} одним блоком цього флоу. Дроти, що перетинають його межу, стають його входами та виходами.";
 
   static String m91(field, names) => "${field} · ${names}";
 
@@ -239,7 +240,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m94(rev, detail) => "ред. ${rev}: ${detail}";
 
   static String m95(n) =>
-      "${Intl.plural(n, zero: 'нічого · його здогад', one: '1 зміна · його здогад', few: '${n} зміни · його здогад', other: '${n} змін · його здогад')}";
+      "${Intl.plural(n, zero: 'нічого · його здогад', one: '${n} зміна · його здогад', few: '${n} зміни · його здогад', other: '${n} змін · його здогад')}";
 
   static String m96(count) =>
       "${Intl.plural(count, zero: 'без дочірніх вузлів', one: '${count} дочірній вузол', few: '${count} дочірні вузли', other: '${count} дочірніх вузлів')}";
@@ -630,7 +631,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m266(main, standby) => "${main} · резерв ${standby}";
 
   static String m267(n) =>
-      "${Intl.plural(n, one: '1 вхід', few: '${n} входи', other: '${n} входів')}";
+      "${Intl.plural(n, one: '${n} вхід', few: '${n} входи', other: '${n} входів')}";
 
   static String m268(name) =>
       "${name} ще нічого не читає. Надайте йому читання на вузли, значення яких ідуть угору.";
@@ -638,7 +639,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m269(name, broker) => "${name} встановлено на ${broker}.";
 
   static String m270(n) =>
-      "${Intl.plural(n, zero: 'у цьому флоу немає екземплярів', one: '1 екземпляр у цьому флоу', few: '${n} екземпляри в цьому флоу', other: '${n} екземплярів у цьому флоу')} · зміна тут змінює всі";
+      "${Intl.plural(n, zero: 'у цьому флоу немає екземплярів', one: '${n} екземпляр у цьому флоу', few: '${n} екземпляри в цьому флоу', other: '${n} екземплярів у цьому флоу')} · зміна тут змінює всі";
 
   static String m271(count) => "Скопійовано ключів: ${count}";
 
@@ -665,7 +666,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m280(first, last) => "${first} або ${last}";
 
   static String m281(n) =>
-      "${Intl.plural(n, one: '1 зміна чекає в «Переглянути і застосувати»; її збережено.', few: '${n} зміни чекають у «Переглянути і застосувати»; їх збережено.', other: '${n} змін чекають у «Переглянути і застосувати»; їх збережено.')}";
+      "${Intl.plural(n, one: '${n} зміна чекає в «Переглянути і застосувати»; її збережено.', few: '${n} зміни чекають у «Переглянути і застосувати»; їх збережено.', other: '${n} змін чекають у «Переглянути і застосувати»; їх збережено.')}";
 
   static String m282(reason) => "Шлюз відмовив: ${reason}.";
 
@@ -682,7 +683,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m287(name) => "${name} (спосіб, якого ця Studio не знає)";
 
   static String m288(n) =>
-      "${Intl.plural(n, one: 'його вживає 1 екземпляр', few: 'його вживають ${n} екземпляри', other: 'його вживають ${n} екземплярів')}";
+      "${Intl.plural(n, one: 'його вживає ${n} екземпляр', few: 'його вживають ${n} екземпляри', other: 'його вживають ${n} екземплярів')}";
 
   static String m289(n) => "бібліотека v${n}";
 
@@ -696,7 +697,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Не вдалося прочитати опис: ${status}. Подробиці в «Проблемах».";
 
   static String m294(n) =>
-      "${Intl.plural(n, zero: 'Скласти план', one: 'Скласти план для 1 пристрою', few: 'Скласти план для ${n} пристроїв', other: 'Скласти план для ${n} пристроїв')}";
+      "${Intl.plural(n, zero: 'Скласти план', one: 'Скласти план для ${n} пристрою', few: 'Скласти план для ${n} пристроїв', other: 'Скласти план для ${n} пристроїв')}";
 
   static String m295(count) =>
       "${Intl.plural(count, one: '… ще ${count} байт', few: '… ще ${count} байти', other: '… ще ${count} байтів')}";
@@ -784,7 +785,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m332(name) => "пакет ${name}";
 
   static String m333(n) =>
-      "${Intl.plural(n, one: '1 випадок', few: '${n} випадки', other: '${n} випадків')}";
+      "${Intl.plural(n, one: '${n} випадок', few: '${n} випадки', other: '${n} випадків')}";
 
   static String m334(n) =>
       "${Intl.plural(n, zero: 'без параметрів', one: '${n} параметр', few: '${n} параметри', other: '${n} параметрів')}";
@@ -832,7 +833,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "${Intl.plural(n, one: '${n} точка', few: '${n} точки', other: '${n} точок')}";
 
   static String m352(n) =>
-      "${Intl.plural(n, one: '1 порт', few: '${n} порти', other: '${n} портів')}";
+      "${Intl.plural(n, one: '${n} порт', few: '${n} порти', other: '${n} портів')}";
 
   static String m353(step) => "${step} · пізніше";
 
@@ -847,7 +848,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Недоступно: цьому gateway потрібна Studio ${version} або новіша.";
 
   static String m358(count) =>
-      "${Intl.plural(count, one: '1 проблема', few: '${count} проблеми', many: '${count} проблем', other: '${count} проблеми')}";
+      "${Intl.plural(count, one: '${count} проблема', few: '${count} проблеми', many: '${count} проблем', other: '${count} проблеми')}";
 
   static String m359(name) => "${name} встановлено";
 
@@ -966,7 +967,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m409(site) => "Ваші пристрої на ${site}";
 
   static String m410(n) =>
-      "${Intl.plural(n, zero: 'пароль потрібен сьогодні', one: 'пароль потрібен за 1 день', few: 'пароль потрібен за ${n} дні', other: 'пароль потрібен за ${n} днів')}";
+      "${Intl.plural(n, zero: 'пароль потрібен сьогодні', one: 'пароль потрібен за ${n} день', few: 'пароль потрібен за ${n} дні', many: 'пароль потрібен за ${n} днів', other: 'пароль потрібен за ${n} дня')}";
 
   static String m411(site, max) =>
       "Приховує дерево і значення; сесію і «Переглянути і застосувати» збережено. ${site} дозволяє щонайбільше ${max} хв.";
@@ -980,9 +981,11 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m415(site, state, max, again, confirm) =>
       "Політика ${site}: пристрої ${state} · до ${max} · ${again}${confirm}. Адміністратор бачить і видаляє пристрої в Доступ › Користувачі.";
 
-  static String m416(days) => "пароль кожні ${days} днів";
+  static String m416(days) =>
+      "пароль раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m417(label, days) => "вхід через ${label} кожні ${days} днів";
+  static String m417(label, days) =>
+      "вхід через ${label} раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
   static String m418(label) => "новий вхід через ${label} час від часу";
 
@@ -1074,7 +1077,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m454(text) => "«${text}»";
 
   static String m455(hours, days) =>
-      "кожні ${hours} год · повторний вхід кожні ${days} дн.";
+      "кожні ${hours} год · повторний вхід раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
   static String m456(label) => "Видалити ${label}?";
 
@@ -1102,7 +1105,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Перевірено ${ok} з ${all} · завершіть справжнім входом";
 
   static String m467(seconds, days) =>
-      "${seconds} с на сервер · повторний вхід кожні ${days} дн.";
+      "${seconds} с на сервер · повторний вхід раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
   static String m468(label) => "Вимкнути ${label}?";
 
@@ -1194,7 +1197,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "${site} не прийняв підтвердження: ключ більше не відкривається";
 
   static String m504(n, site) =>
-      "${Intl.plural(n, one: 'Застосувати 1 зміну на ${site}.', few: 'Застосувати ${n} зміни на ${site}.', other: 'Застосувати ${n} змін на ${site}.')} ${site} просить свіже підтвердження перед змінами рівня config.";
+      "${Intl.plural(n, one: 'Застосувати ${n} зміну на ${site}.', few: 'Застосувати ${n} зміни на ${site}.', other: 'Застосувати ${n} змін на ${site}.')} ${site} просить свіже підтвердження перед змінами рівня config.";
 
   static String m505(site) =>
       "Введіть пароль: ${site} лишається підтвердженим 5 хвилин.";
@@ -1431,13 +1434,13 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m607(site) => "підтвердити зміни на ${site}";
 
   static String m608(site, label, days) =>
-      "${site} просить вхід через ${label} кожні ${days} днів";
+      "${site} просить вхід через ${label} раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
   static String m609(site, label) =>
       "${site} просить новий вхід через ${label}";
 
   static String m610(days, label, name) =>
-      "Від останнього входу через ${label} тут минуло ${days} днів. Увійдіть з паролем; після цього входу ${name} знову працює.";
+      "Від останнього входу через ${label} тут ${Intl.plural(days, one: 'минув ${days} день', few: 'минуло ${days} дні', many: 'минуло ${days} днів', other: 'минуло ${days} дня')}. Увійдіть з паролем; після цього входу ${name} знову працює.";
 
   static String m611(label, site, name) =>
       "Як часто ${site} просить про це, задає ${label}. Увійдіть з паролем; після цього входу ${name} знову працює.";
@@ -1447,25 +1450,26 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m613(site) => "${site} просить новий вхід";
 
   static String m614(days, label, name) =>
-      "Від останнього входу через ${label} тут минуло ${days} днів. Після входу ${name} знову працює.";
+      "Від останнього входу через ${label} тут ${Intl.plural(days, one: 'минув ${days} день', few: 'минуло ${days} дні', many: 'минуло ${days} днів', other: 'минуло ${days} дня')}. Після входу ${name} знову працює.";
 
   static String m615(label, site, name) =>
       "Як часто ${site} просить про це, задає ${label}. Після входу ${name} знову працює.";
 
   static String m616(days, name) =>
-      "Від останнього пароля тут минуло ${days} днів. Після цього входу ${name} знову працює.";
+      "Від останнього пароля тут ${Intl.plural(days, one: 'минув ${days} день', few: 'минуло ${days} дні', many: 'минуло ${days} днів', other: 'минуло ${days} дня')}. Після цього входу ${name} знову працює.";
 
-  static String m617(site, days) => "${site} просить пароль кожні ${days} днів";
+  static String m617(site, days) =>
+      "${site} просить пароль раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
   static String m618(site, user) => "увімкнути відмикання ${site} як ${user}";
 
   static String m619(site) => "${site} час від часу просить новий вхід.";
 
   static String m620(site, days) =>
-      "${site} просить пароль раз на ${days} днів.";
+      "${site} просить пароль раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}.";
 
   static String m621(site, label, days) =>
-      "${site} просить вхід через ${label} раз на ${days} днів.";
+      "${site} просить вхід через ${label} раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}.";
 
   static String m622(site, label) =>
       "${site} час від часу просить новий вхід через ${label}.";

@@ -12621,10 +12621,10 @@ class S {
     );
   }
 
-  /// `Downloaded in parts when it is ready; also kept on the broker for {days} days.`
-  String bakWhereComputerNote(Object days) {
+  /// `Downloaded in parts when it is ready; also kept on the broker for {days, plural, one{{days} day} other{{days} days}}.`
+  String bakWhereComputerNote(num days) {
     return Intl.message(
-      'Downloaded in parts when it is ready; also kept on the broker for $days days.',
+      'Downloaded in parts when it is ready; also kept on the broker for ${Intl.plural(days, one: '$days day', other: '$days days')}.',
       name: 'bakWhereComputerNote',
       desc: '',
       args: [days],
@@ -12641,10 +12641,10 @@ class S {
     );
   }
 
-  /// `Kept in Backups for {days} days.`
-  String bakWhereBrokerNote(Object days) {
+  /// `Kept in Backups for {days, plural, one{{days} day} other{{days} days}}.`
+  String bakWhereBrokerNote(num days) {
     return Intl.message(
-      'Kept in Backups for $days days.',
+      'Kept in Backups for ${Intl.plural(days, one: '$days day', other: '$days days')}.',
       name: 'bakWhereBrokerNote',
       desc: '',
       args: [days],
@@ -13521,10 +13521,10 @@ class S {
     return Intl.message('Backups', name: 'bakCard', desc: '', args: []);
   }
 
-  /// `Made while the broker runs, kept on it for {days} days. Download one or send it to a file store.`
-  String bakCardNote(Object days) {
+  /// `Made while the broker runs, kept on it for {days, plural, one{{days} day} other{{days} days}}. Download one or send it to a file store.`
+  String bakCardNote(num days) {
     return Intl.message(
-      'Made while the broker runs, kept on it for $days days. Download one or send it to a file store.',
+      'Made while the broker runs, kept on it for ${Intl.plural(days, one: '$days day', other: '$days days')}. Download one or send it to a file store.',
       name: 'bakCardNote',
       desc: '',
       args: [days],
@@ -15802,10 +15802,10 @@ class S {
     );
   }
 
-  /// `{site} asks for the password once every {days} days.`
-  String unlockFactPassword(Object site, Object days) {
+  /// `{site} asks for the password {days, plural, one{once a day} other{once every {days} days}}.`
+  String unlockFactPassword(Object site, num days) {
     return Intl.message(
-      '$site asks for the password once every $days days.',
+      '$site asks for the password ${Intl.plural(days, one: 'once a day', other: 'once every $days days')}.',
       name: 'unlockFactPassword',
       desc: '',
       args: [site, days],
@@ -16122,20 +16122,20 @@ class S {
     );
   }
 
-  /// `{site} asks for the password every {days} days`
-  String unlockDueTitle(Object site, Object days) {
+  /// `{site} asks for the password {days, plural, one{every day} other{every {days} days}}`
+  String unlockDueTitle(Object site, num days) {
     return Intl.message(
-      '$site asks for the password every $days days',
+      '$site asks for the password ${Intl.plural(days, one: 'every day', other: 'every $days days')}',
       name: 'unlockDueTitle',
       desc: '',
       args: [site, days],
     );
   }
 
-  /// `It was {days} days since the last password here. {name} works again after this login.`
-  String unlockDueText(Object days, Object name) {
+  /// `It was {days, plural, one{{days} day} other{{days} days}} since the last password here. {name} works again after this login.`
+  String unlockDueText(num days, Object name) {
     return Intl.message(
-      'It was $days days since the last password here. $name works again after this login.',
+      'It was ${Intl.plural(days, one: '$days day', other: '$days days')} since the last password here. $name works again after this login.',
       name: 'unlockDueText',
       desc: '',
       args: [days, name],
@@ -23629,10 +23629,10 @@ class S {
     );
   }
 
-  /// `every {hours} h · sign in again every {days} days`
-  String signInRecheck(Object hours, Object days) {
+  /// `every {hours} h · sign in again {days, plural, one{every day} other{every {days} days}}`
+  String signInRecheck(Object hours, num days) {
     return Intl.message(
-      'every $hours h · sign in again every $days days',
+      'every $hours h · sign in again ${Intl.plural(days, one: 'every day', other: 'every $days days')}',
       name: 'signInRecheck',
       desc: '',
       args: [hours, days],
@@ -23824,10 +23824,10 @@ class S {
     );
   }
 
-  /// `{seconds} s per server · sign in again every {days} days`
-  String signInTimeout(Object seconds, Object days) {
+  /// `{seconds} s per server · sign in again {days, plural, one{every day} other{every {days} days}}`
+  String signInTimeout(Object seconds, num days) {
     return Intl.message(
-      '$seconds s per server · sign in again every $days days',
+      '$seconds s per server · sign in again ${Intl.plural(days, one: 'every day', other: 'every $days days')}',
       name: 'signInTimeout',
       desc: '',
       args: [seconds, days],
@@ -26864,20 +26864,20 @@ class S {
     );
   }
 
-  /// `password every {days} days`
-  String securityPolicyPassword(Object days) {
+  /// `password {days, plural, one{every day} other{every {days} days}}`
+  String securityPolicyPassword(num days) {
     return Intl.message(
-      'password every $days days',
+      'password ${Intl.plural(days, one: 'every day', other: 'every $days days')}',
       name: 'securityPolicyPassword',
       desc: '',
       args: [days],
     );
   }
 
-  /// `sign-in with {label} every {days} days`
-  String securityPolicySignIn(Object label, Object days) {
+  /// `sign-in with {label} {days, plural, one{every day} other{every {days} days}}`
+  String securityPolicySignIn(Object label, num days) {
     return Intl.message(
-      'sign-in with $label every $days days',
+      'sign-in with $label ${Intl.plural(days, one: 'every day', other: 'every $days days')}',
       name: 'securityPolicySignIn',
       desc: '',
       args: [label, days],
@@ -26904,10 +26904,10 @@ class S {
     );
   }
 
-  /// `{site} asks for a sign-in with {label} once every {days} days.`
-  String unlockFactSignIn(Object site, Object label, Object days) {
+  /// `{site} asks for a sign-in with {label} {days, plural, one{once a day} other{once every {days} days}}.`
+  String unlockFactSignIn(Object site, Object label, num days) {
     return Intl.message(
-      '$site asks for a sign-in with $label once every $days days.',
+      '$site asks for a sign-in with $label ${Intl.plural(days, one: 'once a day', other: 'once every $days days')}.',
       name: 'unlockFactSignIn',
       desc: '',
       args: [site, label, days],
@@ -26934,30 +26934,30 @@ class S {
     );
   }
 
-  /// `{site} asks for a sign-in with {label} every {days} days`
-  String unlockDueCompanyDaysTitle(Object site, Object label, Object days) {
+  /// `{site} asks for a sign-in with {label} {days, plural, one{every day} other{every {days} days}}`
+  String unlockDueCompanyDaysTitle(Object site, Object label, num days) {
     return Intl.message(
-      '$site asks for a sign-in with $label every $days days',
+      '$site asks for a sign-in with $label ${Intl.plural(days, one: 'every day', other: 'every $days days')}',
       name: 'unlockDueCompanyDaysTitle',
       desc: '',
       args: [site, label, days],
     );
   }
 
-  /// `It was {days} days since the last sign-in with {label} here. {name} works again after the sign-in.`
-  String unlockDueSsoDaysNext(Object days, Object label, Object name) {
+  /// `It was {days, plural, one{{days} day} other{{days} days}} since the last sign-in with {label} here. {name} works again after the sign-in.`
+  String unlockDueSsoDaysNext(num days, Object label, Object name) {
     return Intl.message(
-      'It was $days days since the last sign-in with $label here. $name works again after the sign-in.',
+      'It was ${Intl.plural(days, one: '$days day', other: '$days days')} since the last sign-in with $label here. $name works again after the sign-in.',
       name: 'unlockDueSsoDaysNext',
       desc: '',
       args: [days, label, name],
     );
   }
 
-  /// `It was {days} days since the last sign-in with {label} here. Log in with the password; {name} works again after this login.`
-  String unlockDueDirDaysNext(Object days, Object label, Object name) {
+  /// `It was {days, plural, one{{days} day} other{{days} days}} since the last sign-in with {label} here. Log in with the password; {name} works again after this login.`
+  String unlockDueDirDaysNext(num days, Object label, Object name) {
     return Intl.message(
-      'It was $days days since the last sign-in with $label here. Log in with the password; $name works again after this login.',
+      'It was ${Intl.plural(days, one: '$days day', other: '$days days')} since the last sign-in with $label here. Log in with the password; $name works again after this login.',
       name: 'unlockDueDirDaysNext',
       desc: '',
       args: [days, label, name],

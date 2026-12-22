@@ -102,7 +102,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m33(size, rights) => "About ${size} · ${rights}";
 
   static String m34(days) =>
-      "Made while the broker runs, kept on it for ${days} days. Download one or send it to a file store.";
+      "Made while the broker runs, kept on it for ${Intl.plural(days, one: '${days} day', other: '${days} days')}. Download one or send it to a file store.";
 
   static String m35(name) => "Choose the folder for ${name}";
 
@@ -149,10 +149,11 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m55(link) => "Back up the link ${link}";
 
-  static String m56(days) => "Kept in Backups for ${days} days.";
+  static String m56(days) =>
+      "Kept in Backups for ${Intl.plural(days, one: '${days} day', other: '${days} days')}.";
 
   static String m57(days) =>
-      "Downloaded in parts when it is ready; also kept on the broker for ${days} days.";
+      "Downloaded in parts when it is ready; also kept on the broker for ${Intl.plural(days, one: '${days} day', other: '${days} days')}.";
 
   static String m58(prop, part) => "Bind ${prop} of ${part}";
 
@@ -981,9 +982,11 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m415(site, state, max, again, confirm) =>
       "${site}’s policy: devices ${state} · up to ${max} · ${again}${confirm}. An administrator sees and removes devices in Access › Users.";
 
-  static String m416(days) => "password every ${days} days";
+  static String m416(days) =>
+      "password ${Intl.plural(days, one: 'every day', other: 'every ${days} days')}";
 
-  static String m417(label, days) => "sign-in with ${label} every ${days} days";
+  static String m417(label, days) =>
+      "sign-in with ${label} ${Intl.plural(days, one: 'every day', other: 'every ${days} days')}";
 
   static String m418(label) =>
       "a fresh sign-in with ${label} from time to time";
@@ -1075,7 +1078,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m454(text) => "“${text}”";
 
   static String m455(hours, days) =>
-      "every ${hours} h · sign in again every ${days} days";
+      "every ${hours} h · sign in again ${Intl.plural(days, one: 'every day', other: 'every ${days} days')}";
 
   static String m456(label) => "Remove ${label}?";
 
@@ -1103,7 +1106,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "${ok} of ${all} checked · finish with a real sign-in";
 
   static String m467(seconds, days) =>
-      "${seconds} s per server · sign in again every ${days} days";
+      "${seconds} s per server · sign in again ${Intl.plural(days, one: 'every day', other: 'every ${days} days')}";
 
   static String m468(label) => "Turn ${label} off?";
 
@@ -1430,13 +1433,13 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m607(site) => "confirm changes on ${site}";
 
   static String m608(site, label, days) =>
-      "${site} asks for a sign-in with ${label} every ${days} days";
+      "${site} asks for a sign-in with ${label} ${Intl.plural(days, one: 'every day', other: 'every ${days} days')}";
 
   static String m609(site, label) =>
       "${site} asks for a fresh sign-in with ${label}";
 
   static String m610(days, label, name) =>
-      "It was ${days} days since the last sign-in with ${label} here. Log in with the password; ${name} works again after this login.";
+      "It was ${Intl.plural(days, one: '${days} day', other: '${days} days')} since the last sign-in with ${label} here. Log in with the password; ${name} works again after this login.";
 
   static String m611(label, site, name) =>
       "${label} sets how often ${site} asks for it. Log in with the password; ${name} works again after this login.";
@@ -1446,16 +1449,16 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m613(site) => "${site} asks for a fresh sign-in";
 
   static String m614(days, label, name) =>
-      "It was ${days} days since the last sign-in with ${label} here. ${name} works again after the sign-in.";
+      "It was ${Intl.plural(days, one: '${days} day', other: '${days} days')} since the last sign-in with ${label} here. ${name} works again after the sign-in.";
 
   static String m615(label, site, name) =>
       "${label} sets how often ${site} asks for it. ${name} works again after the sign-in.";
 
   static String m616(days, name) =>
-      "It was ${days} days since the last password here. ${name} works again after this login.";
+      "It was ${Intl.plural(days, one: '${days} day', other: '${days} days')} since the last password here. ${name} works again after this login.";
 
   static String m617(site, days) =>
-      "${site} asks for the password every ${days} days";
+      "${site} asks for the password ${Intl.plural(days, one: 'every day', other: 'every ${days} days')}";
 
   static String m618(site, user) => "turn on unlocking ${site} as ${user}";
 
@@ -1463,10 +1466,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "${site} asks for a fresh sign-in from time to time.";
 
   static String m620(site, days) =>
-      "${site} asks for the password once every ${days} days.";
+      "${site} asks for the password ${Intl.plural(days, one: 'once a day', other: 'once every ${days} days')}.";
 
   static String m621(site, label, days) =>
-      "${site} asks for a sign-in with ${label} once every ${days} days.";
+      "${site} asks for a sign-in with ${label} ${Intl.plural(days, one: 'once a day', other: 'once every ${days} days')}.";
 
   static String m622(site, label) =>
       "${site} asks for a fresh sign-in with ${label} from time to time.";
