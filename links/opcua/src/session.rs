@@ -491,7 +491,12 @@ impl ClientSession {
         // library checks the server's before it protects a user token with
         // it on such a channel; `identity_allowed` lets a user identity onto
         // one only to this host, where the certificate is taken as before.
-        if p.security_mode == Mode::None && is_loopback(&p.endpoint) {
+        // A pin or trust on first use still decides.
+        if p.security_mode == Mode::None
+            && is_loopback(&p.endpoint)
+            && p.server_cert_pem.is_empty()
+            && !p.trust_on_first_use
+        {
             b = b.certificate_validator(
                 |_: &X509,
                  _: &CertificateValidationContext<'_>|
