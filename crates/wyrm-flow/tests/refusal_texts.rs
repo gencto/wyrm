@@ -74,11 +74,6 @@ struct Lines(String);
 
 impl Lines {
     fn add(&mut self, what: &str, text: &str) {
-        // Zenoh ends its own error with the place in its source, a path of the build host
-        let text = match text.find(" at /") {
-            Some(i) => format!("{} at <zenoh source>", &text[..i]),
-            None => text.to_owned(),
-        };
         writeln!(self.0, "{what} => {text}").unwrap();
     }
 
@@ -1470,14 +1465,8 @@ async fn at_run_time(l: &mut Lines) {
             &what,
             &error_of(n.as_mut(), io, "in.key", s("downstream/m/p1")),
         );
-        // a scope that is none: checked by the compiler, never by the node's own check
-        let mut n = made(ty, &[("key_scope", s("sys/**"))]);
-        n.start(io);
-        let what = format!("run {ty} with the scope sys/**, a key on in.key");
-        l.add(
-            &what,
-            &error_of(n.as_mut(), io, "in.key", s("downstream/m/p1")),
-        );
+        // a scope that is none: no such node is made
+        l.ports(ty, &[("key_scope", s("sys/**"))]);
         for (name, v) in [
             ("a number", u(1)),
             ("an empty text", s("")),

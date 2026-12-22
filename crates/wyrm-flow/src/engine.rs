@@ -3398,14 +3398,7 @@ mod tests {
             |nodes: Value, edges: Value| m(&[("id", s("f")), ("nodes", nodes), ("edges", edges)]);
         let artifacts = Artifacts::new(std::env::temp_dir().join("wyrm-flow-no-artifacts"));
         let said = |raw: &Value| match compile(raw, &artifacts, "s", &[]) {
-            // Zenoh ends its own error with the place in its source, a path of the build host
-            Err(e) => {
-                let t = e.to_string();
-                match t.find(" at /") {
-                    Some(i) => format!("{} at <zenoh source>", &t[..i]),
-                    None => t,
-                }
-            }
+            Err(e) => e.to_string(),
             Ok(_) => panic!("not refused: {raw:?}"),
         };
         let one = |n: Value| flow(m(&[("a", n)]), Value::Array(Vec::new()));
@@ -3435,14 +3428,20 @@ mod tests {
         };
         assert_eq!(
             said(&wired("sys/**")),
+            "nodes.a: key_scope: a scope lies in this site's downstream, dataflows or storage \
+             (wy/<site>/downstream/…), not wy/<site>/sys/**"
+        );
+        // another site: a scope for a node, none for this site's flow
+        assert_eq!(
+            said(&wired("wy/other/downstream/**")),
             "nodes.a.key_scope: a scope lies in this site's downstream, dataflows or storage \
-             (wy/s/downstream/…), not wy/s/sys/**"
+             (wy/s/downstream/…), not wy/other/downstream/**"
         );
         assert_eq!(
             said(&wired("downstream/l//p")),
-            "nodes.a.key_scope: not a key expression: Invalid Key Expr \
-             `wy/s/downstream/l//p`: empty chunks are forbidden, as well as leading and \
-             trailing slashes at <zenoh source>"
+            "nodes.a: key_scope: not a key expression: Invalid Key Expr \
+             `wy/<site>/downstream/l//p`: empty chunks are forbidden, as well as leading and \
+             trailing slashes"
         );
         let wasm = m(&[("type", s("wasm")), ("artifact", s(&"0".repeat(64)))]);
         assert_eq!(

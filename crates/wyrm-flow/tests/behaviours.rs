@@ -319,7 +319,7 @@ async fn a_subscribe_follows_the_key_on_its_port() {
     // a scope outside the site's sections does not compile
     let e = env.deploy(walker("sys/**")).await.unwrap_err();
     assert_eq!(status(&e), StatusCode::Known(Status::InvalidParameter));
-    assert!(e.message.contains("nodes.sub.key_scope"), "{e}");
+    assert!(e.message.contains("nodes.sub: key_scope: "), "{e}");
     env.deploy(walker("downstream/mock/*")).await.unwrap();
     // both points are read in turn: the node's effective key says which
     let mut seen = std::collections::BTreeSet::new();
@@ -1757,7 +1757,7 @@ async fn a_reader_is_a_source_for_the_rights_checks() {
         .unwrap_err();
     assert!(e.message.contains("nodes.l.key"), "{e}");
     let e = env.deploy(wired(Some("sys/**"))).await.unwrap_err();
-    assert!(e.message.contains("nodes.l.path_scope"), "{e}");
+    assert!(e.message.contains("nodes.l: path_scope: "), "{e}");
     // the deployer reads the static path and all of the scope
     let narrow = env.user(
         "user:narrow",

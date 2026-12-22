@@ -52,8 +52,18 @@ pub enum ScopeError {
          (wy/{site}/downstream/…), not {full}"
     )]
     Outside { site: String, full: String },
-    #[error("not a key expression: {0}")]
+    #[error("not a key expression: {}", reason(.0))]
     KeyExpr(#[source] zenoh::Error),
+}
+
+/// What a zenoh error says, without the source file and line it ends with (a path of the
+/// machine that built the broker).
+fn reason(e: &zenoh::Error) -> String {
+    let text = e.to_string();
+    match text.rsplit_once(" at ") {
+        Some((said, at)) if at.contains(".rs:") => said.to_owned(),
+        _ => text,
+    }
 }
 
 /// Why a key from a port is not read.
@@ -69,7 +79,7 @@ pub enum AdmitError {
     NotConcrete(#[source] wyrm_core::keyspace::KeyError),
     #[error("the key is outside this site's downstream, dataflows and storage")]
     OutsideSections,
-    #[error("not a key: {0}")]
+    #[error("not a key: {}", reason(.0))]
     Key(#[source] zenoh::Error),
     /// Holds the scope as the config writes it.
     #[error("the key is outside the scope {0}")]
@@ -105,6 +115,16 @@ impl Scope {
             written: written.to_owned(),
             pattern,
         })
+    }
+
+    /// Whether `written` is a scope of some site: what a node checks by itself, before the
+    /// compiler checks it for the site it runs on.
+    pub fn check(written: &str) -> Result<(), ScopeError> {
+        let site = written
+            .strip_prefix("wy/")
+            .and_then(|r| r.split('/').next())
+            .unwrap_or("<site>");
+        Self::new(site, written).map(|_| ())
     }
 
     /// The scope as a full key expression: what the deployer must read.

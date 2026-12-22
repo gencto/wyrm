@@ -215,6 +215,13 @@ pub enum ConfigError {
     /// A read field (`key`, `path`) and its scope are both left out.
     #[error("{field}: required (or {scope}, with in.{field} wired)")]
     NoReadField { field: String, scope: String },
+    /// The scope `param` is none.
+    #[error("{param}: {error}")]
+    Scope {
+        param: String,
+        #[source]
+        error: crate::scope::ScopeError,
+    },
     #[error("period_ms: at least 10")]
     ShortPeriod,
     #[error("abs or pct: required")]
@@ -662,13 +669,17 @@ pub fn read_fields(ty: &str) -> &'static [(&'static str, &'static str)] {
 /// given (a node with a scope alone reads nothing until its port brings a key).
 pub(crate) fn read_field(cfg: &Map, field: &str, scope: &str) -> Result<(), ConfigError> {
     let key = s(cfg, field)?;
-    if s(cfg, scope)?.is_none() && key.is_none() {
-        return Err(ConfigError::NoReadField {
+    match s(cfg, scope)? {
+        Some(written) => crate::scope::Scope::check(&written).map_err(|error| ConfigError::Scope {
+            param: scope.to_owned(),
+            error,
+        }),
+        None if key.is_none() => Err(ConfigError::NoReadField {
             field: field.to_owned(),
             scope: scope.to_owned(),
-        });
+        }),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// A sample on a parameter's port `in.<p>` (spec 06 0.2.17, ADR 0032 §2 style: the config

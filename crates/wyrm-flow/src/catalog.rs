@@ -1402,6 +1402,7 @@ mod tests {
                 all.entry(x.name.to_owned()).or_insert(match x.ty {
                     ParamTy::Number if x.name == "interval_ms" => Value::UInt(1000),
                     ParamTy::Number => Value::UInt(1),
+                    _ if x.name.ends_with("_scope") => Value::from("downstream/x/**"),
                     ParamTy::Bool => Value::Bool(false),
                     ParamTy::Map => Value::Map(BTreeMap::new()),
                     // a list of records, not of names
