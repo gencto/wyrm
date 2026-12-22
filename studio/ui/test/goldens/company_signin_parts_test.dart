@@ -177,4 +177,81 @@ void main() {
     'the idle lock of an OpenID Connect account',
     (t) => shoot(t, 'unlock_lock_oidc', lockSso()),
   );
+
+  testWidgets(
+    'the idle lock while the sign-in is in the browser: a busy button, '
+    'Open the browser again, Cancel',
+    (t) => shoot(t, 'unlock_lock_oidc_waiting', lockSso(waiting: true)),
+  );
+
+  testWidgets(
+    'password_due of an OpenID Connect account names the days of its method',
+    (t) => shoot(
+      t,
+      'unlock_due_oidc',
+      signIn(
+        unlock: const UnlockData(
+          form: UnlockForm.signedOut,
+          signedOut: SignedOutWhy.passwordDue,
+          method: UnlockMethod.touchId,
+          os: DeviceOs.mac,
+          site: 'plant',
+          user: 'olena.k',
+          role: 'engineer',
+          host: 'plant.corp.example:8446',
+          withStandby: false,
+          down: false,
+          passwordEveryDays: 7,
+          version: '1.0',
+          via: 'Microsoft Entra ID',
+          sso: SsoMethodData(
+            id: 'entra',
+            label: 'Microsoft Entra ID',
+            icon: AppIcon.markMicrosoft,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  testWidgets(
+    'the offer of a device key to a company account: its method, its days',
+    (t) => shoot(
+      t,
+      'unlock_offer_company',
+      signIn(
+        offer: const OfferData(
+          method: UnlockMethod.touchId,
+          os: DeviceOs.mac,
+          biometric: true,
+          site: 'plant',
+          user: 'olena.k',
+          role: 'engineer',
+          maxPerUser: 5,
+          passwordEveryDays: 7,
+          via: 'Microsoft Entra ID',
+        ),
+      ),
+    ),
+  );
+
+  testWidgets(
+    'Account › Security of a company account: the policy line',
+    (t) => shoot(
+      t,
+      'unlock_app_company',
+      security(via: 'Microsoft Entra ID', days: 7),
+    ),
+  );
+
+  testWidgets(
+    'a method of a kind this Studio does not know, under the ways it has',
+    (t) => shoot(
+      t,
+      'sign_in_newer',
+      signIn(
+        data: signInData(SignInStage.methods, newer: const ['Passkeys']),
+      ),
+    ),
+  );
 }
