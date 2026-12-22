@@ -83,8 +83,8 @@ fn step_result(mut r: Record) -> Result<StepResult, DecodeError> {
     })
 }
 
-/// An answer as the task keeps it. What is no text and no option id says nothing, as before
-/// the answer had a type.
+/// An answer as the task keeps it. An item that is no text is left out; an answer of another
+/// shape, which nothing writes, is no answer.
 fn answer(v: Value) -> Said {
     match v {
         Value::Str(w) => Said::Words(w),
