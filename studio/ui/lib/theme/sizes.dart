@@ -125,11 +125,6 @@ abstract final class AppSizes {
   /// The initials of the unlock's account card.
   static const double avatar = 44;
 
-  /// The widest the last-used line of an account card gets (`Touch ID ·
-  /// now · via Microsoft Entra ID`) before it wraps, so the name and the
-  /// host keep their room.
-  static const double accountLast = 140;
-
   /// A person's photo among their identity attributes (ADR 0061).
   static const double attrPhoto = 64;
 

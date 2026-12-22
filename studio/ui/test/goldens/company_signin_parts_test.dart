@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -128,15 +129,20 @@ void main() {
     ),
   );
 
-  UnlockData oidc(UnlockForm form, {FallbackWhy? fallback}) => UnlockData(
+  UnlockData oidc(
+    UnlockForm form, {
+    FallbackWhy? fallback,
+    String user = 'olena.k',
+    String host = 'plant.corp.example:8446',
+  }) => UnlockData(
     form: form,
     fallback: fallback,
     method: UnlockMethod.touchId,
     os: DeviceOs.mac,
     site: 'plant',
-    user: 'olena.k',
+    user: user,
     role: 'engineer',
-    host: 'plant.corp.example:8446',
+    host: host,
     withStandby: false,
     down: false,
     passwordEveryDays: 30,
@@ -160,6 +166,33 @@ void main() {
       'unlock_welcome_oidc',
       signIn(unlock: oidc(UnlockForm.unlock)),
     ),
+  );
+
+  testWidgets(
+    'Welcome back with a long name and host: both wrap, nothing is cut',
+    (t) async {
+      await shoot(
+        t,
+        'unlock_welcome_long',
+        signIn(
+          unlock: oidc(
+            UnlockForm.unlock,
+            user: 'oleksandra.kovalenko-shevchenko@operations.corp.example',
+            host: 'wyrm-gateway-02.plant-kyiv.operations.corp.example:8446',
+          ),
+        ),
+      );
+      for (final text in [
+        find.textContaining('oleksandra', findRichText: true),
+        find.textContaining('wyrm-gateway-02', findRichText: true),
+        find.textContaining('via Microsoft', findRichText: true),
+      ]) {
+        expect(
+          t.renderObject<RenderParagraph>(text.last).didExceedMaxLines,
+          isFalse,
+        );
+      }
+    },
   );
 
   testWidgets(

@@ -440,71 +440,72 @@ class _AccountCard extends StatelessWidget {
               ),
             ),
           ),
+          // The last-used line stands at the right while it fits beside the
+          // name and the host; a longer one (`Touch ID · now · via
+          // Microsoft Entra ID`) goes under them. Which account and which
+          // gateway the key opens is never cut: both wrap.
           Expanded(
-            child: Column(
-              crossAxisAlignment: .start,
-              spacing: 3,
+            child: Wrap(
+              alignment: .spaceBetween,
+              crossAxisAlignment: .center,
+              spacing: AppSpacing.md,
+              runSpacing: AppSpacing.xs,
               children: [
-                Text.rich(
-                  TextSpan(
-                    text: vm.user,
-                    style: TextStyle(
-                      fontSize: FontSizes.lead,
-                      fontWeight: .w600,
-                      color: c.text1,
+                Column(
+                  crossAxisAlignment: .start,
+                  spacing: 3,
+                  children: [
+                    Text.rich(
+                      TextSpan(
+                        text: vm.user,
+                        style: TextStyle(
+                          fontSize: FontSizes.lead,
+                          fontWeight: .w600,
+                          color: c.text1,
+                        ),
+                        children: [
+                          if (vm.role.isNotEmpty)
+                            TextSpan(
+                              text: ' ${vm.role}',
+                              style: TextStyle(
+                                fontWeight: .w400,
+                                color: c.text3,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                    children: [
-                      if (vm.role.isNotEmpty)
-                        TextSpan(
-                          text: ' ${vm.role}',
-                          style: TextStyle(
-                            fontWeight: .w400,
-                            color: c.text3,
+                    Row(
+                      mainAxisSize: .min,
+                      spacing: 6,
+                      children: [
+                        Container(
+                          width: AppSizes.dot,
+                          height: AppSizes.dot,
+                          decoration: BoxDecoration(
+                            color: dot,
+                            shape: BoxShape.circle,
                           ),
                         ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                ),
-                Row(
-                  spacing: 6,
-                  children: [
-                    Container(
-                      width: AppSizes.dot,
-                      height: AppSizes.dot,
-                      decoration: BoxDecoration(
-                        color: dot,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        vm.host,
-                        maxLines: 1,
-                        overflow: .ellipsis,
-                        style: TextStyle(
-                          fontFamily: AppFonts.mono,
-                          fontSize: FontSizes.sm,
-                          color: c.text4,
+                        Flexible(
+                          child: Text(
+                            vm.host,
+                            style: TextStyle(
+                              fontFamily: AppFonts.mono,
+                              fontSize: FontSizes.sm,
+                              color: c.text4,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
+                Text(
+                  vm.last,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+                ),
               ],
-            ),
-          ),
-          // A long line (`Touch ID · now · via Microsoft Entra ID`) wraps
-          // instead of cutting the name and the host down to a few letters.
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: AppSizes.accountLast),
-            child: Text(
-              vm.last,
-              textAlign: .right,
-              maxLines: 2,
-              overflow: .ellipsis,
-              style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
             ),
           ),
         ],
