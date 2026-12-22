@@ -25,5 +25,10 @@ abstract class ActionAnswer with _$ActionAnswer {
     /// lines are the whole answer, row by row, as it came (a file of it is
     /// written from them, nothing is kept twice).
     @Default(IListConst([])) IList<int> rowLines,
+
+    /// The JSON document the answer is (an `export`), to the letter: what
+    /// the `import` of the same node takes. [lines] show it indented.
+    /// Null for every other answer.
+    String? document,
   }) = _ActionAnswer;
 }

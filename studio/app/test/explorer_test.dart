@@ -6,6 +6,8 @@ import 'package:app/connectors/assistant_page_connector.dart';
 import 'package:app/mappers/notice_mappers.dart';
 import 'package:app/mappers/shell_mappers.dart';
 import 'package:app/navigation/go_action.dart';
+import 'package:business/redux/nodes/actions/invoke_node_action.dart';
+import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -391,6 +393,86 @@ void main() {
         File('${dir.path}/plc1-read_registers (2).json').existsSync(),
         isTrue,
       );
+    });
+
+    // The text the broker's own `export` answers (`crates/wyrm-link-sdk`
+    // driver/branch.rs, `crates/wyrm-storage` json.rs), and the shape its
+    // `import` reads: the same text, a string argument or a file.
+    testWidgets('an export saved by Save as… is what import takes', (t) async {
+      final dir = Directory.systemTemp.createTempSync('wyrm-answer');
+      addTearDown(() {
+        directoryPicker = null;
+        dir.deleteSync(recursive: true);
+      });
+      directoryPicker = (_) async => dir.path;
+      const branch =
+          '{"children":[{"kind":"point","name":"temp","params":'
+          '{"addr":10,"poll_s":1.0}}],"driver":"modbus","enabled":true,'
+          '"format":"wyrm-driver-branch/1","kind":"device","name":"plc1",'
+          '"params":{"unit":1}}';
+      const stored = r'{"key":{"$type":"binary","?value":{"$hex":"0102ff"}}}';
+      ActionMeta act([Map<String, ParamMeta> params = const {}]) =>
+          ActionMeta(level: Perm.config, params: params);
+      final app = ExplorerApp();
+      app.api
+        ..metas[ExplorerApp.conn] = NodeMeta(
+          is_: const TText('modbus:conn'),
+          actions: {
+            'export': act(),
+            'import': act({
+              'json': ParamMeta(ty: TypeCode.string, editor: 'textarea'),
+            }),
+          },
+        )
+        ..metas[ExplorerApp.folder] = NodeMeta(
+          actions: {
+            'export': act(),
+            'import': act({
+              'data': ParamMeta(ty: TypeCode.string, editor: 'textarea'),
+              'file': ParamMeta(ty: TypeCode.binary, editor: 'file'),
+            }),
+          },
+        )
+        ..invokes['${ExplorerApp.conn} ▸ export'] = [
+          Value.from({'json': branch}),
+        ]
+        ..invokes['${ExplorerApp.folder} ▸ export'] = [Value.from(stored)];
+      await app.pump(t);
+
+      Future<File> saved(String key, String name) async {
+        await t.runAsync(() async {
+          await app.store.dispatchAndWait(SelectNodeAction(key));
+          await app.store.dispatchAndWait(InvokeNodeAction(key, 'export'));
+        });
+        await app.settle(t);
+        await tab(t, app, 'Actions');
+        await tap(t, app, 'Export');
+        await tap(t, app, 'Save as…');
+        return File('${dir.path}/$name');
+      }
+
+      Map<String, Object?> args() =>
+          app.store.state.changes.table.values.last.args.unlock;
+
+      final device = await saved(ExplorerApp.conn, 'tcp-export.json');
+      expect(device.readAsStringSync(), branch);
+      await tap(t, app, 'Import');
+      await t.enterText(
+        find.byType(TextFormField).last,
+        device.readAsStringSync(),
+      );
+      await tap(t, app, 'Stage');
+      expect(args(), {'json': branch}, reason: 'pasted: it has no file field');
+
+      final folder = await saved(ExplorerApp.folder, 'notes-export.json');
+      expect(folder.readAsStringSync(), stored);
+      await tap(t, app, 'Import');
+      await t.enterText(
+        find.byType(TextFormField).last,
+        folder.readAsStringSync(),
+      );
+      await tap(t, app, 'Stage');
+      expect(args(), {'data': stored});
     });
 
     testWidgets('Save as… that cannot write says so, and leaves the picker '

@@ -11,8 +11,18 @@ import 'pretty_json.dart';
 /// Explorer shows them: a table when they are records (a row that is a map,
 /// or an array of maps), else each row as indented JSON.
 ///
-/// Any answer is one: the rows that are no records are its lines.
+/// Any answer is one: the rows that are no records are its lines. A JSON
+/// document answered as text ([_documentOf]) is shown as what it says.
 ActionAnswer actionAnswerOf(List<Value> rows) {
+  if (_documentOf(rows) case _Document(:final text, :final json)) {
+    final lines = prettyJson(json).split('\n');
+    return ActionAnswer(
+      count: 1,
+      lines: lines.lock,
+      rowLines: [lines.length].lock,
+      document: text,
+    );
+  }
   final records = <Map<String, Value>>[
     for (final r in rows)
       ...switch (r) {
@@ -55,6 +65,41 @@ bool answerSays(List<Value> rows) => rows.any(
   },
 );
 
+/// A JSON object answered as text, and what it says.
+final class _Document {
+  const _Document(this.text, this.json);
+
+  final String text;
+  final Map<String, Object?> json;
+}
+
+/// The document [rows] are: one row that is a JSON object as text (the
+/// storage's `export`), or a map of that text alone under `json` (the
+/// `export` of a driver's node). Null for every other answer.
+_Document? _documentOf(List<Value> rows) {
+  final text = switch (rows) {
+    [VStr(:final v)] => v,
+    [VMap(v: {'json': VStr(:final v)} && final m)] when m.length == 1 => v,
+    _ => null,
+  };
+  if (text == null || !text.trimLeft().startsWith('{')) {
+    return null;
+  }
+  try {
+    return switch (jsonDecode(text)) {
+      final Map<String, Object?> json => _Document(text, json),
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
+}
+
+/// The text of the file `Save as…` writes of [a]: the document it is, to
+/// the letter, so that the `import` beside that `export` takes the file as
+/// it is; else its rows ([answerJson]).
+String answerFileText(ActionAnswer a) => a.document ?? '${answerJson(a)}\n';
+
 /// The answer [a] as the text of a JSON file: the rows as they came, with
 /// nothing cut (a table on screen shows its first 200 records and six
 /// fields; the file has all). One row is that value; several, or none, are
@@ -83,9 +128,9 @@ String answerJson(ActionAnswer a) {
   return out.toString();
 }
 
-/// A field as its JSON line reads it back: bytes in base64.
+/// A field as text; bytes as the JSON line has them.
 String _cell(Value? v) => switch (v) {
   null || VNull() => '',
-  VBytes(:final v) => base64Encode(v),
+  VBytes(:final v) => jsonEncode(jsonOfBytes(v)),
   _ => '${toDart(v)}',
 };

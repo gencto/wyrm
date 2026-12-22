@@ -21,7 +21,7 @@ Decoded<List<String>> issuedTokensOf(List<Value> rows) => decoding(
 
 /// The answer of `sys/links/<id>` ▸ `history`: records `{rev, params}`,
 /// each row one record or an array of them, newest first. `params` is
-/// kept as indented JSON (bytes as base64): Studio shows a revision's
+/// kept as indented JSON (bytes in hex): Studio shows a revision's
 /// parameters as text and reads nothing out of them.
 Decoded<List<LinkRevision>> linkRevisionsOf(List<Value> rows) =>
     decoding('link revision', () {

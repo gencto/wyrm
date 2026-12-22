@@ -159,13 +159,72 @@ void main() {
       expect(jsonDecode(answerJson(a)), rows);
     });
 
-    test('the file says what the lines on screen say, bytes too', () {
+    test('bytes are the hex map the broker storage reads back as bytes, on '
+        'screen and in the file; an array of numbers stays one', () {
+      final raw = VBytes(Uint8List.fromList([1, 2, 255]));
       final a = actionAnswerOf([
         VMap({
-          'raw': VBytes(Uint8List.fromList([1, 2, 3])),
+          'raw': raw,
+          'in': VArray([
+            VMap({'raw': raw}),
+          ]),
+          'numbers': Value.from([1, 2, 255]),
         }),
       ]);
-      expect(answerJson(a), a.lines.join('\n'));
+      expect(answerFileText(a), '${a.lines.join('\n')}\n');
+      expect(jsonDecode(answerFileText(a)), {
+        'raw': {r'$hex': '0102ff'},
+        'in': [
+          {
+            'raw': {r'$hex': '0102ff'},
+          },
+        ],
+        'numbers': [1, 2, 255],
+      });
+      expect(a.rows.single[0], r'{"$hex":"0102ff"}');
+    });
+
+    // What the broker's exports answer (`crates/wyrm-storage` json.rs,
+    // `crates/wyrm-link-sdk` driver/branch.rs): JSON *text*, compact, bare
+    // or as the one entry `json`.
+    const branch =
+        '{"children":[{"kind":"point","params":{"scale":1.0,"k":1e3}}],'
+        '"format":"wyrm-driver-branch/1","kind":"device","name":"plc1"}';
+
+    test('an exported document is itself in the file, to the letter, and '
+        'indented on screen', () {
+      for (final row in [
+        Value.from(branch),
+        Value.from({'json': branch}),
+      ]) {
+        final a = actionAnswerOf([row]);
+        expect(answerFileText(a), branch);
+        expect(a.rows, isEmpty, reason: 'a document is no table');
+        expect(a.count, 1);
+        expect(a.lines.take(4), [
+          '{',
+          '  "children": [',
+          '    {',
+          '      "kind": "point",',
+        ]);
+      }
+    });
+
+    test('a text that is no JSON object, a map with more than the document, '
+        'and several rows stay as they came', () {
+      for (final row in ['done', '[1]', '7', '{broken']) {
+        expect(
+          jsonDecode(answerFileText(actionAnswerOf([Value.from(row)]))),
+          row,
+        );
+      }
+      final more = {'json': branch, 'renamed': 2};
+      expect(
+        jsonDecode(answerFileText(actionAnswerOf([Value.from(more)]))),
+        more,
+      );
+      final two = actionAnswerOf([Value.from(branch), Value.from(branch)]);
+      expect(jsonDecode(answerFileText(two)), [branch, branch]);
     });
   });
 
