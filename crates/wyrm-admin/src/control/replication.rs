@@ -58,6 +58,7 @@ use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
 use wyrm_core::decode::{self, ArgValue, DecodeError, Record};
 use wyrm_state::replicate::records_after;
+use zeroize::Zeroizing;
 
 /// Most records in one answer.
 pub const MAX_RECORDS: usize = 512;
@@ -128,8 +129,11 @@ pub fn replication_key(site: &str) -> String {
 
 /// The key the files travel under: derived from `secrets.key`, which both
 /// brokers hold from the key bundle.
-pub fn file_key(secrets_key: &[u8]) -> [u8; 32] {
-    wyrm_core::hex::sha256_parts(&[b"wyrm-replication-files", secrets_key])
+pub fn file_key(secrets_key: &[u8]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(wyrm_core::hex::sha256_parts(&[
+        b"wyrm-replication-files",
+        secrets_key,
+    ]))
 }
 
 /// One replicated file as listed: its name relative to `data_dir`, length
@@ -934,7 +938,7 @@ pub async fn declare_serving(
 pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
     let prefix = replication_key(&ctl.cfg.site);
     let file_key = match secret::load_or_create_key(&ctl.cfg.data_dir.join("secrets.key")) {
-        Ok(k) => file_key(&k),
+        Ok(k) => Arc::new(file_key(&k)),
         Err(e) => {
             warn!("replication: secrets.key: {e}");
             return;
@@ -963,6 +967,7 @@ pub(super) async fn serve_replication(ctl: Arc<Control>, session: Session) {
         };
         let ctl = ctl.clone();
         let suffix = suffix.to_owned();
+        let file_key = file_key.clone();
         // Reading a WAL or a file is I/O: off the session's thread.
         let value = tokio::task::spawn_blocking(move || ctl.replication_answer(&suffix, &file_key))
             .await

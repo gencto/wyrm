@@ -46,6 +46,7 @@ use wyrm_core::decode::DecodeError;
 use wyrm_core::Value;
 use wyrm_state::replicate::Follower;
 use zenoh::Session;
+use zeroize::Zeroizing;
 
 mod decode;
 use decode::term_of;
@@ -209,9 +210,12 @@ const PAGES_PER_POLL: usize = 20;
 /// primary is back.
 const PRIMARY_CHECK: Duration = Duration::from_secs(5);
 
-fn read_key(path: &Path) -> Option<Vec<u8>> {
-    let text = std::fs::read_to_string(path).ok()?;
-    hex::decode(text.trim()).ok().filter(|k| k.len() == 32)
+fn read_key(path: &Path) -> Option<Zeroizing<Vec<u8>>> {
+    let text = Zeroizing::new(std::fs::read_to_string(path).ok()?);
+    hex::decode(text.trim())
+        .ok()
+        .map(Zeroizing::new)
+        .filter(|k| k.len() == 32)
 }
 
 /// The standby's own certificate (`standby:<site>`) from the site CA.
@@ -1238,12 +1242,12 @@ struct Replicas {
     files: Files,
     stores: Vec<Followed>,
     /// The key the active's files come sealed with.
-    file_key: [u8; 32],
+    file_key: Zeroizing<[u8; 32]>,
 }
 
 impl Replicas {
     /// This host's copies, opened while a daemon that just stepped down lets them go.
-    async fn open(cfg: &Config, file_key: [u8; 32]) -> Result<Self, Error> {
+    async fn open(cfg: &Config, file_key: Zeroizing<[u8; 32]>) -> Result<Self, Error> {
         // A broker that just stepped down may still close its stores for a
         // moment (tasks that outlive its daemon): wait for them.
         let stores = retry_open(|| open_followers(cfg)).await?;
