@@ -13,6 +13,8 @@
 //! Embedded as `Portable<SlackLink>`, as a process (`--features process`) or as a WASM
 //! component (`--features wasm`).
 
+mod decode;
+
 use serde_json::{json, Value as Json};
 use wyrm_messenger::api::{
     parse_json, BlocksShape, Body, Chat, Extra, Fail, Outgoing, Platform, RawMethod, Update,
@@ -75,11 +77,8 @@ pub const SLACK: Platform = Platform {
             || m.contains("edit_window_closed")
     },
     identity: |me| {
-        format!(
-            "{} ({})",
-            me["user"].as_str().unwrap_or(""),
-            me["team"].as_str().unwrap_or("")
-        )
+        let me = decode::me(me);
+        format!("{} ({})", me.user, me.team)
     },
     raw_methods: RAW_METHODS,
     // every Web API param that names a conversation or an account
@@ -240,7 +239,7 @@ pub fn slack(m: &Outgoing) -> (String, Json) {
 
 /// The `ts` of a posted message (Slack names a message by its channel and `ts`).
 fn slack_message_id(reply: &Json) -> Option<String> {
-    reply["ts"].as_str().map(str::to_owned)
+    decode::message_ts(reply)
 }
 
 /// A Slack reply: HTTP 200 with `{ok: true, …}` or `{ok: false, error}`.
@@ -257,13 +256,14 @@ pub fn slack_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
     let Some(j) = parse_json(body) else {
         return Err(Fail::Transient(format!("slack {status}: not JSON")));
     };
-    if j["ok"] == json!(true) {
+    let reply = decode::reply(&j);
+    if reply.ok {
         return Ok(j);
     }
-    let err = j["error"].as_str().unwrap_or("unknown_error").to_owned();
+    let err = reply.error.unwrap_or("unknown_error");
     let msg = format!("slack: {err}");
     use self::SlackError as E;
-    Err(match E::from_name(&err) {
+    Err(match E::from_name(err) {
         Some(
             E::InvalidAuth
             | E::NotAuthed
