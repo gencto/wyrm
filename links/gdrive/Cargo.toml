@@ -24,6 +24,7 @@ name = "wyrm-link-gdrive"
 required-features = ["process"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["ring"] }
 wyrm-link-sdk.workspace = true
 wyrm-filestore.workspace = true

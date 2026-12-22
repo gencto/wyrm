@@ -772,6 +772,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_key_that_is_none_says_which() {
+        let said = |pem: &str| auth::rsa_key(pem).map(|_| ()).unwrap_err().to_string();
+        assert_eq!(
+            said("-----BEGIN PRIVATE KEY-----\n!\n-----END PRIVATE KEY-----"),
+            "not a PEM private key (PKCS#8 'PRIVATE KEY')"
+        );
+        assert_eq!(
+            said("-----BEGIN PRIVATE KEY-----\nMC4=\n-----END PRIVATE KEY-----"),
+            "not an RSA private key of 2048 bits or more"
+        );
+    }
+
+    #[test]
     fn entries_and_ids() {
         assert!(valid_id("1AbC-_x"));
         assert!(!valid_id("a' or 1=1"));

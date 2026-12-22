@@ -24,6 +24,7 @@ name = "wyrm-link-webdav"
 required-features = ["process"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core.workspace = true
 wyrm-link-sdk.workspace = true
 wyrm-filestore.workspace = true

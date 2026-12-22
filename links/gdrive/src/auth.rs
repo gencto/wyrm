@@ -32,9 +32,18 @@ pub enum Grant {
     },
 }
 
+/// A service account's key that is no key ([`rsa_key`]). Nothing of the key is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RsaKeyError {
+    #[error("not a PEM private key (PKCS#8 'PRIVATE KEY')")]
+    Pem,
+    #[error("not an RSA private key of 2048 bits or more")]
+    Rsa,
+}
+
 /// A private key from PEM (`PRIVATE KEY`, PKCS#8) as in a service
 /// account's JSON key. Errors never echo the key.
-pub fn rsa_key(pem: &str) -> Result<RsaKeyPair, String> {
+pub fn rsa_key(pem: &str) -> Result<RsaKeyPair, RsaKeyError> {
     let body: String = pem
         .lines()
         .map(str::trim)
@@ -44,9 +53,8 @@ pub fn rsa_key(pem: &str) -> Result<RsaKeyPair, String> {
         .collect();
     let der = base64::engine::general_purpose::STANDARD
         .decode(body.as_bytes())
-        .map_err(|_| "not a PEM private key (PKCS#8 'PRIVATE KEY')".to_owned())?;
-    RsaKeyPair::from_pkcs8(&der)
-        .map_err(|_| "not an RSA private key of 2048 bits or more".to_owned())
+        .map_err(|_| RsaKeyError::Pem)?;
+    RsaKeyPair::from_pkcs8(&der).map_err(|_| RsaKeyError::Rsa)
 }
 
 pub struct Tokens {
