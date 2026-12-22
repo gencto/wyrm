@@ -10,7 +10,7 @@ values of the tree to OPC UA clients (SCADA, HMI, historians). It runs on the dr
 `restart` / `stop` / `start` actions, the states, polling, read-back writes
 and the quality ladder. The link does the OPC UA part.
 
-Code: `links/opcua` (`wyrm-link-opcua`), on `async-opcua` 0.19 (MPL-2.0;
+Code: `links/opcua` (`wyrm-link-opcua`), on `async-opcua` 0.20 (MPL-2.0;
 its crypto is RustCrypto, so no OpenSSL). Driver name: `opcua`, embedded in
 `wyrmd` or as a process (`wyrmd link opcua`, package `opcua`).
 
@@ -382,6 +382,8 @@ short"): async-opcua answers ActivateSession with an empty server nonce on
 the None policy, while open62541 asks for 32 bytes on every policy. Use a
 signed endpoint for such clients (the server's default); open62541 1.4 and
 the link's own client do not check it.
+That run was on `async-opcua` 0.19; 0.20.1 still answers with the empty
+nonce (read in its code), and the interop tests were not run again on it.
 
 ## 9. Known limits
 
@@ -403,33 +405,13 @@ the link's own client do not check it.
   offered; CA-signed trust chains and CRLs are not checked beyond the
   library (a pin or trust on first use trusts one certificate).
 - The application certificate is not renewed before it expires (10 years).
-- **RUSTSEC-2023-0071 ("Marvin", `rsa` 0.9 under `async-opcua`)**: a
-  timing side channel in RSA decryption; no 0.9 release fixes it. `rsa`
-  0.10 (2026-11-08) fixes it, but `async-opcua` 0.19 has no release on
-  it yet. Where
-  the link uses its private key:
-  - Decryption (the exposed operation): the response to every
-    OpenSecureChannel, on the first open and on every token renewal, in
-    both `sign` and `sign_and_encrypt` (the library decrypts before it
-    checks the signature). Anyone who answers at the endpoint, or a man in
-    the middle, can send ciphertexts, before the server certificate is
-    checked in CreateSession, at one per open (the framework's backoff
-    limits the rate). A trusted server also sets the renewal rate through
-    the token lifetime it grants.
-  - Signatures (not exposed by this advisory): the OpenSecureChannel
-    request, the client signature of CreateSession/ActivateSession, the
-    X.509 user token signature.
-  - Not on the client: the decryption of user tokens is server side (the
-    simulator only).
-
-  What is at stake is the application key, which every connection with
-  the same `application_uri` shares; with it an attacker can act as this
-  client to every server that trusts it. The practical risk is low (remote
-  timing, one query per handshake). Give each trust domain its own
-  `application_uri` (so its own key), or its own `cert_pem`/`key_pem`.
-  Basic128Rsa15 (PKCS#1 v1.5 padding, the classic padding oracle) is not
-  offered. When `cargo audit` or `cargo deny` runs in CI, this advisory
-  needs a tracked ignore with this rationale (neither runs in CI today).
+- Stores written before `async-opcua` 0.20 (2026-12-22) name a certificate
+  file by its common name as it is; 0.20 replaces every character but
+  letters, digits, `_` and `-` with `_`. A certificate kept by trust on
+  first use, or trusted by `trust_client`, under a name with such a
+  character (a space, a dot) is not found after the update: the connection
+  fails as untrusted until the trust is given again. Pins
+  (`server_cert_pem`, `client_certs_pem`) are written again at every open.
 - The bound on one poll is (`request_timeout_ms` + 1 s) per Read request.
   It counts the requests with the server's `MaxNodesPerRead` as the last
   open of that endpoint read it (the framework's `poll_timeout` gets no
