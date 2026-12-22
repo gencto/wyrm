@@ -338,12 +338,14 @@ impl Embed<'_> {
 }
 
 impl Broker {
+    /// `without`: the peer endpoints whose port is in use, not listened on.
     pub async fn start(
         cfg: &Config,
         ctl: &Arc<Control>,
         flows: &Arc<FlowHost>,
         storage: &Arc<wyrm_storage::Store>,
         gateway: Option<&Arc<Gateway>>,
+        without: &[String],
     ) -> Result<Self, Error> {
         let mut plugins = PluginsManager::static_plugins_only();
         plugins.declare_static_plugin::<StoragesPlugin, &str>("storage_manager", true);
@@ -353,7 +355,10 @@ impl Broker {
         // issues the broker's certificates when due (key generation, fsync, the
         // process-wide issue lock): off the runtime's threads
         let zenoh_cfg = {
-            let (cfg, ctl) = (cfg.clone(), Arc::clone(ctl));
+            let (mut cfg, ctl) = (cfg.clone(), Arc::clone(ctl));
+            for ep in [&mut cfg.peers.listen, &mut cfg.peers.enroll] {
+                ep.take_if(|ep| without.contains(ep));
+            }
             tokio::task::spawn_blocking(move || cfg.zenoh_config(&ctl)).await??
         };
         let mut runtime = RuntimeBuilder::new(zenoh_cfg)

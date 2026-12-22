@@ -25,6 +25,8 @@ wyrm_core::name_enum! {
         Certificate => "certificate",
         /// Nodes a restore added to the broker storage.
         Storage => "storage",
+        /// The port of a listener the router started without is free.
+        Listener => "listener",
     }
 }
 

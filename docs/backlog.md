@@ -369,11 +369,14 @@ binary at once, load average about 100).
 - A transport left in a closed runtime (the second defect named in #2898).
   A count of the transports after `Runtime::close` showed one that stayed
   8 s and more. It holds its QUIC endpoint: the next start waited the whole
-  `QUIC_PORT_WAIT` (30 s, the broker absent), then ran without its peer
-  listener, and the downstream broker kept its connection to the dead
+  `QUIC_PORT_WAIT` (30 s, the broker absent), then failed on the port in
+  use (Zenoh tries a listener once), and the downstream broker kept its connection to the dead
   runtime and did not dial again. `Broker::stop` now counts the transports
   after the close and closes the runtime again while one is left
-  (`close_left_transports`).
+  (`close_left_transports`). A port still in use after the wait no longer
+  ends the broker: it serves without `peers.listen` or `peers.enroll` and
+  is rebuilt once the port is free (`port_freed`: checks after 1 s, doubled
+  up to 60 s; a pair with a standby still ends on `peers.listen`).
 - A router that takes the place of one that left. Zenoh sends a router's
   declarations to the *new* children of its routing trees, compared by node
   index (`protocol/network.rs`, `compute_trees`), and the graph gives a free

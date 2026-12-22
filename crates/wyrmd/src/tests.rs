@@ -1263,3 +1263,70 @@ async fn a_request_older_than_the_router_rebuilds_nothing() {
     drop(tx);
     assert!(rebuild_after(&mut asks, built, "s").await.is_none());
 }
+
+/// A server answers a QUIC packet of a version it does not know with the versions it does
+/// (RFC 9000 §6): `true` when one listens on `port`.
+async fn quic_listens(port: u16) -> bool {
+    let mut hello = vec![0u8; 1200];
+    hello[..7].copy_from_slice(&[0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 8, 1]);
+    hello[14] = 8;
+    let s = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    s.send_to(&hello, ("127.0.0.1", port)).await.unwrap();
+    let mut buf = [0u8; 1500];
+    let answer = tokio::time::timeout(Duration::from_millis(500), s.recv_from(&mut buf));
+    matches!(answer.await, Ok(Ok((n, _))) if n > 5 && buf[1..5] == [0; 4])
+}
+
+/// The ports of `peers.listen` and `peers.enroll` are held past the wait: the broker serves
+/// without them, and opens both by itself once they are free.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quic_listener_comes_up_when_its_port_is_free() {
+    let held = ["127.0.0.1:0"; 2].map(|a| std::net::UdpSocket::bind(a).unwrap());
+    let [listen, enroll] = [0, 1].map(|i| held[i].local_addr().unwrap().port());
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .port();
+    let dir = std::env::temp_dir().join(format!("wyrmd-quic-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg = Config::from_json5(&format!(
+        r#"{{ site: "s", data_dir: {dir:?}, listen: ["tcp/127.0.0.1:{tcp}"],
+              scheduler: {{ enabled: false }}, dql: {{ enabled: false }},
+              alarm: {{ enabled: false }},
+              peers: {{ listen: "quic/127.0.0.1:{listen}", enroll: "quic/127.0.0.1:{enroll}" }} }}"#
+    ))
+    .unwrap();
+    let mut d = Daemon::open(cfg, "wyrmd".into()).unwrap();
+    d.quic_port_wait = Duration::from_millis(300);
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut run = tokio::spawn(d.run_until(async {
+        let _ = stopped.await;
+    }));
+    let up = async {
+        while tokio::net::TcpStream::connect(("127.0.0.1", tcp))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! {
+        r = &mut run => panic!("the broker ended: {r:?}"),
+        r = tokio::time::timeout(Duration::from_secs(60), up) => r.expect("serves without them"),
+    }
+    // long enough for a check that finds them held
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!run.is_finished() && !quic_listens(listen).await && !quic_listens(enroll).await);
+    drop(held);
+    let back = async {
+        while !(quic_listens(listen).await && quic_listens(enroll).await) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), back)
+        .await
+        .expect("both listeners are back");
+    stop.send(()).unwrap();
+    run.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

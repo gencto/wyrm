@@ -11,6 +11,8 @@ pub struct Daemon {
     pub(super) storage: Arc<wyrm_storage::Store>,
     pub(super) gateway: Option<Arc<Gateway>>,
     pub(super) reload: tokio::sync::mpsc::UnboundedReceiver<RebuildAsk>,
+    /// [`QUIC_PORT_WAIT`]; a test waits less.
+    pub(super) quic_port_wait: Duration,
 }
 
 /// The control plane's config: its keys (the flow key and the gateway's, at their caps),
@@ -320,6 +322,7 @@ impl Daemon {
             storage,
             gateway,
             reload,
+            quic_port_wait: QUIC_PORT_WAIT,
         })
     }
 
@@ -372,6 +375,9 @@ impl Daemon {
         // Zenoh's `scouting/delay`, 500 ms), so an unasked `reopen` there
         // would undo a `quiesce` taken meanwhile.
         let mut closed = false;
+        // the peer listeners the last router had to do without
+        let mut missing: Vec<String> = Vec::new();
+        let mut check_port = PORT_CHECK_FIRST;
         loop {
             // Every QUIC listener (the peers', the enrollment's and those of
             // `listen`) under one deadline: `STANDBY_HOLD` counts on a single
@@ -383,7 +389,7 @@ impl Daemon {
                 .chain(self.cfg.listen.iter().map(String::as_str))
                 .collect();
             let asked = std::time::Instant::now();
-            let busy = wait_udp_free(&ports, QUIC_PORT_WAIT).await;
+            let busy = wait_udp_free(&ports, self.quic_port_wait).await;
             let waited = asked.elapsed();
             if waited > PORT_WAIT_TOLD {
                 tracing::info!(
@@ -392,27 +398,23 @@ impl Daemon {
                     "waited for the QUIC ports of the router before"
                 );
             }
-            for ep in self
-                .cfg
-                .listen
-                .iter()
-                .filter(|ep| busy.contains(&ep.as_str()))
-            {
+            // A `listen` endpoint in use stays Zenoh's start error. So does the peer
+            // listener of a standby pair: the other host hears this one only there, and
+            // would take over beside a broker that goes on without it.
+            let without: Vec<String> = [
+                peers.listen.as_ref().filter(|_| self.cfg.standby.is_none()),
+                peers.enroll.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|ep| busy.contains(&ep.as_str()))
+            .cloned()
+            .collect();
+            for ep in without.iter().filter(|ep| !missing.contains(ep)) {
                 tracing::warn!(
                     endpoint = %ep,
-                    "QUIC listener port in use: this listener is not served until a restart"
-                );
-            }
-            if let Some(ep) = peers.listen.as_deref().filter(|ep| busy.contains(ep)) {
-                tracing::warn!(
-                    endpoint = %ep,
-                    "QUIC peer port in use: downstream brokers cannot connect until a restart"
-                );
-            }
-            if let Some(ep) = peers.enroll.as_deref().filter(|ep| busy.contains(ep)) {
-                tracing::warn!(
-                    endpoint = %ep,
-                    "QUIC enrollment port in use: downstream brokers cannot enroll until a restart"
+                    "QUIC port in use: downstream brokers cannot use this listener until the port \
+                     is free (it is opened then)"
                 );
             }
             // what is stored by now is in this router
@@ -423,8 +425,16 @@ impl Daemon {
                 &self.flows,
                 &self.storage,
                 self.gateway.as_ref(),
+                &without,
             )
             .await?;
+            for ep in missing.iter().filter(|ep| !without.contains(ep)) {
+                tracing::info!(site = %self.cfg.site, endpoint = %ep, "the QUIC listener is open again");
+            }
+            if without.is_empty() {
+                check_port = PORT_CHECK_FIRST;
+            }
+            missing = without;
             if std::mem::take(&mut closed) {
                 self.ctl.reopen();
             }
@@ -440,6 +450,7 @@ impl Daemon {
                     false
                 }
                 r = rebuild_after(&mut self.reload, built, &self.cfg.site) => r.is_some(),
+                () = port_freed(&missing, &mut check_port, &self.cfg.site) => true,
             };
             // before anything of this router stops: from here on no probe counts
             drop(check);
@@ -495,6 +506,31 @@ pub(super) async fn rebuild_after(
     }
 }
 
+/// The first check of a port in use; doubled per check up to [`PORT_CHECK_MAX`].
+const PORT_CHECK_FIRST: Duration = Duration::from_secs(1);
+const PORT_CHECK_MAX: Duration = Duration::from_secs(60);
+
+/// Ends when the port of one of `missing` is free: the router is rebuilt then, since Zenoh
+/// 1.10 opens listeners only at its start. Never with none missing. The port can be taken
+/// again before the new router has it: `pause` goes on from where it was, so a port that
+/// comes and goes costs a rebuild a minute at most.
+async fn port_freed(missing: &[String], pause: &mut Duration, site: &str) {
+    if missing.is_empty() {
+        return std::future::pending().await;
+    }
+    loop {
+        tokio::time::sleep(*pause).await;
+        *pause = (*pause * 2).min(PORT_CHECK_MAX);
+        for ep in missing {
+            if wait_udp_free(&[ep], Duration::ZERO).await.is_empty() {
+                let reason = Rebuild::Listener.name();
+                tracing::info!(site, reason, endpoint = %ep, "the router has to be rebuilt");
+                return;
+            }
+        }
+    }
+}
+
 /// How long a rebuild keeps the broker away from its peers after the old runtime closed.
 /// A Zenoh 1.10.2 router sends what its routers declared (queryables, subscribers,
 /// liveliness tokens) to the routers that are new in its routing trees, told by their place
@@ -532,8 +568,8 @@ const STANDBY_HOLD_READ: Duration = Duration::from_millis(2500);
 /// whichever endpoints name it. Other protocols, and an endpoint that does not
 /// parse or resolve, are not waited for: the router reports those. The old
 /// runtime's QUIC endpoint keeps a port while its connections drain; Zenoh
-/// 1.10.1 tries a listener once (`listen/timeout_ms` 0), so a busy port would
-/// leave downstream brokers out until the next restart.
+/// 1.10 tries a listener once (`listen/timeout_ms` 0) and a busy port fails the
+/// router's start, so the peer listeners still busy are left out ([`port_freed`]).
 pub(super) async fn wait_udp_free<'a>(endpoints: &[&'a str], max: Duration) -> Vec<&'a str> {
     // only a port in use is waited for: an address the host cannot bind at all (IPv6
     // off, for `localhost`'s `::1`) is the router's to report, at once

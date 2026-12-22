@@ -171,7 +171,12 @@ Notes:
   error (Zenoh tries a listener once); with `Restart=always` the next
   attempt comes a second later, which covers a port the kernel releases
   late after a kill. A port held by another program stays an error in the
-  journal.
+  journal. The QUIC ports of `peers.listen` and `peers.enroll` are the
+  exception: after 30 s of waiting the broker serves without that listener
+  (a warning in the journal), checks the port after 1 s, 2 s … 60 s, and
+  rebuilds its router once it is free (`the QUIC listener is open again`).
+  With a `standby` section a busy `peers.listen` still ends the broker: the
+  other host hears it only there.
 - `wyrmd` as a container: one container per broker, `data_dir` on a volume,
   `restart: unless-stopped` (compose) or a restart policy of the orchestrator,
   `stop_grace_period` of 20 s so SIGTERM has time to flush. The process
