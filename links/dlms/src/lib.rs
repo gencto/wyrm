@@ -1028,6 +1028,21 @@ async fn collect<'a>(t: &'a mut Transport, dev: &Dev) -> Result<&'a push::Image,
     for p in &pushes {
         image.take(p, policy);
     }
+    if let (Line::Listener(l), true) = (&mut t.line, by_title) {
+        let identity = dev.p.identity.trim();
+        for (session, pushes) in l.newcomers(identity).await {
+            let mut proven = false;
+            for p in &pushes {
+                proven |= image.take(p, policy);
+            }
+            // without keys nothing tells the sessions apart: the later one stays
+            if proven || policy.keys.is_none() {
+                l.replace(identity, session);
+            } else {
+                tracing::debug!(%identity, peer = %session.peer, "a later session is not the meter's: closed");
+            }
+        }
+    }
     Ok(image)
 }
 

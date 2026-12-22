@@ -322,7 +322,10 @@ On a connection, a notification belongs to the meter whose
 `identity`. A meter that only pushes: a TCP listener with `identify_by`
 `system_title`, ciphered pushes, `ping_s` 0 (set by the listener on the
 meters it adds), the keys and points given by hand (**Read push setup**
-needs an association).
+needs an association). While such a meter is connected, a later session
+with its system title takes its place only once the meter's keys opened a
+notification of it with a counter that grew; any other is closed. A meter
+without keys keeps the later session.
 
 ## 5. Writes
 

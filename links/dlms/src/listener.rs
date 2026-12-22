@@ -187,6 +187,9 @@ struct Ready {
     session: Session,
 }
 
+/// Later sessions kept of one meter known by its system title.
+const MAX_NEWCOMERS: usize = 4;
+
 /// Aborts the accept task when the listener is dropped (the connection
 /// stopped, was rebuilt or broke): every session's socket closes with it.
 struct Task(tokio::task::JoinHandle<()>);
@@ -208,6 +211,11 @@ pub struct Listener {
     /// Notifications of sessions that closed before a poll took them, by
     /// identity (at most `max_sessions` identities).
     left: HashMap<String, Vec<Pushed>>,
+    /// Later sessions of a meter known by its system title while its first one
+    /// lives: the title is only what the notification says, so none takes the place
+    /// before a device opened its notifications ([`Listener::newcomers`]). At most
+    /// [`MAX_NEWCOMERS`] per identity, `max_sessions` in all.
+    newcomers: HashMap<String, Vec<Dialled>>,
     note: Option<String>,
     _task: Task,
 }
@@ -235,6 +243,7 @@ impl Listener {
             sessions: HashMap::new(),
             wanted: HashSet::new(),
             left: HashMap::new(),
+            newcomers: HashMap::new(),
             note,
             _task: task,
         })
@@ -256,6 +265,38 @@ impl Listener {
         if let Some(d) = self.sessions.remove(identity) {
             self.keep_left(identity, d.session);
         }
+        self.promote();
+    }
+
+    /// The later sessions of `identity`, each with what it was sent (read now): the
+    /// caller opens the notifications with the meter's keys and gives a session that is
+    /// the meter's to [`Listener::replace`]; dropped, it is closed.
+    pub async fn newcomers(&mut self, identity: &str) -> Vec<(Dialled, Vec<Pushed>)> {
+        let mut out = Vec::new();
+        for mut d in self.newcomers.remove(identity).unwrap_or_default() {
+            d.session.drain().await;
+            let pushes = d.session.take_pushes(|_| true);
+            out.push((d, pushes));
+        }
+        out
+    }
+
+    /// `d` is the session of `identity` from now on; the one before it is closed.
+    pub fn replace(&mut self, identity: &str, mut d: Dialled) {
+        d.used = Some(Instant::now());
+        if let Some(old) = self.sessions.insert(identity.to_owned(), d) {
+            self.keep_left(identity, old.session);
+        }
+    }
+
+    /// The first newcomer of every identity without a session takes its place.
+    fn promote(&mut self) {
+        for (identity, waiting) in &mut self.newcomers {
+            if !waiting.is_empty() && !self.sessions.contains_key(identity) {
+                self.sessions.insert(identity.clone(), waiting.remove(0));
+            }
+        }
+        self.newcomers.retain(|_, waiting| !waiting.is_empty());
     }
 
     /// Keep what a closing session of `identity` was sent and no poll took.
@@ -314,9 +355,22 @@ impl Listener {
             }
             keep
         });
+        for (identity, waiting) in &mut self.newcomers {
+            waiting.retain_mut(|d| {
+                let keep =
+                    d.session.dead().is_none() && now.saturating_duration_since(d.came) < within;
+                if !keep {
+                    debug!(%identity, peer = %d.peer, "later meter session closed");
+                    keep_left(left, max, identity, d.session.take_pushes(|_| true));
+                }
+                keep
+            });
+        }
+        self.promote();
     }
 
-    /// Keep a session that came: it replaces one of the same identity, and
+    /// Keep a session that came: it replaces one of the same identity (one known by its
+    /// system title waits until its notifications are opened), and
     /// beyond `max_sessions` the least used other one is closed (one no
     /// device asked for first).
     fn admit(&mut self, r: Ready) {
@@ -330,6 +384,16 @@ impl Listener {
             came: now,
             used,
         };
+        if self.by_title() && used.is_some() && self.sessions.contains_key(&r.identity) {
+            let all: usize = self.newcomers.values().map(Vec::len).sum();
+            let waiting = self.newcomers.entry(r.identity).or_default();
+            if waiting.len() < MAX_NEWCOMERS && all < self.cfg.max_sessions.max(1) {
+                waiting.push(dialled);
+            } else {
+                debug!(peer = %dialled.peer, "too many later sessions of a meter: closed");
+            }
+            return;
+        }
         // a second session of the same meter replaces the first
         if let Some(old) = self.sessions.insert(r.identity.clone(), dialled) {
             self.keep_left(&r.identity, old.session);
@@ -588,11 +652,15 @@ mod tests {
     }
 
     async fn listener(max_sessions: usize) -> Listener {
+        listener_by(max_sessions, IdentifyBy::PeerIp).await
+    }
+
+    async fn listener_by(max_sessions: usize, identify_by: IdentifyBy) -> Listener {
         Listener::bind(ListenCfg {
             host: "127.0.0.1".into(),
             port: 0,
             framing: Framing::Wrapper,
-            identify_by: IdentifyBy::PeerIp,
+            identify_by,
             login: Login {
                 key: crate::session::Key {
                     client: 16,
@@ -651,6 +719,43 @@ mod tests {
         tokio::time::advance(Duration::from_secs(31)).await;
         l.prune();
         assert_eq!(kept(&l), ["a", "c"]);
+    }
+
+    /// A later session with the title of a meter that is there waits until its device
+    /// looked at it, or until the first one ended.
+    #[tokio::test(start_paused = true)]
+    async fn a_later_session_of_a_title_waits() {
+        let mut l = listener_by(4, IdentifyBy::SystemTitle).await;
+        let from = |l: &Listener| l.sessions["a"].peer.port();
+        let mut far = Vec::new();
+        let mut come = |l: &mut Listener, port: u16| {
+            let (mut r, f) = ready("a");
+            r.peer.set_port(port);
+            far.push(f);
+            l.admit(r);
+        };
+        // no device asked for it yet: nothing to prove it with
+        come(&mut l, 1);
+        come(&mut l, 2);
+        assert_eq!(from(&l), 2);
+        assert!(l.route("a").is_some());
+        for port in 3..10 {
+            come(&mut l, port);
+        }
+        assert_eq!((from(&l), l.len()), (2, 1));
+        let mut later = l.newcomers("a").await;
+        assert_eq!(later.len(), MAX_NEWCOMERS);
+        l.replace("a", later.remove(1).0);
+        assert_eq!(from(&l), 4);
+        come(&mut l, 10);
+        l.end("a");
+        assert_eq!(from(&l), 10);
+        // one nobody looks at goes after `identify`
+        assert!(l.route("a").is_some());
+        come(&mut l, 11);
+        tokio::time::advance(Duration::from_secs(31)).await;
+        l.prune();
+        assert_eq!((from(&l), l.newcomers.len()), (10, 0));
     }
 
     /// A session whose stream broke is closed at the next prune.

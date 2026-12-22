@@ -305,22 +305,29 @@ pub struct Image {
 
 impl Image {
     /// Take what came: a notification that cannot be read, or a ciphered
-    /// one whose counter did not grow, is refused and counted.
-    pub fn take(&mut self, pushed: &Pushed, policy: Policy<'_>) {
+    /// one whose counter did not grow, is refused and counted. `true`: the meter's
+    /// keys opened it and its counter grew, so the meter itself sent it.
+    pub fn take(&mut self, pushed: &Pushed, policy: Policy<'_>) -> bool {
         let n = match read(&pushed.apdu, policy) {
             Ok(n) => n,
-            Err(e) => return self.refuse(e.to_string()),
+            Err(e) => {
+                self.refuse(e.to_string());
+                return false;
+            }
         };
+        let proven = n.sealed.is_some();
         if let Some(s) = &n.sealed {
             if self.last_ic.is_some_and(|last| s.ic <= last) {
                 let last = self.last_ic.unwrap_or(0);
-                return self.refuse(CipherError::Replay { got: s.ic, last }.to_string());
+                self.refuse(CipherError::Replay { got: s.ic, last }.to_string());
+                return false;
             }
             self.last_ic = Some(s.ic);
         }
         let setup = n.setup();
         if !self.setups.contains_key(&setup) && self.setups.len() >= MAX_SETUPS {
-            return self.refuse(format!("more than {MAX_SETUPS} push setups"));
+            self.refuse(format!("more than {MAX_SETUPS} push setups"));
+            return proven;
         }
         self.received += 1;
         self.latest = Some(setup);
@@ -331,6 +338,7 @@ impl Image {
                 at_us: pushed.at_us,
             },
         );
+        proven
     }
 
     fn refuse(&mut self, why: String) {

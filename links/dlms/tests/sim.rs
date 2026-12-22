@@ -1722,6 +1722,47 @@ async fn a_meter_that_only_pushes_dials_in_by_its_system_title() {
         h.ctx().last(&energy).map(|s| s.v) == Some(Value::UInt(1_400_000))
     })
     .await;
+    // another session with this title and other keys does not take the place of the
+    // meter's own, which is still there
+    let other = std::sync::Mutex::new(Meter::standard().with_hls([9; 16], [8; 16]));
+    sim::push_once(target, Framing::Wrapper, &other)
+        .await
+        .unwrap();
+    let count = |n: u64| {
+        let (h, name) = (&h, &name);
+        async move {
+            let (_, v, _) = act(h, name, "recent_pushes", map(&[]), Perm::Read).await;
+            field(&v.unwrap(), "refused") == &Value::UInt(n)
+        }
+    };
+    for _ in 0..100 {
+        seen = count(2).await;
+        if seen {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        seen,
+        "the notification of the other session was not refused"
+    );
+    let frame = {
+        let mut m = meter.lock().unwrap();
+        m.push_protection = Some(wyrm_link_dlms::cipher::Protection::AuthenticatedEncrypted);
+        m.set(obis(ENERGY), 2, Data::DoubleLongUnsigned(1_500_000));
+        let apdu = m.notification();
+        let mut f = vec![0, 1, 0, 1, 0, 102];
+        f.extend(u16::try_from(apdu.len()).unwrap().to_be_bytes());
+        f.extend(apdu);
+        f
+    };
+    tokio::io::AsyncWriteExt::write_all(&mut stream, &frame)
+        .await
+        .unwrap();
+    wait("pushed on the stream that stayed", || {
+        h.ctx().last(&energy).map(|s| s.v) == Some(Value::UInt(1_500_000))
+    })
+    .await;
     h.stop().await;
 }
 
