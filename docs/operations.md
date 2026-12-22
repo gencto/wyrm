@@ -315,7 +315,9 @@ the client proves the code to the server. A client (`wyr setup`, through
    is missing or does not verify, stop: send nothing, and say that the
    device is not the one the code belongs to.
 3. Only then send `POST /api/setup {code, user, password}` on a connection
-   that trusts that `ca` alone.
+   that trusts that `ca` alone and whose certificate names the host of the
+   URL or `wyrm-<site>.local`. `wyr setup` takes no other name: with a
+   gateway certificate of your own, use an address the certificate carries.
 4. Pin that `ca` for every later connection.
 
 Without the hash, nobody can make a proof for a CA of their own, so a

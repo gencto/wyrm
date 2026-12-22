@@ -7,7 +7,8 @@
 //!    person typed it ([`wyrm_core::setup::verify_setup_proof`]): only who holds the hash
 //!    of the code can make it, so a proof that verifies names the device's own CA.
 //! 2. That CA is pinned: every later connection trusts it alone (no public roots) and
-//!    checks the certificate against one of its names ([`server_name`]). `/api/info` is
+//!    checks the certificate against the host of the URL, or against the name the gateway
+//!    announces ([`server_name`]). `/api/info` is
 //!    read again over the pinned connection and must carry the same CA.
 //! 3. [`Pending::finish`]: `POST /api/setup {code, user, password}` (CBOR), then a login
 //!    and `GET /api/me` as that user.
@@ -47,8 +48,8 @@ pub enum SetupError {
     /// The proof does not verify with this code and the CA presented.
     #[error("the setup code does not match this device: the code is mistyped, or something between you and the device presents another certificate. Nothing was sent. Check the code and the address, then run wyr setup again")]
     ProofMismatch,
-    /// The certificate names no host to check it against.
-    #[error("the gateway's certificate names no host or address this client can check it against")]
+    /// The certificate names neither the host of the URL nor the announced name.
+    #[error("the gateway's certificate names neither the host of the URL nor wyrm-<site>.local: use a name or an address it carries")]
     NoName,
     /// The pinned connection presented another CA or another proof.
     #[error("the device answered differently over the pinned connection (another CA or proof). Nothing was sent. Run wyr setup again")]
@@ -114,22 +115,20 @@ pub fn ca_fingerprint(der: &[u8]) -> String {
 
 /// The name a certificate of `names` is checked against when the client reached it at
 /// `host` (as in the URL, IPv6 without brackets): `host` itself when the certificate
-/// names it; else `wyrm-<site>.local` (the name the gateway announces); else its first
-/// DNS name; else its first address.
+/// names it; else `wyrm-<site>.local` (the name the gateway announces: a forward, an
+/// address the certificate does not carry). No other name of the list is taken: the setup
+/// code proves the CA, not the list.
 pub fn server_name(host: &str, names: &[String]) -> Option<String> {
     let host = host
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
-    let is_ip = |n: &str| n.parse::<std::net::IpAddr>().is_ok();
     if names.contains(&host) {
         return Some(host);
     }
     names
         .iter()
         .find(|n| n.starts_with("wyrm-") && n.ends_with(".local"))
-        .or_else(|| names.iter().find(|n| !is_ip(n)))
-        .or_else(|| names.first())
         .cloned()
 }
 
@@ -243,7 +242,7 @@ pub async fn begin(url: &str, code: &str) -> Result<Pending, SetupError> {
     }
     let offer = read_offer(&info, code)?;
 
-    // 2. the proven CA alone, and one of the certificate's names
+    // 2. the proven CA alone, and the name to check
     let name = server_name(&bare, &offer.names).ok_or(SetupError::NoName)?;
     let server = rustls::pki_types::ServerName::try_from(name.clone())
         .ok()
@@ -491,9 +490,10 @@ mod tests {
             "wyrm-plant.local"
         );
         let plain: Vec<String> = ["192.168.1.9", "box.lan"].map(String::from).to_vec();
-        assert_eq!(server_name("127.0.0.1", &plain).unwrap(), "box.lan");
+        // no name but those two is taken from the list
+        assert_eq!(server_name("127.0.0.1", &plain), None);
         let only_ip: Vec<String> = ["192.168.1.9".to_owned()].to_vec();
-        assert_eq!(server_name("127.0.0.1", &only_ip).unwrap(), "192.168.1.9");
+        assert_eq!(server_name("127.0.0.1", &only_ip), None);
         assert_eq!(server_name("[::1]", &["::1".to_owned()]).unwrap(), "::1");
         assert_eq!(server_name("127.0.0.1", &[]), None);
     }

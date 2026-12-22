@@ -330,7 +330,7 @@ fn setup_proof_binds_the_presented_ca() {
 
 /// ADR 0051 §3, `wyr setup` (`wyrm_gateway_client::setup`) against a served gateway: the
 /// first `/api/info` is read without trust, its proof checked with the code, the CA pinned
-/// and the certificate checked against one of its names though the client connects to an
+/// and the certificate checked against the announced name though the client connects to an
 /// address the certificate does not carry (127.0.0.1, as through a forward); then the first
 /// admin is made and logs in. A wrong code sends nothing and leaves the setup pending; a
 /// setup taken meanwhile and a broker without one say so.
@@ -338,10 +338,12 @@ fn setup_proof_binds_the_presented_ca() {
 async fn wyr_setup_proves_the_ca_then_makes_the_first_admin() {
     use wyrm_gateway::setup::new_code;
     use wyrm_gateway_client::setup::{begin, SetupError, HASH_TIMEOUT};
+    // the name every gateway announces
+    const NAME: &str = "wyrm-plant.local";
     let dir = std::env::temp_dir().join(format!("wyrm-gateway-setup-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (pem, key, ca) = self_signed(&["localhost"]);
+    let (pem, key, ca) = self_signed(&[NAME]);
     let (cert, key_file) = (dir.join("gw.crt"), dir.join("gw.key"));
     std::fs::write(&cert, &pem).unwrap();
     std::fs::write(&key_file, &key).unwrap();
@@ -369,10 +371,11 @@ async fn wyr_setup_proves_the_ca_then_makes_the_first_admin() {
     ));
     assert!(gw.setup_pending(), "nothing was sent: the setup waits");
 
-    // the code as typed: the CA proven and pinned, checked against `localhost`
+    // the code as typed: the CA proven and pinned, checked against the
+    // announced name
     let pending = begin(&url, &code.to_lowercase()).await.unwrap();
     assert_eq!(pending.offer().ca_der, ca);
-    assert_eq!(pending.name(), "localhost");
+    assert_eq!(pending.name(), NAME);
     // `POST /api/setup` takes the code as typed too (issue #232)
     let admin = pending
         .finish(&code.to_lowercase(), "first", &password, HASH_TIMEOUT)
@@ -389,7 +392,7 @@ async fn wyr_setup_proves_the_ca_then_makes_the_first_admin() {
     // a setup taken between the proof and the request: 409
     let (code2, hash2) = new_code().unwrap();
     let dir2 = dir.join("second");
-    let (pem2, key2, ca2) = self_signed(&["localhost"]);
+    let (pem2, key2, ca2) = self_signed(&[NAME]);
     std::fs::create_dir_all(&dir2).unwrap();
     std::fs::write(dir2.join("gw.crt"), &pem2).unwrap();
     std::fs::write(dir2.join("gw.key"), &key2).unwrap();
