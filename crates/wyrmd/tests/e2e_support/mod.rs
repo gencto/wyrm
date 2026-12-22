@@ -405,10 +405,23 @@ pub async fn install_zip_with(
         ("accept".to_owned(), Value::Bool(accept)),
     ]));
     let t = std::time::Instant::now();
-    let v = c
-        .invoke_one(&format!("wy/{SITE}/sys/links"), "install_zip", args)
-        .await
-        .unwrap();
+    // A broker that is rebuilding its router refuses an install with `busy` and asks for
+    // it again: the refused call installed nothing.
+    let v = eventually(
+        &format!("install_zip {name}: the broker takes it"),
+        60,
+        || async {
+            let r = c
+                .invoke_one(&format!("wy/{SITE}/sys/links"), "install_zip", args.clone())
+                .await;
+            match r {
+                Err(e) if e.is(wyrm_core::Status::Busy) => None,
+                r => Some(r),
+            }
+        },
+    )
+    .await
+    .unwrap();
     eprintln!("install_zip {name} took {:?}", t.elapsed());
     let Some(Value::Map(m)) = v else {
         panic!("result map: {v:?}")

@@ -5,7 +5,6 @@ import 'package:models/block_type.dart';
 import 'package:models/field_id.dart';
 import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
-import 'package:models/flow_edge.dart';
 import 'package:models/flow_frame.dart';
 import 'package:models/library_off.dart';
 import 'package:models/live_value.dart';
@@ -18,6 +17,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../decode/block_config.dart';
 import '../decode/block_def.dart';
+import '../decode/flow_def.dart';
 import '../decode/flow_rows.dart';
 import '../flow_each.dart';
 import 'block_cfg.dart';
@@ -757,12 +757,18 @@ BlockNameProblem? customBlockProblem(FlowDraft d, CustomBlockSpec spec) {
         y: top,
       ),
     ),
+    // An outside end may be the port of one copy (`<instance>/<n>`): the
+    // wire keeps its copy.
     edges: rest.edges.addAll([
       for (final (i, p) in sub.inputs.indexed)
-        FlowEdge.between(p.outside.first, PortEnd(id, spec.inputs[i])),
+        edgeOfEnds(
+          p.outside.first,
+          PortEnd(id, spec.inputs[i]),
+          rest.blocks.get,
+        ),
       for (final (i, p) in sub.outputs.indexed)
         for (final o in p.outside)
-          FlowEdge.between(PortEnd(id, spec.outputs[i]), o),
+          edgeOfEnds(PortEnd(id, spec.outputs[i]), o, rest.blocks.get),
     ]),
   );
   return (withBlockDefs(next, {...blockDefsOf(d), spec.name: def}), id);
@@ -820,13 +826,15 @@ FlowDraft? insideDraftOf(FlowDraft outer, String name) {
             }.lock,
           ),
         ),
+    // A `to` or `from` may name the port of one copy of an instance made
+    // once per item (`<instance>/<n>.<port>`): a wire of that copy.
     edges: d.edges.addAll([
       for (final p in ins)
         for (final e in p.ends)
-          FlowEdge.between(PortEnd(blockInputsId, p.name), e),
+          edgeOfEnds(PortEnd(blockInputsId, p.name), e, d.blocks.get),
       for (final p in outs)
         for (final e in p.ends)
-          FlowEdge.between(e, PortEnd(blockOutputsId, p.name)),
+          edgeOfEnds(e, PortEnd(blockOutputsId, p.name), d.blocks.get),
     ]),
     rest: <String, Object?>{'description': ?read.description}.lock,
     description: read.description,
@@ -929,7 +937,7 @@ BlockDef blockDefOfInside(FlowDraft inner, {int? mark, BlockDef? was}) {
           n,
           ends: [
             for (final e in inner.edges)
-              if (e.from == blockInputsId && e.fromPort == n) e.target,
+              if (e.from == blockInputsId && e.fromPort == n) e.writtenTarget,
           ],
           defaultValue: _given(defaults[n]),
           // A `null` default is none to the inside: kept as it was.
@@ -951,7 +959,7 @@ BlockDef blockDefOfInside(FlowDraft inner, {int? mark, BlockDef? was}) {
           ends: [
             ?inner.edges
                 .where((e) => e.to == blockOutputsId && e.toPort == n)
-                .map((e) => e.source)
+                .map((e) => e.writtenSource)
                 .firstOrNull,
           ],
           description: note(n),

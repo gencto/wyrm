@@ -322,6 +322,11 @@ final class Subflow {
 /// output (one per inside source). Ports are in the order of [d]'s edges
 /// and named after the inside end: the node for `in`/`out`, else the port
 /// (`in.` dropped), with the node in front when two would read alike.
+///
+/// The port of one copy of an instance made once per item (`each`) is an
+/// end of its own, named as a definition names it (`<instance>/<n>`,
+/// [FlowEdge.writtenSource]): two copies that feed the selection are two
+/// inputs, and a wire keeps its copy across the boundary.
 Subflow extractSubflow(FlowDraft d, Set<String> ids) {
   final blocks = d.blocks.removeWhere((id, _) => !ids.contains(id));
   bool inside(String id) => blocks.containsKey(id);
@@ -334,9 +339,9 @@ Subflow extractSubflow(FlowDraft d, Set<String> ids) {
     if (a && b) {
       inner.add(e);
     } else if (b) {
-      ins.putIfAbsent(e.source, () => []).add(e.target);
+      ins.putIfAbsent(e.writtenSource, () => []).add(e.writtenTarget);
     } else if (a) {
-      outs.putIfAbsent(e.source, () => []).add(e.target);
+      outs.putIfAbsent(e.writtenSource, () => []).add(e.writtenTarget);
     }
   }
   String clean(String s) => s.replaceAll(RegExp('[^A-Za-z0-9_]'), '_');

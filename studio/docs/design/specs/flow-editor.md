@@ -383,7 +383,7 @@ Goldens: `flow_action_block`, `flow_action_run`.
 ## 20. Custom blocks (owner requirement 2026-11-09, ADR 0040 §3)
 "We cannot create custom blocks; I see the tab, but…"
 
-- **Create.** `Create custom block…` (the menu of a selection) opens a dialog: `Name` (a free `block<n>` proposed), `Description`, then the ports the selection has — one input per outside source that feeds it, one output per inside field that feeds a block outside (`extractSubflow`) — each with its name in a field and what it is wired to beside it (`← a.out`, `→ mean.in`); an input also has a `default`. Names are `[A-Za-z0-9_]+`, unique among inputs and outputs together, the block's name free in this flow; what is wrong is said in coral and `Create` is off. `Create` replaces the selection by ONE instance (`<name>1`, at the selection's top-left), its wires re-routed to the instance's ports; the definition goes into the flow's `blocks`. One step of the history.
+- **Create.** `Create custom block…` (the menu of a selection) opens a dialog: `Name` (a free `block<n>` proposed), `Description`, then the ports the selection has — one input per outside source that feeds it, one output per inside field that feeds a block outside (`extractSubflow`) — each with its name in a field and what it is wired to beside it (`← a.out`, `→ mean.in`; the port of one copy of an instance with a list as `← j/1.result`, §31); an input also has a `default`. Names are `[A-Za-z0-9_]+`, unique among inputs and outputs together, the block's name free in this flow; what is wrong is said in coral and `Create` is off. `Create` replaces the selection by ONE instance (`<name>1`, at the selection's top-left), its wires re-routed to the instance's ports; the definition goes into the flow's `blocks`. One step of the history.
 - **An instance** draws like a block: the chip `MY` (ember), its id, the block's name on the right; one row per declared input (both ports: a value or a binding; its constant is the instance's `values.<input>`, else the block's `default`) and per declared output; the last row `Open inside`. Live values come from the inner nodes: an input reads the inner input its `to[0]` names, an output the inner output `from`, under `<instance>/<inner>` in the rows of `watch` and `preview`.
 - **Edit.** `Edit custom block` (an instance's menu), `Open inside` (its row, the inspector's button) and `Edit custom block` of a My blocks entry show the block's INSIDE on the same canvas:
   - the path reads `Flows › <flow> › <block>` (each part a link back to its level) with `Back` before it; after it: `<n> instances in this flow · a change here changes them all`;
@@ -606,7 +606,9 @@ Under the rows of an instance of a custom block (`EachSection`).
 
 ### Wires
 
-- The engine refuses an edge from `<instance>.<port>`: Studio never writes one. A wire drawn from an output of the instance reads the copy shown (`<instance>/<n>.<port>`). A wire into an input feeds every copy (`<instance>.<input>`).
+- The engine refuses an edge from `<instance>.<port>`: Studio never writes one. A wire drawn from an output of the instance reads the copy shown (`<instance>/<n>.<port>`); the copy picker of the block chooses it before the wire is drawn. A wire into an input feeds every copy (`<instance>.<input>`) and replaces the wires into that input, those of single copies too.
+- **Inside a custom block** the rule is the same at the boundary. A wire from an output of the instance to `Outputs.<x>` is the output's `from: "<instance>/<n>.<port>"` (the copy shown); a wire from `Inputs.<a>` into the instance is `to: ["<instance>.<input>"]` (every copy). A `to` or `from` that names one copy is read as a wire of that copy (`edgeOfEnds`), drawn as on the flow's own level, and written back the same way (`FlowEdge.writtenSource`, `writtenTarget`).
+- **`Create custom block…`** (§20) keeps the copy. A copy outside the selection that feeds it stays the source of the new instance's input (`<instance>/<n>.<port>` → `<block>1.<input>`); two copies are two inputs, and the dialog names each (`← j/1.result`). A wire from the selection into one copy still feeds that copy alone. When the instance with the list is in the selection, the new block's `to` and `from` name its copies.
 - **A wire stays with its item.** Moving an item numbers the copies again and the wires with them. Removing an item removes the wires of its copy in the same undo step.
 - **A copy not in the list.** A wire that names a copy past the list is drawn in the fault colour with a chip `Copy n`. The section counts such wires and offers `Remove them`. This is the state right after the switch goes on (copy 0, no item yet) and of a definition edited elsewhere.
 
@@ -622,7 +624,6 @@ Under the rows of an instance of a custom block (`EachSection`).
 
 ### Not built
 
-- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one.
-- `Create custom block` from a selection that takes a wire from a copy outside it writes that wire without its copy number.
+- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one. The engine does not need one: a wire into the instance feeds every copy. The canvas also cannot tell the wires of several copies into one input apart: picking the wire up from that input moves the first and removes the others, and unbinding the input removes them all.
 
 Goldens: `flow_each_empty`, `flow_each_filled`, `flow_each_invalid`, `flow_each_canvas`, `flow_progress_popup_copies`. Tests: `business/test/flow_each_test.dart`, `ui/test/each_section_test.dart`, `app/test/flow_each_test.dart`.

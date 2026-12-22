@@ -39,11 +39,16 @@ abstract class FlowEdge with _$FlowEdge {
   /// Where it ends: an input.
   PortEnd get target => PortEnd(to, toPort);
 
+  /// Its ends as a definition names them: the node is `<node>/<copy>` for
+  /// the port of one copy. A custom block's `to` and `from` hold them so.
+  PortEnd get writtenSource => _written(from, fromCopy, fromPort);
+  PortEnd get writtenTarget => _written(to, toCopy, toPort);
+
   /// Its ends as a definition's edge writes them: `<node>.<port>`, or
   /// `<node>/<copy>.<port>` for the port of one copy.
-  String get sourceWire => _wire(from, fromCopy, fromPort);
-  String get targetWire => _wire(to, toCopy, toPort);
+  String get sourceWire => writtenSource.wire;
+  String get targetWire => writtenTarget.wire;
 
-  static String _wire(String node, int? copy, String port) =>
-      copy == null ? '$node.$port' : '$node/$copy.$port';
+  static PortEnd _written(String node, int? copy, String port) =>
+      PortEnd(copy == null ? node : '$node/$copy', port);
 }
