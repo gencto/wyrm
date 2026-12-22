@@ -47,7 +47,8 @@ pub fn restore_control(
     };
     let secrets_key = zeroize::Zeroizing::new(key_bytes);
     // the manifest is authentic: every path, size and digest in it
-    r.manifest()
+    let key = r
+        .manifest()
         .key(None, Some(&secrets_key))
         .map_err(RestoreError::Manifest)?;
     let listed: Vec<String> = r
@@ -80,7 +81,7 @@ pub fn restore_control(
             if !plain_name(file, 128) {
                 return Err(RestoreError::NotWalFile(path.clone()));
             }
-            r.extract(path, &stage.join(name).join(file), None)
+            r.extract(path, &stage.join(name).join(file), Some(&key))
                 .map_err(RestoreError::Backup)?;
             n += 1;
         }

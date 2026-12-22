@@ -1335,7 +1335,7 @@ impl Control {
             .unwrap_or_default()
         {
             if let Some(file) = f.path.strip_prefix("control/state/") {
-                r.extract(&f.path, &scratch.0.join("state").join(file), None)?;
+                r.extract(&f.path, &scratch.0.join("state").join(file), key.as_ref())?;
                 any = true;
             }
         }
@@ -1641,6 +1641,7 @@ impl Staging<'_> {
     /// and must hold every record the backup says it holds.
     fn wals(&mut self, d: &Path, keys: bool) -> Result<(), BrokerRestoreError> {
         let c = self.c;
+        let key = c.key.as_ref();
         let (data, tmp) = (&self.data, self.tmp);
         let state_key_replaced = keys && c.keys_differ.iter().any(|f| f == "state.key");
         for &store in wal_stores() {
@@ -1664,7 +1665,7 @@ impl Staging<'_> {
                 continue;
             }
             for (p, file) in files {
-                self.r.extract(p, &data.join(dir).join(file), None)?;
+                self.r.extract(p, &data.join(dir).join(file), key)?;
             }
             // with the key that will be in place
             let staged_key = data.join(key_file);
@@ -2855,13 +2856,13 @@ mod tests {
         ] {
             let path = crafted_saying(
                 &d,
-                &[(segment, b"", false), (stray, b"x", false)],
+                &[(segment, b"", true), (stray, b"x", true)],
                 &[("state", 0)],
             );
             refused(&path, ControlError::NotSegment { path: stray.into() });
         }
         // the example of the issue: nothing but a file that is no segment
-        let path = crafted(&d, &[("control/state/wal.1", b"records", false)]);
+        let path = crafted(&d, &[("control/state/wal.1", b"records", true)]);
         refused(
             &path,
             ControlError::NotSegment {
@@ -2871,13 +2872,13 @@ mod tests {
         // a control section without the registry
         let path = crafted_saying(
             &d,
-            &[("control/users/wal.00000000000000000001.wyw", b"", false)],
+            &[("control/users/wal.00000000000000000001.wyw", b"", true)],
             &[("users", 0)],
         );
         refused(&path, ControlError::NoRegistry);
         // an empty segment where the backup says the registry has records,
         // and one that does not say
-        let path = crafted_saying(&d, &[(segment, b"", false)], &[("state", 7)]);
+        let path = crafted_saying(&d, &[(segment, b"", true)], &[("state", 7)]);
         refused(
             &path,
             ControlError::Head {
@@ -2886,7 +2887,7 @@ mod tests {
                 found: 0,
             },
         );
-        let path = crafted(&d, &[(segment, b"", false)]);
+        let path = crafted(&d, &[(segment, b"", true)]);
         refused(&path, ControlError::NoHead { store: "state" });
 
         // The staging holds the same for every store it puts in place, with
@@ -2895,8 +2896,8 @@ mod tests {
         let path = crafted_saying(
             &d,
             &[
-                (segment, b"", false),
-                ("control/users/wal.00000000000000000001.wyw", b"", false),
+                (segment, b"", true),
+                ("control/users/wal.00000000000000000001.wyw", b"", true),
             ],
             &[("state", 0), ("users", 3)],
         );

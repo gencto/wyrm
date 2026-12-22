@@ -245,7 +245,8 @@ async fn backup_while_writing() {
         .unwrap()
         .files
     {
-        r.extract(&f.path, &out.join(&f.path), None).unwrap();
+        assert!(f.sealed, "{}", f.path);
+        r.extract(&f.path, &out.join(&f.path), Some(&key)).unwrap();
     }
     let state_key = wyrm_admin::secret::load_or_create_key(&dir.join("state.key")).unwrap();
     let reg: wyrm_state::Store<wyrm_admin::registry::Registry> =

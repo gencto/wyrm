@@ -6,11 +6,11 @@ A broker makes backups of itself and of one link while it runs. Every action is 
 
 A `.wyrm-backup` (broker) or `.wyrm-link` (one link) is a zip. Its first entry is `manifest.json`: `wyrm_backup: 1`, `kind`, `site`, `broker` (version), `created`, `schemas` (registry, users, flows, audit), `sealed`, and `sections[]` with each file's path, size and SHA-256. The format is in `wyrm_admin::backup`.
 
-- Files with secrets are always sealed: everything in `keys`, each link's `secrets`, `token` and `files/**`, and a link backup's `data`. The reader refuses a file that lists one of them as not sealed.
-- Without a passphrase they are sealed for the site (`sealed.how: "broker"`, a key from `secrets.key`). Such a file opens only on a broker that holds this site's keys. Restore points and pre-update backups are made this way.
+- Files with secrets are always sealed: everything in `control` (the users store holds names, groups and password hashes, the audit who did what) and in `keys`, each link's `secrets`, `token` and `files/**`, and a link backup's `data`. The reader refuses a file that lists one of them as not sealed.
+- Without a passphrase they are sealed for the site (`sealed.how: "broker"`, a key from `secrets.key`). Such a file opens only on a broker that holds this site's keys. Restore points and pre-update backups are made this way, and so is every broker backup without a passphrase, whatever its sections are: `control` is in all of them. To restore on a host without this site's keys (also `storage` or `history` alone), make the backup with a passphrase and `keys`.
 - With a passphrase (Argon2id, at least 12 characters) the file opens anywhere. This needs `backups.export_secrets: true` (§1.1).
 - A sealed backup carries a MAC over its whole manifest. The broker opens nothing of it before the key proves the manifest unchanged.
-- A backup with no secret-bearing part is not sealed. Its SHA-256 (`sys/backups/<id>/sha256`) proves it unchanged.
+- A backup with no secret-bearing part (a link's `settings`, `package` and `history`) is not sealed. Its SHA-256 (`sys/backups/<id>/sha256`) proves it unchanged.
 
 ### 1.1 Secrets leave the broker only when the host allows it
 
@@ -19,12 +19,12 @@ A `.wyrm-backup` (broker) or `.wyrm-link` (one link) is a zip. Its first entry i
 | | `export_secrets: false` | `export_secrets: true` |
 |---|---|---|
 | section `keys` | refused | made with a passphrase |
-| a passphrase | refused, the message names the option | seals `keys`, link secrets and private data |
-| link secrets and private data | sealed for the site | sealed for the site, or with the passphrase |
+| a passphrase | refused, the message names the option | seals `control`, `keys`, link secrets and private data |
+| the control plane, link secrets and private data | sealed for the site | sealed for the site, or with the passphrase |
 | everything else | works | works |
 
 - A caller whose authority comes from another site (an upstream with `allow_config`) never gets `keys` or a passphrase-sealed file, whatever the option says. The admin tells such a caller by its token: a limited key signed it.
-- The audit record `backup_create` carries `keys: true|false` and `secrets: true|false`, and the broker logs a warning for a passphrase-sealed backup.
+- The audit record `backup_create` carries `keys: true|false` and `secrets: true|false` (a passphrase seals what holds secrets), and the broker logs a warning for a passphrase-sealed backup.
 - `sys/backups` has the attribute `export_secrets` for UIs.
 - A refusal by these two rules is `permission_denied`, with the reason in the message: `create`, a link's `backup`, `download_part`, and `restore_apply` (§4; `restore_check` only reads the file and refuses nothing by rights). No other argument of the same caller passes. A wrong argument is `invalid_parameter`: `keys` without a passphrase, a short passphrase, keys that differ without `replace_keys`. A denied call is counted and logged as every `permission_denied` of the broker (`refused: …` in `sys ▸ get_log`); the audit journal records what was done, so a refused call of either kind leaves no record there.
 - Secrets a broker makes for a link's identity (its requester key, an agent's signing key) are in no link data of any backup. A link's token is only in `keys`.
@@ -45,7 +45,7 @@ Sections:
 
 | Section | Holds | Consistent because |
 |---|---|---|
-| `control` (always) | the WALs of the registry, the flow store, the gateway users and the audit | each is copied as of one sequence number, checked against its HMAC chain |
+| `control` (always) | the WALs of the registry, the flow store, the gateway users and the audit | each is copied as of one sequence number, checked against its HMAC chain; all sealed |
 | `keys` | the site CA, `state.key`, `secrets.key`, `flows.key`, the gateway keys, the flow signing key, `secrets.bin`, link tokens; all sealed | needs the passphrase |
 | `dataflows` | the flow engine's artifacts; the flow store itself is `control/flows` | content-addressed files |
 | `storage` | the storage tree (`tree.cbor`) and its JSON export | the whole tree at one revision |

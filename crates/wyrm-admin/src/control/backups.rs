@@ -439,7 +439,8 @@ impl Default for BackupConfig {
 
 /// What seals the secrets of a new backup.
 pub enum SealWith {
-    /// No secret goes in: `keys` and link data are refused.
+    /// No passphrase: `keys` is refused, and what holds secrets is sealed for this
+    /// broker (`SealWith::how_for`).
     None,
     Passphrase(Zeroizing<Vec<u8>>),
     /// A key from this broker's `secrets.key`: restore points and
@@ -457,14 +458,17 @@ impl SealWith {
     }
 
     /// How a backup of `chosen` sealed with this is sealed: without a
-    /// passphrase, one that holds link secrets (`links`, `data`) is sealed
-    /// for this site.
+    /// passphrase, one that holds the control-plane stores (every backup of a
+    /// broker) or link secrets (`links`, `data`) is sealed for this site.
     fn how_for(&self, chosen: &[SectionName]) -> How {
         match self {
             SealWith::None
-                if chosen
-                    .iter()
-                    .any(|c| matches!(c, SectionName::Links | SectionName::Data)) =>
+                if chosen.iter().any(|c| {
+                    matches!(
+                        c,
+                        SectionName::Control | SectionName::Links | SectionName::Data
+                    )
+                }) =>
             {
                 How::Broker
             }
@@ -775,7 +779,8 @@ fn backup_detail(id: &str, req: &BackupRequest, chosen: &[SectionName]) -> Strin
         format::section_names(chosen),
         req.seal.how_for(chosen),
         has(SectionName::Keys),
-        exported && (has(SectionName::Keys) || has(SectionName::Links) || has(SectionName::Data)),
+        // every backup of a broker holds the users store
+        exported && (has(SectionName::Control) || has(SectionName::Data)),
         req.history_days
             .map(|d| format!("; history {d} days"))
             .unwrap_or_default()
@@ -1410,7 +1415,8 @@ impl Control {
                     source,
                 }
             })?;
-            let dest = st.dir.join("control").join(name);
+            // the copy is plain: beside the staged files, gone once it is sealed
+            let dest = st.dir.join(".wal").join(name);
             let head = wyrm_state::replicate::copy_to(&src, &key, &dest).map_err(|source| {
                 BackupError::Wal {
                     store: name,
@@ -1422,8 +1428,9 @@ impl Control {
                 let e = e.map_err(|e| FileError::new(&dest, e))?;
                 let file = e.file_name().to_string_lossy().into_owned();
                 s.files
-                    .push(st.direct(&format!("control/{name}/{file}"), e.path(), false)?);
+                    .push(st.sealed_file(&format!("control/{name}/{file}"), &e.path())?);
             }
+            std::fs::remove_dir_all(&dest).map_err(|e| FileError::new(&dest, e))?;
         }
         s.files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(s)

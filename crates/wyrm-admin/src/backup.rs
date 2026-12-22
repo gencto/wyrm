@@ -28,7 +28,8 @@
 //!   The only way to a [`MasterKey`] for reading is [`Manifest::key`], which
 //!   checks that MAC: who holds the key holds an authentic manifest.
 //! * The reader, not the file, says what must be sealed ([`must_be_sealed`]):
-//!   every file of `keys`, a link's `secrets`, `token` and `files/**` in
+//!   every file of `control` (accounts, groups, password hashes, the audit)
+//!   and of `keys`, a link's `secrets`, `token` and `files/**` in
 //!   `links`, and every file of a link backup's `data`. A manifest that
 //!   lists one of them as not sealed is refused.
 //!
@@ -427,7 +428,9 @@ pub enum ReadError {
 }
 
 /// `true` for a path whose file holds secrets and so must be sealed in a
-/// backup of `kind`, whatever its manifest says: all of `keys`; in `links`
+/// backup of `kind`, whatever its manifest says: all of `control` (the users
+/// store holds names, groups and password hashes, the audit who did what) and
+/// of `keys`; in `links`
 /// each link's `secrets`, `token` and `files/**` (its private data); all of
 /// a link backup's `data`. Everything else holds no secret by construction
 /// (`link.cbor` carries no token hash, params are linted at install).
@@ -435,7 +438,7 @@ pub fn must_be_sealed(kind: Kind, path: &str) -> bool {
     let segs: Vec<&str> = path.split('/').collect();
     matches!(
         (kind, segs.as_slice()),
-        (Kind::Broker, ["keys", ..])
+        (Kind::Broker, ["control" | "keys", ..])
             | (Kind::Broker, ["links", _, "secrets" | "token"])
             | (Kind::Broker, ["links", _, "files", ..])
             | (Kind::Link, ["data", ..])
@@ -1736,10 +1739,10 @@ mod tests {
         seal_stream(&key, "keys/pki/ca.key", secret.as_slice(), &mut out).unwrap();
         let sections = vec![
             StagedSection {
-                name: SectionName::Control,
+                name: SectionName::Storage,
                 info: serde_json::Map::from_iter([("lsn".to_owned(), 3.into())]),
                 files: vec![Staged {
-                    path: "control/state/wal.00000000000000000001.wyw".into(),
+                    path: "storage/tree.cbor".into(),
                     source: d.join("wal"),
                     sealed: false,
                     exec: false,
@@ -1777,8 +1780,7 @@ mod tests {
         assert_eq!(r.manifest().sections.len(), 2);
         r.verify(|_, _| {}).unwrap();
         assert_eq!(
-            r.read("control/state/wal.00000000000000000001.wyw")
-                .unwrap(),
+            r.read("storage/tree.cbor").unwrap(),
             b"records records records"
         );
         // the sealed file is not its content, and opens only with the passphrase
@@ -1976,7 +1978,7 @@ mod tests {
     fn signed(sealing: Sealing) -> (Manifest, MasterKey) {
         let (sealed, key) = sealing.start().unwrap();
         let key = key.unwrap();
-        let mut m = manifest_with(&[("control/a", 3, b"abc")]);
+        let mut m = manifest_with(&[("storage/a", 3, b"abc")]);
         m.sealed = sealed;
         m.sealed.mac = key.mac_of(&m).unwrap();
         m.check().unwrap();
@@ -2066,7 +2068,7 @@ mod tests {
         )));
         assert!(changed(edited(&|m| m.sections[0].files[0].size = 4)));
         assert!(changed(edited(
-            &|m| m.sections[0].files[0].path = "control/b".into()
+            &|m| m.sections[0].files[0].path = "storage/b".into()
         )));
         assert!(changed(edited(&|m| m.sections[0].files[0].exec = true)));
         assert!(changed(edited(&|m| m.sections[0].files[0].sealed = true)));
@@ -2095,7 +2097,7 @@ mod tests {
             Err(KeyError::IdHex(_))
         ));
         // and an unsealed one cannot claim to be authenticated
-        let mut plain = manifest_with(&[("control/a", 3, b"abc")]);
+        let mut plain = manifest_with(&[("storage/a", 3, b"abc")]);
         plain.sealed.mac = m.sealed.mac.clone();
         assert!(matches!(
             plain.check(),
@@ -2128,7 +2130,7 @@ mod tests {
     #[test]
     fn sizes_that_overflow_are_refused() {
         // two files whose sizes wrap around to a small sum
-        let mut m = manifest_with(&[("control/a", 3, b"abc"), ("control/b", 3, b"abc")]);
+        let mut m = manifest_with(&[("storage/a", 3, b"abc"), ("storage/b", 3, b"abc")]);
         m.sections[0].files[0].size = u64::MAX;
         m.sections[0].files[1].size = 2;
         assert_eq!(m.size(), u64::MAX, "never a small number");
@@ -2138,16 +2140,16 @@ mod tests {
             Err(ManifestError::FileTooLarge { size: u64::MAX, .. })
         ));
         // within one file's bound each, still more than u64 in all
-        let mut m = manifest_with(&[("control/a", 3, b"abc")]);
+        let mut m = manifest_with(&[("storage/a", 3, b"abc")]);
         m.sections[0].files[0].size = MAX_FILE + 1;
         assert!(matches!(
             m.check(),
-            Err(ManifestError::FileTooLarge { path, size }) if path == "control/a" && size == MAX_FILE + 1
+            Err(ManifestError::FileTooLarge { path, size }) if path == "storage/a" && size == MAX_FILE + 1
         ));
         m.sections[0].files[0].size = MAX_FILE;
         m.check().unwrap();
         // the reader's bound holds for the sum
-        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[("control/a", b"abc")]);
+        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[("storage/a", b"abc")]);
         assert!(matches!(
             Reader::new(Cursor::new(zip), 1 << 30),
             Err(ReadError::OverLimit { size: MAX_FILE, max }) if max == 1 << 30
@@ -2156,7 +2158,8 @@ mod tests {
 
     #[test]
     fn a_secret_file_listed_as_plain_is_refused() {
-        // keys, a link's secrets, token and private files; a link backup's data
+        // the control-plane stores, keys, a link's secrets, token and private
+        // files; a link backup's data
         for (kind, path, secret) in [
             (Kind::Broker, "keys/pki/ca.key", true),
             (Kind::Broker, "keys/secrets.bin", true),
@@ -2167,8 +2170,9 @@ mod tests {
             (
                 Kind::Broker,
                 "control/state/wal.00000000000000000001.wyw",
-                false,
+                true,
             ),
+            (Kind::Broker, "storage/tree.cbor", false),
             (Kind::Broker, "packages/demo/files/bin/run", false),
             (Kind::Link, "data/secrets", true),
             (Kind::Link, "data/files/store/00ff", true),
@@ -2194,17 +2198,14 @@ mod tests {
         let wal = std::fs::read(d.join("wal")).unwrap();
         let zip = zip_of(
             &serde_json::to_vec(&m).unwrap(),
-            &[
-                ("control/state/wal.00000000000000000001.wyw", &wal),
-                ("keys/pki/ca.key", b"forged"),
-            ],
+            &[("storage/tree.cbor", &wal), ("keys/pki/ca.key", b"forged")],
         );
         assert!(matches!(
             Reader::new(Cursor::new(zip), 1 << 30),
             Err(ReadError::Manifest(ManifestError::SecretNotSealed { .. }))
         ));
         // with `how: none` there is no sealed file, so no secret file at all
-        let mut m = manifest_with(&[("control/a", 3, b"abc")]);
+        let mut m = manifest_with(&[("storage/a", 3, b"abc")]);
         m.sections[0].name = SectionName::Keys;
         m.sections[0].files[0].path = "keys/state.key".into();
         assert!(matches!(
@@ -2340,26 +2341,26 @@ mod tests {
     #[test]
     fn paths_that_leave_the_backup_are_refused() {
         use PathFault as F;
-        let deep = format!("control/{}a", "a/".repeat(30));
+        let deep = format!("storage/{}a", "a/".repeat(30));
         let long = "a".repeat(MAX_PATH + 1);
         for (p, fault) in [
             ("", F::Length),
             ("/etc/passwd", F::Segment),
-            ("control/../../x", F::Segment),
-            ("control/./x", F::Segment),
-            ("control//x", F::Segment),
+            ("storage/../../x", F::Segment),
+            ("storage/./x", F::Segment),
+            ("storage//x", F::Segment),
             ("control\\x", F::Character),
             ("c:/x", F::Character),
-            ("control/x\n", F::Character),
+            ("storage/x\n", F::Character),
             ("manifest.json", F::ManifestName),
-            ("control/", F::Segment),
+            ("storage/", F::Segment),
             (deep.as_str(), F::Depth),
             (long.as_str(), F::Length),
         ] {
             let e = check_path(p).unwrap_err();
             assert_eq!((e.path.as_str(), e.fault), (p, fault));
         }
-        assert!(check_path(&format!("control/{}", "a/".repeat(30))).is_err());
+        assert!(check_path(&format!("storage/{}", "a/".repeat(30))).is_err());
         assert!(check_path("links/plc1/data/store/00ff").is_ok());
     }
 
@@ -2397,13 +2398,13 @@ mod tests {
             assert_eq!(s.name.name(), *name);
             assert_eq!(serde_json::to_vec(&s).unwrap(), bytes);
         }
-        let m = manifest_with(&[("control/a", 3, b"abc")]);
+        let m = manifest_with(&[("storage/a", 3, b"abc")]);
         let text = String::from_utf8(serde_json::to_vec(&m).unwrap()).unwrap();
-        assert!(text.contains(r#""name":"control""#), "{text}");
+        assert!(text.contains(r#""name":"storage""#), "{text}");
         let back: Manifest = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_vec(&back).unwrap(), text.as_bytes());
         for bad in ["secrets", "Control", ""] {
-            let other = text.replace(r#""name":"control""#, &format!(r#""name":"{bad}""#));
+            let other = text.replace(r#""name":"storage""#, &format!(r#""name":"{bad}""#));
             let e = serde_json::from_str::<Manifest>(&other).unwrap_err();
             assert!(e.to_string().contains("backup section"), "{bad}: {e}");
         }
@@ -2426,7 +2427,7 @@ mod tests {
             },
             link: None,
             sections: vec![Section {
-                name: SectionName::Control,
+                name: SectionName::Storage,
                 info: Default::default(),
                 files: files
                     .iter()
@@ -2449,12 +2450,12 @@ mod tests {
 
     #[test]
     fn the_reader_refuses_what_the_manifest_does_not_list() {
-        let good = manifest_with(&[("control/a", 3, b"abc")]);
-        let mut r = open(&good, &[("control/a", b"abc")]).unwrap();
+        let good = manifest_with(&[("storage/a", 3, b"abc")]);
+        let mut r = open(&good, &[("storage/a", b"abc")]).unwrap();
         r.verify(|_, _| {}).unwrap();
         // an entry more, an entry less, another name
         assert!(matches!(
-            open(&good, &[("control/a", b"abc"), ("control/b", b"x")]),
+            open(&good, &[("storage/a", b"abc"), ("storage/b", b"x")]),
             Err(ReadError::EntriesAndManifest {
                 entries: 2,
                 listed: 1
@@ -2468,21 +2469,21 @@ mod tests {
             })
         ));
         assert!(matches!(
-            open(&good, &[("control/b", b"abc")]),
-            Err(ReadError::UnlistedEntry { name }) if name == "control/b"
+            open(&good, &[("storage/b", b"abc")]),
+            Err(ReadError::UnlistedEntry { name }) if name == "storage/b"
         ));
         // another size is seen at open, other content at read
         assert!(matches!(
-            open(&good, &[("control/a", b"abcd")]),
-            Err(ReadError::EntryNotAsListed { path, size: 3 }) if path == "control/a"
+            open(&good, &[("storage/a", b"abcd")]),
+            Err(ReadError::EntryNotAsListed { path, size: 3 }) if path == "storage/a"
         ));
-        let mut r = open(&good, &[("control/a", b"abd")]).unwrap();
+        let mut r = open(&good, &[("storage/a", b"abd")]).unwrap();
         assert!(matches!(
             r.verify(|_, _| {}),
-            Err(ReadError::Differs { path }) if path == "control/a"
+            Err(ReadError::Differs { path }) if path == "storage/a"
         ));
         assert!(matches!(
-            r.read("control/a"),
+            r.read("storage/a"),
             Err(ReadError::Differs { .. })
         ));
         // a manifest that is not first, or is not a manifest
@@ -2497,7 +2498,7 @@ mod tests {
         ));
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let opts = zip::write::SimpleFileOptions::default();
-        w.start_file("control/a", opts).unwrap();
+        w.start_file("storage/a", opts).unwrap();
         w.write_all(b"abc").unwrap();
         w.start_file(MANIFEST, opts).unwrap();
         w.write_all(&serde_json::to_vec(&good).unwrap()).unwrap();
@@ -2510,7 +2511,7 @@ mod tests {
         let mut bad = good.clone();
         bad.wyrm_backup = 2;
         assert!(matches!(
-            open(&bad, &[("control/a", b"abc")]),
+            open(&bad, &[("storage/a", b"abc")]),
             Err(ReadError::Manifest(ManifestError::Version { found: 2 }))
         ));
     }
@@ -2522,8 +2523,8 @@ mod tests {
     fn a_small_file_does_not_open_into_a_large_one() {
         // 96 MiB of zeros deflate into a file of about 100 KiB
         let zeros = vec![0u8; 96 << 20];
-        let m = manifest_with(&[("control/a", zeros.len() as u64, &zeros)]);
-        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[("control/a", &zeros)]);
+        let m = manifest_with(&[("storage/a", zeros.len() as u64, &zeros)]);
+        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[("storage/a", &zeros)]);
         assert!(zip.len() < 1 << 20, "{} bytes", zip.len());
         let e = Reader::new(Cursor::new(zip), 1 << 40).err().unwrap();
         assert!(
@@ -2532,8 +2533,8 @@ mod tests {
         );
         // within the slack a compressible file is taken (a fresh redb file)
         let small = vec![0u8; 8 << 20];
-        let m = manifest_with(&[("control/a", small.len() as u64, &small)]);
-        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[("control/a", &small)]);
+        let m = manifest_with(&[("storage/a", small.len() as u64, &small)]);
+        let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[("storage/a", &small)]);
         Reader::new(Cursor::new(zip), 1 << 40).unwrap();
 
         // each part has its own bound, whatever the whole is
@@ -2629,7 +2630,7 @@ mod tests {
 
     #[test]
     fn the_manifest_is_checked() {
-        let ok = manifest_with(&[("control/a", 3, b"abc")]);
+        let ok = manifest_with(&[("storage/a", 3, b"abc")]);
         ok.check().unwrap();
         let with = |f: &dyn Fn(&mut Manifest)| {
             let mut m = ok.clone();
@@ -2653,14 +2654,14 @@ mod tests {
         // a file outside the folder of its section
         assert!(matches!(
             with(&|m| m.sections[0].files[0].path = "keys/a".into()),
-            Err(E::OutsideSection { path, section: SectionName::Control }) if path == "keys/a"
+            Err(E::OutsideSection { path, section: SectionName::Storage }) if path == "keys/a"
         ));
         assert!(matches!(
             with(&|m| m.sections[0].files[0].path = "control".into()),
             Err(E::OutsideSection { .. })
         ));
         assert!(matches!(
-            with(&|m| m.sections[0].files[0].path = "control/../a".into()),
+            with(&|m| m.sections[0].files[0].path = "storage/../a".into()),
             Err(E::Path(PathError {
                 fault: PathFault::Segment,
                 ..
@@ -2679,14 +2680,14 @@ mod tests {
                 let f = m.sections[0].files[0].clone();
                 m.sections[0].files.push(f)
             }),
-            Err(E::PathTwice { path }) if path == "control/a"
+            Err(E::PathTwice { path }) if path == "storage/a"
         ));
         assert!(matches!(
             with(&|m| {
                 let s = m.sections[0].clone();
                 m.sections.push(s)
             }),
-            Err(E::SectionTwice(SectionName::Control))
+            Err(E::SectionTwice(SectionName::Storage))
         ));
         assert!(
             matches!(with(&|m| m.kind = Kind::Link), Err(E::LinkAndKind)),
@@ -2709,7 +2710,7 @@ mod tests {
         assert!(matches!(
             link.check(),
             Err(E::SectionOfOtherKind {
-                section: SectionName::Control,
+                section: SectionName::Storage,
                 kind: Kind::Link
             })
         ));
@@ -2727,7 +2728,7 @@ mod tests {
         let (sealed, _) = Sealing::None.start().unwrap();
         let staged = |path: &str, source: &str| {
             vec![StagedSection {
-                name: SectionName::Control,
+                name: SectionName::Storage,
                 info: Default::default(),
                 files: vec![Staged {
                     path: path.into(),
@@ -2749,7 +2750,7 @@ mod tests {
             Err(WriteError::Manifest(ManifestError::OutsideSection { .. }))
         ));
         assert!(matches!(
-            write(&out, head(sealed), staged("control/a", "none"), None, |_, _| {}),
+            write(&out, head(sealed), staged("storage/a", "none"), None, |_, _| {}),
             Err(WriteError::Io { path, source })
                 if path == d.join("none") && source.kind() == std::io::ErrorKind::NotFound
         ));
@@ -2829,9 +2830,9 @@ mod tests {
         said(
             &M::OutsideSection {
                 path: p(),
-                section: SectionName::Control,
+                section: SectionName::Storage,
             },
-            "manifest: keys/a is not under section control",
+            "manifest: keys/a is not under section storage",
         );
         said(&M::Digest { path: p() }, "manifest: keys/a: sha256");
         said(
@@ -3123,7 +3124,7 @@ mod tests {
     #[test]
     fn io_failures_say_what_failed() {
         let data: &[u8] = b"records records records";
-        let path = "control/state/wal.00000000000000000001.wyw";
+        let path = "storage/tree.cbor";
         let m = manifest_with(&[(path, data.len() as u64, data)]);
         let zip = zip_of(&serde_json::to_vec(&m).unwrap(), &[(path, data)]);
         // where each entry's stored bytes are

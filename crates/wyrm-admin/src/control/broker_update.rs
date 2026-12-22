@@ -2620,7 +2620,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_rollback_restores_what_was_there_and_never_blocks_the_start() {
-        let ctl = super::super::tests::control("broker-update-restore", false, |_| {});
+        let ctl = super::super::tests::control_tweaked("broker-update-restore", |c| {
+            c.backups.export_secrets = true;
+        });
         let d = ctl.cfg.data_dir.clone();
         let pre_update = |seal: SealWith| {
             ctl.backup_now(
@@ -2703,7 +2705,8 @@ mod tests {
         // a backup that is gone, one that was changed (with its hash in
         // update.json changed to match), one that is not sealed for this
         // broker: the old version starts on the state as it is
-        let open = pre_update(SealWith::None);
+        let other = pre_update(SealWith::Passphrase(b"a long passphrase".to_vec().into()));
+        assert_eq!(other.sealed, Some(crate::backup::How::Passphrase));
         let changed = {
             let path = d.join("backups").join(&job.file);
             let mut bytes = std::fs::read(&path).unwrap();
@@ -2723,7 +2726,7 @@ mod tests {
             ("gone", &gone, job.sha256.as_str()),
             ("changed, hash not", &job, job.sha256.as_str()),
             ("changed, hash too", &job, changed.as_str()),
-            ("not sealed", &open, open.sha256.as_str()),
+            ("not sealed for it", &other, other.sha256.as_str()),
         ] {
             std::fs::write(d.join("state/written-by-0.2.0"), b"x").unwrap();
             failed_trial(backup, sha);
