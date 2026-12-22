@@ -14,17 +14,14 @@ mod bson;
 
 use bson::{doc, get, num, Doc, B};
 use std::collections::HashMap;
-use wyrm_core::args::{ArgValue, Fault};
-use wyrm_core::decode::Record;
 use wyrm_core::Value;
-use wyrm_history_sync::http::loopback;
-use wyrm_history_sync::{scram, Map, Row, SyncApp, Target, TargetError};
+use wyrm_history_sync::params::Instead;
+use wyrm_history_sync::{scram, Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::{ConnId, Host};
 
 /// The app: `Portable<MongoSync>` embedded or as a process, `export!(MongoSync)` in WASM.
 pub type MongoSync = SyncApp<Mongo>;
 
-const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 /// The largest server message it reads (MongoDB's own bound is 48 MB).
 const MAX_MESSAGE: usize = 16 << 20;
 const OP_MSG: i32 = 2013;
@@ -43,101 +40,59 @@ struct Cfg {
     ttl_s: Option<i64>,
 }
 
-/// A text param, trimmed; absent, `null` and blank are `None`.
-fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
-    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
-    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
-}
-
-/// A number param; absent is `None`, `null` (no number) is refused.
-fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
-    r.present(key)
-        .map(|mut v| T::from_value(&mut v))
-        .transpose()
-}
-
-/// A true/false param; absent and `null` are `default`.
-fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
-    r.or(key, default).map_err(|e| format!("params.{e}"))
-}
-
 /// A database or collection name MongoDB takes, without `$`, `.`-tricks or NUL.
-fn name(s: &str, what: &str) -> Result<String, String> {
+fn name(s: &str, name: &'static str) -> Result<String, ParamError> {
     if s.is_empty()
         || s.len() > 64
         || !s
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
-        return Err(format!("params.{what}: {s:?}: letters, digits, _ and -"));
+        return Err(ParamError::NotTaken {
+            name,
+            given: s.to_owned(),
+            takes: "letters, digits, _ and -",
+        });
     }
     Ok(s.to_owned())
 }
 
-fn parse(cfg: &Map) -> Result<Cfg, String> {
-    let mut r = Record::of(cfg.clone());
-    let host = text(&mut r, "host")?.ok_or("params.host: the primary or a mongos")?;
-    let port = number::<u16>(&mut r, "port")
-        .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
-        .map_or(Ok(27017), |v| {
-            Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
-        })?;
-    let tls = flag(&mut r, "tls", true)?;
-    let insecure = flag(&mut r, "insecure_plaintext", false)?;
-    if !tls && !loopback(&host) && !insecure {
-        return Err(
-            "params.tls: false sends the password and the data in the clear; only to \
-                    loopback, or with insecure_plaintext"
-                .into(),
-        );
-    }
-    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
-        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
-        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
-            Some(v)
-                .filter(|t| (100..=60_000).contains(t))
-                .ok_or("params.timeout_ms: 100 to 60000")
-        })?;
-    let ttl_s = match number::<f64>(&mut r, "ttl_days")
-        .map_err(|e| format!("params.ttl_days: 0 to 36500 ({e})"))?
-    {
-        None => None,
-        Some(d) => {
-            let d = Some(d)
-                .filter(|d| (0.0..=36_500.0).contains(d))
-                .ok_or("params.ttl_days: 0 to 36500")?;
-            // whole seconds (d ≤ 36 500 days is far below 2^53); 0 days: no expiration
-            let s = wyrm_core::value::whole((d * 86_400.0).round())
-                .map_err(|e| format!("params.ttl_days: {e}"))?;
-            (d > 0.0).then_some(s)
-        }
-    };
+fn parse(cfg: &Map) -> Result<Cfg, ParamError> {
+    let mut p = Params::of(cfg);
+    let host = p.need("host", "the primary or a mongos")?;
+    let port = p.port(27017)?;
+    let tls = p.flag("tls", true)?;
+    p.clear(
+        tls,
+        &host,
+        "tls",
+        "false",
+        "the password and the data",
+        Instead::Loopback,
+    )?;
+    let timeout_ms = p.timeout_ms()?;
+    let ttl_s = p.ttl_days()?;
     let out = Cfg {
         host,
         port,
-        database: name(
-            &text(&mut r, "database")?.ok_or("params.database: the database")?,
-            "database",
-        )?,
+        database: name(&p.need("database", "the database")?, "database")?,
         collection: name(
-            &text(&mut r, "collection")?.unwrap_or_else(|| "wyrm_history".into()),
+            &p.text("collection")?
+                .unwrap_or_else(|| "wyrm_history".into()),
             "collection",
         )?,
-        user: text(&mut r, "user")?,
+        user: p.text("user")?,
         auth_source: name(
-            &text(&mut r, "auth_source")?.unwrap_or_else(|| "admin".into()),
+            &p.text("auth_source")?.unwrap_or_else(|| "admin".into()),
             "auth_source",
         )?,
         tls,
-        ca_pem: text(&mut r, "ca_pem")?,
+        ca_pem: p.text("ca_pem")?,
         timeout_ms,
         ttl_s,
     };
-    // every param is taken above: what is left is no param of the link
-    match r.rest().into_keys().next() {
-        Some(k) => Err(format!("params.{k}: unknown")),
-        None => Ok(out),
-    }
+    p.end()?;
+    Ok(out)
 }
 
 /// A row's value as BSON, or `None` for one a document cannot hold here.
@@ -373,12 +328,12 @@ impl Target for Mongo {
     const KIND: &'static str = "mongodb";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    fn check(cfg: &Map) -> Result<(), String> {
+    fn check(cfg: &Map) -> Result<(), ParamError> {
         parse(cfg).map(|_| ())
     }
 
     fn connect(net: &mut dyn Host, cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError> {
-        let cfg = parse(cfg).map_err(TargetError::Fatal)?;
+        let cfg = parse(cfg).map_err(|e| TargetError::Fatal(e.to_string()))?;
         if cfg.user.is_some() && secret.is_none() {
             return Err(TargetError::Fatal(
                 "mongodb: a user and no password: Set password".into(),

@@ -39,7 +39,7 @@ fn params_are_checked() {
     let with = |k: &str, v: Value| {
         let mut c = cfg(27017, true);
         c.insert(k.into(), v);
-        Mongo::check(&c).unwrap_err()
+        Mongo::check(&c).unwrap_err().to_string()
     };
     // a null number is refused, not read as the default
     assert!(with("port", Value::Null).contains("port"));
@@ -335,4 +335,48 @@ fn data_errors_refuse_rows() {
     assert!(matches!(class(2, "m".into()), TargetError::Refused(_)));
     assert!(matches!(class(13, "m".into()), TargetError::Fatal(_)));
     assert!(matches!(class(91, "m".into()), TargetError::Reconnect(_)));
+}
+
+/// The text an operator reads for each refusal.
+#[test]
+fn refusals_say_what_they_said() {
+    let said = |k: &str, v: Value| {
+        let mut c = cfg(27017, false);
+        match v {
+            Value::Null => c.remove(k),
+            v => c.insert(k.into(), v),
+        };
+        Mongo::check(&c).unwrap_err().to_string()
+    };
+    assert_eq!(
+        said("host", Value::Null),
+        "params.host: the primary or a mongos"
+    );
+    assert_eq!(
+        said("database", Value::Null),
+        "params.database: the database"
+    );
+    assert_eq!(said("port", Value::UInt(0)), "params.port: 1 to 65535");
+    assert_eq!(
+        said("host", Value::from("10.0.0.5")),
+        "params.tls: false sends the password and the data in the clear; only to loopback, or \
+         with insecure_plaintext"
+    );
+    assert_eq!(
+        said("collection", Value::from("a$b")),
+        "params.collection: \"a$b\": letters, digits, _ and -"
+    );
+    assert_eq!(
+        said("auth_source", Value::from("a.b")),
+        "params.auth_source: \"a.b\": letters, digits, _ and -"
+    );
+    assert_eq!(
+        said("ttl_days", Value::Int(-1)),
+        "params.ttl_days: 0 to 36500"
+    );
+    assert_eq!(
+        said("ttl_days", Value::UInt(36_501)),
+        "params.ttl_days: 0 to 36500"
+    );
+    assert_eq!(said("oops", Value::UInt(1)), "params.oops: unknown");
 }

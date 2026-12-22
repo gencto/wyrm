@@ -17,6 +17,7 @@
 
 mod decode;
 pub mod http;
+pub mod params;
 pub mod scram;
 pub mod sigv4;
 #[cfg(any(test, feature = "testkit"))]
@@ -27,6 +28,8 @@ use wyrm_core::decode::DecodeError;
 use wyrm_core::secret::Secret;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
 use wyrm_link_api::{App, AppError, Args, Host, Level, ReqId, TimerId, Who};
+
+pub use params::{ParamError, Params};
 
 pub type Map = BTreeMap<String, Value>;
 
@@ -104,7 +107,7 @@ pub trait Target: Sized {
     const VERSION: &'static str;
     /// Check the target's params before anything connects; an unknown key
     /// is an error naming it.
-    fn check(cfg: &Map) -> Result<(), String>;
+    fn check(cfg: &Map) -> Result<(), ParamError>;
     /// Open and authenticate (TCP or TLS through `net`), with the secret
     /// from ▸ Set password.
     fn connect(net: &mut dyn Host, cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError>;
@@ -461,7 +464,7 @@ impl<T: Target> App for SyncApp<T> {
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError> {
         let (own, cfg) = split(config)?;
-        T::check(&cfg).map_err(bad)?;
+        T::check(&cfg).map_err(|e| bad(e.to_string()))?;
         for (path, about, ty) in [
             (
                 "status",

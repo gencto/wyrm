@@ -14,18 +14,16 @@
 //! `create_table` (true). The password goes in with ▸ Set password.
 
 use std::collections::HashMap;
-use wyrm_core::args::{ArgValue, Fault};
-use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_history_sync::http::loopback;
+use wyrm_history_sync::params::Instead;
 use wyrm_history_sync::scram;
-use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
+use wyrm_history_sync::{Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::{ConnId, Host, Level};
 
 /// The app: `Portable<PgSync>` embedded or as a process, `export!(PgSync)` in WASM.
 pub type PgSync = SyncApp<Pg>;
 
-const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 /// The largest backend message it reads.
 const MAX_MESSAGE: usize = 1 << 20;
 
@@ -43,26 +41,8 @@ struct Cfg {
     create_table: bool,
 }
 
-/// A text param, trimmed; absent, `null` and blank are `None`.
-fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
-    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
-    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
-}
-
-/// A number param; absent is `None`, `null` (no number) is refused.
-fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
-    r.present(key)
-        .map(|mut v| T::from_value(&mut v))
-        .transpose()
-}
-
-/// A true/false param; absent and `null` are `default`.
-fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
-    r.or(key, default).map_err(|e| format!("params.{e}"))
-}
-
 /// `name` or `schema.name`, plain identifiers only, quoted.
-fn table_ident(s: &str) -> Result<String, String> {
+fn table_ident(s: &str) -> Result<String, ParamError> {
     let ok = |p: &str| {
         !p.is_empty()
             && p.len() <= 63
@@ -71,9 +51,11 @@ fn table_ident(s: &str) -> Result<String, String> {
     };
     let parts: Vec<&str> = s.split('.').collect();
     if parts.len() > 2 || !parts.iter().all(|p| ok(p)) {
-        return Err(format!(
-            "params.table: {s:?}: name or schema.name, letters, digits and _"
-        ));
+        return Err(ParamError::NotTaken {
+            name: "table",
+            given: s.to_owned(),
+            takes: "name or schema.name, letters, digits and _",
+        });
     }
     Ok(parts
         .iter()
@@ -82,51 +64,44 @@ fn table_ident(s: &str) -> Result<String, String> {
         .join("."))
 }
 
-fn parse(cfg: &Map) -> Result<Cfg, String> {
-    let mut r = Record::of(cfg.clone());
-    let host = text(&mut r, "host")?.ok_or("params.host: the server")?;
-    let port = number::<u16>(&mut r, "port")
-        .map_err(|e| format!("params.port: 1 to 65535 ({e})"))?
-        .map_or(Ok(5432), |v| {
-            Some(v).filter(|p| *p >= 1).ok_or("params.port: 1 to 65535")
-        })?;
-    let tls = match text(&mut r, "sslmode")?.as_deref() {
+fn parse(cfg: &Map) -> Result<Cfg, ParamError> {
+    let mut p = Params::of(cfg);
+    let host = p.need("host", "the server")?;
+    let port = p.port(5432)?;
+    let tls = match p.text("sslmode")?.as_deref() {
         None | Some("require") => true,
         Some("disable") => false,
-        Some(m) => return Err(format!("params.sslmode: {m:?}: require or disable")),
+        Some(m) => {
+            return Err(ParamError::NotTaken {
+                name: "sslmode",
+                given: m.to_owned(),
+                takes: "require or disable",
+            })
+        }
     };
-    let insecure = flag(&mut r, "insecure_plaintext", false)?;
-    if !tls && !loopback(&host) && !insecure {
-        return Err(
-            "params.sslmode: disable sends the password and the data in the clear; \
-             only to loopback, or with insecure_plaintext"
-                .into(),
-        );
-    }
-    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
-        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
-        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
-            Some(v)
-                .filter(|t| (100..=60_000).contains(t))
-                .ok_or("params.timeout_ms: 100 to 60000")
-        })?;
-    let create_table = flag(&mut r, "create_table", true)?;
+    p.clear(
+        tls,
+        &host,
+        "sslmode",
+        "disable",
+        "the password and the data",
+        Instead::Loopback,
+    )?;
+    let timeout_ms = p.timeout_ms()?;
+    let create_table = p.flag("create_table", true)?;
     let out = Cfg {
         host,
         port,
-        database: text(&mut r, "database")?.ok_or("params.database: the database")?,
-        user: text(&mut r, "user")?.ok_or("params.user: the role")?,
-        table: table_ident(&text(&mut r, "table")?.unwrap_or_else(|| "wyrm_history".into()))?,
+        database: p.need("database", "the database")?,
+        user: p.need("user", "the role")?,
+        table: table_ident(&p.text("table")?.unwrap_or_else(|| "wyrm_history".into()))?,
         tls,
-        ca_pem: text(&mut r, "ca_pem")?,
+        ca_pem: p.text("ca_pem")?,
         timeout_ms,
         create_table,
     };
-    // every param is taken above: what is left is no param of the link
-    match r.rest().into_keys().next() {
-        Some(k) => Err(format!("params.{k}: unknown")),
-        None => Ok(out),
-    }
+    p.end()?;
+    Ok(out)
 }
 
 /// A string literal (`standard_conforming_strings` is on, checked at startup): quotes doubled;
@@ -439,12 +414,12 @@ impl Target for Pg {
     const KIND: &'static str = "postgres";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    fn check(cfg: &Map) -> Result<(), String> {
+    fn check(cfg: &Map) -> Result<(), ParamError> {
         parse(cfg).map(|_| ())
     }
 
     fn connect(net: &mut dyn Host, cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError> {
-        let cfg = parse(cfg).map_err(TargetError::Fatal)?;
+        let cfg = parse(cfg).map_err(|e| TargetError::Fatal(e.to_string()))?;
         let conn = net
             .tcp_connect(&cfg.host, cfg.port, cfg.timeout_ms)
             .map_err(|e| lost(e.msg))?;

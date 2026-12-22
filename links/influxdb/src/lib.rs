@@ -15,17 +15,14 @@
 //! token over `http://` to a host that is not loopback). The token goes in with ▸ Set password.
 //! A row whose value is not a number, a bool or text (or a number that is not finite) is skipped.
 
-use wyrm_core::args::{ArgValue, Fault};
-use wyrm_core::decode::Record;
 use wyrm_core::{Quality, Value};
-use wyrm_history_sync::http::{self, loopback, parse_url, Client};
-use wyrm_history_sync::{Map, Row, SyncApp, Target, TargetError};
+use wyrm_history_sync::http::{self, parse_url, Client};
+use wyrm_history_sync::params::Instead;
+use wyrm_history_sync::{Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::Host;
 
 /// The app: `Portable<InfluxSync>` embedded or as a process, `export!(InfluxSync)` in WASM.
 pub type InfluxSync = SyncApp<Influx>;
-
-const DEFAULT_TIMEOUT_MS: u32 = 10_000;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Cfg {
@@ -40,64 +37,35 @@ struct Cfg {
     timeout_ms: u32,
 }
 
-/// A text param, trimmed; absent, `null` and blank are `None`.
-fn text(r: &mut Record, key: &str) -> Result<Option<String>, String> {
-    let s = r.opt::<String>(key).map_err(|e| format!("params.{e}"))?;
-    Ok(s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
-}
-
-/// A number param; absent is `None`, `null` (no number) is refused.
-fn number<T: ArgValue>(r: &mut Record, key: &str) -> Result<Option<T>, Fault> {
-    r.present(key)
-        .map(|mut v| T::from_value(&mut v))
-        .transpose()
-}
-
-/// A true/false param; absent and `null` are `default`.
-fn flag(r: &mut Record, key: &str, default: bool) -> Result<bool, String> {
-    r.or(key, default).map_err(|e| format!("params.{e}"))
-}
-
-fn parse(cfg: &Map) -> Result<Cfg, String> {
-    let mut r = Record::of(cfg.clone());
-    let url = text(&mut r, "url")?.ok_or("params.url: https://host[:port]")?;
+fn parse(cfg: &Map) -> Result<Cfg, ParamError> {
+    let mut p = Params::of(cfg);
+    let url = p.need("url", "https://host[:port]")?;
     let (tls, host, port, base) = parse_url(&url)?;
-    let insecure = flag(&mut r, "insecure_plaintext", false)?;
-    if !tls && !loopback(&host) && !insecure {
-        return Err(format!(
-            "params.url: {url} sends the token in the clear; use https://, or insecure_plaintext"
-        ));
-    }
-    let timeout_ms = number::<u32>(&mut r, "timeout_ms")
-        .map_err(|e| format!("params.timeout_ms: 100 to 60000 ({e})"))?
-        .map_or(Ok(DEFAULT_TIMEOUT_MS), |v| {
-            Some(v)
-                .filter(|t| (100..=60_000).contains(t))
-                .ok_or("params.timeout_ms: 100 to 60000")
-        })?;
+    p.clear(tls, &host, "url", &url, "the token", Instead::Https)?;
+    let timeout_ms = p.timeout_ms()?;
     let out = Cfg {
         tls,
         host,
         port,
         base,
-        org: text(&mut r, "org")?.ok_or("params.org: the organization")?,
-        bucket: text(&mut r, "bucket")?.ok_or("params.bucket: the bucket")?,
-        measurement: match text(&mut r, "measurement")? {
+        org: p.need("org", "the organization")?,
+        bucket: p.need("bucket", "the bucket")?,
+        measurement: match p.text("measurement")? {
             None => "wyrm".into(),
             // `#` makes every line a comment (written as nothing, then purged); `_` is reserved
-            Some(m) if m.is_empty() || m.starts_with(['#', '_']) => {
-                return Err("params.measurement: not empty, not starting with # or _".into())
+            Some(m) if m.starts_with(['#', '_']) => {
+                return Err(ParamError::Rule {
+                    name: "measurement",
+                    rule: "not empty, not starting with # or _",
+                })
             }
             Some(m) => m,
         },
-        ca_pem: text(&mut r, "ca_pem")?,
+        ca_pem: p.text("ca_pem")?,
         timeout_ms,
     };
-    // every param is taken above: what is left is no param of the link
-    match r.rest().into_keys().next() {
-        Some(k) => Err(format!("params.{k}: unknown")),
-        None => Ok(out),
-    }
+    p.end()?;
+    Ok(out)
 }
 
 /// Line protocol escapes: `,` and space in a measurement; also `=` in a tag.
@@ -198,12 +166,12 @@ impl Target for Influx {
     const KIND: &'static str = "influxdb";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    fn check(cfg: &Map) -> Result<(), String> {
+    fn check(cfg: &Map) -> Result<(), ParamError> {
         parse(cfg).map(|_| ())
     }
 
     fn connect(net: &mut dyn Host, cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError> {
-        let cfg = parse(cfg).map_err(TargetError::Fatal)?;
+        let cfg = parse(cfg).map_err(|e| TargetError::Fatal(e.to_string()))?;
         let mut http = Client::new(
             cfg.tls,
             cfg.host.clone(),

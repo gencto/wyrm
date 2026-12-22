@@ -112,11 +112,10 @@ struct FakeTarget;
 impl Target for FakeTarget {
     const KIND: &'static str = "fake";
     const VERSION: &'static str = "0";
-    fn check(cfg: &Map) -> Result<(), String> {
-        match cfg.keys().find(|k| *k != "url") {
-            Some(k) => Err(format!("params.{k}: unknown")),
-            None => Ok(()),
-        }
+    fn check(cfg: &Map) -> Result<(), ParamError> {
+        let mut p = Params::of(cfg);
+        p.text("url")?;
+        p.end()
     }
     fn connect(_net: &mut dyn Host, _cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError> {
         let s = seen();

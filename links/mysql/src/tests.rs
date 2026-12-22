@@ -32,7 +32,7 @@ fn params_are_checked() {
     let with = |k: &str, v: Value| {
         let mut c = cfg(3306);
         c.insert(k.into(), v);
-        My::check(&c).unwrap_err()
+        My::check(&c).unwrap_err().to_string()
     };
     // a null number is refused, not read as the default
     assert!(with("port", Value::Null).contains("port"));
@@ -320,4 +320,42 @@ fn nothing_in_the_clear_passes_for_tls() {
 #[test]
 fn max_packet_field_is_max_packet() {
     assert_eq!(u32::from_le_bytes(MAX_PACKET_LE) as usize, MAX_PACKET);
+}
+
+/// The text an operator reads for each refusal.
+#[test]
+fn refusals_say_what_they_said() {
+    let said = |k: &str, v: Value| {
+        let mut c = cfg(3306);
+        match v {
+            Value::Null => c.remove(k),
+            v => c.insert(k.into(), v),
+        };
+        My::check(&c).unwrap_err().to_string()
+    };
+    assert_eq!(said("host", Value::Null), "params.host: the server");
+    assert_eq!(
+        said("database", Value::Null),
+        "params.database: the database"
+    );
+    assert_eq!(said("user", Value::Null), "params.user: the user");
+    assert_eq!(said("port", Value::UInt(0)), "params.port: 1 to 65535");
+    assert_eq!(
+        said("ssl", Value::from("prefer")),
+        "params.ssl: \"prefer\": require or disable"
+    );
+    assert_eq!(
+        said("host", Value::from("10.0.0.5")),
+        "params.ssl: disable sends the data in the clear; only to loopback, or with \
+         insecure_plaintext"
+    );
+    assert_eq!(
+        said("database", Value::from("a-b")),
+        "params.database: \"a-b\": letters, digits and _"
+    );
+    assert_eq!(
+        said("table", Value::from("a b")),
+        "params.table: \"a b\": letters, digits and _"
+    );
+    assert_eq!(said("oops", Value::UInt(1)), "params.oops: unknown");
 }
