@@ -21,7 +21,7 @@
   "connector-lines": {
     "app/lib/connectors/access_page_connector.dart": 94,
     "app/lib/connectors/assistant_page_connector.dart": 397,
-    "app/lib/connectors/explorer_page_connector.dart": 309,
+    "app/lib/connectors/explorer_page_connector.dart": 308,
     "app/lib/connectors/flow_editor_page_connector.dart": 341,
     "app/lib/connectors/flow_pipeline_connector.dart": 70,
     "app/lib/connectors/flow_row_bar_connector.dart": 44,

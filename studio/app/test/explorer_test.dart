@@ -7,6 +7,7 @@ import 'package:app/mappers/notice_mappers.dart';
 import 'package:app/mappers/shell_mappers.dart';
 import 'package:app/navigation/go_action.dart';
 import 'package:business/redux/nodes/actions/invoke_node_action.dart';
+import 'package:business/redux/nodes/actions/pick_node_action_action.dart';
 import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
@@ -19,6 +20,7 @@ import 'package:models/notice_kind.dart';
 import 'package:models/studio_notice.dart';
 import 'package:ui/buttons/segmented_tabs.dart';
 import 'package:ui/charts/trend.dart';
+import 'package:ui/containers/action_card.dart';
 import 'package:ui/forms/action_form.dart';
 import 'package:ui/indicators/arc_spinner.dart';
 import 'package:ui/models/tone.dart';
@@ -321,10 +323,9 @@ void main() {
       await app.pump(t);
       await tap(t, app, 'plc1');
       await tap(t, app, 'Ping');
-      expect(
-        [for (final c in app.calls('invoke')) '${c.key} ▸ ${c.action}'],
-        contains('${ExplorerApp.dev} ▸ ping'),
-      );
+      expect([
+        for (final c in app.calls('invoke')) '${c.key} ▸ ${c.action}',
+      ], contains('${ExplorerApp.dev} ▸ ping'));
       await tab(t, app, 'Actions');
       await tap(t, app, 'Add point');
       await t.enterText(
@@ -393,6 +394,51 @@ void main() {
         File('${dir.path}/plc1-read_registers (2).json').existsSync(),
         isTrue,
       );
+    });
+
+    testWidgets("a point's action runs from the Actions tab and shows its "
+        'answer there; the node keeps its own', (t) async {
+      final app = ExplorerApp();
+      final temp = app.api.metas[ExplorerApp.temp]!;
+      temp.actions!['read'] = ActionMeta(level: Perm.read);
+      temp.actions!['ping'] = ActionMeta(level: Perm.write);
+      app.api
+        ..invokes['${ExplorerApp.temp} ▸ read'] = [
+          Value.from({'raw': 215}),
+        ]
+        ..invokes['${ExplorerApp.temp} ▸ ping'] = [
+          Value.from({'from': 'the point'}),
+        ];
+      await app.pump(t);
+      await tap(t, app, 'plc1');
+      await tap(t, app, 'temp');
+      await tab(t, app, 'Actions');
+      expect(text('Actions of temp'), findsOneWidget);
+      expect(text('Actions of plc1'), findsOneWidget);
+
+      await tap(t, app, 'Read');
+      expect(text('…/temp/~act/read'), findsOneWidget);
+      await tap(t, app, 'Run now');
+      expect(
+        [
+          for (final c in app.calls('invoke'))
+            if (c.action == 'read') c.key,
+        ],
+        [ExplorerApp.temp],
+      );
+      expect(text('Result · Read'), findsOneWidget);
+      expect(text('215'), findsOneWidget);
+
+      // The node has a `ping` of its own: each runs and answers for itself.
+      final cards = find.byWidgetPredicate((w) => w is ActionCard);
+      await t.tap(find.descendant(of: cards, matching: text('Ping')).first);
+      await app.settle(t);
+      await tap(t, app, 'Run now');
+      expect(text('the point'), findsOneWidget);
+      app.store.dispatchSync(PickNodeActionAction('ping'));
+      await app.settle(t);
+      expect(text('…/plc1/~act/ping'), findsOneWidget);
+      expect(text('the point'), findsNothing);
     });
 
     // The text the broker's own `export` answers (`crates/wyrm-link-sdk`
@@ -726,10 +772,7 @@ void main() {
       expect(trendOf(ExplorerApp.temp), findsOneWidget);
       expect(trendOf(ExplorerApp.mode), findsNothing);
       expect(trendOf(ExplorerApp.alarm), findsNothing);
-      expect(
-        find.bySemanticsLabel('Open the history of temp'),
-        findsOneWidget,
-      );
+      expect(find.bySemanticsLabel('Open the history of temp'), findsOneWidget);
       // its own label above: the tooltip adds none to the semantics, so it
       // is found as the widget it is (`byTooltip` reads the semantics)
       expect(
@@ -792,10 +835,7 @@ void main() {
       await app.pump(t);
       await tap(t, app, 'tcp');
       await tab(t, app, 'History');
-      expect(
-        find.byKey(const ValueKey('no-recorded-points')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('no-recorded-points')), findsOneWidget);
       expect(
         text('The historian records no value of this node.'),
         findsOneWidget,

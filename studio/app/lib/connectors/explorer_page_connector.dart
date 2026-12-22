@@ -19,7 +19,6 @@ import 'package:business/redux/nodes/actions/rewatch_explorer_action.dart';
 import 'package:business/redux/nodes/actions/run_explorer_command_action.dart';
 import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:business/redux/nodes/actions/select_point_action.dart';
-import 'package:business/redux/nodes/actions/set_action_action.dart';
 import 'package:business/redux/nodes/actions/set_history_window_action.dart';
 import 'package:business/redux/nodes/actions/set_point_filter_action.dart';
 import 'package:business/redux/nodes/actions/set_tree_filter_action.dart';
@@ -198,7 +197,7 @@ class _Factory extends VmFactory<AppState, ExplorerPageConnector, _Vm>
       },
       onToggleAssistant: () => dispatchSync(SetDrawerAction.toggle()),
       onTab: (t) => dispatch(OpenExplorerTabAction(t.tab)),
-      onAction: (a) => dispatchSync(SetActionAction(a)),
+      onAction: (a) => dispatchSync(a.picked),
       onHistoryRange: (r) => dispatch(PickHistoryRangeAction(r.range)),
       onTrendWindow: (w) => dispatchSync(ZoomHistoryAction(w.start, w.end)),
       onTrendReset: () => dispatchSync(SetHistoryWindowAction(null)),
@@ -293,7 +292,7 @@ class _Vm extends Vm {
   final VoidCallback? onCopyValue;
   final VoidCallback onToggleAssistant;
   final ValueChanged<ExplorerTabTag> onTab;
-  final ValueChanged<String?> onAction;
+  final ValueChanged<ActionPicked> onAction;
   final ValueChanged<HistoryRangeTag> onHistoryRange;
   final ValueChanged<TrendWindow> onTrendWindow;
   final VoidCallback onTrendReset;

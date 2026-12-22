@@ -307,15 +307,38 @@ final class ChildNodeRowVm extends ChildRowVm {
   List<Object?> get props => [key, name, display, selected, kind];
 }
 
+/// An action card tapped: [action] of the selected node, or ([onPoint]) of
+/// the point in the inspector; null: the picked one is closed.
+final class ActionPicked extends Equatable {
+  const ActionPicked(this.action, {this.onPoint = false});
+
+  final String? action;
+  final bool onPoint;
+
+  @override
+  List<Object?> get props => [action, onPoint];
+}
+
 /// A group of action cards: Configure · staged, or Operate · runs now.
 final class ActionCardGroupVm extends Equatable {
-  const ActionCardGroupVm({required this.staged, required this.cards});
+  const ActionCardGroupVm({
+    required this.staged,
+    required this.cards,
+    this.of,
+    this.onPoint = false,
+  });
 
+  /// The cards are those of the point in the inspector.
+  final bool onPoint;
+
+  /// The name of the point or the node the groups from here on belong to,
+  /// said over the group: only while both are on the tab.
+  final String? of;
   final bool staged;
   final List<ActionCardVm> cards;
 
   @override
-  List<Object?> get props => [staged, cards];
+  List<Object?> get props => [staged, cards, of, onPoint];
 }
 
 /// The answer of the last run of an action.
@@ -326,7 +349,11 @@ final class ResultVm extends Equatable {
     this.columns = const [],
     this.rows = const [],
     this.lines = const [],
+    this.onPoint = false,
   });
+
+  /// It is the answer of the point in the inspector: under its cards.
+  final bool onPoint;
 
   /// The action's label.
   final String action;
@@ -342,7 +369,7 @@ final class ResultVm extends Equatable {
   final List<String> lines;
 
   @override
-  List<Object?> get props => [action, count, columns, rows, lines];
+  List<Object?> get props => [action, count, columns, rows, lines, onPoint];
 }
 
 /// One row of the History tab.

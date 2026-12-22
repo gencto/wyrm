@@ -328,25 +328,7 @@ ExplorerShown _shownOf(
         : const IListConst([]),
     children: [for (final c in x.childRows) c.vm].lock,
     params: [for (final s in x.params) s.vm].lock,
-    actionGroups: [
-      for (final ExplorerActionGroup(:staged, :cards) in x.actionGroups)
-        if (cards.isNotEmpty)
-          ActionCardGroupVm(
-            staged: staged,
-            cards: [
-              for (final c in cards)
-                ActionCardVm(
-                  id: c.action.name,
-                  title: c.title,
-                  level: c.action.level.access,
-                  params: c.action.params.length,
-                  result: c.action.result,
-                  selected: c.selected,
-                  disabled: c.reach.disabled(),
-                ),
-            ],
-          ),
-    ].lock,
+    actionGroups: _actionGroups(x),
     result: switch (answer) {
       final a? => ResultVm(
         action: a.title,
@@ -354,6 +336,7 @@ ExplorerShown _shownOf(
         columns: a.columns,
         rows: [for (final row in a.answer.rows) row.unlock],
         lines: a.answer.lines.unlock,
+        onPoint: a.onPoint,
       ),
       null => null,
     },
@@ -390,6 +373,37 @@ ExplorerShown _shownOf(
     panelWidths: WorkspacePanels.explorer.widths(r.panels.widths),
     viewer: x.viewer?.vm,
   );
+}
+
+/// The cards of the Actions tab. With a point's cards on it, the first group
+/// of the point and the first of the node say whose they are.
+IList<ActionCardGroupVm> _actionGroups(ExplorerView x) {
+  final groups = [
+    for (final g in x.actionGroups)
+      if (g.cards.isNotEmpty) g,
+  ];
+  final both = groups.any((g) => g.onPoint);
+  final named = <String>{};
+  return [
+    for (final g in groups)
+      ActionCardGroupVm(
+        staged: g.staged,
+        onPoint: g.onPoint,
+        of: both && named.add(g.key) ? g.key.split('/').last : null,
+        cards: [
+          for (final c in g.cards)
+            ActionCardVm(
+              id: c.action.name,
+              title: c.title,
+              level: c.action.level.access,
+              params: c.action.params.length,
+              result: c.action.result,
+              selected: c.selected,
+              disabled: c.reach.disabled(),
+            ),
+        ],
+      ),
+  ].lock;
 }
 
 /// The History tab with no point picked: the node's recorded values, or

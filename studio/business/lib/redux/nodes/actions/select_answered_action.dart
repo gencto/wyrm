@@ -10,8 +10,10 @@ import 'show_node_action.dart';
 /// drawer, `changes.answered`; [id] is its `InvokeNodeAction.resultId`):
 /// its node is selected in Explorer on the Actions tab with the action
 /// picked, so its answer is on screen under the action cards, and the
-/// review closes. Shown at once, in one state; then the node is read as a
-/// selection reads it, and this action ends with those reads.
+/// review closes. A point is shown as a selection shows it: its parent with
+/// the point in the inspector, the action being the point's. Shown at once,
+/// in one state; then the node is read as a selection reads it, and this
+/// action ends with those reads.
 ///
 /// Nothing when the answer is not listed anymore.
 class SelectAnsweredAction extends Action {
@@ -30,7 +32,7 @@ class SelectAnsweredAction extends Action {
     final before = nodes.selectedNode;
     // shown with the tab and the action, in the state of [_Picked]
     dispatchSync(ShowNodeAction(a.key), notify: false);
-    dispatchSync(_Picked(a.action));
+    dispatchSync(_Picked(a.key, a.action));
     await Future.wait([
       for (final r in SelectNodeAction.readsOf(state, a.key, before: before))
         dispatchAndWait(r),
@@ -39,15 +41,21 @@ class SelectAnsweredAction extends Action {
   }
 }
 
-/// The Actions tab with [action] picked, and the review closed.
+/// The Actions tab with [action] of [key] picked, and the review closed.
 class _Picked extends Action {
-  _Picked(this.action);
+  _Picked(this.key, this.action);
 
+  final String key;
   final String action;
 
   @override
   AppState reduce() => state.copyWith
-      .nodes(tab: ExplorerTab.actions, action: action)
+      .nodes(
+        tab: ExplorerTab.actions,
+        action: action,
+        // of a point: its parent is the node selected ([ShowNodeAction])
+        actionPoint: key == nodes.selectedNode ? null : key,
+      )
       .copyWith
       .changes(open: false);
 }

@@ -762,16 +762,36 @@ final class ExplorerTabCount extends Equatable {
   List<Object?> get props => [tab, count];
 }
 
-/// One group of the Actions tab: Configure · staged ([staged]) or
-/// Operate · runs now, with its cards.
-final class ExplorerActionGroup extends Equatable {
-  const ExplorerActionGroup({required this.staged, required this.cards});
+/// The action picked, with the node or the point it belongs to.
+final class PickedAction extends Equatable {
+  const PickedAction(this.key, this.action);
 
+  final String key;
+  final ActionInfo action;
+
+  @override
+  List<Object?> get props => [key, action];
+}
+
+/// One group of the Actions tab: Configure · staged ([staged]) or
+/// Operate · runs now, with its cards: the node's own, or ([onPoint]) those
+/// of the point in the inspector.
+final class ExplorerActionGroup extends Equatable {
+  const ExplorerActionGroup({
+    required this.key,
+    required this.staged,
+    required this.cards,
+    this.onPoint = false,
+  });
+
+  /// The node or the point the actions belong to.
+  final String key;
+  final bool onPoint;
   final bool staged;
   final List<ExplorerActionCard> cards;
 
   @override
-  List<Object?> get props => [staged, cards];
+  List<Object?> get props => [key, onPoint, staged, cards];
 }
 
 /// The answer of the selected action's last run, with the action's
@@ -783,9 +803,13 @@ final class ExplorerAnswer extends Equatable {
     required this.title,
     required this.answer,
     required this.columns,
+    this.onPoint = false,
   });
 
-  /// The node and the name of its action that answered.
+  /// It is the point's in the inspector, not the selected node's.
+  final bool onPoint;
+
+  /// The node (or the point) and the name of its action that answered.
   final String key;
   final String action;
   final String title;
@@ -793,7 +817,7 @@ final class ExplorerAnswer extends Equatable {
   final List<String> columns;
 
   @override
-  List<Object?> get props => [key, action, title, answer, columns];
+  List<Object?> get props => [key, action, title, answer, columns, onPoint];
 }
 
 /// A point's history range in µs since the epoch: [start]…[end].
@@ -1718,21 +1742,18 @@ extension type ExplorerView(AppState _state) {
     if (sel == null) {
       return null;
     }
-    if (_nodes.action case final a?) {
-      final act = _detail?.actions.where((x) => x.name == a).firstOrNull;
-      if (act != null) {
-        return ActionInspector(
-          key: sel,
-          action: act,
-          title: labelOf(act.name, display: act.display),
-          cli: [
-            'wyr invoke $sel ${act.name}',
-            for (final p in act.params) '${p.name}=…',
-          ].join(' '),
-          reach: reachOf(act.level, sel),
-          user: _site.user ?? '',
-        );
-      }
+    if (_picked case PickedAction(key: final owner, action: final act)) {
+      return ActionInspector(
+        key: owner,
+        action: act,
+        title: labelOf(act.name, display: act.display),
+        cli: [
+          'wyr invoke $owner ${act.name}',
+          for (final p in act.params) '${p.name}=…',
+        ].join(' '),
+        reach: reachOf(act.level, owner),
+        user: _site.user ?? '',
+      );
     }
     if (_nodes.point case final point?) {
       final pd = _nodes.detail[point];
@@ -1801,14 +1822,14 @@ extension type ExplorerView(AppState _state) {
     if (sel == null) {
       return const NoSubmit();
     }
-    final act = switch (_nodes.action) {
-      final a? => actionOf(sel, a),
-      null => null,
-    };
-    if (act != null) {
+    if (_picked case PickedAction(key: final owner, action: final act)) {
       return act.staged
-          ? StageActionSubmit(sel, act, labelOf(act.name, display: act.display))
-          : RunActionSubmit(sel, act);
+          ? StageActionSubmit(
+              owner,
+              act,
+              labelOf(act.name, display: act.display),
+            )
+          : RunActionSubmit(owner, act);
     }
     return switch (_nodes.point) {
       final p? => StageValueSubmit(p),
@@ -1818,33 +1839,62 @@ extension type ExplorerView(AppState _state) {
 
   // ---- actions -----------------------------------------------------------
 
-  /// The cards of the Actions tab: Configure · staged, then Operate · runs
-  /// now.
-  List<ExplorerActionGroup> get actionGroups {
-    final sel = selected ?? '';
-    final all = _detail?.actions ?? const IListConst<ActionInfo>([]);
-    ExplorerActionCard card(ActionInfo a) => ExplorerActionCard(
-      action: a,
-      title: labelOf(a.name, display: a.display),
-      selected: _nodes.action == a.name,
-      reach: reachOf(a.level, sel),
-    );
+  /// The action picked, with the node or the point it belongs to; null
+  /// while its meta is not read. A point's `edit` is none: its fields are
+  /// the point's inspector, and one point has one staged edit
+  /// (`StagePointEditAction`).
+  PickedAction? get _picked {
+    final owner = _nodes.actionPoint ?? selected;
+    final name = _nodes.action;
+    if (owner == null || name == null || _editOfPoint(name)) {
+      return null;
+    }
+    return switch (actionOf(owner, name)) {
+      final act? => PickedAction(owner, act),
+      null => null,
+    };
+  }
+
+  bool _editOfPoint(String action) =>
+      _nodes.actionPoint != null && action == 'edit';
+
+  /// The cards of the Actions tab, Configure · staged, then Operate · runs
+  /// now: those of the point in the inspector (all but its `edit`), then
+  /// the node's own.
+  List<ExplorerActionGroup> get actionGroups => [
+    if (_nodes.point case final p?) ..._groupsOf(p, onPoint: true),
+    if (selected case final s?) ..._groupsOf(s, onPoint: false),
+  ];
+
+  List<ExplorerActionGroup> _groupsOf(String key, {required bool onPoint}) {
+    final all = _nodes.detail[key]?.actions ?? const IListConst<ActionInfo>([]);
+    final picked = (_nodes.actionPoint != null) == onPoint
+        ? _nodes.action
+        : null;
     return [
       for (final staged in const [true, false])
         ExplorerActionGroup(
+          key: key,
+          onPoint: onPoint,
           staged: staged,
           cards: [
             for (final a in all)
-              if (a.staged == staged) card(a),
+              if (a.staged == staged && !(onPoint && a.name == 'edit'))
+                ExplorerActionCard(
+                  action: a,
+                  title: labelOf(a.name, display: a.display),
+                  selected: picked == a.name,
+                  reach: reachOf(a.level, key),
+                ),
           ],
         ),
     ];
   }
 
-  /// The answer of the last run of the selected action; with its title
-  /// and its columns' labels.
+  /// The answer of the last run of the picked action, the node's or the
+  /// point's; with its title and its columns' labels.
   ExplorerAnswer? get answer {
-    final sel = selected;
+    final sel = _nodes.actionPoint ?? selected;
     final a = _nodes.action;
     if (sel == null || a == null) {
       return null;
@@ -1856,6 +1906,7 @@ extension type ExplorerView(AppState _state) {
         title: labelOf(a, display: actionOf(sel, a)?.display),
         answer: r,
         columns: [for (final c in r.columns) humanize(c)],
+        onPoint: _nodes.actionPoint != null,
       ),
       null => null,
     };

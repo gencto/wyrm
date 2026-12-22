@@ -300,6 +300,7 @@
     "colType": "Type",
     "colValue": "Value",
     "colWrite": "Write",
+    "actionsOf": "Actions of {name}",
     "configureStaged": "Configure · staged",
     "configureStagedNote": "Staged with your other edits; applied in Review.",
     "factHistory": "History",

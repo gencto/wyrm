@@ -75,6 +75,10 @@ void main() {
     'the answer of an action, with Save as…',
     (t) => shoot(t, 'explorer_result', explorerResult()),
   );
+  testWidgets(
+    "the answer of a point's action, over the device's own actions",
+    (t) => shoot(t, 'explorer_point_result', explorerPointResult()),
+  );
   testWidgets('review', (t) => shoot(t, 'explorer_review', explorerReview()));
   testWidgets(
     'review: the applied actions that answered, with Show',

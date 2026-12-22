@@ -297,6 +297,7 @@
     "colType": "Тип",
     "colValue": "Значення",
     "colWrite": "Запис",
+    "actionsOf": "Дії вузла {name}",
     "configureStaged": "Налаштування · підготовлено",
     "configureStagedNote": "Готуються разом з іншими змінами; застосовуються в перегляді.",
     "factHistory": "Історія",

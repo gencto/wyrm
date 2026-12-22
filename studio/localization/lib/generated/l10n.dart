@@ -2370,6 +2370,16 @@ class S {
     return Intl.message('Write', name: 'colWrite', desc: '', args: []);
   }
 
+  /// `Actions of {name}`
+  String actionsOf(Object name) {
+    return Intl.message(
+      'Actions of $name',
+      name: 'actionsOf',
+      desc: '',
+      args: [name],
+    );
+  }
+
   /// `Configure · staged`
   String get configureStaged {
     return Intl.message(

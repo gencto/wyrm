@@ -15,7 +15,9 @@ class ShowNodeAction extends Action {
 
   @override
   AppState reduce() {
-    final asPoint = state.nodes.table[key]?.type != null;
+    final asPoint =
+        // its row, or its meta when its parent's list is not read
+        (state.nodes.table[key]?.type ?? state.nodes.detail[key]?.type) != null;
     final node = asPoint ? key.substring(0, key.lastIndexOf('/')) : key;
     final parts = node.split('/');
     for (var i = 3; i < parts.length; i++) {
@@ -38,6 +40,7 @@ class ShowNodeAction extends Action {
     return state.copyWith.nodes(
       selectedNode: node,
       action: null,
+      actionPoint: null,
       point: asPoint ? key : (same ? state.nodes.point : null),
       anchor: asPoint ? key : (same ? state.nodes.anchor : null),
       checked: same ? state.nodes.checked : const ISetConst({}),

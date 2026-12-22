@@ -747,6 +747,84 @@ Widget explorerResult() => _shell(
   changes: 0,
 );
 
+/// The Actions tab with a point in the inspector: the point's cards with
+/// the answer of its action under them, then the device's own.
+Widget explorerPointResult() => _shell(
+  _page(
+    tab: .actions,
+    inspector: const ActionInspectorVm(
+      node: 'wy/plant/downstream/modbus/tcp-boiler/plc1/t1',
+      action: 'read',
+      title: 'Read',
+      keyName: '…/t1/~act/read',
+      staged: false,
+      level: .read,
+      result: 'map',
+      fields: [],
+      cli: 'wyr invoke wy/plant/downstream/modbus/tcp-boiler/plc1/t1 read',
+      user: 'olena',
+    ),
+    actionGroups: const [
+      ActionCardGroupVm(
+        staged: true,
+        onPoint: true,
+        of: 't1',
+        cards: [
+          ActionCardVm(
+            id: 'remove',
+            title: 'Remove',
+            level: .config,
+            params: 0,
+          ),
+        ],
+      ),
+      ActionCardGroupVm(
+        staged: false,
+        onPoint: true,
+        cards: [
+          ActionCardVm(
+            id: 'read',
+            title: 'Read',
+            level: .read,
+            params: 0,
+            result: 'map',
+            selected: true,
+          ),
+        ],
+      ),
+      ActionCardGroupVm(
+        staged: true,
+        of: 'plc1',
+        cards: [
+          ActionCardVm(
+            id: 'add_point',
+            title: 'Add point',
+            level: .config,
+            params: 4,
+          ),
+          ActionCardVm(
+            id: 'export',
+            title: 'Export',
+            level: .config,
+            params: 0,
+            result: 'map',
+          ),
+        ],
+      ),
+    ],
+    result: const ResultVm(
+      action: 'Read',
+      count: 1,
+      columns: ['Raw', 'Value', 'RTT (ms)'],
+      rows: [
+        ['215', '21.5', '4'],
+      ],
+      onPoint: true,
+    ),
+  ),
+  changes: 0,
+);
+
 /// The review drawer after an apply that stopped at an action which
 /// answered that it did not succeed: its title and its own words.
 Widget explorerReviewDeclined() => explorerReview(

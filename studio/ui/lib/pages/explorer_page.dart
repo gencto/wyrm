@@ -248,7 +248,7 @@ class ExplorerPage extends StatefulWidget {
   /// An action card was picked (its name); null closes the action's form
   /// (the point and node inspectors have no close: they are part of the
   /// layout).
-  final ValueChanged<String?>? onAction;
+  final ValueChanged<ActionPicked>? onAction;
   final ResultVm? result;
 
   /// `Save as…` beside the result's title: the answer goes to a file in a
@@ -1356,87 +1356,111 @@ class _ExplorerPageState extends State<ExplorerPage> {
     };
   }
 
+  /// The Actions tab: the cards of the point in the inspector with the
+  /// answer of its action, then the node's with the answer of its own.
   List<Widget> _actions(AppColors c) => [
-    for (final g in _w.actionGroups)
+    for (final onPoint in const [true, false]) ...[
+      for (final g in _w.actionGroups)
+        if (g.onPoint == onPoint) _actionGroup(c, g),
+      if (_w.result case final r? when r.onPoint == onPoint) ..._result(r),
+    ],
+  ];
+
+  Widget _actionGroup(AppColors c, ActionCardGroupVm g) => Column(
+    crossAxisAlignment: .stretch,
+    spacing: 10,
+    children: [
+      if (g.of case final name?)
+        Text(
+          S.current.actionsOf(name),
+          style: const TextStyle(
+            fontSize: FontSizes.lg,
+            fontWeight: .w600,
+          ),
+        ),
       Column(
         crossAxisAlignment: .stretch,
-        spacing: 10,
+        spacing: 4,
         children: [
-          Column(
-            crossAxisAlignment: .stretch,
-            spacing: 4,
-            children: [
-              SectionLabel(
-                g.staged ? S.current.configureStaged : S.current.operateRunsNow,
-              ),
-              Text(
-                g.staged
-                    ? S.current.configureStagedNote
-                    : S.current.operateRunsNowNote,
-                style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
-              ),
-            ],
+          SectionLabel(
+            g.staged ? S.current.configureStaged : S.current.operateRunsNow,
           ),
-          LayoutBuilder(
-            builder: (context, box) {
-              final n = box.maxWidth > 640 ? 2 : 1;
-              final w = (box.maxWidth - 12 * (n - 1)) / n;
-              return Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  for (final card in g.cards)
-                    SizedBox(
-                      width: w,
-                      child: ActionCard(vm: card, onTap: _w.onAction),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    if (_w.result case final r?) ...[
-      Row(
-        spacing: 12,
-        children: [
           Text(
-            S.current.resultOf(r.action),
-            style: const TextStyle(fontSize: FontSizes.lg, fontWeight: .w600),
+            g.staged
+                ? S.current.configureStagedNote
+                : S.current.operateRunsNowNote,
+            style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
           ),
-          QualityMark(
-            vm: QualityMarkVm(
-              label: S.current.rowsAnswered(r.count),
-              tone: .good,
-            ),
-          ),
-          const Spacer(),
-          if (_w.onSaveResult case final save?)
-            Button.quiet(
-              label: S.current.saveAnswerAs,
-              size: .small,
-              onPressed: () => save(S.current.saveAnswerTitle(r.action)),
-            ),
         ],
       ),
-      if (r.rows.isNotEmpty)
-        RowTable<String>(
-          columns: [for (final c in r.columns) ColumnVm(c)],
-          rows: [
-            for (final row in r.rows)
-              RowVm(
-                cells: [
-                  for (final cell in row) CellVm(title: cell, monospace: true),
-                ],
-              ),
-          ],
-        )
-      else
-        SizedBox(
-          height: AppSizes.logPane,
-          child: LogView(lines: r.lines),
-        ),
+      LayoutBuilder(
+        builder: (context, box) {
+          final n = box.maxWidth > 640 ? 2 : 1;
+          final w = (box.maxWidth - 12 * (n - 1)) / n;
+          return Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final card in g.cards)
+                SizedBox(
+                  width: w,
+                  child: ActionCard(
+                    vm: card,
+                    onTap: switch (_w.onAction) {
+                      final pick? => (a) => pick(
+                        ActionPicked(a, onPoint: g.onPoint),
+                      ),
+                      null => null,
+                    },
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     ],
+  );
+
+  List<Widget> _result(ResultVm r) => [
+    Row(
+      spacing: 12,
+      children: [
+        Text(
+          S.current.resultOf(r.action),
+          style: const TextStyle(fontSize: FontSizes.lg, fontWeight: .w600),
+        ),
+        QualityMark(
+          vm: QualityMarkVm(
+            label: S.current.rowsAnswered(r.count),
+            tone: .good,
+          ),
+        ),
+        const Spacer(),
+        if (_w.onSaveResult case final save?)
+          Button.quiet(
+            label: S.current.saveAnswerAs,
+            size: .small,
+            onPressed: () => save(S.current.saveAnswerTitle(r.action)),
+          ),
+      ],
+    ),
+    if (r.rows.isNotEmpty)
+      RowTable<String>(
+        columns: [for (final c in r.columns) ColumnVm(c)],
+        rows: [
+          for (final row in r.rows)
+            RowVm(
+              cells: [
+                for (final cell in row) CellVm(title: cell, monospace: true),
+              ],
+            ),
+        ],
+      )
+    else
+      SizedBox(
+        height: AppSizes.logPane,
+        child: LogView(lines: r.lines),
+      ),
   ];
 
   Widget _inspector(BuildContext context, ExplorerInspectorVm ins) {
@@ -1550,7 +1574,7 @@ class _ExplorerPageState extends State<ExplorerPage> {
         title: ins.title,
         width: 320,
         onClose: switch (_w.onAction) {
-          final pick? => () => pick(null),
+          final pick? => () => pick(const ActionPicked(null)),
           null => null,
         },
         header: Column(

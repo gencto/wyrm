@@ -1,6 +1,7 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/changes/actions/apply_changes_action.dart';
+import 'package:business/redux/common/action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
@@ -14,6 +15,7 @@ import 'package:business/redux/nodes/actions/retrieve_audit_action.dart';
 import 'package:business/redux/nodes/actions/retrieve_details_action.dart';
 import 'package:business/redux/nodes/actions/select_node_action.dart';
 import 'package:business/redux/nodes/actions/select_point_action.dart';
+import 'package:business/redux/nodes/actions/set_action_action.dart';
 import 'package:business/redux/nodes/actions/set_children_action.dart';
 import 'package:business/redux/nodes/actions/set_point_filter_action.dart';
 import 'package:business/redux/nodes/actions/stage_point_edit_action.dart';
@@ -111,6 +113,29 @@ void main() {
       expect(s.state.nodes.selectedNode, dev);
       expect(s.state.nodes.point, '$dev/temp');
       expect(s.state.nodes.detail['$dev/temp']?.cfg['poll_s'], '1');
+    });
+
+    test("a point's action leaves with its point, the node's stays", () async {
+      s.dispatchSync(SetChildrenAction(dev, [point('a'), point('b')].lock));
+      await s.dispatchAndWait(SelectNodeAction(dev));
+      (String?, String?) picked() =>
+          (s.state.nodes.action, s.state.nodes.actionPoint);
+      for (final leave in <Action>[
+        SelectPointAction('$dev/b'),
+        SelectPointAction(null),
+        ClearSelectionAction(),
+        SelectNodeAction(dev),
+      ]) {
+        await s.dispatchAndWait(SelectPointAction('$dev/a'));
+        s.dispatchSync(SetActionAction('ping', onPoint: true));
+        expect(picked(), ('ping', '$dev/a'));
+        await s.dispatchAndWait(leave);
+        expect(picked(), (null, null), reason: '$leave');
+      }
+
+      s.dispatchSync(SetActionAction('ping'));
+      await s.dispatchAndWait(SelectPointAction('$dev/b'));
+      expect(picked(), ('ping', null));
     });
 
     test('selecting a point key shows its parent with the point', () async {

@@ -2601,6 +2601,9 @@ extension type SelectNodes(AppState _state) {
 
   /// Returns searchNodes
   List<SearchNode> get searchNodes => searchNodesOf(_state);
+
+  /// The point the picked action belongs to; null: the selected node.
+  String? get actionPoint => _state.nodes.actionPoint;
 }
 
 extension type SelectLive(AppState _state) {

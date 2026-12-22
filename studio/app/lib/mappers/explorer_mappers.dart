@@ -1,3 +1,4 @@
+import 'package:business/redux/nodes/actions/set_action_action.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/explorer.dart';
 import 'package:business/wyrm/labels.dart';
@@ -45,6 +46,11 @@ export 'rights_mappers.dart' show PermAccess;
 // switch per domain enum, and the records of `business/lib/wyrm/explorer`
 // as the page's render models, field for field. A new domain value is a
 // compile error here, not a silent default on the screen.
+
+/// A card of the Actions tab tapped, as the action it picks.
+extension ActionPickedOf on ActionPicked {
+  SetActionAction get picked => SetActionAction(action, onPoint: onPoint);
+}
 
 extension LinkModeTagOf on LinkMode {
   LinkModeTag get tag => switch (this) {

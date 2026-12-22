@@ -21,6 +21,10 @@ abstract class NodesState with _$NodesState {
     @Default(IMapConst({})) IMap<String, IList<String>> results,
     @Default(ExplorerTab.points) ExplorerTab tab,
     String? action,
+
+    /// The point [action] belongs to; null: it is the selected node's own.
+    /// A point and its node may have actions of one name.
+    String? actionPoint,
     @Default(HistoryRange.hour) HistoryRange historyRange,
     @Default(IMapConst({})) IMap<String, NodeDetail> detail,
     @Default(IListConst([])) IList<HistPoint> history,

@@ -14,6 +14,7 @@ class PickNodeActionAction extends Action {
   AppState? reduce() => state.copyWith.nodes(
     tab: ExplorerTab.actions,
     action: action,
+    actionPoint: null,
     menu: null,
   );
 }

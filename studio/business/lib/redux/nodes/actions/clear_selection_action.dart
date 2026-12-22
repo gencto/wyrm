@@ -11,6 +11,8 @@ class ClearSelectionAction extends Action {
     checked: const ISetConst({}),
     marked: const ISetConst({}),
     point: null,
+    action: nodes.actionPoint == null ? nodes.action : null,
+    actionPoint: null,
     anchor: null,
   );
 }
