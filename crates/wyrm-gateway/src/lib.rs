@@ -301,7 +301,8 @@ pub enum AuditEvent {
     },
     /// Refused by the gateway's own grant check (before Zenoh). `repeats` is 0 for a
     /// refusal as it happened; above 0, the record counts the same refusals (user, op,
-    /// key) after the first one of a window ([`refusals`], ADR 0062).
+    /// key) after the first one of a window ([`refusals`], ADR 0062). `key` is
+    /// [`refusals::OTHER_KEYS`] for the keys past a user's bound.
     Denied {
         user: String,
         op: DeniedFor,
@@ -1006,15 +1007,13 @@ impl Gateway {
                 repeats: 0,
             } => {
                 let same = refusals::Same { user, op, key };
-                let noted = self
-                    .refusals_lock()
-                    .note(same.clone(), std::time::Instant::now());
+                let noted = self.refusals_lock().note(same, std::time::Instant::now());
                 if let Some(c) = noted.ended {
                     self.write_audit(counted(c));
                 }
-                if !noted.write {
+                let Some(same) = noted.write else {
                     return;
-                }
+                };
                 AuditEvent::Denied {
                     user: same.user,
                     op: same.op,
