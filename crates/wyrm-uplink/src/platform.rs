@@ -120,7 +120,7 @@ pub trait Platform: Sized + 'static {
         site: Option<&str>,
         extra: &mut Map,
         url: &mut Option<String>,
-    ) -> Result<(), String>;
+    ) -> Result<(), ParseError>;
 
     fn new(def: &Def, ctx: Ctx<'_>) -> Self;
 
@@ -141,7 +141,7 @@ pub trait Platform: Sized + 'static {
         _now: u64,
         _ctx: Ctx<'_>,
         secret: Option<&str>,
-    ) -> Result<Login, String> {
+    ) -> Result<Login, LoginError> {
         Ok(Login::plain(def, secret))
     }
 
@@ -386,12 +386,6 @@ pub enum FieldError {
     Bool(String),
 }
 
-impl From<FieldError> for String {
-    fn from(e: FieldError) -> Self {
-        e.to_string()
-    }
-}
-
 /// Why an upstream's form, a stored upstream or one of the link's params is refused.
 /// `Display` is the message a person reads; it names the field first.
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -406,7 +400,7 @@ pub enum DefError {
     Reserved(String),
     /// What the platform's own check of its fields says ([`Platform::parse`]).
     #[error("{0}")]
-    Platform(String),
+    Platform(#[from] ParseError),
     #[error("client_id: at most 128 characters, no spaces")]
     ClientId,
     #[error("username: at most 256 characters")]
@@ -431,6 +425,44 @@ impl From<DefError> for String {
     fn from(e: DefError) -> Self {
         e.to_string()
     }
+}
+
+/// Why a platform refuses its own fields of an upstream ([`Platform::parse`]). `Display` is
+/// the message a person reads; it names the field first.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ParseError {
+    #[error("{0}")]
+    Field(#[from] FieldError),
+    #[error("{0}")]
+    Topic(#[from] TopicError),
+    /// A field the platform cannot do without.
+    #[error("{0}: required")]
+    Required(&'static str),
+    /// A field whose default is made from the site, on a host that does not tell the link
+    /// its site (a WASM component whose params name none).
+    #[error("{0}: required (this host does not know the site)")]
+    NeedsSite(&'static str),
+    /// A text the platform does not take for its field (or fields): what it takes.
+    #[error("{field}: {takes}")]
+    Takes {
+        field: &'static str,
+        takes: &'static str,
+    },
+}
+
+/// Why a platform has no CONNECT for an upstream ([`Platform::login`]). The message never
+/// repeats the secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoginError {
+    /// The platform logs in with a secret and none is kept; holds what the secret is.
+    #[error("no {0}: use Set password")]
+    NoSecret(&'static str),
+    /// The secret that is kept is not in the encoding the platform gives it in.
+    #[error("the {secret} is not {encoding}")]
+    Encoding {
+        secret: &'static str,
+        encoding: &'static str,
+    },
 }
 
 /// Why a URL is no endpoint of the transport. The message never repeats the URL.
@@ -490,12 +522,6 @@ pub enum TopicError {
     Part(String),
     #[error("{0}: no / + or #, at most 128 characters")]
     Id(String),
-}
-
-impl From<TopicError> for String {
-    fn from(e: TopicError) -> Self {
-        e.to_string()
-    }
 }
 
 pub fn text(m: &Map, k: &str) -> Result<Option<String>, FieldError> {
@@ -684,7 +710,7 @@ impl Def {
         }
         let mut extra = Map::new();
         let mut url = text(m, "url")?;
-        P::parse(m, site, &mut extra, &mut url).map_err(DefError::Platform)?;
+        P::parse(m, site, &mut extra, &mut url)?;
         if listed("client_id") {
             if let Some(c) = text(m, "client_id")? {
                 if c.len() > 128 || c.contains(['\0', ' ']) {

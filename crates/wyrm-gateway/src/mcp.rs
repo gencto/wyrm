@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use wyrm_gateway_client::{Conn, Me};
-use wyrm_mcp::gateway::{Backend, BoxFuture, GatewayMcp, Session};
+use wyrm_mcp::gateway::{Backend, BoxFuture, GatewayMcp, Session, SessionError};
 
 /// Pipes kept at once (one per live access token).
 const PIPES_MAX: usize = 256;
@@ -59,7 +59,7 @@ impl InGateway {
         }
     }
 
-    async fn open(&self, auth: &McpAuth) -> Result<Session, String> {
+    async fn open(&self, auth: &McpAuth) -> Result<Session, SessionError> {
         let p = &auth.principal;
         if let Some(s) = self.pipes_lock().get(&auth.access.jti) {
             if !s.conn.is_closed() {
@@ -73,7 +73,7 @@ impl InGateway {
             .st
             .gw
             .socket_slot(&p.name)
-            .ok_or("too many open sockets for this user")?;
+            .ok_or(SessionError::TooManySockets)?;
         let (client, server) = tokio::io::duplex(PIPE_BUF);
         let ws = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
         let (sink, stream) = ws.split();
@@ -118,12 +118,12 @@ impl InGateway {
 }
 
 impl Backend for InGateway {
-    fn session<'a>(&'a self, ext: &'a Extensions) -> BoxFuture<'a, Result<Session, String>> {
+    fn session<'a>(&'a self, ext: &'a Extensions) -> BoxFuture<'a, Result<Session, SessionError>> {
         Box::pin(async move {
             let auth = ext
                 .get::<axum::http::request::Parts>()
                 .and_then(|p| p.extensions.get::<McpAuth>())
-                .ok_or("not signed in")?;
+                .ok_or(SessionError::NotSignedIn)?;
             self.open(auth).await
         })
     }

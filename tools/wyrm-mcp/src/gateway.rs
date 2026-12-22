@@ -84,11 +84,31 @@ pub struct Session {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Why there is no session on the gateway for a tool call ([`Backend::session`]).
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    /// The log-in, `/api/me` or the socket of the gateway at `url`.
+    #[error("gateway {url}: {source}")]
+    Gateway {
+        url: String,
+        #[source]
+        source: wyrm_gateway_client::Error,
+    },
+    /// The request carries no signed-in user (the gateway's own `/mcp`).
+    #[error("not signed in")]
+    NotSignedIn,
+    /// The user has as many sockets open as a user may.
+    #[error("too many open sockets for this user")]
+    TooManySockets,
+}
+
+as_text!(SessionError);
+
 /// Where a request's session comes from: a password login of this process (the Claude
 /// Desktop extension), or the gateway itself for its own `/mcp` endpoint, which finds the
 /// user in the request (`ext` holds the HTTP request parts there).
 pub trait Backend: Send + Sync + 'static {
-    fn session<'a>(&'a self, ext: &'a Extensions) -> BoxFuture<'a, Result<Session, String>>;
+    fn session<'a>(&'a self, ext: &'a Extensions) -> BoxFuture<'a, Result<Session, SessionError>>;
     /// The gateway, for `whoami`.
     fn label(&self) -> String;
 }
@@ -100,7 +120,7 @@ struct PasswordBackend {
 }
 
 impl PasswordBackend {
-    async fn open(&self) -> Result<Session, String> {
+    async fn open(&self) -> Result<Session, SessionError> {
         let mut g = self.live.lock().await;
         if let Some(l) = g.as_ref() {
             if !l.conn.is_closed() && l.me.exp > now_s() + EXPIRY_MARGIN_S {
@@ -109,18 +129,15 @@ impl PasswordBackend {
         }
         *g = None;
         let o = &self.opts;
+        let at = |source| SessionError::Gateway {
+            url: o.url.clone(),
+            source,
+        };
         let gw = Gateway::login_at(o.endpoint.clone(), &o.user, &o.password)
             .await
-            .map_err(|e| format!("gateway {}: {e}", o.url))?;
-        let me = gw
-            .me()
-            .await
-            .map_err(|e| format!("gateway {}: {e}", o.url))?;
-        let conn = Arc::new(
-            gw.connect()
-                .await
-                .map_err(|e| format!("gateway {}: {e}", o.url))?,
-        );
+            .map_err(at)?;
+        let me = gw.me().await.map_err(at)?;
+        let conn = Arc::new(gw.connect().await.map_err(at)?);
         tracing::info!(user = %me.sub, site = %me.site, "gateway session opened");
         let s = Session {
             conn,
@@ -134,7 +151,7 @@ impl PasswordBackend {
 }
 
 impl Backend for PasswordBackend {
-    fn session<'a>(&'a self, _ext: &'a Extensions) -> BoxFuture<'a, Result<Session, String>> {
+    fn session<'a>(&'a self, _ext: &'a Extensions) -> BoxFuture<'a, Result<Session, SessionError>> {
         Box::pin(self.open())
     }
 
@@ -327,11 +344,11 @@ impl GatewayMcp {
     }
 
     /// Log in now: a wrong password or an unreachable gateway shows at start.
-    pub async fn check(&self) -> Result<Me, String> {
+    pub async fn check(&self) -> Result<Me, SessionError> {
         Ok(self.live(&Extensions::default()).await?.me)
     }
 
-    async fn live(&self, ext: &Extensions) -> Result<Session, String> {
+    async fn live(&self, ext: &Extensions) -> Result<Session, SessionError> {
         self.backend.session(ext).await
     }
 

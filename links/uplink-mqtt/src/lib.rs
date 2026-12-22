@@ -11,7 +11,8 @@
 use wyrm_core::{TypeCode, Value};
 use wyrm_link_api::Host;
 use wyrm_uplink::platform::{
-    boolean, check_topic_part, f, json_sample, json_value, text, whole_in, Map, MQTT_SESSION,
+    boolean, check_topic_part, f, json_sample, json_value, text, whole_in, Map, ParseError,
+    MQTT_SESSION,
 };
 use wyrm_uplink::{Ctx, Def, Field, Lost, Platform, Up, Uplink, SENDS_PER_FLUSH, SEND_CHUNK};
 
@@ -75,7 +76,7 @@ impl Platform for Mqtt {
         _site: Option<&str>,
         extra: &mut Map,
         _url: &mut Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ParseError> {
         let prefix = text(m, "topic_prefix")?.unwrap_or_else(|| "wyrm".into());
         check_topic_part(&prefix, "topic_prefix")?;
         extra.insert("topic_prefix".into(), Value::Str(prefix));
@@ -84,7 +85,10 @@ impl Platform for Mqtt {
         extra.insert("retain".into(), Value::Bool(boolean(m, "retain", true)?));
         let payload = text(m, "payload")?.unwrap_or_else(|| JSON.into());
         if !matches!(payload.as_str(), JSON | VALUE) {
-            return Err("payload: json or value".into());
+            return Err(ParseError::Takes {
+                field: "payload",
+                takes: "json or value",
+            });
         }
         extra.insert("payload".into(), Value::Str(payload));
         Ok(())

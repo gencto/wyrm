@@ -83,9 +83,9 @@ pub const SLACK: Platform = Platform {
     },
     raw_methods: RAW_METHODS,
     // every Web API param that names a conversation or an account
-    raw_chat_params: &["channel", "channel_id", "user", "users"],
+    raw_chat_params: &[Param::Channel, Param::ChannelId, Param::User, Param::Users],
     // a file or a comment names no channel the link can check
-    raw_refused_params: &["file", "file_comment"],
+    raw_refused_params: &[Param::File, Param::FileComment],
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
     extra: Extra::NONE,
@@ -114,7 +114,20 @@ fn check_thread(t: &str) -> Result<(), String> {
     }
 }
 
-const CHANNEL: &[&str] = &["channel"];
+wyrm_core::name_enum! {
+    /// The Web API params `send_raw` knows by name: those that name a conversation or an
+    /// account, and those that name what the link cannot check.
+    enum Param as "Web API param" without codec {
+        Channel => "channel",
+        ChannelId => "channel_id",
+        User => "user",
+        Users => "users",
+        File => "file",
+        FileComment => "file_comment",
+    }
+}
+
+const CHANNEL: &[Param; 1] = &[Param::Channel];
 
 /// What `send_raw` may call, by exact name (fail closed): messages, reactions and pins in a
 /// recipient's channel, the channel's info, the token's identity.
@@ -133,7 +146,7 @@ const RAW_METHODS: &[RawMethod] = &[
     RawMethod::new("pins.remove", CHANNEL),
     RawMethod::new("pins.list", CHANNEL),
     RawMethod::new("conversations.info", CHANNEL),
-    RawMethod::new("auth.test", &[]),
+    RawMethod::plain("auth.test"),
 ];
 
 /// `(method, body)` of a Slack request.

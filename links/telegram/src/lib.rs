@@ -81,9 +81,14 @@ pub const TELEGRAM: Platform = Platform {
     identity: |me| decode::me(me).username,
     raw_methods: RAW_METHODS,
     // every Bot API param that names a chat or an account
-    raw_chat_params: &["chat_id", "from_chat_id", "user_id", "sender_chat_id"],
+    raw_chat_params: &[
+        Param::ChatId,
+        Param::FromChatId,
+        Param::UserId,
+        Param::SenderChatId,
+    ],
     // inline and business messages name no chat the link can check
-    raw_refused_params: &["inline_message_id", "business_connection_id"],
+    raw_refused_params: &[Param::InlineMessageId, Param::BusinessConnectionId],
     poll,
     updates,
     extra: Extra::NONE,
@@ -119,8 +124,21 @@ fn check_thread(t: &str) -> Result<(), String> {
         .map_err(|_| "thread: a forum topic id (a number)".into())
 }
 
-const CHAT: &[&str] = &["chat_id"];
-const FROM: &[&str] = &["chat_id", "from_chat_id"];
+wyrm_core::name_enum! {
+    /// The Bot API params `send_raw` knows by name: those that name a chat or an account,
+    /// and those that name what the link cannot check.
+    enum Param as "Bot API param" without codec {
+        ChatId => "chat_id",
+        FromChatId => "from_chat_id",
+        UserId => "user_id",
+        SenderChatId => "sender_chat_id",
+        InlineMessageId => "inline_message_id",
+        BusinessConnectionId => "business_connection_id",
+    }
+}
+
+const CHAT: &[Param; 1] = &[Param::ChatId];
+const FROM: &[Param; 2] = &[Param::ChatId, Param::FromChatId];
 
 /// What `send_raw` may call, by exact name (fail closed): messages in a known chat, never
 /// what would take the updates or the bot away from the link (`getUpdates`, webhooks,
@@ -161,7 +179,7 @@ const RAW_METHODS: &[RawMethod] = &[
     RawMethod::new("setMessageReaction", CHAT),
     RawMethod::new("getChat", CHAT),
     RawMethod::new("getChatMemberCount", CHAT),
-    RawMethod::new("getMe", &[]),
+    RawMethod::plain("getMe"),
 ];
 
 /// `getUpdates` after `offset`, without waiting (the link polls every `poll_s`).

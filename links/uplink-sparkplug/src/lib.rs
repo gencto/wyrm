@@ -16,7 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wyrm_core::{Sample, TypeCode, Value};
 use wyrm_link_api::{AppError, Host, Level};
-use wyrm_uplink::platform::{check_id, device_and_metric, f, text, Map, MQTT_SESSION};
+use wyrm_uplink::platform::{
+    check_id, device_and_metric, f, text, LoginError, Map, ParseError, MQTT_SESSION,
+};
 use wyrm_uplink::{
     store, Ctx, Def, Field, Login, Lost, Platform, Up, Uplink, Will, SENDS_PER_FLUSH, SEND_CHUNK,
 };
@@ -110,14 +112,14 @@ impl Platform for Sparkplug {
         site: Option<&str>,
         extra: &mut Map,
         _url: &mut Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ParseError> {
         let group = text(m, "group_id")?.unwrap_or_else(|| "wyrm".into());
         check_id(&group, "group_id")?;
         extra.insert("group_id".into(), Value::Str(group));
         let node = match text(m, "edge_node_id")? {
             Some(n) => n,
             None => site
-                .ok_or("edge_node_id: required (this host does not know the site)")?
+                .ok_or(ParseError::NeedsSite("edge_node_id"))?
                 .to_owned(),
         };
         check_id(&node, "edge_node_id")?;
@@ -145,7 +147,7 @@ impl Platform for Sparkplug {
         now: u64,
         _ctx: Ctx<'_>,
         secret: Option<&str>,
-    ) -> Result<Login, String> {
+    ) -> Result<Login, LoginError> {
         Ok(Login {
             will: Some(Will {
                 topic: topic(def, "NDEATH", None),

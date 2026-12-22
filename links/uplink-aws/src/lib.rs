@@ -11,7 +11,7 @@
 use wyrm_core::{TypeCode, Value};
 use wyrm_history_sync::{sigv4, TargetError};
 use wyrm_link_api::Host;
-use wyrm_uplink::platform::{check_topic_part, f, text, Map, Transport};
+use wyrm_uplink::platform::{check_topic_part, f, text, Map, ParseError, Transport};
 use wyrm_uplink::{Ctx, Def, Field, Lost, Platform, Up, Uplink, SEND_CHUNK};
 
 /// The link's app.
@@ -122,26 +122,29 @@ impl Platform for Aws {
         site: Option<&str>,
         extra: &mut Map,
         _url: &mut Option<String>,
-    ) -> Result<(), String> {
-        let region = text(m, "region")?.ok_or("region: required")?;
-        let key = text(m, "access_key_id")?.ok_or("access_key_id: required")?;
+    ) -> Result<(), ParseError> {
+        let region = text(m, "region")?.ok_or(ParseError::Required("region"))?;
+        let key = text(m, "access_key_id")?.ok_or(ParseError::Required("access_key_id"))?;
         if !region
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         {
-            return Err("region: letters, digits and -".into());
+            return Err(ParseError::Takes {
+                field: "region",
+                takes: "letters, digits and -",
+            });
         }
         if !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err("access_key_id: letters and digits".into());
+            return Err(ParseError::Takes {
+                field: "access_key_id",
+                takes: "letters and digits",
+            });
         }
         extra.insert("region".into(), Value::Str(region));
         extra.insert("access_key_id".into(), Value::Str(key));
         let topic = match text(m, "topic")? {
             Some(t) => t,
-            None => format!(
-                "wyrm/{}",
-                site.ok_or("topic: required (this host does not know the site)")?
-            ),
+            None => format!("wyrm/{}", site.ok_or(ParseError::NeedsSite("topic"))?),
         };
         check_topic_part(&topic, "topic")?;
         extra.insert("topic".into(), Value::Str(topic));

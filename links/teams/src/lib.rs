@@ -20,6 +20,7 @@
 use serde_json::{json, Value as Json};
 use wyrm_messenger::api::{
     parse_json, BlocksShape, Body, Chat, Extra, Fail, Outgoing, Platform, RawMethod, Update,
+    NO_PARAMS,
 };
 use wyrm_messenger::model::{parse_api, Format};
 use wyrm_messenger::render::{self, Escape};
@@ -78,15 +79,15 @@ pub const TEAMS: Platform = Platform {
     edit_gone: |_| true,
     identity: |_| "Teams workflow".to_owned(),
     raw_methods: RAW_METHODS,
-    raw_chat_params: &[],
-    raw_refused_params: &[],
+    raw_chat_params: NO_PARAMS,
+    raw_refused_params: NO_PARAMS,
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
     extra: Extra::NONE,
 };
 
 /// `send_raw` posts its params as they are: the workflow has no chats to check.
-const RAW_METHODS: &[RawMethod] = &[RawMethod::new("post", &[])];
+const RAW_METHODS: &[RawMethod] = &[RawMethod::plain("post")];
 
 /// A recipient's chat: a name of 1–128 printable bytes, no space.
 fn check_chat(c: &str) -> Result<(), String> {

@@ -553,7 +553,10 @@ impl<P: Platform> Upstream<P> {
         let keep = u16::try_from(d.uint("keep_alive_s", u64::from(platform::DEFAULT_KEEP_ALIVE_S)))
             .ok()
             .ok_or("keep_alive_s: above 65535")?;
-        let login = self.p.login(d, now, ctx, secret)?;
+        let login = self
+            .p
+            .login(d, now, ctx, secret)
+            .map_err(|e| e.to_string())?;
         let packet = mqtt::connect(&mqtt::Connect {
             client_id: &client_id,
             username: login.username.as_deref(),

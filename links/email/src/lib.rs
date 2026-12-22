@@ -27,7 +27,7 @@ pub mod smtp;
 
 use wyrm_core::weburl::Url;
 use wyrm_messenger::api::{
-    BlocksShape, BotField, Chat, Extra, Fail, Platform, SecretField, Update,
+    BlocksShape, BotField, Chat, Extra, Fail, Platform, SecretField, Update, NO_PARAMS,
 };
 use wyrm_messenger::error::ModelError;
 use wyrm_messenger::model::{check_net, loopback, parse_api, BotDef, Endpoint, Format, Map};
@@ -82,8 +82,8 @@ pub const EMAIL: Platform = Platform {
     edit_gone: |_| true,
     identity: decode::identity,
     raw_methods: &[],
-    raw_chat_params: &[],
-    raw_refused_params: &[],
+    raw_chat_params: NO_PARAMS,
+    raw_refused_params: NO_PARAMS,
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
     extra: Extra {
