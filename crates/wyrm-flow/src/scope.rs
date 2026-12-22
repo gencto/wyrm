@@ -13,8 +13,14 @@ use std::time::Duration;
 use wyrm_core::Value;
 use zenoh::key_expr::{keyexpr, OwnedKeyExpr};
 
-/// The site sections a flow reads.
-pub const SECTIONS: [&str; 3] = ["downstream", "dataflows", "storage"];
+wyrm_core::name_enum! {
+    /// The site sections a flow reads.
+    pub enum Section as "section" without codec {
+        Downstream => "downstream",
+        Dataflows => "dataflows",
+        Storage => "storage",
+    }
+}
 /// Longest key a port may bring, bytes.
 pub const MAX_KEY: usize = 512;
 /// Two changes of a dynamic key are at least this far apart; the latest value wins.
@@ -31,8 +37,8 @@ pub fn full_key(site: &str, k: &str) -> String {
 
 /// Whether `full` is one of this site's sections or a key below one.
 pub fn in_sections(site: &str, full: &str) -> bool {
-    SECTIONS.iter().any(|s| {
-        full.strip_prefix(&format!("wy/{site}/{s}"))
+    Section::ALL.iter().any(|s| {
+        full.strip_prefix(&format!("wy/{site}/{}", s.name()))
             .is_some_and(|r| r.is_empty() || r.starts_with('/'))
     })
 }

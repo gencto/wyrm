@@ -174,14 +174,30 @@ pub fn overrides(own: &NodeMeta, base: &NodeMeta) -> bool {
 }
 
 /// A profile name per spec 01: `<vendor>:<seg>` (`wy:` for the core).
-pub fn validate_name(name: &str) -> Result<(), String> {
+pub fn validate_name(name: &str) -> Result<(), ProfileNameError> {
     let Some((vendor, seg)) = name.split_once(':') else {
-        return Err(format!("profile {name:?}: expected <vendor>:<name>"));
+        return Err(ProfileNameError::NoVendor(name.to_owned()));
     };
     for part in [vendor, seg] {
-        crate::keyspace::validate_segment(part).map_err(|e| format!("profile {name:?}: {e}"))?;
+        crate::keyspace::validate_segment(part).map_err(|error| ProfileNameError::Segment {
+            name: name.to_owned(),
+            error,
+        })?;
     }
     Ok(())
+}
+
+/// A profile name that [`validate_name`] refuses.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ProfileNameError {
+    #[error("profile {0:?}: expected <vendor>:<name>")]
+    NoVendor(String),
+    #[error("profile {name:?}: {error}")]
+    Segment {
+        name: String,
+        #[source]
+        error: crate::keyspace::KeyError,
+    },
 }
 
 /// Core profiles every broker has (wiki "Вузли"); not replaceable.

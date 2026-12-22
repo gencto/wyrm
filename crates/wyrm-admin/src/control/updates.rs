@@ -610,58 +610,67 @@ fn links_of(ctl: &Control, name: &str) -> Vec<LinkDef> {
         .collect()
 }
 
-/// The values of `sys/packages/<name>` (ADR 0048 §1.1).
-const PACKAGE_VALUES: [(&str, TypeCode, &str); 7] = [
-    ("version", TypeCode::String, "The installed version."),
-    (
-        "latest",
-        TypeCode::String,
-        "The version in the repository; empty for a package the repository does not list.",
-    ),
-    (
-        "update_available",
-        TypeCode::Bool,
-        "The repository has a newer version.",
-    ),
-    (
-        "changes_state",
-        TypeCode::Bool,
-        "The update to `latest` changes the store format: it takes a restore point.",
-    ),
-    (
-        "state",
-        TypeCode::Number,
-        "The store format the installed version writes.",
-    ),
-    (
-        "previous",
-        TypeCode::Map,
-        "The version kept for a rollback: version, keep_until, changes_state.",
-    ),
-    (
-        "last_update",
-        TypeCode::Map,
-        "The last update or rollback: from, to, at, result, kept, new, gone, new_keys, \
-         gone_keys, reason, links.",
-    ),
-];
+wyrm_core::name_enum! {
+    /// The values of `sys/packages/<name>` (ADR 0048 §1.1).
+    enum PackageValue as "package value" without codec {
+        Version => "version",
+        Latest => "latest",
+        UpdateAvailable => "update_available",
+        ChangesState => "changes_state",
+        State => "state",
+        Previous => "previous",
+        LastUpdate => "last_update",
+    }
+}
+
+impl PackageValue {
+    fn type_code(self) -> TypeCode {
+        match self {
+            PackageValue::Version | PackageValue::Latest => TypeCode::String,
+            PackageValue::UpdateAvailable | PackageValue::ChangesState => TypeCode::Bool,
+            PackageValue::State => TypeCode::Number,
+            PackageValue::Previous | PackageValue::LastUpdate => TypeCode::Map,
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            PackageValue::Version => "The installed version.",
+            PackageValue::Latest => {
+                "The version in the repository; empty for a package the repository does not list."
+            }
+            PackageValue::UpdateAvailable => "The repository has a newer version.",
+            PackageValue::ChangesState => {
+                "The update to `latest` changes the store format: it takes a restore point."
+            }
+            PackageValue::State => "The store format the installed version writes.",
+            PackageValue::Previous => {
+                "The version kept for a rollback: version, keep_until, changes_state."
+            }
+            PackageValue::LastUpdate => {
+                "The last update or rollback: from, to, at, result, kept, new, gone, new_keys, \
+         gone_keys, reason, links."
+            }
+        }
+    }
+}
 
 /// Publish the values of package `p`, as the registry and the index say now.
 async fn publish_package(ctx: &LinkCtx, ctl: &Control, p: &PackageDef) {
     let (latest, available, changes) = update_of(ctl, p);
     let none = || Value::Map(BTreeMap::new());
     let values = [
-        ("version", Value::Str(p.version.clone())),
-        ("latest", Value::Str(latest)),
-        ("update_available", Value::Bool(available)),
-        ("changes_state", Value::Bool(changes)),
-        ("state", Value::UInt(p.state().into())),
+        (PackageValue::Version, Value::Str(p.version.clone())),
+        (PackageValue::Latest, Value::Str(latest)),
+        (PackageValue::UpdateAvailable, Value::Bool(available)),
+        (PackageValue::ChangesState, Value::Bool(changes)),
+        (PackageValue::State, Value::UInt(p.state().into())),
         (
-            "previous",
+            PackageValue::Previous,
             p.previous.as_deref().map_or_else(none, previous_value),
         ),
         (
-            "last_update",
+            PackageValue::LastUpdate,
             p.last_update.as_ref().map_or_else(none, report_value),
         ),
     ];
@@ -711,10 +720,10 @@ pub(super) async fn declare_values(
     p: &PackageDef,
 ) -> wyrm_link_sdk::Result<()> {
     let node = format!("packages/{}", p.name);
-    for (leaf, ty, what) in PACKAGE_VALUES {
+    for leaf in PackageValue::ALL {
         ctx.declare_node(
             &format!("{node}/{leaf}"),
-            NodeMeta::leaf(ty).attr("description", what),
+            NodeMeta::leaf(leaf.type_code()).attr("description", leaf.about()),
         )
         .await?;
     }
@@ -1450,8 +1459,8 @@ impl Health {
     /// The counts and the first keys into `r`.
     fn fill(&self, r: &mut UpdateReport) {
         r.kept = self.kept;
-        r.new = self.new.len() as u32;
-        r.gone = self.gone.len() as u32;
+        r.new = u32::try_from(self.new.len()).unwrap_or(u32::MAX);
+        r.gone = u32::try_from(self.gone.len()).unwrap_or(u32::MAX);
         r.new_keys = self.new.iter().take(UPDATE_REPORT_KEYS).cloned().collect();
         r.gone_keys = self.gone.iter().take(UPDATE_REPORT_KEYS).cloned().collect();
     }
@@ -1494,7 +1503,8 @@ fn compare(links: &[LinkBefore], now: &[Option<BTreeSet<String>>]) -> Health {
                 h.gone.extend(before.iter().flatten().map(key));
             }
             (Some(before), Some(now)) => {
-                h.kept += before.intersection(now).count() as u32;
+                let kept = u32::try_from(before.intersection(now).count()).unwrap_or(u32::MAX);
+                h.kept = h.kept.saturating_add(kept);
                 h.gone.extend(before.difference(now).map(key));
                 h.new.extend(now.difference(before).map(key));
             }

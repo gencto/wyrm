@@ -25,6 +25,7 @@
 pub mod api;
 pub mod auth;
 mod decode;
+pub mod error;
 pub mod model;
 pub mod render;
 mod store;
@@ -183,26 +184,15 @@ fn url_target(url: &str) -> String {
     Url::parse(url).map_or_else(|_| "/".to_owned(), |u| u.target())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
-    NoToken,
-    Checking,
-    Ready,
-    Waiting,
-    Failed,
-    Disabled,
-}
-
-impl State {
-    fn name(self) -> &'static str {
-        match self {
-            State::NoToken => "no_token",
-            State::Checking => "checking",
-            State::Ready => "ready",
-            State::Waiting => "waiting",
-            State::Failed => "failed",
-            State::Disabled => "disabled",
-        }
+wyrm_core::name_enum! {
+    /// Where a bot is: the words of its `status` leaf, in the order the leaf declares them.
+    pub(crate) enum State as "bot status" without codec {
+        NoToken => "no_token",
+        Checking => "checking",
+        Ready => "ready",
+        Waiting => "waiting",
+        Failed => "failed",
+        Disabled => "disabled",
     }
 }
 
@@ -1079,7 +1069,7 @@ pub struct Messenger<C: Chat> {
     read_timers: HashMap<u64, u64>,
     /// `/set` and `/do` by request id.
     reqs: HashMap<u64, Pending>,
-    stats_shown: BTreeMap<&'static str, u64>,
+    stats_shown: BTreeMap<tree::Stat, u64>,
     removed: (u64, u64, u64),
     chat: PhantomData<C>,
 }
@@ -1091,6 +1081,27 @@ struct Params {
     more: Map,
 }
 
+wyrm_core::name_enum! {
+    /// The link's params that every platform has; a platform adds
+    /// [`api::Extra::link_params`].
+    enum LinkParam as "link param" without codec {
+        Site => "site",
+        Own => "own",
+        Net => "net",
+    }
+}
+
+/// The fields of a template that a send without a template may carry.
+const AD_HOC: [model::TemplateField; 7] = [
+    model::TemplateField::Kind,
+    model::TemplateField::Format,
+    model::TemplateField::Text,
+    model::TemplateField::Media,
+    model::TemplateField::Lat,
+    model::TemplateField::Lon,
+    model::TemplateField::Silent,
+];
+
 fn params_of(config: Value, kind: Kind) -> Result<Params, AppError> {
     let m = match config {
         Value::Map(m) => m,
@@ -1098,8 +1109,9 @@ fn params_of(config: Value, kind: Kind) -> Result<Params, AppError> {
         _ => return Err(invalid("params: a map")),
     };
     let f = Form(&m);
-    let known: Vec<&str> = ["site", "own", "net"]
-        .into_iter()
+    let known: Vec<&str> = LinkParam::NAMES
+        .iter()
+        .copied()
         .chain(kind.extra.link_params.iter().copied())
         .collect();
     f.reject_unknown(&known)
@@ -1164,16 +1176,16 @@ impl<C: Chat> Messenger<C> {
     fn show_stats(&mut self, host: &mut dyn Host, now: u64) {
         let sum = |f: fn(&Bot) -> u64| self.bots.values().map(f).sum::<u64>();
         let vals = [
-            ("bots", self.bots.len() as u64),
-            ("sent", sum(|b| b.sent) + self.removed.0),
-            ("failed", sum(|b| b.failed) + self.removed.1),
-            ("rejected", sum(|b| b.rejected) + self.removed.2),
+            (tree::Stat::Bots, self.bots.len() as u64),
+            (tree::Stat::Sent, sum(|b| b.sent) + self.removed.0),
+            (tree::Stat::Failed, sum(|b| b.failed) + self.removed.1),
+            (tree::Stat::Rejected, sum(|b| b.rejected) + self.removed.2),
         ];
         for (n, v) in vals {
-            if self.stats_shown.get(n) != Some(&v) {
+            if self.stats_shown.get(&n) != Some(&v) {
                 self.stats_shown.insert(n, v);
                 host.update(
-                    &tree::stat(n),
+                    &tree::stat(n.name()),
                     Sample {
                         v: Value::UInt(v),
                         q: Quality::Good,
@@ -1198,13 +1210,12 @@ impl<C: Chat> Messenger<C> {
     fn declare_bot(host: &mut dyn Host, def: &BotDef) {
         let n = &def.name;
         host.declare_node(n, tree::bot_node(def.kind));
-        for (l, ty, about) in tree::BOT_LEAVES {
-            let meta = if l == "status" {
-                tree::bot_status()
-            } else {
-                wyrm_core::NodeMeta::leaf(ty).attr("description", about)
+        for l in tree::BotLeaf::ALL {
+            let meta = match l {
+                tree::BotLeaf::Status => tree::bot_status(),
+                l => wyrm_core::NodeMeta::leaf(l.ty()).attr("description", l.about()),
             };
-            host.declare_node(&tree::leaf(n, l), meta);
+            host.declare_node(&tree::leaf(n, l.name()), meta);
         }
         host.declare_node(&tree::leaf(n, "enabled"), tree::enabled_node());
         host.declare_node(&tree::leaf(n, "recipients"), wyrm_core::NodeMeta::folder());
@@ -1244,13 +1255,12 @@ impl<C: Chat> Messenger<C> {
     fn declare_user(host: &mut dyn Host, bot: &str, u: &User) {
         let p = tree::user_path(bot, &u.name);
         host.declare_node(&p, tree::user_node(u));
-        for (l, ty, about) in tree::USER_LEAVES {
-            let meta = if l == "status" {
-                tree::user_status()
-            } else {
-                wyrm_core::NodeMeta::leaf(ty).attr("description", about)
+        for l in tree::UserLeaf::ALL {
+            let meta = match l {
+                tree::UserLeaf::Status => tree::user_status(),
+                l => wyrm_core::NodeMeta::leaf(l.ty()).attr("description", l.about()),
             };
-            host.declare_node(&tree::leaf(&p, l), meta);
+            host.declare_node(&tree::leaf(&p, l.name()), meta);
         }
         for (a, meta) in tree::user_actions() {
             host.declare_action(&p, a, meta);
@@ -1686,13 +1696,11 @@ impl<C: Chat> Messenger<C> {
             let f = self.bot(bot)?.def.format;
             args.insert("format".into(), Value::Str(f.name().into()));
         }
-        let allowed = ["kind", "format", "text", "media", "lat", "lon", "silent"];
+        let allowed =
+            |k: &str| model::TemplateField::from_name(k).is_some_and(|f| AD_HOC.contains(&f));
         let titled = |k: &str| kind.titles && k == "title";
         let filed = |k: &str| kind.extra.attachments && model::FileArg::from_name(k).is_some();
-        if let Some(k) = args
-            .keys()
-            .find(|k| !allowed.contains(&k.as_str()) && !titled(k) && !filed(k))
-        {
+        if let Some(k) = args.keys().find(|k| !allowed(k) && !titled(k) && !filed(k)) {
             return Err(invalid(format!("{k}: unknown")));
         }
         let files: Map = model::FileArg::NAMES
@@ -2695,9 +2703,9 @@ impl<C: Chat> App for Messenger<C> {
         let (name, a) = tree::add_bot(C::PLATFORM);
         host.declare_action("", &name, a);
         host.declare_node(tree::STATS, wyrm_core::NodeMeta::folder());
-        for n in tree::STAT_NAMES {
+        for n in tree::Stat::ALL {
             host.declare_node(
-                &tree::stat(n),
+                &tree::stat(n.name()),
                 wyrm_core::NodeMeta::leaf(wyrm_core::TypeCode::Number),
             );
         }

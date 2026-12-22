@@ -36,7 +36,7 @@ pub mod support;
 pub mod tls62351;
 pub mod tree;
 
-pub use auth::{Caller, LimitedKey};
+pub use auth::{Caller, LimitedKey, Signer, Subject};
 pub use ctx::{LinkCtx, PointPublisher};
 /// Admin `ptok` public key type (Ed25519).
 pub use ed25519_dalek::VerifyingKey;

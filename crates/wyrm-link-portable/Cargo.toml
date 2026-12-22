@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-api.workspace = true
+thiserror.workspace = true
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }

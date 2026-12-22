@@ -392,6 +392,13 @@ abstract final class Insets {
   /// Inside the foot of the flow inspector.
   static const flowInspectorFoot = EdgeInsets.fromLTRB(18, 14, 18, 18);
 
+  /// The box where items of an `Each` list are added.
+  static const flowEachAdd = EdgeInsets.symmetric(horizontal: 8, vertical: 7);
+
+  /// A line under an item of an `Each` list: what is wrong with it, in
+  /// line with the item's text.
+  static const flowEachProblem = EdgeInsets.only(left: 28, bottom: 2);
+
   /// Around a problem of the flow summary in the inspector.
   static const flowInspectorProblem = EdgeInsets.symmetric(vertical: 6);
 

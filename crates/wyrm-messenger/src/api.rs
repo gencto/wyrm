@@ -7,9 +7,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
+use wyrm_core::named::Named;
 use wyrm_core::Value;
 use wyrm_link_api::Host;
 
+use crate::error::{ModelError, RawError};
 use crate::model::{BotDef, Button, Endpoint, Format, Map};
 use crate::render::Escape;
 
@@ -350,7 +352,7 @@ pub struct Platform {
     /// Bots have a login `user` and a sender `from` (email).
     pub sender: bool,
     /// The bot's `api_url` as an endpoint (`model::parse_api` for HTTPS APIs).
-    pub parse_api: fn(&str) -> Result<Endpoint, String>,
+    pub parse_api: fn(&str) -> Result<Endpoint, ModelError>,
     /// The platform's own transport; `None` is the core's HTTPS client (JSON `POST`).
     pub deliver: Option<Deliver>,
     /// Templates' `blocks`: what they are, how values are escaped in them, the JSON's shape.
@@ -379,10 +381,10 @@ pub struct Platform {
     pub raw_methods: &'static [RawMethod],
     /// Every param of the API that names a chat or an account: whichever of them a raw request
     /// carries must be a known chat, whether its method lists it or not.
-    pub raw_chat_params: &'static [&'static str],
+    pub raw_chat_params: &'static dyn ParamNames,
     /// Params that name a message or a chat the link cannot check (`inline_message_id`):
     /// a raw request with one is refused.
-    pub raw_refused_params: &'static [&'static str],
+    pub raw_refused_params: &'static dyn ParamNames,
     /// `(method, body)` that reads updates after `offset`; `None` without inbound.
     pub poll: fn(offset: i64, limit: u64) -> Option<(String, Json)>,
     pub updates: fn(&Json) -> Vec<Update>,
@@ -441,67 +443,126 @@ impl Platform {
     }
 
     /// `send_raw`'s check of the name: a plain name the platform lists.
-    pub fn raw_method_allowed(&self, method: &str) -> Result<&'static RawMethod, String> {
+    pub fn raw_method_allowed(&self, method: &str) -> Result<&'static RawMethod, RawError> {
         let plain = !method.is_empty()
             && method.len() <= 64
             && method
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_');
         if !plain {
-            return Err(format!("method {method:?}: a plain method name"));
+            return Err(RawError::MethodName(method.to_owned()));
         }
         self.raw_methods
             .iter()
             .find(|m| m.name == method)
-            .ok_or_else(|| format!("method {method}: not offered by send_raw (ADR 0039)"))
+            .ok_or_else(|| RawError::Method(method.to_owned()))
     }
 
     /// The chats a raw request of `m` names, each to be checked against the known chats: every
     /// chat param `m` needs must be there, every other chat param that is there is named too,
     /// and a refused param or a chat param that is no string or number refuses the request.
-    pub fn raw_chats(&self, m: &RawMethod, params: &Json) -> Result<Vec<String>, String> {
+    pub fn raw_chats(&self, m: &RawMethod, params: &Json) -> Result<Vec<String>, RawError> {
         let Json::Object(o) = params else {
-            return Err("params: a JSON object".into());
+            return Err(RawError::Params);
         };
-        if let Some(p) = self.raw_refused_params.iter().find(|p| o.contains_key(**p)) {
-            return Err(format!(
-                "params: {p} is not offered by send_raw (its chat cannot be checked)"
-            ));
+        if let Some(p) = names(self.raw_refused_params).find(|p| o.contains_key(*p)) {
+            return Err(RawError::Refused(p));
         }
-        if let Some(p) = m
-            .chats
-            .iter()
-            .find(|p| matches!(o.get(**p), None | Some(Json::Null)))
-        {
-            return Err(format!("params: {} needs {p} (a recipient's chat)", m.name));
+        if let Some(p) = names(m.chats).find(|p| matches!(o.get(*p), None | Some(Json::Null))) {
+            return Err(RawError::Needs {
+                method: m.name,
+                param: p,
+            });
         }
         let mut chats = Vec::new();
-        for p in self.raw_chat_params.iter().chain(m.chats) {
-            let Some(v) = o.get(*p) else { continue };
+        for p in names(self.raw_chat_params).chain(names(m.chats)) {
+            let Some(v) = o.get(p) else { continue };
             match text_of(v) {
                 Some(c) if !chats.contains(&c) => chats.push(c),
                 Some(_) => {}
-                None => return Err(format!("params: {p}: one chat, a string or a number")),
+                None => return Err(RawError::Chat(p)),
             }
         }
         Ok(chats)
     }
 }
 
+/// Names of params of a platform's API, in a fixed order: variants of the one `name_enum!`
+/// in which the link crate declares the params `send_raw` knows by name. A param is named
+/// by its variant wherever it is listed (the chat params, the refused ones, those a method
+/// needs), so one name is written once. Behind an object: a [`Platform`] is a value with no
+/// type parameter.
+pub trait ParamNames: Sync + 'static {
+    /// The name at `i`, `None` past the last.
+    fn at(&self, i: usize) -> Option<&'static str>;
+}
+
+impl<E: Named + Sync, const N: usize> ParamNames for [E; N] {
+    fn at(&self, i: usize) -> Option<&'static str> {
+        self.get(i).map(|e| e.name())
+    }
+}
+
+/// The list without a param ([`NO_PARAMS`]).
+struct NoParams;
+
+impl ParamNames for NoParams {
+    fn at(&self, _i: usize) -> Option<&'static str> {
+        None
+    }
+}
+
+/// No param: a platform without chat params, a method that names no chat.
+pub const NO_PARAMS: &dyn ParamNames = &NoParams;
+
+/// The names of `params`, in order.
+pub fn names(params: &'static dyn ParamNames) -> impl Iterator<Item = &'static str> {
+    (0..).map_while(move |i| params.at(i))
+}
+
 /// One method `send_raw` offers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct RawMethod {
     pub name: &'static str,
     /// The params that must be there and name a known chat (`chat_id`, `from_chat_id`,
     /// `channel`); empty for a method that names no chat (`getMe`, `auth.test`).
-    pub chats: &'static [&'static str],
+    pub chats: &'static dyn ParamNames,
 }
 
 impl RawMethod {
-    pub const fn new(name: &'static str, chats: &'static [&'static str]) -> Self {
+    /// A method whose params `chats` must be there and name a known chat.
+    pub const fn new<E: Named + Sync, const N: usize>(
+        name: &'static str,
+        chats: &'static [E; N],
+    ) -> Self {
         Self { name, chats }
     }
+
+    /// A method that names no chat.
+    pub const fn plain(name: &'static str) -> Self {
+        Self {
+            name,
+            chats: NO_PARAMS,
+        }
+    }
 }
+
+impl core::fmt::Debug for RawMethod {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RawMethod")
+            .field("name", &self.name)
+            .field("chats", &names(self.chats).collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl PartialEq for RawMethod {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && names(self.chats).eq(names(other.chats))
+    }
+}
+
+impl Eq for RawMethod {}
 
 impl core::fmt::Debug for Platform {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

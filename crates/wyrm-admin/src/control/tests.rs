@@ -303,7 +303,7 @@ fn control_on(
 }
 
 fn scheduler_subject(k: &wyrm_link_sdk::LimitedKey) -> bool {
-    k.subject.as_deref() == Some("link:scheduler")
+    k.subject == wyrm_link_sdk::Subject::Is("link:scheduler".into())
 }
 
 /// Review AI-3 (and the automated review of d8ce568): the API key's secret is never the
@@ -715,7 +715,10 @@ fn the_scheduler_key_is_pinned() {
     let k = ctl.scheduler_limited_key().expect("a key");
     assert_eq!(k.cap, Perm::Write);
     assert_eq!(k.scopes, vec!["wy/s/downstream".to_owned()]);
-    assert_eq!(k.subject.as_deref(), Some("link:scheduler"));
+    assert_eq!(
+        k.subject,
+        wyrm_link_sdk::Subject::Is("link:scheduler".into())
+    );
     assert_eq!(Some(k.key), ctl.requester_key_of(SCHEDULER_LINK));
     let off = control("schedoff", false, |_| {});
     off.prepare_scheduler();
@@ -734,8 +737,9 @@ fn the_dql_key_is_pinned_and_not_trusted_by_itself() {
     let k = ctl.dql_limited_key().expect("a key");
     assert_eq!(k.cap, wyrm_core::Perm::Write);
     assert_eq!(k.scopes, vec!["wy/s/downstream".to_owned()]);
-    assert_eq!(k.subject.as_deref(), Some("link:dql"));
-    let dql = |k: &wyrm_link_sdk::LimitedKey| k.subject.as_deref() == Some("link:dql");
+    assert_eq!(k.subject, wyrm_link_sdk::Subject::Is("link:dql".into()));
+    let dql =
+        |k: &wyrm_link_sdk::LimitedKey| k.subject == wyrm_link_sdk::Subject::Is("link:dql".into());
     let own = ctl.embedded_link_config(DQL_LINK, Vec::new()).unwrap();
     assert!(!own.limited_keys.iter().any(dql));
     let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
@@ -790,7 +794,7 @@ fn a_platform_link_writes_only_by_a_grant() {
         let subject = format!("link:{id}");
         trust
             .iter()
-            .filter(|k| k.subject.as_deref() == Some(subject.as_str()))
+            .filter(|k| k.subject == wyrm_link_sdk::Subject::Is(subject.clone()))
             .map(|k| (k.cap, k.scopes.join(",")))
             .collect()
     };
@@ -815,17 +819,20 @@ fn the_alarm_link_has_keys_and_no_trust() {
     ctl.prepare_alarm();
     assert!(ctl.alarm_runs());
     assert!(ctl.requester_key_of(ALARM_LINK).is_some());
-    let alarm = |k: &wyrm_link_sdk::LimitedKey| k.subject.as_deref() == Some("link:alarm");
+    let alarm = |k: &wyrm_link_sdk::LimitedKey| {
+        k.subject == wyrm_link_sdk::Subject::Is("link:alarm".into())
+    };
     let other = ctl.embedded_link_config("mock", Vec::new()).unwrap();
     assert!(!other.limited_keys.iter().any(alarm));
     let own = ctl.embedded_link_config(ALARM_LINK, Vec::new()).unwrap();
     assert!(own.data_dir.is_some());
-    // a watch on `storage` or `dataflows` keeps its author's `auth` there: the unbound keys
-    // (the gateway's) cover those sections at the alarm link, not at a device link
+    // a watch on `storage` or `dataflows` keeps its author's `auth` there: the keys of
+    // people (the gateway's, bound to its users) cover those sections at the alarm link, not
+    // at a device link
     let unbound = |c: &wyrm_link_sdk::LinkConfig, scope: &str| {
         c.limited_keys
             .iter()
-            .filter(|k| k.subject.is_none())
+            .filter(|k| k.subject == wyrm_link_sdk::Subject::users())
             .any(|k| k.scopes.iter().any(|s| s == scope))
     };
     let gw = ed25519_dalek::SigningKey::from_bytes(&[9; 32]).verifying_key();
@@ -834,7 +841,7 @@ fn the_alarm_link_has_keys_and_no_trust() {
         key: ed25519_dalek::SigningKey::from_bytes(&[8; 32]).verifying_key(),
         cap: Perm::Write,
         scopes: vec!["wy/s/downstream".into()],
-        subject: None,
+        subject: wyrm_link_sdk::Subject::Any,
     };
     let ctl = control_with("alarm-scopes", true, |_| {}, vec![flow.clone()], vec![gw]);
     ctl.prepare_alarm();

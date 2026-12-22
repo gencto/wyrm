@@ -22,51 +22,181 @@ pub const DEFAULT_FORMAT: &str = "yyyy-MM-dd'T'HH:mm:ss";
 const MAX_PATTERN: usize = 128;
 const MAX_DATE_TEXT: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Op {
-    Now,
-    DateTime,
-    Format,
-    Parse,
-    Math,
-    Range,
+wyrm_core::name_enum! {
+    /// A date and time block, by its type name.
+    pub(super) enum Op as "date block" without codec {
+        Now => "now",
+        DateTime => "date_time",
+        Format => "date_format",
+        Parse => "date_parse",
+        Math => "date_math",
+        Range => "date_range",
+    }
 }
 
-pub(super) const OPS: &[(&str, Op)] = &[
-    ("now", Op::Now),
-    ("date_time", Op::DateTime),
-    ("date_format", Op::Format),
-    ("date_parse", Op::Parse),
-    ("date_math", Op::Math),
-    ("date_range", Op::Range),
-];
+wyrm_core::name_enum! {
+    /// `week_start` of `date_range` and `table_rollup`: the first day of a week.
+    pub enum WeekStart as "week start" without codec {
+        Monday => "monday",
+        Tuesday => "tuesday",
+        Wednesday => "wednesday",
+        Thursday => "thursday",
+        Friday => "friday",
+        Saturday => "saturday",
+        Sunday => "sunday",
+    }
+}
 
-pub const WEEK_STARTS: &[&str] = &[
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-];
+impl WeekStart {
+    /// The day `name` is, counted from Monday (0); any other text is Monday.
+    pub fn index_of(name: &str) -> usize {
+        Self::NAMES.iter().position(|n| *n == name).unwrap_or(0)
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The fixed inputs of `date_range`: the range text, and the triggers that move to a
+    /// neighbour of the range in use.
+    pub enum RangeIn as "date_range input" without codec {
+        In => "in",
+        Next => "next",
+        Previous => "previous",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The outputs of `date_parse`: the time, its parts in the zone, and the day of the week
+    /// (1 is Monday). All numbers.
+    pub enum ParseOut as "date_parse output" without codec {
+        Time => "time",
+        Year => "year",
+        Month => "month",
+        Day => "day",
+        Hour => "hour",
+        Minute => "minute",
+        Second => "second",
+        Millisecond => "millisecond",
+        Weekday => "weekday",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The outputs of `date_range`.
+    pub enum RangeOut as "date_range output" without codec {
+        /// The first microsecond of the range.
+        Start => "start",
+        /// Its last microsecond.
+        End => "end",
+        /// The range as `<start>/<end>`.
+        ThisRange => "this_range",
+        /// The text of the range after it.
+        NextRange => "next_range",
+        /// The text of the range before it.
+        PreviousRange => "previous_range",
+        /// The range by `format`, `range_delimiter` and `keep_special`.
+        Formatted => "formatted",
+        /// Its length in microseconds.
+        Duration => "duration",
+    }
+}
+
+impl RangeOut {
+    /// The type of the output: the times and the length are numbers, the texts any.
+    const fn port_type(self) -> PortType {
+        match self {
+            Self::Start | Self::End | Self::Duration => Number,
+            Self::ThisRange | Self::NextRange | Self::PreviousRange | Self::Formatted => Any,
+        }
+    }
+}
+
+/// Every output of a block as `null`: what it gives when it has no result.
+fn nulls(outputs: &'static [&'static str]) -> Outs {
+    outputs.iter().map(|p| (*p, Value::Null, false)).collect()
+}
+
+wyrm_core::name_enum! {
+    /// The parts of a date that `date_time` takes and `date_math` adds, largest first.
+    pub enum Part as "date part" without codec {
+        Year => "year",
+        Month => "month",
+        Day => "day",
+        Hour => "hour",
+        Minute => "minute",
+        Second => "second",
+        Millisecond => "millisecond",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// `op` of `date_math`.
+    pub enum Shift as "op" without codec {
+        /// Adds.
+        After => "after",
+        /// Subtracts.
+        Before => "before",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// `keep_special` of `date_range`: what `formatted` is for a range given by a name.
+    pub enum KeepSpecial as "keep_special" without codec {
+        /// `start` and `end` formatted.
+        None => "none",
+        /// The name as it was given.
+        Raw => "raw",
+        /// One formatted date when both are the same.
+        Formatted => "formatted",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The units of a relative range (`current3days`, `previous2weeks`) and of a span.
+    enum Unit as "unit" without codec {
+        Seconds => "seconds",
+        Minutes => "minutes",
+        Hours => "hours",
+        Days => "days",
+        Weeks => "weeks",
+        Months => "months",
+        Years => "years",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// A range given by a name; `this_week` is taken as `thisWeek` ([`named`]).
+    enum Named as "range name" without codec {
+        Today => "today",
+        Yesterday => "yesterday",
+        ThisWeek => "thisWeek",
+        LastWeek => "lastWeek",
+        ThisMonth => "thisMonth",
+        LastMonth => "lastMonth",
+        ThisYear => "thisYear",
+        LastYear => "lastYear",
+    }
+}
+
+impl Named {
+    /// The names of the range after and the range before this one.
+    const fn neighbours(self) -> (Self, Self) {
+        match self {
+            Self::Today | Self::Yesterday => (Self::Today, Self::Yesterday),
+            Self::ThisWeek | Self::LastWeek => (Self::ThisWeek, Self::LastWeek),
+            Self::ThisMonth | Self::LastMonth => (Self::ThisMonth, Self::LastMonth),
+            Self::ThisYear | Self::LastYear => (Self::ThisYear, Self::LastYear),
+        }
+    }
+}
 
 pub(super) fn shape(op: Op) -> Shape {
     let tz = || param("time_zone", s("UTC"), true);
     let parts = |d: [i64; 7]| -> Vec<super::Param> {
-        [
-            "year",
-            "month",
-            "day",
-            "hour",
-            "minute",
-            "second",
-            "millisecond",
-        ]
-        .iter()
-        .zip(d)
-        .map(|(n, d)| param(n, Value::Int(d), true))
-        .collect()
+        Part::NAMES
+            .iter()
+            .zip(d)
+            .map(|(n, d)| param(n, Value::Int(d), true))
+            .collect()
     };
     match op {
         Op::Now => Shape {
@@ -78,7 +208,7 @@ pub(super) fn shape(op: Op) -> Shape {
                 true,
             )],
             items: false,
-            outputs: &[("out", Number)],
+            outputs: vec![("out", Number)],
         },
         Op::DateTime => {
             let mut p = parts([1970, 1, 1, 0, 0, 0, 0]);
@@ -87,20 +217,20 @@ pub(super) fn shape(op: Op) -> Shape {
                 inputs: &[],
                 params: p,
                 items: false,
-                outputs: &[("out", Number)],
+                outputs: vec![("out", Number)],
             }
         }
         Op::Format => Shape {
             inputs: &["in"],
             params: vec![param("format", s(DEFAULT_FORMAT), true), tz()],
             items: false,
-            outputs: &[("out", Any)],
+            outputs: vec![("out", Any)],
         },
         Op::Parse => Shape {
             inputs: &["in"],
             params: vec![tz()],
             items: false,
-            outputs: PARSE_OUT,
+            outputs: ParseOut::NAMES.iter().map(|n| (*n, Number)).collect(),
         },
         Op::Math => {
             let mut p = vec![param("op", s("after"), true)];
@@ -110,11 +240,11 @@ pub(super) fn shape(op: Op) -> Shape {
                 inputs: &["in"],
                 params: p,
                 items: false,
-                outputs: &[("out", Number)],
+                outputs: vec![("out", Number)],
             }
         }
         Op::Range => Shape {
-            inputs: &["in", "next", "previous"],
+            inputs: RangeIn::NAMES,
             params: vec![
                 param("format", s(DEFAULT_FORMAT), true),
                 param("range_delimiter", s("/"), true),
@@ -123,32 +253,13 @@ pub(super) fn shape(op: Op) -> Shape {
                 tz(),
             ],
             items: false,
-            outputs: RANGE_OUT,
+            outputs: RangeOut::ALL
+                .iter()
+                .map(|o| (o.name(), o.port_type()))
+                .collect(),
         },
     }
 }
-
-const PARSE_OUT: &[(&str, PortType)] = &[
-    ("time", Number),
-    ("year", Number),
-    ("month", Number),
-    ("day", Number),
-    ("hour", Number),
-    ("minute", Number),
-    ("second", Number),
-    ("millisecond", Number),
-    ("weekday", Number),
-];
-
-const RANGE_OUT: &[(&str, PortType)] = &[
-    ("start", Number),
-    ("end", Number),
-    ("this_range", Any),
-    ("next_range", Any),
-    ("previous_range", Any),
-    ("formatted", Any),
-    ("duration", Number),
-];
 
 /// The zone a block works in: an IANA name, `UTC` (also `null` and empty), `±HH:MM`.
 pub fn zone(v: &Value) -> Option<TimeZone> {
@@ -305,14 +416,8 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
     let one = |val: Value| vec![("out", val, false)];
     let Some(tz) = zone(v.p("time_zone")) else {
         return match op {
-            Op::Parse => PARSE_OUT
-                .iter()
-                .map(|(p, _)| (*p, Value::Null, false))
-                .collect(),
-            Op::Range => RANGE_OUT
-                .iter()
-                .map(|(p, _)| (*p, Value::Null, false))
-                .collect(),
+            Op::Parse => nulls(ParseOut::NAMES),
+            Op::Range => nulls(RangeOut::NAMES),
             _ => one(Value::Null),
         };
     };
@@ -339,56 +444,45 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
         Op::Parse => {
             let parts = date_of(v.inv, &tz).map(|ts| (ts, tz.to_datetime(ts)));
             let Some((ts, dt)) = parts else {
-                return PARSE_OUT
-                    .iter()
-                    .map(|(p, _)| (*p, Value::Null, false))
-                    .collect();
+                return nulls(ParseOut::NAMES);
             };
             let i = |x: i64| Value::Int(x);
-            vec![
-                ("time", us(ts), false),
-                ("year", i(dt.year().into()), false),
-                ("month", i(dt.month().into()), false),
-                ("day", i(dt.day().into()), false),
-                ("hour", i(dt.hour().into()), false),
-                ("minute", i(dt.minute().into()), false),
-                ("second", i(dt.second().into()), false),
-                ("millisecond", i(dt.millisecond().into()), false),
-                (
-                    "weekday",
-                    i(dt.weekday().to_monday_one_offset().into()),
-                    false,
-                ),
-            ]
+            ParseOut::ALL
+                .iter()
+                .map(|o| {
+                    let v = match o {
+                        ParseOut::Time => us(ts),
+                        ParseOut::Year => i(dt.year().into()),
+                        ParseOut::Month => i(dt.month().into()),
+                        ParseOut::Day => i(dt.day().into()),
+                        ParseOut::Hour => i(dt.hour().into()),
+                        ParseOut::Minute => i(dt.minute().into()),
+                        ParseOut::Second => i(dt.second().into()),
+                        ParseOut::Millisecond => i(dt.millisecond().into()),
+                        ParseOut::Weekday => i(dt.weekday().to_monday_one_offset().into()),
+                    };
+                    (o.name(), v, false)
+                })
+                .collect()
         }
         Op::Math => {
             let r = date_of(v.inv, &tz).and_then(|ts| {
-                let sign = if matches!(v.p("op"), Value::Str(o) if o == "before") {
-                    -1
-                } else {
-                    1
+                let sign = match v.p("op") {
+                    Value::Str(o) if Shift::from_name(o) == Some(Shift::Before) => -1,
+                    _ => 1,
                 };
-                let p = |n| part(v, n).unwrap_or(0).checked_mul(sign);
-                add(
-                    ts,
-                    &tz,
-                    [
-                        p("year")?,
-                        p("month")?,
-                        p("day")?,
-                        p("hour")?,
-                        p("minute")?,
-                        p("second")?,
-                        p("millisecond")?,
-                    ],
-                )
+                let mut parts = [0; 7];
+                for (to, p) in parts.iter_mut().zip(Part::ALL) {
+                    *to = part(v, p.name()).unwrap_or(0).checked_mul(sign)?;
+                }
+                add(ts, &tz, parts)
             });
             one(r.map_or(Value::Null, us))
         }
         Op::Range => {
             // the block gives the text in use (a `next`/`previous` replaces `in`)
             let ws = match v.p("week_start") {
-                Value::Str(w) => WEEK_STARTS.iter().position(|x| x == w).unwrap_or(0),
+                Value::Str(w) => WeekStart::index_of(w),
                 _ => 0,
             };
             let text = match v.inv {
@@ -396,10 +490,7 @@ pub(super) fn calc(op: Op, v: &View) -> Outs {
                 _ => String::new(),
             };
             match range(&text, v.now_us as i64, &tz, ws) {
-                None => RANGE_OUT
-                    .iter()
-                    .map(|(p, _)| (*p, Value::Null, false))
-                    .collect(),
+                None => nulls(RangeOut::NAMES),
                 Some(r) => range_outs(&r, v, &tz, &text),
             }
         }
@@ -424,11 +515,11 @@ fn make(v: &View, tz: &TimeZone) -> Option<Timestamp> {
     // one unit at a time: a span holds one sign
     let mut dt = base;
     for (unit, n) in [
-        (5, p("month", 1) - 1),
-        (3, p("day", 1) - 1),
-        (2, p("hour", 0)),
-        (1, p("minute", 0)),
-        (0, p("second", 0)),
+        (Unit::Months, p("month", 1) - 1),
+        (Unit::Days, p("day", 1) - 1),
+        (Unit::Hours, p("hour", 0)),
+        (Unit::Minutes, p("minute", 0)),
+        (Unit::Seconds, p("second", 0)),
     ] {
         dt = dt.checked_add(span_of(unit, n)?).ok()?;
     }
@@ -443,17 +534,26 @@ fn make(v: &View, tz: &TimeZone) -> Option<Timestamp> {
 fn add(ts: Timestamp, tz: &TimeZone, p: [i64; 7]) -> Option<Timestamp> {
     // one unit at a time: a span holds one sign
     let mut z = ts.to_zoned(tz.clone());
-    for (unit, n) in [(6, p[0]), (5, p[1]), (3, p[2])] {
+    for (unit, n) in [
+        (Unit::Years, p[0]),
+        (Unit::Months, p[1]),
+        (Unit::Days, p[2]),
+    ] {
         z = z.checked_add(span_of(unit, n)?).ok()?;
     }
     let mut ts = z.timestamp();
-    for (unit, n) in [(2, p[3]), (1, p[4]), (0, p[5])] {
+    for (unit, n) in [
+        (Unit::Hours, p[3]),
+        (Unit::Minutes, p[4]),
+        (Unit::Seconds, p[5]),
+    ] {
         ts = ts.checked_add(span_of(unit, n)?).ok()?;
     }
     ts.checked_add(Span::new().try_milliseconds(p[6]).ok()?)
         .ok()
 }
 
+// rust-rules: allow(C6) the English month names a format pattern prints, taken by the month's number: text, no set that is checked
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -468,6 +568,7 @@ const MONTHS: [&str; 12] = [
     "November",
     "December",
 ];
+// rust-rules: allow(C6) the English day names a format pattern prints, taken by the day of the week: text, no set that is checked
 const DAYS: [&str; 7] = [
     "Monday",
     "Tuesday",
@@ -603,28 +704,17 @@ pub struct Range {
     pub special: bool,
 }
 
-const NAMED: &[(&str, &str, &str)] = &[
-    // name, next, previous
-    ("today", "today", "yesterday"),
-    ("yesterday", "today", "yesterday"),
-    ("thisWeek", "thisWeek", "lastWeek"),
-    ("lastWeek", "thisWeek", "lastWeek"),
-    ("thisMonth", "thisMonth", "lastMonth"),
-    ("lastMonth", "thisMonth", "lastMonth"),
-    ("thisYear", "thisYear", "lastYear"),
-    ("lastYear", "thisYear", "lastYear"),
-];
-
 /// A range name in either spelling (`thisWeek`, `this_week`).
-fn named(t: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+fn named(t: &str) -> Option<Named> {
     let flat: String = t
         .chars()
         .filter(|c| *c != '_')
         .collect::<String>()
         .to_ascii_lowercase();
-    NAMED
+    Named::ALL
         .iter()
-        .find(|(n, _, _)| n.to_ascii_lowercase() == flat)
+        .copied()
+        .find(|n| n.name().to_ascii_lowercase() == flat)
 }
 
 /// Whether a range text depends on the clock: a name or a relative range.
@@ -632,12 +722,8 @@ pub fn is_relative(t: &str) -> bool {
     named(t).is_some() || relative(t).is_some()
 }
 
-const UNITS: &[&str] = &[
-    "seconds", "minutes", "hours", "days", "weeks", "months", "years",
-];
-
-/// `currentN<unit>` / `previousN<unit>`: (previous, N, unit index).
-fn relative(t: &str) -> Option<(bool, i64, usize)> {
+/// `currentN<unit>` / `previousN<unit>`: (previous, N, unit).
+fn relative(t: &str) -> Option<(bool, i64, Unit)> {
     let (prev, rest) = if let Some(r) = t.strip_prefix("current") {
         (false, r)
     } else {
@@ -648,20 +734,20 @@ fn relative(t: &str) -> Option<(bool, i64, usize)> {
         .parse()
         .ok()
         .filter(|n| *n >= 1 && *n <= 100_000)?;
-    let unit = UNITS.iter().position(|u| *u == &rest[digits..])?;
+    let unit = Unit::from_name(&rest[digits..])?;
     Some((prev, n, unit))
 }
 
-fn span_of(unit: usize, n: i64) -> Option<Span> {
+fn span_of(unit: Unit, n: i64) -> Option<Span> {
     let s = Span::new();
     match unit {
-        0 => s.try_seconds(n),
-        1 => s.try_minutes(n),
-        2 => s.try_hours(n),
-        3 => s.try_days(n),
-        4 => s.try_weeks(n),
-        5 => s.try_months(n),
-        _ => s.try_years(n),
+        Unit::Seconds => s.try_seconds(n),
+        Unit::Minutes => s.try_minutes(n),
+        Unit::Hours => s.try_hours(n),
+        Unit::Days => s.try_days(n),
+        Unit::Weeks => s.try_weeks(n),
+        Unit::Months => s.try_months(n),
+        Unit::Years => s.try_years(n),
     }
     .ok()
 }
@@ -769,39 +855,34 @@ pub fn range(t: &str, now: i64, tz: &TimeZone, week_start: usize) -> Option<Rang
 
 /// A named range (`today`, `thisWeek`, `lastMonth`, …): whole days from `today` in `tz`, with
 /// the names of its neighbours.
-fn named_range(
-    entry: &(&str, &str, &str),
-    today: Date,
-    tz: &TimeZone,
-    week_start: usize,
-) -> Option<Range> {
-    let (name, next, previous) = entry;
-    let (from, to) = match *name {
-        "today" => (today, today.tomorrow().ok()?),
-        "yesterday" => (today.yesterday().ok()?, today),
-        "thisWeek" | "lastWeek" => {
+fn named_range(name: Named, today: Date, tz: &TimeZone, week_start: usize) -> Option<Range> {
+    let (next, previous) = name.neighbours();
+    let (from, to) = match name {
+        Named::Today => (today, today.tomorrow().ok()?),
+        Named::Yesterday => (today.yesterday().ok()?, today),
+        Named::ThisWeek | Named::LastWeek => {
             let wd = i64::from(today.weekday().to_monday_zero_offset());
             let back = (wd - week_start as i64).rem_euclid(7);
             let start = today.checked_sub(Span::new().days(back)).ok()?;
-            let start = if *name == "lastWeek" {
+            let start = if name == Named::LastWeek {
                 start.checked_sub(Span::new().days(7)).ok()?
             } else {
                 start
             };
             (start, start.checked_add(Span::new().days(7)).ok()?)
         }
-        "thisMonth" | "lastMonth" => {
+        Named::ThisMonth | Named::LastMonth => {
             let first = today.first_of_month();
-            let first = if *name == "lastMonth" {
+            let first = if name == Named::LastMonth {
                 first.checked_sub(Span::new().months(1)).ok()?
             } else {
                 first
             };
             (first, first.checked_add(Span::new().months(1)).ok()?)
         }
-        _ => {
+        Named::ThisYear | Named::LastYear => {
             let first = Date::new(today.year(), 1, 1).ok()?;
-            let first = if *name == "lastYear" {
+            let first = if name == Named::LastYear {
                 first.checked_sub(Span::new().years(1)).ok()?
             } else {
                 first
@@ -813,15 +894,16 @@ fn named_range(
     Some(Range {
         start,
         end,
-        next: (*next).into(),
-        previous: (*previous).into(),
+        // a range text: here a name, elsewhere `current3days` or `<date>/<date>`
+        next: next.name().into(),
+        previous: previous.name().into(),
         special: true,
     })
 }
 
 /// `current<N><unit>` (the last N units up to `now`) or `previous<N><unit>` (the N units before
 /// those), as [`relative`] read it: whether it is `previous`, N and the unit.
-fn relative_range((prev, n, unit): (bool, i64, usize), now: i64, tz: &TimeZone) -> Option<Range> {
+fn relative_range((prev, n, unit): (bool, i64, Unit), now: i64, tz: &TimeZone) -> Option<Range> {
     // currentN: the last N units up to now; previousN: the N units before those
     let sp = span_of(unit, n)?;
     let nowz = ts_of(now)?.to_zoned(tz.clone());
@@ -834,7 +916,7 @@ fn relative_range((prev, n, unit): (bool, i64, usize), now: i64, tz: &TimeZone) 
     } else {
         (a.timestamp().as_microsecond(), now)
     };
-    let unit_name = UNITS[unit];
+    let unit_name = unit.name();
     let (next, previous) = if prev {
         (
             format!("current{n}{unit_name}"),
@@ -879,38 +961,43 @@ fn range_outs(r: &Range, v: &View, tz: &TimeZone, text: &str) -> Outs {
         Value::Str(d) if !d.is_empty() && d.len() <= 16 => d.clone(),
         _ => "/".into(),
     };
+    // a name outside the set (from a port) keeps nothing
     let keep = match v.p("keep_special") {
-        Value::Str(k) => k.as_str(),
-        _ => "none",
+        Value::Str(k) => KeepSpecial::from_name(k).unwrap_or(KeepSpecial::None),
+        _ => KeepSpecial::None,
     };
     let f = |us: i64| {
         ts_of(us)
             .and_then(|ts| format(ts, tz, &fmt))
             .unwrap_or_default()
     };
-    let formatted = if keep == "raw" && r.special || fmt.is_empty() {
+    let formatted = if keep == KeepSpecial::Raw && r.special || fmt.is_empty() {
         text.to_owned()
     } else {
         let (a, b) = (f(r.start), f(r.end));
-        if keep == "formatted" && a == b {
+        if keep == KeepSpecial::Formatted && a == b {
             a
         } else {
             format!("{a}{delim}{b}")
         }
     };
-    vec![
-        ("start", Value::Int(r.start), false),
-        ("end", Value::Int(r.end), false),
-        (
-            "this_range",
-            Value::Str(format!("{}/{}", iso(r.start, tz), iso(r.end, tz))),
-            false,
-        ),
-        ("next_range", Value::Str(r.next.clone()), false),
-        ("previous_range", Value::Str(r.previous.clone()), false),
-        ("formatted", Value::Str(formatted), false),
-        ("duration", Value::Int(r.end - r.start + 1), false),
-    ]
+    RangeOut::ALL
+        .iter()
+        .map(|o| {
+            let v = match o {
+                RangeOut::Start => Value::Int(r.start),
+                RangeOut::End => Value::Int(r.end),
+                RangeOut::ThisRange => {
+                    Value::Str(format!("{}/{}", iso(r.start, tz), iso(r.end, tz)))
+                }
+                RangeOut::NextRange => Value::Str(r.next.clone()),
+                RangeOut::PreviousRange => Value::Str(r.previous.clone()),
+                RangeOut::Formatted => Value::Str(formatted.clone()),
+                RangeOut::Duration => Value::Int(r.end - r.start + 1),
+            };
+            (o.name(), v, false)
+        })
+        .collect()
 }
 
 #[cfg(test)]

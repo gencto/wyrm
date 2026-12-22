@@ -131,7 +131,8 @@ pub struct Ports {
 }
 
 impl Ports {
-    fn new(inputs: &[(&str, PortType)], outputs: &[(&str, PortType)]) -> Self {
+    /// Ports of these names and types, with no echo output.
+    pub(crate) fn new(inputs: &[(&str, PortType)], outputs: &[(&str, PortType)]) -> Self {
         Self {
             inputs: inputs.iter().map(|(n, t)| ((*n).to_owned(), *t)).collect(),
             outputs: outputs.iter().map(|(n, t)| ((*n).to_owned(), *t)).collect(),
@@ -357,7 +358,7 @@ pub struct PublishMeta {
 
 impl PublishCfg {
     pub fn of(cfg: &Map) -> Result<Self, ConfigError> {
-        only(cfg, &["node", "meta"])?;
+        only(cfg, PublishParam::NAMES)?;
         let mut r = Record::of(cfg.clone());
         let node: String = r.req("node")?;
         wyrm_core::keyspace::validate_segment(&node).map_err(ConfigError::PublishNode)?;
@@ -372,6 +373,153 @@ impl PublishCfg {
             })?
             .unwrap_or_default();
         Ok(Self { node, meta })
+    }
+}
+
+// ---------- the node types of this module and their parameters ----------
+
+wyrm_core::name_enum! {
+    /// The node types this module checks and builds itself (the others are blocks, progress
+    /// steps, `repeat`, `map` and the table editors, each in its module).
+    pub enum Core as "node type" without codec {
+        Subscribe => "subscribe",
+        Liveliness => "liveliness",
+        Timer => "timer",
+        Const => "const",
+        Expression => "expression",
+        Scale => "scale",
+        Deadband => "deadband",
+        Window => "window",
+        Latch => "latch",
+        Delay => "delay",
+        Filter => "filter",
+        Publish => "publish",
+        Invoke => "invoke",
+        Set => "set",
+        LoadValue => "load_value",
+        ListChildren => "list_children",
+        LoadHistory => "load_history",
+        GetNode => "get_node",
+        Wasm => "wasm",
+    }
+}
+
+impl Core {
+    /// The action block: it sends a command.
+    pub const fn is_command(self) -> bool {
+        matches!(self, Self::Invoke | Self::Set)
+    }
+
+    /// A reader: it reads on a trigger.
+    pub const fn is_reader(self) -> bool {
+        matches!(
+            self,
+            Self::LoadValue | Self::ListChildren | Self::LoadHistory | Self::GetNode
+        )
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `publish`.
+    enum PublishParam as "publish parameter" without codec {
+        Node => "node",
+        Meta => "meta",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `subscribe` and `liveliness`.
+    enum SourceParam as "source parameter" without codec {
+        Key => "key",
+        KeyScope => "key_scope",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `expression`.
+    enum ExpressionParam as "expression parameter" without codec {
+        Inputs => "inputs",
+        Expr => "expr",
+        Trigger => "trigger",
+        Quality => "quality",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `scale`, each with the port `in.<p>`. The range parameters: given
+    /// (in the config or on their ports), `in` is mapped from `input_min`…`input_max` to
+    /// `output_min`…`output_max` (defaults 0, 1, 0, 100) before `k × · + b`.
+    enum ScaleParam as "scale parameter" without codec {
+        K => "k",
+        B => "b",
+        InputMin => "input_min",
+        InputMax => "input_max",
+        OutputMin => "output_min",
+        OutputMax => "output_max",
+    }
+}
+
+impl ScaleParam {
+    /// The range parameters, in the order of [`Scale::range`].
+    const RANGE: [Self; 4] = [
+        Self::InputMin,
+        Self::InputMax,
+        Self::OutputMin,
+        Self::OutputMax,
+    ];
+
+    /// The place of a range parameter in [`Self::RANGE`]; `None` for `k` and `b`.
+    fn range_index(self) -> Option<usize> {
+        Self::RANGE.iter().position(|p| *p == self)
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `deadband`.
+    enum DeadbandParam as "deadband parameter" without codec {
+        Abs => "abs",
+        Pct => "pct",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `window`.
+    enum WindowParam as "window parameter" without codec {
+        Kind => "kind",
+        SizeS => "size_s",
+        Fn => "fn",
+        MaxSamples => "max_samples",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The parameters of `wasm`.
+    enum WasmParam as "wasm parameter" without codec {
+        Artifact => "artifact",
+        Inputs => "inputs",
+        Outputs => "outputs",
+        Config => "config",
+        Fuel => "fuel",
+        MemoryMb => "memory_mb",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// What an `expression` script sees of one input, in the order of a map's keys.
+    enum InputField as "input field" without codec {
+        AgeMs => "age_ms",
+        Q => "q",
+        T => "t",
+        V => "v",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The variables of a `filter` script, in the order they are declared.
+    enum FilterVar as "filter variable" without codec {
+        V => "v",
+        Q => "q",
+        T => "t",
     }
 }
 
@@ -523,11 +671,6 @@ pub(crate) fn read_field(cfg: &Map, field: &str, scope: &str) -> Result<(), Conf
     Ok(())
 }
 
-/// `scale`'s range parameters: given (in the config or on their ports), `in` is mapped from
-/// `input_min`…`input_max` to `output_min`…`output_max` (defaults 0, 1, 0, 100) before
-/// `k × · + b`.
-const SCALE_RANGE: &[&str] = &["input_min", "input_max", "output_min", "output_max"];
-
 /// A sample on a parameter's port `in.<p>` (spec 06 0.2.17, ADR 0032 §2 style: the config
 /// gives the start, the last good sample wins): a finite number that `ok` accepts, else
 /// `None` (ignored, the last good value stays).
@@ -576,80 +719,108 @@ fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
         .or_else(|| crate::edits::ports_of(ty, cfg))
 }
 
-fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
+/// The ports a node of type `ty` has whatever its config says, with their types: the one
+/// declaration of them. The config check ([`ports`]) starts from it and adds the ports a
+/// parameter names (`inputs`, `args`, `cells`, …); the catalog lists it
+/// ([`crate::catalog::NodeType::fixed`]). `None`: no such type.
+pub fn fixed_ports(ty: &str) -> Option<Ports> {
+    crate::blocks::fixed_ports(ty)
+        .or_else(|| crate::progress::fixed(ty))
+        .or_else(|| crate::repeat::fixed(ty))
+        .or_else(|| crate::repeat::map::fixed(ty))
+        .or_else(|| crate::edits::fixed(ty))
+        .or_else(|| Core::from_name(ty).map(core_fixed))
+}
+
+/// [`fixed_ports`] of a type of this module.
+fn core_fixed(core: Core) -> Ports {
     use PortType::*;
+    match core {
+        Core::Subscribe => Ports::new(&[("in.key", Any)], &[("out", Any), ("error", Any)]),
+        Core::Liveliness => Ports::new(&[("in.key", Any)], &[("out", Bool), ("error", Any)]),
+        Core::Timer => Ports::new(&[("in.period_ms", Number)], &[("out", Number)]),
+        Core::Const => Ports::new(&[], &[("out", Any)]),
+        // its inputs are the names of `inputs`
+        Core::Expression => Ports::new(&[], &[("out", Any)]),
+        Core::Scale => {
+            let mut p = Ports::new(
+                &[("in", Number)],
+                &[("out", Number), ("input_out_of_range", Bool)],
+            );
+            p.inputs.extend(
+                ScaleParam::NAMES
+                    .iter()
+                    .map(|r| (format!("in.{r}"), Number)),
+            );
+            p
+        }
+        Core::Deadband => Ports::new(
+            &[("in", Number), ("in.abs", Number), ("in.pct", Number)],
+            &[("out", Number)],
+        ),
+        Core::Window => Ports::new(&[("in", Number), ("in.size_s", Number)], &[("out", Number)]),
+        Core::Latch => Ports::new(&[("in", Bool), ("reset", Bool)], &[("out", Bool)]),
+        Core::Delay => Ports::new(&[("in", Any), ("in.ms", Number)], &[("out", Any)]),
+        Core::Filter => Ports::new(&[("in", Any)], &[("out", Any)]),
+        Core::Publish => Ports::new(&[("in", Any)], &[]),
+        Core::Invoke | Core::Set => crate::commands::fixed(core),
+        Core::LoadValue | Core::ListChildren | Core::LoadHistory | Core::GetNode => {
+            crate::readers::fixed(core.name())
+        }
+        // every port of a component is named by `inputs` and `outputs`
+        Core::Wasm => Ports::default(),
+    }
+}
+
+fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     if let Some(r) = module_ports(ty, cfg) {
         return r;
     }
-    Ok(match ty {
-        "subscribe" | "liveliness" => {
-            only(cfg, &["key", "key_scope"])?;
+    let Some(core) = Core::from_name(ty) else {
+        return Err(ConfigError::UnknownType(ty.to_owned()));
+    };
+    let mut p = core_fixed(core);
+    match core {
+        Core::Subscribe | Core::Liveliness => {
+            only(cfg, SourceParam::NAMES)?;
             read_field(cfg, "key", "key_scope")?;
-            let out = if ty == "liveliness" { Bool } else { Any };
-            Ports::new(&[("in.key", Any)], &[("out", out), ("error", Any)])
         }
-        "timer" => {
+        Core::Timer => {
             only(cfg, &["period_ms"])?;
-            let p = f(cfg, "period_ms")?.ok_or_else(|| ConfigError::required("period_ms"))?;
-            if p < 10.0 {
+            let period = f(cfg, "period_ms")?.ok_or_else(|| ConfigError::required("period_ms"))?;
+            if period < 10.0 {
                 return Err(ConfigError::ShortPeriod);
             }
-            Ports::new(&[("in.period_ms", Number)], &[("out", Number)])
         }
-        "const" => {
+        Core::Const => {
             only(cfg, &["value"])?;
             const_value(cfg).ok_or_else(|| ConfigError::required("value"))?;
-            Ports::new(&[], &[("out", Any)])
         }
-        "expression" => {
-            only(cfg, &["inputs", "expr", "trigger", "quality"])?;
+        Core::Expression => {
+            only(cfg, ExpressionParam::NAMES)?;
             req_s(cfg, "expr")?;
             pick_of(cfg, "trigger", Trigger::Any)?;
             pick_of(cfg, "quality", QualityMode::Worst)?;
-            let ins: Vec<String> = names(cfg)?.into_iter().map(|n| format!("in.{n}")).collect();
-            Ports {
-                inputs: ins.into_iter().map(|n| (n, Any)).collect(),
-                outputs: vec![("out".into(), Any)],
-                echoes: Vec::new(),
-            }
+            p.inputs.extend(
+                names(cfg)?
+                    .into_iter()
+                    .map(|n| (format!("in.{n}"), PortType::Any)),
+            );
         }
-        "scale" => {
-            only(
-                cfg,
-                &["k", "b"]
-                    .iter()
-                    .chain(SCALE_RANGE)
-                    .copied()
-                    .collect::<Vec<_>>(),
-            )?;
-            for k in ["k", "b"].iter().chain(SCALE_RANGE) {
+        Core::Scale => {
+            only(cfg, ScaleParam::NAMES)?;
+            for k in ScaleParam::NAMES {
                 f(cfg, k)?;
             }
-            let mut ins = vec![("in".to_owned(), Number)];
-            ins.extend(
-                ["k", "b"]
-                    .iter()
-                    .chain(SCALE_RANGE)
-                    .map(|r| (format!("in.{r}"), Number)),
-            );
-            Ports {
-                inputs: ins,
-                outputs: vec![("out".into(), Number), ("input_out_of_range".into(), Bool)],
-                echoes: Vec::new(),
-            }
         }
-        "deadband" => {
-            only(cfg, &["abs", "pct"])?;
+        Core::Deadband => {
+            only(cfg, DeadbandParam::NAMES)?;
             if f(cfg, "abs")?.is_none() && f(cfg, "pct")?.is_none() {
                 return Err(ConfigError::NoAbsOrPct);
             }
-            Ports::new(
-                &[("in", Number), ("in.abs", Number), ("in.pct", Number)],
-                &[("out", Number)],
-            )
         }
-        "window" => {
-            only(cfg, &["kind", "size_s", "fn", "max_samples"])?;
+        Core::Window => {
+            only(cfg, WindowParam::NAMES)?;
             pick_of(cfg, "kind", WindowKind::Tumbling)?;
             pick_of(cfg, "fn", WindowFn::Avg)?;
             max_samples(cfg)?;
@@ -657,89 +828,78 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
             if size <= 0.0 {
                 return Err(ConfigError::NoSize);
             }
-            Ports::new(&[("in", Number), ("in.size_s", Number)], &[("out", Number)])
         }
-        "latch" => {
+        Core::Latch => {
             only(cfg, &["reset"])?;
             pick_of(cfg, "reset", Reset::Manual)?;
-            Ports::new(&[("in", Bool), ("reset", Bool)], &[("out", Bool)])
         }
-        "delay" => {
+        Core::Delay => {
             only(cfg, &["ms"])?;
             f(cfg, "ms")?.ok_or_else(|| ConfigError::required("ms"))?;
-            Ports::new(&[("in", Any), ("in.ms", Number)], &[("out", Any)])
         }
-        "filter" => {
+        Core::Filter => {
             only(cfg, &["expr"])?;
             req_s(cfg, "expr")?;
-            Ports::new(&[("in", Any)], &[("out", Any)])
         }
-        "publish" => {
+        Core::Publish => {
             PublishCfg::of(cfg)?;
-            Ports::new(&[("in", Any)], &[])
         }
-        "invoke" | "set" => crate::commands::ports(ty, cfg)?,
-        "load_value" | "list_children" | "load_history" | "get_node" => {
-            crate::readers::ports(ty, cfg)?
+        Core::Invoke | Core::Set => return crate::commands::ports(core, cfg),
+        Core::LoadValue | Core::ListChildren | Core::LoadHistory | Core::GetNode => {
+            return crate::readers::ports(ty, cfg);
         }
-        "wasm" => {
+        Core::Wasm => {
             let w = WasmCfg::parse(cfg)?;
-            Ports {
-                inputs: w.inputs.into_iter().map(|n| (n, Any)).collect(),
-                outputs: w.outputs.into_iter().map(|n| (n, Any)).collect(),
-                echoes: Vec::new(),
-            }
+            let any = |names: Vec<String>| names.into_iter().map(|n| (n, PortType::Any));
+            p.inputs.extend(any(w.inputs));
+            p.outputs.extend(any(w.outputs));
         }
-        other => return Err(ConfigError::UnknownType(other.to_owned())),
-    })
+    }
+    Ok(p)
 }
 
 /// Compiler step 6: rhai compiles with only the declared names.
 pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
     // an engine only for the types that have a script: one per node of a 1000-node
     // definition was most of its compile time (ADR 0040 §3)
-    if !matches!(ty, "expression" | "filter") {
-        // the per-row scripts of the table blocks (ADR 0044 §2) compile with the block
-        crate::edits::check_script(ty, cfg)?;
-        return crate::blocks::check_scripts(ty, cfg);
-    }
-    let e = script::engine();
-    match ty {
-        "expression" => {
+    match Core::from_name(ty) {
+        Some(Core::Expression) => {
+            let e = script::engine();
             let n = names(cfg)?;
             let refs: Vec<&str> = n.iter().map(String::as_str).collect();
             script::compile(&e, &req_s(cfg, "expr")?, &refs)
                 .map(|_| ())
                 .map_err(ConfigError::Expr)
         }
-        "filter" => filter_script(&e, &req_s(cfg, "expr")?)
+        Some(Core::Filter) => filter_script(&script::engine(), &req_s(cfg, "expr")?)
             .map(|_| ())
             .map_err(ConfigError::Expr),
-        _ => Ok(()),
+        _ => {
+            // the per-row scripts of the table blocks (ADR 0044 §2) compile with the block
+            crate::edits::check_script(ty, cfg)?;
+            crate::blocks::check_scripts(ty, cfg)
+        }
     }
 }
 
 /// Whether a node of type `ty` runs on `dataflows/<id>/~act/trigger {node}` (ADR 0040 §2;
 /// the table editors since ADR 0077 §1).
 pub fn triggerable(ty: &str) -> bool {
-    matches!(
-        ty,
-        "invoke" | "set" | "load_value" | "list_children" | "load_history" | "get_node"
-    ) || crate::edits::is_editor(ty)
+    Core::from_name(ty).is_some_and(|c| c.is_command() || c.is_reader())
+        || crate::edits::is_editor(ty)
 }
 
 /// Whether a node of type `ty` is a reader: `~act/trigger` asks the caller to read what it
 /// reads, not to hold a command's level (ADR 0044 §4).
 pub fn is_reader(ty: &str) -> bool {
-    matches!(
-        ty,
-        "load_value" | "list_children" | "load_history" | "get_node"
-    )
+    Core::from_name(ty).is_some_and(Core::is_reader)
 }
 
 /// Minimum flow permission a node needs (compiler step 7).
 pub fn needs_perm(ty: &str) -> Option<Perm> {
-    matches!(ty, "invoke" | "set").then_some(Perm::Write)
+    Core::from_name(ty)
+        .is_some_and(Core::is_command)
+        .then_some(Perm::Write)
 }
 
 // ---------- runtime interface ----------
@@ -965,18 +1125,23 @@ impl Node for Expression {
         let now = now_us();
         // every input's variable anew, in the map the call before left there; what a script
         // sees of one input, in the order of a map's keys
-        let keys = ["age_ms", "q", "t", "v"];
         for (i, n) in self.inputs.iter().enumerate() {
             let (Some(m), Some(var)) = (self.last.get(n), self.vars.var(i)) else {
                 continue;
             };
-            let values = [
-                rhai::Dynamic::from_int((now.saturating_sub(m.t) / 1000) as i64),
-                rhai::Dynamic::from_int(i64::from(m.q.code())),
-                rhai::Dynamic::from_int(m.t as i64),
-                script::to_dynamic(&m.v),
-            ];
-            script::set_map(var, keys.into_iter(), values.into_iter());
+            let field = |k: &InputField| match k {
+                InputField::AgeMs => {
+                    rhai::Dynamic::from_int((now.saturating_sub(m.t) / 1000) as i64)
+                }
+                InputField::Q => rhai::Dynamic::from_int(i64::from(m.q.code())),
+                InputField::T => rhai::Dynamic::from_int(m.t as i64),
+                InputField::V => script::to_dynamic(&m.v),
+            };
+            script::set_map(
+                var,
+                InputField::NAMES.iter().copied(),
+                InputField::ALL.iter().map(field),
+            );
         }
         let t = self.last.values().map(|m| m.t).max().unwrap_or(now);
         let r = match script::eval(&self.engine, &self.ast, &mut self.vars) {
@@ -1043,9 +1208,9 @@ struct Scale {
 impl Scale {
     fn range_from(cfg: &Map) -> Option<[f64; 4]> {
         let mut r = Record::of(cfg.clone());
-        let given: Vec<Option<f64>> = SCALE_RANGE
+        let given: Vec<Option<f64>> = ScaleParam::RANGE
             .iter()
-            .map(|k| r.opt::<f64>(k).ok().flatten())
+            .map(|k| r.opt::<f64>(k.name()).ok().flatten())
             .collect();
         given.iter().any(Option::is_some).then(|| {
             let d = [0.0, 1.0, 0.0, 100.0];
@@ -1056,28 +1221,27 @@ impl Scale {
 
 impl Node for Scale {
     fn input(&mut self, port: &str, m: Msg, _io: &Io, out: &mut Out) {
-        if let Some(p @ ("k" | "b")) = port.strip_prefix("in.") {
-            if let Some(x) = param_sample(&m, |_| true) {
-                if p == "k" {
-                    self.k = x;
-                } else {
-                    self.b = x;
+        if let Some(p) = port.strip_prefix("in.").and_then(ScaleParam::from_name) {
+            match p.range_index() {
+                None => {
+                    if let Some(x) = param_sample(&m, |_| true) {
+                        if p == ScaleParam::K {
+                            self.k = x;
+                        } else {
+                            self.b = x;
+                        }
+                        self.params.insert(p.name().to_owned(), Value::Float(x));
+                        self.rev += 1;
+                    }
                 }
-                self.params.insert(p.to_owned(), Value::Float(x));
-                self.rev += 1;
-            }
-            return;
-        }
-        if let Some(i) = port
-            .strip_prefix("in.")
-            .and_then(|r| SCALE_RANGE.iter().position(|x| *x == r))
-        {
-            if let Some(x) = m.v.as_f64().filter(|x| x.is_finite()) {
-                let r = self.range.get_or_insert([0.0, 1.0, 0.0, 100.0]);
-                r[i] = x;
-                self.params
-                    .insert(SCALE_RANGE[i].to_owned(), Value::Float(x));
-                self.rev += 1;
+                Some(i) => {
+                    if let Some(x) = m.v.as_f64().filter(|x| x.is_finite()) {
+                        let r = self.range.get_or_insert([0.0, 1.0, 0.0, 100.0]);
+                        r[i] = x;
+                        self.params.insert(p.name().to_owned(), Value::Float(x));
+                        self.rev += 1;
+                    }
+                }
             }
             return;
         }
@@ -1369,19 +1533,18 @@ fn filter_script(
     engine: &rhai::Engine,
     expr: &str,
 ) -> Result<(rhai::AST, script::Vars), script::CompileError> {
-    let names = ["v", "q", "t"];
-    let ast = script::compile(engine, expr, &names)?;
-    Ok((ast, script::Vars::new(&names)))
+    let ast = script::compile(engine, expr, FilterVar::NAMES)?;
+    Ok((ast, script::Vars::new(FilterVar::NAMES)))
 }
 
 impl Node for Filter {
     fn input(&mut self, _p: &str, m: Msg, _io: &Io, out: &mut Out) {
-        let values = [
-            script::to_dynamic(&m.v),
-            rhai::Dynamic::from_int(i64::from(m.q.code())),
-            rhai::Dynamic::from_int(m.t as i64),
-        ];
-        for (i, v) in values.into_iter().enumerate() {
+        for (i, name) in FilterVar::ALL.iter().enumerate() {
+            let v = match name {
+                FilterVar::V => script::to_dynamic(&m.v),
+                FilterVar::Q => rhai::Dynamic::from_int(i64::from(m.q.code())),
+                FilterVar::T => rhai::Dynamic::from_int(m.t as i64),
+            };
             if let Some(var) = self.vars.var(i) {
                 *var = v;
             }
@@ -1694,17 +1857,7 @@ fn uint_in(v: Option<Value>, k: &str, lo: u64, hi: u64, default: u64) -> Result<
 impl WasmCfg {
     pub fn parse(cfg: &Map) -> Result<Self, ConfigError> {
         use wyrm_wasm_host::Limits;
-        only(
-            cfg,
-            &[
-                "artifact",
-                "inputs",
-                "outputs",
-                "config",
-                "fuel",
-                "memory_mb",
-            ],
-        )?;
+        only(cfg, WasmParam::NAMES)?;
         let mut r = Record::of(cfg.clone());
         let artifact = match r.present("artifact") {
             None => return Err(ConfigError::required("artifact")),

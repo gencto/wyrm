@@ -11,6 +11,7 @@
 //! logs or the tree. An access token is short-lived and is not refreshed
 //! here: when it runs out the API answers 401 and the secret is set again.
 
+use crate::error::{BaseError, ClientError};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::TokioIo;
@@ -81,13 +82,13 @@ pub struct AnthropicClient {
 
 /// `https://host[:port][/prefix]` → `(host, port, prefix)`. Only https, a host name or
 /// an IPv4 address, no query or fragment; read by [`wyrm_core::weburl`].
-pub fn parse_base(base: &str) -> Result<(String, u16, String), String> {
+pub fn parse_base(base: &str) -> Result<(String, u16, String), BaseError> {
     let u = HttpUrl::parse(base.trim(), SchemeCase::Lower)
         .ok()
         .filter(|u| u.tls)
-        .ok_or("api_base must start with https:// and name a host")?;
+        .ok_or(BaseError::Scheme)?;
     if u.url.host.is_ipv6() || u.url.query.is_some() || u.url.fragment.is_some() {
-        return Err("api_base: bad host".into());
+        return Err(BaseError::Host);
     }
     let prefix = u.url.path.trim_end_matches('/');
     Ok((u.url.host.text(), u.port, format!("{prefix}/v1/messages")))
@@ -99,14 +100,13 @@ impl AnthropicClient {
         api_base: &str,
         timeout: Duration,
         fallbacks: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ClientError> {
         let (host, port, path) = parse_base(api_base)?;
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let provider = Arc::new(wyrm_core::tls::provider());
         let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| format!("tls: {e}"))?
+            .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth();
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
@@ -129,7 +129,9 @@ impl AnthropicClient {
         }
         let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
         // never link-local or metadata addresses (review AI-3)
-        let addrs = wyrm_link_sdk::outbound::resolve(&self.host, self.port).await?;
+        let addrs = wyrm_link_sdk::outbound::resolve(&self.host, self.port)
+            .await
+            .map_err(|e| e.to_string())?;
         let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| format!("connect {}: {e}", self.host))?;

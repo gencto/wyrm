@@ -37,7 +37,8 @@ where
 /// 0025 left for later).
 #[cfg(feature = "alarm")]
 fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
-    ["downstream", "dataflows", "storage"]
+    use wyrm_gateway::reach::Section;
+    [Section::Downstream, Section::Dataflows, Section::Storage]
         .iter()
         .map(|s| (format!("wy/{site}/{s}"), wyrm_core::Perm::Read))
         .collect()
@@ -52,10 +53,11 @@ pub(super) fn dql_grants(
     peers: &wyrm_admin::acl::Peers,
 ) -> Vec<(String, wyrm_core::Perm)> {
     use wyrm_core::Perm;
+    use wyrm_gateway::reach::Section;
     // write first: a request token carries the first grant that covers its key
-    let mut g = vec![(format!("wy/{site}/downstream"), Perm::Write)];
+    let mut g = vec![(format!("wy/{site}/{}", Section::Downstream), Perm::Write)];
     g.extend(
-        ["dataflows", "storage", "upstream"]
+        [Section::Dataflows, Section::Storage, Section::Upstream]
             .iter()
             .map(|s| (format!("wy/{site}/{s}"), Perm::Read)),
     );
@@ -63,7 +65,7 @@ pub(super) fn dql_grants(
     others.sort();
     others.dedup();
     for o in others.iter().filter(|o| *o != site) {
-        for s in ["downstream", "dataflows", "storage"] {
+        for s in [Section::Downstream, Section::Dataflows, Section::Storage] {
             g.push((format!("wy/{o}/{s}"), Perm::Read));
         }
     }
@@ -160,23 +162,32 @@ impl Embed<'_> {
         let mut lcfg = LinkConfig::new(cfg.site.clone(), STORAGE_LINK);
         lcfg.root = Some(root.clone());
         lcfg.admin_keys = ctl.config().admin_keys.clone();
-        lcfg.limited_keys = std::iter::once((flow_key, wyrm_core::Perm::Write))
-            .chain(
-                self.gateway
-                    .map(|g| (g.verifying_key(), wyrm_core::Perm::Config)),
+        // each key only for the subjects it signs: the engine for its flows, the gateway
+        // for its users
+        lcfg.limited_keys = std::iter::once((
+            flow_key,
+            wyrm_core::Perm::Write,
+            wyrm_link_sdk::Subject::flows(),
+        ))
+        .chain(self.gateway.map(|g| {
+            (
+                g.verifying_key(),
+                wyrm_core::Perm::Config,
+                wyrm_link_sdk::Subject::users(),
             )
-            .map(|(key, cap)| wyrm_link_sdk::LimitedKey {
-                key,
-                cap,
-                scopes: vec![root.clone()],
-                subject: None,
-            })
-            .chain(ctl.upstream_trust("storage"))
-            // the flow keys of upstream sites with `allow_flow_config`, at config (ADR 0075,
-            // amendment 2026-12-21)
-            .chain(ctl.upstream_flow_trust("storage"))
-            .chain(ctl.requester_keys_under(&root))
-            .collect();
+        }))
+        .map(|(key, cap, subject)| wyrm_link_sdk::LimitedKey {
+            key,
+            cap,
+            scopes: vec![root.clone()],
+            subject,
+        })
+        .chain(ctl.upstream_trust("storage"))
+        // the flow keys of upstream sites with `allow_flow_config`, at config (ADR 0075,
+        // amendment 2026-12-21)
+        .chain(ctl.upstream_flow_trust("storage"))
+        .chain(ctl.requester_keys_under(&root))
+        .collect();
         wyrm_link_sdk::spawn::<Storage>(
             self.session.clone(),
             lcfg,
@@ -362,13 +373,16 @@ impl Broker {
             .aggregated_publishers(vec![site_all])
             .await?;
         // a big watch group follows its points on sessions of its own
-        // (`wyrm_history::FOLLOWS_PER_SESSION`, docs/backlog.md §14)
+        // (`wyrm_history::FOLLOWS_PER_SESSION`), and the gateway's streams go to sessions
+        // of the gateway's own (`wyrm_gateway::pool::STREAMS_PER_SESSION`): a put by key
+        // string checks every subscriber of its session (docs/backlog.md §14)
         let rt = runtime.clone();
         let opener: wyrm_history::SessionOpener = Arc::new(move || {
             let rt = rt.clone();
             Box::pin(async move { zenoh::session::init(rt.into()).await })
         });
-        ctl.open_history_sessions_with(Some(opener));
+        ctl.open_history_sessions_with(Some(opener.clone()));
+        storages_ready(&session, cfg, ctl).await;
         let mut admin = ctl.attach(session.clone()).await?;
         if let Some(g) = gateway {
             // downstream sites may have changed at runtime (install, quarantine)
@@ -427,9 +441,9 @@ impl Broker {
             .map(|_| Arc::new(cfg.clone()));
         let gateway = gateway.map(|gw| {
             let (tx, rx) = oneshot::channel::<()>();
-            let (gw, s) = (gw.clone(), session.clone());
+            let (gw, s, open) = (gw.clone(), session.clone(), opener.clone());
             let task = tokio::spawn(async move {
-                let serve = gw.clone().serve(s, async {
+                let serve = gw.clone().serve_with_sessions(s, open, async {
                     let _ = rx.await;
                 });
                 let follow = async {
@@ -502,6 +516,74 @@ impl Broker {
         }
         self.session.close().await?;
         self.runtime.close().await?;
+        close_left_transports(&self.runtime).await;
         Ok(())
+    }
+}
+
+/// Closes of a runtime that still holds transports, after its own close.
+const CLOSE_AGAIN: usize = 3;
+
+/// Zenoh 1.10.2 closes a runtime's transports once: one whose handshake ends while the
+/// runtime closes is put into the transport manager after that and stays. It holds its QUIC
+/// endpoint, so the next runtime cannot bind the peer listener's port, and its peer (a
+/// downstream broker) goes on holding a connection to a router that routes nothing and does
+/// not dial again. The tasks that make transports have ended when a close returns, so
+/// another close finds every transport left.
+async fn close_left_transports(runtime: &Runtime) {
+    for _ in 0..CLOSE_AGAIN {
+        let rt = DynamicRuntime::from(runtime.clone());
+        // the count blocks on Zenoh's own threads
+        let left = tokio::task::spawn_blocking(move || rt.get_transports_blocking().len())
+            .await
+            .unwrap_or(0);
+        if left == 0 {
+            return;
+        }
+        tracing::warn!(
+            left,
+            "transports left in a closed router runtime: closed again"
+        );
+        let rt = runtime.clone();
+        // a task of its own: a close of a runtime whose tables a Zenoh panic poisoned panics
+        match tokio::spawn(async move { rt.close().await }).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "the second close of the router runtime"),
+            Err(e) => tracing::warn!(error = %e, "the second close of the router runtime ended"),
+        }
+    }
+}
+
+/// How long a start waits for the router's `~val` storages.
+const STORAGES_WAIT: Duration = Duration::from_secs(10);
+
+/// Wait until every `~val` storage of the router takes samples. Zenoh's storage manager
+/// (1.10.2) starts each storage on a task of its own, and the admin puts a value when it
+/// changes: one put before the storage's subscriber is there is in no storage, and a `get`
+/// of it has no answer, until it changes again. A storage that is not there in time is
+/// reported and the start goes on.
+async fn storages_ready(session: &Session, cfg: &Config, ctl: &Control) {
+    let external: Vec<String> = ctl
+        .registry()
+        .links
+        .into_iter()
+        .filter(|(_, l)| l.mode == Mode::External)
+        .map(|(id, _)| id)
+        .collect();
+    let deadline = tokio::time::Instant::now() + STORAGES_WAIT;
+    for (name, key) in config::val_storage_keys(&cfg.site, &external) {
+        let Ok(probe) = session.declare_publisher(key).await else {
+            continue;
+        };
+        loop {
+            if matches!(probe.matching_status().await, Ok(m) if m.matching()) {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                tracing::warn!(storage = %name, "the router's storage takes no samples yet");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 }

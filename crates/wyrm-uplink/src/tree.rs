@@ -23,37 +23,104 @@ use crate::State;
 pub const STATS: &str = "stats";
 /// The action of the link root that adds an upstream.
 pub const ADD: &str = "add_upstream";
-/// The leaves of the link root: every upstream of the link as one output (ADR 0056 §4).
-pub const ROOT_LEAVES: [(&str, TypeCode, &str); 4] = [
-    ("status", TypeCode::Enum, "All upstreams as one: failed, waiting or connecting when one of them is; connected; disabled (every one is); idle (there is none)."),
-    ("error", TypeCode::String, "The error of the first upstream that has one, after its name."),
-    ("last_sent", TypeCode::String, "UTC time of the last send of any upstream (ADR 0056)."),
-    ("backlog", TypeCode::Number, "Values waiting to be sent, all upstreams together (ADR 0056)."),
-];
+wyrm_core::name_enum! {
+    /// The leaves of the link root: every upstream of the link as one output (ADR 0056 §4).
+    pub enum RootLeaf as "root leaf" without codec {
+        Status => "status",
+        Error => "error",
+        LastSent => "last_sent",
+        Backlog => "backlog",
+    }
+}
+
+impl RootLeaf {
+    pub fn ty(self) -> TypeCode {
+        match self {
+            RootLeaf::Status => TypeCode::Enum,
+            RootLeaf::Error | RootLeaf::LastSent => TypeCode::String,
+            RootLeaf::Backlog => TypeCode::Number,
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            RootLeaf::Status => "All upstreams as one: failed, waiting or connecting when one of them is; connected; disabled (every one is); idle (there is none).",
+            RootLeaf::Error => "The error of the first upstream that has one, after its name.",
+            RootLeaf::LastSent => "UTC time of the last send of any upstream (ADR 0056).",
+            RootLeaf::Backlog => "Values waiting to be sent, all upstreams together (ADR 0056).",
+        }
+    }
+}
+
 /// The root `status` of a link without an upstream; its other words are an upstream's
 /// ([`crate::State`]).
 pub const IDLE: &str = "idle";
 
 /// Whether an upstream cannot take `name`: the link root's own nodes have it.
 pub fn reserved(name: &str) -> bool {
-    name == STATS || ROOT_LEAVES.iter().any(|(n, _, _)| *n == name)
+    name == STATS || RootLeaf::from_name(name).is_some()
 }
-pub const STAT_NAMES: [&str; 4] = ["upstreams", "connected", "published", "dropped"];
-/// The leaves of one upstream, in order.
-pub const LEAVES: [(&str, TypeCode, &str); 10] = [
-    ("status", TypeCode::String, "connecting, connected, waiting (after an error), failed (see error; Edit, Set password or Enable start it again), disabled"),
-    ("error", TypeCode::String, "The last error."),
-    ("url", TypeCode::String, "Where it connects."),
-    ("connected_since", TypeCode::String, "UTC time of the current connection; empty while there is none."),
-    ("published", TypeCode::Number, "Values sent since the link started."),
-    ("dropped", TypeCode::Number, "Values the queue let go (the platform was slower than the site)."),
-    ("queued", TypeCode::Number, "Values waiting to be sent."),
-    ("last_publish", TypeCode::String, "UTC time of the last send."),
-    ("last_sent", TypeCode::String, "UTC time of the last send, the name every output shows (ADR 0056)."),
-    ("backlog", TypeCode::Number, "Values waiting to be sent, the name every output shows (ADR 0056)."),
-];
+
+wyrm_core::name_enum! {
+    /// The link's counters under `stats`.
+    #[derive(PartialOrd, Ord)]
+    pub enum Stat as "counter" without codec {
+        Upstreams => "upstreams",
+        Connected => "connected",
+        Published => "published",
+        Dropped => "dropped",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The leaves of one upstream, in order.
+    pub enum UpLeaf as "upstream leaf" without codec {
+        Status => "status",
+        Error => "error",
+        Url => "url",
+        ConnectedSince => "connected_since",
+        Published => "published",
+        Dropped => "dropped",
+        Queued => "queued",
+        LastPublish => "last_publish",
+        LastSent => "last_sent",
+        Backlog => "backlog",
+    }
+}
+
+impl UpLeaf {
+    pub fn ty(self) -> TypeCode {
+        match self {
+            UpLeaf::Status
+            | UpLeaf::Error
+            | UpLeaf::Url
+            | UpLeaf::ConnectedSince
+            | UpLeaf::LastPublish
+            | UpLeaf::LastSent => TypeCode::String,
+            UpLeaf::Published | UpLeaf::Dropped | UpLeaf::Queued | UpLeaf::Backlog => {
+                TypeCode::Number
+            }
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            UpLeaf::Status => "connecting, connected, waiting (after an error), failed (see error; Edit, Set password or Enable start it again), disabled",
+            UpLeaf::Error => "The last error.",
+            UpLeaf::Url => "Where it connects.",
+            UpLeaf::ConnectedSince => "UTC time of the current connection; empty while there is none.",
+            UpLeaf::Published => "Values sent since the link started.",
+            UpLeaf::Dropped => "Values the queue let go (the platform was slower than the site).",
+            UpLeaf::Queued => "Values waiting to be sent.",
+            UpLeaf::LastPublish => "UTC time of the last send.",
+            UpLeaf::LastSent => "UTC time of the last send, the name every output shows (ADR 0056).",
+            UpLeaf::Backlog => "Values waiting to be sent, the name every output shows (ADR 0056).",
+        }
+    }
+}
+
 /// Nodes one upstream takes: the folder, the leaves, `enabled`.
-pub const NODES_PER_UPSTREAM: usize = 2 + LEAVES.len();
+pub const NODES_PER_UPSTREAM: usize = 2 + UpLeaf::ALL.len();
 
 pub fn stat(n: &str) -> String {
     format!("{STATS}/{n}")
@@ -169,13 +236,19 @@ pub fn root_status_node() -> NodeMeta {
             State::Disabled.name(),
             IDLE,
         ])
-        .attr("description", ROOT_LEAVES[0].2)
+        .attr("description", RootLeaf::Status.about())
 }
 
 pub fn status_node() -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
-        .enum_values(["connecting", "connected", "waiting", "failed", "disabled"])
-        .attr("description", LEAVES[0].2)
+        .enum_values([
+            State::Connecting.name(),
+            State::Connected.name(),
+            State::Waiting.name(),
+            State::Failed.name(),
+            State::Disabled.name(),
+        ])
+        .attr("description", UpLeaf::Status.about())
 }
 
 pub fn enabled_node(from_config: bool) -> NodeMeta {

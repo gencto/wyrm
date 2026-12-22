@@ -24,7 +24,7 @@ pub mod sign;
 use serde_json::{json, Map as JsonMap, Value as Json};
 use wyrm_messenger::api::{
     parse_json, BlocksShape, Body, BotField, Chat, Extra, Fail, Outgoing, Platform, RawMethod,
-    SecretField, Update,
+    SecretField, Update, NO_PARAMS,
 };
 use wyrm_messenger::model::{parse_api, Format};
 use wyrm_messenger::render::{self, Escape};
@@ -81,8 +81,8 @@ pub const WEBHOOK: Platform = Platform {
     edit_gone: |_| true,
     identity: |_| "webhook".to_owned(),
     raw_methods: RAW_METHODS,
-    raw_chat_params: &[],
-    raw_refused_params: &[],
+    raw_chat_params: NO_PARAMS,
+    raw_refused_params: NO_PARAMS,
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
     extra: Extra {
@@ -114,7 +114,7 @@ pub const WEBHOOK: Platform = Platform {
 };
 
 /// `send_raw` posts its params as they are: the webhook has no chats to check.
-const RAW_METHODS: &[RawMethod] = &[RawMethod::new("post", &[])];
+const RAW_METHODS: &[RawMethod] = &[RawMethod::plain("post")];
 
 /// A recipient's chat or thread: a label of 1–128 printable bytes, no space.
 fn check_label(c: &str) -> Result<(), String> {

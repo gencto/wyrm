@@ -21,6 +21,8 @@ use crate::registry::{
     Registry, TokenDef,
 };
 use crate::secret::{self, CertFiles, Error, Pki};
+use crate::secrets::OwnSecret;
+use crate::stores::ControlStore;
 use crate::supervisor::{ProcSpec, ProcState, Supervisor};
 use actions::{
     AddOutput, AddToken, AddUpstream, Approve, ApproveBroker, AuditTail, Authorize, Deauthorize,
@@ -192,21 +194,47 @@ pub trait RoleGrants: Send + Sync {
     ) -> Result<Vec<(String, String, Perm)>, RoleGrantsError>;
 }
 
+wyrm_core::name_enum! {
+    /// The links the broker serves itself, in its own process: none is in the registry, and
+    /// no link of the registry takes the id of one.
+    pub enum OwnLink as "the broker's own link" without codec {
+        Dataflows => "dataflows",
+        Storage => "storage",
+        Scheduler => "scheduler",
+        Dql => "dql",
+        Alarm => "alarm",
+    }
+}
+
+impl OwnLink {
+    /// A built-in link under `downstream`: its id is reserved there, and the admin makes its
+    /// own keys.
+    pub fn is_builtin(self) -> bool {
+        match self {
+            OwnLink::Scheduler | OwnLink::Dql | OwnLink::Alarm => true,
+            OwnLink::Dataflows | OwnLink::Storage => false,
+        }
+    }
+
+    /// `true` for the id of a built-in link ([`OwnLink::is_builtin`]).
+    pub fn builtin_id(id: &str) -> bool {
+        Self::from_name(id).is_some_and(Self::is_builtin)
+    }
+}
+
 /// Link id of the flow engine (rooted at `wy/<site>/dataflows`); reserved.
-pub const FLOWS_LINK: &str = "dataflows";
+pub const FLOWS_LINK: &str = OwnLink::Dataflows.name();
 /// Link id of the broker storage (rooted at `wy/<site>/storage`, ADR 0017).
-pub const STORAGE_LINK: &str = "storage";
+pub const STORAGE_LINK: &str = OwnLink::Storage.name();
 /// Link id of the embedded scheduler (`wy/<site>/downstream/scheduler`, ADR 0022): not a
 /// registry link; it signs its writes with its own requester key, trusted by every link.
-pub const SCHEDULER_LINK: &str = "scheduler";
+pub const SCHEDULER_LINK: &str = OwnLink::Scheduler.name();
 /// Link id of the embedded DQL link (`wy/<site>/downstream/dql`, ADR 0025): a built-in link as
 /// the scheduler, with its own requester key for its sinks.
-pub const DQL_LINK: &str = "dql";
+pub const DQL_LINK: &str = OwnLink::Dql.name();
 /// Link id of the embedded alarm link (`wy/<site>/downstream/alarm`, ADR 0034): a built-in
 /// link as the scheduler; it reads the tree and writes nothing, so links need not trust its key.
-pub const ALARM_LINK: &str = "alarm";
-/// Built-in links: not in the registry, ids reserved, own keys made by the admin.
-pub const BUILTIN_LINKS: [&str; 3] = [SCHEDULER_LINK, DQL_LINK, ALARM_LINK];
+pub const ALARM_LINK: &str = OwnLink::Alarm.name();
 /// `sys/overlays/.sites`: overlays of downstream sites' points this site
 /// records, by full key, laid on by the gateway (ADR 0020). Never a link
 /// id: those may not start with `.`.

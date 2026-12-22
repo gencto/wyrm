@@ -412,6 +412,17 @@ mod sealed {
     pub trait Sealed {}
 }
 
+wyrm_core::name_enum! {
+    /// The interfaces a component may import from this host, by their full names. Any other
+    /// import is denied.
+    pub enum Import as "host import" without codec {
+        Tcp => "wyrm:link/tcp@0.1.0",
+        AppHost1 => "wyrm:app/host@0.1.0",
+        AppHost2 => "wyrm:app/host@0.2.0",
+        AppHost3 => "wyrm:app/host@0.3.0",
+    }
+}
+
 /// A WIT world the host can run: [`NodeWorld`], [`PointWorld`],
 /// [`DriverWorld`] and [`AppWorld`].
 pub trait World: sealed::Sealed + Sized + 'static {
@@ -420,7 +431,7 @@ pub trait World: sealed::Sealed + Sized + 'static {
     /// The imports this world may have (`wyrm:link/tcp` for `driver`, one `wyrm:app/host`
     /// version for `app`).
     #[doc(hidden)]
-    const IMPORTS: &'static [&'static str] = &[];
+    const IMPORTS: &'static [Import] = &[];
     /// The linker with exactly the imports of this world.
     #[doc(hidden)]
     fn linker(engine: &Engine) -> wasmtime::Result<Linker<Ctx>> {
@@ -450,7 +461,7 @@ impl sealed::Sealed for AppWorld {}
 
 impl World for DriverWorld {
     type Pre = driver_world::DriverPre<Ctx>;
-    const IMPORTS: &'static [&'static str] = &["wyrm:link/tcp@0.1.0"];
+    const IMPORTS: &'static [Import] = &[Import::Tcp];
     fn linker(engine: &Engine) -> wasmtime::Result<Linker<Ctx>> {
         let mut l = Linker::new(engine);
         driver_world::wyrm::link::tcp::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(
@@ -553,7 +564,7 @@ impl Host {
         if let Some((name, _)) = component
             .component_type()
             .imports(&self.engine)
-            .find(|(name, _)| !W::IMPORTS.contains(name))
+            .find(|(name, _)| !Import::from_name(name).is_some_and(|i| W::IMPORTS.contains(&i)))
         {
             return Err(Error::Denied(name.to_owned()));
         }
@@ -926,11 +937,7 @@ macro_rules! on_world {
 
 impl World for AppWorld {
     type Pre = AppPre;
-    const IMPORTS: &'static [&'static str] = &[
-        "wyrm:app/host@0.1.0",
-        "wyrm:app/host@0.2.0",
-        "wyrm:app/host@0.3.0",
-    ];
+    const IMPORTS: &'static [Import] = &[Import::AppHost1, Import::AppHost2, Import::AppHost3];
     fn linker(engine: &Engine) -> wasmtime::Result<Linker<Ctx>> {
         let mut l = Linker::new(engine);
         app_world::wyrm::app::host::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(
@@ -954,7 +961,7 @@ impl World for AppWorld {
         let v3 = c
             .component_type()
             .imports(linker.engine())
-            .any(|(name, _)| name == HOST_V3);
+            .any(|(name, _)| Import::from_name(name) == Some(Import::AppHost3));
         let ipre = linker.instantiate_pre(c)?;
         if v3 {
             return app3_world::AppPre::new(ipre).map(AppPre::V3);
@@ -1498,16 +1505,36 @@ impl ComponentWorld {
     }
 }
 
-const APP_EXPORTS: [&str; 7] = [
-    "start",
-    "on-set",
-    "on-invoke",
-    "on-timer",
-    "on-value",
-    "on-reply",
-    "stop",
-];
-const POINT_EXPORTS: [&str; 3] = ["init", "read", "write"];
+wyrm_core::name_enum! {
+    /// The functions every app component exports (`wyrm:app/app`).
+    enum AppExport as "app export" without codec {
+        Start => "start",
+        OnSet => "on-set",
+        OnInvoke => "on-invoke",
+        OnTimer => "on-timer",
+        OnValue => "on-value",
+        OnReply => "on-reply",
+        Stop => "stop",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The functions every point driver exports (`wyrm:link/point`).
+    enum PointExport as "point export" without codec {
+        Init => "init",
+        Read => "read",
+        Write => "write",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The `wyrm:app` versions this host runs (ADR 0023, 0025, 0030).
+    pub enum AppVersion as "wyrm:app version" without codec {
+        V1 => "0.1.0",
+        V2 => "0.2.0",
+        V3 => "0.3.0",
+    }
+}
 
 /// Reads the component's top-level exports and imports (no compilation): an `app` exports
 /// `start`, `on-set`, `on-invoke`, `on-timer`, `on-value`, `on-reply` and `stop`; a `point`
@@ -1517,11 +1544,6 @@ pub fn component_world(bytes: &[u8]) -> Result<ComponentWorld, Error> {
     let (exports, imports) = top_level(bytes)?;
     world_of(&exports, &imports)
 }
-
-/// The `wyrm:app` versions this host runs (ADR 0023, 0025, 0030).
-pub const APP_VERSIONS: [&str; 3] = ["0.1.0", "0.2.0", "0.3.0"];
-
-const HOST_V3: &str = "wyrm:app/host@0.3.0";
 
 /// The `wyrm:app` version of an app component, by the rule the host loads it with: one that
 /// imports `wyrm:app/host@<v>` is of `<v>`; one that imports no host function (wit-component
@@ -1537,20 +1559,19 @@ pub fn app_version(bytes: &[u8]) -> Result<&'static str, Error> {
         .iter()
         .filter_map(|i| i.strip_prefix("wyrm:app/host@"));
     match (hosts.next(), hosts.next()) {
-        (Some(v), None) => APP_VERSIONS
-            .iter()
-            .copied()
-            .find(|k| *k == v)
+        (Some(v), None) => AppVersion::from_name(v)
+            .map(AppVersion::name)
             .ok_or_else(|| {
                 Error::Invalid(format!(
-                    "world wyrm:app@{v}: this host runs {APP_VERSIONS:?}"
+                    "world wyrm:app@{v}: this host runs {:?}",
+                    AppVersion::NAMES
                 ))
             }),
         (Some(_), Some(_)) => Err(Error::Invalid(
             "imports more than one wyrm:app/host version".into(),
         )),
-        (None, _) if exports.contains("on-list") => Ok("0.2.0"),
-        (None, _) => Ok("0.1.0"),
+        (None, _) if exports.contains("on-list") => Ok(AppVersion::V2.name()),
+        (None, _) => Ok(AppVersion::V1.name()),
     }
 }
 
@@ -1595,10 +1616,10 @@ fn top_level(bytes: &[u8]) -> Result<(HashSet<String>, HashSet<String>), Error> 
 
 fn world_of(exports: &HashSet<String>, imports: &HashSet<String>) -> Result<ComponentWorld, Error> {
     let has = |names: &[&str]| names.iter().all(|n| exports.contains(*n));
-    if has(&APP_EXPORTS) {
+    if has(AppExport::NAMES) {
         Ok(ComponentWorld::App)
-    } else if has(&POINT_EXPORTS) {
-        Ok(if imports.contains("wyrm:link/tcp@0.1.0") {
+    } else if has(PointExport::NAMES) {
+        Ok(if imports.contains(Import::Tcp.name()) {
             ComponentWorld::Driver
         } else {
             ComponentWorld::Point

@@ -183,11 +183,14 @@ fn print(e: &Engine, json: bool) {
     let cols = e.columns();
     out!("-- {} rows, {} --", rows.len(), e.status().name());
     out!("{}", cols.join("\t"));
-    for r in &rows {
-        let Value::Map(m) = r else { continue };
-        let line: Vec<String> = cols
+    for r in rows {
+        // the engine makes every row a map of its columns
+        let Ok(cells) = crate::decode::cells(r, cols) else {
+            continue;
+        };
+        let line: Vec<String> = cells
             .iter()
-            .map(|c| m.get(c).map(fmt_value).unwrap_or_default())
+            .map(|c| c.as_ref().map(fmt_value).unwrap_or_default())
             .collect();
         out!("{}", line.join("\t"));
     }

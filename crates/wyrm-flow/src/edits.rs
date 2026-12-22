@@ -12,7 +12,7 @@
 //! ([`cycle_links`]).
 
 use crate::blocks::cond::{self, Conds, Match};
-use crate::blocks::table::Table;
+use crate::blocks::table::{self, Table};
 use crate::blocks::tables::{self, Pick};
 use crate::def::{FlowDef, Map};
 use crate::nodes::{b, only, s, truthy, ConfigError, Inject, Io, Msg, Node, Out, PortType, Ports};
@@ -47,18 +47,15 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// The fixed inputs of `table_add_row`.
-    pub enum AddIn as "editor input" without codec {
+    /// The fixed inputs of the table editors: every editor has `trigger` and `in.enabled`,
+    /// `table_add_row` has `in.row`, `table_edit_rows` and `table_remove_rows` have `in.match`
+    /// ([`fixed_of`]).
+    pub enum EditorIn as "editor input" without codec {
+        /// Fires the editor.
         Trigger => "trigger",
+        /// The row `table_add_row` adds.
         Row => "in.row",
-        Enabled => "in.enabled",
-    }
-}
-
-wyrm_core::name_enum! {
-    /// The fixed inputs of `table_edit_rows` and `table_remove_rows`.
-    pub enum RowsIn as "editor input" without codec {
-        Trigger => "trigger",
+        /// How the conditions join.
         Match => "in.match",
         Enabled => "in.enabled",
     }
@@ -88,6 +85,10 @@ pub enum EditError {
         table: String,
         repeat: String,
     },
+    #[error(
+        "nodes.{node}.table: {table} is inside a custom block; table names the id of a variable at the editor's own level or outside it, and an editor of a block's variable must be inside that block"
+    )]
+    Inside { node: String, table: String },
 }
 
 use crate::decode::editor_table as table_ref;
@@ -109,8 +110,10 @@ fn references(def: &FlowDef) -> impl Iterator<Item = (&String, Option<String>, &
     })
 }
 
-/// Compiler step 7d: every editor names a `table` variable of the flow; one inside a
-/// repeated block is edited only from inside that block.
+/// Compiler step 7d: every editor names a `table` variable of the flow, by its id: one at
+/// the editor's own level or outside it. A reference never leads into a custom block (a
+/// path `<instance>/<id>`): what is inside a block is reached through its ports only, and a
+/// variable inside a repeated block is edited only from inside that block.
 pub fn check(def: &FlowDef) -> Result<(), EditError> {
     for (node, found, table) in references(def) {
         let Some(full) = found else {
@@ -136,6 +139,12 @@ pub fn check(def: &FlowDef) -> Result<(), EditError> {
                 });
             }
         }
+        if table.contains('/') {
+            return Err(EditError::Inside {
+                node: node.clone(),
+                table: table.to_owned(),
+            });
+        }
     }
     Ok(())
 }
@@ -152,7 +161,7 @@ pub(crate) fn shown(name: &str) -> &str {
 
 /// Whether input `port` of an editor fires it (the trigger half) or only gives it data.
 fn fires(port: &str) -> bool {
-    port == "trigger"
+    EditorIn::from_name(port) == Some(EditorIn::Trigger)
 }
 
 /// The links of the cycle check for the table editors of `def`, given the links of its
@@ -173,7 +182,7 @@ pub(crate) fn cycle_links(def: &FlowDef, links: &mut Vec<(String, String)>) {
         }
         // `ok` and `error` leave the trigger half; an echo of a data input the passive one
         let port = e.from.port.as_str();
-        let echo = port != "trigger" && crate::trigger::Answered::from_name(port).is_none();
+        let echo = !fires(port) && crate::trigger::Answered::from_name(port).is_none();
         if editor(&e.from.node) && echo {
             link.0 = passive(&e.from.node);
         }
@@ -307,14 +316,149 @@ impl Tables {
 
 // ---------- the variable's side ----------
 
+/// How long a variable works through its queue before it looks up: between two slices its
+/// task takes what else waits for it (a stop, a flush of its state), so a long batch holds
+/// neither a `stop` nor a deploy.
+const SLICE: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// A table that its editors change in place, with what [`Table::fits`] would count kept
+/// beside it: no operation copies the table or measures it again.
+struct Work {
+    table: Table,
+    /// The cells' bytes, as [`Table::bytes`] counts them.
+    bytes: usize,
+}
+
+impl Work {
+    /// The table `v` (one within the bounds, or an empty one).
+    fn of(v: &Value) -> Self {
+        let table = Table::from_value(v).unwrap_or_default();
+        let bytes = table.bytes();
+        Self { table, bytes }
+    }
+
+    /// The columns of `names` the table lacks, if it may take them.
+    fn new_columns<'a>(
+        &self,
+        names: impl Iterator<Item = &'a String>,
+    ) -> Result<Vec<String>, Refusal> {
+        let new: Vec<String> = names
+            .filter(|c| !self.table.columns.contains(c))
+            .cloned()
+            .collect();
+        let fits = self.table.columns.len() + new.len() <= table::MAX_COLUMNS
+            && new.iter().all(|c| c.len() <= table::MAX_NAME);
+        if fits {
+            Ok(new)
+        } else {
+            Err(Refusal::Bound)
+        }
+    }
+
+    /// What the cells of `row` take.
+    fn cost<'a>(row: impl Iterator<Item = &'a Value>) -> Result<usize, Refusal> {
+        row.map(table::cell_cost)
+            .try_fold(0usize, |sum, c| Some(sum.saturating_add(c?)))
+            .ok_or(Refusal::Bound)
+    }
+
+    /// Apply `change`; how many rows it touched. Every bound of a table (10 000 rows, 128
+    /// columns, 512 KiB, a cell's depth) is checked before the first change, so a refused
+    /// operation leaves the table as it was.
+    fn change(
+        &mut self,
+        change: Change,
+        script: &mut Option<(rhai::Engine, crate::script::Vars)>,
+    ) -> Result<usize, Refusal> {
+        let mut hits = |t: &Table, rows: &Rows| {
+            let (engine, vars) =
+                script.get_or_insert_with(|| (crate::script::engine(), tables::row_vars()));
+            rows.pick
+                .hits(engine, vars, t, rows.how, |n| {
+                    rows.values.get(n).cloned().unwrap_or(Value::Null)
+                })
+                .map_err(|e| Refusal::Rows(e.to_string()))
+        };
+        match change {
+            Change::Add(row) => {
+                if self.table.rows.len() >= table::MAX_ROWS {
+                    return Err(Refusal::Bound);
+                }
+                let new = self.new_columns(row.keys())?;
+                let bytes = self.bytes.saturating_add(Self::cost(row.values())?);
+                if bytes > table::MAX_BYTES {
+                    return Err(Refusal::Bound);
+                }
+                self.table.columns.extend(new);
+                self.table.rows.push(row);
+                self.bytes = bytes;
+                Ok(1)
+            }
+            Change::Set { cells, rows } => {
+                let hits = hits(&self.table, &rows)?;
+                let new = self.new_columns(cells.keys())?;
+                let per_row = Self::cost(cells.values())?;
+                let hit = || self.table.rows.iter().zip(&hits).filter(|(_, hit)| **hit);
+                let n = hit().count();
+                // what the cells replaced took: each was counted when it came in
+                let freed: usize = hit()
+                    .flat_map(|(row, _)| cells.keys().filter_map(|c| row.get(c)))
+                    .map(|old| table::cell_cost(old).unwrap_or(0))
+                    .sum();
+                let bytes = self
+                    .bytes
+                    .saturating_add(per_row.saturating_mul(n))
+                    .saturating_sub(freed);
+                if bytes > table::MAX_BYTES {
+                    return Err(Refusal::Bound);
+                }
+                self.table.columns.extend(new);
+                let rows = self.table.rows.iter_mut().zip(&hits);
+                for (row, _) in rows.filter(|(_, hit)| **hit) {
+                    for (c, v) in &cells {
+                        row.insert(c.clone(), v.clone());
+                    }
+                }
+                self.bytes = bytes;
+                Ok(n)
+            }
+            Change::Remove(rows) => {
+                let hits = hits(&self.table, &rows)?;
+                let before = self.table.rows.len();
+                let mut freed = 0usize;
+                let mut hit = hits.iter();
+                self.table.rows.retain(|row| {
+                    let gone = hit.next().copied().unwrap_or(false);
+                    if gone {
+                        freed += row
+                            .values()
+                            .map(|v| table::cell_cost(v).unwrap_or(0))
+                            .sum::<usize>();
+                    }
+                    !gone
+                });
+                self.bytes = self.bytes.saturating_sub(freed);
+                Ok(before - self.table.rows.len())
+            }
+        }
+    }
+}
+
 /// What a `table` variable holds beside its config: the table it owns once edited, and its
 /// place in the run's [`Tables`].
 #[derive(Default)]
 pub(crate) struct Owned {
-    /// The table after the first edit; `None`: the config's `value`.
+    /// The table after the first edit, as the variable last sent it; `None`: the config's
+    /// `value`.
     pub(crate) table: Option<Value>,
+    /// The table as its editors change it, kept between the batches.
+    work: Option<Work>,
+    /// `work` holds operations that `table` does not: a batch is under way.
+    dirty: bool,
     place: Option<(String, Arc<Tables>)>,
     queue: Option<Queue>,
+    /// How the variable wakes itself for the rest of a batch.
+    inject: Option<Inject>,
     /// For conditions given as a script, made at the first one.
     script: Option<(rhai::Engine, crate::script::Vars)>,
 }
@@ -336,7 +480,8 @@ impl Owned {
     /// At the start: editors reach the variable from now on.
     pub(crate) fn attach(&mut self, inject: Inject) {
         if let Some((id, tables)) = &self.place {
-            self.queue = Some(tables.attach(id, inject));
+            self.queue = Some(tables.attach(id, inject.clone()));
+            self.inject = Some(inject);
         }
     }
 
@@ -344,32 +489,53 @@ impl Owned {
     pub(crate) fn restore(&mut self, st: &Value) {
         if Table::from_value(st).is_some() {
             self.table = Some(st.clone());
+            self.work = None;
+            self.dirty = false;
         }
     }
 
-    /// Apply every waiting operation, in order, to the table `current` (the variable's
-    /// value now) and answer each editor. `live`: the variable takes its table from `in`,
-    /// so every operation is refused. Whether the table changed (it is then in `table`).
-    pub(crate) fn apply(&mut self, current: &Value, live: bool) -> bool {
-        let Some(queue) = &self.queue else {
+    /// The table the variable owns now, with the operations of a batch under way: its
+    /// state. `None`: never edited.
+    pub(crate) fn state(&self) -> Option<Value> {
+        match &self.work {
+            Some(w) if self.dirty => w.table.to_value(),
+            _ => self.table.clone(),
+        }
+    }
+
+    /// Apply the waiting operations in order and answer each editor, for one [`SLICE`] at
+    /// most: with more still waiting the variable wakes itself again. `live`: the variable
+    /// takes its table from `in`, so every operation is refused. `current`: the variable's
+    /// value while no editor changed it. Whether a batch ended and changed the table (it is
+    /// then in `table`, to send).
+    pub(crate) fn apply(&mut self, live: bool, current: impl FnOnce() -> Value) -> bool {
+        let Some(queue) = self.queue.clone() else {
             return false;
         };
-        let edits: Vec<Edit> = lock(queue).drain(..).collect();
-        let mut table: Option<Table> = None;
-        let mut changed = None;
-        for e in edits {
+        let started = std::time::Instant::now();
+        let mut current = Some(current);
+        loop {
+            let Some(e) = lock(&queue).pop_front() else {
+                break;
+            };
+            let epoch = e.epoch;
             let done = if live {
                 Err(Refusal::Live)
             } else {
-                let t = table.get_or_insert_with(|| {
-                    Table::from_value(self.table.as_ref().unwrap_or(current)).unwrap_or_default()
-                });
-                change(t, e.change, &mut self.script).and_then(|(next, rows)| {
-                    let v = next.to_value().ok_or(Refusal::Bound)?;
-                    *t = next;
-                    changed = Some(v);
-                    Ok(rows)
-                })
+                let w = match &mut self.work {
+                    Some(w) => w,
+                    work => {
+                        let v = match (&self.table, current.take()) {
+                            (Some(t), _) => Work::of(t),
+                            (None, Some(now)) => Work::of(&now()),
+                            (None, None) => Work::of(&Value::Null),
+                        };
+                        work.insert(v)
+                    }
+                };
+                let done = w.change(e.change, &mut self.script);
+                self.dirty |= done.is_ok();
+                done
             };
             let v = match done {
                 Ok(rows) => BTreeMap::from([("rows".to_owned(), Value::UInt(rows as u64))]),
@@ -379,74 +545,32 @@ impl Owned {
                 ]),
             };
             let mut m = Msg::new(Value::Map(v), Quality::Good, now_us());
-            m.epoch = e.epoch;
+            m.epoch = epoch;
             (e.reply)(DONE, m);
+            if started.elapsed() >= SLICE && !lock(&queue).is_empty() {
+                if let Some(inject) = &self.inject {
+                    // the rest of the batch after what else waits for the variable's task
+                    let mut m = Msg::new(Value::Null, Quality::Good, now_us());
+                    m.epoch = epoch;
+                    inject(EDIT, m);
+                    return false;
+                }
+            }
         }
-        match changed {
+        if !self.dirty {
+            // no editor changed the table yet: its `value` may still change
+            if self.table.is_none() {
+                self.work = None;
+            }
+            return false;
+        }
+        self.dirty = false;
+        match self.work.as_ref().and_then(|w| w.table.to_value()) {
             Some(v) => {
                 self.table = Some(v);
                 true
             }
             None => false,
-        }
-    }
-}
-
-/// `t` after `change`, and how many rows the operation touched.
-fn change(
-    t: &Table,
-    change: Change,
-    script: &mut Option<(rhai::Engine, crate::script::Vars)>,
-) -> Result<(Table, usize), Refusal> {
-    let mut hits = |rows: &Rows| {
-        let (engine, vars) =
-            script.get_or_insert_with(|| (crate::script::engine(), tables::row_vars()));
-        rows.pick
-            .hits(engine, vars, t, rows.how, |n| {
-                rows.values.get(n).cloned().unwrap_or(Value::Null)
-            })
-            .map_err(|e| Refusal::Rows(e.to_string()))
-    };
-    match change {
-        Change::Add(row) => {
-            let mut next = t.clone();
-            for c in row.keys() {
-                if !next.columns.contains(c) {
-                    next.columns.push(c.clone());
-                }
-            }
-            next.rows.push(row);
-            Ok((next, 1))
-        }
-        Change::Set { cells, rows } => {
-            let hits = hits(&rows)?;
-            let mut next = t.clone();
-            for c in cells.keys() {
-                if !next.columns.contains(c) {
-                    next.columns.push(c.clone());
-                }
-            }
-            let mut n = 0;
-            for (row, _) in next.rows.iter_mut().zip(&hits).filter(|(_, hit)| **hit) {
-                n += 1;
-                for (c, v) in &cells {
-                    row.insert(c.clone(), v.clone());
-                }
-            }
-            Ok((next, n))
-        }
-        Change::Remove(rows) => {
-            let hits = hits(&rows)?;
-            let mut next = Table::new(t.columns.clone());
-            next.rows = t
-                .rows
-                .iter()
-                .zip(&hits)
-                .filter(|(_, hit)| !**hit)
-                .map(|(r, _)| r.clone())
-                .collect();
-            let n = t.rows.len() - next.rows.len();
-            Ok((next, n))
         }
     }
 }
@@ -563,23 +687,43 @@ fn parts(ty: &str, cfg: &Map) -> Option<Result<Parts, ConfigError>> {
     })())
 }
 
+/// The ports of a table editor that no config changes ([`crate::nodes::fixed_ports`]); `None`:
+/// `ty` is none. The ports of `cells` and of the conditions come after them.
+pub(crate) fn fixed(ty: &str) -> Option<Ports> {
+    Kind::from_name(ty).map(fixed_of)
+}
+
+fn fixed_of(kind: Kind) -> Ports {
+    use PortType::*;
+    let field = match kind {
+        Kind::AddRow => (EditorIn::Row.name(), Map),
+        Kind::EditRows | Kind::RemoveRows => (EditorIn::Match.name(), Any),
+    };
+    Ports::new(
+        &[
+            (EditorIn::Trigger.name(), Any),
+            field,
+            (EditorIn::Enabled.name(), Bool),
+        ],
+        &[
+            (crate::trigger::Answered::Ok.name(), Map),
+            (crate::trigger::Answered::Error.name(), Map),
+        ],
+    )
+}
+
 /// Ports and config check of a table editor; `None`: `ty` is none.
 pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    use PortType::*;
     Some(parts(ty, cfg)?.map(|p| {
-        let mut inputs: Vec<(String, PortType)> = vec![("trigger".into(), Any)];
-        match p.kind {
-            Kind::AddRow => inputs.push(("in.row".into(), Map)),
-            Kind::EditRows | Kind::RemoveRows => inputs.push(("in.match".into(), Any)),
-        }
-        inputs.push(("in.enabled".into(), Bool));
-        inputs.extend(p.cells.keys().map(|c| (format!("{CELL_PORT}{c}"), Any)));
-        inputs.extend((0..p.conds).map(|n| (format!("{}{n}", cond::VALUE_PORT), Any)));
-        Ports {
-            inputs,
-            outputs: vec![("ok".into(), Map), ("error".into(), Map)],
-            echoes: Vec::new(),
-        }
+        let mut ports = fixed_of(p.kind);
+        let any = |n: String| (n, PortType::Any);
+        ports
+            .inputs
+            .extend(p.cells.keys().map(|c| any(format!("{CELL_PORT}{c}"))));
+        ports
+            .inputs
+            .extend((0..p.conds).map(|n| any(format!("{}{n}", cond::VALUE_PORT))));
+        ports
     }))
 }
 
@@ -729,49 +873,52 @@ impl Node for Editor {
         match port {
             // the engine's `trigger` action: a person or a tool asked for a run
             "__trigger" => self.fire(0, io, out),
-            "trigger" => {
-                if self.trigger.take(&m) && m.q != Quality::Bad {
-                    self.fire(m.epoch, io, out);
-                }
-            }
             DONE => {
                 let Some((v, refused)) = crate::decode::edit_answer(m.v.into_value()) else {
                     return;
                 };
                 self.event(if refused { "error" } else { "ok" }, v, m.epoch, out);
             }
-            "in.enabled" => {
-                self.enabled = truthy(&m.v);
-                self.set_param("enabled", Value::Bool(self.enabled));
-            }
-            "in.row" => {
-                let v = m.v.into_value();
-                self.row = match &v {
-                    Value::Map(row) => row.clone(),
-                    _ => BTreeMap::new(),
-                };
-                self.set_param("row", v);
-            }
-            "in.match" => {
-                if let Ok(how) = cond::match_of(Some(&m.v)) {
-                    self.how = how;
-                    self.set_param("match", Value::from(how.name()));
-                }
-            }
-            p => {
-                if let Some(c) = p.strip_prefix(CELL_PORT) {
-                    if let Some(cell) = self.cells.get_mut(c) {
-                        *cell = m.v.into_value();
-                    }
-                } else if let Some(n) = p
-                    .strip_prefix(cond::VALUE_PORT)
-                    .and_then(|n| n.parse::<usize>().ok())
-                {
-                    if n < self.pick.conds.len() {
-                        self.values.insert(n, m.v.into_value());
+            p => match EditorIn::from_name(p) {
+                Some(EditorIn::Trigger) => {
+                    if self.trigger.take(&m) {
+                        self.fire(m.epoch, io, out);
                     }
                 }
-            }
+                Some(EditorIn::Enabled) => {
+                    self.enabled = truthy(&m.v);
+                    self.set_param("enabled", Value::Bool(self.enabled));
+                }
+                Some(EditorIn::Row) => {
+                    let v = m.v.into_value();
+                    self.row = match &v {
+                        Value::Map(row) => row.clone(),
+                        _ => BTreeMap::new(),
+                    };
+                    self.set_param("row", v);
+                }
+                Some(EditorIn::Match) => {
+                    if let Ok(how) = cond::match_of(Some(&m.v)) {
+                        self.how = how;
+                        self.set_param("match", Value::from(how.name()));
+                    }
+                }
+                // a cell's port, or a condition's
+                None => {
+                    if let Some(c) = p.strip_prefix(CELL_PORT) {
+                        if let Some(cell) = self.cells.get_mut(c) {
+                            *cell = m.v.into_value();
+                        }
+                    } else if let Some(n) = p
+                        .strip_prefix(cond::VALUE_PORT)
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        if n < self.pick.conds.len() {
+                            self.values.insert(n, m.v.into_value());
+                        }
+                    }
+                }
+            },
         }
     }
 
@@ -795,5 +942,298 @@ impl Node for Editor {
             .chain(values)
             .filter(|(_, v)| *v != Value::Null)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(conditions: &[(&str, &str, Value)]) -> Rows {
+        let conds = conditions
+            .iter()
+            .map(|(column, op, value)| {
+                Value::Map(BTreeMap::from([
+                    ("column".to_owned(), Value::from(*column)),
+                    ("op".to_owned(), Value::from(*op)),
+                    ("value".to_owned(), value.clone()),
+                ]))
+            })
+            .collect();
+        let cfg = Map::from([("conditions".to_owned(), Value::Array(conds))]);
+        // conditions the tests write: a wrong one picks every row, and its test fails
+        let pick = Pick::of(&cfg, &crate::script::engine()).unwrap_or_default();
+        Rows {
+            values: pick.conds.values.clone(),
+            pick: Arc::new(pick),
+            how: Match::All,
+        }
+    }
+
+    fn row(cells: &[(&str, Value)]) -> BTreeMap<String, Value> {
+        cells
+            .iter()
+            .map(|(c, v)| ((*c).to_owned(), v.clone()))
+            .collect()
+    }
+
+    fn work(n: usize) -> Work {
+        let mut t = Table::new(vec!["name".to_owned(), "kw".to_owned()]);
+        t.rows = (0..n)
+            .map(|i| row(&[("name", "pump".into()), ("kw", Value::Int(i as i64))]))
+            .collect();
+        let bytes = t.bytes();
+        Work { table: t, bytes }
+    }
+
+    /// The size kept beside the table is the size a fresh count gives, after every kind of
+    /// operation; and the operations do what they say, in the order they come.
+    #[test]
+    fn the_size_follows_every_operation() {
+        let mut w = work(10);
+        let mut script = None;
+        let check = |w: &Work| {
+            assert_eq!(w.bytes, w.table.bytes());
+            assert!(w.table.fits());
+        };
+        let add = Change::Add(row(&[
+            ("name", "fan".into()),
+            ("note", "a new column".into()),
+        ]));
+        assert!(matches!(w.change(add, &mut script), Ok(1)));
+        assert_eq!(w.table.columns, ["name", "kw", "note"]);
+        check(&w);
+        // a cell replaced by a longer one, then by a shorter one; a new column in some rows
+        for text in ["a much longer text than before", "x"] {
+            let set = Change::Set {
+                cells: row(&[("name", text.into()), ("seen", Value::Bool(true))]),
+                rows: rows(&[("kw", "lt", Value::Int(4))]),
+            };
+            assert!(matches!(w.change(set, &mut script), Ok(4)));
+            check(&w);
+        }
+        assert_eq!(w.table.cell(3, "name"), &Value::from("x"));
+        assert_eq!(w.table.cell(4, "name"), &Value::from("pump"));
+        // no row hit: nothing but the column
+        let set = Change::Set {
+            cells: row(&[("late", Value::Int(1))]),
+            rows: rows(&[("kw", "gt", Value::Int(100))]),
+        };
+        assert!(matches!(w.change(set, &mut script), Ok(0)));
+        assert!(w.table.columns.contains(&"late".to_owned()));
+        check(&w);
+        let remove = Change::Remove(rows(&[("kw", "ge", Value::Int(2))]));
+        assert!(matches!(w.change(remove, &mut script), Ok(8)));
+        // rows 0 and 1, and the added one (its `kw` is null: no number is ≥ 2)
+        assert_eq!(w.table.rows.len(), 3);
+        check(&w);
+        // no condition: every row
+        assert!(matches!(
+            w.change(Change::Remove(rows(&[])), &mut script),
+            Ok(3)
+        ));
+        assert_eq!((w.table.rows.len(), w.bytes), (0, 0));
+    }
+
+    /// An operation that would pass a bound is refused with `resource_exhausted` and leaves
+    /// the table as it was: rows, columns, bytes, a cell's depth.
+    #[test]
+    fn a_refused_operation_leaves_the_table_whole() {
+        let mut script = None;
+        fn refused(w: &mut Work, change: Change) {
+            let (table, bytes) = (w.table.clone(), w.bytes);
+            let done = w.change(change, &mut None);
+            assert!(matches!(done, Err(Refusal::Bound)), "{:?}", done.ok());
+            assert_eq!((&w.table, w.bytes), (&table, bytes));
+        }
+        assert_eq!(Refusal::Bound.code(), Status::ResourceExhausted);
+        // rows: the 10 001st
+        let mut w = work(table::MAX_ROWS);
+        refused(&mut w, Change::Add(row(&[("kw", Value::Int(1))])));
+        // bytes: one cell too large, and a cell in every row that is too much in all
+        let mut w = work(9000);
+        let big = Value::Str("x".repeat(table::MAX_BYTES));
+        refused(&mut w, Change::Add(row(&[("name", big.clone())])));
+        refused(
+            &mut w,
+            Change::Set {
+                cells: row(&[("note", Value::Str("x".repeat(100)))]),
+                rows: rows(&[]),
+            },
+        );
+        // the same cells in a few rows fit
+        let few = Change::Set {
+            cells: row(&[("note", Value::Str("x".repeat(100)))]),
+            rows: rows(&[("kw", "lt", Value::Int(10))]),
+        };
+        assert!(matches!(w.change(few, &mut script), Ok(10)));
+        assert_eq!(w.bytes, w.table.bytes());
+        // columns: 127 new ones beside the two, and a name too long
+        let many: Vec<(String, Value)> = (0..table::MAX_COLUMNS - 1)
+            .map(|i| (format!("c{i}"), Value::Null))
+            .collect();
+        let mut w = work(3);
+        refused(&mut w, Change::Add(many.iter().cloned().collect()));
+        refused(
+            &mut w,
+            Change::Set {
+                cells: many.into_iter().collect(),
+                rows: rows(&[]),
+            },
+        );
+        let long = "n".repeat(table::MAX_NAME + 1);
+        refused(&mut w, Change::Add(row(&[(long.as_str(), Value::Int(1))])));
+        // a cell nested deeper than a cell may
+        let mut deep = Value::Int(1);
+        for _ in 0..=table::MAX_CELL_DEPTH {
+            deep = Value::Array(vec![deep]);
+        }
+        refused(&mut w, Change::Add(row(&[("kw", deep)])));
+        // and a bound reached exactly is no refusal
+        let mut w = work(table::MAX_ROWS - 1);
+        assert!(matches!(
+            w.change(Change::Add(row(&[("kw", Value::Int(1))])), &mut script),
+            Ok(1)
+        ));
+        assert!(w.table.fits());
+    }
+    /// The answers a variable gave, in their order: `rows` of an `ok`, `code` of an `error`.
+    type Answers = Arc<Mutex<Vec<Result<u64, u64>>>>;
+
+    fn replies() -> (Answers, Inject) {
+        let got: Answers = Arc::default();
+        let g = got.clone();
+        let inject: Inject = Arc::new(move |port: &str, m: Msg| {
+            assert_eq!(port, DONE);
+            let Value::Map(v) = m.v.into_value() else {
+                return;
+            };
+            let field = |name: &str| match v.get(name) {
+                Some(Value::UInt(n)) => Some(*n),
+                _ => None,
+            };
+            lock(&g).push(match field("code") {
+                Some(code) => Err(code),
+                None => Ok(field("rows").unwrap_or(u64::MAX)),
+            });
+        });
+        (got, inject)
+    }
+
+    fn edit(change: Change, reply: &Inject) -> Edit {
+        Edit {
+            change,
+            reply: reply.clone(),
+            epoch: 0,
+        }
+    }
+
+    /// A variable `t` of a run, attached: its place and how often it was woken.
+    fn variable(tables: &Arc<Tables>) -> (Owned, Arc<Mutex<usize>>) {
+        let mut o = Owned::default();
+        o.place("t", tables);
+        let woken = Arc::new(Mutex::new(0usize));
+        let w = woken.clone();
+        o.attach(Arc::new(move |port: &str, _| {
+            assert_eq!(port, EDIT);
+            *lock(&w) += 1;
+        }));
+        (o, woken)
+    }
+
+    /// The whole queue applied (the variable looks up after each [`SLICE`]).
+    fn drain(o: &mut Owned, live: bool) -> bool {
+        let mut changed = false;
+        for _ in 0..10_000 {
+            changed |= o.apply(live, || Value::Null);
+            if o.queue.as_ref().is_none_or(|q| lock(q).is_empty()) {
+                // the pass that found the queue empty ended the batch
+                return changed | o.apply(live, || Value::Null);
+            }
+        }
+        changed
+    }
+
+    /// 256 operations wait in a variable at most: one more is refused with `busy` and never
+    /// reaches the table. Those that wait are applied in the order they came, each answered.
+    #[test]
+    fn the_queue_is_bounded_and_keeps_its_order() {
+        let tables: Arc<Tables> = Arc::default();
+        let (mut o, woken) = variable(&tables);
+        let (got, reply) = replies();
+        let add = |n: usize| Change::Add(row(&[("n", Value::UInt(n as u64))]));
+        for n in 0..MAX_QUEUE {
+            assert!(tables.send("add", "t", edit(add(n), &reply)).is_ok());
+        }
+        let refused = tables.send("add", "t", edit(add(999), &reply));
+        assert!(matches!(&refused, Err(Refusal::Busy(MAX_QUEUE))));
+        assert_eq!(refused.err().map(|r| r.code()), Some(Status::Busy));
+        // each operation that was taken woke the variable
+        assert_eq!(*lock(&woken), MAX_QUEUE);
+        assert!(drain(&mut o, false));
+        assert_eq!(*lock(&got), vec![Ok(1); MAX_QUEUE]);
+        let rows = match o.state().as_ref().and_then(Table::from_value) {
+            Some(t) => t.rows,
+            None => Vec::new(),
+        };
+        let order: Vec<Value> = rows.iter().filter_map(|r| r.get("n").cloned()).collect();
+        let want: Vec<Value> = (0..MAX_QUEUE).map(|n| Value::UInt(n as u64)).collect();
+        assert_eq!(order, want);
+        // the queue is free again
+        assert!(tables.send("add", "t", edit(add(1000), &reply)).is_ok());
+        // an editor that names no variable of the run
+        let nope = tables.send("add", "nope", edit(add(0), &reply));
+        assert_eq!(nope.err().map(|r| r.code()), Some(Status::NotFound));
+    }
+
+    /// A mixed batch: each operation sees the table the one before it left; an operation
+    /// past a bound is answered `resource_exhausted` (code 43) and changes nothing, and the
+    /// ones after it still run. A live variable refuses every operation.
+    #[test]
+    fn a_batch_runs_in_order_and_a_refusal_changes_nothing() {
+        let tables: Arc<Tables> = Arc::default();
+        let (mut o, _) = variable(&tables);
+        let (got, reply) = replies();
+        let big = Value::Str("x".repeat(table::MAX_BYTES));
+        let batch = [
+            Change::Add(row(&[("name", "a".into()), ("kw", Value::Int(1))])),
+            Change::Add(row(&[("name", "b".into()), ("kw", Value::Int(2))])),
+            // every row so far: two
+            Change::Set {
+                cells: row(&[("kw", Value::Int(9))]),
+                rows: rows(&[]),
+            },
+            Change::Add(row(&[("name", big)])),
+            Change::Add(row(&[("name", "c".into()), ("kw", Value::Int(3))])),
+            // the two rows set before, not the third
+            Change::Remove(rows(&[("kw", "eq", Value::Int(9))])),
+        ];
+        for change in batch {
+            assert!(tables.send("e", "t", edit(change, &reply)).is_ok());
+        }
+        assert!(drain(&mut o, false));
+        let exhausted = u64::from(Status::ResourceExhausted.code());
+        assert_eq!(exhausted, 43);
+        assert_eq!(
+            *lock(&got),
+            [Ok(1), Ok(1), Ok(2), Err(exhausted), Ok(1), Ok(2)]
+        );
+        let left = o.state().as_ref().and_then(Table::from_value);
+        assert_eq!(
+            left.map(|t| t.rows),
+            Some(vec![row(&[("name", "c".into()), ("kw", Value::Int(3))])])
+        );
+        // live: refused, and the table the variable owned is as it was
+        let before = o.state();
+        lock(&got).clear();
+        let add = Change::Add(row(&[("name", "d".into())]));
+        assert!(tables.send("e", "t", edit(add, &reply)).is_ok());
+        assert!(!drain(&mut o, true));
+        assert_eq!(*lock(&got), [Err(u64::from(Status::NotSupported.code()))]);
+        assert_eq!(o.state(), before);
+        // the variable gone: its editors find none
+        drop(o);
+        let gone = tables.send("e", "t", edit(Change::Remove(rows(&[])), &reply));
+        assert!(matches!(gone, Err(Refusal::NoTable(_))));
     }
 }

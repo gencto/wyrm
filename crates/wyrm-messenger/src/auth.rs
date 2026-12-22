@@ -6,6 +6,8 @@
 //! level and keys, the rights of the operator who invited or last edited it (ADR 0029), and the
 //! link's grants (checked by the host).
 
+use crate::error::KeyError;
+
 /// A pairing code lives this long.
 pub const CODE_TTL_US: u64 = 15 * 60 * 1_000_000;
 /// Wrong codes an account may send before it is ignored for [`LOCKOUT_US`].
@@ -101,12 +103,12 @@ pub fn parse_command(text: &str, bot_username: Option<&str>) -> Option<Command> 
 }
 
 /// A command's key as typed: full (`wy/<site>/…`) or below the site (`downstream/plc/t1`).
-pub fn full_key(arg: &str, site: Option<&str>) -> Result<String, String> {
+pub fn full_key(arg: &str, site: Option<&str>) -> Result<String, KeyError> {
     let arg = arg.trim().trim_matches('/');
     let key = if arg.starts_with("wy/") {
         arg.to_owned()
     } else {
-        let site = site.ok_or("a full key, wy/<site>/…")?;
+        let site = site.ok_or(KeyError::NoSite)?;
         format!("wy/{site}/{arg}")
     };
     crate::model::check_key(&key)?;

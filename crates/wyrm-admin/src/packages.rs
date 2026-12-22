@@ -13,6 +13,7 @@
 //! package may carry `capabilities` too (a portable app run as a process):
 //! they become its link params the same way, without `component`.
 
+use crate::acl::Section;
 use crate::registry::{PackageDef, PackageKind};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
@@ -163,7 +164,8 @@ pub enum PackageError {
 /// Parse and check a repository index (the SDK's rules), with names a
 /// link may take here.
 pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, PackageError> {
-    let list = wyrm_link_sdk::package::parse_index(bytes).map_err(PackageError::Index)?;
+    let list = wyrm_link_sdk::package::parse_index(bytes)
+        .map_err(|e| PackageError::Index(e.to_string()))?;
     for e in &list {
         crate::registry::validate_link_id(&e.name)
             .map_err(|e| PackageError::IndexName(e.to_string()))?;
@@ -201,7 +203,7 @@ pub fn wrap_component(name: &str, wasm: &[u8]) -> Result<Vec<u8>, PackageError> 
             mode: 0o644,
         }],
     )
-    .map_err(PackageError::Pack)
+    .map_err(|e| PackageError::Pack(e.to_string()))
 }
 
 /// The files of a package directory as a zip again: the same bytes for
@@ -471,7 +473,7 @@ fn wasm_world(
 fn check_net(caps: &Capabilities) -> Result<(), PackageError> {
     wyrm_wasm_host::NetPolicy::parse(&caps.net.join(","))
         .map(|_| ())
-        .map_err(PackageError::Net)
+        .map_err(|e| PackageError::Net(e.to_string()))
 }
 
 /// Unpack `zip` into a new temp directory under `root` and check it: size
@@ -556,7 +558,8 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     let text = std::fs::read_to_string(out.tmp.join(MANIFEST)).map_err(PackageError::NoManifest)?;
     let m: Manifest = serde_json::from_str(&text).map_err(PackageError::ManifestJson)?;
     crate::registry::validate_link_id(&m.name).map_err(|e| PackageError::Name(e.to_string()))?;
-    m.check().map_err(PackageError::Manifest)?;
+    m.check()
+        .map_err(|e| PackageError::Manifest(e.to_string()))?;
     let (kind, entry) = match m.kind {
         PackageForm::Process => {
             let p = platform();
@@ -598,10 +601,11 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
             .map_err(|e| PackageError::Requester(e.to_string()))?;
         // A package names the branches it needs; a whole root (every link,
         // every flow) only an operator grants, with Grant access.
-        if matches!(
-            g.path.as_str(),
-            "wy/{site}/downstream" | "wy/{site}/dataflows"
-        ) {
+        let whole = g
+            .path
+            .strip_prefix("wy/{site}/")
+            .and_then(Section::from_name);
+        if matches!(whole, Some(Section::Downstream | Section::Dataflows)) {
             return Err(PackageError::RequesterRoot(g.path.clone()));
         }
         out.def

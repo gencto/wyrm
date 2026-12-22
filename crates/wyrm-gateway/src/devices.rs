@@ -30,7 +30,7 @@ use sha2::Sha256;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
-use wyrm_core::weburl::{HttpUrl, SchemeCase};
+use wyrm_core::weburl::{Host, HttpUrl, SchemeCase};
 use wyrm_core::Value;
 use zeroize::Zeroizing;
 
@@ -150,13 +150,28 @@ wyrm_core::name_enum! {
     }
 }
 
+/// Why a public key is not one of its algorithm ([`KeyAlg::normalize`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PublicKeyError {
+    #[error("public_key: wrong size")]
+    Size,
+    #[error("public_key: a P-256 point or SPKI DER")]
+    NoPoint,
+    #[error("public_key: not a P-256 key")]
+    NotP256,
+    #[error("public_key: not an RSA key")]
+    NotRsa,
+    #[error("public_key: PKCS#1 or SPKI DER")]
+    NoRsaDer,
+}
+
 impl KeyAlg {
     /// The key as the gateway keeps it: an ES256 key as the uncompressed point (also from
     /// SPKI DER), an RS256 key as PKCS#1 DER (also from SPKI DER). Whether it is a valid
     /// key shows at the registration's signature check.
-    pub fn normalize(self, raw: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn normalize(self, raw: &[u8]) -> Result<Vec<u8>, PublicKeyError> {
         if raw.is_empty() || raw.len() > MAX_PUBLIC_KEY {
-            return Err("public_key: wrong size".into());
+            return Err(PublicKeyError::Size);
         }
         let spki = || {
             use x509_parser::prelude::FromDer;
@@ -170,7 +185,7 @@ impl KeyAlg {
                 if raw.len() == 65 && raw[0] == 0x04 {
                     return Ok(raw.to_vec());
                 }
-                let k = spki().ok_or("public_key: a P-256 point or SPKI DER")?;
+                let k = spki().ok_or(PublicKeyError::NoPoint)?;
                 let ec = x509_parser::oid_registry::OID_KEY_TYPE_EC_PUBLIC_KEY;
                 let p256 = x509_parser::oid_registry::OID_EC_P256;
                 let curve = k
@@ -184,20 +199,20 @@ impl KeyAlg {
                     || point.len() != 65
                     || point[0] != 0x04
                 {
-                    return Err("public_key: not a P-256 key".into());
+                    return Err(PublicKeyError::NotP256);
                 }
                 Ok(point.to_vec())
             }
             KeyAlg::Rs256 => match spki() {
                 Some(k) => {
                     if k.algorithm.algorithm != x509_parser::oid_registry::OID_PKCS1_RSAENCRYPTION {
-                        return Err("public_key: not an RSA key".into());
+                        return Err(PublicKeyError::NotRsa);
                     }
                     Ok(k.subject_public_key.data.to_vec())
                 }
                 // PKCS#1 RSAPublicKey: a SEQUENCE; ring checks the rest
                 None if raw[0] == 0x30 => Ok(raw.to_vec()),
-                None => Err("public_key: PKCS#1 or SPKI DER".into()),
+                None => Err(PublicKeyError::NoRsaDer),
             },
         }
     }
@@ -277,16 +292,23 @@ pub fn confirm_message(
     ])
 }
 
-/// Fields of a refused request that are left out of its hash: secrets, which would make
-/// the hash (signed by the device, written to the audit) a test for a guessed value.
-const SECRET_FIELDS: [&str; 4] = ["password", "secret", "token", "passphrase"];
+wyrm_core::name_enum! {
+    /// Fields of a refused request that are left out of its hash: secrets, which would make
+    /// the hash (signed by the device, written to the audit) a test for a guessed value.
+    enum SecretField as "secret field" without codec {
+        Password => "password",
+        Secret => "secret",
+        Token => "token",
+        Passphrase => "passphrase",
+    }
+}
 
-/// `request` with every [`SECRET_FIELDS`] key removed from its maps, at any depth.
+/// `request` with every [`SecretField`] key removed from its maps, at any depth.
 fn without_secrets(v: &Value) -> Value {
     match v {
         Value::Map(m) => Value::Map(
             m.iter()
-                .filter(|(k, _)| !SECRET_FIELDS.contains(&k.as_str()))
+                .filter(|(k, _)| SecretField::from_name(k).is_none())
                 .map(|(k, v)| (k.clone(), without_secrets(v)))
                 .collect(),
         ),
@@ -562,12 +584,31 @@ impl Fresh {
 /// `http(s)://host[:port]` URL (scheme in any case) without path, query or fragment, read
 /// by [`wyrm_core::weburl`].
 pub fn parse_origin(s: &str) -> Option<(String, String, u16)> {
-    let u = HttpUrl::parse(s, SchemeCase::Any).ok()?;
-    if !u.url.path.is_empty() || u.url.query.is_some() || u.url.fragment.is_some() {
-        return None;
+    let o = Origin::parse(s)?;
+    let scheme = if o.tls { "https" } else { "http" };
+    Some((scheme.to_owned(), o.host.text(), o.port))
+}
+
+/// An origin by its typed parts (see [`parse_origin`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Origin {
+    tls: bool,
+    host: Host,
+    port: u16,
+}
+
+impl Origin {
+    fn parse(s: &str) -> Option<Self> {
+        let u = HttpUrl::parse(s, SchemeCase::Any).ok()?;
+        if !u.url.path.is_empty() || u.url.query.is_some() || u.url.fragment.is_some() {
+            return None;
+        }
+        Some(Self {
+            tls: u.tls,
+            port: u.port,
+            host: u.url.host,
+        })
     }
-    let scheme = if u.tls { "https" } else { "http" };
-    Some((scheme.to_owned(), u.url.host.text(), u.port))
 }
 
 /// The names of a certificate (its DNS and IP subject alternative names, lower case), the
@@ -615,7 +656,7 @@ impl Gateway {
 
     /// May a device sign for `origin` on this gateway (see [`DevicePolicy::origins`]).
     pub(crate) fn origin_allowed(&self, origin: &str) -> bool {
-        let Some(o) = parse_origin(origin) else {
+        let Some(o) = Origin::parse(origin) else {
             return false;
         };
         if !self.cfg.devices.origins.is_empty() {
@@ -624,20 +665,20 @@ impl Gateway {
                 .devices
                 .origins
                 .iter()
-                .filter_map(|a| parse_origin(a))
+                .filter_map(|a| Origin::parse(a))
                 .any(|a| a == o);
         }
         let Some(port) = self.bound_addr().map(|a| a.port()) else {
             return false;
         };
-        let (scheme, host, p) = o;
-        if p != port {
+        if o.port != port {
             return false;
         }
         if self.cfg.tls.is_some() {
-            scheme == "https" && self.tls_names().iter().any(|n| name_matches(n, &host))
+            let host = o.host.text();
+            o.tls && self.tls_names().iter().any(|n| name_matches(n, &host))
         } else {
-            scheme == "http" && matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1")
+            !o.tls && o.host.is_local()
         }
     }
 
@@ -794,7 +835,9 @@ impl Gateway {
         })?;
         let alg =
             KeyAlg::from_name(alg).ok_or_else(|| Refused::Bad("alg: es256 or rs256".into()))?;
-        let key = alg.normalize(public_key).map_err(Refused::Bad)?;
+        let key = alg
+            .normalize(public_key)
+            .map_err(|e| Refused::Bad(e.to_string()))?;
         if attestation
             .as_ref()
             .is_some_and(|a| a.len() > MAX_ATTESTATION)

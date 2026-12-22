@@ -25,19 +25,23 @@ use crate::ber::{Oid, SnmpValue};
 use crate::msg::{self, Message, Pdu, ScopedData, ScopedPdu, UsmOut};
 use crate::usm::{self, Auth, ReportKind};
 
-/// Diagnostics counter of replies dropped because their id was not one of
-/// the request waited for (late replies).
-pub const LATE: &str = "late_replies";
-
-/// Diagnostics counter of v3 messages that were dropped, late ones too
-/// (they are authenticated before their msgID is matched): the MAC did not
-/// verify, the engine id or user was another, the security level was lower
-/// than the request's, or the message was outside the time window.
-pub const REJECTED: &str = "rejected_replies";
-
-/// Diagnostics counter of datagrams that were not an SNMP message this
-/// link reads (framing, header or PDU malformed).
-pub const UNDECODABLE: &str = "undecodable_replies";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "snmp diagnostics counter" without codec {
+        /// Replies dropped because their id was not one of the request
+        /// waited for (late replies).
+        Late => "late_replies",
+        /// v3 messages that were dropped, late ones too (they are
+        /// authenticated before their msgID is matched): the MAC did not
+        /// verify, the engine id or user was another, the security level
+        /// was lower than the request's, or the message was outside the
+        /// time window.
+        Rejected => "rejected_replies",
+        /// Datagrams that were not an SNMP message this link reads
+        /// (framing, header or PDU malformed).
+        Undecodable => "undecodable_replies",
+    }
+}
 
 /// `sysUpTime.0`: the ping and the probe of `open`.
 pub const SYS_UPTIME: [u32; 9] = [1, 3, 6, 1, 2, 1, 1, 3, 0];
@@ -506,15 +510,15 @@ impl Session {
             match self.accept(&datagram, ids)? {
                 Got::Pdu(p) => return Ok(Some(p)),
                 Got::Late => {
-                    self.outcomes.push(Outcome::Count(LATE));
+                    self.outcomes.push(Outcome::count(Diag::Late));
                     debug!("dropped a reply that is not for this request");
                 }
                 Got::Rejected => {
-                    self.outcomes.push(Outcome::Count(REJECTED));
+                    self.outcomes.push(Outcome::count(Diag::Rejected));
                     debug!("dropped a reply that did not authenticate");
                 }
                 Got::Undecodable => {
-                    self.outcomes.push(Outcome::Count(UNDECODABLE));
+                    self.outcomes.push(Outcome::count(Diag::Undecodable));
                     debug!("dropped a datagram that is not an SNMP message");
                 }
             }
@@ -813,8 +817,8 @@ impl Session {
                     {
                         break Some(m.usm.engine_id.to_vec());
                     }
-                    Ok(_) => self.outcomes.push(Outcome::Count(LATE)),
-                    Err(_) => self.outcomes.push(Outcome::Count(UNDECODABLE)),
+                    Ok(_) => self.outcomes.push(Outcome::count(Diag::Late)),
+                    Err(_) => self.outcomes.push(Outcome::count(Diag::Undecodable)),
                 }
             };
             match found {

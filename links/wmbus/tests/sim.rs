@@ -161,6 +161,17 @@ async fn sim(proto: Proto) -> Sim {
     s
 }
 
+/// Whether `c1/kam/volume` has a value. The simulator sends an injected telegram once, and a
+/// receiver still being set up drops what it hears, so the telegram is given again until
+/// the value is there (a real meter sends it again by itself).
+fn heard_again(sim: &Sim, h: &H) -> bool {
+    let there = val(h, "c1/kam/volume").is_some();
+    if !there {
+        sim.inject(KAMSTRUP);
+    }
+    there
+}
+
 /// Mode 5 and mode 7 meters, a plain one and a real Kamstrup (ELL CTR)
 /// through an iM871A: values with their units, the radio's RSSI, a value
 /// that changes, a wrong key told as such; a set is refused.
@@ -223,7 +234,7 @@ async fn encrypted_meters_through_an_im871a() {
     assert_eq!(val(&h, "c1/heat/energy"), Some(Value::Int(1000)));
     wait("elec energy", || val(&h, "c1/elec/energy").is_some()).await;
     assert_eq!(val(&h, "c1/elec/energy"), Some(Value::Int(5)));
-    wait("kamstrup volume", || val(&h, "c1/kam/volume").is_some()).await;
+    wait("kamstrup volume", || heard_again(&sim, &h)).await;
     assert_eq!(val(&h, "c1/kam/volume"), Some(Value::Float(6.408)));
 
     // a value changes on the air
@@ -376,7 +387,7 @@ async fn amb8465_and_hex_lines() {
             Some(Value::Float(12.345)),
             "{kind}"
         );
-        wait(kind, || val(&h, "c1/kam/volume").is_some()).await;
+        wait(&format!("{kind}: kam"), || heard_again(&sim, &h)).await;
         assert_eq!(
             val(&h, "c1/kam/volume"),
             Some(Value::Float(6.408)),

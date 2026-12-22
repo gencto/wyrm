@@ -32,19 +32,21 @@ use wyrm_link_sdk::Secret;
 pub const ACCEPT: &str = "application/openmetrics-text;version=1.0.0;q=0.75,\
                           text/plain;version=0.0.4;q=0.5,*/*;q=0.1";
 
-/// Headers the `headers` param may not set: credentials go in secret
-/// params, the rest belongs to the client.
-pub const RESERVED: [&str; 9] = [
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "host",
-    "content-length",
-    "transfer-encoding",
-    "connection",
-    "accept-encoding",
-    "te",
-];
+wyrm_core::name_enum! {
+    /// Headers the `headers` param may not set: credentials go in secret
+    /// params, the rest belongs to the client.
+    pub enum Reserved as "reserved header" without codec {
+        Authorization => "authorization",
+        ProxyAuthorization => "proxy-authorization",
+        Cookie => "cookie",
+        Host => "host",
+        ContentLength => "content-length",
+        TransferEncoding => "transfer-encoding",
+        Connection => "connection",
+        AcceptEncoding => "accept-encoding",
+        Te => "te",
+    }
+}
 
 /// A parsed `http(s)://host[:port][/path][?query]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,18 +61,86 @@ pub struct Url {
     pub target: String,
 }
 
+/// Why a scrape URL is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum UrlRefused {
+    #[error("must start with http:// or https://")]
+    Scheme,
+    #[error("no user info in the url: use username/password")]
+    Credentials,
+    #[error("bad IPv6 address")]
+    Ipv6,
+    #[error("bad port")]
+    Port,
+    #[error("spaces, control or non-ASCII characters in the url")]
+    Chars,
+    #[error("bad host")]
+    Host,
+}
+
+/// Why the `headers` param is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HeaderError {
+    #[error("one `Name: value` per line")]
+    NoColon,
+    #[error("bad header name {0:?}")]
+    Name(String),
+    #[error(
+        "header {0} is not allowed here (credentials go in username/password or bearer_token)"
+    )]
+    Reserved(HeaderName),
+    #[error("header {0}: bad value")]
+    Value(HeaderName),
+    #[error("at most 32 headers")]
+    TooMany,
+}
+
+/// Why there is no TLS client. The texts never show key material.
+#[derive(Debug, thiserror::Error)]
+pub enum TlsError {
+    #[error("tls: {0}")]
+    Versions(rustls::Error),
+    #[error("ca_pem: {0}")]
+    CaPem(rustls::pki_types::pem::Error),
+    #[error("ca_pem: {0}")]
+    CaCert(rustls::Error),
+    #[error("ca_pem: no CA certificates")]
+    NoCa,
+    /// The system's store gave no root; the text holds its errors, if any.
+    #[error("no system root certificates found{0}: set ca_pem")]
+    NoSystemRoots(String),
+    #[error("cert_pem: {0}")]
+    CertPem(rustls::pki_types::pem::Error),
+    #[error("cert_pem: no certificate")]
+    NoCert,
+    #[error("key_pem: not a PEM private key: {0}")]
+    KeyPem(&'static str),
+    #[error("cert_pem/key_pem: {0}")]
+    Pair(rustls::Error),
+    #[error("bad server name {0}")]
+    ServerName(String),
+}
+
+/// Why a fetched body does not decode.
+#[derive(Debug, thiserror::Error)]
+pub enum BodyError {
+    #[error("the scrape was cancelled")]
+    Cancelled,
+    #[error("gzip body: {0}")]
+    Gzip(std::io::Error),
+    #[error("the response body is over {0} bytes (max_body_mib)")]
+    TooLarge(usize),
+}
+
 impl Url {
-    pub fn parse(s: &str) -> Result<Self, String> {
-        let u = HttpUrl::parse(s.trim(), SchemeCase::Lower).map_err(|e| {
-            match e {
-                UrlError::NoScheme | UrlError::Scheme => "must start with http:// or https://",
-                UrlError::Credentials => "no user info in the url: use username/password",
-                UrlError::Ipv6 | UrlError::Ipv6Address(_) => "bad IPv6 address",
-                UrlError::Port => "bad port",
-                UrlError::Chars => "spaces, control or non-ASCII characters in the url",
-                UrlError::NoHost | UrlError::Host => "bad host",
-            }
-            .to_owned()
+    pub fn parse(s: &str) -> Result<Self, UrlRefused> {
+        let u = HttpUrl::parse(s.trim(), SchemeCase::Lower).map_err(|e| match e {
+            UrlError::NoScheme | UrlError::Scheme => UrlRefused::Scheme,
+            UrlError::Credentials => UrlRefused::Credentials,
+            UrlError::Ipv6 | UrlError::Ipv6Address(_) => UrlRefused::Ipv6,
+            UrlError::Port => UrlRefused::Port,
+            UrlError::Chars => UrlRefused::Chars,
+            UrlError::NoHost | UrlError::Host => UrlRefused::Host,
         })?;
         Ok(Self {
             tls: u.tls,
@@ -88,32 +158,26 @@ impl Url {
 }
 
 /// `Name: value` per line → validated headers.
-pub fn parse_headers(text: &str) -> Result<Vec<(HeaderName, HeaderValue)>, String> {
+pub fn parse_headers(text: &str) -> Result<Vec<(HeaderName, HeaderValue)>, HeaderError> {
     let mut out = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        let (n, v) = line
-            .split_once(':')
-            .ok_or_else(|| "one `Name: value` per line".to_owned())?;
+        let (n, v) = line.split_once(':').ok_or(HeaderError::NoColon)?;
         let name = HeaderName::from_bytes(n.trim().as_bytes()).map_err(
-            |hyper::header::InvalidHeaderName { .. }| format!("bad header name {:?}", n.trim()),
+            |hyper::header::InvalidHeaderName { .. }| HeaderError::Name(n.trim().to_owned()),
         )?;
-        if RESERVED.contains(&name.as_str()) {
-            return Err(format!(
-                "header {name} is not allowed here (credentials go in username/password or \
-                 bearer_token)"
-            ));
+        if Reserved::from_name(name.as_str()).is_some() {
+            return Err(HeaderError::Reserved(name));
         }
-        let value = HeaderValue::from_str(v.trim()).map_err(
-            |hyper::header::InvalidHeaderValue { .. }| format!("header {name}: bad value"),
-        )?;
+        let value = HeaderValue::from_str(v.trim())
+            .map_err(|hyper::header::InvalidHeaderValue { .. }| HeaderError::Value(name.clone()))?;
         out.push((name, value));
     }
     if out.len() > 32 {
-        return Err("at most 32 headers".into());
+        return Err(HeaderError::TooMany);
     }
     Ok(out)
 }
@@ -125,12 +189,12 @@ pub fn tls_config(
     cert_pem: &str,
     key_pem: &Secret,
     insecure_skip_verify: bool,
-) -> Result<rustls::ClientConfig, String> {
+) -> Result<rustls::ClientConfig, TlsError> {
     use rustls::pki_types::pem::PemObject;
     let provider = Arc::new(wyrm_core::tls::provider());
     let b = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
-        .map_err(|e| format!("tls: {e}"))?;
+        .map_err(TlsError::Versions)?;
     let b = if insecure_skip_verify {
         b.dangerous()
             .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
@@ -140,11 +204,11 @@ pub fn tls_config(
         } else {
             let mut roots = rustls::RootCertStore::empty();
             for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
-                let cert = cert.map_err(|e| format!("ca_pem: {e}"))?;
-                roots.add(cert).map_err(|e| format!("ca_pem: {e}"))?;
+                let cert = cert.map_err(TlsError::CaPem)?;
+                roots.add(cert).map_err(TlsError::CaCert)?;
             }
             if roots.is_empty() {
-                return Err("ca_pem: no CA certificates".into());
+                return Err(TlsError::NoCa);
             }
             Arc::new(roots)
         };
@@ -155,14 +219,14 @@ pub fn tls_config(
     } else {
         let chain = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("cert_pem: {e}"))?;
+            .map_err(TlsError::CertPem)?;
         if chain.is_empty() {
-            return Err("cert_pem: no certificate".into());
+            return Err(TlsError::NoCert);
         }
         let key = PrivateKeyDer::from_pem_slice(key_pem.expose())
-            .map_err(|e| format!("key_pem: not a PEM private key: {}", pem_why(&e)))?;
+            .map_err(|e| TlsError::KeyPem(pem_why(&e)))?;
         b.with_client_auth_cert(chain, key)
-            .map_err(|e| format!("cert_pem/key_pem: {e}"))?
+            .map_err(TlsError::Pair)?
     };
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(cfg)
@@ -171,7 +235,7 @@ pub fn tls_config(
 /// The system's root certificates, loaded once per process (blocking file
 /// I/O, or Security.framework calls on macOS): not again on every
 /// reconnect. A failure is not kept, so a later call tries again.
-fn system_roots() -> Result<Arc<rustls::RootCertStore>, String> {
+fn system_roots() -> Result<Arc<rustls::RootCertStore>, TlsError> {
     static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
     if let Some(r) = ROOTS.get() {
         return Ok(r.clone());
@@ -186,7 +250,7 @@ fn system_roots() -> Result<Arc<rustls::RootCertStore>, String> {
 fn roots_from(
     certs: Vec<CertificateDer<'static>>,
     errors: &[String],
-) -> Result<rustls::RootCertStore, String> {
+) -> Result<rustls::RootCertStore, TlsError> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(certs);
     if roots.is_empty() {
@@ -195,9 +259,7 @@ fn roots_from(
         } else {
             format!(" ({})", errors.join("; "))
         };
-        return Err(format!(
-            "no system root certificates found{why}: set ca_pem"
-        ));
+        return Err(TlsError::NoSystemRoots(why));
     }
     Ok(roots)
 }
@@ -279,7 +341,7 @@ impl Fetched {
     /// proportion to the body: run it off the async runtime. It reads 1 MiB
     /// at a time and stops once `cancel` is set. The error text names the
     /// param.
-    pub fn decode(self, max_body: usize, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    pub fn decode(self, max_body: usize, cancel: &AtomicBool) -> Result<Vec<u8>, BodyError> {
         if !self.gzip {
             return Ok(self.body);
         }
@@ -288,18 +350,18 @@ impl Fetched {
         let mut gz = flate2::read::GzDecoder::new(&self.body[..]).take(limit);
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("the scrape was cancelled".into());
+                return Err(BodyError::Cancelled);
             }
             let n = (&mut gz)
                 .take(1 << 20)
                 .read_to_end(&mut out)
-                .map_err(|e| format!("gzip body: {e}"))?;
+                .map_err(BodyError::Gzip)?;
             if n == 0 {
                 break;
             }
         }
         if out.len() > max_body {
-            return Err(too_large(max_body));
+            return Err(BodyError::TooLarge(max_body));
         }
         // `read_to_end` may leave up to twice the bytes allocated.
         out.shrink_to_fit();
@@ -308,7 +370,7 @@ impl Fetched {
 }
 
 fn too_large(max_body: usize) -> String {
-    format!("the response body is over {max_body} bytes (max_body_mib)")
+    BodyError::TooLarge(max_body).to_string()
 }
 
 /// The scrape client of one connection. No `Debug`: holds credentials.
@@ -345,14 +407,12 @@ impl Client {
         gzip: bool,
         max_body: usize,
         timeout: Duration,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, TlsError> {
         let tls = match tls {
             None => None,
             Some(cfg) => {
                 let name = ServerName::try_from(url.host.clone()).map_err(
-                    |rustls::pki_types::InvalidDnsNameError| {
-                        format!("bad server name {}", url.host)
-                    },
+                    |rustls::pki_types::InvalidDnsNameError| TlsError::ServerName(url.host.clone()),
                 )?;
                 Some((TlsConnector::from(Arc::new(cfg)), name))
             }
@@ -390,7 +450,7 @@ impl Client {
         // never link-local or metadata addresses, whatever the name resolves to (review LNK-1)
         let addrs = wyrm_link_sdk::outbound::resolve(&self.url.host, self.url.port)
             .await
-            .map_err(FetchError::Io)?;
+            .map_err(|e| FetchError::Io(e.to_string()))?;
         let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| FetchError::Io(format!("connect {a}: {e}")))?;
@@ -689,12 +749,17 @@ mod tests {
     fn no_system_roots() {
         let e = roots_from(Vec::new(), &["open /etc/ssl/certs: not found".into()])
             .err()
-            .unwrap();
+            .unwrap()
+            .to_string();
         assert!(e.starts_with("no system root certificates found"), "{e}");
         assert!(e.contains("not found") && e.ends_with("set ca_pem"), "{e}");
         assert!(!e.starts_with("ca_pem"), "{e}");
         let e = roots_from(Vec::new(), &[]).err().unwrap();
-        assert_eq!(e, "no system root certificates found: set ca_pem");
+        assert!(matches!(e, TlsError::NoSystemRoots(_)), "{e}");
+        assert_eq!(
+            e.to_string(),
+            "no system root certificates found: set ca_pem"
+        );
     }
 
     #[test]

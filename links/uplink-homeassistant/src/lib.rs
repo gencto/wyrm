@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use wyrm_core::{Sample, TypeCode, Value};
 use wyrm_link_api::{AppError, Host, Level, ListChange, ReqId, SubId};
-use wyrm_uplink::platform::{boolean, check_topic_part, f, text, whole_in, Map, MQTT_SESSION};
+use wyrm_uplink::platform::{
+    boolean, check_topic_part, f, text, whole_in, LoginError, Map, ParseError, MQTT_SESSION,
+};
 use wyrm_uplink::{
     mqtt, Ctx, Def, Field, Leaf, Login, Lost, Platform, Up, Uplink, Ups, Will, SENDS_PER_FLUSH,
     SEND_CHUNK,
@@ -355,7 +357,7 @@ impl Platform for HomeAssistant {
         _site: Option<&str>,
         extra: &mut Map,
         _url: &mut Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ParseError> {
         for (k, default) in [
             ("discovery_prefix", "homeassistant"),
             ("topic_prefix", "wyrm"),
@@ -386,7 +388,7 @@ impl Platform for HomeAssistant {
         _now: u64,
         _ctx: Ctx<'_>,
         secret: Option<&str>,
-    ) -> Result<Login, String> {
+    ) -> Result<Login, LoginError> {
         Ok(Login {
             will: Some(Will {
                 topic: self.topics.availability.clone(),

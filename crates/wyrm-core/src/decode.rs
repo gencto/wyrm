@@ -306,6 +306,38 @@ pub fn map_of<T: ArgValue>(path: &str, v: Value) -> Result<BTreeMap<String, T>, 
         .collect()
 }
 
+/// Borrowing reads of one value: what a reader on a hot path takes out of a
+/// map it does not own (a node's `cfg` and `attr` while a list is answered),
+/// where a [`Record`] would have to clone the map first. Each is `None` for a
+/// value of another type; none allocates.
+pub mod borrowed {
+    use crate::Value;
+
+    /// The text of a text value.
+    pub fn text(v: &Value) -> Option<&str> {
+        match v {
+            Value::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// A boolean value.
+    pub fn flag(v: &Value) -> Option<bool> {
+        match v {
+            Value::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+
+    /// The items of a list value.
+    pub fn items(v: &Value) -> Option<&[Value]> {
+        match v {
+            Value::Array(a) => Some(a),
+            _ => None,
+        }
+    }
+}
+
 /// Bytes of exactly `N` (a key, a digest, a MAC).
 pub fn byte_array<const N: usize>(v: &mut Value) -> Result<[u8; N], Fault> {
     match v {

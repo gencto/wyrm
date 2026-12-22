@@ -103,55 +103,164 @@ pub enum DType {
     Counter,
 }
 
-/// Names of the `dtype` param, `auto` first.
-pub const DTYPE_NAMES: &[&str] = &[
-    "auto",
-    "bool",
-    "byte",
-    "word",
-    "dword",
-    "int",
-    "dint",
-    "real",
-    "lreal",
-    "string",
-    "s5time",
-    "time",
-    "date_and_time",
-    "counter",
-];
+wyrm_core::name_enum! {
+    /// The names of the `dtype` param, `auto` first.
+    pub enum TypeName as "data type" without codec {
+        Auto => "auto",
+        Bool => "bool",
+        Byte => "byte",
+        Word => "word",
+        Dword => "dword",
+        Int => "int",
+        Dint => "dint",
+        Real => "real",
+        Lreal => "lreal",
+        String => "string",
+        S5time => "s5time",
+        Time => "time",
+        DateAndTime => "date_and_time",
+        Counter => "counter",
+    }
+}
+
+impl TypeName {
+    /// The type of the name; `None` for `auto`. `string` is STRING[254].
+    fn dtype(self) -> Option<DType> {
+        Some(match self {
+            TypeName::Auto => return None,
+            TypeName::Bool => DType::Bool,
+            TypeName::Byte => DType::Byte,
+            TypeName::Word => DType::Word,
+            TypeName::Dword => DType::Dword,
+            TypeName::Int => DType::Int,
+            TypeName::Dint => DType::Dint,
+            TypeName::Real => DType::Real,
+            TypeName::Lreal => DType::Lreal,
+            TypeName::String => DType::String(MAX_STRING),
+            TypeName::S5time => DType::S5time,
+            TypeName::Time => DType::Time,
+            TypeName::DateAndTime => DType::DateAndTime,
+            TypeName::Counter => DType::Counter,
+        })
+    }
+}
+
+/// Why an address or its data type is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AddrError {
+    /// The address as entered (trimmed), and what is wrong with it.
+    #[error("address {text:?}: {why}")]
+    Address { text: String, why: Syntax },
+    #[error("dtype: unknown {0:?}")]
+    UnknownType(String),
+    #[error("dtype: the address says {suffix}, dtype says {}", .dtype.name())]
+    Disagree { suffix: DType, dtype: DType },
+    #[error("dtype: {0}")]
+    Fit(Misfit),
+    #[error("address: the value runs past byte {0}")]
+    Past(u32),
+}
+
+/// What is wrong with the text of an address.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Syntax {
+    #[error("empty")]
+    Empty,
+    #[error(
+        "unknown type {0:?} after ':' (BOOL, BYTE, WORD, DWORD, INT, DINT, REAL, LREAL, \
+         STRING[n], S5TIME, TIME, DATE_AND_TIME, COUNTER)"
+    )]
+    Type(String),
+    #[error("expected DB<n>.DBX/DBB/DBW/DBD<offset>")]
+    DbForm,
+    #[error("the DB number must be 1…65535")]
+    DbNumber,
+    #[error(
+        "unknown area (DB<n>.…, I/E, Q/A, M, T, C/Z: e.g. DB10.DBW6, MW20, IB0, Q1.0, T5, C3)"
+    )]
+    Area,
+    #[error("a timer or counter needs a number 0…65535 (T5, C3)")]
+    TimerNumber,
+    #[error("expected X, B, W or D and an offset (DBX4.3, MW20, IB0)")]
+    Width,
+    #[error("the byte offset must be a number")]
+    ByteOffset,
+    #[error("the bit number must be 0…7")]
+    BitNumber,
+    #[error("a bit address needs a bit number (X4.3, M1.0)")]
+    NoBit,
+    #[error("only a bit address (X) has a bit number")]
+    BitOnWider,
+    #[error("the offset must be at most {0}")]
+    Offset(u32),
+}
+
+/// Why a data type does not fit its address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Misfit {
+    #[error("a timer holds S5TIME (or WORD, raw)")]
+    Timer,
+    #[error("a counter holds COUNTER (BCD) or WORD (raw)")]
+    Counter,
+    #[error("COUNTER is for counter addresses (C3)")]
+    CounterElsewhere,
+    #[error("BOOL needs a bit address (DB1.DBX0.0, M1.0)")]
+    BoolNeedsBit,
+    #[error("a bit address holds BOOL only, not {0}")]
+    BitHoldsBool(DType),
+    #[error(
+        "{t} takes {} bytes; use {} (or the byte form DBB/MB/IB/QB)",
+        .t.size(),
+        form_for(.t.size())
+    )]
+    Size { t: DType },
+}
+
+/// The address form for a value of `bytes` bytes.
+fn form_for(bytes: u32) -> &'static str {
+    match bytes {
+        2 => "a W address (DBW, MW)",
+        4 => "a D address (DBD, MD)",
+        _ => "the byte form",
+    }
+}
 
 /// The longest S7 STRING.
 pub const MAX_STRING: u8 = 254;
 
 impl DType {
-    /// The `dtype` param name (`string` for every length).
-    pub fn name(self) -> &'static str {
+    /// The name of the type, whatever the length of a STRING.
+    pub fn kind(self) -> TypeName {
         match self {
-            DType::Bool => "bool",
-            DType::Byte => "byte",
-            DType::Word => "word",
-            DType::Dword => "dword",
-            DType::Int => "int",
-            DType::Dint => "dint",
-            DType::Real => "real",
-            DType::Lreal => "lreal",
-            DType::String(_) => "string",
-            DType::S5time => "s5time",
-            DType::Time => "time",
-            DType::DateAndTime => "date_and_time",
-            DType::Counter => "counter",
+            DType::Bool => TypeName::Bool,
+            DType::Byte => TypeName::Byte,
+            DType::Word => TypeName::Word,
+            DType::Dword => TypeName::Dword,
+            DType::Int => TypeName::Int,
+            DType::Dint => TypeName::Dint,
+            DType::Real => TypeName::Real,
+            DType::Lreal => TypeName::Lreal,
+            DType::String(_) => TypeName::String,
+            DType::S5time => TypeName::S5time,
+            DType::Time => TypeName::Time,
+            DType::DateAndTime => TypeName::DateAndTime,
+            DType::Counter => TypeName::Counter,
         }
     }
 
+    /// The `dtype` param name (`string` for every length).
+    pub fn name(self) -> &'static str {
+        self.kind().name()
+    }
+
     /// A `dtype` param value; `None` for `auto`. `string` is STRING[254].
-    pub fn from_param(s: &str) -> Result<Option<DType>, String> {
-        if s == "auto" {
+    pub fn from_param(s: &str) -> Result<Option<DType>, AddrError> {
+        if TypeName::from_name(s) == Some(TypeName::Auto) {
             return Ok(None);
         }
         parse_type(&s.to_ascii_uppercase())
             .map(Some)
-            .ok_or_else(|| format!("dtype: unknown {s:?}"))
+            .ok_or_else(|| AddrError::UnknownType(s.to_owned()))
     }
 
     /// Bytes one value occupies in the PLC.
@@ -180,7 +289,7 @@ impl DType {
 
     /// Same type, a STRING of any length.
     fn same_kind(self, other: DType) -> bool {
-        self.name() == other.name()
+        self.kind() == other.kind()
     }
 }
 
@@ -195,29 +304,19 @@ impl fmt::Display for DType {
 
 /// A type name of an address suffix (upper case): `REAL`, `STRING[16]`, …
 fn parse_type(s: &str) -> Option<DType> {
-    Some(match s {
-        "BOOL" => DType::Bool,
-        "BYTE" => DType::Byte,
-        "WORD" => DType::Word,
-        "DWORD" => DType::Dword,
-        "INT" => DType::Int,
-        "DINT" => DType::Dint,
-        "REAL" => DType::Real,
-        "LREAL" => DType::Lreal,
-        "STRING" => DType::String(MAX_STRING),
-        "S5TIME" => DType::S5time,
-        "TIME" => DType::Time,
-        "DATE_AND_TIME" | "DT" => DType::DateAndTime,
-        "COUNTER" => DType::Counter,
-        _ => {
-            let n = s.strip_prefix("STRING[")?.strip_suffix(']')?;
-            let n: u8 = digits(n)?.try_into().ok()?;
-            if !(1..=MAX_STRING).contains(&n) {
-                return None;
-            }
-            DType::String(n)
-        }
-    })
+    if s == "DT" {
+        return Some(DType::DateAndTime);
+    }
+    // the names of the param, in upper case (`AUTO` is no type)
+    if let Some(name) = TypeName::from_name(&s.to_ascii_lowercase()) {
+        return name.dtype();
+    }
+    let n = s.strip_prefix("STRING[")?.strip_suffix(']')?;
+    let n: u8 = digits(n)?.try_into().ok()?;
+    if !(1..=MAX_STRING).contains(&n) {
+        return None;
+    }
+    Some(DType::String(n))
 }
 
 /// A parsed address.
@@ -247,41 +346,35 @@ impl Address {
     /// `DB10.DBB5`, `DB10.DBW6`, `DB10.DBD8`, `MW20`, `M1.0`, `MX1.0`, `IB0`,
     /// `E0.1`, `QX1.0`, `A1.0`, `T5`, `C3`, `Z3`, with an optional `:TYPE`
     /// (`DB10.DBD8:REAL`, `DB1.DBB0:STRING[16]`).
-    pub fn parse(text: &str) -> Result<Address, String> {
+    pub fn parse(text: &str) -> Result<Address, AddrError> {
         let up: String = text
             .chars()
             .filter(|c| !c.is_ascii_whitespace())
             .collect::<String>()
             .to_ascii_uppercase();
-        let bad = |why: &str| format!("address {:?}: {why}", text.trim());
+        let bad = |why: Syntax| AddrError::Address {
+            text: text.trim().to_owned(),
+            why,
+        };
         if up.is_empty() {
-            return Err(bad("empty"));
+            return Err(bad(Syntax::Empty));
         }
         let (loc, suffix) = match up.split_once(':') {
             Some((l, t)) => {
-                let t = parse_type(t.trim()).ok_or_else(|| {
-                    bad(&format!(
-                        "unknown type {:?} after ':' (BOOL, BYTE, WORD, DWORD, INT, DINT, REAL, \
-                         LREAL, STRING[n], S5TIME, TIME, DATE_AND_TIME, COUNTER)",
-                        t.trim()
-                    ))
-                })?;
+                let t =
+                    parse_type(t.trim()).ok_or_else(|| bad(Syntax::Type(t.trim().to_owned())))?;
                 (l.trim(), Some(t))
             }
             None => (up.as_str(), None),
         };
         let mut a = if let Some(rest) = loc.strip_prefix("DB") {
-            let (num, rest) = rest
-                .split_once('.')
-                .ok_or_else(|| bad("expected DB<n>.DBX/DBB/DBW/DBD<offset>"))?;
+            let (num, rest) = rest.split_once('.').ok_or_else(|| bad(Syntax::DbForm))?;
             let db = digits(num)
                 .and_then(|n| u16::try_from(n).ok())
                 .filter(|n| *n > 0)
-                .ok_or_else(|| bad("the DB number must be 1…65535"))?;
-            let rest = rest
-                .strip_prefix("DB")
-                .ok_or_else(|| bad("expected DB<n>.DBX/DBB/DBW/DBD<offset>"))?;
-            let (width, start, bit) = width_offset(rest, false).map_err(|w| bad(&w))?;
+                .ok_or_else(|| bad(Syntax::DbNumber))?;
+            let rest = rest.strip_prefix("DB").ok_or_else(|| bad(Syntax::DbForm))?;
+            let (width, start, bit) = width_offset(rest, false).map_err(&bad)?;
             Address {
                 area: Area::Db,
                 db,
@@ -292,23 +385,19 @@ impl Address {
             }
         } else {
             let mut chars = loc.chars();
-            let area =
-                match chars.next() {
-                    Some('I' | 'E') => Area::Input,
-                    Some('Q' | 'A') => Area::Output,
-                    Some('M') => Area::Marker,
-                    Some('T') => Area::Timer,
-                    Some('C' | 'Z') => Area::Counter,
-                    _ => return Err(bad(
-                        "unknown area (DB<n>.…, I/E, Q/A, M, T, C/Z: e.g. DB10.DBW6, MW20, IB0, \
-                         Q1.0, T5, C3)",
-                    )),
-                };
+            let area = match chars.next() {
+                Some('I' | 'E') => Area::Input,
+                Some('Q' | 'A') => Area::Output,
+                Some('M') => Area::Marker,
+                Some('T') => Area::Timer,
+                Some('C' | 'Z') => Area::Counter,
+                _ => return Err(bad(Syntax::Area)),
+            };
             let rest = chars.as_str();
             if area.is_tc() {
                 let n = digits(rest)
                     .filter(|n| *n <= u32::from(u16::MAX))
-                    .ok_or_else(|| bad("a timer or counter needs a number 0…65535 (T5, C3)"))?;
+                    .ok_or_else(|| bad(Syntax::TimerNumber))?;
                 Address {
                     area,
                     db: 0,
@@ -318,7 +407,7 @@ impl Address {
                     suffix,
                 }
             } else {
-                let (width, start, bit) = width_offset(rest, true).map_err(|w| bad(&w))?;
+                let (width, start, bit) = width_offset(rest, true).map_err(&bad)?;
                 Address {
                     area,
                     db: 0,
@@ -330,7 +419,7 @@ impl Address {
             }
         };
         if a.start > MAX_BYTE {
-            return Err(bad(&format!("the offset must be at most {MAX_BYTE}")));
+            return Err(bad(Syntax::Offset(MAX_BYTE)));
         }
         if a.area.is_tc() {
             a.width = Width::Word;
@@ -341,13 +430,13 @@ impl Address {
     /// The type this address holds: its suffix, else `dtype`, else the
     /// width letter's (`X` BOOL, `B` BYTE, `W` WORD, `D` DWORD, `T` S5TIME,
     /// `C` WORD), checked against the width and area.
-    pub fn resolve(&self, dtype: Option<DType>) -> Result<DType, String> {
+    pub fn resolve(&self, dtype: Option<DType>) -> Result<DType, AddrError> {
         let t = match (self.suffix, dtype) {
             (Some(s), Some(d)) if !s.same_kind(d) => {
-                return Err(format!(
-                    "dtype: the address says {s}, dtype says {}",
-                    d.name()
-                ))
+                return Err(AddrError::Disagree {
+                    suffix: s,
+                    dtype: d,
+                })
             }
             (Some(s), _) => s,
             (None, Some(d)) => d,
@@ -372,28 +461,17 @@ impl Address {
             (_, Width::DWord, t) => t.size() == 4,
         };
         if !fits {
-            let hint = match (self.area, t) {
-                (Area::Timer, _) => "a timer holds S5TIME (or WORD, raw)".to_owned(),
-                (Area::Counter, _) => "a counter holds COUNTER (BCD) or WORD (raw)".to_owned(),
-                (_, DType::Counter) => "COUNTER is for counter addresses (C3)".to_owned(),
-                (_, DType::Bool) => "BOOL needs a bit address (DB1.DBX0.0, M1.0)".to_owned(),
-                _ if self.width == Width::Bit => {
-                    format!("a bit address holds BOOL only, not {t}")
-                }
-                _ => format!(
-                    "{t} takes {} bytes; use {} (or the byte form DBB/MB/IB/QB)",
-                    t.size(),
-                    match t.size() {
-                        2 => "a W address (DBW, MW)",
-                        4 => "a D address (DBD, MD)",
-                        _ => "the byte form",
-                    }
-                ),
-            };
-            return Err(format!("dtype: {hint}"));
+            return Err(AddrError::Fit(match (self.area, t) {
+                (Area::Timer, _) => Misfit::Timer,
+                (Area::Counter, _) => Misfit::Counter,
+                (_, DType::Counter) => Misfit::CounterElsewhere,
+                (_, DType::Bool) => Misfit::BoolNeedsBit,
+                _ if self.width == Width::Bit => Misfit::BitHoldsBool(t),
+                _ => Misfit::Size { t },
+            }));
         }
         if !self.area.is_tc() && self.start + t.size() - 1 > MAX_BYTE {
-            return Err(format!("address: the value runs past byte {MAX_BYTE}"));
+            return Err(AddrError::Past(MAX_BYTE));
         }
         Ok(t)
     }
@@ -431,28 +509,28 @@ impl fmt::Display for Address {
 }
 
 /// `X4.3`, `B5`, `W6`, `D8`, and with `bare_bit` also `4.3` (`M4.3`).
-fn width_offset(s: &str, bare_bit: bool) -> Result<(Width, u32, u8), String> {
+fn width_offset(s: &str, bare_bit: bool) -> Result<(Width, u32, u8), Syntax> {
     let (width, rest) = match s.chars().next() {
         Some('X') => (Width::Bit, s.get(1..).unwrap_or_default()),
         Some('B') => (Width::Byte, s.get(1..).unwrap_or_default()),
         Some('W') => (Width::Word, s.get(1..).unwrap_or_default()),
         Some('D') => (Width::DWord, s.get(1..).unwrap_or_default()),
         Some(c) if bare_bit && c.is_ascii_digit() => (Width::Bit, s),
-        _ => return Err("expected X, B, W or D and an offset (DBX4.3, MW20, IB0)".into()),
+        _ => return Err(Syntax::Width),
     };
     match (width, rest.split_once('.')) {
         (Width::Bit, Some((byte, bit))) => {
-            let byte = digits(byte).ok_or("the byte offset must be a number")?;
+            let byte = digits(byte).ok_or(Syntax::ByteOffset)?;
             let bit = digits(bit)
                 .and_then(|b| u8::try_from(b).ok())
                 .filter(|b| *b <= 7)
-                .ok_or("the bit number must be 0…7")?;
+                .ok_or(Syntax::BitNumber)?;
             Ok((width, byte, bit))
         }
-        (Width::Bit, None) => Err("a bit address needs a bit number (X4.3, M1.0)".into()),
-        (_, Some(_)) => Err("only a bit address (X) has a bit number".into()),
+        (Width::Bit, None) => Err(Syntax::NoBit),
+        (_, Some(_)) => Err(Syntax::BitOnWider),
         (_, None) => {
-            let byte = digits(rest).ok_or("the byte offset must be a number")?;
+            let byte = digits(rest).ok_or(Syntax::ByteOffset)?;
             Ok((width, byte, 0))
         }
     }
@@ -875,7 +953,8 @@ mod tests {
     }
 
     fn ty(s: &str) -> Result<DType, String> {
-        Address::parse(s)?.resolve(None)
+        let text = |e: AddrError| e.to_string();
+        Address::parse(s).map_err(text)?.resolve(None).map_err(text)
     }
 
     #[test]
@@ -937,7 +1016,7 @@ mod tests {
             ("DB1.DBB0:STRING[0]", "unknown type"),
             ("MB2097152", "at most"),
         ] {
-            let e = Address::parse(s).unwrap_err();
+            let e = Address::parse(s).unwrap_err().to_string();
             assert!(e.contains(why), "{s}: {e}");
         }
     }
@@ -995,7 +1074,13 @@ mod tests {
         }
         let a = p("DB1.DBD0:REAL");
         assert_eq!(a.resolve(Some(DType::Real)), Ok(DType::Real));
-        assert!(a.resolve(Some(DType::Dint)).unwrap_err().contains("says"));
+        assert_eq!(
+            a.resolve(Some(DType::Dint)),
+            Err(AddrError::Disagree {
+                suffix: DType::Real,
+                dtype: DType::Dint
+            })
+        );
         let s = p("DB1.DBB0:STRING[8]");
         assert_eq!(s.resolve(Some(DType::String(254))), Ok(DType::String(8)));
         assert_eq!(

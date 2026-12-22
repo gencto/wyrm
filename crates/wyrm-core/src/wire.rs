@@ -102,6 +102,16 @@ macro_rules! wire_enum {
             fn from_name(name: &str) -> ::core::option::Option<Self> {
                 $ty::from_name(name)
             }
+            fn index(self) -> usize {
+                let mut at = 0;
+                $(
+                    if let Self::$variant = self {
+                        return at;
+                    }
+                    at += 1;
+                )+
+                at
+            }
         }
 
         impl ::core::str::FromStr for $ty {

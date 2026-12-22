@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 regex.workspace = true
+thiserror.workspace = true
 wyrm-core.workspace = true
 wyrm-link-api.workspace = true
 cel.workspace = true

@@ -31,13 +31,15 @@ fn control_config(
         key: flows.verifying_key(),
         cap: wyrm_core::Perm::Write,
         scopes: devices.clone(),
-        subject: None,
+        // the engine signs for its flows alone (`flow:<id>`)
+        subject: wyrm_link_sdk::Subject::flows(),
     }];
     link_keys.extend(gateway.map(|g| wyrm_link_sdk::LimitedKey {
         key: g.verifying_key(),
         cap: wyrm_core::Perm::Config,
         scopes: devices.clone(),
-        subject: None,
+        // and the gateway for its users (`user:<name>`)
+        subject: wyrm_link_sdk::Subject::users(),
     }));
     Ok(ControlConfig {
         site: cfg.site.clone(),
@@ -73,11 +75,11 @@ fn control_config(
             config: cfg.config_file.as_deref().and_then(masked_config),
             schemas: BTreeMap::from([
                 (
-                    "users".to_owned(),
+                    wyrm_admin::stores::ControlStore::Users.name().to_owned(),
                     <wyrm_gateway::users::UserDb as wyrm_state::State>::SCHEMA,
                 ),
                 (
-                    "flows".to_owned(),
+                    wyrm_admin::stores::ControlStore::Flows.name().to_owned(),
                     <wyrm_flow::store::FlowStore as wyrm_state::State>::SCHEMA,
                 ),
             ]),
@@ -108,7 +110,7 @@ fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
     }
     // The broker storage owns this id since spec 0.2.2 (ADR 0017): a link
     // stored under it would share its audit records, overlays and logs.
-    if ctl.registry().links.contains_key(STORAGE_LINK) {
+    if ctl.registry().has_link(STORAGE_LINK) {
         return Err(format!(
             "a link with id {STORAGE_LINK:?} exists; the id belongs to the broker storage since spec 0.2.2 (ADR 0017): remove the link with the previous wyrmd first"
         )
@@ -116,21 +118,21 @@ fn refuse_taken_names(cfg: &Config, ctl: &Control) -> Result<(), Error> {
     }
     // The same for the embedded scheduler (ADR 0022): it would also share
     // `downstream/scheduler`.
-    if ctl.registry().links.contains_key(SCHEDULER_LINK) {
+    if ctl.registry().has_link(SCHEDULER_LINK) {
         return Err(format!(
             "a link with id {SCHEDULER_LINK:?} exists; the id belongs to the embedded scheduler (ADR 0022): remove the link with the previous wyrmd first"
         )
         .into());
     }
     // And for the embedded DQL link (ADR 0025): `downstream/dql`.
-    if ctl.registry().links.contains_key(DQL_LINK) {
+    if ctl.registry().has_link(DQL_LINK) {
         return Err(format!(
             "a link with id {DQL_LINK:?} exists; the id belongs to the embedded DQL link (ADR 0025): remove the link with the previous wyrmd first"
         )
         .into());
     }
     // And for the embedded alarm link (ADR 0034): `downstream/alarm`.
-    if ctl.registry().links.contains_key(ALARM_LINK) {
+    if ctl.registry().has_link(ALARM_LINK) {
         return Err(format!(
             "a link with id {ALARM_LINK:?} exists; the id belongs to the embedded alarm link (ADR 0034): remove the link with the previous wyrmd first"
         )
@@ -436,11 +438,25 @@ impl Daemon {
             }
             // Coalesce bursts (several installs in a row).
             while self.reload.try_recv().is_ok() {}
+            // the peers see this broker leave before they see it come back
+            tokio::time::sleep(REJOIN_GAP).await;
             tracing::info!("ACL changed: rebuilding the router runtime");
         }
         Ok(())
     }
 }
+
+/// How long a rebuild keeps the broker away from its peers after the old runtime closed.
+/// A Zenoh 1.10.2 router sends what its routers declared (queryables, subscribers,
+/// liveliness tokens) to the routers that are new in its routing trees, told by their place
+/// in its graph, and computes the trees at most once per 100 ms. A router that leaves and
+/// one that joins between two computations can share a place: the new one is not new, gets
+/// nothing, and its queries to that peer find no queryable until the trees change again
+/// (the peer still reads this broker). Three computations apart, the old runtime is out of
+/// the peers' trees before the new one is in them. Measured on a loaded machine, e2e
+/// `flows_configure_brokers_below`: 4 of 79 runs had a broker that never read its
+/// upstream's signing keys, none of 72 with the gap.
+const REJOIN_GAP: Duration = Duration::from_millis(300);
 
 /// How long a broker start waits for an old runtime (a rebuild, or a
 /// restart in the same process) to let the QUIC peer ports go: one

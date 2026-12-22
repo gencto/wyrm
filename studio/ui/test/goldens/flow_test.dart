@@ -111,6 +111,31 @@ void main() {
     (t) => shoot(t, 'flow_conditions', flowConditions()),
   );
   testWidgets(
+    'the condition builder with no condition yet',
+    (t) => shoot(t, 'flow_conditions_empty', flowConditionsEmpty()),
+  );
+  testWidgets(
+    'the condition builder in Advanced: the expression',
+    (t) => shoot(t, 'flow_conditions_advanced', flowConditionsAdvanced()),
+  );
+  testWidgets(
+    'the forms of a condition value: two ends, chips, an unsuited operator',
+    (t) => shoot(t, 'flow_condition_forms', flowConditionForms()),
+  );
+  testWidgets(
+    'a table editor that names no table variable',
+    (t) => shoot(t, 'flow_table_no_table', flowTableNoTable()),
+  );
+  testWidgets(
+    'several columns picked, and the required keys of a list of maps',
+    (t) => shoot(t, 'flow_columns_field', flowColumnsField()),
+  );
+  testWidgets('the condition builder in Ukrainian', (t) async {
+    await S.load(const Locale('uk'));
+    addTearDown(() => S.load(const Locale('en')));
+    await shoot(t, 'flow_condition_forms_uk', flowConditionForms());
+  });
+  testWidgets(
     'a large flow, laid out by its data flow and fitted when it opens',
     (t) => shoot(t, 'flow_large', flowLarge()),
   );
@@ -347,6 +372,22 @@ void main() {
       'flow_repeat_row_stopped',
       flowRepeatRow(state: RowRunStateVm.stopped, label: null, count: null),
     ),
+  );
+  testWidgets(
+    'each: the list switched on, no item yet',
+    (t) => shoot(t, 'flow_each_empty', flowEach(EachFrame.empty)),
+  );
+  testWidgets(
+    'each: three items, copy 1 shown on the block, the item to an input',
+    (t) => shoot(t, 'flow_each_filled', flowEach(EachFrame.filled)),
+  );
+  testWidgets(
+    'each: items the engine would refuse, and a wire of a copy not there',
+    (t) => shoot(t, 'flow_each_invalid', flowEach(EachFrame.invalid)),
+  );
+  testWidgets(
+    'each: the block on copy 0, the wire of copy 1 dim',
+    (t) => shoot(t, 'flow_each_canvas', flowEach(EachFrame.canvas)),
   );
   testWidgets(
     'a repeat selected: Open a row, and its row binding',

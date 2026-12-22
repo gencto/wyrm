@@ -1,4 +1,6 @@
 import 'package:business/wyrm/decode/plain_value.dart';
+import 'package:business/wyrm/flow_each.dart';
+import 'package:business/wyrm/flow_view/each_view.dart';
 import 'package:business/wyrm/flow_view/inspector_view.dart';
 import 'package:business/wyrm/flow_view/off.dart';
 import 'package:business/wyrm/flow_view/summary_view.dart';
@@ -11,6 +13,7 @@ import 'package:models/flow_problem_kind.dart';
 import 'package:models/plain_value.dart';
 import 'package:ui/flows/columns_field.dart';
 import 'package:ui/flows/condition_builder.dart';
+import 'package:ui/flows/each_section.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_viewer.dart';
 import 'package:ui/flows/rows_editor.dart';
@@ -20,6 +23,7 @@ import 'package:ui/tables/table_edits.dart';
 
 import '../common/value_viewer.dart';
 import 'field_label_mappers.dart';
+import 'flow_condition_mappers.dart';
 import 'flow_editor_mappers.dart';
 import 'icon_mappers.dart';
 import 'rights_mappers.dart';
@@ -131,14 +135,28 @@ extension ConditionsRowViewVm on ConditionsRowView {
         switch (i) {
           ConditionOneView(:final condition) => ConditionOneVm(condition.vm),
           ConditionGroupView(:final match, :final conditions) =>
-            ConditionGroupVm(match, [for (final x in conditions) x.vm]),
+            ConditionGroupVm(match.vm, [for (final x in conditions) x.vm]),
         },
     ],
     columns: columns.unlock,
     operators: [for (final o in operators) o.vm],
-    matchChoices: matchChoices.unlock,
-    match: match?.vm,
-    mode: mode?.vm,
+    matchChoices: [for (final m in matchChoices) m.vm],
+    match: switch (match) {
+      final m? => CompanionVm(
+        row: m.row,
+        value: m.value.vm,
+        choices: [for (final x in m.choices) x.vm],
+      ),
+      null => null,
+    },
+    mode: switch (mode) {
+      final m? => CompanionVm(
+        row: m.row,
+        value: m.value.vm,
+        choices: [for (final x in m.choices) x.vm],
+      ),
+      null => null,
+    },
     expr: expr,
     exprRow: exprRow,
     count: count,
@@ -147,20 +165,18 @@ extension ConditionsRowViewVm on ConditionsRowView {
 }
 
 extension on OperatorView {
-  OperatorVm get vm =>
-      OperatorVm(op, label, takesValue: takesValue, list: list);
-}
-
-extension on CompanionView {
-  CompanionVm get vm =>
-      CompanionVm(row: row, value: value, choices: choices.unlock);
+  OperatorVm get vm => OperatorVm(op.ref, takes: takes.vm, suits: suits);
 }
 
 extension on ConditionView {
   ConditionVm get vm => ConditionVm(
     column: column,
-    op: op,
+    op: op.isNone ? null : op.ref,
     value: value,
+    items: items.unlock,
+    low: low,
+    high: high,
+    problem: problem?.vm,
     operators: [for (final o in operators) o.vm],
     portRow: portRow,
     port: port,
@@ -195,6 +211,48 @@ extension InspectorViewHead on InspectorView {
   List<InspectorRowVm> get rowVms => [for (final r in rows) r.vm];
 }
 
+/// The `Each` section of an instance of a custom block (flow-editor.md
+/// §31).
+extension EachSectionViewVm on EachSectionView {
+  EachSectionVm get vm => EachSectionVm(
+    on: on,
+    items: [
+      for (final i in items)
+        EachItemVm(
+          i.item,
+          problem: switch (i.problem) {
+            null => null,
+            EachItemProblem.long => .long,
+            EachItemProblem.empty => .empty,
+            EachItemProblem.reserved => .reserved,
+            EachItemProblem.illegal => .illegal,
+            EachItemProblem.twice => .twice,
+          },
+          refusal: i.refusal,
+        ),
+    ],
+    input: input,
+    inputs: inputs.unlock,
+    inputProblem: switch (inputProblem) {
+      null => null,
+      EachInputProblem.missing => .missing,
+      EachInputProblem.readOnly => .readOnly,
+      EachInputProblem.inValues => .inValues,
+    },
+    inputRefusal: inputRefusal,
+    place: switch (place) {
+      null => null,
+      EachPlaceProblem.nested => .nested,
+      EachPlaceProblem.inRepeat => .inRepeat,
+    },
+    maxItems: eachMaxItems,
+    maxItemBytes: eachMaxItemBytes,
+    mark: eachItemMark,
+    dangling: dangling,
+    refusals: refusals.unlock,
+  );
+}
+
 /// A list of maps typed a line per item.
 extension RowsEditorViewVm on RowsEditorView {
   RowsEditorVm vm(String id) => RowsEditorVm(
@@ -206,6 +264,8 @@ extension RowsEditorViewVm on RowsEditorView {
           c.label,
           choices: c.choices.unlock,
           suggest: c.suggest,
+          required: c.required,
+          about: c.about,
         ),
     ],
     rows: [for (final r in rows) r.unlock],

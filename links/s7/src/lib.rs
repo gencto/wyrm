@@ -54,21 +54,21 @@ pub mod proto;
 #[cfg(feature = "sim")]
 pub mod sim;
 
-use addr::{Address, Area, Conv, DType, DTYPE_NAMES};
-use client::{Client, Target as ClientTarget, LATE_REPLIES, MIN_PDU};
+use addr::{AddrError, Address, Area, Conv, DType, TypeName};
+use client::{Client, Diag, Target as ClientTarget, MIN_PDU};
 use plan::{Chunk, Loc, Span};
 use proto::Item;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
+use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
 };
-use wyrm_link_sdk::LinkError;
+use wyrm_link_sdk::{Args, LinkError};
 use wyrm_link_sdk::{ParamEnum, Params};
 
 /// The `s7` link: the framework running [`S7Driver`].
@@ -269,7 +269,7 @@ impl Params for Point {
                 .desc("DB10.DBX4.3, DB10.DBD8:REAL, DB1.DBB0:STRING[16], MW20, IB0, QX1.0, T5, C3")
                 .display("Address"),
             ParamSpec::new("dtype", TypeCode::Enum)
-                .one_of(DTYPE_NAMES)
+                .one_of(TypeName::NAMES)
                 .default("auto")
                 .desc("auto: the address's :TYPE, else X bool, B byte, W word, D dword, T s5time, C word")
                 .display("Data type"),
@@ -294,12 +294,13 @@ impl Params for Point {
 
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let bad = |e: String| LinkError::invalid_parameter(e);
+        let refused = |e: AddrError| LinkError::invalid_parameter(e.to_string());
         let address = field::string(m, "address")?.trim().to_owned();
         let dtype = field::string(m, "dtype")?;
-        let addr = Address::parse(&address).map_err(bad)?;
+        let addr = Address::parse(&address).map_err(refused)?;
         let ty = addr
-            .resolve(DType::from_param(&dtype).map_err(bad)?)
-            .map_err(bad)?;
+            .resolve(DType::from_param(&dtype).map_err(refused)?)
+            .map_err(refused)?;
         let p = Point {
             address,
             dtype,
@@ -513,10 +514,6 @@ fn decode(p: &Point, dev: &Dev, bytes: &[u8]) -> Result<Value, DriverError> {
 /// longest timeout.
 const READ_ACTION_MS: u32 = 32_000;
 
-fn param(display: &str, desc: &str, ty: TypeCode) -> ParamMeta {
-    ParamMeta::of(ty).display(display).description(desc)
-}
-
 /// A failed action request as the caller sees it. A broken transport is
 /// `disconnected`: the framework reconnects.
 fn action_err(e: DriverError) -> LinkError {
@@ -527,22 +524,32 @@ fn action_err(e: DriverError) -> LinkError {
     }
 }
 
-fn arg_u16(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-    default: Option<u16>,
-) -> Result<u16, LinkError> {
-    let Some(v) = args.get(name) else {
-        return default.ok_or_else(|| LinkError::invalid_parameter(format!("missing {name}")));
-    };
-    v.to_int::<u16>()
-        .map_err(|e| LinkError::invalid_parameter(format!("{name}: expected 0…65535 ({e})")))
+/// `read_szl {id, index = 0}`.
+#[derive(Args)]
+struct ReadSzl {
+    #[param(display = "SZL ID", desc = "0x0011: module identification")]
+    id: u16,
+    #[param(display = "Index", desc = "SZL index", default = 0, max = u16::MAX.into())]
+    index: u64,
+}
+
+/// `read_address {address, dtype = auto}`.
+#[derive(Args)]
+struct ReadAddress {
+    #[param(display = "Address", desc = "DB1.DBW0, MW20, T5, …")]
+    address: String,
+    /// A name of the list, or a type as an address suffix takes it.
+    #[param(display = "Data type", suggest = TypeName::NAMES.iter().copied())]
+    dtype: Option<String>,
 }
 
 /// Device action `read_szl {id, index = 0}`.
-async fn read_szl(c: &mut Client, args: &BTreeMap<String, Value>) -> Result<Value, LinkError> {
-    let id = arg_u16(args, "id", None)?;
-    let index = arg_u16(args, "index", Some(0))?;
+async fn read_szl(c: &mut Client, args: &Value) -> Result<Value, LinkError> {
+    let a = ReadSzl::decode(args.clone())?;
+    let id = a.id;
+    // within the declared bound
+    let index =
+        u16::try_from(a.index).map_err(|e| LinkError::invalid_parameter(format!("index: {e}")))?;
     let s = c.szl(id, index).await.map_err(action_err)?;
     if s.error != 0 {
         return Err(LinkError::new(
@@ -576,21 +583,15 @@ async fn read_szl(c: &mut Client, args: &BTreeMap<String, Value>) -> Result<Valu
 
 /// Device action `read_address {address, dtype = auto}`: one value,
 /// unscaled.
-async fn read_address(
-    c: &mut Client,
-    dev: &Dev,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let Some(Value::Str(text)) = args.get("address") else {
-        return Err(LinkError::invalid_parameter("missing address"));
-    };
-    let a = Address::parse(text).map_err(LinkError::invalid_parameter)?;
-    let dtype = match args.get("dtype") {
+async fn read_address(c: &mut Client, dev: &Dev, args: &Value) -> Result<Value, LinkError> {
+    let bad = |e: AddrError| LinkError::invalid_parameter(e.to_string());
+    let given = ReadAddress::decode(args.clone())?;
+    let a = Address::parse(&given.address).map_err(bad)?;
+    let dtype = match &given.dtype {
         None => None,
-        Some(Value::Str(s)) => DType::from_param(s).map_err(LinkError::invalid_parameter)?,
-        Some(_) => return Err(LinkError::invalid_parameter("dtype: expected a name")),
+        Some(s) => DType::from_param(s).map_err(bad)?,
     };
-    let ty = a.resolve(dtype).map_err(LinkError::invalid_parameter)?;
+    let ty = a.resolve(dtype).map_err(bad)?;
     let span = Span {
         area: a.area,
         db: a.db,
@@ -899,47 +900,21 @@ impl Driver for S7Driver {
     /// send a request and hold the connection while they wait, so they are
     /// commissioning actions at config.
     fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
-        let at = |perm: Perm, display: &str| {
-            ActionMeta::new()
-                .level(perm)
+        let of = |meta: ActionMeta, perm: Perm, display: &str| {
+            meta.level(perm)
                 .display(display)
                 .timeout_ms(READ_ACTION_MS)
                 .result(ActionResult::Type(TypeCode::Map))
         };
-        let commissioning = |display: &str| at(Perm::Config, display);
+        let at = |perm: Perm, display: &str| of(ActionMeta::new(), perm, display);
+        let commissioning_of = |meta: ActionMeta, display: &str| of(meta, Perm::Config, display);
         match level {
             Level::Connection => vec![("connection_info", at(Perm::Read, "Connection info"))],
             Level::Device => vec![
-                (
-                    "read_szl",
-                    commissioning("Read SZL")
-                        .param(
-                            "id",
-                            param("SZL ID", "0x0011: module identification", TypeCode::Number)
-                                .required(true),
-                        )
-                        .param(
-                            "index",
-                            ParamMeta {
-                                default: Some(Value::UInt(0)),
-                                ..param("Index", "SZL index", TypeCode::Number)
-                            },
-                        ),
-                ),
+                ("read_szl", commissioning_of(ReadSzl::action(), "Read SZL")),
                 (
                     "read_address",
-                    commissioning("Read address")
-                        .param(
-                            "address",
-                            param("Address", "DB1.DBW0, MW20, T5, …", TypeCode::String)
-                                .required(true),
-                        )
-                        .param(
-                            "dtype",
-                            ParamMeta::of(TypeCode::String)
-                                .enum_values(DTYPE_NAMES.iter().copied())
-                                .display("Data type"),
-                        ),
+                    commissioning_of(ReadAddress::action(), "Read address"),
                 ),
             ],
         }
@@ -952,11 +927,6 @@ impl Driver for S7Driver {
         action: &str,
         args: &Value,
     ) -> Result<Value, LinkError> {
-        let empty = BTreeMap::new();
-        let args = match args {
-            Value::Map(m) => m,
-            _ => &empty,
-        };
         match (target, action) {
             (Target::Connection, "connection_info") => Ok(connection_info(c)),
             (Target::Device { .. }, "read_szl") => read_szl(c, args).await,
@@ -966,7 +936,7 @@ impl Driver for S7Driver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[LATE_REPLIES];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
     /// Folders below a device, as the other framework drivers.
     const FOLDERS: bool = true;
 

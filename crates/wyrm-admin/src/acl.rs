@@ -19,25 +19,176 @@
 use crate::registry::Registry;
 use serde_json::{json, Value};
 
+wyrm_core::name_enum! {
+    /// A kind of message a rule of Zenoh's access control names (`messages`).
+    enum Msg as "ACL message" {
+        Put => "put",
+        Delete => "delete",
+        DeclareSubscriber => "declare_subscriber",
+        Query => "query",
+        DeclareQueryable => "declare_queryable",
+        Reply => "reply",
+        LivelinessToken => "liveliness_token",
+        DeclareLivelinessSubscriber => "declare_liveliness_subscriber",
+        LivelinessQuery => "liveliness_query",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The direction of a rule, as the router sees it (`flows`).
+    enum Flow as "ACL flow" {
+        Ingress => "ingress",
+        Egress => "egress",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// What a rule does with a message it matches (`permission`).
+    enum Permission as "ACL permission" {
+        Allow => "allow",
+        Deny => "deny",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The transport of a subject's sessions (`link_protocols`).
+    enum Protocol as "ACL link protocol" {
+        Tcp => "tcp",
+        Unixsock => "unixsock-stream",
+        Tls => "tls",
+        Quic => "quic",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// A section of a site an upstream site reads (spec 01), in the order of the rules.
+    pub enum Section as "site section" without codec {
+        Downstream => "downstream",
+        Dataflows => "dataflows",
+        Sys => "sys",
+        Upstream => "upstream",
+        Storage => "storage",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// A key suffix an upstream site may query (spec 01).
+    enum Suffix as "read suffix" without codec {
+        Meta => "~meta",
+        Val => "~val",
+        Def => "~def",
+        State => "~state",
+    }
+}
+
+impl Section {
+    /// Sections an upstream site may send `~set`/`~act` queries to (ADR 0018); `sys` only
+    /// with `allow_config`. Also the sections a link's grant and a historian watch may name.
+    pub const COMMANDED: [Section; 3] = [Section::Downstream, Section::Dataflows, Section::Storage];
+
+    /// `true` for a section of [`Section::COMMANDED`].
+    pub fn is_commanded(self) -> bool {
+        Self::COMMANDED.contains(&self)
+    }
+
+    /// Its data leaves for an upstream site whole; of the others only what ends in a suffix
+    /// of [`Section::read_suffixes`].
+    fn whole_data(self) -> bool {
+        match self {
+            Section::Downstream | Section::Dataflows => true,
+            Section::Sys | Section::Upstream | Section::Storage => false,
+        }
+    }
+
+    /// The suffixes an upstream site may query in it.
+    fn read_suffixes(self) -> &'static [Suffix] {
+        match self {
+            Section::Downstream | Section::Dataflows => Suffix::ALL,
+            Section::Sys | Section::Upstream | Section::Storage => &[Suffix::Meta, Suffix::Val],
+        }
+    }
+}
+
 /// Watching a liveliness token (subscriber and history query).
-const WATCH: &[&str] = &["declare_liveliness_subscriber", "liveliness_query"];
+const WATCH: &[Msg] = &[Msg::DeclareLivelinessSubscriber, Msg::LivelinessQuery];
 /// Declaring a liveliness token.
-const TOKEN: &[&str] = &["liveliness_token"];
+const TOKEN: &[Msg] = &[Msg::LivelinessToken];
+/// What a requester asks with.
+const ASK: &[Msg] = &[Msg::Query, Msg::DeclareSubscriber];
+/// What flows back to who asked or subscribed.
+const ANSWERS: &[Msg] = &[Msg::Put, Msg::Delete, Msg::Reply];
+/// [`ANSWERS`] and the tokens a watcher is told of.
+const BACK: &[Msg] = &[Msg::Put, Msg::Delete, Msg::Reply, Msg::LivelinessToken];
+/// Serving one queryable.
+const SERVE: &[Msg] = &[Msg::DeclareQueryable, Msg::Reply];
 
-const ALL: &[&str] = &[
-    "put",
-    "delete",
-    "declare_subscriber",
-    "query",
-    "declare_queryable",
-    "reply",
-    "liveliness_token",
-    "declare_liveliness_subscriber",
-    "liveliness_query",
-];
+const IN: &[Flow] = &[Flow::Ingress];
+const OUT: &[Flow] = &[Flow::Egress];
 
-fn rule(id: &str, flows: &[&str], messages: &[&str], keys: &[String]) -> Value {
-    json!({ "id": id, "permission": "allow", "flows": flows, "messages": messages, "key_exprs": keys })
+/// The id of a rule that is in the list: a policy names only rules that exist.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(transparent)]
+struct RuleId(String);
+
+/// The id of a subject that is in the list.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(transparent)]
+struct SubjectId(String);
+
+/// The `access_control` section as it is built: rules, who they are for, and which of them
+/// each subject gets.
+#[derive(Default)]
+struct Acl {
+    rules: Vec<Value>,
+    subjects: Vec<Value>,
+    policies: Vec<Value>,
+}
+
+impl Acl {
+    fn rule(
+        &mut self,
+        id: impl Into<String>,
+        permission: Permission,
+        flows: &[Flow],
+        messages: &[Msg],
+        keys: &[String],
+    ) -> RuleId {
+        let id = RuleId(id.into());
+        self.rules.push(json!({ "id": id, "permission": permission, "flows": flows, "messages": messages, "key_exprs": keys }));
+        id
+    }
+
+    fn allow(
+        &mut self,
+        id: impl Into<String>,
+        flows: &[Flow],
+        messages: &[Msg],
+        keys: &[String],
+    ) -> RuleId {
+        self.rule(id, Permission::Allow, flows, messages, keys)
+    }
+
+    /// Sessions over `protocols`; with `cns`, only those whose certificate carries one.
+    fn subject(
+        &mut self,
+        id: impl Into<String>,
+        cns: Option<&[String]>,
+        protocols: &[Protocol],
+    ) -> SubjectId {
+        let id = SubjectId(id.into());
+        self.subjects.push(match cns {
+            Some(cns) => {
+                json!({ "id": id, "cert_common_names": cns, "link_protocols": protocols })
+            }
+            None => json!({ "id": id, "link_protocols": protocols }),
+        });
+        id
+    }
+
+    fn policy(&mut self, rules: &[RuleId], subject: &SubjectId) {
+        self.policies
+            .push(json!({ "rules": rules, "subjects": [subject] }));
+    }
 }
 
 /// ACL rules of a link's grants (it acts as a requester, ADR 0006):
@@ -45,10 +196,11 @@ fn rule(id: &str, flows: &[&str], messages: &[&str], keys: &[String]) -> Value {
 /// subscriptions; `write` → any query (`~set`, `~act`) under the path. The
 /// answers flow back (egress `put`, `delete`, `reply`, `liveliness_token`).
 fn grant_rules(
+    acl: &mut Acl,
     site: &str,
     id: &str,
     grants: &[crate::registry::LinkGrant],
-) -> Vec<(String, Value)> {
+) -> Vec<RuleId> {
     use wyrm_core::Perm;
     let (mut meta, mut val, mut sub, mut all, mut watch, mut back) =
         (vec![], vec![], vec![], vec![], vec![], vec![]);
@@ -75,27 +227,16 @@ fn grant_rules(
         }
     }
     let mut out = Vec::new();
-    let mut add = |name: &str, flow: &str, msgs: &[&str], keys: Vec<String>| {
+    let mut add = |name: &str, flows: &[Flow], msgs: &[Msg], keys: Vec<String>| {
         if !keys.is_empty() {
-            let rid = format!("grant-{id}-{name}");
-            out.push((rid.clone(), rule(&rid, &[flow], msgs, &keys)));
+            out.push(acl.allow(format!("grant-{id}-{name}"), flows, msgs, &keys));
         }
     };
     let queries: Vec<String> = meta.into_iter().chain(val).chain(all).collect();
-    add("query", "ingress", &["query"], queries);
-    add(
-        "watch",
-        "ingress",
-        &["declare_liveliness_subscriber", "liveliness_query"],
-        watch,
-    );
-    add("sub", "ingress", &["declare_subscriber"], sub);
-    add(
-        "back",
-        "egress",
-        &["put", "delete", "reply", "liveliness_token"],
-        back,
-    );
+    add("query", IN, &[Msg::Query], queries);
+    add("watch", IN, WATCH, watch);
+    add("sub", IN, &[Msg::DeclareSubscriber], sub);
+    add("back", OUT, BACK, back);
     out
 }
 
@@ -152,19 +293,6 @@ impl Peers {
     }
 }
 
-/// Sections of a site an upstream site reads, with the suffixes it may query.
-const UP_READ: [(&str, &[&str]); 5] = [
-    ("downstream", &["~meta", "~val", "~def", "~state"]),
-    ("dataflows", &["~meta", "~val", "~def", "~state"]),
-    ("sys", &["~meta", "~val"]),
-    ("upstream", &["~meta", "~val"]),
-    ("storage", &["~meta", "~val"]),
-];
-
-/// Sections an upstream site may send `~set`/`~act` queries to (ADR 0018);
-/// `sys` only with `allow_config`.
-const UP_WRITE: [&str; 3] = ["downstream", "dataflows", "storage"];
-
 /// The queryable the active broker serves its standby from (ADR 0036).
 pub fn replication_key(site: &str) -> String {
     format!("wy/{site}/sys/replication")
@@ -183,7 +311,7 @@ pub fn overlay_key(site: &str, id: &str) -> String {
 }
 
 /// `~set` and `~act/<a>` keys of `sections` on `sites`.
-fn command_keys(sites: &[String], sections: &[&str]) -> Vec<String> {
+fn command_keys(sites: &[String], sections: &[Section]) -> Vec<String> {
     sites
         .iter()
         .flat_map(|s| {
@@ -219,67 +347,46 @@ pub fn access_control_with_peers(
         requester_keys.push(format!("wy/{d}/**"));
         adv_keys.push(format!("wy/{d}/**/@adv/sub/**"));
     }
-    let mut rules = vec![
-        rule(
+    let mut acl = Acl::default();
+    let requester_rules = [
+        acl.allow(
             "requester-in",
-            &["ingress"],
+            IN,
             &[
-                "query",
-                "declare_subscriber",
-                "declare_liveliness_subscriber",
-                "liveliness_query",
+                Msg::Query,
+                Msg::DeclareSubscriber,
+                Msg::DeclareLivelinessSubscriber,
+                Msg::LivelinessQuery,
             ],
             &requester_keys,
         ),
-        rule(
-            "requester-out",
-            &["egress"],
-            &["put", "delete", "reply", "liveliness_token"],
-            &requester_keys,
-        ),
-        rule("requester-adv", &["ingress", "egress"], ALL, &adv_keys),
-        // Profiles (`pub/**`): links and peer sites read and follow them;
-        // only the admin (in-process, outside the ACL) writes them.
-        rule(
-            "pub-in",
-            &["ingress"],
-            &["query", "declare_subscriber"],
-            &[format!("wy/{site}/pub/**")],
-        ),
-        rule(
-            "pub-out",
-            &["egress"],
-            &["reply", "put", "delete"],
-            &[format!("wy/{site}/pub/**")],
-        ),
-        // Links watch the broker token; only the broker declares it.
-        rule(
-            "broker-watch",
-            &["ingress"],
-            WATCH,
-            &[format!("wy/{site}/sys/broker")],
-        ),
-        rule(
-            "broker-token",
-            &["egress"],
-            TOKEN,
-            &[format!("wy/{site}/sys/broker")],
-        ),
+        acl.allow("requester-out", OUT, BACK, &requester_keys),
+        acl.allow("requester-adv", Flow::ALL, Msg::ALL, &adv_keys),
     ];
-    let mut subjects = vec![json!({ "id": "local", "link_protocols": ["tcp", "unixsock-stream"] })];
-    let requester_rules = json!(["requester-in", "requester-out", "requester-adv"]);
-    let mut policies = Vec::new();
+    // Profiles (`pub/**`): links and peer sites read and follow them;
+    // only the admin (in-process, outside the ACL) writes them.
+    let profiles = [format!("wy/{site}/pub/**")];
+    let pub_in = acl.allow("pub-in", IN, ASK, &profiles);
+    let pub_out = acl.allow(
+        "pub-out",
+        OUT,
+        &[Msg::Reply, Msg::Put, Msg::Delete],
+        &profiles,
+    );
+    // Links watch the broker token; only the broker declares it.
+    let own = [format!("wy/{site}/sys/broker")];
+    let broker_watch = acl.allow("broker-watch", IN, WATCH, &own);
+    let broker_token = acl.allow("broker-token", OUT, TOKEN, &own);
+    let local = acl.subject("local", None, &[Protocol::Tcp, Protocol::Unixsock]);
     if dev {
-        rules.push(rule("local-all", &["ingress", "egress"], ALL, &all_site));
-        policies.push(json!({ "rules": ["local-all"], "subjects": ["local"] }));
+        let all = acl.allow("local-all", Flow::ALL, Msg::ALL, &all_site);
+        acl.policy(&[all], &local);
     } else {
-        policies.push(json!({ "rules": requester_rules, "subjects": ["local"] }));
+        acl.policy(&requester_rules, &local);
     }
     if !operators.is_empty() {
-        subjects.push(
-            json!({ "id": "operators", "cert_common_names": operators, "link_protocols": ["tls"] }),
-        );
-        policies.push(json!({ "rules": requester_rules, "subjects": ["operators"] }));
+        let ops = acl.subject("operators", Some(operators), &[Protocol::Tls]);
+        acl.policy(&requester_rules, &ops);
     }
     // A link id equal to a downstream site would overlap `downstream/<d>`, the
     // broker node of that site (registry and config refuse it; this is the
@@ -290,48 +397,38 @@ pub fn access_control_with_peers(
         .filter(|d| d.mode.is_remote() && !peers.downstream.contains(&d.id))
     {
         let id = &def.id;
-        rules.push(rule(
-            &format!("link-{id}"),
-            &["ingress", "egress"],
-            ALL,
-            &[format!("wy/{site}/downstream/{id}/**")],
-        ));
-        rules.push(rule(
-            &format!("hello-{id}"),
-            &["ingress", "egress"],
-            &["query", "reply"],
-            &[format!("wy/{site}/sys/links/{id}/~act/hello")],
-        ));
-        rules.push(rule(
-            &format!("audit-{id}"),
-            &["ingress"],
-            &["put"],
-            &[format!("wy/{site}/sys/audit/{id}")],
-        ));
         // The broker's attributes for its nodes (ADR 0016): read, never put.
-        let overlays = vec![overlay_key(site, id)];
-        rules.push(rule(
-            &format!("overlays-{id}-in"),
-            &["ingress"],
-            &["query", "declare_subscriber"],
-            &overlays,
-        ));
-        rules.push(rule(
-            &format!("overlays-{id}-out"),
-            &["egress"],
-            &["reply", "put"],
-            &overlays,
-        ));
+        let overlays = [overlay_key(site, id)];
         let mut link_rules = vec![
-            json!(format!("link-{id}")),
-            json!(format!("hello-{id}")),
-            json!(format!("audit-{id}")),
-            json!(format!("overlays-{id}-in")),
-            json!(format!("overlays-{id}-out")),
-            json!("broker-watch"),
-            json!("broker-token"),
-            json!("pub-in"),
-            json!("pub-out"),
+            acl.allow(
+                format!("link-{id}"),
+                Flow::ALL,
+                Msg::ALL,
+                &[format!("wy/{site}/downstream/{id}/**")],
+            ),
+            acl.allow(
+                format!("hello-{id}"),
+                Flow::ALL,
+                &[Msg::Query, Msg::Reply],
+                &[format!("wy/{site}/sys/links/{id}/~act/hello")],
+            ),
+            acl.allow(
+                format!("audit-{id}"),
+                IN,
+                &[Msg::Put],
+                &[format!("wy/{site}/sys/audit/{id}")],
+            ),
+            acl.allow(format!("overlays-{id}-in"), IN, ASK, &overlays),
+            acl.allow(
+                format!("overlays-{id}-out"),
+                OUT,
+                &[Msg::Reply, Msg::Put],
+                &overlays,
+            ),
+            broker_watch.clone(),
+            broker_token.clone(),
+            pub_in.clone(),
+            pub_out.clone(),
         ];
         // The batches of its history sinks (ADR 0026): `next` on each one.
         let sinks: Vec<String> = reg
@@ -342,33 +439,19 @@ pub fn access_control_with_peers(
             .map(|(name, _)| format!("{}/~act/next", crate::history::sink_key(site, name)))
             .collect();
         if !sinks.is_empty() {
-            rules.push(rule(
-                &format!("sinks-{id}-in"),
-                &["ingress"],
-                &["query"],
-                &sinks,
-            ));
-            rules.push(rule(
-                &format!("sinks-{id}-out"),
-                &["egress"],
-                &["reply"],
-                &sinks,
-            ));
-            link_rules.push(json!(format!("sinks-{id}-in")));
-            link_rules.push(json!(format!("sinks-{id}-out")));
+            link_rules.push(acl.allow(format!("sinks-{id}-in"), IN, &[Msg::Query], &sinks));
+            link_rules.push(acl.allow(format!("sinks-{id}-out"), OUT, &[Msg::Reply], &sinks));
         }
         // As a requester (link grants): read and command other branches.
-        for (rid, r) in grant_rules(site, id, &def.grants) {
-            rules.push(r);
-            link_rules.push(json!(rid));
-        }
+        link_rules.extend(grant_rules(&mut acl, site, id, &def.grants));
         // TLS only: the main listener trusts our own CA alone; peer CAs are
         // trusted only on the QUIC broker listener.
-        subjects.push(json!({ "id": format!("cn-{id}"), "cert_common_names": [id], "link_protocols": ["tls"] }));
-        policies.push(json!({
-            "rules": link_rules,
-            "subjects": [format!("cn-{id}")],
-        }));
+        let cn = acl.subject(
+            format!("cn-{id}"),
+            Some(std::slice::from_ref(id)),
+            &[Protocol::Tls],
+        );
+        acl.policy(&link_rules, &cn);
     }
     if !peers.upstream.is_empty() {
         // This site and every site below it, as a DSA upstream sees its
@@ -379,141 +462,84 @@ pub fn access_control_with_peers(
         // Whole sections: declarations and liveliness (they carry key names).
         let readable: Vec<String> = sites
             .iter()
-            .flat_map(|s| UP_READ.iter().map(move |(t, _)| format!("wy/{s}/{t}/**")))
+            .flat_map(|s| Section::ALL.iter().map(move |t| format!("wy/{s}/{t}/**")))
             .collect();
+        // Read-only: queries only on read suffixes, never `~set`/`~act`.
+        let suffixed = |s: &str, t: Section| -> Vec<String> {
+            t.read_suffixes()
+                .iter()
+                .map(|x| format!("wy/{s}/{t}/**/{x}"))
+                .collect()
+        };
         // Data: `downstream` and `dataflows` whole; the others only their values
         // and metadata, so nothing else published under `sys` (the audit
         // records of `sys/audit/<link>`) leaves for the upstream.
         let data: Vec<String> = sites
             .iter()
             .flat_map(|s| {
-                UP_READ.iter().flat_map(move |(t, sfx)| {
-                    if *t == "downstream" || *t == "dataflows" {
+                Section::ALL.iter().flat_map(move |t| {
+                    if t.whole_data() {
                         vec![format!("wy/{s}/{t}/**")]
                     } else {
-                        sfx.iter().map(|x| format!("wy/{s}/{t}/**/{x}")).collect()
+                        suffixed(s, *t)
                     }
                 })
             })
             .collect();
-        rules.push(rule(
-            "upstream-in",
-            &["ingress"],
-            &["declare_liveliness_subscriber", "liveliness_query"],
-            &readable,
-        ));
-        rules.push(rule(
-            "upstream-sub",
-            &["ingress"],
-            &["declare_subscriber"],
-            &data,
-        ));
-        // Read-only: queries only on read suffixes, never `~set`/`~act`.
         let read_suffixes: Vec<String> = sites
             .iter()
-            .flat_map(|s| {
-                UP_READ
-                    .iter()
-                    .flat_map(move |(t, sfx)| sfx.iter().map(move |x| format!("wy/{s}/{t}/**/{x}")))
-            })
+            .flat_map(|s| Section::ALL.iter().flat_map(move |t| suffixed(s, *t)))
             .collect();
-        rules.push(rule(
-            "upstream-query",
-            &["ingress"],
-            &["query"],
-            &read_suffixes,
-        ));
-        rules.push(rule(
-            "upstream-out",
-            &["egress"],
-            &[
-                "liveliness_token",
-                "declare_queryable",
-                "declare_subscriber",
-            ],
-            &readable,
-        ));
-        rules.push(rule(
-            "upstream-data",
-            &["egress"],
-            &["put", "delete", "reply"],
-            &data,
-        ));
         // Commands from above (ADR 0018): `write` sections for every
         // upstream; the tokens and the links' caps decide the rest.
-        let commands = command_keys(&sites, &UP_WRITE);
-        rules.push(rule(
-            "upstream-write-in",
-            &["ingress"],
-            &["query"],
-            &commands,
-        ));
-        rules.push(rule(
-            "upstream-write-out",
-            &["egress"],
-            &["reply"],
-            &commands,
-        ));
+        let commands = command_keys(&sites, &Section::COMMANDED);
+        let upstream_rules = [
+            acl.allow("upstream-in", IN, WATCH, &readable),
+            acl.allow("upstream-sub", IN, &[Msg::DeclareSubscriber], &data),
+            acl.allow("upstream-query", IN, &[Msg::Query], &read_suffixes),
+            acl.allow(
+                "upstream-out",
+                OUT,
+                &[
+                    Msg::LivelinessToken,
+                    Msg::DeclareQueryable,
+                    Msg::DeclareSubscriber,
+                ],
+                &readable,
+            ),
+            acl.allow("upstream-data", OUT, ANSWERS, &data),
+            acl.allow("upstream-write-in", IN, &[Msg::Query], &commands),
+            acl.allow("upstream-write-out", OUT, &[Msg::Reply], &commands),
+            pub_in.clone(),
+            pub_out.clone(),
+        ];
         let cns: Vec<String> = peers
             .upstream
             .iter()
             .map(|u| format!("broker:{u}"))
             .collect();
-        subjects.push(
-            json!({ "id": "upstream", "cert_common_names": cns, "link_protocols": ["quic"] }),
-        );
-        policies
-            .push(json!({ "rules": ["upstream-in", "upstream-sub", "upstream-query", "upstream-out", "upstream-data", "upstream-write-in", "upstream-write-out", "pub-in", "pub-out"], "subjects": ["upstream"] }));
+        let upstream = acl.subject("upstream", Some(&cns), &[Protocol::Quic]);
+        acl.policy(&upstream_rules, &upstream);
         // Presence (`upstream/<u>/connected` here, `downstream/<site>/connected` there):
         // per upstream site, so one site cannot declare another's token,
         // and a peer never declares a token on our own key.
-        let own = format!("wy/{site}/sys/broker");
         for u in &peers.upstream {
-            let theirs = format!("wy/{u}/sys/broker");
-            let ids = [
-                format!("presence-{u}-token-in"),
-                format!("presence-{u}-watch-in"),
-                format!("presence-{u}-token-out"),
-                format!("presence-{u}-watch-out"),
-            ];
-            rules.push(rule(
-                &ids[0],
-                &["ingress"],
-                TOKEN,
-                std::slice::from_ref(&theirs),
-            ));
-            rules.push(rule(
-                &ids[1],
-                &["ingress"],
-                WATCH,
-                std::slice::from_ref(&own),
-            ));
-            rules.push(rule(
-                &ids[2],
-                &["egress"],
-                TOKEN,
-                std::slice::from_ref(&own),
-            ));
-            rules.push(rule(&ids[3], &["egress"], WATCH, &[theirs]));
+            let theirs = [format!("wy/{u}/sys/broker")];
             // Its signing keys: it declares one queryable, we ask, it
             // answers (ADR 0018).
-            let signers = vec![signing_keys_key(u)];
-            let mut ids = ids.to_vec();
-            ids.push(format!("signers-{u}-out"));
-            rules.push(rule(&ids[4], &["egress"], &["query"], &signers));
-            ids.push(format!("signers-{u}-in"));
-            rules.push(rule(
-                &ids[5],
-                &["ingress"],
-                &["declare_queryable", "reply"],
-                &signers,
-            ));
+            let signers = [signing_keys_key(u)];
+            let mut ids = vec![
+                acl.allow(format!("presence-{u}-token-in"), IN, TOKEN, &theirs),
+                acl.allow(format!("presence-{u}-watch-in"), IN, WATCH, &own),
+                acl.allow(format!("presence-{u}-token-out"), OUT, TOKEN, &own),
+                acl.allow(format!("presence-{u}-watch-out"), OUT, WATCH, &theirs),
+                acl.allow(format!("signers-{u}-out"), OUT, &[Msg::Query], &signers),
+                acl.allow(format!("signers-{u}-in"), IN, SERVE, &signers),
+            ];
             if peers.config_from.contains(u) {
-                let sys = command_keys(&sites, &["sys"]);
-                ids.push(format!("upstream-{u}-config-in"));
-                rules.push(rule(&ids[6], &["ingress"], &["query"], &sys));
-                ids.push(format!("upstream-{u}-config-out"));
-                rules.push(rule(&ids[7], &["egress"], &["reply"], &sys));
+                let sys = command_keys(&sites, &[Section::Sys]);
+                ids.push(acl.allow(format!("upstream-{u}-config-in"), IN, &[Msg::Query], &sys));
+                ids.push(acl.allow(format!("upstream-{u}-config-out"), OUT, &[Msg::Reply], &sys));
                 // `hello` skips the ptok check (it checks a link token and
                 // answers with the link's secrets): only the link's own
                 // session asks it, never from above. Deny wins in a policy,
@@ -522,21 +548,20 @@ pub fn access_control_with_peers(
                     .iter()
                     .map(|s| format!("wy/{s}/sys/links/*/~act/hello"))
                     .collect();
-                ids.push(format!("upstream-{u}-hello-out"));
-                rules.push(json!({
-                    "id": ids[8],
-                    "permission": "deny",
-                    "flows": ["ingress"],
-                    "messages": ["query"],
-                    "key_exprs": hello,
-                }));
+                ids.push(acl.rule(
+                    format!("upstream-{u}-hello-out"),
+                    Permission::Deny,
+                    IN,
+                    &[Msg::Query],
+                    &hello,
+                ));
             }
-            subjects.push(json!({
-                "id": format!("upstream-{u}"),
-                "cert_common_names": [format!("broker:{u}")],
-                "link_protocols": ["quic"],
-            }));
-            policies.push(json!({ "rules": ids, "subjects": [format!("upstream-{u}")] }));
+            let subject = acl.subject(
+                format!("upstream-{u}"),
+                Some(&[format!("broker:{u}")]),
+                &[Protocol::Quic],
+            );
+            acl.policy(&ids, &subject);
         }
     }
     for d in &peers.downstream {
@@ -546,84 +571,58 @@ pub fn access_control_with_peers(
             .iter()
             .map(|s| format!("wy/{s}/**"))
             .collect();
-        rules.push(rule(
-            &format!("site-{d}"),
-            &["ingress", "egress"],
-            ALL,
-            &keys,
-        ));
-        subjects.push(json!({
-            "id": format!("broker-{d}"),
-            "cert_common_names": [format!("broker:{d}")],
-            "link_protocols": ["quic"],
-        }));
-        // The downstream site watches our broker token (its `upstream/<site>`);
-        // it may not declare one on our key. Its own token is in `site-d`.
-        let own = format!("wy/{site}/sys/broker");
-        rules.push(rule(
-            &format!("presence-{d}-watch-in"),
-            &["ingress"],
-            WATCH,
-            std::slice::from_ref(&own),
-        ));
-        rules.push(rule(
-            &format!("presence-{d}-token-out"),
-            &["egress"],
-            TOKEN,
-            &[own],
-        ));
+        let site_rule = acl.allow(format!("site-{d}"), Flow::ALL, Msg::ALL, &keys);
+        let subject = acl.subject(
+            format!("broker-{d}"),
+            Some(&[format!("broker:{d}")]),
+            &[Protocol::Quic],
+        );
         // It reads the keys we sign requests with from our one queryable
         // on that key (ADR 0018).
-        let signers = vec![signing_keys_key(site)];
-        rules.push(rule(
-            &format!("signers-{d}-in"),
-            &["ingress"],
-            &["query"],
-            &signers,
-        ));
-        rules.push(rule(
-            &format!("signers-{d}-out"),
-            &["egress"],
-            &["declare_queryable", "reply"],
-            &signers,
-        ));
-        policies.push(json!({
-            "rules": [format!("site-{d}"), format!("presence-{d}-watch-in"), format!("presence-{d}-token-out"), format!("signers-{d}-in"), format!("signers-{d}-out")],
-            "subjects": [format!("broker-{d}")],
-        }));
+        let signers = [signing_keys_key(site)];
+        let rules = [
+            site_rule,
+            // The downstream site watches our broker token (its `upstream/<site>`);
+            // it may not declare one on our key. Its own token is in `site-d`.
+            acl.allow(format!("presence-{d}-watch-in"), IN, WATCH, &own),
+            acl.allow(format!("presence-{d}-token-out"), OUT, TOKEN, &own),
+            acl.allow(format!("signers-{d}-in"), IN, &[Msg::Query], &signers),
+            acl.allow(format!("signers-{d}-out"), OUT, SERVE, &signers),
+        ];
+        acl.policy(&rules, &subject);
     }
     if peers.standby {
-        let repl = vec![format!("{}/**", replication_key(site))];
-        let own = vec![format!("wy/{site}/sys/broker")];
-        rules.push(rule("standby-in", &["ingress"], &["query"], &repl));
-        rules.push(rule("standby-out", &["egress"], &["reply"], &repl));
-        rules.push(rule("standby-watch-in", &["ingress"], WATCH, &own));
-        rules.push(rule("standby-token-out", &["egress"], TOKEN, &own));
-        subjects.push(json!({
-            "id": "standby",
-            "cert_common_names": [format!("standby:{site}")],
-            "link_protocols": ["quic"],
-        }));
-        policies.push(json!({
-            "rules": ["standby-in", "standby-out", "standby-watch-in", "standby-token-out"],
-            "subjects": ["standby"],
-        }));
+        let repl = [format!("{}/**", replication_key(site))];
+        let rules = [
+            acl.allow("standby-in", IN, &[Msg::Query], &repl),
+            acl.allow("standby-out", OUT, &[Msg::Reply], &repl),
+            acl.allow("standby-watch-in", IN, WATCH, &own),
+            acl.allow("standby-token-out", OUT, TOKEN, &own),
+        ];
+        let subject = acl.subject(
+            "standby",
+            Some(&[format!("standby:{site}")]),
+            &[Protocol::Quic],
+        );
+        acl.policy(&rules, &subject);
     }
     if peers.enroll {
         // No CN in the subject: it matches sessions without a certificate
         // (and every QUIC broker, which gains nothing it lacks).
-        let key = vec![format!("wy/{site}/sys/~act/enroll")];
-        rules.push(rule("enroll-in", &["ingress"], &["query"], &key));
-        rules.push(rule("enroll-out", &["egress"], &["reply"], &key));
-        subjects.push(json!({ "id": "enroll", "link_protocols": ["quic"] }));
-        policies.push(json!({ "rules": ["enroll-in", "enroll-out"], "subjects": ["enroll"] }));
+        let key = [format!("wy/{site}/sys/~act/enroll")];
+        let rules = [
+            acl.allow("enroll-in", IN, &[Msg::Query], &key),
+            acl.allow("enroll-out", OUT, &[Msg::Reply], &key),
+        ];
+        let subject = acl.subject("enroll", None, &[Protocol::Quic]);
+        acl.policy(&rules, &subject);
     }
     json!({
         "enabled": true,
-        "default_permission": "deny",
-        "rules": rules,
-        "subjects": subjects,
-        "policies": policies,
+        "default_permission": Permission::Deny,
+        "rules": acl.rules,
+        "subjects": acl.subjects,
+        "policies": acl.policies,
     })
 }
 

@@ -6,6 +6,7 @@
 use crate::error::{LinkError, Result};
 use std::collections::BTreeMap;
 use wyrm_core::meta::{Editor, ParamMeta};
+use wyrm_core::named::Named;
 use wyrm_core::{TypeCode, Value};
 
 /// One parameter of a node kind.
@@ -340,6 +341,19 @@ pub mod field {
         })
     }
 
+    /// A whole parameter as the value `to_map` gives: `UInt` from 0, `Int`
+    /// below it. Every integer type the derive takes fits one of the two.
+    pub fn whole<T: TryInto<i128>>(v: T) -> Value {
+        let Ok(n) = v.try_into() else {
+            return Value::Null;
+        };
+        match (u64::try_from(n), i64::try_from(n)) {
+            (Ok(u), _) => Value::UInt(u),
+            (_, Ok(i)) => Value::Int(i),
+            _ => Value::Null,
+        }
+    }
+
     pub fn bool(m: &BTreeMap<String, Value>, k: &str) -> Result<bool> {
         match get(m, k)? {
             Value::Bool(b) => Ok(*b),
@@ -354,6 +368,16 @@ pub mod field {
         }
     }
 
+    /// A `#[param(named)]` field: [`enumv`] for a [`Named`] set.
+    pub fn named<E: Named>(m: &BTreeMap<String, Value>, k: &str) -> Result<E> {
+        match get(m, k)? {
+            Value::Str(s) => {
+                E::from_name(s).ok_or_else(|| bad(k, format!("expected one of {:?}", E::NAMES)))
+            }
+            _ => Err(bad(k, "expected a name")),
+        }
+    }
+
     pub fn enumv<E: ParamEnum>(m: &BTreeMap<String, Value>, k: &str) -> Result<E> {
         match get(m, k)? {
             Value::Str(s) => {
@@ -365,6 +389,13 @@ pub mod field {
 }
 
 /// Enum parameter type: names on the wire, a Rust enum in code.
+///
+/// For a set that is a parameter and nothing else (`#[derive(ParamEnum)]`,
+/// field `#[param(enum)]`). A set declared once by `wyrm_core::name_enum!`
+/// (or a `wire_enum!` read by name) needs no impl of this trait: its field is
+/// `#[param(named)]` and is read through [`Named`], with the same schema and
+/// the same refusals, so the type that is the `#[param(choice)]` argument of
+/// an action is the node's parameter too, with no bridge to keep in step.
 pub trait ParamEnum: Sized + Copy {
     const NAMES: &'static [&'static str];
     fn from_name(s: &str) -> Option<Self>;

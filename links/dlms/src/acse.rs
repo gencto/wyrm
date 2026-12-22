@@ -93,9 +93,85 @@ impl Conformance {
 /// The conformance the link proposes ([`Conformance::PROPOSED`]).
 pub const PROPOSED: Conformance = Conformance::PROPOSED;
 
-/// The release request and response (reason normal).
+/// The release request and response (reason normal) of an association
+/// without ciphering.
 pub const RLRQ: [u8; 5] = [0x62, 0x03, 0x80, 0x01, 0x00];
 pub const RLRE: [u8; 5] = [0x63, 0x03, 0x80, 0x01, 0x00];
+/// The tag of an AARE.
+pub const AARE_TAG: u8 = 0x61;
+/// The tags of the release request and response.
+pub const RLRQ_TAG: u8 = 0x62;
+pub const RLRE_TAG: u8 = 0x63;
+
+/// A release APDU with reason normal and, for a ciphered association,
+/// the glo-initiate APDU `initiate` as its user information.
+fn release_apdu(tag: u8, initiate: Option<&[u8]>) -> Vec<u8> {
+    let mut body = vec![0x80, 0x01, 0x00];
+    if let Some(initiate) = initiate {
+        let mut user = Vec::new();
+        tlv(0x04, initiate, &mut user);
+        tlv(0xBE, &user, &mut body);
+    }
+    let mut out = Vec::new();
+    tlv(tag, &body, &mut out);
+    out
+}
+
+/// The RLRQ (reason normal). The one of a ciphered association carries
+/// the glo-initiateRequest `initiate` as its user information, ciphered
+/// as the AARQ's was (the protected release); `None` is [`RLRQ`].
+pub fn rlrq(initiate: Option<&[u8]>) -> Vec<u8> {
+    release_apdu(RLRQ_TAG, initiate)
+}
+
+/// The RLRE (reason normal), with the glo-initiateResponse `initiate` on
+/// a ciphered association (the simulator's side); `None` is [`RLRE`].
+pub fn rlre(initiate: Option<&[u8]>) -> Vec<u8> {
+    release_apdu(RLRE_TAG, initiate)
+}
+
+/// What a release APDU (RLRQ or RLRE) carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    /// The reason (0: normal), when it is there.
+    pub reason: Option<u8>,
+    /// The user information: a glo-initiate APDU on a ciphered
+    /// association.
+    pub user_info: Option<Vec<u8>>,
+}
+
+/// Read a release APDU of tag `want`.
+fn read_release(apdu: &[u8], want: u8) -> Result<Release, AcseError> {
+    let (tag, body, _) = read_tlv(apdu)?;
+    if tag != want {
+        return Err(AcseError::NotRelease(tag));
+    }
+    let mut out = Release {
+        reason: None,
+        user_info: None,
+    };
+    for (tag, value) in tlvs(body)? {
+        match (tag, value) {
+            (0x80, [reason]) => out.reason = Some(*reason),
+            (0xBE, value) => {
+                let (_, user, _) = read_tlv(value)?;
+                out.user_info = Some(user.to_vec());
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Read an RLRE.
+pub fn read_rlre(apdu: &[u8]) -> Result<Release, AcseError> {
+    read_release(apdu, RLRE_TAG)
+}
+
+/// Read an RLRQ (the simulator's side).
+pub fn read_rlrq(apdu: &[u8]) -> Result<Release, AcseError> {
+    read_release(apdu, RLRQ_TAG)
+}
 
 wyrm_core::wire_enum! {
     /// `Association-result` of an AARE.
@@ -133,6 +209,8 @@ pub enum AcseError {
     Malformed(&'static str),
     #[error("not an AARE (tag {0:#04x})")]
     NotAare(u8),
+    #[error("not a release (tag {0:#04x})")]
+    NotRelease(u8),
 }
 
 /// Where the client's invocation counter of an HLS association starts.
@@ -412,7 +490,7 @@ impl AareFields {
 /// Read the fields of an AARE.
 pub fn read_aare(apdu: &[u8]) -> Result<AareFields, AcseError> {
     let (tag, body, _) = read_tlv(apdu)?;
-    if tag != 0x61 {
+    if tag != AARE_TAG {
         return Err(AcseError::NotAare(tag));
     }
     let mut f = AareFields {
@@ -768,6 +846,74 @@ mod tests {
             parse_initiate_request(&initiate_request(PROPOSED, 1200)),
             Some((PROPOSED, 1200))
         );
+    }
+
+    /// The release of a ciphered association: the RLRQ and the RLRE of
+    /// the Green Book (DLMS UA 1000-2 Ed. 12, clause 12 "Encoding
+    /// examples: AARQ and AARE APDUs using a ciphered application
+    /// context", "The RLRQ APDU (carrying a ciphered xDLMS InitiateRequest
+    /// APDU)" and "The RLRE APDU (…InitiateResponse APDU)", tables 146 and
+    /// 147). Their user information is the glo-initiate APDU of that
+    /// clause's AARQ and AARE: the keys and the counter of
+    /// [`crate::cipher`]'s example, the client's system title
+    /// `4D4D4D0000BC614E`, an InitiateRequest with the dedicated key
+    /// `00112233…FF`, and an InitiateResponse of conformance `00 7C 1F`
+    /// and PDU 1024 sealed under the same title and counter. The ACSE
+    /// envelope (reason normal, the user information an octet string) is
+    /// also the one of Gurux's client (`GXDLMSClient.releaseRequest` with
+    /// `useProtectedRelease`, `GXAPDU.generateUserInformation`,
+    /// gurux.dlms.java).
+    #[test]
+    fn protected_release_vectors() {
+        use crate::cipher::{self, GloTag, Protection};
+        use wyrm_core::hex;
+        let (keys, title, ic, _) = cipher::tests::example();
+        let p = Protection::AuthenticatedEncrypted;
+
+        let request =
+            hex::decode("01011000112233445566778899AABBCCDDEEFF0000065F1F0400007E1F04B0").unwrap();
+        let sealed = cipher::seal(&keys, p, &title, ic, &request).unwrap();
+        let glo = cipher::wrap(GloTag::InitiateRequest, &sealed);
+        let want = "6239800100BE34043221303001234567801302FF8A7874133D414CED25B42534D28D\
+                    B0047720606B175BD52211BE6841DB204D39EE6FDB8E356855";
+        assert_eq!(hex::encode_upper(rlrq(Some(&glo))), want);
+        let read = read_rlrq(&hex::decode(want).unwrap()).unwrap();
+        assert_eq!(read.reason, Some(0));
+        let (tag, protected) = cipher::unwrap(read.user_info.as_deref().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(tag, GloTag::InitiateRequest);
+        let opened = cipher::open(&keys, &title, protected).unwrap();
+        assert_eq!((opened.protection, opened.ic), (p, ic));
+        assert_eq!(opened.plain, request);
+
+        let response = initiate_response(Conformance(0x00_7C_1F), 1024);
+        assert_eq!(hex::encode_upper(&response), "0800065F1F0400007C1F04000007");
+        let sealed = cipher::seal(&keys, p, &title, ic, &response).unwrap();
+        let glo = cipher::wrap(GloTag::InitiateResponse, &sealed);
+        let want = "6328800100BE230421281F3001234567891214A0845E475714383F65BC19745CA235\
+                    906525E4F3E1C893";
+        assert_eq!(hex::encode_upper(rlre(Some(&glo))), want);
+        let read = read_rlre(&hex::decode(want).unwrap()).unwrap();
+        assert_eq!(read.user_info.as_deref(), Some(&glo[..]));
+        assert_eq!(
+            read_rlrq(&hex::decode(want).unwrap()),
+            Err(AcseError::NotRelease(0x63))
+        );
+    }
+
+    /// The release of an association without ciphering is what it was:
+    /// the five octets, no user information.
+    #[test]
+    fn plain_release() {
+        assert_eq!(rlrq(None), RLRQ);
+        assert_eq!(rlre(None), RLRE);
+        let read = read_rlre(&RLRE).unwrap();
+        assert_eq!((read.reason, read.user_info), (Some(0), None));
+        // a release without a reason (the field is optional)
+        let read = read_rlre(&[0x63, 0x00]).unwrap();
+        assert_eq!((read.reason, read.user_info), (None, None));
+        assert!(read_rlre(&[0x63, 0x05, 0xBE, 0x09]).is_err());
     }
 
     /// An AARE without HLS whose responding-AP-title is not a system

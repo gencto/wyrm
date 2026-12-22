@@ -27,6 +27,7 @@ import '../mappers/flow_blocks.dart';
 import '../mappers/flow_fields.dart';
 import '../rights.dart';
 import 'block_view.dart';
+import 'each_view.dart';
 import 'flow_live.dart';
 import 'inspector_view.dart';
 import 'off.dart';
@@ -446,6 +447,7 @@ FlowLive flowLiveOf(
     values: {for (final k in base.liveKeys) k: values[k]},
     previewing: previewing,
     differs: base.differs,
+    shownCopies: s.flowEditor.shownCopies,
     reads: reads,
   );
 }
@@ -537,6 +539,7 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
       fe.previewSinks,
       fe.previewError,
       fe.selection,
+      fe.shownCopies,
       s.nodes.table,
       ...live,
     ],
@@ -552,6 +555,7 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
           previewing,
           fe.frames,
           fe.previewError,
+          fe.shownCopies,
           s.nodes.table,
         ],
         Object.new,
@@ -588,6 +592,7 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
           nodes: s.nodes.table,
           customBlocks: base.caps.blocks,
           step: step,
+          shownCopies: fe.shownCopies,
         );
         kept[x.id] = _Shown(
           rest: rest,
@@ -605,10 +610,10 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
     },
   );
   final wires = _wires.of(
-    [base],
+    [base, fe.shownCopies],
     () => d == null
         ? const IListConst<WireView>([])
-        : wireViewsOf(d, base.fields),
+        : wireViewsOf(d, base.fields, shownCopies: fe.shownCopies),
   );
   final inspector = _inspector.of(
     [
@@ -618,6 +623,9 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
       fe.ports,
       fe.previewPorts,
       fe.flowId,
+      fe.shownCopies,
+      fe.problems,
+      fe.frames,
       ...live,
     ],
     () {
@@ -634,6 +642,7 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
         customBlocks: base.caps.blocks,
         triggerPorts: base.caps.triggerPorts,
         liveOf: l.of,
+        outer: outerLevelsOf(fe.frames),
         runOff: runOffOf(
           b,
           caps: base.caps,
@@ -647,6 +656,15 @@ FlowView flowViewOf(AppState s, Waiting w, String routeId) {
           ),
         ),
         scopeProblemOf: (scope) => scopeProblemAt(root, scope),
+        each: eachSectionOf(
+          d,
+          b,
+          flow: base.flow,
+          inside: fe.frames.lastOrNull?.block,
+          engineId: engineIdOf(fe.frames, b.id),
+          problems: fe.problems,
+          customBlocks: base.caps.blocks,
+        ),
       );
     },
   );
@@ -937,8 +955,11 @@ String? pickedStepOf(AppState s) {
     return null;
   }
   return editorStepsOf(
-    s,
-  ).steps.where((x) => x.block == block && !x.repeated).firstOrNull?.name;
+        s,
+      ).steps
+      .where((x) => x.block == block && !x.repeated && x.copies.isEmpty)
+      .firstOrNull
+      ?.name;
 }
 
 /// What the editor of [base] subscribes to and reads ([FlowFollow]).

@@ -220,8 +220,8 @@ pub enum RestoreError {
     },
     /// The params of the backup hold a secret (`secrets::lint_params`, as it
     /// says it).
-    #[error("{0}")]
-    Params(String),
+    #[error(transparent)]
+    Params(#[from] crate::secrets::SecretInParams),
     /// An agent link whose params name what they may not.
     #[error("{}", .0.message)]
     AgentRefs(LinkError),
@@ -1382,7 +1382,7 @@ impl Admin {
         // anything is stopped or written: params (no secret in them, the
         // driver takes them), every grant (`check_grant`), the id.
         let params = decode_params(&r.def.params);
-        crate::secrets::lint_params(&params, "params").map_err(RestoreError::Params)?;
+        crate::secrets::lint_params(&params, "params")?;
         if r.def.driver == AGENT_DRIVER {
             check_agent_refs(&params).map_err(RestoreError::AgentRefs)?;
         }
@@ -2516,7 +2516,10 @@ mod tests {
             },
             "link plc exists and runs modbus (embedded); the backup is of pkg:demo (process)",
         );
-        said(&R::Params("no".into()), "no");
+        said(
+            &R::Params(crate::secrets::SecretInParams::Name("params.pw".into())),
+            "params.pw: looks like a secret; use links/<id>/~act/set_secret",
+        );
         said(&R::AgentRefs(refused()), "said by another operation");
         said(
             &R::NoDriver("modbus".into()),

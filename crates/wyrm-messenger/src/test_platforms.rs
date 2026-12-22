@@ -3,9 +3,16 @@
 
 use serde_json::{json, Value as Json};
 
-use crate::api::{BlocksShape, Extra, Fail, Outgoing, Platform, RawMethod, Update};
+use crate::api::{BlocksShape, Extra, Fail, Outgoing, Platform, RawMethod, Update, NO_PARAMS};
 use crate::model::{parse_api, Format};
 use crate::render::Escape;
+
+wyrm_core::name_enum! {
+    /// The one param of the test platforms' API that names a chat.
+    enum Param as "test API param" without codec {
+        Chat => "chat",
+    }
+}
 
 fn numeric_or_at(c: &str) -> Result<(), String> {
     let d = c.strip_prefix('-').unwrap_or(c);
@@ -76,9 +83,12 @@ pub const CHATTY: Platform = Platform {
     edit_unchanged: |_| false,
     edit_gone: |_| false,
     identity: |_| String::new(),
-    raw_methods: &[RawMethod::new("me", &[]), RawMethod::new("say", &["chat"])],
-    raw_chat_params: &["chat"],
-    raw_refused_params: &[],
+    raw_methods: &[
+        RawMethod::plain("me"),
+        RawMethod::new("say", &[Param::Chat]),
+    ],
+    raw_chat_params: &[Param::Chat],
+    raw_refused_params: NO_PARAMS,
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
     extra: Extra::NONE,

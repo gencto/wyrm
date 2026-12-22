@@ -133,14 +133,22 @@ pub(crate) fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
     s(cfg, RepeatParam::Key.name())?;
     decode::columns(cfg)?;
     decode::values(cfg)?;
-    Ok(Ports {
-        inputs: vec![("in".to_owned(), PortType::Any)],
-        outputs: vec![
-            (RepeatOutput::Out.name().to_owned(), PortType::Map),
-            (RepeatOutput::Count.name().to_owned(), PortType::Number),
+    Ok(fixed_ports())
+}
+
+/// The ports of `ty` when it is `repeat` ([`crate::nodes::fixed_ports`]).
+pub(crate) fn fixed(ty: &str) -> Option<Ports> {
+    (ty == TYPE).then(fixed_ports)
+}
+
+fn fixed_ports() -> Ports {
+    Ports::new(
+        &[("in", PortType::Any)],
+        &[
+            (RepeatOutput::Out.name(), PortType::Map),
+            (RepeatOutput::Count.name(), PortType::Number),
         ],
-        echoes: Vec::new(),
-    })
+    )
 }
 
 /// A node of `repeat` (config checked by [`ports`]).

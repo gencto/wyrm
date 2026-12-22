@@ -28,13 +28,13 @@ void main() {
 
   const oidc = SignInOption(
     id: 'entra',
-    kind: SignInKind.oidc,
+    kind: SourceKind.oidc,
     label: 'Microsoft Entra ID',
     icon: SignInIcon.microsoft,
   );
   const ldap = SignInOption(
     id: 'corp',
-    kind: SignInKind.ldap,
+    kind: SourceKind.ldap,
     label: 'CORP',
     icon: SignInIcon.directory,
   );

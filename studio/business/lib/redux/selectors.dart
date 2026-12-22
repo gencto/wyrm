@@ -201,6 +201,7 @@ import '../wyrm/rights.dart';
 import '../wyrm/session.dart';
 import '../wyrm/shell.dart';
 import '../wyrm/sites.dart';
+import '../wyrm/sso.dart' show localMethod;
 import '../wyrm/task_facts.dart';
 import '../wyrm/trend_window.dart';
 import '../wyrm/views/view_editor.dart';
@@ -1194,7 +1195,23 @@ extension ExplorerSelect on Selectors {
 
 // Empty on purpose: the frx skill `frx-add-selector` names it as the place
 // for a value read from two slices; `frx doctor` passes without it.
-extension SelectComposites on Selectors {}
+extension SelectComposites on Selectors {
+  /// Every how many days the gateway asks an account of the sign-in
+  /// method [methodId] (`localMethod`, or null of a key older than the
+  /// methods: a local account) for a full sign-in before its device key
+  /// works again (`Gateway::password_every_days`): the method's
+  /// `reauth_days` for a company account, the policy's
+  /// `password_every_days` for a local one. Null when the gateway did not
+  /// say: one older than `reauth_days` in `/api/info`, or a method it no
+  /// longer offers. Never the local accounts' number for a company one.
+  int? fullSignInEveryDays(String? methodId) =>
+      methodId == null || methodId == localMethod
+      ? device.passwordEveryDays
+      : session.signInMethods
+            .where((m) => m.id == methodId)
+            .firstOrNull
+            ?.reauthDays;
+}
 
 /// What a screen decides from the state and from what is in flight
 /// together.
@@ -2973,6 +2990,9 @@ extension type SelectFlowEditor(AppState _state) {
   /// The bar over the canvas while a `repeat`'s block is open at a row
   /// (flow-editor.md §20); null otherwise.
   RowBarView? get rowBar => rowBarViewOf(_state);
+
+  /// Returns shownCopies
+  IMap<String, int> get shownCopies => _state.flowEditor.shownCopies;
 }
 
 extension type SelectTasks(AppState _state) {

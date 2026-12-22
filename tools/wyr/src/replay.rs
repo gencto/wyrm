@@ -293,10 +293,10 @@ async fn run_replay(
     let state_printer = tokio::spawn(async move {
         while let Some(ev) = state.next().await {
             if let ValEvent::Sample { sample, .. } = ev {
-                if let Value::Map(m) = &sample.v {
-                    if let Some(Value::Str(e)) = m.get("error") {
-                        out!("{} flow error: {e}", offset(sample.t, start, speed));
-                    }
+                if let Ok(crate::decode::FlowVal { error: Some(e), .. }) =
+                    crate::decode::flow_val(sample.v)
+                {
+                    out!("{} flow error: {e}", offset(sample.t, start, speed));
                 }
             }
         }
@@ -312,12 +312,9 @@ async fn run_replay(
         .nodes
         .values()
         .filter(|n| n.ty == "subscribe")
-        .filter_map(|n| match n.cfg.get("key") {
-            Some(Value::Str(k)) => {
-                zenoh::key_expr::OwnedKeyExpr::autocanonize(format!("{}/~val", full_key(site, k)))
-                    .ok()
-            }
-            _ => None,
+        .filter_map(|n| crate::decode::subscribe_key(&n.cfg))
+        .filter_map(|k| {
+            zenoh::key_expr::OwnedKeyExpr::autocanonize(format!("{}/~val", full_key(site, &k))).ok()
         })
         .collect();
     let keys: BTreeSet<&str> = records.iter().map(|r| r.key.as_str()).collect();
@@ -360,7 +357,10 @@ async fn run_replay(
     // Feed, paced on the replay clock.
     let feed_start = now_us();
     for (r, at) in records.iter().zip(schedule(&records, a.max_gap)) {
-        let due = feed_start + (at as f64 / speed) as u64;
+        // `speed` is in (0, 10000]: checked before anything started
+        let after = Duration::try_from_secs_f64(Duration::from_micros(at).as_secs_f64() / speed)
+            .unwrap_or(Duration::MAX);
+        let due = feed_start.saturating_add(u64::try_from(after.as_micros()).unwrap_or(u64::MAX));
         let now = now_us();
         if due > now {
             tokio::time::sleep(Duration::from_micros(due - now)).await;

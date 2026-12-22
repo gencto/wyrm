@@ -153,6 +153,27 @@ pub enum CondError {
     /// The value of condition `n` at run time (its port's sample).
     #[error("value.{n}: {why}")]
     Operand { n: usize, why: InError },
+    #[error("conditions[{at}].value: between takes [low, high], two numbers")]
+    Between { at: usize },
+    /// The value of a `between` condition `n` at run time (its port's sample).
+    #[error("value.{n}: between takes [low, high], two numbers")]
+    Range { n: usize },
+}
+
+/// The operand of `between`: `[low, high]`, two numbers (a number may be a text). `Ok(None)`:
+/// `null`, no value yet (the port gives it later): no row matches. `Err`: another value.
+fn range_of(v: &Value) -> Result<Option<(f64, f64)>, ()> {
+    match v {
+        Value::Null => Ok(None),
+        Value::Array(a) => match a.as_slice() {
+            [lo, hi] => num(lo)
+                .zip(num(hi))
+                .map(|(l, h)| Some((l.f(), h.f())))
+                .ok_or(()),
+            _ => Err(()),
+        },
+        _ => Err(()),
+    }
 }
 
 /// Why the operand of `in` was refused.
@@ -285,6 +306,11 @@ impl Conds {
             // a constant list is checked where the flow compiles
             Lookup::of(&value).map_err(|why| CondError::In { at, why })?;
         }
+        if op == CondOp::Between {
+            // a constant range is checked where the flow compiles: one that is no pair
+            // would match no row and say nothing
+            range_of(&value).map_err(|()| CondError::Between { at })?;
+        }
         if self.values.len() >= MAX_CONDITIONS {
             return Err(CondError::Many);
         }
@@ -365,13 +391,9 @@ impl<'a> Test<'a> {
             .map(|c| {
                 let v = value_of(c.n);
                 Ok(match c.op {
-                    CondOp::Between => Operand::Range(match &v {
-                        Value::Array(a) => match a.as_slice() {
-                            [lo, hi] => num(lo).zip(num(hi)).map(|(l, h)| (l.f(), h.f())),
-                            _ => None,
-                        },
-                        _ => None,
-                    }),
+                    CondOp::Between => {
+                        Operand::Range(range_of(&v).map_err(|()| CondError::Range { n: c.n })?)
+                    }
                     CondOp::In => Operand::Set(
                         Lookup::of(&v).map_err(|why| CondError::Operand { n: c.n, why })?,
                     ),
@@ -520,8 +542,16 @@ mod tests {
         let pair = |a: i64, b: i64| Value::Array(vec![Value::Int(a), Value::Int(b)]);
         assert!(yes("kw", "between", pair(12, 13)) && !yes("kw", "between", pair(13, 20)));
         assert!(
-            !yes("kw", "between", Value::Int(1)),
-            "no range matches nothing"
+            yes(
+                "kw",
+                "between",
+                Value::Array(vec!["12".into(), "13".into()])
+            ),
+            "numbers as text"
+        );
+        assert!(
+            !yes("kw", "between", Value::Null),
+            "no range yet matches nothing"
         );
         assert!(!yes("name", "gt", Value::Int(1)), "a text is no number");
         assert!(yes("name", "equals", "Pump A".into()) && !yes("name", "equals", "pump a".into()));
@@ -544,6 +574,53 @@ mod tests {
         assert!(yes("t", "before", "2026-12-21".into()) && yes("t", "after", "2026-12-19".into()));
         assert!(!yes("t", "before", "not a date".into()));
         assert!(!yes("note", "contains", "".into()), "null matches no text");
+    }
+
+    /// The operand of `between` is `[low, high]`: a constant that is none is refused where
+    /// the flow compiles, a value from a port that is none is the block's error. `null` is
+    /// "no value yet" (the port gives it): no row matches, and nothing is refused.
+    #[test]
+    fn the_operand_of_between_is_a_pair() {
+        let r = row(&[("kw", Value::Float(12.5))]);
+        let wrong = [
+            Value::Int(1),
+            "1..5".into(),
+            Value::Array(vec![Value::Int(1)]),
+            Value::Array(vec![Value::Int(1), Value::Int(2), Value::Int(3)]),
+            Value::Array(vec![Value::Int(1), "high".into()]),
+            Value::Array(vec![Value::Null, Value::Int(2)]),
+        ];
+        for v in &wrong {
+            let e = Conds::of(Some(Value::Array(vec![cond("kw", "between", v.clone())])));
+            assert_eq!(
+                e.err().map(|e| e.to_string()).as_deref(),
+                Some("conditions[0].value: between takes [low, high], two numbers"),
+                "{v:?}"
+            );
+        }
+        // the value from its port
+        let c = Conds::of(Some(Value::Array(vec![
+            cond("kw", "gt", Value::Int(0)),
+            cond("kw", "between", Value::Null),
+        ])))
+        .unwrap();
+        assert!(!Test::new(&c, Match::All, |n| c.values[n].clone())
+            .unwrap()
+            .passes(&r));
+        for v in &wrong {
+            let e = Test::new(&c, Match::All, |n| [Value::Int(0), v.clone()][n].clone());
+            assert_eq!(
+                e.err().map(|e| e.to_string()).as_deref(),
+                Some("value.1: between takes [low, high], two numbers"),
+                "{v:?}"
+            );
+        }
+        let pair = Value::Array(vec![Value::Int(12), Value::Int(13)]);
+        assert!(
+            Test::new(&c, Match::All, |n| [Value::Int(0), pair.clone()][n].clone())
+                .unwrap()
+                .passes(&r)
+        );
     }
 
     /// The operand of `in` is bounded and read once: past a bound it is an error that says
@@ -626,10 +703,9 @@ mod tests {
         assert!(!Test::new(&c, Match::All, |_| long.clone())
             .unwrap()
             .passes(&r));
-        assert!(!passes(
-            vec![cond("kw", "between", many(3))],
-            Match::All,
-            &r
+        assert!(matches!(
+            Conds::of(Some(Value::Array(vec![cond("kw", "between", many(3))]))),
+            Err(CondError::Between { at: 0 })
         ));
     }
 

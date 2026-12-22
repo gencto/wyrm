@@ -417,7 +417,7 @@ async fn read_only_and_allow_config_and_a_wrong_password() {
         read_only: false,
         allow_config: false,
     });
-    let err = server.check().await.unwrap_err();
+    let err = server.check().await.unwrap_err().to_string();
     assert!(err.contains("TLS"), "{err}");
     env.stop().await;
 }

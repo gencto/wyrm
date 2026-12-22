@@ -1,6 +1,7 @@
-//! The node types an editor offers (`dataflows/~act/node_types`): for
-//! each, its category, ports and parameters, as [`crate::nodes::ports`]
-//! checks them. A test keeps the two in step.
+//! The node types an editor offers (`dataflows/~act/node_types`): for each, its category,
+//! ports and parameters. The fixed ports are not written here: an entry lists the ones its
+//! type declares ([`crate::nodes::fixed_ports`], which [`crate::nodes::ports`] starts from).
+//! The parameters are, and a test keeps them in step with what the type takes.
 //!
 //! ADR 0038: every field is also an output. A parameter `p` has an echo output `p` (its
 //! effective value), an input `x` that is not a parameter's port an echo output `x` (every
@@ -10,6 +11,7 @@
 use crate::modes::{InvokeOn, ParamTy, QualityMode, Reset, SetOn, Trigger, WindowFn, WindowKind};
 use crate::nodes::{Echo, EchoOf, PortType, Ports};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use wyrm_core::meta::Editor;
 use wyrm_core::Value;
 
@@ -196,18 +198,58 @@ pub struct DynPorts {
     pub index: bool,
 }
 
+/// One node type of the palette. Its fixed ports are those its type declares
+/// ([`NodeType::fixed`]); the entry adds what an editor shows and the ports a parameter names.
 pub struct NodeType {
     pub ty: &'static str,
     pub category: &'static str,
     pub description: &'static str,
-    pub inputs: &'static [&'static str],
-    pub outputs: &'static [&'static str],
     pub dyn_inputs: Option<DynPorts>,
     pub dyn_outputs: Option<DynPorts>,
     pub params: &'static [Param],
 }
 
+/// The fixed ports of every type of the catalog, each asked once of its declaration.
+static FIXED: LazyLock<BTreeMap<&'static str, Ports>> = LazyLock::new(|| {
+    types()
+        .filter_map(|t| Some((t.ty, crate::nodes::fixed_ports(t.ty)?)))
+        .collect()
+});
+
+/// The ports of an entry whose type declares none (a test holds that there is no such entry).
+static NO_PORTS: Ports = Ports {
+    inputs: Vec::new(),
+    outputs: Vec::new(),
+    echoes: Vec::new(),
+};
+
 impl NodeType {
+    /// The ports a node of the type has whatever its config, with their types, as the type
+    /// declares them ([`crate::nodes::fixed_ports`]); no echo outputs.
+    pub fn fixed(&self) -> &'static Ports {
+        FIXED.get(self.ty).unwrap_or(&NO_PORTS)
+    }
+
+    /// The names of the fixed inputs, in their order.
+    pub fn inputs(&self) -> impl Iterator<Item = &'static str> {
+        self.fixed().inputs.iter().map(|(n, _)| n.as_str())
+    }
+
+    /// The names of the fixed outputs, in their order.
+    pub fn outputs(&self) -> impl Iterator<Item = &'static str> {
+        self.fixed().outputs.iter().map(|(n, _)| n.as_str())
+    }
+
+    /// Whether `port` is a fixed input of the type.
+    pub fn has_input(&self, port: &str) -> bool {
+        self.inputs().any(|i| i == port)
+    }
+
+    /// Whether `port` is a fixed output of the type.
+    pub fn has_output(&self, port: &str) -> bool {
+        self.outputs().any(|o| o == port)
+    }
+
     /// The ports of the type's conditions (`value.<n>`), where it has them beside
     /// `dyn_inputs`: a table editor with `cells` (ADR 0077 §1).
     pub fn more_inputs(&self) -> Option<DynPorts> {
@@ -377,8 +419,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "subscribe",
         category: "Sources",
         description: "The value of a point (its ~val) as it changes: numbers, text, any value the point has. To know whether a node is there at all, use liveliness. in.key names another point inside key_scope.",
-        inputs: &["in.key"],
-        outputs: &["out", "error"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[KEY, KEY_SCOPE],
@@ -387,8 +427,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "timer",
         category: "Sources",
         description: "A count every period.",
-        inputs: &["in.period_ms"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[req(p("period_ms", ParamTy::Number, "Milliseconds between two ticks (at least 10)."))],
@@ -397,8 +435,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "const",
         category: "Sources",
         description: "One value, once at start.",
-        inputs: &[],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[req(p("value", ParamTy::Dynamic, "The value."))],
@@ -407,8 +443,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "liveliness",
         category: "Sources",
         description: "Whether a node is there, not its value: true while its liveliness token is present (a link, a device or a broker that is up), false when the token goes. To read the value, use subscribe. in.key names another node inside key_scope.",
-        inputs: &["in.key"],
-        outputs: &["out", "error"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[LIVELINESS_KEY, KEY_SCOPE],
@@ -417,8 +451,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "expression",
         category: "Logic",
         description: "A rhai expression over named inputs (in.<name>).",
-        inputs: &[],
-        outputs: &["out"],
         dyn_inputs: Some(DynPorts {
             param: "inputs",
             prefix: "in.",
@@ -442,8 +474,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "filter",
         category: "Logic",
         description: "Passes the samples a rhai condition over v, q, t accepts.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[ed(req(p("expr", ParamTy::String, "rhai over v (value), q (quality), t (time): v > 10")), Editor::Textarea)],
@@ -452,8 +482,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "latch",
         category: "Logic",
         description: "Holds true after in was true, until reset.",
-        inputs: &["in", "reset"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[pick(p("reset", ParamTy::String, "manual: only the reset input clears it; auto: also in going false."), Reset::NAMES, Reset::Manual.name())],
@@ -462,8 +490,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "delay",
         category: "Logic",
         description: "Every sample, later (also breaks a cycle).",
-        inputs: &["in", "in.ms"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[req(p("ms", ParamTy::Number, "Milliseconds."))],
@@ -472,8 +498,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "scale",
         category: "Math",
         description: "out = k × in + b; with a range, in is first mapped from input_min…input_max to output_min…output_max.",
-        inputs: &["in", "in.k", "in.b", "in.input_min", "in.input_max", "in.output_min", "in.output_max"],
-        outputs: &["out", "input_out_of_range"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -489,8 +513,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "deadband",
         category: "Math",
         description: "Passes a value that moved by abs or pct or more (or whose quality changed).",
-        inputs: &["in", "in.abs", "in.pct"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -502,8 +524,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "window",
         category: "Math",
         description: "One value per window of time: avg, min, max, sum, count or rate.",
-        inputs: &["in", "in.size_s"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -517,8 +537,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "publish",
         category: "Outputs",
         description: "Publishes in as a value of this flow: dataflows/<id>/nodes/<node>.",
-        inputs: &["in"],
-        outputs: &[],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -530,8 +548,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "set",
         category: "Outputs",
         description: "Writes in to a point: when in changes (auto_run), on trigger, every interval_ms (a command: the deployer proves the right, ADR 0008).",
-        inputs: &["in", "trigger", "in.interval_ms", "in.auto_run", "in.enabled"],
-        outputs: &["sent", "ok", "error", "running", "last_run"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -550,8 +566,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "invoke",
         category: "Outputs",
         description: "The action block: runs an action of a node with its arguments, on trigger, on a changed argument (auto_run), every interval_ms or when in arrives (a command: the deployer proves the right, ADR 0008).",
-        inputs: &["in", "trigger", "in.interval_ms", "in.auto_run", "in.enabled"],
-        outputs: &["out", "result", "sent", "ok", "error", "running", "last_run"],
         dyn_inputs: Some(DynPorts {
             param: "args",
             prefix: "arg.",
@@ -577,8 +591,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "wasm",
         category: "WASM",
         description: "A WebAssembly component (put_artifact) with named ports.",
-        inputs: &[],
-        outputs: &[],
         dyn_inputs: Some(DynPorts {
             param: "inputs",
             prefix: "",
@@ -607,8 +619,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "number",
         category: "Variables",
         description: "A number: sent at start, and again when in brings another.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[di(p("value", ParamTy::Number, "The value at start (default 0)."), 0)],
@@ -617,8 +627,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "string",
         category: "Variables",
         description: "A text: sent at start, and again when in brings another.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[ds(ed(p("value", ParamTy::String, "The text at start (default empty)."), Editor::Textarea), "")],
@@ -627,8 +635,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "bool",
         category: "Variables",
         description: "A bool: sent at start, and again when in brings another.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[db(p("value", ParamTy::Bool, "The value at start (default false)."), false)],
@@ -643,8 +649,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "abs",
         category: "Math",
         description: "The absolute value of in.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -653,8 +657,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "round",
         category: "Math",
         description: "in rounded to precision places (0: an integer); text: the same with at least min_precision places.",
-        inputs: &["in", "in.precision", "in.min_precision"],
-        outputs: &["out", "text"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -666,8 +668,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "modulo",
         category: "Math",
         description: "in divided by modulo: the whole quotient and the remainder (never negative).",
-        inputs: &["in", "in.modulo"],
-        outputs: &["quotient", "remainder"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[p("modulo", ParamTy::Number, "The divisor (0 or none: null).")],
@@ -676,8 +676,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "not",
         category: "Logic",
         description: "The opposite of in as a bool.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -686,8 +684,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "if",
         category: "Logic",
         description: "then when the inputs pass op, else otherwise.",
-        inputs: &["in.op", "in.then", "in.else"],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[
@@ -705,8 +701,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "hub",
         category: "Logic",
         description: "The input that changed last: its value, its index and an event.",
-        inputs: &["in.ignore_null"],
-        outputs: &["out", "index", "on_change"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[db(p("ignore_null", ParamTy::Bool, "A null on an input is not passed (default true)."), true), INPUTS],
@@ -715,8 +709,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "stopwatch",
         category: "Logic",
         description: "Counts by step every interval while enabled; an event when it reaches modulo.",
-        inputs: &["reset", "in.enabled", "in.interval", "in.step", "in.modulo", "in.loop", "in.reset_value"],
-        outputs: &["out", "on_loop"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -732,8 +724,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "trace",
         category: "Logic",
         description: "Writes msg and the inputs to the broker log at level trace.",
-        inputs: &["in.tracing", "in.msg"],
-        outputs: &[],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[
@@ -746,8 +736,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "concat",
         category: "Text",
         description: "The inputs as one text.",
-        inputs: &["in.strict"],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[db(p("strict", ParamTy::Bool, "A missing input gives null (default false: empty text)."), false), INPUTS],
@@ -756,8 +744,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "length",
         category: "Text",
         description: "The characters of a text, the items of a list or the entries of a map.",
-        inputs: &["in"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -766,8 +752,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "case",
         category: "Logic",
         description: "The then of the first pair whose case in matches by op; else when none does.",
-        inputs: &["in", "in.op", "in.else"],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[
@@ -783,7 +767,7 @@ pub const TYPES: &[NodeType] = &[
                     ParamTy::Array,
                     "Names of the variable inputs, in pairs: a case, then what it gives (default 0, 1). Give each its constant in values.",
                 ),
-                &["0", "1"],
+                crate::blocks::DEFAULT_ITEMS,
             ),
         ],
     },
@@ -792,8 +776,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "substring",
         category: "Text",
         description: "A part of in as text: length characters from start, or up to end.",
-        inputs: &["in", "in.start", "in.length", "in.end"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -806,8 +788,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "replace",
         category: "Text",
         description: "in as text with every from replaced by to (plain text, or a pattern with regexp).",
-        inputs: &["in", "in.from", "in.to", "in.regexp"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -820,8 +800,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "split",
         category: "Text",
         description: "in as text cut at separator: a list of texts (at most 1000).",
-        inputs: &["in", "in.separator"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[ds(p("separator", ParamTy::String, "Where to cut (default a comma; empty: one item)."), ",")],
@@ -830,8 +808,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "join",
         category: "Text",
         description: "The items of a list as one text with separator between them.",
-        inputs: &["in", "in.separator"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[ds(p("separator", ParamTy::String, "Between two items (default a comma)."), ",")],
@@ -840,8 +816,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "make_object",
         category: "Data",
         description: "A map of the inputs: each input's name is a key (for a map argument of an action).",
-        inputs: &[],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[INPUTS],
@@ -850,8 +824,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "make_array",
         category: "Data",
         description: "A list of the inputs, in their order.",
-        inputs: &[],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[INPUTS],
@@ -860,8 +832,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "get",
         category: "Data",
         description: "The value at path inside a map or a list: a.b.0 (a number is an index); null when it is not there.",
-        inputs: &["in", "in.path"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[ds(p("path", ParamTy::String, "Keys and indexes joined by dots (default empty: in itself)."), "")],
@@ -870,8 +840,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "stats",
         category: "Math",
         description: "The numbers of a list: the smallest, the largest, the mean, the sum and how many.",
-        inputs: &["in"],
-        outputs: &["min", "max", "avg", "sum", "count"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -880,8 +848,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "changed",
         category: "Logic",
         description: "An event when in differs from the sample before (the first sample only starts it).",
-        inputs: &["in"],
-        outputs: &["on_change"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -890,8 +856,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "rising_edge",
         category: "Logic",
         description: "An event when in becomes true.",
-        inputs: &["in"],
-        outputs: &["on_edge"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -900,8 +864,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "falling_edge",
         category: "Logic",
         description: "An event when in becomes false after it was true.",
-        inputs: &["in"],
-        outputs: &["on_edge"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -910,8 +872,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "counter",
         category: "Logic",
         description: "Counts the samples on in by step; reset goes back to initial. Keeps its count across a hot swap.",
-        inputs: &["in", "reset", "in.step", "in.initial"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[di(p("step", ParamTy::Number, "Added for each sample (default 1)."), 1), di(p("initial", ParamTy::Number, "The count at start and after reset (default 0)."), 0)],
@@ -920,8 +880,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "toggle",
         category: "Logic",
         description: "A bool that every sample on in flips; reset goes back to initial.",
-        inputs: &["in", "reset", "in.initial"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[db(p("initial", ParamTy::Bool, "The value at start and after reset (default false)."), false)],
@@ -930,8 +888,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "sample_and_hold",
         category: "Logic",
         description: "The value in has when a sample comes on trigger; it holds it until the next.",
-        inputs: &["in", "trigger"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[],
@@ -940,8 +896,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "select",
         category: "Logic",
         description: "The input at position index (from 0); null when there is none.",
-        inputs: &["in.index"],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[di(p("index", ParamTy::Number, "Which input, from 0 (default 0)."), 0), INPUTS],
@@ -950,8 +904,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "debounce",
         category: "Logic",
         description: "The last value of in, once ms passed without another.",
-        inputs: &["in", "in.ms"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[di(p("ms", ParamTy::Number, "The quiet time in milliseconds, at most 3 600 000 (default 500)."), 500)],
@@ -960,8 +912,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "throttle",
         category: "Logic",
         description: "At most one value of in every ms: the first at once, then the latest at the end of each period.",
-        inputs: &["in", "in.ms"],
-        outputs: &["out"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[di(p("ms", ParamTy::Number, "The period in milliseconds, at most 3 600 000 (default 500)."), 500)],
@@ -970,8 +920,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "load_value",
         category: "Sources",
         description: "One read of a point's value: at the start and when its key changes (auto_run), on trigger, every interval_ms; in.key names another point inside key_scope.",
-        inputs: &["trigger", "in.key", "in.interval_ms", "in.auto_run", "in.enabled"],
-        outputs: &["out", "ok", "error", "running", "last_run"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -986,8 +934,6 @@ pub const TYPES: &[NodeType] = &[
         ty: "list_children",
         category: "Sources",
         description: "The children of a node as a list of rows {name, path, type, …} (at most 1000): at the start and when its path changes (auto_run), on trigger, every interval_ms; in.path names another node inside path_scope.",
-        inputs: &["trigger", "in.path", "in.interval_ms", "in.auto_run", "in.enabled"],
-        outputs: &["out", "ok", "error", "running", "last_run"],
         dyn_inputs: None,
         dyn_outputs: None,
         params: &[
@@ -1045,7 +991,7 @@ pub(crate) const ENABLED: Param = db(
 pub(crate) const ITEMS: DynPorts = DynPorts {
     param: "inputs",
     prefix: "in.",
-    default: &["0", "1"],
+    default: crate::blocks::DEFAULT_ITEMS,
     keys: false,
     index: false,
 };
@@ -1056,7 +1002,7 @@ pub(crate) const INPUTS: Param = dl(
         ParamTy::Array,
         "Names of the variable inputs, [A-Za-z0-9_]+, at most 64 (default 0, 1): ports in.<name>.",
     ),
-    &["0", "1"],
+    crate::blocks::DEFAULT_ITEMS,
 );
 
 /// A block over its variable inputs with one number out.
@@ -1065,8 +1011,6 @@ const fn reduce(ty: &'static str, description: &'static str) -> NodeType {
         ty,
         category: "Math",
         description,
-        inputs: &[],
-        outputs: &["out"],
         dyn_inputs: Some(ITEMS),
         dyn_outputs: None,
         params: &[INPUTS],
@@ -1074,7 +1018,11 @@ const fn reduce(ty: &'static str, description: &'static str) -> NodeType {
 }
 
 fn texts(a: &[&str]) -> Value {
-    Value::Array(a.iter().map(|s| Value::from(*s)).collect())
+    names(a.iter().copied())
+}
+
+fn names<'a>(a: impl Iterator<Item = &'a str>) -> Value {
+    Value::Array(a.map(Value::from).collect())
 }
 
 fn dyn_ports(d: &DynPorts) -> Value {
@@ -1117,11 +1065,10 @@ pub fn value() -> Value {
                             m.insert("editor".into(), Value::from(e.name()));
                         }
                         if let Some(port) = t
-                            .inputs
-                            .iter()
+                            .inputs()
                             .find(|i| param_of_port(t, i).is_some_and(|p| p.name == x.name))
                         {
-                            m.insert("port".into(), Value::from(*port));
+                            m.insert("port".into(), Value::from(port));
                         }
                         if let Some(scope) = x.scope {
                             m.insert("scope".into(), Value::from(scope));
@@ -1156,8 +1103,8 @@ pub fn value() -> Value {
                     ("type".to_owned(), Value::from(t.ty)),
                     ("category".to_owned(), Value::from(t.category)),
                     ("description".to_owned(), Value::from(t.description)),
-                    ("inputs".to_owned(), texts(t.inputs)),
-                    ("outputs".to_owned(), texts(t.outputs)),
+                    ("inputs".to_owned(), names(t.inputs())),
+                    ("outputs".to_owned(), names(t.outputs())),
                     ("params".to_owned(), Value::Array(params)),
                     ("port_types".to_owned(), port_types(t)),
                 ]);
@@ -1170,8 +1117,7 @@ pub fn value() -> Value {
                 if let Some(d) = t.more_inputs() {
                     m.insert("dyn_inputs_more".into(), Value::Array(vec![dyn_ports(&d)]));
                 }
-                if t.dyn_inputs.is_some() || t.inputs.iter().any(|i| param_of_port(t, i).is_none())
-                {
+                if t.dyn_inputs.is_some() || t.inputs().any(|i| param_of_port(t, i).is_none()) {
                     m.insert("echo_inputs".into(), Value::Bool(true));
                 }
                 // spec 06 0.2.19: the operand inputs take a constant in config `values`
@@ -1224,7 +1170,7 @@ pub fn port_type(param_ty: ParamTy) -> PortType {
 /// The parameter whose port `port` is (`in.<p>`, listed among the type's fixed inputs).
 fn param_of_port<'a>(t: &'a NodeType, port: &str) -> Option<&'a Param> {
     let name = port.strip_prefix("in.")?;
-    if !t.inputs.contains(&port) {
+    if !t.has_input(port) {
         return None;
     }
     t.params.iter().find(|x| x.name == name)
@@ -1257,7 +1203,7 @@ pub(crate) fn const_at(ty: &str, port: &str) -> Option<ConstAt> {
         }
     }
     // a variable's constant is its `value`
-    if matches!(ty, "number" | "string" | "bool") && port == "in" {
+    if crate::blocks::is_variable(ty) && port == "in" {
         return Some(ConstAt::Param("value"));
     }
     (crate::blocks::takes_values(ty) && (port == "in" || port.starts_with("in.")))
@@ -1276,10 +1222,9 @@ pub(crate) fn echo_of(ty: &str, port: &str) -> String {
 /// Whether parameter `x` of `t` has its echo output: not when a fixed output or an input's echo
 /// has its name (ADR 0038 §1).
 fn param_echo(t: &NodeType, x: &Param) -> bool {
-    !(t.outputs.contains(&x.name)
-        || t.inputs
-            .iter()
-            .any(|i| *i == x.name && param_of_port(t, i).is_none()))
+    !(t.has_output(x.name)
+        || t.inputs()
+            .any(|i| i == x.name && param_of_port(t, i).is_none()))
 }
 
 /// The echo outputs of a node of type `ty` with these ports, in order: inputs, then
@@ -1363,24 +1308,24 @@ fn port_types(t: &NodeType) -> Value {
     let Ok(ports) = crate::nodes::ports(t.ty, &sample_cfg(t)) else {
         return Value::Map(BTreeMap::new());
     };
-    let named = |fixed: &[&str], d: &Option<DynPorts>, n: &str| {
-        fixed.contains(&n)
+    let named = |fixed: bool, d: &Option<DynPorts>, n: &str| {
+        fixed
             || d.as_ref()
                 .is_some_and(|d| d.default.iter().any(|x| format!("{}{x}", d.prefix) == n))
     };
     let mut m = BTreeMap::new();
     for (n, ty) in &ports.inputs {
-        if named(t.inputs, &t.dyn_inputs, n) {
+        if named(t.has_input(n), &t.dyn_inputs, n) {
             m.insert(n.clone(), Value::from(ty.name()));
         }
     }
     for (n, ty) in &ports.outputs {
-        if named(t.outputs, &t.dyn_outputs, n) {
+        if named(t.has_output(n), &t.dyn_outputs, n) {
             m.insert(n.clone(), Value::from(ty.name()));
         }
     }
     for e in &ports.echoes {
-        if e.of == EchoOf::Param || named(t.inputs, &t.dyn_inputs, &e.name) {
+        if e.of == EchoOf::Param || named(t.has_input(&e.name), &t.dyn_inputs, &e.name) {
             m.insert(e.name.clone(), Value::from(e.ty.name()));
         }
     }
@@ -1437,11 +1382,11 @@ mod tests {
                 };
                 want_outs.extend(names.iter().map(|n| format!("{}{n}", d.prefix)));
             }
-            want_outs.extend(t.outputs.iter().map(|s| (*s).to_owned()));
+            want_outs.extend(t.outputs().map(str::to_owned));
             assert_eq!(outs, want_outs, "{} outputs", t.ty);
             let ins: Vec<String> = got.inputs.iter().map(|(n, _)| n.clone()).collect();
             // the fixed ports, then the ones a parameter names (as the editor draws them)
-            let mut want: Vec<String> = t.inputs.iter().map(|s| (*s).to_owned()).collect();
+            let mut want: Vec<String> = t.inputs().map(str::to_owned).collect();
             if let Some(d) = &t.dyn_inputs {
                 let names: &[&str] = if cfg.contains_key(d.param) {
                     &["a", "b"]
@@ -1474,9 +1419,9 @@ mod tests {
         assert_eq!(TYPES.len(), 54);
         assert_eq!(types().count(), 54 + crate::catalog3::TYPES.len());
         // every logic block is in the palette, once
-        for b in crate::blocks::TYPES {
+        for b in crate::blocks::types() {
             assert_eq!(
-                types().filter(|t| t.ty == *b).count(),
+                types().filter(|t| t.ty == b).count(),
                 1,
                 "{b} in the catalog"
             );
@@ -1491,10 +1436,11 @@ mod tests {
         a == b || matches!((a.as_f64(), b.as_f64()), (Some(x), Some(y)) if x == y)
     }
 
-    /// ADR 0038 §2: a block's `default` and `port` in the catalog are those of the block.
+    /// ADR 0038 §2: a block's `default` in the catalog is the block's. Its ports are not
+    /// compared: the catalog has no list of its own, it reads the block's.
     #[test]
-    fn block_defaults_and_ports_match_the_blocks() {
-        for b in crate::blocks::TYPES {
+    fn block_defaults_match_the_blocks() {
+        for b in crate::blocks::types() {
             let t = find(b).unwrap();
             let params = crate::blocks::params_of(b).unwrap();
             for (name, default, port) in params {
@@ -1507,10 +1453,38 @@ mod tests {
                         assert!(same_number(&d, &default), "{b}.{name}: {d:?} ≠ {default:?}")
                     }
                 }
-                let listed = t.inputs.contains(&format!("in.{name}").as_str());
-                assert_eq!(listed, port, "{b}.{name} port");
+                // a parameter with a port is the parameter of that port
+                let of_port = param_of_port(t, &format!("in.{name}")).map(|x| x.name);
+                assert_eq!(of_port, port.then_some(name), "{b}.{name} port");
             }
         }
+    }
+
+    /// Every entry lists the ports its type declares: no type of the catalog is without a
+    /// declaration, and a type declares each port once.
+    #[test]
+    fn every_type_declares_its_fixed_ports() {
+        for t in types() {
+            let fixed = crate::nodes::fixed_ports(t.ty)
+                .unwrap_or_else(|| panic!("{} declares no ports", t.ty));
+            assert_eq!(t.fixed(), &fixed, "{}", t.ty);
+            assert!(fixed.echoes.is_empty(), "{}", t.ty);
+            for (i, (n, _)) in fixed.inputs.iter().enumerate() {
+                assert!(
+                    fixed.inputs[..i].iter().all(|(o, _)| o != n),
+                    "{}.{n} twice",
+                    t.ty
+                );
+            }
+            for (i, (n, _)) in fixed.outputs.iter().enumerate() {
+                assert!(
+                    fixed.outputs[..i].iter().all(|(o, _)| o != n),
+                    "{}.{n} twice",
+                    t.ty
+                );
+            }
+        }
+        assert!(crate::nodes::fixed_ports("nope").is_none());
     }
 
     /// ADR 0038 §1–§2: echo flags, typed defaults, port types; the compiler's echo outputs

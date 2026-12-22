@@ -69,6 +69,12 @@ impl From<wyrm_core::args::ArgError> for LinkError {
     }
 }
 
+impl From<wyrm_core::decode::DecodeError> for LinkError {
+    fn from(e: wyrm_core::decode::DecodeError) -> Self {
+        Self::invalid_parameter(e.to_string())
+    }
+}
+
 impl From<wyrm_core::keyspace::KeyError> for LinkError {
     fn from(e: wyrm_core::keyspace::KeyError) -> Self {
         Self::invalid_parameter(e.to_string())

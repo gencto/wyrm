@@ -13,7 +13,7 @@
     reason = "test code: a failed step fails the test"
 )]
 
-use opcua::crypto::{CertificateStore, X509Data};
+use opcua::crypto::{ApplicationCertificateKind, CertificateStore, X509Data};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -89,7 +89,14 @@ fn keypair_for(uri: &str, days: u32) -> (String, String) {
         alt_host_names: alt,
         certificate_duration_days: days,
     };
-    CertificateStore::create_certificate_and_key(&data, true, &cert, &key).unwrap();
+    CertificateStore::create_certificate_and_key(
+        ApplicationCertificateKind::RSA,
+        &data,
+        true,
+        &cert,
+        &key,
+    )
+    .unwrap();
     let pem = sim::pem("CERTIFICATE", &std::fs::read(&cert).unwrap());
     let key = std::fs::read_to_string(&key).unwrap();
     let _ = std::fs::remove_dir_all(&d);

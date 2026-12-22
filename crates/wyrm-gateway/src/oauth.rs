@@ -34,6 +34,7 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 use wyrm_core::clock::now_s;
+use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
 use wyrm_core::Value;
 use zeroize::Zeroizing;
@@ -98,10 +99,6 @@ fn split_url(u: &str) -> Option<HttpUrl> {
         .filter(|h| h.url.fragment.is_none())
 }
 
-fn is_loopback_host(h: &str) -> bool {
-    matches!(h, "127.0.0.1" | "localhost" | "::1")
-}
-
 /// What the person allowed on the consent page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Consent {
@@ -162,46 +159,96 @@ fn map<const N: usize>(kv: [(&str, Value); N]) -> Value {
     Value::Map(kv.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
-    match v {
-        Value::Map(m) => m.get(k),
-        _ => None,
-    }
+/// A registered client as its sealed id holds it.
+struct Client {
+    redirect_uris: Vec<String>,
+    name: String,
 }
 
-fn text_of(v: &Value, k: &str) -> Option<String> {
-    match field(v, k) {
-        Some(Value::Str(s)) => Some(s.clone()),
-        _ => None,
-    }
+/// The value of a client id whose MAC held: `{u: [redirect URI…], n: name}`.
+fn parse_client(v: Value) -> Option<Client> {
+    let mut r = Record::new(v).ok()?;
+    Some(Client {
+        // an entry that is no text is left out, as it never matches a request's URI
+        redirect_uris: r
+            .req_list("u", |path, u| Ok(decode::item(&path, u).ok()))
+            .ok()?
+            .into_iter()
+            .flatten()
+            .collect(),
+        name: r.opt("n").ok().flatten().unwrap_or_default(),
+    })
 }
 
-fn uint_of(v: &Value, k: &str) -> Option<u64> {
-    match field(v, k) {
-        Some(Value::UInt(u)) => Some(*u),
-        _ => None,
-    }
+/// The value of an access or refresh token whose MAC held, and the client a
+/// refresh token is bound to (`k`, empty in an access token). The expiry is
+/// the caller's check.
+fn parse_token(v: Value) -> Option<(Access, String)> {
+    read_token(Record::new(v).ok()?).ok()
 }
 
-fn bool_of(v: &Value, k: &str) -> bool {
-    matches!(field(v, k), Some(Value::Bool(true)))
+fn read_token(mut r: Record) -> Result<(Access, String), DecodeError> {
+    // a permission is there only as `true`
+    let mut allowed = |name: &str| matches!(r.opt::<bool>(name), Ok(Some(true)));
+    let consent = Consent {
+        write: allowed("w"),
+        config: allowed("c"),
+    };
+    Ok((
+        Access {
+            sub: r.req("s")?,
+            gen: r.req("g")?,
+            exp: r.req("e")?,
+            iat: r.req("i")?,
+            jti: r.req_with("j", decode::byte_array)?,
+            consent,
+            client: r.opt("n").ok().flatten().unwrap_or_default(),
+        },
+        r.opt("k").ok().flatten().unwrap_or_default(),
+    ))
+}
+
+/// Why a `gateway.mcp` section is refused at start.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum McpConfigError {
+    #[error("mcp.public_url {0:?}: https://host[:port]")]
+    PublicUrl(String),
+    #[error("mcp.public_url {0:?}: no path")]
+    PublicUrlPath(String),
+    #[error("mcp.public_url {0:?}: https (plain http only on loopback)")]
+    PublicUrlPlain(String),
+    #[error("mcp.redirect_uris: empty")]
+    NoRedirects,
+    #[error("mcp.redirect_uris {0:?}: https URL or \"loopback\"")]
+    Redirect(String),
+    #[error("mcp.access_ttl: 1 s … 1 h")]
+    AccessTtl,
+    #[error("mcp.refresh_ttl: at least the access lifetime")]
+    RefreshTtl,
+}
+
+wyrm_core::name_enum! {
+    /// The grants of the token endpoint (RFC 6749 §4.1.3, §6).
+    enum GrantType as "grant type" without codec {
+        AuthorizationCode => "authorization_code",
+        RefreshToken => "refresh_token",
+    }
 }
 
 impl OAuth {
-    pub(crate) fn new(cfg: McpConfig, state_key: &[u8]) -> Result<Self, String> {
+    pub(crate) fn new(cfg: McpConfig, state_key: &[u8]) -> Result<Self, McpConfigError> {
         let issuer = cfg.public_url.trim_end_matches('/').to_owned();
-        let u = split_url(&issuer)
-            .ok_or_else(|| format!("mcp.public_url {issuer:?}: https://host[:port]"))?;
+        let Some(u) = split_url(&issuer) else {
+            return Err(McpConfigError::PublicUrl(issuer));
+        };
         if !u.url.path.is_empty() || u.url.query.is_some() {
-            return Err(format!("mcp.public_url {issuer:?}: no path"));
+            return Err(McpConfigError::PublicUrlPath(issuer));
         }
-        if !u.tls && !is_loopback_host(&u.host().text()) {
-            return Err(format!(
-                "mcp.public_url {issuer:?}: https (plain http only on loopback)"
-            ));
+        if !u.tls && !u.host().is_local() {
+            return Err(McpConfigError::PublicUrlPlain(issuer));
         }
         if cfg.redirect_uris.is_empty() {
-            return Err("mcp.redirect_uris: empty".into());
+            return Err(McpConfigError::NoRedirects);
         }
         for r in &cfg.redirect_uris {
             if r == LOOPBACK {
@@ -209,19 +256,15 @@ impl OAuth {
             }
             match split_url(r) {
                 Some(u) if u.tls => {}
-                Some(u) if is_loopback_host(&u.host().text()) => {}
-                _ => {
-                    return Err(format!(
-                        "mcp.redirect_uris {r:?}: https URL or \"loopback\""
-                    ))
-                }
+                Some(u) if u.host().is_local() => {}
+                _ => return Err(McpConfigError::Redirect(r.clone())),
             }
         }
         if cfg.access_ttl.is_zero() || cfg.access_ttl > ACCESS_TTL_MAX {
-            return Err("mcp.access_ttl: 1 s … 1 h".into());
+            return Err(McpConfigError::AccessTtl);
         }
         if cfg.refresh_ttl < cfg.access_ttl {
-            return Err("mcp.refresh_ttl: at least the access lifetime".into());
+            return Err(McpConfigError::RefreshTtl);
         }
         Ok(Self {
             cfg,
@@ -262,24 +305,12 @@ impl OAuth {
             return true;
         }
         self.cfg.redirect_uris.iter().any(|r| r == LOOPBACK)
-            && split_url(uri).is_some_and(|u| {
-                !u.tls && is_loopback_host(&u.host().text()) && u.url.port.is_some()
-            })
+            && split_url(uri).is_some_and(|u| !u.tls && u.host().is_local() && u.url.port.is_some())
     }
 
     fn client(&self, client_id: &str) -> Option<(Vec<String>, String)> {
-        let v = self.sealer.open(KIND_CLIENT, client_id)?;
-        let uris = match field(&v, "u") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .filter_map(|x| match x {
-                    Value::Str(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => return None,
-        };
-        Some((uris, text_of(&v, "n").unwrap_or_default()))
+        let c = parse_client(self.sealer.open(KIND_CLIENT, client_id)?)?;
+        Some((c.redirect_uris, c.name))
     }
 
     /// Check an authorization request; `Err` = show an error page, never redirect.
@@ -357,30 +388,8 @@ impl OAuth {
     }
 
     fn open_token(&self, kind: u8, token: &str) -> Option<(Access, String)> {
-        let v = self.sealer.open(kind, token)?;
-        let exp = uint_of(&v, "e")?;
-        if now_s() >= exp {
-            return None;
-        }
-        let jti = match field(&v, "j") {
-            Some(Value::Bytes(b)) => b.as_slice().try_into().ok()?,
-            _ => return None,
-        };
-        Some((
-            Access {
-                sub: text_of(&v, "s")?,
-                gen: uint_of(&v, "g")?,
-                exp,
-                iat: uint_of(&v, "i")?,
-                jti,
-                consent: Consent {
-                    write: bool_of(&v, "w"),
-                    config: bool_of(&v, "c"),
-                },
-                client: text_of(&v, "n").unwrap_or_default(),
-            },
-            text_of(&v, "k").unwrap_or_default(),
-        ))
+        let (access, bound) = parse_token(self.sealer.open(kind, token)?)?;
+        (now_s() < access.exp).then_some((access, bound))
     }
 
     /// A verified access token (MAC, expiry); the user is checked by the caller.
@@ -443,7 +452,7 @@ pub(crate) async fn authorization_server(State(st): State<AppState>) -> Response
             "token_endpoint": format!("{i}/oauth/token"),
             "registration_endpoint": format!("{i}/oauth/register"),
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code", "refresh_token"],
+            "grant_types_supported": GrantType::NAMES,
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "scopes_supported": [SCOPE],
@@ -453,6 +462,52 @@ pub(crate) async fn authorization_server(State(st): State<AppState>) -> Response
 }
 
 // ---------- registration (RFC 7591) ----------
+
+/// A JSON value that is text or anything else: the registration tells a list
+/// whose entries are no text (`text URIs`) from no list, and takes a name that
+/// is no text as no name.
+#[derive(Default)]
+struct Text(Option<String>);
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum TextOr {
+            Text(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(Text(match TextOr::deserialize(d)? {
+            TextOr::Text(s) => Some(s),
+            TextOr::Other(_) => None,
+        }))
+    }
+}
+
+/// What a client registration (RFC 7591 §2) names, as far as this server reads it; other
+/// metadata is left.
+#[derive(Deserialize, Default)]
+struct Registration {
+    /// `None`: absent, or no list.
+    #[serde(default, deserialize_with = "list_or_none")]
+    redirect_uris: Option<Vec<Text>>,
+    #[serde(default)]
+    client_name: Text,
+}
+
+/// A JSON list, or `None` for any other value.
+fn list_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Text>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum ListOr {
+        List(Vec<Text>),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match ListOr::deserialize(d)? {
+        ListOr::List(v) => Some(v),
+        ListOr::Other(_) => None,
+    })
+}
 
 pub(crate) async fn register(State(st): State<AppState>, body: axum::body::Bytes) -> Response {
     let Some(o) = st.gw.oauth.as_ref() else {
@@ -465,13 +520,11 @@ pub(crate) async fn register(State(st): State<AppState>, body: axum::body::Bytes
             "a JSON object",
         );
     };
-    let uris: Vec<String> = match req.get("redirect_uris").and_then(|u| u.as_array()) {
+    // JSON that is no object names no redirect URI: the same refusal
+    let req = Registration::deserialize(req).unwrap_or_default();
+    let uris: Vec<String> = match req.redirect_uris {
         Some(a) if !a.is_empty() && a.len() <= REDIRECTS_MAX => {
-            match a
-                .iter()
-                .map(|u| u.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-            {
+            match a.into_iter().map(|u| u.0).collect::<Option<Vec<_>>>() {
                 Some(v) => v,
                 None => {
                     return oauth_error(
@@ -498,8 +551,9 @@ pub(crate) async fn register(State(st): State<AppState>, body: axum::body::Bytes
         );
     }
     let name: String = req
-        .get("client_name")
-        .and_then(|n| n.as_str())
+        .client_name
+        .0
+        .as_deref()
         .unwrap_or("MCP client")
         .chars()
         .filter(|c| !c.is_control())
@@ -525,7 +579,7 @@ pub(crate) async fn register(State(st): State<AppState>, body: axum::body::Bytes
             "client_name": name,
             "redirect_uris": uris,
             "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code", "refresh_token"],
+            "grant_types": GrantType::NAMES,
             "response_types": ["code"],
             "scope": SCOPE,
         }),
@@ -956,8 +1010,8 @@ pub(crate) async fn token(
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "a form body");
     };
     let client_id = f.client_id.clone().unwrap_or_default();
-    let (sub, gen, consent, client) = match f.grant_type.as_str() {
-        "authorization_code" => {
+    let (sub, gen, consent, client) = match GrantType::from_name(&f.grant_type) {
+        Some(GrantType::AuthorizationCode) => {
             let Some(c) = f.code.as_deref().and_then(|c| o.take_code(c)) else {
                 return oauth_error(
                     StatusCode::BAD_REQUEST,
@@ -979,7 +1033,7 @@ pub(crate) async fn token(
             }
             (c.sub, c.gen, c.consent, c.client)
         }
-        "refresh_token" => {
+        Some(GrantType::RefreshToken) => {
             let Some((a, bound)) = f
                 .refresh_token
                 .as_deref()
@@ -1000,7 +1054,7 @@ pub(crate) async fn token(
             }
             (a.sub, a.gen, a.consent, a.client)
         }
-        _ => {
+        None => {
             return oauth_error(
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
@@ -1271,5 +1325,42 @@ mod tests {
             wyrm_core::weburl::percent_encode("a b/c?d"),
             "a%20b%2Fc%3Fd"
         );
+    }
+
+    /// The typed registration reads what the hand read of the JSON value read.
+    #[test]
+    fn a_registration_reads_as_the_json_value_did() {
+        for body in [
+            r#"{"redirect_uris":["https://a/cb","https://b/cb"],"client_name":"C"}"#,
+            r#"{"redirect_uris":["https://a/cb",7]}"#,
+            r#"{"redirect_uris":[]}"#,
+            r#"{"redirect_uris":"https://a/cb","client_name":5}"#,
+            r#"{"redirect_uris":null,"client_name":null}"#,
+            r#"{"client_name":["x"],"other":{"a":1}}"#,
+            r#"{}"#,
+            r#"[1,2]"#,
+            r#""text""#,
+            r#"3"#,
+        ] {
+            let v: serde_json::Value = serde_json::from_str(body).unwrap();
+            let uris_before = v.get("redirect_uris").and_then(|u| u.as_array()).map(|a| {
+                a.iter()
+                    .map(|u| u.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            });
+            let name_before = v
+                .get("client_name")
+                .and_then(|n| n.as_str())
+                .map(str::to_owned);
+            let r = Registration::deserialize(v).unwrap_or_default();
+            let uris = r
+                .redirect_uris
+                .map(|a| a.into_iter().map(|u| u.0).collect::<Vec<_>>());
+            assert_eq!(
+                (uris, r.client_name.0),
+                (uris_before, name_before),
+                "{body}"
+            );
+        }
     }
 }

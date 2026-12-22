@@ -23,7 +23,7 @@ class PickStepAction extends Action {
     if (step == null) {
       return null;
     }
-    if (step.repeated) {
+    if (step.repeated || step.copies.isNotEmpty) {
       return state.copyWith.flowEditor(
         pipelineRow: flowEditor.pipelineRow == name ? null : name,
       );

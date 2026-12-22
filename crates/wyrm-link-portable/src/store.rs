@@ -157,23 +157,22 @@ impl Store {
         self.map.get(key).map(Vec::len)
     }
 
-    pub fn put(&mut self, key: &str, value: &[u8]) -> Result<(), String> {
+    pub fn put(&mut self, key: &str, value: &[u8]) -> Result<(), StoreError> {
         if self.abandoned {
-            return Err("the link stopped".into());
+            return Err(StoreError::Stopped);
         }
-        let (dir, k) = self.at.as_ref().ok_or("the link has no store")?;
+        let (dir, k) = self.at.as_ref().ok_or(StoreError::NoStore)?;
         if key.is_empty() || key.len() > MAX_STORE_KEY_LEN {
-            return Err(format!("a store key is 1 to {MAX_STORE_KEY_LEN} bytes"));
+            return Err(StoreError::KeyLength);
         }
         if !self.map.contains_key(key) && self.map.len() >= MAX_STORE_KEYS {
-            return Err(format!("at most {MAX_STORE_KEYS} store keys"));
+            return Err(StoreError::Keys);
         }
         let mut m = BTreeMap::new();
         m.insert("k".to_owned(), Value::Str(key.to_owned()));
         m.insert("v".to_owned(), Value::Bytes(value.to_vec()));
-        let plain =
-            Zeroizing::new(wyrm_core::codec::to_vec(&Value::Map(m)).map_err(|e| e.to_string())?);
-        let sealed = seal::seal(k, &plain).map_err(|e| e.to_string())?;
+        let plain = Zeroizing::new(wyrm_core::codec::to_vec(&Value::Map(m))?);
+        let sealed = seal::seal(k, &plain)?;
         let path = dir.join(file_name(key));
         let tmp = path.with_extension(TMP);
         {
@@ -181,11 +180,11 @@ impl Store {
             o.write(true).create(true).truncate(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-            let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
-            f.write_all(&sealed).map_err(|e| e.to_string())?;
-            f.sync_all().map_err(|e| e.to_string())?;
+            let mut f = o.open(&tmp)?;
+            f.write_all(&sealed)?;
+            f.sync_all()?;
         }
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path)?;
         sync_dir(dir)?;
         if let Some(old) = self.map.insert(key.to_owned(), value.to_vec()) {
             self.used -= size(key, &old);
@@ -194,15 +193,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete(&mut self, key: &str) -> Result<(), String> {
+    pub fn delete(&mut self, key: &str) -> Result<(), StoreError> {
         if self.abandoned {
-            return Err("the link stopped".into());
+            return Err(StoreError::Stopped);
         }
-        let (dir, _) = self.at.as_ref().ok_or("the link has no store")?;
+        let (dir, _) = self.at.as_ref().ok_or(StoreError::NoStore)?;
         match std::fs::remove_file(dir.join(file_name(key))) {
             Ok(()) => sync_dir(dir)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e.into()),
         }
         if let Some(old) = self.map.remove(key) {
             self.used -= size(key, &old);
@@ -211,10 +210,37 @@ impl Store {
     }
 }
 
-fn sync_dir(dir: &Path) -> Result<(), String> {
+fn sync_dir(dir: &Path) -> Result<(), StoreError> {
     std::fs::File::open(dir)
         .and_then(|d| d.sync_all())
-        .map_err(|e| format!("sync {}: {e}", dir.display()))
+        .map_err(|error| StoreError::SyncDir {
+            dir: dir.to_owned(),
+            error,
+        })
+}
+
+/// Why the store did not take a write ([`Store::put`], [`Store::delete`]).
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("the link stopped")]
+    Stopped,
+    #[error("the link has no store")]
+    NoStore,
+    #[error("a store key is 1 to {MAX_STORE_KEY_LEN} bytes")]
+    KeyLength,
+    #[error("at most {MAX_STORE_KEYS} store keys")]
+    Keys,
+    #[error("{0}")]
+    Codec(#[from] wyrm_core::codec::CodecError),
+    #[error("{0}")]
+    Seal(#[from] seal::SealError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("sync {}: {error}", .dir.display())]
+    SyncDir {
+        dir: std::path::PathBuf,
+        error: std::io::Error,
+    },
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -284,7 +310,10 @@ mod tests {
         for i in s.len()..MAX_STORE_KEYS {
             s.map.insert(format!("f{i}"), Vec::new());
         }
-        assert!(s.put("one-more", b"1").unwrap_err().contains("store keys"));
+        assert!(matches!(
+            s.put("one-more", b"1").unwrap_err(),
+            StoreError::Keys
+        ));
         // an existing key is not a new one
         s.put(&"k".repeat(MAX_STORE_KEY_LEN), b"2").unwrap();
         let _ = std::fs::remove_dir_all(&d);

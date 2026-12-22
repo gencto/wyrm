@@ -83,9 +83,9 @@ pub const SLACK: Platform = Platform {
     },
     raw_methods: RAW_METHODS,
     // every Web API param that names a conversation or an account
-    raw_chat_params: &["channel", "channel_id", "user", "users"],
+    raw_chat_params: &[Param::Channel, Param::ChannelId, Param::User, Param::Users],
     // a file or a comment names no channel the link can check
-    raw_refused_params: &["file", "file_comment"],
+    raw_refused_params: &[Param::File, Param::FileComment],
     poll: |_, _| None,
     updates: |_| Vec::<Update>::new(),
     extra: Extra::NONE,
@@ -114,7 +114,20 @@ fn check_thread(t: &str) -> Result<(), String> {
     }
 }
 
-const CHANNEL: &[&str] = &["channel"];
+wyrm_core::name_enum! {
+    /// The Web API params `send_raw` knows by name: those that name a conversation or an
+    /// account, and those that name what the link cannot check.
+    enum Param as "Web API param" without codec {
+        Channel => "channel",
+        ChannelId => "channel_id",
+        User => "user",
+        Users => "users",
+        File => "file",
+        FileComment => "file_comment",
+    }
+}
+
+const CHANNEL: &[Param; 1] = &[Param::Channel];
 
 /// What `send_raw` may call, by exact name (fail closed): messages, reactions and pins in a
 /// recipient's channel, the channel's info, the token's identity.
@@ -133,7 +146,7 @@ const RAW_METHODS: &[RawMethod] = &[
     RawMethod::new("pins.remove", CHANNEL),
     RawMethod::new("pins.list", CHANNEL),
     RawMethod::new("conversations.info", CHANNEL),
-    RawMethod::new("auth.test", &[]),
+    RawMethod::plain("auth.test"),
 ];
 
 /// `(method, body)` of a Slack request.
@@ -249,18 +262,44 @@ pub fn slack_reply(status: u16, body: &[u8]) -> Result<Json, Fail> {
     }
     let err = j["error"].as_str().unwrap_or("unknown_error").to_owned();
     let msg = format!("slack: {err}");
-    Err(match err.as_str() {
-        "invalid_auth" | "not_authed" | "token_revoked" | "token_expired" | "account_inactive"
-        | "missing_scope" => Fail::Auth(msg),
-        "ratelimited" => Fail::Retry {
+    use self::SlackError as E;
+    Err(match E::from_name(&err) {
+        Some(
+            E::InvalidAuth
+            | E::NotAuthed
+            | E::TokenRevoked
+            | E::TokenExpired
+            | E::AccountInactive
+            | E::MissingScope,
+        ) => Fail::Auth(msg),
+        Some(E::Ratelimited) => Fail::Retry {
             after_ms: 30_000,
             msg,
         },
-        "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" => {
+        Some(E::InternalError | E::FatalError | E::ServiceUnavailable | E::RequestTimeout) => {
             Fail::Transient(msg)
         }
-        _ => Fail::Rejected(msg),
+        // every other error is about this request
+        None => Fail::Rejected(msg),
     })
+}
+
+wyrm_core::name_enum! {
+    /// The Web API errors that are not about the request itself: the token,
+    /// the rate limit, the service.
+    enum SlackError as "slack error" without codec {
+        InvalidAuth => "invalid_auth",
+        NotAuthed => "not_authed",
+        TokenRevoked => "token_revoked",
+        TokenExpired => "token_expired",
+        AccountInactive => "account_inactive",
+        MissingScope => "missing_scope",
+        Ratelimited => "ratelimited",
+        InternalError => "internal_error",
+        FatalError => "fatal_error",
+        ServiceUnavailable => "service_unavailable",
+        RequestTimeout => "request_timeout",
+    }
 }
 
 // Only on wasm32: natively the exports would be bare global symbols.

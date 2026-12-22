@@ -198,6 +198,7 @@ final class OfferData extends Equatable {
     required this.role,
     required this.maxPerUser,
     required this.passwordEveryDays,
+    this.via,
     this.standbyHost,
     this.busy = false,
   });
@@ -213,7 +214,15 @@ final class OfferData extends Equatable {
   final String user;
   final String role;
   final int maxPerUser;
-  final int passwordEveryDays;
+
+  /// Every how many days the site asks this account for a full sign-in:
+  /// the password of a local account, a sign-in with [via] of a company
+  /// one. Null: the gateway did not say (the offer names no number).
+  final int? passwordEveryDays;
+
+  /// The company sign-in of the account, as it is named; null for a local
+  /// account.
+  final String? via;
 
   /// The standby's host, when the field has one.
   final String? standbyHost;
@@ -231,6 +240,7 @@ final class OfferData extends Equatable {
     role,
     maxPerUser,
     passwordEveryDays,
+    via,
     standbyHost,
     busy,
   ];
@@ -317,7 +327,12 @@ final class UnlockData extends Equatable {
 
   /// The gateway did not answer: the account card's dot is red.
   final bool down;
-  final int passwordEveryDays;
+
+  /// Every how many days the site asks the key's account for a full
+  /// sign-in; null when the gateway did not say (a company account on a
+  /// gateway older than `reauth_days` in `/api/info`, or of a method it no
+  /// longer offers): the notice names no number.
+  final int? passwordEveryDays;
 
   /// When the key last unlocked; null for a password log-in.
   final DateTime? lastUsed;
@@ -747,6 +762,8 @@ final class SsoMethodData extends Equatable {
     required this.icon,
     this.problem,
     this.busy = false,
+    this.waiting = false,
+    this.canReopen = false,
   });
 
   final String id;
@@ -758,11 +775,27 @@ final class SsoMethodData extends Equatable {
   /// Why its last sign-in did not open a session.
   final SsoProblem? problem;
 
-  /// It is starting.
+  /// Its sign-in runs (starting, or in the browser): a press starts no
+  /// second one.
   final bool busy;
 
+  /// The browser is open and the sign-in waits for it: it can be
+  /// cancelled.
+  final bool waiting;
+
+  /// There is an address to open again while it waits.
+  final bool canReopen;
+
   @override
-  List<Object?> get props => [id, label, icon, problem, busy];
+  List<Object?> get props => [
+    id,
+    label,
+    icon,
+    problem,
+    busy,
+    waiting,
+    canReopen,
+  ];
 }
 
 /// Why a browser sign-in ended without a session.
@@ -853,6 +886,7 @@ final class SignInData extends Equatable {
     this.directory,
     this.localOpen = false,
     this.refusal,
+    this.newer = const IListConst([]),
   });
 
   /// The gateway as the page names it (`plant`).
@@ -869,6 +903,10 @@ final class SignInData extends Equatable {
   final bool localOpen;
   final PasswordRefusal? refusal;
 
+  /// The labels of the methods of a kind this Studio does not know (a
+  /// newer gateway's): named as not usable here, never offered.
+  final IList<String> newer;
+
   @override
   List<Object?> get props => [
     site,
@@ -878,6 +916,7 @@ final class SignInData extends Equatable {
     directory,
     localOpen,
     refusal,
+    newer,
   ];
 }
 

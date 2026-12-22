@@ -112,11 +112,10 @@ struct FakeTarget;
 impl Target for FakeTarget {
     const KIND: &'static str = "fake";
     const VERSION: &'static str = "0";
-    fn check(cfg: &Map) -> Result<(), String> {
-        match cfg.keys().find(|k| *k != "url") {
-            Some(k) => Err(format!("params.{k}: unknown")),
-            None => Ok(()),
-        }
+    fn check(cfg: &Map) -> Result<(), ParamError> {
+        let mut p = Params::of(cfg);
+        p.text("url")?;
+        p.end()
     }
     fn connect(_net: &mut dyn Host, _cfg: &Map, secret: Option<&str>) -> Result<Self, TargetError> {
         let s = seen();
@@ -455,7 +454,11 @@ fn urls_parse_as_before() {
         "http://localhost:8428/write//",
         "https://h/a%20b",
     ] {
-        assert_eq!(parse_url(s), old_parse_url(s), "{s}");
+        assert_eq!(
+            parse_url(s).map_err(|e| e.to_string()),
+            old_parse_url(s),
+            "{s}"
+        );
     }
     for s in [
         "ftp://x",
@@ -482,7 +485,9 @@ fn urls_parse_as_before() {
         assert!(parse_url(s).is_err(), "{s}");
     }
     // the message never repeats the URL (a query may hold a token)
-    let e = parse_url("https://x:99999/?token=secret").unwrap_err();
+    let e = parse_url("https://x:99999/?token=secret")
+        .unwrap_err()
+        .to_string();
     assert!(!e.contains("secret"), "{e}");
 }
 

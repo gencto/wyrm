@@ -58,7 +58,7 @@ pub mod value;
 
 use book::{Book, Programs};
 use cip::{CipType, TagType};
-use client::{Route, Session, Target as ClientTarget, LATE_REPLIES};
+use client::{Diag, Route, Session, Target as ClientTarget};
 use path::{Address, AttrPath, TagPath};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,8 +70,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    branch, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum, Params,
-    PointId, Target,
+    branch, Counters, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
+    Params, PointId, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -1579,7 +1579,7 @@ impl Driver for EnipDriver {
     const FOLDERS: bool = true;
     const DIAGNOSTICS: bool = true;
     // rust-rules: allow(C6) the framework names its extra counters by this slice
-    const DIAG_EXTRA: &'static [&'static str] = &[LATE_REPLIES];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
         let s = Session::connect(&ClientTarget {

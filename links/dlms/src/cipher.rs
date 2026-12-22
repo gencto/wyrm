@@ -453,6 +453,37 @@ pub(crate) mod tests {
         assert_eq!(sealed.get(5 + challenge.len()..), f.get(5..));
     }
 
+    /// The HLS example of the Green Book (DLMS UA 1000-2, "HLS example
+    /// using authentication-mechanism 5 with GMAC": table 51 of Ed. 12,
+    /// 9.2.4.8.4 of Ed. 7, its values as quoted in
+    /// <https://www.gurux.fi/node/5950>): the keys of [`example`], CtoS
+    /// `K56iVagY`, StoC `P6wRJ21F`. The client (system title
+    /// `4D4D4D0000000001`, counter 1) answers with `f(StoC)`, the server
+    /// (`4D4D4D0000BC614E`, counter `01234567`) with `f(CtoS)`.
+    #[test]
+    fn green_book_hls_vectors() {
+        let (keys, server, server_ic, _) = example();
+        let client = hex::decode_array::<8>("4D4D4D0000000001").unwrap();
+        let (ctos, stoc) = (b"K56iVagY", b"P6wRJ21F");
+        let f_stoc = hls_answer(&keys, &client, 1, stoc).unwrap();
+        assert_eq!(
+            hex::encode_upper(&f_stoc),
+            "10000000011A52FE7DD3E72748973C1E28"
+        );
+        check_hls_answer(&keys, &client, stoc, &f_stoc).unwrap();
+        let f_ctos = hls_answer(&keys, &server, server_ic, ctos).unwrap();
+        assert_eq!(
+            hex::encode_upper(&f_ctos),
+            "1001234567FE1466AFB3DBCD4F9389E2B7"
+        );
+        check_hls_answer(&keys, &server, ctos, &f_ctos).unwrap();
+        // neither answers the other's challenge
+        assert_eq!(
+            check_hls_answer(&keys, &client, ctos, &f_stoc),
+            Err(CipherError::Tag)
+        );
+    }
+
     /// A kept counter follows the clock: later is higher, an unset clock
     /// and a spent range are refused (never a counter used before).
     #[test]

@@ -323,6 +323,7 @@ void main() {
       String? via,
       SignedOutWhy? why,
       FallbackWhy? fallback,
+      int? days,
     }) => UnlockData(
       form: form,
       fallback: fallback,
@@ -333,7 +334,7 @@ void main() {
       host: 'plant.corp.example:8446',
       withStandby: false,
       down: false,
-      passwordEveryDays: 30,
+      passwordEveryDays: days,
       version: '1.0',
       signedOut: why,
       via: via,
@@ -373,13 +374,14 @@ void main() {
           ),
         ),
       );
+      // a gateway older than reauth_days in /api/info: no number
       expect(
         find.text(
           'plant asks for a fresh sign-in with Microsoft Entra ID',
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('30 days'), findsNothing);
+      expect(find.textContaining(' days'), findsNothing);
       expect(find.text('Password for olena.k'), findsNothing);
       expect(find.byType(LogInButton), findsNothing);
       await t.tap(find.text('Continue with Microsoft Entra ID'));
@@ -451,14 +453,152 @@ void main() {
         ),
       );
       expect(find.text('password · via CORP'), findsOneWidget);
-      // the gateway counts by the method's reauth_days: no number
+      // a gateway older than reauth_days in /api/info: no number
       expect(
         find.text('plant asks for a fresh sign-in with CORP'),
         findsOneWidget,
       );
-      expect(find.textContaining('30 days'), findsNothing);
+      expect(find.textContaining(' days'), findsNothing);
       expect(find.byType(LogInButton), findsOneWidget);
       expect(find.byType(SsoButton), findsNothing);
     });
+
+    testWidgets('password_due names the days of the method, when the '
+        'gateway tells them (#269)', (t) async {
+      await show(
+        t,
+        signIn(
+          unlock: unlock(
+            UnlockForm.signedOut,
+            sso: entra,
+            via: 'Microsoft Entra ID',
+            why: SignedOutWhy.passwordDue,
+            days: 7,
+          ),
+        ),
+      );
+      expect(
+        find.text(
+          'plant asks for a sign-in with Microsoft Entra ID every 7 days',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'It was 7 days since the last sign-in with Microsoft Entra ID '
+          'here. Touch ID works again after the sign-in.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('password'), findsNothing);
+
+      await show(
+        t,
+        signIn(
+          unlock: unlock(
+            UnlockForm.signedOut,
+            via: 'CORP',
+            why: SignedOutWhy.passwordDue,
+            days: 90,
+          ),
+        ),
+      );
+      expect(
+        find.text('plant asks for a sign-in with CORP every 90 days'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'It was 90 days since the last sign-in with CORP here. Log in '
+          'with the password; Touch ID works again after this login.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('password_due of an account whose method is gone names '
+        'neither a method nor days', (t) async {
+      await show(
+        t,
+        signIn(
+          unlock: unlock(
+            UnlockForm.signedOut,
+            why: SignedOutWhy.passwordDue,
+          ),
+        ),
+      );
+      expect(find.text('plant asks for a fresh sign-in'), findsOneWidget);
+      expect(find.textContaining(' days'), findsNothing);
+    });
+  });
+
+  group('the device-key offer says how often the account signs in again '
+      '(#269)', () {
+    OfferData offer({String? via, int? days}) => OfferData(
+      method: UnlockMethod.touchId,
+      os: DeviceOs.mac,
+      biometric: true,
+      site: 'plant',
+      user: 'olena.k',
+      role: 'engineer',
+      maxPerUser: 5,
+      passwordEveryDays: days,
+      via: via,
+    );
+
+    testWidgets('a local account: the password, the policy days', (t) async {
+      await show(t, signIn(offer: offer(days: 30)));
+      expect(
+        find.text('plant asks for the password once every 30 days.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a company account: its method and its days', (t) async {
+      await show(t, signIn(offer: offer(via: 'Microsoft Entra ID', days: 7)));
+      expect(
+        find.text(
+          'plant asks for a sign-in with Microsoft Entra ID once every 7 '
+          'days.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('password once'), findsNothing);
+    });
+
+    testWidgets('a company account on an older gateway: no number', (t) async {
+      await show(t, signIn(offer: offer(via: 'CORP')));
+      expect(
+        find.text(
+          'plant asks for a fresh sign-in with CORP from time to time.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining(' days'), findsNothing);
+    });
+  });
+
+  testWidgets('a method of a kind this Studio does not know is named as '
+      'not usable here, with the ways that are (#269)', (t) async {
+    await show(
+      t,
+      signIn(
+        localOpen: true,
+        data: SignInData(
+          site: 'plant',
+          sso: const IListConst([]),
+          directories: const IListConst([]),
+          local: LocalAccounts.adminsOnly,
+          localOpen: true,
+          newer: const ['Passkeys'].lock,
+        ),
+      ),
+    );
+    expect(
+      find.text('Passkeys needs a newer WYRM Studio.'),
+      findsOneWidget,
+    );
+    expect(find.text('Continue with Passkeys'), findsNothing);
+    expect(find.byType(LogInButton), findsOneWidget);
   });
 }

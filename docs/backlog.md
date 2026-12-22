@@ -278,10 +278,131 @@ test waits 10 s for the snapshot on the first version of this fix),
 `peers::tests` on paused time,
 e2e `a_live_list_from_above_never_lists_an_empty_link`. Other places that
 see a token before a route: the process link `hello` and the standby's polls
-retry anyway; `follow_signers` loses one 10 s round; the flow `liveliness`
+retry anyway; `follow_signers` asks a silent upstream again after 250 ms,
+doubled up to its 10 s round (2026-12-22); the flow `liveliness`
 source and `live_tokens` (`*_connected` counts) report tokens, not routes;
 reads of a peer's own sections (`wy/<d>/sys`, `storage`, `dataflows`) have
 no link token, so they keep two tries and can still fail once in the gap.
+
+**Found (2026-12-21): a panic inside Zenoh while a router runtime closes.**
+One run in three of e2e `flows_configure_brokers_below` printed a panic at
+`zenoh-1.10.2/src/net/routing/dispatcher/resource.rs:491`
+(`Option::unwrap()` on `None`), then `PoisonError`s. Looped on a loaded
+machine (debug build, macOS, three or four copies at once): 3 of 60 runs of
+that test and 1 of 20 runs of `chain_of_three_brokers` printed it. All four
+runs passed. The 19 runs that failed (17 at `edge drops central's flow key`
+or the `allow_flow_config` assert, 2 at `busy: the broker is restarting`)
+print no Zenoh panic: they are load failures of the tests, a separate matter.
+
+The backtrace, the same in all four (thread `net-<n>`, Zenoh frames only):
+
+```
+zenoh::net::routing::dispatcher::resource::Resource::context_mut      resource.rs:491
+zenoh::net::routing::hat::router::Hat::res_hat_mut                    hat/router/mod.rs:156
+zenoh::net::routing::hat::router::Hat::unregister_router_entities     hat/router/mod.rs:244
+<hat::router::Hat as HatTrait>::unregister_face_entities
+<dispatcher::face::Face as Primitives>::send_close
+<primitives::demux::DeMux as TransportPeerEventHandler>::closed
+<runtime::RuntimeSession as TransportPeerEventHandler>::closed
+zenoh_transport::unicast::universal::transport::TransportUnicastUniversal::delete
+zenoh_transport::...::TransportUnicastUniversal::del_link
+zenoh_transport::...::link::TransportLinkUnicastUniversal::start_tx   (2 of 4: the link's tx task ended)
+zenoh_transport::...::TransportUnicastUniversal::handle_close         (2 of 4: the peer sent Close)
+```
+
+The invariant: every resource the routing code works on has a context
+(`Resource.ctx: Option<Box<ResourceContext>>`; `context()`, `context_mut()`
+and `res_hat_mut()` unwrap it). `RuntimeState::close_inner`
+(`net/runtime/mod.rs`) ends with `tables.data.root_res.close()` under the
+tables write lock, and `Resource::close` takes the context of every
+resource. The router hat keeps its own sets of the same `Arc<Resource>`s
+(`router_subs`, `router_qabls`, `router_tokens`), and nothing clears them.
+`close_inner` waits for `manager.close()`, but not for a transport that
+deletes itself on a spawned task (its tx task ended, or the peer's Close
+arrived). That task then calls `closed` → `send_close` →
+`unregister_router_entities`, which walks `router_subs` and unwraps a
+context that is gone. The panic holds the tables write lock, so the lock is
+poisoned, and the runtime's `TreesComputationWorker` (not stopped by the
+close either) panics on it next (`hat/router/mod.rs:87`).
+
+The WYRM sequence: `Broker::stop` closes its session and then the runtime
+at a rebuild (ADR 0006) while a peer link is up and the peer holds
+subscribers, queryables or tokens. A signer or ACL change rebuilds
+neighbour brokers at about the same time, so the peer closes its end of
+the link while this broker closes its runtime. WYRM calls nothing on the
+old runtime after `Runtime::close`; two runtimes in one process share no
+tables. The order is inside `Runtime::close`, so WYRM cannot change it.
+
+What it costs today. The panic is on a task of the runtime being thrown
+away, after its tables were cleared. The poisoned lock belongs to that
+runtime; the next runtime has new tables. The rebuild goes on (all four
+runs passed, peers reconnected). `wyrmd` builds with `panic = unwind`, so
+the process neither exits nor hangs; the panic text goes to stderr (the
+journal), not to `sys/~act/get_log`. A build with `panic = "abort"` would
+end the process here; WYRM must not set it while this is open.
+
+Upstream (read 2026-12-21): 1.10.2 is the newest release. Issue
+eclipse-zenoh/zenoh#2898 ("Router aborts while closing: `Option::unwrap()`
+on `None` when routing runs after `close_inner` clears the tables", open
+since 2026-10-29) is this defect with two more paths (`handle_oam`, the
+trees worker); pull request #2899 ("stop routing before the runtime clears
+its tables", open, not merged) closes a gate and waits for routing in
+progress before the clear. A comment there names a second defect: a
+transport accepted while `close_unicast` runs is never closed. #2624
+(`match_.upgrade().unwrap()` under declare churn, `resource.rs:823`, open)
+is another panic of the same file, on a live runtime. Nothing to report
+from WYRM: #2898 covers it. A sketch for a comment there, if the owner
+wants to add the path seen here: two routers A and B linked over one
+transport, each with a subscriber, a queryable and a liveliness token of
+the other; close both runtimes at the same moment, open both again,
+repeat; the `closed` handler of the transport in A runs after A's
+`close_inner`. A throwaway loop of one router closing between two live
+ones (TCP, 60 rounds) did not show it: the other end must close too.
+
+**Open:** take the Zenoh release that carries #2899 (or the resources
+rework named there) and loop the two e2e tests again. Until then the panic
+text in a rebuild's stderr is known noise.
+
+**Found (2026-12-22): three more costs of a rebuild, each worked around in
+`wyrmd`.** Looped e2e `e2e_peers` on a loaded machine (six copies of the
+binary at once, load average about 100).
+- A transport left in a closed runtime (the second defect named in #2898).
+  A count of the transports after `Runtime::close` showed one that stayed
+  8 s and more. It holds its QUIC endpoint: the next start waited the whole
+  `QUIC_PORT_WAIT` (30 s, the broker absent), then ran without its peer
+  listener, and the downstream broker kept its connection to the dead
+  runtime and did not dial again. `Broker::stop` now counts the transports
+  after the close and closes the runtime again while one is left
+  (`close_left_transports`).
+- A router that takes the place of one that left. Zenoh sends a router's
+  declarations to the *new* children of its routing trees, compared by node
+  index (`protocol/network.rs`, `compute_trees`), and the graph gives a free
+  index to the next node. A broker whose old runtime left and whose new one
+  joined between two tree computations of its peer is not new there: it
+  gets none of the peer's queryables and tokens (its queries to the peer
+  find nothing, at once; the peer still reads it). Seen as a broker that
+  never read its upstream's signing keys: 4 of 79 runs, none of 72 with a
+  pause of 300 ms between the two runtimes (`REJOIN_GAP`). Read from the
+  Zenoh source, not traced inside Zenoh; not reported upstream yet.
+- A value put before its storage subscribed. The storage manager starts
+  each storage on a task of its own; the admin attached at once and a value
+  that never changes again was in no storage (one run of 72:
+  `sys/upstream/<u>/allow_flow_config/~val` "not present"). `Broker::start`
+  now waits until every `~val` storage has its subscriber (`storages_ready`).
+
+**Open: a panic on the live runtime.** No panic of this kind was seen on a
+running router, but #2624 shows one can exist. It would poison the live
+tables lock: every later routing call panics on `write().unwrap()`
+(transport tasks, and the WYRM task that calls the session), while the
+serve loop of `Daemon::serve` waits on its `select!` and the process stays
+up. systemd sees a live process, so nothing restarts it: the broker would
+be half-dead silently. Proposal, not built: a self-check task of the
+daemon that reads one own key (`wy/<site>/sys/version`) through the
+in-process session every 10 s under `catch_unwind` with a 5 s timeout and,
+after three failures in a row with no rebuild in progress, logs an error
+and ends the process with a non-zero code (`Restart=always` starts it
+clean). A panic hook that ends the process on any Zenoh panic is not the
+answer: it would end a healthy broker on the harmless panic above.
 
 ## 7. Config values cannot be changed in Metrics
 
@@ -2074,12 +2195,239 @@ through `Session::put` instead of a declared `Publisher`, but the driver
 framework's `has_subscribers()` (`poll_unsubscribed: false`) reads a
 publisher's matching status. Not done.
 
-Still open: the rest of the 16 s on the board (above); the gateway also declares one
+Still open: the rest of the 16 s on the board (above). ~~The gateway also declares one
 subscriber per point on the broker's session, and Zenoh hands a put of an
 in-process publisher to the local subscribers of its session after a check
 against every subscriber of that session (`subscriber_callbacks`, a put by
 key string), so subscribers on the broker's session make each put of an
-embedded link dearer.
+embedded link dearer.~~ Done 2026-12-21: the gateway's streams are on
+sessions of their own (below; measured on the board the same day: with 1 000 idle
+streams a framework driver got 3.5k of 14k samples/s out before and all of them after,
+and a delivered sample costs about 3.6 µs more CPU).
+
+### Gateway streams on sessions of their own (2026-12-21)
+
+**The cost, confirmed.** A put of a session hands the sample to the session's own
+subscribers first. Zenoh 1.10.2 finds them in one of two ways
+(`SessionState::subscriber_callbacks`):
+
+- A put on a declared publisher (`LinkCtx::publisher`, the raw `mock`) has a declared
+  key, and reads only the subscribers of that key's resource.
+- A put by key string (`Session::put`, that is `LinkCtx::update` / `update_sample`:
+  every framework driver's polled values and status leaves, the portable links) checks
+  the key against **every** subscriber of the session.
+
+Each gateway `subscribe` stream is one Zenoh subscriber and each `list` stream two, and
+all of them were on the broker's in-process session, the session of every embedded
+link. So each open stream added one key check to each put by key string of every
+embedded framework driver and portable link.
+
+`perf_h_put_scan` (Zenoh alone, one in-process session, subscribers of plain keys that
+no put matches; M4 Max, release):
+
+| Subscribers on the session | Put by key string | Put on a declared publisher |
+|---|---|---|
+| 0 | 216 ns | 84 ns |
+| 1 000 | 27.5 µs | 85 ns |
+| 5 000 | 150 µs | 86 ns |
+| 10 000 | 318 µs | 96 ns |
+
+The same, put on declared publishers of one session and followed on 4 other sessions of
+the same runtime (250 hot keys each), the way the gateway's own sessions receive:
+
+| Idle subscribers beside them on each receiving session | Put, delivered to the other session |
+|---|---|
+| 0 | 162 ns |
+| 255 | 165 ns |
+
+So a receiving session does not scan its subscribers: the router sends each sample under
+the key the subscriber's session declared (`Resource::get_best_key`), and the session
+reads that key's own subscribers. The bound of 256 streams per session costs nothing per
+delivered sample. That is about 30 ns per subscriber for each put by key string. At 20 000 puts/s, 1 000
+streams cost 0.55 s of CPU each second.
+
+**The fix.** The gateway puts its `list` and `subscribe` streams on sessions of its own
+on the broker's runtime, at most `wyrm_gateway::pool::STREAMS_PER_SESSION` = 256 streams
+on each. This is the way the historian follows its points. The broker gives an opener
+to `Gateway::serve_with_sessions`, the same one it gives the historian.
+
+- A session opens when the open ones are full. It closes when its last stream ends,
+  unless it is the pool's only one. All of them close when the `serve` ends: a router
+  rebuild serves again on the new runtime.
+- One-shot requests stay on the broker's session.
+- The sessions are in process, as the broker's is: same router, no ACL. The gateway's
+  rights checks, the tokens of each request and the read filter of each stream are
+  unchanged.
+- `Gateway::serve` without an opener keeps every stream on the session it is given, as
+  before (the gateway's own tests).
+
+`perf_h_gateway_points`: an embedded hot link with 1 000 points at 20 Hz (20 000
+samples/s) to a TCP client, while 0, 1 000 and 5 000 gateway streams of single points
+of an idle `mock` link are open (10 users, 79 sockets). CPU = the whole test process in
+% of one core. M4 Max, release, the two builds alternated (two runs each; the host had
+other builds running, load 5–17):
+
+| Hot link | Streams | Before: CPU, samples/s, p99 | After: CPU, samples/s, p99 |
+|---|---|---|---|
+| `mockdev` (puts by key string) | 0 | 30.2 / 30.4 %, 20.0k/s, 2.35 ms | 30.5 / 35.3 %, 20.0k/s, 2.33 ms |
+| `mockdev` | 1 000 | **145 / 108 %**, 20.0k / **18.6k/s**, 0.11 / 10.2 ms | 31.0 / 32.7 %, 20.0k/s, 2.33 / 2.58 ms |
+| `mockdev` | 5 000 | **150 / 163 %, 7.7k / 8.2k/s** received (the link's puts take 150 µs each), 1.17 / 1.34 ms | 22.3 / 35.9 %, 20.1k/s, 4.23 / 2.59 ms |
+| `mock` (declared publishers) | 0 / 1 000 / 5 000 | 10.4 / 5.8 / 8.5 %; 10.6 / 9.5 / 12.1 % | 5.4 / 5.0 / 5.8 %; 10.8 / 10.7 / 9.6 % |
+
+Opening 1 000 streams took 131–160 ms before and 82–89 ms after: a new subscriber is
+also checked against every resource of its session, and the broker's session holds one
+per declared publisher. Opening 5 000 took 2.5 s in both builds: the per-user request
+limit (100/s) sets that time.
+
+Then one gateway stream per hot point (1 000 streams on 16 sockets), every sample a
+frame to a client; CPU as above, frames/s, frame latency p99, no frame lost in any run:
+
+| Hot link | Before: CPU, frames/s, p99 | After: CPU, frames/s, p99 |
+|---|---|---|
+| `mockdev` | **195 / 199 %, 17.2k / 17.4k/s**, 3.15 / 0.17 ms | 55.2 / 39.5 / 57.9 %, 20.0k/s, 1.01 / 0.21 / 0.29 ms |
+| `mock` | 26.8 / 17.6 %, 20.0k/s, 3.51 / 0.33 ms | 38.5 / 36.4 / 28.3 %, 20.0k/s, 2.20 / 2.25 / 3.03 ms |
+
+What the change costs: a sample to a gateway stream now goes through the router to the
+stream's session, not to a local callback of the broker's session. `perf_f_gateway`
+(10 WebSockets, each a `subscribe` of the mock's whole tree, 100k frames/s; four runs of
+each build, alternated): CPU 37.9–43.8 % (mean 40.8 %) before, 40.9–49.3 % (mean
+46.1 %) after; p50 0.58–0.79 ms before, 0.41–0.45 ms after; p99 1.6–3.9 ms before,
+1.3–1.8 ms after; no loss in either build. That is about 0.5 µs more CPU per delivered
+sample. With per-point streams of the `mock` link (declared publishers) the after runs
+took about 12 points more CPU at 20k frames/s (mean 34.4 % against 22.2 %; the runs
+spread widely). It does not depend on how many streams are open: the microbench above
+finds no change with 255 idle subscribers on each receiving session. The old cost grew
+with the streams for each put, delivered or not, and the framework drivers and portable
+links all put by key string.
+
+On the board: the run below (2026-12-21). Not tested: a gateway stream of a downstream
+site's key through the pool (the e2e tests of peers use `WyrmClient`, not the gateway).
+
+Not done, an option: `LinkCtx::update_sample` could put through a declared key per
+point (a `KeyExpr` declared once and kept with the node). That would end the scan for
+every subscriber of the broker's session: the flow engine's, the admin's and small
+history groups. It changes the link SDK and adds a declaration per point, and each
+declaration checks the session's subscribers once.
+
+### Gateway streams on sessions of their own: the reference board (Raspberry Pi 4, 2026-12-21)
+
+The same board as the runs above (Pi 4 Model B, Cortex-A72 4 × 1.5 GHz, 4 GB, Ubuntu
+26.10). Before = `ceede3d3` (the perf tests, without the fix; the commit before
+`2aad8ddd`), after = `main` `5d6684bb` (0.4.1). Both test binaries were built on the Mac
+in `rust:1.100-trixie` (Rust 1.100.1, `aarch64-unknown-linux-gnu`, release profile,
+`-C target-feature=+crt-static`, `cargo test --release -p wyrmd --all-features --test
+perf --no-run`) from one tree: the before build has the six files of the fix put back,
+so the two differ in the fix alone. Nothing was compiled on the board.
+
+Method: `./perf-<build> --ignored --nocapture --exact <test> --test-threads=1`, one test
+at a time, 30 s apart, the builds alternated (before, after; then after, before; …).
+`perf_h_put_scan` ran 3 times with each build, `perf_h_gateway_points` and
+`perf_f_gateway` 6 times. The tests are in process and on loopback (ports from the
+kernel), so the board's Wi-Fi takes no part. The board's own broker service (0.3.0,
+mock of 50 points at 1 Hz) ran all the time and took 9.3–10.4 % of one core in every
+run; the figures below include that load on the board, not in the CPU of the test
+process. SoC 43–50 °C, `scaling_cur_freq` 1.5 GHz at every reading (the throttle flag
+of the firmware was not readable without root).
+
+`perf_h_put_scan` (Zenoh alone; the two builds give the same figures, as they must):
+
+| Subscribers on the session | Put by key string | Put on a declared publisher |
+|---|---|---|
+| 0 | 2.45–2.60 µs | 1.04–1.19 µs |
+| 1 000 | 237–241 µs | 1.04–1.10 µs |
+| 5 000 | 2.48–2.56 ms | 1.04–1.11 µs |
+| 10 000 | 5.14–5.22 ms | 1.04–1.11 µs |
+
+| Idle subscribers beside them on each receiving session | Put, delivered to the other session |
+|---|---|
+| 0 | 3.10–3.26 µs |
+| 255 | 3.09–3.21 µs |
+
+A subscriber costs each put by key string about 240 ns at 1 000 subscribers and about
+510 ns at 5 000 and 10 000 (the M4 Max: 30 ns at every count). So the scan is 8 times
+dearer on the A72 while it fits the caches and 17 times dearer past them; a plain put is
+11–12 times dearer. At 20 000 puts/s, 1 000 streams would need 4.8 s of CPU each second:
+more than the board has.
+
+`perf_h_gateway_points`, the idle streams (CPU = the whole test process in % of one
+core, 400 % = the board; ranges of the 6 runs):
+
+| Hot link | Streams | Before: CPU, samples/s, p99 | After: CPU, samples/s, p99 |
+|---|---|---|---|
+| `mockdev` (puts by key string) | 0 | 252–257 %, 13.9k–14.5k/s, 2.3–3.1 ms | 245–256 %, 13.2k–14.3k/s, 2.2–2.8 ms |
+| `mockdev` | 1 000 | 219–221 %, **3.4k–3.6k/s**, 2.5–2.8 ms | 250–256 %, 13.1k–14.3k/s, 2.3–3.4 ms |
+| `mockdev` | 5 000 | 216–218 %, **662–673/s**, 5.4–5.9 ms | 250–256 %, 13.0k–14.3k/s, 2.1–3.0 ms |
+| `mock` (declared publishers) | 0 | 56.1–58.4 %, 20.0k/s, 4.6–5.9 ms | 57.2–59.7 %, 20.0k/s, 4.4–6.5 ms |
+| `mock` | 1 000 | 58.7–61.9 %, 20.0k/s, 4.3–4.9 ms | 59.1–60.0 %, 20.0k/s, 4.3–7.9 ms |
+| `mock` | 5 000 | 66.8–69.3 %, 20.0k/s, 4.4–5.3 ms | 58.7–60.3 %, 20.0k/s, 4.6–5.6 ms |
+
+Opening the streams (the first 1 000; then 4 000 more):
+
+| Hot link | Before | After |
+|---|---|---|
+| `mockdev` | 31.8–35.0 s; 154–198 s | 16.0–17.3 s; 64.7–68.2 s |
+| `mock` | 22.6–24.0 s; 92.0–98.0 s (both builds) | |
+
+One gateway stream per hot point (1 000 streams on 16 sockets):
+
+| Hot link | Before: CPU, frames/s, p50 / p99 | After: CPU, frames/s, p50 / p99 |
+|---|---|---|
+| `mockdev` | 274–278 %, **2.6k–2.7k/s**, 1.6 / 3.4–3.6 ms (4 runs) | 264–270 %, **19.9k–20.0k/s**, 0.61–0.79 / 40.7–40.9 ms |
+| `mock` | 163–165 %, 20.0k/s, 0.87–0.91 / 41.0 ms | 162–166 %, 20.0k/s, 0.86–1.02 / 40.7–41.0 ms |
+
+`perf_f_gateway` (10 WebSockets, each a `subscribe` of the mock's whole tree, 100k
+frames/s; 6 runs of each build):
+
+| | Before | After |
+|---|---|---|
+| CPU | 259–262 % (mean 261 %) | 285–304 % (mean 297 %) |
+| p50 | 4.4–5.2 ms | 3.2–3.7 ms |
+| p95 | 12.3–14.6 ms | 8.7–11.5 ms |
+| p99 | 22.4–35.7 ms | 18.3–29.3 ms |
+| lost of 1M | 0, 0, 0, 0, 226, 1 346 | 0, 0, 92, 100, 201, 285 |
+
+Reading:
+
+- **What improved.** With the old build the idle streams of other points starve a
+  framework driver on this board: with 1 000 open streams the `mockdev` link gets a
+  quarter of its samples out, with 5 000 one in twenty, and with a stream per hot point
+  the gateway delivers 2.6k of 20k frames/s. With the fix the link's rate and CPU do not
+  depend on the open streams (the after rows are equal within the spread of the runs),
+  and the stream per point delivers every frame. The M4 Max showed this only as CPU
+  (30 % → 145 %) and at 5 000 streams; the board has no such reserve.
+- A stream opens in half the time (`mockdev`: 17 against 33 s for 1 000). It is still
+  slow: 16–24 ms a stream against the 10 ms of the per-user request limit, and the old
+  build's time grows with the streams already open (38–50 ms each for the last 4 000).
+- The `mock` link (declared publishers) never paid the scan. The old build's 8–10
+  points more CPU at 5 000 streams are gone too; no cause looked for.
+- **What the router hop costs.** In `perf_f_gateway` the fix takes 36 points more CPU
+  at 100k frames/s: about 3.6 µs for each delivered sample (the M4 Max: 0.5 µs), 14 %
+  more for this test, which is the worst case for the hop (every sample goes to 10
+  streams). That agrees with the microbench: 3.1–3.2 µs for a put delivered to another
+  session against 1.0–1.1 µs for a put with no subscriber. The latency did not get worse:
+  p50 and p95 are lower in every after run, p99 within the spread. The loss counts are a
+  few hundred of a million in both builds.
+- With per-point streams of the `mock` link the M4 Max showed 12 points more CPU after
+  the fix. The board shows none (163–165 % against 162–166 %).
+
+Seen in this run, not explained and not from the fix:
+
+- `mockdev` with 1 000 points at 20 Hz makes 13k–14.5k of its 20k samples/s at about
+  250 % CPU when nothing but the TCP client follows it, in both builds. With a gateway
+  stream per point the TCP client counts the full 20.0k/s. The framework driver's poll
+  of 1 000 points every 50 ms is at the board's limit; why the live phase gets the full
+  rate was not looked into.
+- The frame latency p99 of the per-point streams is 40.7–41.0 ms in every run that
+  delivers 20k frames/s, for both links and both builds (p95 2.4–5.8 ms): a fixed
+  40 ms wait on some frames, most likely a delayed TCP acknowledgement on the 16
+  loopback sockets. The M4 Max runs do not show it.
+- The before build's test panicked in 2 of its first 3 runs at the connect of the
+  live phase's sockets (`429 Too Many Requests`): after the 79 sockets with 5 000
+  streams were dropped the old build was still closing them. The test now tries a
+  refused connect again (`connect_again`); the later runs used that test in both builds.
+- One after run of `perf_f_gateway` printed `lost=0` with `lost_on_way=7393` (received
+  1 002 470 of 1 000 000 made): the window's edges, the split of `split_loss` is not
+  exact there.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 

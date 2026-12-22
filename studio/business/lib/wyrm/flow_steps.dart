@@ -6,7 +6,9 @@ import 'package:models/flow_block.dart';
 import 'package:models/flow_draft.dart';
 import 'package:models/flow_step.dart';
 import 'package:models/port_end.dart';
+import 'package:models/repeat_row.dart';
 
+import 'flow_each.dart';
 import 'mappers/block_cfg.dart';
 
 /// The pipeline a step reports into when its block names none.
@@ -40,7 +42,11 @@ final class FlowSteps extends Equatable {
 /// The steps of [flow] (ADR 0076): its `step` blocks, also inside the
 /// custom blocks it uses (`<instance>/<id>`, spec 06 0.2.24 inlining) and
 /// inside the block a `repeat` runs once per row (one step `<repeat>/<id>`
-/// for all its instances, spec 06 0.2.43), with what reports into them
+/// for all its instances, spec 06 0.2.43) and inside an instance made once
+/// per item (`each`, spec 06 0.2.47: one step `<instance>/<id>` for all its
+/// copies, each copy's own step `<instance>/<n>/<id>` kept beside it; a
+/// list without items makes no copy, so no step), with what reports into
+/// them
 /// (`step_report`, the `step` field of `invoke`/`set`, a custom block's
 /// input whose `to` is `<inner>.step`).
 ///
@@ -129,8 +135,12 @@ FlowSteps flowStepsOf(FlowDraft flow) {
             total: s.total,
             column: c,
             lane: lane,
-            repeated: s.repeat != null,
-            repeat: s.repeat ?? const IListConst([]),
+            repeated: s.repeat != null && s.each == null,
+            repeat: s.each == null
+                ? s.repeat ?? const IListConst([])
+                : const IListConst([]),
+            copies: s.each?.rowsOf(s.name) ?? const IListConst([]),
+            each: s.each?.path ?? const IListConst([]),
           ),
         );
       }
@@ -191,6 +201,7 @@ final class _Found {
     required this.stage,
     required this.total,
     required this.repeat,
+    required this.each,
   });
 
   final String node;
@@ -204,6 +215,34 @@ final class _Found {
   /// The `repeat` it is inside of, node by node ([FlowStep.repeat]); null
   /// when it is inside none.
   final IList<String>? repeat;
+
+  /// The instance with `each` it is inside of; null when it is inside
+  /// none. Its copies are one row of the pipeline, as a repeat's rows
+  /// are, so it wins over [repeat] (a repeat inside a copy).
+  final _Each? each;
+}
+
+/// An instance made once per item, while its block is inlined: where it
+/// is, and its list.
+final class _Each {
+  const _Each(this.path, this.node, this.items);
+
+  /// Node by node from the flow's own level ([FlowStep.each]).
+  final IList<String> path;
+
+  /// Its engine id (`m`, `a/m`): copy `n` is `<node>/<n>`.
+  final String node;
+  final IList<String> items;
+
+  /// The step [name] (found in the one inlined copy, `<node>/<rest>`) in
+  /// each copy: `<node>/<n>/<rest>`, with the copy's item as its label.
+  IList<RepeatRow> rowsOf(String name) {
+    final rest = name.substring(node.length);
+    return [
+      for (final (n, item) in items.indexed)
+        RepeatRow(row: n, step: '$node/$n$rest', label: item),
+    ].lock;
+  }
 }
 
 /// A block that reports into a step it names.
@@ -248,6 +287,7 @@ final class _Graph {
     required int depth,
     required List<String> path,
     IList<String>? repeat,
+    _Each? each,
   }) {
     _levels[prefix] = body;
     for (final b in body.blocks.values) {
@@ -260,6 +300,14 @@ final class _Graph {
           if (def == null || depth >= _maxDepth) {
             continue;
           }
+          // Made once per item: its block is inlined once here (the
+          // copies are alike), and each step found inside stands for all
+          // of them. An empty list makes no copy. A list inside a copy is
+          // refused by the engine: read as a plain instance.
+          final items = each == null ? eachOf(b)?.items : null;
+          if (items != null && items.isEmpty) {
+            continue;
+          }
           _instances[node] = def;
           _give(b, def, node, prefix);
           expand(
@@ -269,6 +317,9 @@ final class _Graph {
             depth: depth + 1,
             path: [...path, b.id],
             repeat: repeat,
+            each: items == null
+                ? each
+                : _Each([...path, b.id].lock, node, items),
           );
         case BoundaryType():
           continue;
@@ -289,6 +340,7 @@ final class _Graph {
             depth: depth + 1,
             path: [...path, b.id],
             repeat: [...path, b.id].lock,
+            each: each,
           );
           // The rows reach every node of the model through the repeat.
           for (final n in _into.keys.toList()) {
@@ -323,6 +375,7 @@ final class _Graph {
                 _ => null,
               },
               repeat: repeat,
+              each: each,
             ),
           );
         case EngineType(

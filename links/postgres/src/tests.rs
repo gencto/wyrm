@@ -32,7 +32,7 @@ fn params_are_checked() {
     let with = |k: &str, v: Value| {
         let mut c = cfg(5432);
         c.insert(k.into(), v);
-        Pg::check(&c).unwrap_err()
+        Pg::check(&c).unwrap_err().to_string()
     };
     // a null number is refused, not read as the default
     assert!(with("port", Value::Null).contains("port"));
@@ -249,4 +249,42 @@ fn data_errors_refuse_rows() {
     assert!(matches!(class("42P01"), TargetError::Fatal(_)));
     assert!(matches!(class("28P01"), TargetError::Fatal(_)));
     assert!(matches!(class("08006"), TargetError::Reconnect(_)));
+}
+
+/// The text an operator reads for each refusal.
+#[test]
+fn refusals_say_what_they_said() {
+    let said = |k: &str, v: Value| {
+        let mut c = cfg(5432);
+        match v {
+            Value::Null => c.remove(k),
+            v => c.insert(k.into(), v),
+        };
+        Pg::check(&c).unwrap_err().to_string()
+    };
+    assert_eq!(said("host", Value::Null), "params.host: the server");
+    assert_eq!(
+        said("database", Value::Null),
+        "params.database: the database"
+    );
+    assert_eq!(said("user", Value::Null), "params.user: the role");
+    assert_eq!(said("port", Value::UInt(0)), "params.port: 1 to 65535");
+    assert_eq!(
+        said("sslmode", Value::from("prefer")),
+        "params.sslmode: \"prefer\": require or disable"
+    );
+    assert_eq!(
+        said("host", Value::from("10.0.0.5")),
+        "params.sslmode: disable sends the password and the data in the clear; only to loopback, \
+         or with insecure_plaintext"
+    );
+    assert_eq!(
+        said("table", Value::from("a.b.c")),
+        "params.table: \"a.b.c\": name or schema.name, letters, digits and _"
+    );
+    assert_eq!(
+        said("create_table", Value::UInt(1)),
+        "params.create_table: expected true or false"
+    );
+    assert_eq!(said("oops", Value::UInt(1)), "params.oops: unknown");
 }

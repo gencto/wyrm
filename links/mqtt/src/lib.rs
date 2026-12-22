@@ -869,7 +869,7 @@ impl Driver for MqttDriver {
             lock(&t.shared)
                 .sp
                 .alive(&dev.group, &dev.edge, &dev.device)
-                .map_err(|e| DriverError::Device(e.into()))?;
+                .map_err(|e| DriverError::Device(e.to_string()))?;
         }
         Ok(())
     }
@@ -920,14 +920,15 @@ impl Driver for MqttDriver {
                     // Nothing received yet: no value, no error.
                     None => continue,
                     Some(body) => payload::decode(body, p.format, &p.pointer, p.kind)
-                        .map_err(DriverError::Point),
+                        .map_err(|e| DriverError::Point(e.to_string())),
                 },
                 (DevKind::Sparkplug, true) => {
                     match s.sp.alive(&dev.group, &dev.edge, &dev.device) {
-                        Err(e) => Err(DriverError::Device(e.into())),
+                        Err(e) => Err(DriverError::Device(e.to_string())),
                         Ok(()) => match s.sp.value(&dev.group, &dev.edge, &dev.device, &p.metric) {
                             None => continue,
-                            Some(v) => payload::coerce(v, p.kind).map_err(DriverError::Point),
+                            Some(v) => payload::coerce(v, p.kind)
+                                .map_err(|e| DriverError::Point(e.to_string())),
                         },
                     }
                 }
@@ -961,7 +962,8 @@ impl Driver for MqttDriver {
                         "metric points belong to sparkplug devices".into(),
                     ));
                 }
-                let body = payload::encode(v, p.format, &p.pointer).map_err(DriverError::Point)?;
+                let body = payload::encode(v, p.format, &p.pointer)
+                    .map_err(|e| DriverError::Point(e.to_string()))?;
                 t.publish(p.cmd_topic.clone(), p.qos, p.retain, body).await
             }
             DevKind::Sparkplug => {
@@ -973,11 +975,11 @@ impl Driver for MqttDriver {
                 let dt = {
                     let s = lock(&t.shared);
                     s.sp.alive(&dev.group, &dev.edge, &dev.device)
-                        .map_err(|e| DriverError::Device(e.into()))?;
+                        .map_err(|e| DriverError::Device(e.to_string()))?;
                     s.sp.datatype(&dev.group, &dev.edge, &dev.device, &p.metric)
                 };
-                let cmd =
-                    sparkplug::command(&p.metric, dt, v, now_ms()).map_err(DriverError::Point)?;
+                let cmd = sparkplug::command(&p.metric, dt, v, now_ms())
+                    .map_err(|e| DriverError::Point(e.to_string()))?;
                 // Sparkplug commands are QoS 0 and never retained.
                 t.publish(
                     sparkplug::cmd_topic(&dev.group, &dev.edge, &dev.device),

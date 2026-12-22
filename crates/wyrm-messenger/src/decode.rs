@@ -7,6 +7,7 @@ use wyrm_core::{Status, TypeCode, Value};
 use wyrm_link_api::AppError;
 
 use crate::api::Attachment;
+use crate::error::{FieldError, ModelError};
 use crate::model::{self, Map, MsgKind};
 
 fn invalid(msg: impl Into<String>) -> AppError {
@@ -45,9 +46,79 @@ pub(crate) fn named(m: Map) -> Result<(String, Map), DecodeError> {
     Ok((name, r.rest()))
 }
 
+/// A stored definition: its `name` and the rest, the fields of its form.
+#[derive(Debug)]
+pub(crate) struct Stored {
+    pub name: String,
+    pub fields: Map,
+}
+
+/// The text field `k` of a stored map taken out; absent, `null` and empty are refused.
+fn stored_text(r: &mut Record, k: &str) -> Result<String, FieldError> {
+    match r.opt::<FormText>(k) {
+        Ok(t) => t
+            .and_then(|t| t.0)
+            .ok_or_else(|| FieldError::Required(k.to_owned())),
+        Err(_) => Err(FieldError::Text(k.to_owned())),
+    }
+}
+
+/// A stored recipient, template or chat user (`what` names it in the error).
+pub(crate) fn stored(what: &'static str, v: &Value) -> Result<Stored, ModelError> {
+    let Value::Map(m) = v else {
+        return Err(ModelError::NotAMap(what));
+    };
+    let mut r = Record::of(m.clone());
+    let name = stored_text(&mut r, "name")?;
+    Ok(Stored {
+        name,
+        fields: r.rest(),
+    })
+}
+
+/// A stored bot, and the name of the platform it was made for.
+pub(crate) fn stored_bot(v: &Value) -> Result<(Stored, String), ModelError> {
+    let Value::Map(m) = v else {
+        return Err(ModelError::NotAMap("bot"));
+    };
+    let mut r = Record::of(m.clone());
+    let name = stored_text(&mut r, "name")?;
+    let platform = stored_text(&mut r, "kind")?;
+    Ok((
+        Stored {
+            name,
+            fields: r.rest(),
+        },
+        platform,
+    ))
+}
+
+/// The whole number `k` of a stored map; absent and `null` are `None`.
+pub(crate) fn whole<T>(m: &Map, k: &str) -> Result<Option<T>, FieldError>
+where
+    T: ArgValue,
+{
+    match field::<T>(m, k) {
+        Ok(n) => Ok(n),
+        Err(Fault::Int(e)) => Err(FieldError::Int(k.to_owned(), e)),
+        Err(_) => Err(FieldError::Whole(k.to_owned())),
+    }
+}
+
+wyrm_core::name_enum! {
+    /// A template send's own fields: no placeholder of a template may take their names.
+    pub(crate) enum SendField as "send field" without codec {
+        To => "to",
+        Update => "update",
+        Vars => "vars",
+    }
+}
+
 /// A send's `to` taken out: its recipients, empty when not given.
 pub(crate) fn to(r: &mut Record) -> Result<Vec<String>, DecodeError> {
-    Ok(r.opt::<TextList>("to")?.map(|l| l.0).unwrap_or_default())
+    Ok(r.opt::<TextList>(SendField::To.name())?
+        .map(|l| l.0)
+        .unwrap_or_default())
 }
 
 /// A template send's own fields taken out: `to`, `update` (a message to edit, by the
@@ -64,11 +135,11 @@ pub(crate) fn template_send(m: Map) -> Result<TemplateSend, DecodeError> {
     let mut r = Record::of(m);
     let to = to(&mut r)?;
     let update = r
-        .opt::<String>("update")
-        .map_err(|_e| DecodeError::new("update", Fault::Type("a name")))?
+        .opt::<String>(SendField::Update.name())
+        .map_err(|_e| DecodeError::new(SendField::Update.name(), Fault::Type("a name")))?
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty());
-    let vars: Option<Map> = r.opt("vars")?;
+    let vars: Option<Map> = r.opt(SendField::Vars.name())?;
     let mut values = r.rest();
     for (k, x) in vars.unwrap_or_default() {
         values.entry(k).or_insert(x);

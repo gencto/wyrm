@@ -13,6 +13,7 @@ import 'package:models/node_type.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/port_role.dart';
 import 'package:models/port_type.dart';
+import 'package:models/value_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../mappers/values.dart';
@@ -123,7 +124,7 @@ Decoded<NodeType> nodeTypeOf(Value m) {
               echo: boolean(p['echo']),
               scope: str(p['scope']),
               hint: _hintOf(p),
-              items: _itemsOf(p['items'], where: type, field: 'params[$i]'),
+              items: _itemsOf(p['items']),
               keysHint: _hintOf(p['keys']),
               valuesHint: _hintOf(p['values']),
               suggestions: texts(p['suggestions']).lock,
@@ -188,28 +189,20 @@ FieldHint? _hintOf(Value? m) {
 }
 
 /// `params[].items`: the keys of the entries of a list parameter.
-IList<ItemSpec> _itemsOf(
-  Value? v, {
-  required String where,
-  required String field,
-}) => [
+IList<ItemSpec> _itemsOf(Value? v) => [
   if (v case VArray(:final v))
-    for (final (j, it) in v.indexed)
+    for (final it in v)
       if (str(it['key']) case final key?)
         ItemSpec(
           key: key,
-          type: paramTypeOf(
-            it['type'],
-            where: where,
-            field: '$field.items[$j].type',
-          ),
           required: boolean(it['required']) ?? false,
           description: str(it['description']) ?? '',
           hint: _hintOf(it),
           choices: _texts(it['choices']).lock,
           groups: {
             if (it['groups'] case VMap(:final v))
-              for (final e in v.entries) e.key: _texts(e.value).lock,
+              for (final e in v.entries)
+                ?ValueKind.fromWire(e.key): _texts(e.value).lock,
           }.lock,
           noValue: _texts(it['no_value']).toISet(),
         ),

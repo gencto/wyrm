@@ -193,6 +193,17 @@ void main() {
       ),
     );
     testWidgets(
+      'a step of an instance with a list open to its copies, items as labels',
+      (t) => shoot(
+        t,
+        'flow_progress_popup_copies',
+        rolloutEditor(
+          FlowPipelineVm(run: rolloutCopies(), open: 'configure_brokers'),
+          open: true,
+        ),
+      ),
+    );
+    testWidgets(
       'the step of the selected block is marked',
       (t) => shoot(
         t,

@@ -17,6 +17,7 @@
 //! * **`update.json`** in `data_dir` is the state of one update: written by
 //!   the version that starts it, read by the new version and by the guard.
 
+use crate::stores::ControlStore;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -80,10 +81,11 @@ const DOMAIN_RELEASE: &[u8] = b"wyrmd-release-v1\n";
 const DOMAIN_INDEX: &[u8] = b"wyrmd-releases-v1\n";
 
 /// The WYRM release keys built into this binary (Ed25519 public keys, hex).
-/// Empty until the project has a release key: a broker then trusts only
-/// the keys of `updates.keys` in `wyrmd.json5`
-/// (`packaging/wyrmd/README.md` says how the key is made and pinned here).
-pub const RELEASE_KEYS: [&str; 0] = [];
+/// A broker trusts them beside the keys of `updates.keys` in `wyrmd.json5`
+/// (`packaging/wyrmd/README.md` says how a key is made, pinned here and
+/// replaced). The first key was pinned 2026-12-22.
+pub const RELEASE_KEYS: [&str; 1] =
+    ["1cbe45d12d6729697721230fc05fa81d6ed8755fc2265d0d7891b7fdc45eb458"];
 
 /// What a `wyrmd` binary is: told by `wyrmd release-info`, compared with a
 /// release before it is installed.
@@ -117,8 +119,14 @@ pub fn built() -> Identity {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         target: target(),
         schemas: BTreeMap::from([
-            ("registry".to_owned(), crate::registry::Registry::SCHEMA),
-            ("audit".to_owned(), crate::audit::AuditLog::SCHEMA),
+            (
+                ControlStore::Registry.name().to_owned(),
+                crate::registry::Registry::SCHEMA,
+            ),
+            (
+                ControlStore::Audit.name().to_owned(),
+                crate::audit::AuditLog::SCHEMA,
+            ),
         ]),
         replication: REPLICATION_PROTOCOL,
     }

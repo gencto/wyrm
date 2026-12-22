@@ -51,15 +51,15 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
+use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
-use wyrm_link_sdk::{ParamEnum, Params};
+use wyrm_link_sdk::{Args, ParamEnum, Params};
 
 /// The `http` link: the framework running [`HttpDriver`].
 pub type Http = Framework<HttpDriver>;
@@ -216,26 +216,32 @@ impl std::fmt::Debug for Conn {
     }
 }
 
-/// Headers a `headers` line may not set: framing, and credentials (they
-/// belong in secret params).
-const FORBIDDEN_HEADERS: &[&str] = &[
-    "host",
-    "content-length",
-    "transfer-encoding",
-    "connection",
-    "upgrade",
-    "te",
-    "trailer",
-    "keep-alive",
-    // content negotiation: a body the masker cannot see into
-    "range",
-    "if-range",
-    "accept-encoding",
-    "content-encoding",
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-];
+wyrm_core::name_enum! {
+    /// Headers a `headers` line may not set: framing, and credentials (they
+    /// belong in secret params).
+    enum ForbiddenHeader as "forbidden header" without codec {
+        Host => "host",
+        ContentLength => "content-length",
+        TransferEncoding => "transfer-encoding",
+        Connection => "connection",
+        Upgrade => "upgrade",
+        Te => "te",
+        Trailer => "trailer",
+        KeepAlive => "keep-alive",
+        // content negotiation: a body the masker cannot see into
+        Range => "range",
+        IfRange => "if-range",
+        AcceptEncoding => "accept-encoding",
+        ContentEncoding => "content-encoding",
+        Authorization => "authorization",
+        ProxyAuthorization => "proxy-authorization",
+        Cookie => "cookie",
+    }
+}
+
+fn forbidden(name: &str) -> bool {
+    ForbiddenHeader::from_name(name).is_some()
+}
 
 const MAX_HEADERS: usize = 32;
 
@@ -291,7 +297,7 @@ fn api_key_header(name: &str) -> wyrm_link_sdk::Result<HeaderName> {
     let h = HeaderName::from_bytes(name.as_bytes()).map_err(
         |hyper::header::InvalidHeaderName { .. }| bad("api_key_name", "not a header name"),
     )?;
-    if FORBIDDEN_HEADERS.contains(&h.as_str()) && h != hyper::header::AUTHORIZATION {
+    if forbidden(h.as_str()) && h != hyper::header::AUTHORIZATION {
         return Err(bad("api_key_name", "not this header"));
     }
     Ok(h)
@@ -338,10 +344,7 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
             let auth_sets = key_header.as_ref() == Some(&name)
                 || (name == hyper::header::AUTHORIZATION
                     && matches!(p.auth, Auth::Basic | Auth::Bearer));
-            if auth_sets
-                || (FORBIDDEN_HEADERS.contains(&name.as_str())
-                    && name != hyper::header::AUTHORIZATION)
-            {
+            if auth_sets || (forbidden(name.as_str()) && name != hyper::header::AUTHORIZATION) {
                 return Err(bad("secret_header_name", format!("not {name}")));
             }
             if p.secret_header_value.is_empty() {
@@ -386,7 +389,7 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
                 bad("headers", format!("line {}: not a header name", n + 1))
             },
         )?;
-        if FORBIDDEN_HEADERS.contains(&name.as_str()) || key_header.as_ref() == Some(&name) {
+        if forbidden(name.as_str()) || key_header.as_ref() == Some(&name) {
             return Err(bad(
                 "headers",
                 format!(
@@ -769,23 +772,30 @@ impl Params for Dev {
 
 // ---------- point ----------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
-pub enum ValueType {
-    Number,
-    Bool,
-    String,
+wyrm_core::name_enum! {
+    /// What a point's matches become. Declared by name once: a point's
+    /// `type` parameter and the `type` argument of `test_selector` are the
+    /// same set.
+    pub enum ValueType as "value type" without codec {
+        Number => "number",
+        Bool => "bool",
+        String => "string",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
-pub enum Aggregate {
-    /// Exactly one value must be found.
-    None,
-    First,
-    Sum,
-    Max,
-    Min,
-    Avg,
-    Count,
+wyrm_core::name_enum! {
+    /// How several matches become one value: a point's `aggregate`
+    /// parameter and the `aggregate` argument of `test_selector`.
+    pub enum Aggregate as "aggregate" without codec {
+        /// Exactly one value must be found.
+        None => "none",
+        First => "first",
+        Sum => "sum",
+        Max => "max",
+        Min => "min",
+        Avg => "avg",
+        Count => "count",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
@@ -803,10 +813,10 @@ pub struct PointParams {
         desc = "$.a.b, $.items[0].v, $.items[?(@.id==\"x\")].v, $.items[*].v"
     )]
     pub path: String,
-    #[param(name = "type", enum, default = "number", display = "Value type")]
+    #[param(name = "type", named, default = "number", display = "Value type")]
     pub vtype: ValueType,
     #[param(
-        enum,
+        named,
         default = "none",
         display = "Aggregate",
         desc = "several matches ([*], filters): none = exactly one value"
@@ -1202,22 +1212,30 @@ const SHOW_VALUE: usize = 2 * 1024;
 /// `test_selector`: a converted string `value` longer than this is cut.
 const SHOW_TEXT: usize = 8 * 1024;
 
-/// The only headers `try_request` shows when it masked the body (masked
-/// like it): any other may give the raw length, a range, a hash or a
-/// checksum of the raw body (`Content-Length`, `ETag`, `Digest`,
-/// `X-Checksum-*`, …). An allowlist: a denylist always misses one.
-const SAFE_HEADERS: &[&str] = &[
-    "content-type",
-    "date",
-    "cache-control",
-    "server",
-    "vary",
-    "retry-after",
-    "location",
-];
+wyrm_core::name_enum! {
+    /// The only headers `try_request` shows when it masked the body (masked
+    /// like it): any other may give the raw length, a range, a hash or a
+    /// checksum of the raw body (`Content-Length`, `ETag`, `Digest`,
+    /// `X-Checksum-*`, …). An allowlist: a denylist always misses one.
+    enum SafeHeader as "safe header" without codec {
+        ContentType => "content-type",
+        Date => "date",
+        CacheControl => "cache-control",
+        Server => "server",
+        Vary => "vary",
+        RetryAfter => "retry-after",
+        Location => "location",
+    }
+}
 
-/// Headers never shown by `try_request`.
-const HIDDEN_HEADERS: &[&str] = &["set-cookie", "set-cookie2", "authorization"];
+wyrm_core::name_enum! {
+    /// Headers never shown by `try_request`.
+    enum HiddenHeader as "hidden header" without codec {
+        SetCookie => "set-cookie",
+        SetCookie2 => "set-cookie2",
+        Authorization => "authorization",
+    }
+}
 
 /// What a secret in a shown text becomes.
 const HIDDEN: &str = "***";
@@ -1587,7 +1605,7 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     let prep = t.client.prep.clone();
     // Cookies, and any header named like one that carries our credentials.
     let hidden = |n: &str| {
-        HIDDEN_HEADERS.contains(&n)
+        HiddenHeader::from_name(n).is_some()
             || prep
                 .headers
                 .iter()
@@ -1671,7 +1689,7 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     let mut hidden_headers = 0u64;
     if masked {
         headers.retain(|k, _| {
-            let keep = SAFE_HEADERS.contains(&k.as_str());
+            let keep = SafeHeader::from_name(k.as_str()).is_some();
             hidden_headers += u64::from(!keep);
             keep
         });
@@ -1690,32 +1708,34 @@ async fn try_request(t: &mut Transport, dev: &Dev) -> Result<Value, LinkError> {
     ])))
 }
 
-fn arg_enum<E: ParamEnum>(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-) -> Result<Option<E>, LinkError> {
-    match args.get(name) {
-        None => Ok(None),
-        Some(Value::Str(s)) if s.is_empty() => Ok(None),
-        Some(Value::Str(s)) => E::from_name(s)
-            .map(Some)
-            .ok_or_else(|| bad(name, format!("unknown {s}"))),
-        Some(_) => Err(bad(name, "expected a name")),
-    }
+/// `test_selector {path, type?, aggregate?}`. The two choices are the sets
+/// of a point's parameters: they come as their names, and an empty text (a
+/// form's empty field) is not given.
+#[derive(Args)]
+struct TestSelector {
+    #[param(
+        display = "JSON path",
+        desc = "against the last JSON reply of this device"
+    )]
+    path: String,
+    #[param(
+        name = "type",
+        nonempty,
+        choice,
+        display = "Value type",
+        desc = "also convert the matches to one value"
+    )]
+    vtype: Option<ValueType>,
+    #[param(nonempty, choice, display = "Aggregate")]
+    aggregate: Option<Aggregate>,
 }
 
-fn test_selector(
-    t: &Transport,
-    dev: &Dev,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let path = match args.get("path") {
-        Some(Value::Str(s)) => s.clone(),
-        _ => return Err(bad("path", "required")),
-    };
+fn test_selector(t: &Transport, dev: &Dev, args: Value) -> Result<Value, LinkError> {
+    let a = TestSelector::decode(args)?;
+    let path = a.path;
     let sel = Selector::parse(&path).map_err(|e| bad("path", e))?;
-    let vtype: Option<ValueType> = arg_enum(args, "type")?;
-    let aggregate: Aggregate = arg_enum(args, "aggregate")?.unwrap_or(Aggregate::None);
+    let vtype = a.vtype;
+    let aggregate = a.aggregate.unwrap_or(Aggregate::None);
     let kept = t.last(&dev.req.key()).ok_or_else(|| {
         LinkError::new(
             Status::NotFound,
@@ -1960,11 +1980,6 @@ impl Driver for HttpDriver {
         if level != Level::Device {
             return Vec::new();
         }
-        let enum_param = |display: &str, names: &[&str]| {
-            ParamMeta::of(TypeCode::String)
-                .enum_values(names.iter().copied())
-                .display(display)
-        };
         vec![
             (
                 "try_request",
@@ -1976,24 +1991,11 @@ impl Driver for HttpDriver {
             ),
             (
                 "test_selector",
-                ActionMeta::new()
+                TestSelector::action()
                     .level(Perm::Config)
                     .display("Test selector")
                     .timeout_ms(5_000)
-                    .result(ActionResult::Type(TypeCode::Map))
-                    .param(
-                        "path",
-                        ParamMeta::of(TypeCode::String)
-                            .display("JSON path")
-                            .description("against the last JSON reply of this device")
-                            .required(true),
-                    )
-                    .param(
-                        "type",
-                        enum_param("Value type", ValueType::NAMES)
-                            .description("also convert the matches to one value"),
-                    )
-                    .param("aggregate", enum_param("Aggregate", Aggregate::NAMES)),
+                    .result(ActionResult::Type(TypeCode::Map)),
             ),
         ]
     }
@@ -2005,20 +2007,15 @@ impl Driver for HttpDriver {
         action: &str,
         args: &Value,
     ) -> Result<Value, LinkError> {
-        let empty = BTreeMap::new();
-        let args = match args {
-            Value::Map(m) => m,
-            _ => &empty,
-        };
         match (target, action) {
             (Target::Device { dev, .. }, "try_request") => try_request(t, dev).await,
-            (Target::Device { dev, .. }, "test_selector") => test_selector(t, dev, args),
+            (Target::Device { dev, .. }, "test_selector") => test_selector(t, dev, args.clone()),
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[client::RECONNECTS, client::REDIRECTS];
+    const DIAG_EXTRA: Counters = Counters::of::<client::Diag>();
     const FOLDERS: bool = true;
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {

@@ -10,7 +10,7 @@
 //! Every `~meta`, `~set` and `~act` reply carries `attachment.status`; errors
 //! are normal replies with `status ≥ 0x20`, never `reply_err`.
 
-use crate::auth::{Caller, Verifier};
+use crate::auth::{Caller, Denied, Verifier};
 use crate::ctx::LinkCtx;
 use crate::error::{LinkError, Result};
 use crate::link::{kind, Conf, Fut, Kind, Link, ReplySink, Running, SinkItem};
@@ -245,6 +245,13 @@ impl<L: Link> LinkHandle<L> {
         self.h.set_trust(admin_keys, limited);
     }
 
+    /// Trust no key until the next [`set_trust`](Self::set_trust): a request with a token is
+    /// refused `busy` meanwhile, whatever the token (a process link while its broker is away
+    /// and until the `hello` after it). Requests without a token are served as ever.
+    pub fn withhold_trust(&self) {
+        self.h.withhold_trust();
+    }
+
     pub async fn reconfigure(&self, cfg: L::Config) -> Result<()> {
         self.h.reconfigure(Box::new(cfg)).await
     }
@@ -285,6 +292,11 @@ impl Handle {
         limited: Vec<crate::auth::LimitedKey>,
     ) {
         self.verifier.set_trust(admin_keys, limited);
+    }
+
+    /// [`LinkHandle::withhold_trust`].
+    pub(crate) fn withhold_trust(&self) {
+        self.verifier.withhold();
     }
 
     async fn reconfigure(&self, cfg: Conf) -> Result<()> {
@@ -1299,10 +1311,12 @@ impl Shared {
                 claims: Some(claims),
                 signer,
             }),
+            // no verdict on the token: the caller is told to try again
+            Err(reason @ Denied::Away) => Err(LinkError::new(reason.status(), reason.reason())),
             Err(reason) => {
                 debug!(?reason, key = %q.key_expr(), "ptok rejected");
                 Err(LinkError::quiet(
-                    Status::PermissionDenied,
+                    reason.status(),
                     format!("{}: {}", q.key_expr(), reason.reason()),
                 ))
             }

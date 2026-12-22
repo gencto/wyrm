@@ -1,6 +1,7 @@
 //! `~meta` — node metadata. Spec: 02-meta.
 
 use crate::codec::canonical_str_order;
+use crate::decode::borrowed;
 use crate::named::OrUnknown;
 use crate::value::{encode_str_map, Value};
 use minicbor::data::Type;
@@ -672,6 +673,29 @@ impl NodeMeta {
 
     pub fn attr_value(&self, key: &str) -> Option<&Value> {
         self.attr.as_ref()?.get(key)
+    }
+
+    /// `cfg.restricted` is `true`: reading the node's `~meta` needs a `ptok`
+    /// with `list` (spec 02). Anything else, also a value of another type,
+    /// is not restricted.
+    pub fn restricted(&self) -> bool {
+        self.cfg_value("restricted").and_then(borrowed::flag) == Some(true)
+    }
+
+    /// `attr.display` when it is a text: the name a list shows.
+    pub fn display_name(&self) -> Option<&str> {
+        self.attr_value("display").and_then(borrowed::text)
+    }
+
+    /// `attr.tag` holds `tag`: as its one text, or as one text of its list.
+    pub fn has_tag(&self, tag: &str) -> bool {
+        let Some(v) = self.attr_value("tag") else {
+            return false;
+        };
+        match borrowed::items(v) {
+            Some(tags) => tags.iter().any(|t| borrowed::text(t) == Some(tag)),
+            None => borrowed::text(v) == Some(tag),
+        }
     }
 }
 

@@ -31,6 +31,7 @@ wyrm-link-api.workspace = true
 wyrm-dql.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 # RFC 3339 instants in attributes; never the OS clock or zone.
 jiff = { workspace = true, features = ["std"] }
 wyrm-link-guest = { workspace = true, optional = true }

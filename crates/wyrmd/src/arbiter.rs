@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
+use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::Value;
 
 /// Longest lease a broker may ask for, and how long a started arbiter
@@ -114,15 +115,25 @@ impl Lease {
     }
 }
 
+wyrm_core::name_enum! {
+    /// The `state` of an answer on the wire, one name per [`Answer`].
+    enum AnswerState as "arbiter answer state" without codec {
+        Granted => "granted",
+        Held => "held",
+        Recovering => "recovering",
+        Released => "released",
+    }
+}
+
 fn answer_value(a: &Answer) -> Value {
     let (state, holder, left) = match a {
-        Answer::Granted { left } => ("granted", None, *left),
-        Answer::Held { holder, left } => ("held", Some(holder.clone()), *left),
-        Answer::Recovering { left } => ("recovering", None, *left),
-        Answer::Released => ("released", None, Duration::ZERO),
+        Answer::Granted { left } => (AnswerState::Granted, None, *left),
+        Answer::Held { holder, left } => (AnswerState::Held, Some(holder.clone()), *left),
+        Answer::Recovering { left } => (AnswerState::Recovering, None, *left),
+        Answer::Released => (AnswerState::Released, None, Duration::ZERO),
     };
     let mut m = BTreeMap::from([
-        ("state".to_owned(), Value::from(state)),
+        ("state".to_owned(), Value::from(state.name())),
         ("left_ms".to_owned(), Value::UInt(left.as_millis() as u64)),
     ]);
     if let Some(h) = holder {
@@ -132,24 +143,20 @@ fn answer_value(a: &Answer) -> Value {
 }
 
 fn parse_answer(v: Value) -> Option<Answer> {
-    let Value::Map(mut m) = v else { return None };
-    let Some(Value::UInt(ms)) = m.remove("left_ms") else {
-        return None;
-    };
-    let left = Duration::from_millis(ms);
-    match m.remove("state") {
-        Some(Value::Str(s)) => match s.as_str() {
-            "granted" => Some(Answer::Granted { left }),
-            "held" => match m.remove("holder") {
-                Some(Value::Str(holder)) => Some(Answer::Held { holder, left }),
-                _ => None,
-            },
-            "recovering" => Some(Answer::Recovering { left }),
-            "released" => Some(Answer::Released),
-            _ => None,
+    read_answer(Record::new(v).ok()?).ok()
+}
+
+fn read_answer(mut r: Record) -> Result<Answer, DecodeError> {
+    let left = Duration::from_millis(r.req("left_ms")?);
+    Ok(match r.req_with("state", decode::by_name::<AnswerState>)? {
+        AnswerState::Granted => Answer::Granted { left },
+        AnswerState::Held => Answer::Held {
+            holder: r.req("holder")?,
+            left,
         },
-        _ => None,
-    }
+        AnswerState::Recovering => Answer::Recovering { left },
+        AnswerState::Released => Answer::Released,
+    })
 }
 
 fn request_value(op: &str, holder: &str, ttl: Duration) -> Value {
@@ -162,18 +169,21 @@ fn request_value(op: &str, holder: &str, ttl: Duration) -> Value {
 
 /// `(op, holder, ttl)` of a request.
 fn parse_request(v: Value) -> Option<(String, String, Duration)> {
-    let Value::Map(mut m) = v else { return None };
-    let (Some(Value::Str(op)), Some(Value::Str(holder)), Some(Value::UInt(ttl))) =
-        (m.remove("op"), m.remove("holder"), m.remove("ttl_ms"))
-    else {
-        return None;
-    };
+    let (op, holder, ttl) = read_request(Record::new(v).ok()?).ok()?;
     let ok = !holder.is_empty()
         && holder.len() <= MAX_HOLDER
         && holder
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-');
-    ok.then(|| (op, holder, Duration::from_millis(ttl)))
+    ok.then_some((op, holder, ttl))
+}
+
+fn read_request(mut r: Record) -> Result<(String, String, Duration), DecodeError> {
+    Ok((
+        r.req("op")?,
+        r.req("holder")?,
+        Duration::from_millis(r.req("ttl_ms")?),
+    ))
 }
 
 /// A frame that was not read or written.

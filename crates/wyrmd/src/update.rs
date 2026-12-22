@@ -10,9 +10,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-use wyrm_admin::control::broker_update::{guard_fresh, stage, ORDER_PART, STATE_STORES};
+use wyrm_admin::control::broker_update::{guard_fresh, stage, ORDER_PART};
 use wyrm_admin::release::{self, Identity, Layout, UpdateFile};
+use wyrm_admin::stores::ControlStore;
 use wyrm_admin::{UpdateConfig, UpdateMode};
+use wyrm_core::decode::{DecodeError, Record};
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
 use wyrm_core::Value;
 use zenoh::Session;
@@ -153,7 +155,7 @@ pub fn check_channel(url: &str) -> Result<(), ChannelError> {
     if u.url.path.is_empty() {
         return Err(ChannelError::Form);
     }
-    if !u.tls && !matches!(u.host().text().as_str(), "127.0.0.1" | "localhost" | "::1") {
+    if !u.tls && !u.host().is_local() {
         return Err(ChannelError::Form);
     }
     Ok(())
@@ -214,11 +216,11 @@ pub struct TestBuild {
 pub fn identity(test: Option<&TestBuild>) -> Identity {
     let mut id = release::built();
     id.schemas.insert(
-        "users".to_owned(),
+        ControlStore::Users.name().to_owned(),
         <wyrm_gateway::users::UserDb as wyrm_state::State>::SCHEMA,
     );
     id.schemas.insert(
-        "flows".to_owned(),
+        ControlStore::Flows.name().to_owned(),
         <wyrm_flow::store::FlowStore as wyrm_state::State>::SCHEMA,
     );
     if let Some(t) = test {
@@ -239,17 +241,26 @@ pub fn identity(test: Option<&TestBuild>) -> Identity {
 pub fn check_state(dir: &Path) -> Result<Vec<String>, StateCheckError> {
     use wyrm_state::Store;
     let mut done = Vec::new();
-    for (store, key_file) in STATE_STORES {
+    for which in ControlStore::COPIED {
+        let store = which.dir();
         let at = dir.join(store);
         if !at.is_dir() {
             continue;
         }
-        let key = crate::read_key(&dir.join(key_file))?;
-        let lsn = match store {
-            "state" => Store::<wyrm_admin::registry::Registry>::open(&at, &key).map(|s| s.lsn()),
-            "audit" => Store::<wyrm_admin::audit::AuditLog>::open(&at, &key).map(|s| s.lsn()),
-            "flows/state" => Store::<wyrm_flow::store::FlowStore>::open(&at, &key).map(|s| s.lsn()),
-            _ => Store::<wyrm_gateway::users::UserDb>::open(&at, &key).map(|s| s.lsn()),
+        let key = crate::read_key(&dir.join(which.key_file()))?;
+        let lsn = match which {
+            ControlStore::Registry => {
+                Store::<wyrm_admin::registry::Registry>::open(&at, &key).map(|s| s.lsn())
+            }
+            ControlStore::Audit => {
+                Store::<wyrm_admin::audit::AuditLog>::open(&at, &key).map(|s| s.lsn())
+            }
+            ControlStore::Flows => {
+                Store::<wyrm_flow::store::FlowStore>::open(&at, &key).map(|s| s.lsn())
+            }
+            ControlStore::Users => {
+                Store::<wyrm_gateway::users::UserDb>::open(&at, &key).map(|s| s.lsn())
+            }
         }
         .map_err(|source| StateCheckError::Store { store, source })?;
         done.push(format!("{store}: {lsn} records"));
@@ -405,11 +416,37 @@ pub async fn standby_trial(data_dir: &Path, exe: &Path) {
     }
 }
 
-fn map_get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
-    match v {
-        Value::Map(m) => m.get(k),
-        _ => None,
-    }
+/// The update the active orders of this standby: `order` of its answer to
+/// `update/<version>/<state>/<to>`.
+struct Order {
+    version: String,
+    /// The release document and its signature; `None`: absent or of another type.
+    release: Option<Vec<u8>>,
+    signature: Option<String>,
+}
+
+/// The order of an answer; `Ok(None)`: the answer names none. An order
+/// without a version is refused.
+fn parse_order(answer: Value) -> Result<Option<Order>, StandbyUpdateError> {
+    let Ok(mut answer) = Record::new(answer) else {
+        return Ok(None);
+    };
+    // an `order` that is there, `null` too, is an order: without a version it is refused
+    let Some(order) = answer.present("order") else {
+        return Ok(None);
+    };
+    let no_version = |_no_text: DecodeError| StandbyUpdateError::NoVersion;
+    let mut r = Record::at("order", order).map_err(no_version)?;
+    Ok(Some(Order {
+        version: r.req("version").map_err(no_version)?,
+        release: r.opt("release").ok().flatten(),
+        signature: r.opt("signature").ok().flatten(),
+    }))
+}
+
+/// The bytes of one part of the archive (`{data}`).
+fn parse_part(answer: Value) -> Option<Vec<u8>> {
+    Record::new(answer).ok()?.req("data").ok()
 }
 
 /// One poll of a standby for its own update: it tells the active what it
@@ -432,18 +469,16 @@ pub async fn standby_poll(
     let answer = crate::standby::ask(session, &key)
         .await
         .map_err(no_answer)?;
-    let Some(order) = map_get(&answer, "order") else {
+    let Some(order) = parse_order(answer)? else {
         return Ok(false);
     };
-    let Some(Value::Str(version)) = map_get(order, "version") else {
-        return Err(StandbyUpdateError::NoVersion);
-    };
+    let version = &order.version;
     release::check_version(version)?;
     // an order this host refused or rolled back is not tried again
     if file.is_some_and(|u| &u.to == version && u.state != release::UpdateState::Confirmed) {
         return Ok(false);
     }
-    match standby_apply(session, prefix, cfg, order, version).await {
+    match standby_apply(session, prefix, cfg, &order).await {
         Ok(()) => Ok(true),
         Err(e) => {
             tracing::warn!(version = %version, "broker update: the standby refuses it: {e}");
@@ -468,9 +503,9 @@ async fn standby_apply(
     session: &Session,
     prefix: &str,
     cfg: &Config,
-    order: &Value,
-    version: &str,
+    order: &Order,
 ) -> Result<(), StandbyUpdateError> {
+    let version = order.version.as_str();
     let me = release::identity();
     if cfg.updates.mode != UpdateMode::SelfUpdate {
         return Err(StandbyUpdateError::NotSelf);
@@ -481,9 +516,7 @@ async fn standby_apply(
     if !guard_fresh(release::guard_stamp(&cfg.data_dir), started) {
         return Err(StandbyUpdateError::NoGuard);
     }
-    let (Some(Value::Bytes(doc)), Some(Value::Str(signature))) =
-        (map_get(order, "release"), map_get(order, "signature"))
-    else {
+    let (Some(doc), Some(signature)) = (&order.release, &order.signature) else {
         return Err(StandbyUpdateError::NoRelease);
     };
     // under this host's own pinned keys: the active is not trusted for it
@@ -523,13 +556,13 @@ async fn standby_apply(
             let part = crate::standby::ask(session, &key)
                 .await
                 .map_err(no_answer)?;
-            let Some(Value::Bytes(data)) = map_get(&part, "data") else {
+            let Some(data) = parse_part(part) else {
                 return Err(StandbyUpdateError::NoArchive);
             };
             if data.is_empty() || offset + data.len() as u64 > asset.size {
                 return Err(StandbyUpdateError::OtherArchive);
             }
-            out.write_all(data).map_err(StandbyUpdateError::Write)?;
+            out.write_all(&data).map_err(StandbyUpdateError::Write)?;
             offset += data.len() as u64;
         }
         out.sync_all().map_err(StandbyUpdateError::Write)?;

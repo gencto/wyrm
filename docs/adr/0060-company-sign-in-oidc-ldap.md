@@ -87,7 +87,7 @@ Identity is turned into roles in one place, the gateway, which already mints a `
 
 ### 5. What clients are told
 
-`GET /api/info` gains `sign_in: [{id, kind, label, icon: "microsoft" | "google" | "keycloak" | "generic" | "directory"}], local: "on" | "admins_only" | "off"`. No issuer, client id or server address is shown before login. The gateway's own OAuth sign-in page (`/oauth/authorize`, used by `/mcp` clients) shows the same buttons. A connector user signs in with the company account, and the consent page that follows is unchanged.
+`GET /api/info` gains `sign_in: [{id, kind, label, icon: "microsoft" | "google" | "keycloak" | "generic" | "directory", reauth_days}], local: "on" | "admins_only" | "off"` (`reauth_days` since the amendment of 2026-12-22). No issuer, client id or server address is shown before login. The gateway's own OAuth sign-in page (`/oauth/authorize`, used by `/mcp` clients) shows the same buttons. A connector user signs in with the company account, and the consent page that follows is unchanged.
 
 ### 6. Configuration
 
@@ -196,3 +196,8 @@ The live run of 2026-12-07 (Keycloak and OpenLDAP) found five gaps; the owner as
 - **Group names.** Studio shows an LDAP group by the value of its first RDN (`cn=OT-Engineers,ou=Groups,…` → `OT-Engineers`) in *Test with a user*, *Check a person*, the access requests and the no-role panel; the full DNs are in the tooltip. Names that are not DNs are shown as they are.
 - **Where the roles come from.** `GET /api/me` of a company account adds `source`, `source_label`, `groups`, `group_roles` and `by_hand` (`role`, `by`, `at`, `until`), as `GET /api/users/<name>` gives them; a local account gets none of them. The Welcome says "`<roles>` from your groups in `<method>`" and one line per role by hand. MCP `whoami` does not carry them.
 - **Find on this network.** Picking a found gateway (or trusting its CA) closes the list, so the full form with the company buttons shows (`unlock-discover.md` §4).
+
+## Amendment 4 (2026-12-22): `reauth_days` in `/api/info`
+
+- **Each row of `/api/info` `sign_in[]` carries the method's `reauth_days`** (#269): the days a device key of that method's people lasts before a full sign-in, which the gateway counts in place of `devices.password_every_days` (§3.5). A client had only the local accounts' number and showed it to company accounts too. It is a policy number, as `devices.password_every_days` in the same answer; the row still names no issuer, client id, server address, claim or group.
+- **Clients.** A row without `reauth_days` comes from an older gateway: the client names no number of days for that method's people. A client reads a `kind` it does not know as an unknown kind and does not offer that method; the other rows still decode (`SignInOption` in `dart/wyrm_client`).

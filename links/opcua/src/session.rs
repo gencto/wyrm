@@ -16,9 +16,9 @@ use opcua::client::{
     Client, ClientBuilder, IdentityToken, MonitoredItem, Session, SessionPollResult,
     SubscriptionActivity, SubscriptionCallbacks,
 };
-use opcua::crypto::{PrivateKey, SecurityPolicy, X509};
+use opcua::crypto::{CertificateValidationContext, PrivateKey, SecurityPolicy, X509};
 use opcua::types::{
-    AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask, DataChangeFilter,
+    AttributeId, BrowseDescription, BrowseDirection, BrowseResultMaskFlags, DataChangeFilter,
     DataChangeTrigger, DataValue, EndpointDescription, ExtensionObject, MessageSecurityMode,
     MonitoredItemCreateRequest, MonitoringMode, MonitoringParameters, NamespaceMap, NodeClass,
     NodeId, ReadValueId, ReferenceTypeId, StatusChangeNotification, StatusCode, SubStatusCode,
@@ -114,23 +114,77 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// Why an endpoint URL is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EndpointError {
+    #[error("not a URL: {0}")]
+    NotAUrl(url::ParseError),
+    #[error("expected opc.tcp://host:port/path")]
+    Scheme,
+    #[error("no host")]
+    NoHost,
+    #[error("user info (user@host) is not allowed")]
+    UserInfo,
+    #[error("a query or fragment is not allowed")]
+    QueryOrFragment,
+}
+
+/// The user identities that are sent to a server, by the names the errors
+/// use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    Username,
+    Certificate,
+}
+
+impl std::fmt::Display for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Sent::Username => "username",
+            Sent::Certificate => "certificate",
+        })
+    }
+}
+
+/// Why a user identity is not sent on an endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum IdentityError {
+    #[error(
+        "identity {identity} to {host} needs security mode sign or sign_and_encrypt (only \
+         loopback takes a user identity without one)"
+    )]
+    NoSecurity { identity: Sent, host: String },
+    #[error("the endpoint has no {0} user token")]
+    NoToken(Sent),
+    #[error(
+        "the server's {0} token policy has security policy None: on a sign-only channel the \
+         token would travel unprotected; use security mode sign_and_encrypt"
+    )]
+    PolicyNone(Sent),
+    #[error(
+        "the server's {identity} token policy {uri} is deprecated or unknown; use security \
+         mode sign_and_encrypt"
+    )]
+    PolicyWeak { identity: Sent, uri: String },
+}
+
 /// Parse an endpoint URL with the parser the library connects with
 /// (`url::Url`, host from `host_str`), so that the host checked here is the
 /// host it connects to. Refused: another scheme than `opc.tcp`, no host,
 /// user info (`opc.tcp://127.0.0.1@evil/`), a query or a fragment.
-pub fn parse_endpoint(s: &str) -> Result<url::Url, String> {
-    let u = url::Url::parse(s).map_err(|e| format!("not a URL: {e}"))?;
+pub fn parse_endpoint(s: &str) -> Result<url::Url, EndpointError> {
+    let u = url::Url::parse(s).map_err(EndpointError::NotAUrl)?;
     if u.scheme() != "opc.tcp" {
-        return Err("expected opc.tcp://host:port/path".into());
+        return Err(EndpointError::Scheme);
     }
     if u.host_str().is_none_or(str::is_empty) {
-        return Err("no host".into());
+        return Err(EndpointError::NoHost);
     }
     if !u.username().is_empty() || u.password().is_some() {
-        return Err("user info (user@host) is not allowed".into());
+        return Err(EndpointError::UserInfo);
     }
     if u.query().is_some() || u.fragment().is_some() {
-        return Err("a query or fragment is not allowed".into());
+        return Err(EndpointError::QueryOrFragment);
     }
     Ok(u)
 }
@@ -172,19 +226,19 @@ pub fn is_loopback(url: &str) -> bool {
 /// description of GetEndpoints, which arrives before any trusted channel: a
 /// man in the middle could name its own certificate and get the password
 /// (or a signature with the user's key). Loopback is the exception.
-pub fn identity_allowed(identity: Identity, mode: Mode, url: &str) -> Result<(), String> {
-    if identity == Identity::Anonymous || mode != Mode::None || is_loopback(url) {
+pub fn identity_allowed(identity: Identity, mode: Mode, url: &str) -> Result<(), IdentityError> {
+    let identity = match identity {
+        Identity::Anonymous => return Ok(()),
+        Identity::Username => Sent::Username,
+        Identity::Certificate => Sent::Certificate,
+    };
+    if mode != Mode::None || is_loopback(url) {
         return Ok(());
     }
-    Err(format!(
-        "identity {} to {} needs security mode sign or sign_and_encrypt (only loopback \
-         takes a user identity without one)",
-        match identity {
-            Identity::Username => "username",
-            _ => "certificate",
-        },
-        host_of(url)
-    ))
+    Err(IdentityError::NoSecurity {
+        identity,
+        host: host_of(url),
+    })
 }
 
 /// How a user identity travels on the chosen endpoint: the token policy
@@ -206,14 +260,14 @@ pub fn token_policy_allowed(
     mode: Mode,
     url: &str,
     ep: &EndpointDescription,
-) -> Result<(), String> {
+) -> Result<(), IdentityError> {
     let (ty, name) = match identity {
         Identity::Anonymous => return Ok(()),
-        Identity::Username => (UserTokenType::UserName, "username"),
-        Identity::Certificate => (UserTokenType::Certificate, "certificate"),
+        Identity::Username => (UserTokenType::UserName, Sent::Username),
+        Identity::Certificate => (UserTokenType::Certificate, Sent::Certificate),
     };
     let Some(policy) = ep.find_policy(ty) else {
-        return Err(format!("the endpoint has no {name} user token"));
+        return Err(IdentityError::NoToken(name));
     };
     if mode != Mode::Sign || is_loopback(url) {
         return Ok(());
@@ -226,22 +280,20 @@ pub fn token_policy_allowed(
         SecurityPolicy::Basic256Sha256
         | SecurityPolicy::Aes128Sha256RsaOaep
         | SecurityPolicy::Aes256Sha256RsaPss => Ok(()),
-        SecurityPolicy::None => Err(format!(
-            "the server's {name} token policy has security policy None: on a sign-only \
-             channel the token would travel unprotected; use security mode sign_and_encrypt"
-        )),
-        _ => Err(format!(
-            "the server's {name} token policy {uri} is deprecated or unknown; use security \
-             mode sign_and_encrypt"
-        )),
+        SecurityPolicy::None => Err(IdentityError::PolicyNone(name)),
+        _ => Err(IdentityError::PolicyWeak {
+            identity: name,
+            uri: uri.to_owned(),
+        }),
     }
 }
 
 /// Write the channel's policy into user token policies with an empty
 /// security policy URI. Part 4 (7.41) says empty means the channel's
-/// policy; async-opcua 0.19 reads it so for passwords but as None for
-/// X.509 tokens, which it then sends without a signature. A channel
-/// without security keeps empty URIs.
+/// policy. async-opcua reads it so since 0.20 (0.19 took None for X.509
+/// tokens and sent them without a signature); the link's own check of the
+/// token policy reads the URI as written here. A channel without security
+/// keeps empty URIs.
 pub fn fill_token_policies(ep: &mut EndpointDescription, channel: SecurityPolicy) {
     if channel == SecurityPolicy::None {
         return;
@@ -272,6 +324,11 @@ fn mode_of(m: Mode) -> MessageSecurityMode {
 
 fn transport(e: impl std::fmt::Display) -> DriverError {
     DriverError::Transport(e.to_string())
+}
+
+/// A value that does not convert fails its point.
+fn point_err(e: conv::ConvError) -> DriverError {
+    DriverError::Point(e.to_string())
 }
 
 /// Why an open failed, for the connection's `error` leaf. On a secured
@@ -430,6 +487,22 @@ impl ClientSession {
                     .trust_server_certs(false);
             }
         }
+        // A channel without security checks no certificate. Since 0.20 the
+        // library checks the server's before it protects a user token with
+        // it on such a channel; `identity_allowed` lets a user identity onto
+        // one only to this host, where the certificate is taken as before.
+        // A pin or trust on first use still decides.
+        if p.security_mode == Mode::None
+            && is_loopback(&p.endpoint)
+            && p.server_cert_pem.is_empty()
+            && !p.trust_on_first_use
+        {
+            b = b.certificate_validator(
+                |_: &X509,
+                 _: &CertificateValidationContext<'_>|
+                 -> Result<(), opcua::types::Error> { Ok(()) },
+            );
+        }
         let mut client = b.client().map_err(|e| transport(e.join("; ")))?;
         let id = identity(conn)?;
 
@@ -440,8 +513,8 @@ impl ClientSession {
             .get_server_endpoints_from_url(p.endpoint.as_str())
             .await
             .map_err(|e| transport(open_error(e.status(), conn, prep.as_ref(), None)))?;
-        let mut ep =
-            Client::find_matching_endpoint(&eps, &p.endpoint, policy, mode).ok_or_else(|| {
+        let mut ep = Client::find_matching_endpoint(&eps, &p.endpoint, policy, mode, None)
+            .ok_or_else(|| {
                 transport(format!(
                     "the server has no endpoint {} / {mode:?} at {}",
                     policy.to_str(),
@@ -669,7 +742,7 @@ impl ClientSession {
         for (id, p) in points {
             match p.node.resolve(&dev.namespace_uri, &self.nss) {
                 Ok(n) => todo.push((id, p, n)),
-                Err(e) => out.push((id.clone(), Err(DriverError::Point(e)))),
+                Err(e) => out.push((id.clone(), Err(DriverError::Point(e.to_string())))),
             }
         }
         let mut queue: VecDeque<&[(&PointId, &Point, NodeId)]> =
@@ -787,10 +860,10 @@ impl ClientSession {
         let node = point
             .node
             .resolve(&dev.namespace_uri, &self.nss)
-            .map_err(DriverError::Point)?;
+            .map_err(|e| DriverError::Point(e.to_string()))?;
         let (t, array) = self.write_type(&node).await?;
-        let raw = conv::unscale(v, point.p.scale, point.p.offset).map_err(DriverError::Point)?;
-        let variant = conv::to_variant(&raw, t, array).map_err(DriverError::Point)?;
+        let raw = conv::unscale(v, point.p.scale, point.p.offset).map_err(point_err)?;
+        let variant = conv::to_variant(&raw, t, array).map_err(point_err)?;
         let wv = WriteValue {
             node_id: node,
             attribute_id: AttributeId::Value as u32,
@@ -845,7 +918,7 @@ impl ClientSession {
         // namespace 0 (the device's namespace is for its points).
         let start = start
             .resolve("", &self.nss)
-            .map_err(LinkError::invalid_parameter)?;
+            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
         // Nodes queued or listed: a node reached by two hierarchical
         // references (Organizes and HasComponent) is listed once.
         let mut seen = HashSet::from([start.clone()]);
@@ -858,7 +931,8 @@ impl ClientSession {
                 reference_type_id: ReferenceTypeId::HierarchicalReferences.into(),
                 include_subtypes: true,
                 node_class_mask: 0,
-                result_mask: BrowseResultMask::All as u32,
+                // every field of a reference: the six flags, 63 as `BrowseResultMask::All`
+                result_mask: BrowseResultMaskFlags::all().bits(),
             };
             let t0 = Instant::now();
             let mut results = self
@@ -1154,7 +1228,7 @@ impl ClientSession {
                         deadband: p.p.deadband.to_bits(),
                     },
                 )),
-                Err(e) => out.push((id.clone(), Err(DriverError::Point(e)))),
+                Err(e) => out.push((id.clone(), Err(DriverError::Point(e.to_string())))),
             }
         }
         // Items to create: not there, not refused a moment ago.
@@ -1599,10 +1673,10 @@ async fn read_max_nodes(session: &Session) -> usize {
 fn point_value(p: &Point, dv: DataValue) -> Result<Value, DriverError> {
     conv::item_status(dv.status)?;
     let v = match &dv.value {
-        Some(v) => conv::to_value(v).map_err(DriverError::Point)?,
+        Some(v) => conv::to_value(v).map_err(point_err)?,
         None => Value::Null,
     };
-    conv::scale(v, p.p.scale, p.p.offset).map_err(DriverError::Point)
+    conv::scale(v, p.p.scale, p.p.offset).map_err(point_err)
 }
 
 /// Where the PKI of a link lives under its `data_dir`, as an absolute path:

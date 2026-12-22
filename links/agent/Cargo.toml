@@ -24,6 +24,7 @@ name = "wyrm-agent"
 required-features = ["cli"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true

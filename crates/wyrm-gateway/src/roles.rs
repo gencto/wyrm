@@ -7,6 +7,22 @@ use wyrm_core::ptok::Grant;
 use wyrm_core::Perm;
 use zenoh::key_expr::keyexpr;
 
+/// Why a role table or a change of one grant is refused. The key expression's own error is
+/// kept as its text: Zenoh gives it as a boxed error.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RoleError {
+    #[error("role {role}: grant {key}: {error}")]
+    Grant {
+        role: String,
+        key: String,
+        error: String,
+    },
+    #[error("no grant on {0}")]
+    NoGrant(String),
+    #[error("{key}: {error}")]
+    Key { key: String, error: String },
+}
+
 /// Role name → `(key expression, perm)`. `{site}` in a key expression is
 /// replaced with the gateway's site.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,11 +91,17 @@ impl RoleTable {
     }
 
     /// Check every key expression once `{site}` is filled in.
-    pub fn validate(&self, site: &str) -> Result<(), String> {
+    pub fn validate(&self, site: &str) -> Result<(), RoleError> {
         for (role, grants) in &self.roles {
             for (k, _) in grants {
                 let k = k.replace("{site}", site);
-                keyexpr::new(&k).map_err(|e| format!("role {role}: grant {k}: {e}"))?;
+                if let Err(e) = keyexpr::new(&k) {
+                    return Err(RoleError::Grant {
+                        role: role.clone(),
+                        error: e.to_string(),
+                        key: k,
+                    });
+                }
             }
         }
         Ok(())
@@ -107,7 +129,7 @@ pub fn with_grant(
     grants: &[(String, Perm)],
     key: &str,
     level: Perm,
-) -> Result<Vec<(String, Perm)>, String> {
+) -> Result<Vec<(String, Perm)>, RoleError> {
     let mut out = grants.to_vec();
     if let Some(i) = out.iter().position(|(k, _)| k == key) {
         if level == Perm::None {
@@ -118,12 +140,15 @@ pub fn with_grant(
         return Ok(out);
     }
     if level == Perm::None {
-        return Err(format!("no grant on {key}"));
+        return Err(RoleError::NoGrant(key.to_owned()));
     }
     // `{site}` stands for one segment in both, so it compares as one.
     let probe = |k: &str| k.replace("{site}", "site");
     let new = probe(key);
-    let new = keyexpr::new(&new).map_err(|e| format!("{key}: {e}"))?;
+    let new = keyexpr::new(&new).map_err(|e| RoleError::Key {
+        key: key.to_owned(),
+        error: e.to_string(),
+    })?;
     let at = out
         .iter()
         .position(|(k, _)| keyexpr::new(&probe(k)).is_ok_and(|k| k.includes(new)))

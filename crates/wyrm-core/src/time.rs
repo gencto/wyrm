@@ -12,8 +12,9 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    // `doe` is a remainder from 0, so the day is 1…31 and the month 1…12
+    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
+    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
     let y = yoe + era * 400 + i64::from(m <= 2);
     (y, m, d)
 }
@@ -168,32 +169,58 @@ pub fn parse_range(s: &str, now: u64) -> Option<(u64, u64)> {
 /// An interval name: `none` (or empty) → `None`; `<n><unit>` with unit
 /// `s`, `m`, `h`, `d`, `w` → microseconds. DSA also writes `1M`/`1Y`;
 /// months and years are not fixed lengths, so they are refused.
-pub fn parse_interval(s: &str) -> Result<Option<u64>, String> {
+pub fn parse_interval(s: &str) -> Result<Option<u64>, IntervalError> {
     let s = s.trim();
+    let bad = |fault: IntervalFault| IntervalError {
+        text: s.to_owned(),
+        fault,
+    };
     if s.is_empty() || s.eq_ignore_ascii_case("none") {
         return Ok(None);
     }
     let split = s
         .find(|c: char| !c.is_ascii_digit())
-        .ok_or_else(|| format!("interval {s:?}: a number and a unit (5m)"))?;
+        .ok_or_else(|| bad(IntervalFault::NoUnit))?;
     let (n, unit) = s.split_at(split);
-    let n: u64 = n
-        .parse()
-        .map_err(|e| format!("interval {s:?}: a number and a unit (5m): {e}"))?;
+    let n: u64 = n.parse().map_err(|e| bad(IntervalFault::Number(e)))?;
     let unit_s = match unit {
         "s" => 1,
         "m" => 60,
         "h" => 3600,
         "d" => 86_400,
         "w" => 7 * 86_400,
-        _ => return Err(format!("interval {s:?}: unit s, m, h, d or w")),
+        _ => return Err(bad(IntervalFault::Unit)),
     };
     if n == 0 {
-        return Err(format!("interval {s:?}: more than zero"));
+        return Err(bad(IntervalFault::Zero));
     }
     n.checked_mul(unit_s * US_PER_S)
         .map(Some)
-        .ok_or_else(|| format!("interval {s:?}: too long"))
+        .ok_or_else(|| bad(IntervalFault::TooLong))
+}
+
+/// An interval name that [`parse_interval`] refuses.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("interval {text:?}: {fault}")]
+pub struct IntervalError {
+    /// The name as it was given, trimmed.
+    pub text: String,
+    pub fault: IntervalFault,
+}
+
+/// What is wrong with an interval name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum IntervalFault {
+    #[error("a number and a unit (5m)")]
+    NoUnit,
+    #[error("a number and a unit (5m): {0}")]
+    Number(#[source] std::num::ParseIntError),
+    #[error("unit s, m, h, d or w")]
+    Unit,
+    #[error("more than zero")]
+    Zero,
+    #[error("too long")]
+    TooLong,
 }
 
 #[cfg(test)]

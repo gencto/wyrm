@@ -136,7 +136,8 @@ impl Control {
         Ok(())
     }
 
-    /// Agent keys at `write`, each only under its link's `allowed_prefixes`.
+    /// Agent keys at `write`, each only under its link's `allowed_prefixes` and only for
+    /// its subject `ai:<link>`.
     pub(super) fn agent_limited_keys(&self) -> Vec<wyrm_link_sdk::LimitedKey> {
         let reg = self.registry();
         reg.links
@@ -160,7 +161,8 @@ impl Control {
                     key,
                     cap: Perm::Write,
                     scopes,
-                    subject: None,
+                    // the one subject the agent link signs its own requests with
+                    subject: wyrm_link_sdk::Subject::Is(format!("ai:{}", d.id)),
                 })
             })
             .collect()

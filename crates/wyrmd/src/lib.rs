@@ -37,7 +37,7 @@ use wyrm_link_wasm::ComponentWorld;
 use wyrm_link_wasm::Wasm;
 use wyrm_storage::{Storage, StorageStart};
 use zenoh::internal::plugins::PluginsManager;
-use zenoh::internal::runtime::{Runtime, RuntimeBuilder};
+use zenoh::internal::runtime::{DynamicRuntime, Runtime, RuntimeBuilder};
 use zenoh::Session;
 use zenoh_plugin_rest::RestPlugin;
 use zenoh_plugin_storage_manager::StoragesPlugin;

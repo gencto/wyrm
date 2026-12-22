@@ -770,7 +770,7 @@ impl Engine {
             Some(rel) => resolve(key, rel).ok(),
         };
         match (&c.key.part, node) {
-            (Part::Meta(f), _) => meta.get(f).cloned().unwrap_or(Value::Null),
+            (Part::Meta(f), _) => meta.get(f.name()).cloned().unwrap_or(Value::Null),
             (Part::Attr(a), _) => match meta.get("attr") {
                 Some(Value::Map(m)) => m.get(a).cloned().unwrap_or(Value::Null),
                 _ => Value::Null,

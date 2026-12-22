@@ -72,23 +72,23 @@ pub mod sunspec;
 use codec::{DType, Span};
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::LazyLock;
 use std::time::Duration;
 use tokio_modbus::client::{rtu, tcp, Client, Context};
 use tokio_modbus::prelude::ReadCode;
 use tokio_modbus::slave::SlaveContext;
 use tokio_modbus::{ExceptionCode, Request, Response, Slave};
 use tracing::debug;
-use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
+use wyrm_core::decode::{by_name, Record};
+use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, normalize, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Changed, Converted, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
-    Params, PointId, Remote, Served, Target,
+    Changed, Converted, Counters, Driver, DriverError, FolderImport, Framework, Level, Outcome,
+    ParamEnum, Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_sdk::LinkError;
-use wyrm_link_sdk::{ParamEnum, Params};
+use wyrm_link_sdk::{Args, ParamEnum, Params};
 
 /// The `modbus` link: the framework running [`ModbusDriver`].
 pub type Modbus = Framework<ModbusDriver>;
@@ -113,12 +113,16 @@ pub enum Ping {
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ParamEnum)]
-pub enum Table {
-    Coil,
-    Discrete,
-    Input,
-    Holding,
+wyrm_core::name_enum! {
+    /// The four Modbus tables. Declared by name once: a point's `table`
+    /// parameter and the `table` argument of `read_registers` are the same set.
+    #[derive(PartialOrd, Ord)]
+    pub enum Table as "object type" without codec {
+        Coil => "coil",
+        Discrete => "discrete",
+        Input => "input",
+        Holding => "holding",
+    }
 }
 
 impl Table {
@@ -290,7 +294,7 @@ pub struct Device {
     pub unit: u8,
     #[param(enum, default = "probe", display = "Ping")]
     pub ping: Ping,
-    #[param(enum, default = "holding", display = "Probe table")]
+    #[param(named, default = "holding", display = "Probe table")]
     pub probe_table: Table,
     #[param(default = 0, display = "Probe address")]
     pub probe_addr: u16,
@@ -339,11 +343,6 @@ pub struct Point {
     pub not_implemented: NotImpl,
 }
 
-static DTYPE_NAMES: LazyLock<&'static [&'static str]> = LazyLock::new(|| {
-    let names: Vec<&'static str> = DType::ALL.iter().map(|d| d.name()).collect();
-    Box::leak(names.into_boxed_slice())
-});
-
 impl Point {
     /// Words (registers) or bits one value occupies.
     fn words(&self) -> u16 {
@@ -358,16 +357,23 @@ impl Point {
 /// A coil or discrete point without `dtype` is `binary`: the schema default
 /// (`u16`) is for registers.
 fn bit_table_default(v: &Value) -> Value {
-    let Value::Map(m) = v else {
+    let Ok(mut r) = Record::new(v.clone()) else {
         return v.clone();
     };
-    let bits = matches!(m.get("table"), Some(Value::Str(t)) if t == "coil" || t == "discrete");
-    let mut m = m.clone();
     // a `null` is not given (spec 05 0.2.38), as absent
-    if bits && m.get("dtype").is_none_or(|d| *d == Value::Null) {
-        m.insert("dtype".into(), Value::Str(DType::Binary.name().into()));
+    if r.has("dtype") {
+        return v.clone();
     }
-    Value::Map(m)
+    // a `table` that is no name of the set is left for `normalize` to refuse
+    match r.opt_with("table", by_name::<Table>) {
+        Ok(Some(table)) if table.is_bits() => {
+            let mut m = r.rest();
+            m.insert("table".into(), Value::Str(table.name().into()));
+            m.insert("dtype".into(), Value::Str(DType::Binary.name().into()));
+            Value::Map(m)
+        }
+        _ => v.clone(),
+    }
 }
 
 impl Params for Point {
@@ -380,7 +386,7 @@ impl Params for Point {
                 .bounds(0.0, 65535.0)
                 .display("Offset"),
             ParamSpec::new("dtype", TypeCode::Enum)
-                .one_of(*DTYPE_NAMES)
+                .one_of(DType::NAMES)
                 .default("u16")
                 .desc("u16 for registers, binary for coil and discrete")
                 .display("Data type"),
@@ -441,9 +447,9 @@ impl Params for Point {
     fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
         let dtype_name = field::string(m, "dtype")?;
         let p = Point {
-            table: field::enumv(m, "table")?,
+            table: field::named(m, "table")?,
             addr: field::int(m, "addr")?,
-            dtype: DType::parse(&dtype_name).ok_or_else(|| {
+            dtype: DType::from_name(&dtype_name).ok_or_else(|| {
                 LinkError::invalid_parameter(format!("dtype: unknown {dtype_name}"))
             })?,
             bit: field::int(m, "bit")?,
@@ -736,8 +742,13 @@ fn unexpected(r: &Response) -> DriverError {
     ))
 }
 
-/// Diagnostics counter of transport reopens (ruling P1).
-const REOPENS: &str = "reopens";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    enum Diag as "modbus diagnostics counter" without codec {
+        /// Transport reopens (ruling P1).
+        Reopens => "reopens",
+    }
+}
 
 /// Why a slave's `poll` and `ping` fail: the framework runs neither on a
 /// server kind, so one that did would show.
@@ -890,7 +901,7 @@ impl Master {
         self.unanswered = false;
         self.window_end = None;
         self.reopens += 1;
-        self.outcomes.push(Outcome::Count(REOPENS));
+        self.outcomes.push(Outcome::count(Diag::Reopens));
         debug!(
             reopens = self.reopens,
             "transport reopened after an unanswered request"
@@ -1072,69 +1083,58 @@ const SCAN_UNIT_MS: (u32, u32, u32) = (200, 20, 1000);
 /// Requests of one FC43/14 category (`more follows` continuations).
 const MAX_ID_REQUESTS: usize = 4;
 
-/// FC43/14 basic and regular object names, by object id.
-const ID_OBJECTS: [&str; 7] = [
-    "vendor_name",
-    "product_code",
-    "revision",
-    "vendor_url",
-    "product_name",
-    "model_name",
-    "user_application_name",
-];
-
-fn uint_param(display: &str, desc: &str, default: Option<u64>) -> ParamMeta {
-    ParamMeta {
-        default: default.map(Value::UInt),
-        ..ParamMeta::of(TypeCode::Number)
-            .display(display)
-            .description(desc)
+wyrm_core::name_enum! {
+    /// The FC43/14 basic and regular objects, in the order of their object
+    /// ids (0…6).
+    enum IdObject as "device identification object" without codec {
+        VendorName => "vendor_name",
+        ProductCode => "product_code",
+        Revision => "revision",
+        VendorUrl => "vendor_url",
+        ProductName => "product_name",
+        ModelName => "model_name",
+        UserApplicationName => "user_application_name",
     }
 }
 
-/// A choice by name, as the framework's forms declare one (`string` with
-/// `enum_values`).
-fn enum_param(display: &str, names: &[&str]) -> ParamMeta {
-    ParamMeta::of(TypeCode::String)
-        .enum_values(names.iter().copied())
-        .display(display)
+/// `read_registers {table, addr, count = 1, dtype?}`.
+#[derive(Args)]
+struct ReadRegisters {
+    #[param(choice, display = "Object type")]
+    table: Table,
+    #[param(display = "Offset", desc = "first register or bit")]
+    addr: u16,
+    #[param(
+        display = "Count",
+        desc = "registers or bits, 1…125",
+        default = 1,
+        min = 1,
+        max = codec::MAX_REGISTERS.into()
+    )]
+    count: u64,
+    #[param(
+        choice,
+        display = "Data type",
+        desc = "decode the first registers (unscaled)"
+    )]
+    dtype: Option<DType>,
 }
 
-/// A whole-number arg in `min..=max`, `default` when absent (the SDK checks
-/// types, not bounds).
-fn arg_uint(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-    default: Option<u64>,
-    (min, max): (u64, u64),
-) -> Result<u64, LinkError> {
-    let Some(v) = args.get(name) else {
-        return default.ok_or_else(|| LinkError::invalid_parameter(format!("missing {name}")));
-    };
-    let n: u64 = v.to_int().map_err(|e| {
-        LinkError::invalid_parameter(format!("{name}: expected a whole number ({e})"))
-    })?;
-    if !(min..=max).contains(&n) {
-        return Err(LinkError::invalid_parameter(format!(
-            "{name}: {n} is not in {min}…{max}"
-        )));
-    }
-    Ok(n)
-}
-
-fn arg_enum<E: ParamEnum>(
-    args: &BTreeMap<String, Value>,
-    name: &str,
-) -> Result<Option<E>, LinkError> {
-    match args.get(name) {
-        None => Ok(None),
-        Some(Value::Str(s)) => E::from_name(s)
-            .map(Some)
-            .ok_or_else(|| LinkError::invalid_parameter(format!("{name}: unknown {s}"))),
-        Some(_) => Err(LinkError::invalid_parameter(format!(
-            "{name}: expected a name"
-        ))),
-    }
+/// `scan_units {from = 1, to = 247, timeout_ms = 200}`.
+#[derive(Args)]
+struct ScanUnits {
+    #[param(display = "From", desc = "first unit id", default = 1, max = 255)]
+    from: u64,
+    #[param(display = "To", desc = "last unit id", default = 247, max = 255)]
+    to: u64,
+    #[param(
+        display = "Timeout per unit (ms)",
+        desc = "20…1000; polling of this connection waits during a scan",
+        default = SCAN_UNIT_MS.0.into(),
+        min = SCAN_UNIT_MS.1.into(),
+        max = SCAN_UNIT_MS.2.into()
+    )]
+    timeout_ms: u64,
 }
 
 /// A failed action request as the caller sees it. A broken transport is
@@ -1162,34 +1162,21 @@ fn exception_err(e: ExceptionCode) -> LinkError {
 /// of up to 125 registers or bits → `{words}` or `{bits}`, and with `dtype`
 /// the `value` decoded from the first words (unscaled; `error` instead when
 /// they do not decode).
-async fn read_registers(
-    t: &mut Master,
-    dev: &Device,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let table: Table =
-        arg_enum(args, "table")?.ok_or_else(|| LinkError::invalid_parameter("missing table"))?;
-    let addr = arg_uint(args, "addr", None, (0, 65_535))?;
-    let max = u64::from(codec::MAX_REGISTERS);
-    let count = arg_uint(args, "count", Some(1), (1, max))?;
-    if addr + count > 65_536 {
+async fn read_registers(t: &mut Master, dev: &Device, args: Value) -> Result<Value, LinkError> {
+    let ReadRegisters {
+        table,
+        addr,
+        count,
+        dtype,
+    } = ReadRegisters::decode(args)?;
+    // within 1…125 by the declared bounds
+    let count =
+        u16::try_from(count).map_err(|e| LinkError::invalid_parameter(format!("count: {e}")))?;
+    if u32::from(addr) + u32::from(count) > 65_536 {
         return Err(LinkError::invalid_parameter(
             "addr: the read runs past 65535",
         ));
     }
-    let dtype: Option<DType> = match args.get("dtype") {
-        None => None,
-        Some(Value::Str(s)) => Some(
-            DType::parse(s)
-                .ok_or_else(|| LinkError::invalid_parameter(format!("dtype: unknown {s}")))?,
-        ),
-        Some(_) => return Err(LinkError::invalid_parameter("dtype: expected a name")),
-    };
-    let in_range = |_| LinkError::invalid_parameter("addr: out of range");
-    let (addr, count) = (
-        u16::try_from(addr).map_err(in_range)?,
-        u16::try_from(count).map_err(in_range)?,
-    );
     let regs = u8::try_from(count).unwrap_or(u8::MAX);
     match dtype {
         Some(d) if table.is_bits() && d != DType::Binary => {
@@ -1306,9 +1293,9 @@ async fn read_device_id(t: &mut Master, dev: &Device) -> Result<Value, LinkError
     let named = objects
         .into_iter()
         .map(|(id, v)| {
-            let name = ID_OBJECTS
+            let name = IdObject::ALL
                 .get(usize::from(id))
-                .map_or_else(|| format!("object_{id}"), |n| (*n).to_owned());
+                .map_or_else(|| format!("object_{id}"), |o| o.name().to_owned());
             (name, Value::Str(v))
         })
         .collect();
@@ -1323,20 +1310,12 @@ async fn read_device_id(t: &mut Master, dev: &Device) -> Result<Value, LinkError
 /// both errors name the units found so far. Unit 0 is skipped on RTU
 /// (broadcast). → the answering units. Holds the connection's owner for
 /// the whole scan: its polls wait.
-async fn scan_units(
-    t: &mut Master,
-    conn: &Conn,
-    args: &BTreeMap<String, Value>,
-) -> Result<Value, LinkError> {
-    let from = arg_uint(args, "from", Some(1), (0, 255))?;
-    let to = arg_uint(args, "to", Some(247), (0, 255))?;
-    let (dflt, min, max) = SCAN_UNIT_MS;
-    let per_unit = arg_uint(
-        args,
-        "timeout_ms",
-        Some(dflt.into()),
-        (min.into(), max.into()),
-    )?;
+async fn scan_units(t: &mut Master, conn: &Conn, args: Value) -> Result<Value, LinkError> {
+    let a = ScanUnits::decode(args)?;
+    // within 0…255 by the declared bounds
+    let unit_id =
+        |u| u8::try_from(u).map_err(|e| LinkError::invalid_parameter(format!("unit id: {e}")));
+    let (from, to, per_unit) = (unit_id(a.from)?, unit_id(a.to)?, a.timeout_ms);
     if from > to {
         return Err(LinkError::invalid_parameter(format!(
             "from: {from} is above to ({to})"
@@ -1349,23 +1328,22 @@ async fn scan_units(
         }
         Conn::Ip(_) | Conn::IpSlave(_) | Conn::SerialSlave(_) => 50,
     };
-    let worst = (to - from + 1).saturating_mul(per_unit.saturating_add(reopen));
+    let units = u64::from(to - from) + 1;
+    let worst = units.saturating_mul(per_unit.saturating_add(reopen));
     let budget = u64::from(SCAN_BUDGET_MS);
     if worst > budget {
         return Err(LinkError::invalid_parameter(format!(
             "a scan of {} units at {per_unit} ms may take {} s, more than the {} s an action \
              may run: scan a smaller range or use a shorter timeout_ms",
-            to - from + 1,
+            units,
             worst / 1000,
             budget / 1000
         )));
     }
     let timeout = Duration::from_millis(per_unit);
-    let unit_id =
-        |u| u8::try_from(u).map_err(|e| LinkError::invalid_parameter(format!("unit id: {e}")));
     let started = tokio::time::Instant::now();
     let mut found: Vec<u8> = Vec::new();
-    for unit in unit_id(from)?..=unit_id(to)? {
+    for unit in from..=to {
         if !t.select(unit) {
             continue;
         }
@@ -1718,8 +1696,8 @@ impl Driver for ModbusDriver {
     /// `read_device_id` on a device (level read), `scan_units` on a
     /// connection (level config).
     fn actions(level: Level, _kind: &str) -> Vec<(&'static str, ActionMeta)> {
-        let read = |display: &str| {
-            ActionMeta::new()
+        let read = |action: ActionMeta, display: &str| {
+            action
                 .level(Perm::Read)
                 .display(display)
                 .timeout_ms(READ_ACTION_MS)
@@ -1729,47 +1707,23 @@ impl Driver for ModbusDriver {
             Level::Device => vec![
                 (
                     "read_registers",
-                    read("Read registers")
-                        .param(
-                            "table",
-                            enum_param("Object type", Table::NAMES).required(true),
-                        )
-                        .param(
-                            "addr",
-                            uint_param("Offset", "first register or bit", None).required(true),
-                        )
-                        .param(
-                            "count",
-                            uint_param("Count", "registers or bits, 1…125", Some(1)),
-                        )
-                        .param(
-                            "dtype",
-                            enum_param("Data type", &DTYPE_NAMES)
-                                .description("decode the first registers (unscaled)"),
-                        ),
+                    read(ReadRegisters::action(), "Read registers"),
                 ),
-                ("read_device_id", read("Read device identification")),
+                (
+                    "read_device_id",
+                    read(ActionMeta::new(), "Read device identification"),
+                ),
             ]
             .into_iter()
             .chain(sunspec::actions())
             .collect(),
             Level::Connection => vec![(
                 "scan_units",
-                ActionMeta::new()
+                ScanUnits::action()
                     .level(Perm::Config)
                     .display("Scan unit IDs")
                     .timeout_ms(SCAN_ACTION_MS)
-                    .result(ActionResult::Type(TypeCode::Array))
-                    .param("from", uint_param("From", "first unit id", Some(1)))
-                    .param("to", uint_param("To", "last unit id", Some(247)))
-                    .param(
-                        "timeout_ms",
-                        uint_param(
-                            "Timeout per unit (ms)",
-                            "20…1000; polling of this connection waits during a scan",
-                            Some(SCAN_UNIT_MS.0.into()),
-                        ),
-                    ),
+                    .result(ActionResult::Type(TypeCode::Array)),
             )],
         }
     }
@@ -1784,17 +1738,12 @@ impl Driver for ModbusDriver {
         let Transport::Master(t) = t else {
             return Err(LinkError::not_supported(format!("action {action}")));
         };
-        let args_v = args.clone();
-        let empty = BTreeMap::new();
-        let args = match args {
-            Value::Map(m) => m,
-            _ => &empty,
-        };
+        let args = args.clone();
         match (target, action) {
             (Target::Device { dev, .. }, "read_registers") => read_registers(t, dev, args).await,
             (Target::Device { dev, .. }, "read_device_id") => read_device_id(t, dev).await,
-            (Target::Device { dev, .. }, sunspec::SCAN) => sunspec::scan(t, dev, &args_v).await,
-            (Target::Device { dev, .. }, sunspec::CREATE) => sunspec::create(t, dev, &args_v).await,
+            (Target::Device { dev, .. }, sunspec::SCAN) => sunspec::scan(t, dev, &args).await,
+            (Target::Device { dev, .. }, sunspec::CREATE) => sunspec::create(t, dev, &args).await,
             (Target::Connection, "scan_units") => scan_units(t, conn, args).await,
             _ => Err(LinkError::not_supported(format!("action {action}"))),
         }
@@ -1825,7 +1774,7 @@ impl Driver for ModbusDriver {
     }
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &[REOPENS];
+    const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
     /// Folders below a device, as DSA's (ruling 10).
     const FOLDERS: bool = true;

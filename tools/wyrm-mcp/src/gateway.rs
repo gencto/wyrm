@@ -12,7 +12,7 @@
 //! The session is opened lazily and opened again when the gateway closes it (expiry, a role
 //! change that revokes it, a broker rebuild); the password stays in memory only.
 
-use crate::gw::{self, Step};
+use crate::gw::{self, LinkCheck, Step, Verdict};
 use crate::json::{json_to_value, value_to_json};
 use crate::spec;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -84,11 +84,31 @@ pub struct Session {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Why there is no session on the gateway for a tool call ([`Backend::session`]).
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    /// The log-in, `/api/me` or the socket of the gateway at `url`.
+    #[error("gateway {url}: {source}")]
+    Gateway {
+        url: String,
+        #[source]
+        source: wyrm_gateway_client::Error,
+    },
+    /// The request carries no signed-in user (the gateway's own `/mcp`).
+    #[error("not signed in")]
+    NotSignedIn,
+    /// The user has as many sockets open as a user may.
+    #[error("too many open sockets for this user")]
+    TooManySockets,
+}
+
+as_text!(SessionError);
+
 /// Where a request's session comes from: a password login of this process (the Claude
 /// Desktop extension), or the gateway itself for its own `/mcp` endpoint, which finds the
 /// user in the request (`ext` holds the HTTP request parts there).
 pub trait Backend: Send + Sync + 'static {
-    fn session<'a>(&'a self, ext: &'a Extensions) -> BoxFuture<'a, Result<Session, String>>;
+    fn session<'a>(&'a self, ext: &'a Extensions) -> BoxFuture<'a, Result<Session, SessionError>>;
     /// The gateway, for `whoami`.
     fn label(&self) -> String;
 }
@@ -100,7 +120,7 @@ struct PasswordBackend {
 }
 
 impl PasswordBackend {
-    async fn open(&self) -> Result<Session, String> {
+    async fn open(&self) -> Result<Session, SessionError> {
         let mut g = self.live.lock().await;
         if let Some(l) = g.as_ref() {
             if !l.conn.is_closed() && l.me.exp > now_s() + EXPIRY_MARGIN_S {
@@ -109,18 +129,15 @@ impl PasswordBackend {
         }
         *g = None;
         let o = &self.opts;
+        let at = |source| SessionError::Gateway {
+            url: o.url.clone(),
+            source,
+        };
         let gw = Gateway::login_at(o.endpoint.clone(), &o.user, &o.password)
             .await
-            .map_err(|e| format!("gateway {}: {e}", o.url))?;
-        let me = gw
-            .me()
-            .await
-            .map_err(|e| format!("gateway {}: {e}", o.url))?;
-        let conn = Arc::new(
-            gw.connect()
-                .await
-                .map_err(|e| format!("gateway {}: {e}", o.url))?,
-        );
+            .map_err(at)?;
+        let me = gw.me().await.map_err(at)?;
+        let conn = Arc::new(gw.connect().await.map_err(at)?);
         tracing::info!(user = %me.sub, site = %me.site, "gateway session opened");
         let s = Session {
             conn,
@@ -134,7 +151,7 @@ impl PasswordBackend {
 }
 
 impl Backend for PasswordBackend {
-    fn session<'a>(&'a self, _ext: &'a Extensions) -> BoxFuture<'a, Result<Session, String>> {
+    fn session<'a>(&'a self, _ext: &'a Extensions) -> BoxFuture<'a, Result<Session, SessionError>> {
         Box::pin(self.open())
     }
 
@@ -170,9 +187,25 @@ pub fn is_sys(key: &str) -> bool {
     s.next() == Some("wy") && s.next().is_some() && s.next() == Some("sys")
 }
 
+/// Why a path a tool was given names no node key.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum KeyError {
+    #[error("{0}: give a key below wy/<site>")]
+    AboveSite(String),
+    /// A segment that is empty, a `~…` one, or a wildcard where none (`pattern`: or no whole
+    /// one) may be.
+    #[error(
+        "{key}: give a node key (no empty or `~…` segments{})",
+        if *.pattern { ", wildcards only as whole `*` / `**` segments" } else { ", no wildcards" }
+    )]
+    Segment { key: String, pattern: bool },
+}
+
+as_text!(KeyError);
+
 /// A full key: `wy/…` as given, anything else below `wy/<site>/`. `pattern` lets `*` and
 /// `**` segments through (subscriptions); `~…` segments never.
-pub fn full_key(site: &str, path: &str, pattern: bool) -> Result<String, String> {
+pub fn full_key(site: &str, path: &str, pattern: bool) -> Result<String, KeyError> {
     let p = path.trim().trim_matches('/');
     let key = if p == "wy" || p.starts_with("wy/") {
         p.to_owned()
@@ -182,7 +215,7 @@ pub fn full_key(site: &str, path: &str, pattern: bool) -> Result<String, String>
         format!("wy/{site}/{p}")
     };
     if key.split('/').count() < 2 {
-        return Err(format!("{key}: give a key below wy/<site>"));
+        return Err(KeyError::AboveSite(key));
     }
     for seg in key.split('/') {
         let wild = seg == "*" || seg == "**";
@@ -191,14 +224,7 @@ pub fn full_key(site: &str, path: &str, pattern: bool) -> Result<String, String>
             || seg.contains(['$', '?', '#'])
             || (seg.contains('*') && !(pattern && wild))
         {
-            return Err(format!(
-                "{key}: give a node key (no empty or `~…` segments{})",
-                if pattern {
-                    ", wildcards only as whole `*` / `**` segments"
-                } else {
-                    ", no wildcards"
-                }
-            ));
+            return Err(KeyError::Segment { key, pattern });
         }
     }
     Ok(key)
@@ -318,11 +344,11 @@ impl GatewayMcp {
     }
 
     /// Log in now: a wrong password or an unreachable gateway shows at start.
-    pub async fn check(&self) -> Result<Me, String> {
+    pub async fn check(&self) -> Result<Me, SessionError> {
         Ok(self.live(&Extensions::default()).await?.me)
     }
 
-    async fn live(&self, ext: &Extensions) -> Result<Session, String> {
+    async fn live(&self, ext: &Extensions) -> Result<Session, SessionError> {
         self.backend.session(ext).await
     }
 
@@ -438,8 +464,8 @@ impl GatewayMcp {
                     let site = me.site.clone();
                     set.spawn(async move {
                         let r = match full_key(&site, &path, false) {
-                            Ok(key) => gw::get(&c, &key, wait).await,
-                            Err(e) => Err(e),
+                            Ok(key) => gw::read(&c, &key, wait).await.map_err(String::from),
+                            Err(e) => Err(String::from(e)),
                         };
                         (i, path, r)
                     });
@@ -457,12 +483,7 @@ impl GatewayMcp {
                 let mut out = Map::new();
                 for (_, path, r) in rows {
                     let v = match r {
-                        Ok(mut j) => {
-                            if let Some(o) = j.as_object_mut() {
-                                o.remove("key");
-                            }
-                            j
-                        }
+                        Ok(reading) => reading.to_json(),
                         Err(e) => json!({ "error": e }),
                     };
                     out.insert(path, v);
@@ -550,16 +571,15 @@ impl GatewayMcp {
                 "dry_run": true,
                 "would_send": plan,
                 "refused_by_connector": gate,
-                "checked_by_link": if by_link.is_null() {
-                    json!("not offered by this link (an older one): the arguments were checked against its ~meta only")
-                } else {
-                    by_link
+                "checked_by_link": match by_link {
+                    LinkCheck::NotOffered => json!("not offered by this link (an older one): the arguments were checked against its ~meta only"),
+                    said => said.to_json(),
                 },
             }));
         }
         self.gate(&sess, &key, level)?;
-        let r = gw::invoke(&c, &key, &p.action, args).await?;
-        Ok(json!({ "sent": plan, "result": r["result"] }))
+        let result = gw::invoke_result(&c, &key, &p.action, args).await?;
+        Ok(json!({ "sent": plan, "result": result }))
     }
 
     async fn do_flow(&self, ext: &Extensions, p: FlowParams) -> Out {
@@ -574,13 +594,15 @@ impl GatewayMcp {
             dataflows: dataflows.clone(),
             def: p.def,
         };
-        let check = gw::check_step(&c, &step).await;
-        if p.dry_run || check["check"] == json!("error") {
+        let check = gw::checked_step(&c, &step).await;
+        if p.dry_run || check.verdict == Verdict::Error {
             let gate = self.gate(&sess, &dataflows, Perm::Config).err();
-            return Ok(json!({ "dry_run": true, "check": check, "refused_by_connector": gate }));
+            return Ok(
+                json!({ "dry_run": true, "check": check.into_json(), "refused_by_connector": gate }),
+            );
         }
         self.gate(&sess, &dataflows, Perm::Config)?;
-        gw::run_step(&c, &step).await
+        Ok(gw::run_step(&c, &step).await?)
     }
 
     /// The level a step needs, read from the live `~meta` (`None`: nothing is written).
@@ -616,21 +638,25 @@ impl GatewayMcp {
             let mut out = Vec::new();
             let mut ok = true;
             for s in &steps {
-                let mut j = gw::check_step(&c, s).await;
-                ok &= j["check"] != json!("error");
-                if j["check"] == json!("later") || j["check"] == json!("skip") {
-                    // made by an earlier step: its level, and so the connector's switches,
-                    // are checked when it runs
-                    out.push(j);
-                    continue;
-                }
-                if let Some((k, level)) = Self::step_level(&c, s).await? {
-                    if let Err(e) = self.gate(&sess, &k, level) {
-                        j["refused_by_connector"] = json!(e);
-                        ok = false;
+                let mut checked = gw::checked_step(&c, s).await;
+                ok &= checked.verdict != Verdict::Error;
+                // `later`, `skip`: made by an earlier step, so its level, and so the
+                // connector's switches, are checked when it runs
+                let now = match checked.verdict {
+                    Verdict::Later | Verdict::Skip => false,
+                    Verdict::Ok | Verdict::Error => true,
+                };
+                if now {
+                    if let Some((k, level)) = Self::step_level(&c, s).await? {
+                        if let Err(e) = self.gate(&sess, &k, level) {
+                            checked
+                                .line
+                                .insert("refused_by_connector".to_owned(), json!(e));
+                            ok = false;
+                        }
                     }
                 }
-                out.push(j);
+                out.push(checked.into_json());
             }
             return Ok(json!({ "steps": out, "checked": ok, "applied": false }));
         }
@@ -639,10 +665,10 @@ impl GatewayMcp {
             // checked again before each step: an earlier one may have made the node
             let r = match Self::step_level(&c, s).await? {
                 Some((k, level)) => match self.gate(&sess, &k, level) {
-                    Ok(()) => gw::run_step(&c, s).await,
+                    Ok(()) => gw::run_step(&c, s).await.map_err(String::from),
                     Err(e) => Err(e),
                 },
-                None => gw::run_step(&c, s).await,
+                None => gw::run_step(&c, s).await.map_err(String::from),
             };
             match r {
                 Ok(j) => out.push(j),
@@ -870,6 +896,22 @@ mod tests {
             assert!(full_key("edge", bad, false).is_err(), "{bad}");
         }
         assert!(full_key("edge", "down*/x", true).is_err());
+        let said = |path: &str, pattern| full_key("edge", path, pattern).map_err(String::from);
+        assert_eq!(
+            said("down*/x", true),
+            Err("wy/edge/down*/x: give a node key (no empty or `~…` segments, wildcards only as whole `*` / `**` segments)".to_owned())
+        );
+        assert_eq!(
+            said("a/~meta", false),
+            Err(
+                "wy/edge/a/~meta: give a node key (no empty or `~…` segments, no wildcards)"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            said("wy", false),
+            Err("wy: give a key below wy/<site>".to_owned())
+        );
     }
 
     /// ADR 0049: the connector never asks for the steps of an agent's plan to be signed.

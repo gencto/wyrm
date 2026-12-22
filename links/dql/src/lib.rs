@@ -543,30 +543,37 @@ impl Dql {
     }
 
     fn show_stats(&mut self, cx: &mut Cx<'_>) {
-        let mut now = [0u64; 5];
-        now[0] = self.queries.len() as u64;
+        let (mut rows, mut lists, mut handles, mut sink_calls) = (0u64, 0u64, 0u64, 0u64);
         for q in self.queries.values() {
             if let Some(e) = &q.engine {
-                now[1] += e.rows() as u64;
-                now[2] += e.progress().lists as u64;
-                now[4] += e.progress().sink_calls;
+                rows += e.rows() as u64;
+                lists += e.progress().lists as u64;
+                sink_calls += e.progress().sink_calls;
             }
-            now[3] += q.handles.len() as u64;
+            handles += q.handles.len() as u64;
         }
-        now[3] = now[3].saturating_sub(now[2]);
+        let queries = self.queries.len() as u64;
         let t = cx.now();
-        for (i, n) in tree::STAT_NAMES.iter().enumerate() {
-            if self.stats[i] != now[i] && cx.room() {
+        for n in tree::Stat::ALL.iter().copied() {
+            let i = n.index();
+            let now = match n {
+                tree::Stat::Queries => queries,
+                tree::Stat::Rows => rows,
+                tree::Stat::Lists => lists,
+                tree::Stat::Subscriptions => handles.saturating_sub(lists),
+                tree::Stat::SinkCalls => sink_calls,
+            };
+            if self.stats[i] != now && cx.room() {
                 cx.host.update(
                     &tree::stat(n),
                     Sample {
-                        v: Value::UInt(now[i]),
+                        v: Value::UInt(now),
                         q: Quality::Good,
                         t,
                     },
                 );
                 cx.used += 1;
-                self.stats[i] = now[i];
+                self.stats[i] = now;
             }
         }
     }
@@ -994,10 +1001,10 @@ impl App for Dql {
             cx.used += 1;
         }
         cx.host.declare_node(tree::STATS, tree::stats_meta());
-        for n in tree::STAT_NAMES {
+        for n in tree::Stat::ALL.iter().copied() {
             cx.host.declare_node(&tree::stat(n), tree::stat_meta(n));
         }
-        cx.used += 1 + tree::STAT_NAMES.len();
+        cx.used += 1 + tree::Stat::ALL.len();
         let index = match store::load_index(cx.host) {
             Ok(i) => i,
             Err(e) => {
@@ -1015,7 +1022,7 @@ impl App for Dql {
             closing: VecDeque::new(),
             waiting: VecDeque::new(),
             timer: None,
-            stats: [u64::MAX; 5],
+            stats: [u64::MAX; tree::Stat::ALL.len()],
             next_run: 0,
         };
         for id in index {

@@ -626,95 +626,240 @@ async fn numbers_from_ports_are_bounded() {
     );
 }
 
-/// ADR 0077 §2: every trigger port fires by one rule: never a start sample, a constant sample
-/// or a null; an event `{event, id}` always; any other value only when it differs from the
-/// one before it on the port.
+/// A node whose trigger port `port` the test feeds: `feed(sample)` puts the sample on the
+/// port and tells whether the block fired.
+type Fired<'a> = Box<dyn FnMut(Msg) -> bool + 'a>;
+
+/// How the test sees that trigger port `port` of type `ty` fired. `None`: no case for it —
+/// a new trigger port of the catalog needs one here.
+fn trigger_case<'a>(ty: &'static str, port: &'static str, io: &'a Io) -> Option<Fired<'a>> {
+    // a block of the logic set: `ready` gives it something a firing changes (a new value on
+    // each turn), then a firing sends on `out`
+    let logic = |kv: Vec<(&str, Value)>, ready: &'static str, out: &'static str| -> Fired<'a> {
+        let mut n = build(ty, &kv);
+        let mut turn = 0u64;
+        Box::new(move |m| {
+            turn += 1;
+            feed(&mut *n, io, ready, good(turn));
+            on(&feed(&mut *n, io, port, m), out).is_some()
+        })
+    };
+    // a block that asks when it fires: it sends `sent` on its port at once
+    let asks = |mut n: Box<dyn Node>, sent: &'static str| -> Fired<'a> {
+        // a reader takes its key at the start
+        n.start(io);
+        Box::new(move |m| on(&feed(&mut *n, io, port, m), sent).is_some())
+    };
+    let pages: Vec<Value> = (0..9).map(|i| map(&[("v", Value::Int(i))])).collect();
+    Some(match (ty, port) {
+        ("counter", "reset") => logic(vec![], "in", "out"),
+        ("sample_and_hold", "trigger") => logic(vec![], "in", "out"),
+        ("table_recorder", "reset") => logic(vec![("inputs", texts(&["a"]))], "in.a", "out"),
+        // a reset gives `reset_value`: another one each turn
+        ("stopwatch", "reset") => logic(vec![], "in.reset_value", "out"),
+        ("toggle", "reset") => {
+            let mut n = build(ty, &[]);
+            let mut turn = 0u64;
+            Box::new(move |m| {
+                // the toggle is on before the sample: a reset then sends `false`
+                while on(&feed(&mut *n, io, "in", good(turn)), "out") != Some(Value::Bool(true)) {
+                    turn += 1;
+                }
+                turn += 1;
+                on(&feed(&mut *n, io, port, m), "out").is_some()
+            })
+        }
+        ("event_gate", "reset") => {
+            let mut n = build(ty, &[("inputs", texts(&["a"]))]);
+            let mut turn = 0u64;
+            Box::new(move |m| {
+                // the gate has finished before the sample; only a reset opens it again
+                turn += 2;
+                feed(&mut *n, io, "in.a", good(turn));
+                feed(&mut *n, io, port, m);
+                on(&feed(&mut *n, io, "in.a", good(turn + 1)), "on_finish").is_some()
+            })
+        }
+        ("table_page", _) => {
+            let mut n = build(ty, &[("page_size", Value::UInt(1))]);
+            feed(&mut *n, io, "in", good(list(&pages)));
+            Box::new(move |m| {
+                // from the middle page every move leads to another page
+                feed(&mut *n, io, "in.page", good(4u64));
+                on(&feed(&mut *n, io, port, m), "current_page").is_some()
+            })
+        }
+        ("date_range", _) => {
+            let mut n = build(ty, &[]);
+            feed(&mut *n, io, "in", good("2026-10"));
+            Box::new(move |m| on(&feed(&mut *n, io, port, m), "this_range").is_some())
+        }
+        ("invoke" | "set", "trigger") => {
+            let mut cfg: BTreeMap<String, Value> =
+                [("path".to_owned(), Value::from("downstream/m/p0"))].into();
+            if ty == "invoke" {
+                cfg.insert("action".into(), "count".into());
+            }
+            nodes::ports(ty, &cfg).unwrap();
+            let mut node = cfg.clone();
+            node.insert("type".into(), ty.into());
+            let d = wyrm_flow::def::parse(&map(&[
+                ("id", "f".into()),
+                ("nodes", map(&[("n", Value::Map(node))])),
+            ]))
+            .unwrap();
+            // a capture node: it says `sent` and sends nothing
+            let mode = nodes::Mode::Preview(nodes::Sandbox {
+                probe: wyrm_flow::watch::Probe::new(&d),
+                site: "test".into(),
+                flow: "f".into(),
+            });
+            let mut n = nodes::build_with(ty, "f", "n", &cfg, None, &mode).unwrap();
+            // the value a `set` writes
+            feed(&mut *n, io, "in", good(1u64));
+            asks(n, "sent")
+        }
+        ("load_value" | "load_history" | "get_node", "trigger") => {
+            asks(build(ty, &[("key", "downstream/m/p0".into())]), "last_run")
+        }
+        ("list_children", "trigger") => {
+            asks(build(ty, &[("path", "downstream/m".into())]), "last_run")
+        }
+        // no variable runs here: a firing is refused at once with `error`
+        ("table_add_row", "trigger") => asks(
+            build(
+                ty,
+                &[
+                    ("table", "t".into()),
+                    ("row", map(&[("a", Value::UInt(1))])),
+                ],
+            ),
+            "error",
+        ),
+        ("table_edit_rows", "trigger") => asks(
+            build(
+                ty,
+                &[
+                    ("table", "t".into()),
+                    ("cells", map(&[("a", Value::UInt(1))])),
+                ],
+            ),
+            "error",
+        ),
+        ("table_remove_rows", "trigger") => asks(build(ty, &[("table", "t".into())]), "error"),
+        ("run", "start") => {
+            let (d, _) = wyrm_flow::def::compile(&map(&[
+                ("id", "f".into()),
+                ("version", Value::UInt(1)),
+                ("nodes", map(&[("n", map(&[("type", "run".into())]))])),
+            ]))
+            .unwrap();
+            let progress = wyrm_flow::progress::Progress::new(&d);
+            let mut n = build(ty, &[]);
+            n.progress(&progress);
+            // a firing starts the pipeline's next run
+            let run = move || match progress.snapshot("main") {
+                Some(Value::Map(m)) => m.get("run").cloned(),
+                _ => None,
+            };
+            Box::new(move |m| {
+                let before = run();
+                feed(&mut *n, io, port, m);
+                run() != before
+            })
+        }
+        _ => return None,
+    })
+}
+
+/// ADR 0077 §2: every trigger port fires by one rule: never a start sample, a constant sample,
+/// a null or a sample of quality `bad`; an event `{event, id}` always; any other value only
+/// when it differs from the one before it on the port. The ports come from the catalog
+/// (`trigger::inputs`), so a new trigger port is checked here or the test fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_trigger_port_fires_by_one_rule() {
     let e = env().await;
     let io = &e.io;
-    let event = |id: u64| good(map(&[("event", "trigger".into()), ("id", Value::UInt(id))]));
-    // (type, config, the port, what a firing sends on, a sample that readies the block);
-    // `toggle`, `stopwatch` and `event_gate` take `reset` through the same check
-    type Case = (
-        &'static str,
-        Vec<(&'static str, Value)>,
-        &'static str,
-        &'static str,
-        Option<(&'static str, Value)>,
-    );
-    let cases: Vec<Case> = vec![
-        ("counter", vec![], "reset", "out", Some(("in", 1u64.into()))),
-        (
-            "sample_and_hold",
-            vec![],
-            "trigger",
-            "out",
-            Some(("in", 5u64.into())),
-        ),
-        (
-            "table_recorder",
-            vec![("inputs", texts(&["a"]))],
-            "reset",
-            "out",
-            Some(("in.a", 1u64.into())),
-        ),
-        (
-            "table_page",
-            vec![("page_size", Value::UInt(1))],
-            "next",
-            "current_page",
-            Some((
-                "in",
-                list(
-                    &(0..9)
-                        .map(|i| map(&[("v", Value::Int(i))]))
-                        .collect::<Vec<_>>(),
-                ),
-            )),
-        ),
-        (
-            "date_range",
-            vec![],
-            "next",
-            "this_range",
-            Some(("in", "2026-10".into())),
-        ),
-    ];
-    for (ty, kv, port, out, ready) in cases {
-        let mut n = build(ty, &kv);
-        // before each sample on the port the block gets something a firing would change
-        let mut turn = 0u64;
-        let mut fired = |n: &mut dyn Node, m: Msg| {
-            turn += 1;
-            match &ready {
-                Some((p, Value::UInt(_))) => feed(n, io, p, good(turn)),
-                Some((p, v)) if turn == 1 => feed(n, io, p, good(v.clone())),
-                _ => Vec::new(),
+    let event = |id: u64| map(&[("event", "trigger".into()), ("id", Value::UInt(id))]);
+    let bad = |v: Value| Msg::new(v, Quality::Bad, 1);
+    let mut ports = 0;
+    for t in wyrm_flow::catalog::types() {
+        for port in wyrm_flow::trigger::inputs(t.ty) {
+            let (ty, port) = (t.ty, *port);
+            let Some(mut fired) = trigger_case(ty, port, io) else {
+                panic!("{ty}.{port} is a trigger port with no case in trigger_case()")
             };
-            on(&feed(n, io, port, m), out).is_some()
-        };
-        // a start sample and a sample made of constants give the port its value, no more
-        assert!(!fired(&mut *n, good(true).at_start()), "{ty}.{port}: start");
-        assert!(
-            !fired(&mut *n, good(true).of_constants()),
-            "{ty}.{port}: constant"
-        );
-        // the value the start left there again: nothing happened
-        assert!(!fired(&mut *n, good(true)), "{ty}.{port}: the same value");
-        assert!(!fired(&mut *n, good(Value::Null)), "{ty}.{port}: null");
-        // another value fires, the same again does not, an event always does
-        assert!(fired(&mut *n, good(true)), "{ty}.{port}: a new value");
-        assert!(!fired(&mut *n, good(true)), "{ty}.{port}: repeated");
-        assert!(fired(&mut *n, good(false)), "{ty}.{port}: false is a value");
-        assert!(fired(&mut *n, event(1)), "{ty}.{port}: an event");
-        assert!(fired(&mut *n, event(2)), "{ty}.{port}: the next event");
-        // every port named here has the role in the catalog
-        assert!(
-            wyrm_flow::trigger::inputs(ty).contains(&port),
-            "{ty}.{port} role"
-        );
+            ports += 1;
+            // a start sample and a sample made of constants give the port its value, no more
+            assert!(!fired(good(true).at_start()), "{ty}.{port}: start");
+            assert!(!fired(good(true).of_constants()), "{ty}.{port}: constant");
+            // the value the start left there again: nothing happened
+            assert!(!fired(good(true)), "{ty}.{port}: the same value");
+            assert!(!fired(good(Value::Null)), "{ty}.{port}: null");
+            // another value fires, the same again does not
+            assert!(fired(good(true)), "{ty}.{port}: a new value");
+            assert!(!fired(good(true)), "{ty}.{port}: repeated");
+            assert!(fired(good(false)), "{ty}.{port}: false is a value");
+            // a bad sample fires nothing, a value or an event (spec 06, "Trigger ports")
+            assert!(!fired(bad(Value::UInt(7))), "{ty}.{port}: a bad value");
+            assert!(!fired(bad(event(9))), "{ty}.{port}: a bad event");
+            // an event always does
+            assert!(fired(good(event(1))), "{ty}.{port}: an event");
+            assert!(fired(good(event(2))), "{ty}.{port}: the next event");
+            // an event born at the start never
+            assert!(
+                !fired(good(event(3)).at_start()),
+                "{ty}.{port}: an event at start"
+            );
+        }
     }
+    // the ports ADR 0077 §2 lists: 7 `trigger` + 3 of the editors, 5 `reset`, 4 + 2 moves, `start`
+    assert_eq!(ports, 22);
+}
+
+/// ADR 0077 §1: `table_add_row` with no row to add (no `row`, an empty one, or a sample on
+/// `in.row` that is no map) answers `error` at once (`invalid_parameter`), before it asks its
+/// variable; a switched-off editor does nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editor_with_an_empty_row_is_refused() {
+    let e = env().await;
+    let io = &e.io;
+    let fire = |n: &mut dyn Node, id: u64| {
+        let ev = map(&[("event", "go".into()), ("id", Value::UInt(id))]);
+        on(&feed(n, io, "trigger", good(ev)), "error")
+    };
+    let said = |error: Option<Value>| match error {
+        Some(Value::Map(m)) => (m.get("code").cloned(), m.get("message").cloned()),
+        _ => (None, None),
+    };
+    let invalid = Some(Value::UInt(u64::from(
+        wyrm_core::Status::InvalidParameter.code(),
+    )));
+    let no_row = Some(Value::from("row: a map {<column>: <cell>}"));
+    for cfg in [
+        vec![("table", "t".into())],
+        vec![("table", "t".into()), ("row", map(&[]))],
+        vec![("table", "t".into()), ("row", Value::Null)],
+    ] {
+        let mut n = build("table_add_row", &cfg);
+        assert_eq!(said(fire(&mut *n, 1)), (invalid.clone(), no_row.clone()));
+    }
+    // a row from the port, then a sample that is none
+    let mut n = build("table_add_row", &[("table", "t".into())]);
+    feed(&mut *n, io, "in.row", good(map(&[("a", Value::UInt(1))])));
+    let (code, message) = said(fire(&mut *n, 1));
+    assert_ne!(
+        message, no_row,
+        "a row: the refusal is the missing variable"
+    );
+    assert_eq!(
+        code,
+        Some(Value::UInt(u64::from(wyrm_core::Status::NotFound.code())))
+    );
+    feed(&mut *n, io, "in.row", good("not a row"));
+    assert_eq!(said(fire(&mut *n, 2)), (invalid, no_row));
+    feed(&mut *n, io, "in.enabled", good(false));
+    assert_eq!(fire(&mut *n, 3), None);
 }
 
 /// The catalog as JSON, one type per line, for the fixtures of clients (an editor's tests

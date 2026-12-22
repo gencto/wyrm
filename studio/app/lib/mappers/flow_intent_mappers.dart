@@ -1,14 +1,25 @@
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/flow_editor/actions/bind_field_action.dart';
+import 'package:business/redux/flow_editor/actions/edit_each_action.dart';
 import 'package:business/redux/flow_editor/actions/flow_edit_action.dart';
+import 'package:business/redux/flow_editor/actions/open_instance_action.dart';
+import 'package:business/redux/flow_editor/actions/pick_columns_action.dart';
+import 'package:business/redux/flow_editor/actions/remove_blocks_action.dart';
 import 'package:business/redux/flow_editor/actions/set_block_form_action.dart';
+import 'package:business/redux/flow_editor/actions/set_conditions_action.dart';
 import 'package:business/redux/flow_editor/actions/set_field_pin_action.dart';
+import 'package:business/redux/flow_editor/actions/show_copy_action.dart';
 import 'package:business/redux/flow_editor/actions/type_field_action.dart';
+import 'package:business/wyrm/flow_each.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/field_id.dart';
+import 'package:ui/flows/each_section.dart';
 import 'package:ui/flows/field_inspector.dart';
 import 'package:ui/flows/flow_intents.dart';
+import 'package:ui/flows/row_value.dart';
 
+import 'flow_condition_mappers.dart';
 import 'flow_editor_mappers.dart';
 import 'flow_inspector_mappers.dart';
 
@@ -40,6 +51,56 @@ extension FlowViewIntents on FlowView {
     null => null,
   };
 
+  /// An edit of the selected instance's list (the `Each` section), or
+  /// the copy picker of a block.
+  Action? each(EachEditVm e) => switch ((e, selected)) {
+    (EachCopyShown(:final block, :final copy), _) => ShowCopyAction(
+      block,
+      copy,
+    ),
+    (_, null) => null,
+    (EachToggled(:final on), final at?) => EditEachAction(
+      at,
+      EachSwitched(on: on),
+    ),
+    (EachItemsAdded(:final text), final at?) => EditEachAction(
+      at,
+      EachAdded(text),
+    ),
+    (EachItemRemoved(at: final i), final at?) => EditEachAction(
+      at,
+      EachRemoved(i),
+    ),
+    (EachItemMoved(:final from, :final to), final at?) => EditEachAction(
+      at,
+      EachMoved(from, to),
+    ),
+    (EachItemTyped(at: final i, :final text), final at?) => EditEachAction(
+      at,
+      EachRetyped(i, text),
+    ),
+    (EachInputChosen(:final input), final at?) => EditEachAction(
+      at,
+      EachInputPicked(input),
+    ),
+    (EachWiresRemoved(), final at?) => EditEachAction(
+      at,
+      const EachWiresDropped(),
+    ),
+  };
+
+  /// `Open inside` of the inspector: the selected instance, when it opens.
+  Action? get openSelected => switch (selected) {
+    final at? when inspector?.openInside ?? false => OpenInstanceAction(at),
+    _ => null,
+  };
+
+  /// `Remove block` of the inspector.
+  Action? get removeSelected => switch (selected) {
+    final at? => RemoveBlocksAction([at]),
+    null => null,
+  };
+
   /// The pin of an inspector row: a field only (the Form row has none).
   Action? fieldPin(RowPinned p) => switch ((
     selected,
@@ -53,9 +114,30 @@ extension FlowViewIntents on FlowView {
   /// [form]).
   Action? fieldTyped(RowTyped t) => onField(
     t.row,
-    (at, row) => switch (row) {
-      final FieldId field => TypeFieldAction(at, field, t.text),
-      FormRow() => null,
+    (at, row) => switch ((row, t.value)) {
+      (FormRow(), _) => null,
+      (final FieldId field, null) => TypeFieldAction(at, field, t.text),
+      (final FieldId field, RowColumns(:final names)) => PickColumnsAction(
+        at,
+        field,
+        names.lock,
+      ),
+      (final FieldId field, RowConditions(:final items)) => SetConditionsAction(
+        at,
+        field,
+        condEditsOf(items),
+      ),
+      // A choice of the parameter: its name in the config.
+      (final FieldId field, RowMatch(:final match)) => TypeFieldAction(
+        at,
+        field,
+        match.domain.wire,
+      ),
+      (final FieldId field, RowMode(:final mode)) => TypeFieldAction(
+        at,
+        field,
+        mode.domain.wire,
+      ),
     },
   );
 

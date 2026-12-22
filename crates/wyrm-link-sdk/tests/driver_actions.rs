@@ -19,7 +19,7 @@ use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::{
-    Driver, DriverError, Framework, Level, Outcome, PointId, Target, Tree,
+    Counters, Driver, DriverError, Framework, Level, Outcome, PointId, Target, Tree,
 };
 use wyrm_link_sdk::{LinkError, Params, TestHarness};
 
@@ -89,6 +89,13 @@ struct Diag;
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
+wyrm_core::name_enum! {
+    /// The test driver's own counter.
+    enum Extra as "test counter" without codec {
+        Retries => "retries",
+    }
+}
+
 impl Driver for Diag {
     const NAME: &'static str = "diag";
     const VERSION: &'static str = "0.1.0";
@@ -99,7 +106,7 @@ impl Driver for Diag {
     type Plan = Vec<PointId>;
 
     const DIAGNOSTICS: bool = true;
-    const DIAG_EXTRA: &'static [&'static str] = &["retries"];
+    const DIAG_EXTRA: Counters = Counters::of::<Extra>();
 
     fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
         std::mem::take(&mut t.outcomes)
@@ -139,7 +146,7 @@ impl Driver for Diag {
             _ => Outcome::Error,
         };
         t.n += 1;
-        t.outcomes.extend([o, Outcome::Count("retries")]);
+        t.outcomes.extend([o, Outcome::count(Extra::Retries)]);
         t.leave("poll".into());
         plan.iter()
             .map(|id| (id.clone(), Ok(Value::Float(1.0))))

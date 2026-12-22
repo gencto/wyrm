@@ -12,7 +12,9 @@
 //! variant name) and its name for people.
 //!
 //! * Types: `String`, `bool`, integers (`u8`..`u64`, `i8`..`i64`, `usize`,
-//!   `isize`), `f32`/`f64`, and any `ParamEnum` type marked `#[param(enum)]`.
+//!   `isize`), `f32`/`f64`, any `ParamEnum` type marked `#[param(enum)]`, and
+//!   any `wyrm_core::named::Named` set (`name_enum!`) marked `#[param(named)]`:
+//!   the same schema and refusals as `enum`, read through `Named`.
 //! * A field without `default` is required.
 //! * Integer fields get bounds from their type unless `min`/`max` are given
 //!   (`u64`/`usize` are capped at `i64::MAX`), so reading never fails after
@@ -117,6 +119,20 @@ struct FieldAttrs {
     editor: Option<Tokens>,
     name: Option<String>,
     is_enum: bool,
+    /// The enum is a `wyrm_core::named::Named` set, read through that trait.
+    named: bool,
+}
+
+impl FieldAttrs {
+    /// For an enum field: the trait its set is read through and the reader
+    /// of `params::field` (`named`: a `Named` set, else a `ParamEnum`).
+    fn set(&self, params: &Tokens) -> (Tokens, Tokens) {
+        if self.named {
+            (quote!(::wyrm_core::named::Named), quote!(named))
+        } else {
+            (quote!(#params::ParamEnum), quote!(enumv))
+        }
+    }
 }
 
 fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
@@ -131,6 +147,10 @@ fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
                 Some("secret") => a.secret = true,
                 Some("dest") => a.dest = true,
                 Some("enum") => a.is_enum = true,
+                Some("named") => {
+                    a.is_enum = true;
+                    a.named = true;
+                }
                 Some("desc") => a.desc = Some(m.value()?.parse::<syn::LitStr>()?.value()),
                 Some("display") => a.display = Some(m.value()?.parse::<syn::LitStr>()?.value()),
                 Some("placeholder") => {
@@ -141,7 +161,7 @@ fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
                 _ => {
                     return Err(m.error(
                         "unknown param attribute; expected default, min, max, secret, dest, desc, \
-                         display, placeholder, editor, name or enum",
+                         display, placeholder, editor, name, enum or named",
                     ))
                 }
             }
@@ -290,6 +310,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
         };
         let ty = &f.ty;
         let a = field_attrs(&f.attrs)?;
+        let (set, read) = a.set(&params);
         let kind = kind_of(ty, a.is_enum)?;
         let name = a.name.clone().unwrap_or_else(|| ident.to_string());
         let tc = match kind {
@@ -300,7 +321,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
         };
         let mut spec = quote!(#params::ParamSpec::new(#name, #tc));
         if kind == Kind::Enum {
-            spec = quote!(#spec.one_of(<#ty as #params::ParamEnum>::NAMES));
+            spec = quote!(#spec.one_of(<#ty as #set>::NAMES));
         }
         if let Some(d) = &a.default {
             let v = default_value(d, kind)?;
@@ -371,23 +392,15 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
             Kind::Bool => quote!(#ident: #params::field::bool(m, #name)?),
             Kind::Int { .. } => quote!(#ident: #params::field::int::<#ty>(m, #name)?),
             Kind::Float => quote!(#ident: #params::field::f64(m, #name)? as #ty),
-            Kind::Enum => quote!(#ident: #params::field::enumv::<#ty>(m, #name)?),
+            Kind::Enum => quote!(#ident: #params::field::#read::<#ty>(m, #name)?),
         });
         let value = match kind {
             Kind::Str => quote!(::wyrm_core::Value::Str(::std::clone::Clone::clone(&self.#ident))),
             Kind::Bool => quote!(::wyrm_core::Value::Bool(self.#ident)),
             Kind::Float => quote!(::wyrm_core::Value::Float(self.#ident as f64)),
-            Kind::Int { signed: false, .. } => quote!(::wyrm_core::Value::UInt(self.#ident as u64)),
-            Kind::Int { signed: true, .. } => quote!({
-                let v = self.#ident as i64;
-                if v >= 0 {
-                    ::wyrm_core::Value::UInt(v as u64)
-                } else {
-                    ::wyrm_core::Value::Int(v)
-                }
-            }),
+            Kind::Int { .. } => quote!(#params::field::whole(self.#ident)),
             Kind::Enum => quote!(::wyrm_core::Value::Str(::std::string::String::from(
-                #params::ParamEnum::name(self.#ident)
+                #set::name(self.#ident)
             ))),
         };
         writes.push(quote!(m.insert(::std::string::String::from(#name), #value);));

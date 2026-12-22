@@ -74,7 +74,7 @@ pub fn connack_text(code: u8) -> &'static str {
 
 fn remaining_length(out: &mut Vec<u8>, mut n: usize) {
     loop {
-        let mut b = (n % 128) as u8;
+        let [mut b, ..] = (n % 128).to_le_bytes();
         n /= 128;
         if n > 0 {
             b |= 0x80;
@@ -88,9 +88,10 @@ fn remaining_length(out: &mut Vec<u8>, mut n: usize) {
 
 /// A length-prefixed UTF-8 string (1.5.3); the caller keeps it under [`MAX_STRING`].
 fn string(out: &mut Vec<u8>, s: &[u8]) {
-    let n = s.len().min(MAX_STRING);
-    out.extend((n as u16).to_be_bytes());
-    out.extend(&s[..n]);
+    // the prefix is two bytes: a longer string is cut at what they can say
+    let n = u16::try_from(s.len()).unwrap_or(u16::MAX);
+    out.extend(n.to_be_bytes());
+    out.extend(&s[..usize::from(n)]);
 }
 
 fn packet(ty: u8, flags: u8, body: &[u8]) -> Vec<u8> {

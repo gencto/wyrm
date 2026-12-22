@@ -4,10 +4,8 @@ import 'package:business/redux/device/actions/note_activity_action.dart';
 import 'package:business/redux/device/actions/unlock_with_device_action.dart';
 import 'package:business/redux/device/actions/unlock_with_password_action.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
-import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/overlays/lock_screen.dart';
-import 'package:wyrm_client/wyrm_client.dart' show SsoPurpose;
 
 import '../mappers/log_in_mappers.dart';
 import '../navigation/leave_on_log_out_action.dart';
@@ -54,7 +52,7 @@ class _Factory extends VmFactory<AppState, LockOverlayConnector, _Vm>
         : null,
     onPassword: (p) => dispatch(UnlockWithPasswordAction(p)),
     // an OpenID Connect account: a fresh sign-in of the same account
-    onSso: (id) => dispatch(StartSsoAction(id, purpose: SsoPurpose.confirm)),
+    onSso: (tap) => dispatch(lockSsoActionOf(tap)),
     onLogOut: () => dispatch(LeaveOnLogOutAction(LogOutAction())),
     onActivity: () => dispatchSync(NoteActivityAction()),
   );
@@ -75,7 +73,7 @@ class _Vm extends Vm {
   final LockScreenVm? lock;
   final VoidCallback? onUnlock;
   final ValueChanged<String> onPassword;
-  final ValueChanged<String> onSso;
+  final ValueChanged<LockSsoTap> onSso;
   final VoidCallback onLogOut;
   final VoidCallback onActivity;
 }

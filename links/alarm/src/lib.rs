@@ -37,7 +37,7 @@ use actions::{
 };
 use algo::{render, Algorithm, AlgorithmName, Judged};
 use limits::{
-    Counted, CLOCK_STEP_MS, DEFAULT_BATCH_ROWS, DEFAULT_MAX_RECORDS, DEFAULT_RETENTION_DAYS,
+    Counted, Stat, CLOCK_STEP_MS, DEFAULT_BATCH_ROWS, DEFAULT_MAX_RECORDS, DEFAULT_RETENTION_DAYS,
     DEFAULT_ROWS, JOURNAL_PAGE, MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_CLASSES, MAX_JOURNAL_PAGES,
     MAX_KEYS_PER_WATCH, MAX_MAX_RECORDS, MAX_MESSAGE_LEN, MAX_NOTES, MAX_NOTE_LEN, MAX_OPEN,
     MAX_PAGES_PER_QUERY, MAX_RETENTION_DAYS, MAX_ROWS, MAX_SINKS, MAX_WATCHES,
@@ -988,20 +988,21 @@ impl Alarm {
     }
 
     fn publish_stats(&mut self, cx: &mut Counted) {
-        let now = [
-            self.open.len() as u64,
-            self.open.values().filter(|r| r.is_active()).count() as u64,
-            self.open.values().filter(|r| !r.is_acked()).count() as u64,
-            self.records_on_disk(),
-            self.watches_total() as u64,
-            self.stats.raised,
-            self.stats.dropped,
-        ];
-        for (i, name) in tree::stat_names().iter().enumerate() {
-            if self.stats_shown[i] != now[i] {
-                let s = good(cx, Value::UInt(now[i]));
-                cx.update(&tree::stat(name), s);
-                self.stats_shown[i] = now[i];
+        for stat in Stat::ALL.iter().copied() {
+            let now = match stat {
+                Stat::Open => self.open.len() as u64,
+                Stat::Active => self.open.values().filter(|r| r.is_active()).count() as u64,
+                Stat::Unacked => self.open.values().filter(|r| !r.is_acked()).count() as u64,
+                Stat::Records => self.records_on_disk(),
+                Stat::Watches => self.watches_total() as u64,
+                Stat::Raised => self.stats.raised,
+                Stat::Dropped => self.stats.dropped,
+            };
+            let i = stat.index();
+            if self.stats_shown[i] != now {
+                let s = good(cx, Value::UInt(now));
+                cx.update(&tree::stat(stat), s);
+                self.stats_shown[i] = now;
             }
         }
     }
@@ -2152,7 +2153,7 @@ impl App for Alarm {
             cx.declare_action("", name, a);
         }
         cx.declare_node(tree::STATS, tree::stats_meta());
-        for n in tree::stat_names() {
+        for n in Stat::ALL.iter().copied() {
             cx.declare_node(&tree::stat(n), tree::stat_meta(n));
         }
         cx.declare_node(tree::SINKS, tree::sinks_meta());

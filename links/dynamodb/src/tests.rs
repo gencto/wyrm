@@ -38,7 +38,7 @@ fn params_are_checked() {
     let with = |k: &str, v: Value| {
         let mut c = cfg("http://127.0.0.1:8000");
         c.insert(k.into(), v);
-        Dynamo::check(&c).unwrap_err()
+        Dynamo::check(&c).unwrap_err().to_string()
     };
     // a null number is refused, not read as the default
     assert!(with("ttl_days", Value::Null).contains("ttl_days"));
@@ -222,4 +222,56 @@ fn needs_the_secret() {
         matches!(e, TargetError::Fatal(_)) && e.message().contains("Set password"),
         "{e}"
     );
+}
+
+/// The text an operator reads for each refusal.
+#[test]
+fn refusals_say_what_they_said() {
+    let said = |k: &str, v: Value| {
+        let mut c = cfg("http://127.0.0.1:8000");
+        match v {
+            Value::Null => c.remove(k),
+            v => c.insert(k.into(), v),
+        };
+        Dynamo::check(&c).unwrap_err().to_string()
+    };
+    assert_eq!(
+        said("region", Value::Null),
+        "params.region: e.g. eu-central-1"
+    );
+    assert_eq!(
+        said("region", Value::from("EU/1")),
+        "params.region: \"EU/1\""
+    );
+    assert_eq!(said("table", Value::Null), "params.table: the table");
+    assert_eq!(
+        said("table", Value::from("a b")),
+        "params.table: \"a b\": 3 to 255 of letters, digits, _ - ."
+    );
+    assert_eq!(
+        said("access_key_id", Value::Null),
+        "params.access_key_id: the key id"
+    );
+    assert_eq!(
+        said("access_key_id", Value::from("a-b")),
+        "params.access_key_id: letters and digits"
+    );
+    assert_eq!(
+        said("endpoint", Value::from("http://10.1.1.1:8000")),
+        "params.endpoint: http://10.1.1.1:8000 sends the requests in the clear; use https://, or \
+         insecure_plaintext"
+    );
+    assert_eq!(
+        said("endpoint", Value::from("https://u:p@h")),
+        "no credentials in the URL"
+    );
+    assert_eq!(
+        said("ttl_days", Value::Int(-1)),
+        "params.ttl_days: 0 to 36500"
+    );
+    assert_eq!(
+        said("timeout_ms", Value::UInt(99)),
+        "params.timeout_ms: 100 to 60000"
+    );
+    assert_eq!(said("oops", Value::UInt(1)), "params.oops: unknown");
 }

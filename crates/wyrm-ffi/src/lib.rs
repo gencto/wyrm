@@ -283,7 +283,7 @@ fn open_session(endpoint: &str, tls: Option<&TlsFiles>, key: Signer) -> Result<W
             "{endpoint}: plaintext off loopback; use a tls/ endpoint (wyrm_open_tls)"
         ));
     }
-    let zc = client_config(endpoint, tls)?;
+    let zc = client_config(endpoint, tls).map_err(|e| e.to_string())?;
     let rt = runtime().map_err(|e| format!("runtime: {e}"))?;
     let session = rt
         .block_on(async { zenoh::open(zc).await })

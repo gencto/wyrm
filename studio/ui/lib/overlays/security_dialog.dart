@@ -140,6 +140,7 @@ final class SecurityDialogVm extends Equatable {
     this.policyOn = false,
     this.maxPerUser = 5,
     this.passwordEveryDays = 30,
+    this.via,
     this.busy = false,
     this.askPassword = false,
     this.passwordWrong = false,
@@ -181,10 +182,16 @@ final class SecurityDialogVm extends Equatable {
   final bool confirmOn;
 
   /// The site's device policy: devices on, at most [maxPerUser] each, a
-  /// password every [passwordEveryDays] days.
+  /// full sign-in every [passwordEveryDays] days: the password of a local
+  /// account, a sign-in with [via] of a company one. Null days: the
+  /// gateway did not say, and the line names no number.
   final bool policyOn;
   final int maxPerUser;
-  final int passwordEveryDays;
+  final int? passwordEveryDays;
+
+  /// The company sign-in of the account, as it is named; null for a local
+  /// account.
+  final String? via;
   final bool busy;
 
   /// The gateway asks for the password before a new key.
@@ -210,6 +217,7 @@ final class SecurityDialogVm extends Equatable {
     policyOn,
     maxPerUser,
     passwordEveryDays,
+    via,
     busy,
     askPassword,
     passwordWrong,
@@ -521,7 +529,15 @@ class _SecurityDialogState extends State<SecurityDialog> {
                                       ? s.securityPolicyOn
                                       : s.securityPolicyOff,
                                   vm.maxPerUser,
-                                  vm.passwordEveryDays,
+                                  switch ((vm.via, vm.passwordEveryDays)) {
+                                    (final via?, final days?) =>
+                                      s.securityPolicySignIn(via, days),
+                                    (final via?, null) =>
+                                      s.securityPolicySignInNoDays(via),
+                                    (null, final days?) =>
+                                      s.securityPolicyPassword(days),
+                                    (null, null) => s.securityPolicyFresh,
+                                  },
                                   vm.confirmOn ? s.securityPolicyConfirm : '',
                                 ),
                                 style: TextStyle(

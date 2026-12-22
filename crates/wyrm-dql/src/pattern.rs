@@ -4,6 +4,10 @@
 
 use wyrm_core::keyspace;
 
+use wyrm_link_api::Dot;
+
+use crate::error::{KeyError, PatternError, ResolveError};
+
 /// One segment of a pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Seg {
@@ -22,66 +26,69 @@ pub struct Pattern {
     pub segs: Vec<Seg>,
 }
 
-fn seg_of(s: &str) -> Result<Seg, String> {
+/// One segment of a pattern; a text that is no key segment is given back with why.
+fn seg_of(s: &str) -> Result<Seg, (String, keyspace::KeyError)> {
     match s {
         "*" => Ok(Seg::Star),
         "**" => Ok(Seg::DStar),
         _ => {
-            keyspace::validate_segment(s).map_err(|e| format!("{s:?}: {e:?}"))?;
+            keyspace::validate_segment(s).map_err(|e| (s.to_owned(), e))?;
             Ok(Seg::Lit(s.to_owned()))
         }
     }
 }
 
 /// A full node key: `wy/<site>/<section>…`, plain segments.
-pub fn check_key(key: &str) -> Result<(), String> {
+pub fn check_key(key: &str) -> Result<(), KeyError> {
     let parts: Vec<&str> = key.split('/').collect();
     if parts.len() < 3 || parts[0] != keyspace::ROOT {
-        return Err(format!(
-            "{key}: a full key wy/<site>/… (at least a section)"
-        ));
+        return Err(KeyError::NotFull(key.to_owned()));
     }
     for p in &parts {
-        keyspace::validate_segment(p).map_err(|e| format!("{key}: {p:?} {e:?}"))?;
+        keyspace::validate_segment(p).map_err(|error| KeyError::Seg {
+            key: key.to_owned(),
+            seg: (*p).to_owned(),
+            error,
+        })?;
     }
     Ok(())
 }
 
 impl Pattern {
     /// A full pattern: `wy/<site>/<section>[/…]` with `*`/`**` after the site and section.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, PatternError> {
         let text = text.trim().trim_end_matches('/');
         let parts: Vec<&str> = text.split('/').collect();
         if parts.len() < 3 || parts[0] != keyspace::ROOT {
-            return Err(format!(
-                "{text:?}: a full key pattern wy/<site>/<section>/… (wildcards * and **)"
-            ));
+            return Err(PatternError::NotFull(text.to_owned()));
         }
         let segs = parts
             .iter()
             .map(|p| seg_of(p))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("{text:?}: {e}"))?;
+            .map_err(|(seg, error)| PatternError::Seg {
+                text: text.to_owned(),
+                seg,
+                error,
+            })?;
         if segs[..3].iter().any(|s| !matches!(s, Seg::Lit(_))) {
-            return Err(format!(
-                "{text:?}: the site and the section are fixed (no wildcard before wy/<site>/<section>)"
-            ));
+            return Err(PatternError::Wildcard(text.to_owned()));
         }
         Ok(Self::anchored(segs))
     }
 
     /// A pattern relative to a row (`sublist`): `./*`, `**`, `a/*`, `a/b`.
-    pub fn relative(text: &str) -> Result<Vec<Seg>, String> {
+    pub fn relative(text: &str) -> Result<Vec<Seg>, PatternError> {
         let text = text.trim().trim_start_matches("./").trim_end_matches('/');
-        if text.is_empty() || text == "." {
-            return Err("a relative pattern below the row (./*, ./**, a/*)".into());
+        if text.is_empty() || Dot::from_name(text) == Some(Dot::This) {
+            return Err(PatternError::NoRelative);
         }
         text.split('/')
             .map(|p| {
-                if p == ".." || p == "." {
-                    Err(format!("{text:?}: a sublist stays below the row"))
+                if Dot::from_name(p).is_some() {
+                    Err(PatternError::Above(text.to_owned()))
                 } else {
-                    seg_of(p)
+                    seg_of(p).map_err(|(seg, error)| PatternError::RelativeSeg { seg, error })
                 }
             })
             .collect()
@@ -163,7 +170,7 @@ fn prefix(p: &[Seg], r: &[&str]) -> bool {
 
 /// A node named relative to a row: a full key (`wy/…`) as it is, else `.`, `..` and plain
 /// segments from `row`. The result stays a full key of the same site.
-pub fn resolve(row: &str, target: &str) -> Result<String, String> {
+pub fn resolve(row: &str, target: &str) -> Result<String, ResolveError> {
     let target = target.trim();
     if target.starts_with("wy/") {
         check_key(target)?;
@@ -171,19 +178,27 @@ pub fn resolve(row: &str, target: &str) -> Result<String, String> {
     }
     let mut parts: Vec<&str> = row.split('/').collect();
     for p in target.split('/') {
-        match p {
-            "" | "." => {}
-            ".." => {
+        match Dot::from_name(p) {
+            Some(Dot::This) => {}
+            Some(Dot::Up) => {
                 parts.pop();
             }
-            _ => parts.push(p),
+            None if p.is_empty() => {}
+            None => parts.push(p),
         }
     }
     let key = parts.join("/");
     if key.split('/').count() < 3 || !key.starts_with("wy/") {
-        return Err(format!("{target:?} from {row}: leaves the site"));
+        return Err(ResolveError::Leaves {
+            target: target.to_owned(),
+            row: row.to_owned(),
+        });
     }
-    check_key(&key).map_err(|e| format!("{target:?} from {row}: {e}"))?;
+    check_key(&key).map_err(|error| ResolveError::Below {
+        target: target.to_owned(),
+        row: row.to_owned(),
+        error: Box::new(error),
+    })?;
     Ok(key)
 }
 

@@ -291,8 +291,13 @@ const CANCEL_GRACE: Duration = Duration::from_secs(2);
 /// Late answers counted per [`Api::take_outcomes`] at most.
 const MAX_LATE_COUNTED: u32 = 1024;
 
-/// The diagnostics counter of late answers.
-pub const LATE: &str = "late_answers";
+wyrm_core::name_enum! {
+    /// The driver's diagnostics counters beside the standard ones.
+    pub enum Diag as "mikrotik diagnostics counter" without codec {
+        /// Late answers skipped.
+        Late => "late_answers",
+    }
+}
 
 impl Api {
     pub fn new(io: Box<dyn Stream>, timeout: Duration) -> Api {
@@ -312,7 +317,7 @@ impl Api {
         let mut o = std::mem::take(&mut self.outcomes);
         // bounded: a skipped stream may have sent many
         o.extend(std::iter::repeat_n(
-            Outcome::Count(LATE),
+            Outcome::count(Diag::Late),
             usize::try_from(self.late.min(MAX_LATE_COUNTED)).unwrap_or(0),
         ));
         self.late = 0;

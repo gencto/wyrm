@@ -40,6 +40,38 @@ impl std::error::Error for BerError {}
 
 pub type Result<T> = std::result::Result<T, BerError>;
 
+/// Why a text is not an OID: the text as given, and what is wrong.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{text:?}: {why}")]
+pub struct OidError {
+    pub text: String,
+    pub why: OidFault,
+}
+
+/// What is wrong with an OID.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OidFault {
+    #[error("empty")]
+    Empty,
+    #[error("not a numeric OID (1.3.6.1…)")]
+    NotNumeric,
+    #[error("arc {arc} is above 4294967295 ({error})")]
+    Arc {
+        arc: String,
+        error: std::num::ParseIntError,
+    },
+    #[error("an OID has at least two arcs")]
+    TwoArcs,
+    #[error("the first arc is 0, 1 or 2")]
+    FirstArc,
+    #[error("the second arc is below 40 under 0 and 1")]
+    SecondArc,
+    #[error("the second arc is too large")]
+    SecondTooLarge,
+    #[error("more than 128 arcs")]
+    TooMany,
+}
+
 /// An OBJECT IDENTIFIER. `Ord` is the SNMP lexicographic order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Oid(pub Vec<u32>);
@@ -48,7 +80,11 @@ impl Oid {
     /// Parse the numeric dotted form: `1.3.6.1…`, `.1.3.6.1…` or
     /// `iso.3.6.1…`. At least two arcs; the first 0, 1 or 2, the second
     /// below 40 under 0 and 1.
-    pub fn parse(s: &str) -> std::result::Result<Oid, String> {
+    pub fn parse(s: &str) -> std::result::Result<Oid, OidError> {
+        let bad = |why: OidFault| OidError {
+            text: s.to_owned(),
+            why,
+        };
         let t = s.trim();
         let t = t.strip_prefix('.').unwrap_or(t);
         let t = match t.strip_prefix("iso") {
@@ -58,30 +94,33 @@ impl Oid {
             _ => t.to_owned(),
         };
         if t.is_empty() {
-            return Err(format!("{s:?}: empty"));
+            return Err(bad(OidFault::Empty));
         }
         let mut arcs = Vec::new();
         for part in t.split('.') {
             if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(format!("{s:?}: not a numeric OID (1.3.6.1…)"));
+                return Err(bad(OidFault::NotNumeric));
             }
-            let n: u32 = part
-                .parse()
-                .map_err(|e| format!("{s:?}: arc {part} is above 4294967295 ({e})"))?;
+            let n: u32 = part.parse().map_err(|error| {
+                bad(OidFault::Arc {
+                    arc: part.to_owned(),
+                    error,
+                })
+            })?;
             arcs.push(n);
         }
         let oid = Oid(arcs);
-        oid.check().map_err(|e| format!("{s:?}: {e}"))?;
+        oid.check().map_err(bad)?;
         Ok(oid)
     }
 
-    fn check(&self) -> std::result::Result<(), &'static str> {
+    fn check(&self) -> std::result::Result<(), OidFault> {
         match self.0.as_slice() {
-            [] | [_] => Err("an OID has at least two arcs"),
-            [a, _, ..] if *a > 2 => Err("the first arc is 0, 1 or 2"),
-            [a, b, ..] if *a < 2 && *b >= 40 => Err("the second arc is below 40 under 0 and 1"),
-            [a, b, ..] if *a == 2 && *b > u32::MAX - 80 => Err("the second arc is too large"),
-            arcs if arcs.len() > MAX_ARCS => Err("more than 128 arcs"),
+            [] | [_] => Err(OidFault::TwoArcs),
+            [a, _, ..] if *a > 2 => Err(OidFault::FirstArc),
+            [a, b, ..] if *a < 2 && *b >= 40 => Err(OidFault::SecondArc),
+            [a, b, ..] if *a == 2 && *b > u32::MAX - 80 => Err(OidFault::SecondTooLarge),
+            arcs if arcs.len() > MAX_ARCS => Err(OidFault::TooMany),
             _ => Ok(()),
         }
     }

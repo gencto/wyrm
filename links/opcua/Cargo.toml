@@ -20,6 +20,7 @@ name = "wyrm-opcua-sim"
 required-features = ["bin"]
 
 [dependencies]
+thiserror.workspace = true
 wyrm-core.workspace = true
 wyrm-link-sdk.workspace = true
 # Mirror devices of the server kind read the tree as a requester (list,

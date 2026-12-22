@@ -478,7 +478,7 @@ impl State {
             meta = meta.display(d.clone());
         }
         self.ctx.declare_node(id, meta).await?;
-        for a in ["start", "stop", "reload", "remove"] {
+        for a in RunAction::NAMES {
             self.ctx
                 .declare_action(id, a, ActionMeta::new().level(Perm::Config))
                 .await?;
@@ -622,38 +622,58 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// Write the states of `id` that differ from what the store holds, each node alone
+    /// (ADR 0077 amendment 2026-12-21). `states` is the run's whole map: it started with
+    /// what the run restored, so a node it lacks has no state any more and its record goes.
+    /// A record is written again when its state or config changed, or when it is older
+    /// than a quarter of the age limit; the table of a `table` variable has no age limit
+    /// and is written only when it changed. Nothing differs: nothing is written.
     fn persist_states(&self, id: &str, states: &BTreeMap<String, (u32, Value)>) {
         let t = now_us();
-        let recs: Vec<NodeStateRec> = states
-            .iter()
-            .map(|(node, (hash, v))| NodeStateRec {
-                node: node.clone(),
-                hash: *hash,
-                t,
-                cbor: wyrm_core::codec::value_to_vec(v),
+        let ageless = |node: &str| {
+            self.flows.get(id).is_some_and(|f| {
+                f.def
+                    .nodes
+                    .get(node)
+                    .is_some_and(|n| n.ty == crate::edits::TABLE)
             })
-            .collect();
-        // The same states as the store holds, written not long ago: nothing to write. A table
-        // variable's state is a whole table (ADR 0077 §1), and a flush of it every time would
-        // grow the journal by that table; the time is still renewed well within the TTL.
-        {
+        };
+        let (put, gone) = {
             let store = self.host.store();
             let st = store.state();
             let held = st.states.get(id).map(Vec::as_slice).unwrap_or_default();
-            let same = held.len() == recs.len()
-                && held.iter().zip(&recs).all(|(a, b)| {
-                    a.node == b.node
-                        && a.hash == b.hash
-                        && a.cbor == b.cbor
-                        && t.saturating_sub(a.t) < STATE_TTL_US / 4
-                });
-            if same {
-                return;
-            }
+            let put: Vec<NodeStateRec> = states
+                .iter()
+                .filter_map(|(node, (hash, v))| {
+                    let cbor = wyrm_core::codec::value_to_vec(v);
+                    let same = held.iter().any(|h| {
+                        h.node == *node
+                            && h.hash == *hash
+                            && h.cbor == cbor
+                            && (ageless(node) || t.saturating_sub(h.t) < STATE_TTL_US / 4)
+                    });
+                    (!same).then(|| NodeStateRec {
+                        node: node.clone(),
+                        hash: *hash,
+                        t,
+                        cbor,
+                    })
+                })
+                .collect();
+            let gone: Vec<String> = held
+                .iter()
+                .filter(|h| !states.contains_key(&h.node))
+                .map(|h| h.node.clone())
+                .collect();
+            (put, gone)
+        };
+        if put.is_empty() && gone.is_empty() {
+            return;
         }
-        if let Err(e) = self.host.apply(Op::PutStates {
+        if let Err(e) = self.host.apply(Op::PutNodeStates {
             id: id.to_owned(),
-            states: recs,
+            put,
+            gone,
         }) {
             warn!(flow = %id, "state flush: {e}");
         }
@@ -1063,6 +1083,18 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
+    /// The actions every deployed flow has that run or end it as it is. Not the set a flow
+    /// from above may run ([`FlowActionBelow`], a rule of ADR 0075): the two only happen to
+    /// hold the same names today.
+    enum RunAction as "flow action" without codec {
+        Start => "start",
+        Stop => "stop",
+        Reload => "reload",
+        Remove => "remove",
+    }
+}
+
+wyrm_core::name_enum! {
     /// The actions of a flow of a site below that a flow from above may run (ADR 0075,
     /// amendment 2026-12-21): never `deploy`, `rollback`, `trigger` or the library's. A deploy
     /// needs fresh proofs of the deployer and a trigger the caller's own `auth`, which a flow
@@ -1107,17 +1139,26 @@ fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
 }
 
 /// Whether a caller of this engine may run `action` on `path` (ADR 0075, amendment
-/// 2026-12-21): a flow of an upstream site (`flow:…`, by a key this engine trusts only within
-/// its limits) only starts, stops, reloads or removes a flow; every other caller as its level
-/// says. A flow token never carries a person's `auth` and its signer is never a proof key, so a
-/// deploy, a rollback or a trigger from it would be refused further on all the same; this says
-/// so first, and keeps it from the library and the artifacts as well.
+/// 2026-12-21): a flow of an upstream site only starts, stops, reloads or removes a flow; every
+/// other caller as its level says. A flow token never carries a person's `auth` and its signer
+/// is never a proof key, so a deploy, a rollback or a trigger from it would be refused further
+/// on all the same; this says so first, and keeps it from the library and the artifacts as
+/// well.
+///
+/// The caller is such a flow by the key that signed its token, not by what the token says: a
+/// key this engine trusts only within its limits and only for the subjects of flows
+/// ([`wyrm_link_sdk::Subject::flows`], as `Control::upstream_flow_trust` gives the flow keys
+/// from above; the SDK refuses a token of such a key with another `sub` before this runs).
+/// And a limited signer that names a flow is taken at its word: the name only ever narrows.
 fn flow_from_above_may(path: &str, action: &str, who: &Caller) -> Result<(), LinkError> {
-    let from_flow = who.signer.is_some()
-        && who
-            .claims
-            .as_ref()
-            .is_some_and(|c| c.sub.starts_with("flow:"));
+    use wyrm_link_sdk::auth::FLOW_PREFIX;
+    let from_flow = who.signer.as_ref().is_some_and(|signer| {
+        signer.bound_to(FLOW_PREFIX)
+            || who
+                .claims
+                .as_ref()
+                .is_some_and(|c| c.sub.starts_with(FLOW_PREFIX))
+    });
     if !from_flow || (!path.is_empty() && FlowActionBelow::from_name(action).is_some()) {
         return Ok(());
     }
@@ -2457,6 +2498,22 @@ mod tests {
             flow_from_above_may("", "deploy", &who).unwrap();
             flow_from_above_may("f", "trigger", &who).unwrap();
         }
+        // the signer decides, not the name: a caller whose token a flow key signed is a flow
+        // whatever its subject says (the SDK refuses such a token; this holds without it)
+        let mut named = deployer_caller("user:u@top", true);
+        if let Some(signer) = named.signer.as_mut() {
+            signer.subjects = vec![wyrm_link_sdk::Subject::flows()];
+        }
+        for (path, a) in [("", "deploy"), ("", "put_block"), ("f", "trigger")] {
+            let e = flow_from_above_may(path, a, &named).unwrap_err();
+            assert_eq!(e.status, Status::PermissionDenied, "{path} {a}");
+        }
+        flow_from_above_may("f", "stop", &named).unwrap();
+        // a key bound to other subjects (the gateway's users) is no flow
+        if let Some(signer) = named.signer.as_mut() {
+            signer.subjects = vec![wyrm_link_sdk::Subject::users()];
+        }
+        flow_from_above_may("", "deploy", &named).unwrap();
     }
 
     /// ADR 0075, amendment 2026-12-21: what keeps a flow from above from giving a flow here
@@ -2528,7 +2585,7 @@ mod tests {
         }
         c.perm = Perm::Config;
         if from_above {
-            c.signer = Some(vec![("wy/s/dataflows".into(), Perm::Config)]);
+            c.signer = Some(vec![("wy/s/dataflows".into(), Perm::Config)].into());
         }
         c
     }
@@ -2550,7 +2607,7 @@ mod tests {
                 key: above.verifying_key(),
                 cap: Perm::Config,
                 scopes: vec!["wy/s/downstream".into()],
-                subject: None,
+                subject: wyrm_link_sdk::Subject::Any,
             }]);
         let below = vec!["d".to_owned()];
         let trust = ProofTrust {

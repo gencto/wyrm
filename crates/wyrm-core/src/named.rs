@@ -53,6 +53,9 @@ pub trait Named: Copy + Sized + 'static {
     const NAMES: &'static [&'static str];
     fn name(self) -> &'static str;
     fn from_name(name: &str) -> Option<Self>;
+    /// The place of this name in [`Named::NAMES`]: a slot of a table kept per
+    /// name, found without a comparison of texts.
+    fn index(self) -> usize;
 }
 
 /// Longest part of an unknown name an error repeats.
@@ -393,6 +396,16 @@ macro_rules! name_enum {
             }
             fn from_name(name: &str) -> ::core::option::Option<Self> {
                 $ty::from_name(name)
+            }
+            fn index(self) -> usize {
+                let mut at = 0;
+                $(
+                    if let Self::$variant = self {
+                        return at;
+                    }
+                    at += 1;
+                )+
+                at
             }
         }
 
