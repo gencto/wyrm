@@ -335,8 +335,27 @@ pub struct Question {
     pub options: Vec<Choice>,
     pub multiple: bool,
     pub free_text: bool,
-    /// The picked option ids (an array) or the person's own words (text).
-    pub answer: Option<Value>,
+    pub answer: Option<Said>,
+}
+
+/// What the person answered to a [`Question`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    /// The ids of the picked options (an array); none is no answer.
+    Options(Vec<String>),
+    /// The person's own words (text).
+    Words(String),
+}
+
+impl Said {
+    fn to_value(&self) -> Value {
+        match self {
+            Said::Options(ids) => {
+                Value::Array(ids.iter().map(|i| Value::from(i.as_str())).collect())
+            }
+            Said::Words(w) => Value::from(w.as_str()),
+        }
+    }
 }
 
 impl Question {
@@ -362,7 +381,7 @@ impl Question {
         m.insert("multiple".to_owned(), Value::Bool(self.multiple));
         m.insert("free_text".to_owned(), Value::Bool(self.free_text));
         if let Some(a) = &self.answer {
-            m.insert("answer".to_owned(), a.clone());
+            m.insert("answer".to_owned(), a.to_value());
         }
         Value::Map(m)
     }
@@ -1637,7 +1656,7 @@ impl Agent {
                     )));
                 }
                 // Checked whole before anything is kept.
-                let mut checked: Vec<(usize, Value)> = Vec::new();
+                let mut checked: Vec<(usize, Said)> = Vec::new();
                 for (qid, a) in &given {
                     let Some(i) = t
                         .questions
@@ -1661,8 +1680,8 @@ impl Agent {
                 // a question left open gets the person's own words, or no answer
                 for q in t.questions.iter_mut().filter(|q| q.answer.is_none()) {
                     q.answer = Some(match &words {
-                        Some(w) => Value::from(w.as_str()),
-                        None => Value::Array(Vec::new()),
+                        Some(w) => Said::Words(w.clone()),
+                        None => Said::Options(Vec::new()),
                     });
                 }
                 t.state = TaskState::Planning;
@@ -2038,22 +2057,22 @@ fn step_named(plan: &[PlanOp], k: &str) -> std::result::Result<usize, String> {
 }
 
 /// An answer to `q` as it is kept: the picked option ids, or the person's own words.
-fn check_answer(q: &Question, a: &Value) -> Result<Value> {
+fn check_answer(q: &Question, a: &Value) -> Result<Said> {
     match a {
         Value::Str(s) if q.free_text && !s.trim().is_empty() => {
-            Ok(Value::from(truncate(s.trim(), MAX_ANSWER)))
+            Ok(Said::Words(truncate(s.trim(), MAX_ANSWER)))
         }
         Value::Str(_) => Err(LinkError::invalid_parameter(format!(
             "answers.{}: pick one of its options",
             q.id
         ))),
         Value::Array(ids) => {
-            let mut picked: Vec<Value> = Vec::new();
+            let mut picked: Vec<String> = Vec::new();
             for i in ids {
                 match i {
                     Value::Str(o) if q.options.iter().any(|c| &c.id == o) => {
-                        if !picked.contains(i) {
-                            picked.push(i.clone());
+                        if !picked.contains(o) {
+                            picked.push(o.clone());
                         }
                     }
                     _ => {
@@ -2075,7 +2094,7 @@ fn check_answer(q: &Question, a: &Value) -> Result<Value> {
                     }
                 )));
             }
-            Ok(Value::Array(picked))
+            Ok(Said::Options(picked))
         }
         _ => Err(LinkError::invalid_parameter(format!(
             "answers.{}: option ids or text",
@@ -2087,17 +2106,14 @@ fn check_answer(q: &Question, a: &Value) -> Result<Value> {
 /// The answer to `q` as the model gets it: the labels of the picked options, or the words.
 fn answer_text(q: &Question) -> String {
     match &q.answer {
-        Some(Value::Str(s)) => s.clone(),
-        Some(Value::Array(ids)) if !ids.is_empty() => ids
+        Some(Said::Words(w)) => w.clone(),
+        Some(Said::Options(ids)) if !ids.is_empty() => ids
             .iter()
-            .filter_map(|i| match i {
-                Value::Str(i) => q.options.iter().find(|o| &o.id == i),
-                _ => None,
-            })
+            .filter_map(|i| q.options.iter().find(|o| &o.id == i))
             .map(|o| format!("{} ({})", o.label, o.id))
             .collect::<Vec<_>>()
             .join("; "),
-        _ => "(no answer)".to_owned(),
+        Some(Said::Options(_)) | None => "(no answer)".to_owned(),
     }
 }
 

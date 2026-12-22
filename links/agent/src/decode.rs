@@ -7,7 +7,7 @@
 use crate::store::Extras;
 use crate::tools::Suggestion;
 use crate::tools::{Check, Finding, OpKind, PlanOp, Refused, Row, StepResult, StepStatus};
-use crate::{Choice, Question};
+use crate::{Choice, Question, Said};
 use serde::Deserialize;
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -83,6 +83,23 @@ fn step_result(mut r: Record) -> Result<StepResult, DecodeError> {
     })
 }
 
+/// An answer as the task keeps it. What is no text and no option id says nothing, as before
+/// the answer had a type.
+fn answer(v: Value) -> Said {
+    match v {
+        Value::Str(w) => Said::Words(w),
+        Value::Array(ids) => Said::Options(
+            ids.into_iter()
+                .filter_map(|i| match i {
+                    Value::Str(i) => Some(i),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => Said::Options(Vec::new()),
+    }
+}
+
 /// A question as the task keeps it ([`Question::to_value`]).
 pub(crate) fn question(mut r: Record) -> Result<Question, DecodeError> {
     Ok(Question {
@@ -97,7 +114,7 @@ pub(crate) fn question(mut r: Record) -> Result<Question, DecodeError> {
         })?,
         multiple: r.or("multiple", false)?,
         free_text: r.or("free_text", false)?,
-        answer: r.any("answer"),
+        answer: r.any("answer").map(answer),
     })
 }
 

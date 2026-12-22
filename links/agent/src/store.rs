@@ -523,7 +523,7 @@ mod tests {
                 }],
                 multiple: false,
                 free_text: true,
-                answer: Some(Value::Array(vec![Value::from("a")])),
+                answer: Some(crate::Said::Options(vec!["a".into()])),
             }],
             parent: Some("t1-1".into()),
             context: vec!["wy/s/downstream/m".into()],
