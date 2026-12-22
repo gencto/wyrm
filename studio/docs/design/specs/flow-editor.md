@@ -630,6 +630,6 @@ Under the rows of an instance of a custom block (`EachSection`).
 
 ### Not built
 
-- A wire into one copy (`<instance>/<n>.<input>`) is read, kept and numbered again, but the canvas cannot draw a new one. The engine does not need one: a wire into the instance feeds every copy.
+- A new wire into one copy (`<instance>/<n>.<input>`). Such a wire is read, kept, numbered again and moved between the inputs of its instance; the canvas cannot draw a new one. A wire let go on an input of the instance feeds every copy, and that is the usual case. The port has no place that says "this copy alone", so a new wire would need a gesture or a question of its own at each drop on an instance. It would also need a rule for the wire of every copy that is there already: the engine takes both, and the copy would get the values of two sources. A value for one item is made inside the block, from its item.
 
 Goldens: `flow_each_empty`, `flow_each_filled`, `flow_each_invalid`, `flow_each_canvas`, `flow_each_fanned`, `flow_progress_popup_copies`. Tests: `business/test/flow_each_test.dart`, `ui/test/each_section_test.dart`, `app/test/flow_each_test.dart`.
