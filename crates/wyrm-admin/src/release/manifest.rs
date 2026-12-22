@@ -592,6 +592,15 @@ pub fn seen_sequence(data_dir: &Path) -> Result<u64, ReleaseError> {
 /// Largest `update.seen`: a `u64` in decimal has 20 digits.
 const MAX_SEEN: u64 = 32;
 
+/// The sequence another host of this site has read (the active's, on its standby; the one
+/// a backup of the broker carries): this host's is raised to it, never lowered.
+pub fn raise_seen(data_dir: &Path, sequence: u64) -> Result<(), ReleaseError> {
+    if sequence > seen_sequence(data_dir)? {
+        note_sequence(data_dir, sequence)?;
+    }
+    Ok(())
+}
+
 /// Take the index of sequence `sequence`: refused when this host has read
 /// a later one, or when what it has read cannot be told
 /// ([`seen_sequence`]); remembered when it is later than all before.

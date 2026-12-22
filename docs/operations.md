@@ -1447,8 +1447,10 @@ The channel file holds the releases index and its signature. Each entry
 of the index is a release document with its own signature, and the index
 carries a sequence number: a broker refuses an index older than one it
 has read (`data_dir/update.seen`), so an old index that is put back hides
-no release. A read that fails is tried again after 5 minutes; the index
-read before stays in use.
+no release. A standby takes that number over from the active, and a broker
+backup carries it: a takeover or a restore raises it, never lowers it. A
+read that fails is tried again after 5 minutes; the index read before stays
+in use.
 
 `update.seen` holds that sequence as one decimal number. A host that has
 no such file starts at 0. A file that is there and cannot be told (not

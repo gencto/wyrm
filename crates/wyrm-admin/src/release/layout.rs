@@ -75,16 +75,31 @@ pub fn keep_release(
     Ok(())
 }
 
-/// A small file that is a file (no link), read whole.
+/// A small file that is a file (no link), read whole. What is judged is what is read:
+/// the open handle, never the path again, and at most `max` bytes of it.
 pub(super) fn read_plain_file(path: &Path, max: u64) -> Result<Vec<u8>, PlainFileError> {
+    let not_plain = || PlainFileError::NotPlain {
+        path: path.to_owned(),
+        max,
+    };
+    // a link is told as one: opened, it is an error of the system
     let m = path.symlink_metadata().map_err(|e| io(path, e))?;
-    if !m.file_type().is_file() || m.len() > max {
-        return Err(PlainFileError::NotPlain {
-            path: path.to_owned(),
-            max,
-        });
+    if !m.file_type().is_file() {
+        return Err(not_plain());
     }
-    Ok(std::fs::read(path).map_err(|e| io(path, e))?)
+    let f = crate::nofollow::open_nofollow(path, false).map_err(|e| io(path, e))?;
+    let m = f.metadata().map_err(|e| io(path, e))?;
+    if !m.is_file() || m.len() > max {
+        return Err(not_plain());
+    }
+    let mut bytes = Vec::new();
+    f.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| io(path, e))?;
+    if bytes.len() as u64 > max {
+        return Err(not_plain());
+    }
+    Ok(bytes)
 }
 
 /// The install layout of a broker that updates itself.
@@ -399,6 +414,8 @@ impl Layout {
         };
         let vdir = l.versions().join(version);
         let bin = vdir.join(BIN);
+        // a list that cannot be read refuses the install before anything is copied
+        l.trusted_list().map_err(LayoutError::TrustedNotRead)?;
         if bin.is_file() {
             if sha256_file(&bin)? != sha256_file(exe)? {
                 return Err(LayoutError::OtherBinary {
@@ -433,12 +450,10 @@ impl Layout {
             let part = name.starts_with('.') && name.ends_with(".part");
             if part || (check_version(&name).is_ok() && !keep.contains(&name.as_str())) {
                 let p = e.path();
-                if std::fs::remove_dir_all(&p)
-                    .or_else(|_| std::fs::remove_file(&p))
-                    .is_ok()
-                    && !part
-                {
-                    gone.push(name);
+                match crate::nofollow::remove_any(&p) {
+                    Ok(()) if !part => gone.push(name),
+                    Ok(()) => {}
+                    Err(e) => tracing::warn!("{} stays: {e}", p.display()),
                 }
             }
         }

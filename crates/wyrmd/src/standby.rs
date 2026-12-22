@@ -517,6 +517,9 @@ async fn sync_wals(
                 if let Some(t) = term_of(&answer) {
                     term.saw(t);
                 }
+                if let Some(n) = decode::update_seen_of(&answer) {
+                    term.saw_index(n);
+                }
             }
             let page = replication::parse_page(answer).map_err(SyncError::BadPage)?;
             if page.chain != s.follower.chain() {
@@ -559,6 +562,8 @@ async fn sync_wals(
 struct Term {
     data_dir: PathBuf,
     known: u64,
+    /// The highest sequence of a releases index the active's pages carried.
+    index: u64,
 }
 
 impl Term {
@@ -566,6 +571,7 @@ impl Term {
         Self {
             data_dir: data_dir.to_owned(),
             known: replication::read_term(data_dir),
+            index: 0,
         }
     }
 
@@ -580,6 +586,18 @@ impl Term {
             tracing::warn!("standby: {}: {e}", replication::TERM_FILE);
         }
         self.known = t;
+    }
+
+    /// The active has read the releases index of sequence `n`: this host's own
+    /// `update.seen` is raised to it, so a takeover takes no older index.
+    fn saw_index(&mut self, n: u64) {
+        if n <= self.index {
+            return;
+        }
+        if let Err(e) = wyrm_admin::release::raise_seen(&self.data_dir, n) {
+            tracing::warn!("standby: {e}");
+        }
+        self.index = n;
     }
 
     /// Take the next term for a promotion and keep it before the daemon
@@ -1779,6 +1797,13 @@ mod tests {
         assert_eq!(replication::read_term(&d), 5);
         assert_eq!(t.promote().unwrap(), 6);
         assert_eq!(Term::load(&d).known, 6);
+        // the active's `update.seen` raises this host's, and never lowers it
+        let seen = || wyrm_admin::release::seen_sequence(&d).unwrap();
+        t.saw_index(4);
+        t.saw_index(2);
+        assert_eq!(seen(), 4);
+        Term::load(&d).saw_index(3);
+        assert_eq!(seen(), 4);
     }
 
     #[test]

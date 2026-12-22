@@ -113,6 +113,10 @@ pub struct Plan {
     /// store again.
     #[serde(default)]
     pub components: Vec<(String, String)>,
+    /// The sequence of the releases index the backup's broker had read: this
+    /// host's is raised to it (0: the backup says none).
+    #[serde(default)]
+    pub update_seen: u64,
 }
 
 /// What a start applied.
@@ -1143,11 +1147,17 @@ pub fn apply_pending(data_dir: &Path) -> Result<Option<Applied>, PendingError> {
         return Ok(None);
     }
     match forward(data_dir, &pending, &plan, &before) {
-        Ok(()) => Ok(Some(Applied {
-            by: plan.by,
-            backup: plan.backup,
-            sections: plan.sections,
-        })),
+        Ok(()) => {
+            // raised only, so an undo has nothing to put back
+            if let Err(e) = crate::release::raise_seen(data_dir, plan.update_seen) {
+                tracing::error!("restore: {e}");
+            }
+            Ok(Some(Applied {
+                by: plan.by,
+                backup: plan.backup,
+                sections: plan.sections,
+            }))
+        }
         Err(e) => {
             undo(data_dir, &pending, &before, &e.to_string())?;
             Ok(None)
@@ -1555,6 +1565,11 @@ impl Control {
                 by: by.to_owned(),
                 backup: format!("{} {}", c.manifest.site, c.manifest.created),
                 sections: chosen.to_vec(),
+                update_seen: c
+                    .manifest
+                    .section(SectionName::Control)
+                    .and_then(|s| s.info.get(crate::release::SEEN_NAME)?.as_u64())
+                    .unwrap_or(0),
                 ..Default::default()
             },
         };
@@ -2400,6 +2415,7 @@ mod tests {
             dirs: vec!["state".into(), "links/a/data".into(), "links/b/data".into()],
             files: vec!["state.key".into(), "pki/ca.pem".into()],
             components: Vec::new(),
+            update_seen: 0,
         };
         std::fs::write(p.join(PLAN), serde_json::to_vec(&plan).unwrap()).unwrap();
         (d, p)
@@ -2976,6 +2992,31 @@ mod tests {
         }))
         .unwrap();
         staged("one.wyrm-backup", 1);
+    }
+
+    /// ADR 0048 §2: a backup carries the sequence of the releases index its broker had
+    /// read; a restore of the control plane raises this host's to it, never lowers it.
+    #[test]
+    fn a_restore_raises_the_sequence_of_the_releases_index() {
+        use crate::release::{note_sequence, seen_sequence, SEEN_FILE, SEEN_NAME};
+        let ctl = exporting("restore-update-seen");
+        let d = ctl.cfg.data_dir.clone();
+        note_sequence(&d, 7).unwrap();
+        let path = made(&ctl, "seen.wyrm-backup", &[]);
+        let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
+        let control = r.manifest().section(SectionName::Control).unwrap();
+        assert_eq!(control.info[SEEN_NAME], 7);
+        for (here, after) in [(3, 7), (9, 9)] {
+            std::fs::remove_file(d.join(SEEN_FILE)).unwrap();
+            note_sequence(&d, here).unwrap();
+            let c = ctl.check_broker_backup(&mut r, None).unwrap();
+            ctl.stage_replace(&mut r, &c, &[SectionName::Control], false, "user:a")
+                .unwrap();
+            assert_eq!(seen_sequence(&d).unwrap(), here, "staged only");
+            apply_pending(&d).unwrap().unwrap();
+            assert_eq!(seen_sequence(&d).unwrap(), after);
+            commit_pending(&d);
+        }
     }
 
     /// ADR 0053: a broker backup carries its history as the store keeps it,

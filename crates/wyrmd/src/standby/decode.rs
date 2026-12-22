@@ -21,6 +21,12 @@ pub(super) fn term_of(v: &Value) -> Option<u64> {
     number_of(v, TERM)
 }
 
+/// The highest sequence of a releases index the active has read (ADR 0048 §2);
+/// `None` from an active that does not say it.
+pub(super) fn update_seen_of(v: &Value) -> Option<u64> {
+    number_of(v, wyrm_admin::release::SEEN_NAME)
+}
+
 /// The hold the active asks for in its registry page (`hold_until`, unix
 /// ms); `None`: it asks for none.
 pub(super) fn hold_until_of(v: &Value) -> Option<u64> {

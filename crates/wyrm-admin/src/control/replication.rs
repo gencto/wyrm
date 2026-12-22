@@ -53,6 +53,9 @@
 //! one with the lower term (on a tie, the one that is not primary) steps
 //! down. A process link refuses a broker whose term is lower than one it
 //! has served (`hello` carries it).
+//!
+//! Every `wal/state` page also carries `update_seen`, the highest sequence of a
+//! releases index the active has read (ADR 0048); the standby raises its own to it.
 
 use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
@@ -700,6 +703,10 @@ impl Control {
                                 m.insert(HOLD_UNTIL.to_owned(), Value::UInt(hold));
                             }
                             m.insert(TERM.to_owned(), Value::UInt(self.broker_term()));
+                            // one that cannot be told is this host's to put right
+                            if let Ok(seen) = crate::release::seen_sequence(d) {
+                                m.insert(crate::release::SEEN_NAME.to_owned(), Value::UInt(seen));
+                            }
                         }
                         Value::Map(m)
                     }
@@ -1021,6 +1028,22 @@ mod tests {
         assert!(!is_file_name("state.key"));
         assert!(!is_file_name("links/plc1/key"));
         assert_ne!(file_key(b"a"), file_key(b"b"));
+    }
+
+    /// The registry page carries what the active has read of the releases index.
+    #[test]
+    fn the_registry_page_carries_the_index_sequence() {
+        let ctl = crate::control::tests::control("repl-update-seen", false, |_| {});
+        let seen = |ctl: &Control| match ctl.replication_answer("wal/state/0/1", &[0; 32]) {
+            Value::Map(m) => m.get(crate::release::SEEN_NAME).cloned(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(seen(&ctl), Some(Value::UInt(0)));
+        crate::release::note_sequence(&ctl.cfg.data_dir, 7).unwrap();
+        assert_eq!(seen(&ctl), Some(Value::UInt(7)));
+        // one that cannot be told is not said to be 0
+        std::fs::write(ctl.cfg.data_dir.join(crate::release::SEEN_FILE), "x").unwrap();
+        assert_eq!(seen(&ctl), None);
     }
 
     #[test]

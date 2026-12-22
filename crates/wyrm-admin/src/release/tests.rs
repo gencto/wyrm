@@ -890,6 +890,11 @@ fn an_older_index_than_one_read_is_refused() {
         "{err}"
     );
     assert_eq!(seen_sequence(&d).unwrap(), 9);
+    // what another host of the site has read raises it, and never lowers it
+    raise_seen(&d, 4).unwrap();
+    assert_eq!(seen_sequence(&d).unwrap(), 9);
+    raise_seen(&d, 12).unwrap();
+    assert_eq!(seen_sequence(&d).unwrap(), 12);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1058,6 +1063,7 @@ fn a_damaged_trusted_list_is_not_written_over() {
             "{case}: {err:?}"
         );
         assert_eq!(std::fs::read(l.trusted()).unwrap(), bytes, "{case}");
+        assert!(!l.bin_of("0.2.0").exists(), "{case}: nothing is copied");
     }
     // not a plain file
     std::fs::remove_file(l.trusted()).unwrap();

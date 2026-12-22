@@ -894,7 +894,19 @@ impl Control {
                 Ok(())
             }
             Err(e) => {
-                debug!("releases index: {e}");
+                // the file of the last sequence is this host's to put right
+                if matches!(
+                    &e,
+                    IndexError::Release(
+                        release::ReleaseError::SeenNotRead(_)
+                            | release::ReleaseError::SeenNotText { .. }
+                            | release::ReleaseError::SeenNotNumber { .. }
+                    )
+                ) {
+                    warn!("releases index: {e}");
+                } else {
+                    debug!("releases index: {e}");
+                }
                 // the index read before stays; the read is tried again soon
                 *lock(&self.update.index_error) = e.to_string();
                 Err(e)

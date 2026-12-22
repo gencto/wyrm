@@ -1433,6 +1433,11 @@ impl Control {
             std::fs::remove_dir_all(&dest).map_err(|e| FileError::new(&dest, e))?;
         }
         s.files.sort_by(|a, b| a.path.cmp(&b.path));
+        // what this host has read of the releases index: a restore never goes below it
+        if let Ok(seen @ 1..) = crate::release::seen_sequence(d) {
+            s.info
+                .insert(crate::release::SEEN_NAME.to_owned(), seen.into());
+        }
         Ok(s)
     }
 

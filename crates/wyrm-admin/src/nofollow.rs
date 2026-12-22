@@ -97,7 +97,7 @@ pub enum WalkError<E> {
 /// Open `path` for reading without following a symlink in its last
 /// component, and without waiting on a FIFO. `dir`: it must be a directory.
 #[cfg(unix)]
-fn open_nofollow(path: &Path, dir: bool) -> std::io::Result<File> {
+pub(crate) fn open_nofollow(path: &Path, dir: bool) -> std::io::Result<File> {
     use nix::fcntl::OFlag;
     use std::os::unix::fs::OpenOptionsExt;
     let mut flags = OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
@@ -111,7 +111,7 @@ fn open_nofollow(path: &Path, dir: bool) -> std::io::Result<File> {
 }
 
 #[cfg(not(unix))]
-fn open_nofollow(path: &Path, _dir: bool) -> std::io::Result<File> {
+pub(crate) fn open_nofollow(path: &Path, _dir: bool) -> std::io::Result<File> {
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
     #[cfg(windows)]

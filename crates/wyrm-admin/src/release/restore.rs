@@ -39,7 +39,9 @@ pub fn restore_control(
         return Err(RestoreError::NotSealedForBroker);
     }
     let key_path = data_dir.join("secrets.key");
-    let key_text = std::fs::read_to_string(&key_path).map_err(RestoreError::SecretsKey)?;
+    let key_text = zeroize::Zeroizing::new(
+        std::fs::read_to_string(&key_path).map_err(RestoreError::SecretsKey)?,
+    );
     // the cause of a key that is not hex quotes a character of the key: it
     // is not kept
     let Ok(key_bytes) = hex::decode(key_text.trim()) else {
