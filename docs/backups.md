@@ -9,6 +9,8 @@ A `.wyrm-backup` (broker) or `.wyrm-link` (one link) is a zip. Its first entry i
 - Files with secrets are always sealed: everything in `control` (the users store holds names, groups and password hashes, the audit who did what) and in `keys`, each link's `secrets`, `token` and `files/**`, and a link backup's `data`. The reader refuses a file that lists one of them as not sealed.
 - Without a passphrase they are sealed for the site (`sealed.how: "broker"`, a key from `secrets.key`). Such a file opens only on a broker that holds this site's keys. Restore points and pre-update backups are made this way, and so is every broker backup without a passphrase, whatever its sections are: `control` is in all of them. To restore on a host without this site's keys (also `storage` or `history` alone), make the backup with a passphrase and `keys`.
 - With a passphrase (Argon2id, at least 12 characters) the file opens anywhere. This needs `backups.export_secrets: true` (§1.1).
+- The 12 characters are counted as characters, not bytes. A file made before with a shorter passphrase opens with it.
+- A field of the manifest that this version does not know is passed over. In a sealed backup the MAC covers it.
 - A sealed backup carries a MAC over its whole manifest. The broker opens nothing of it before the key proves the manifest unchanged.
 - A backup with no secret-bearing part (a link's `settings`, `package` and `history`) is not sealed. Its SHA-256 (`sys/backups/<id>/sha256`) proves it unchanged.
 

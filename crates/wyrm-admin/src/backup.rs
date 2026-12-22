@@ -263,6 +263,9 @@ pub enum KeyError {
     /// path, size, digest, flag or `info` was changed.
     #[error("the manifest was changed after the backup was made (its MAC does not match)")]
     ManifestChanged,
+    /// The manifest is authentic and says what no backup may ([`Manifest::check`]).
+    #[error(transparent)]
+    Manifest(#[from] ManifestError),
     /// The manifest does not serialize for its MAC.
     #[error("{0}")]
     Encode(#[source] serde_json::Error),
@@ -678,6 +681,9 @@ impl Manifest {
         // ring's error is a unit: it says only that the MAC does not match
         ring::hmac::verify(&key.mac_key(), &text, &mac)
             .map_err(|ring::error::Unspecified| KeyError::ManifestChanged)?;
+        // authentic, and still held to what a manifest may say: a caller that did not
+        // read it through a [`Reader`] gets the same answer
+        self.check()?;
         Ok(key)
     }
 
@@ -949,6 +955,9 @@ impl Sealing<'_> {
                 None,
             )),
             Sealing::Passphrase(p) => {
+                if !crate::keys::long_enough(p) {
+                    return Err(KeyError::PassphraseTooShort);
+                }
                 let mut salt = [0u8; SALT_LEN];
                 wyrm_core::rand::fill(&mut salt).map_err(KeyError::NoRandomness)?;
                 let d = argon2::Params::default();
@@ -1983,6 +1992,34 @@ mod tests {
         m.sealed.mac = key.mac_of(&m).unwrap();
         m.check().unwrap();
         (m, key)
+    }
+
+    /// The minimum counts characters for a new backup; one sealed before with fewer opens.
+    #[test]
+    fn a_passphrase_is_counted_in_characters() {
+        let short = "пароль".as_bytes();
+        assert!(short.len() >= crate::keys::MIN_PASSPHRASE);
+        assert!(matches!(
+            Sealing::Passphrase(short).start(),
+            Err(KeyError::PassphraseTooShort)
+        ));
+        let (sealed, _) = Sealing::Passphrase(b"correct horse battery")
+            .start()
+            .unwrap();
+        let kdf = sealed.kdf.unwrap();
+        assert!(argon2(&kdf, short, vec![0; ID_LEN]).is_ok());
+    }
+
+    /// The key is given for an authentic manifest that also says what one may.
+    #[test]
+    fn the_key_holds_a_manifest_to_its_rules() {
+        let (mut m, key) = signed(Sealing::Broker(b"secrets key"));
+        m.sections[0].files[0].path = "control/a".into();
+        m.sealed.mac = key.mac_of(&m).unwrap();
+        assert!(matches!(
+            m.key(None, Some(b"secrets key")),
+            Err(KeyError::Manifest(_))
+        ));
     }
 
     /// Review of PR 72, item 8: the Argon2id parameters of a manifest run

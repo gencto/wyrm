@@ -37,6 +37,14 @@ wyrm_core::name_enum! {
     }
 }
 
+/// Whether `passphrase` may seal something new: [`MIN_PASSPHRASE`] characters, not bytes
+/// (one that is no text is counted in bytes). What was sealed before opens with the
+/// passphrase it has.
+pub fn long_enough(passphrase: &[u8]) -> bool {
+    let n = std::str::from_utf8(passphrase).map_or(passphrase.len(), |s| s.chars().count());
+    n >= MIN_PASSPHRASE
+}
+
 fn derive(passphrase: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     if passphrase.len() < MIN_PASSPHRASE {
         return Err(format!("passphrase: at least {MIN_PASSPHRASE} characters").into());
@@ -52,6 +60,9 @@ fn derive(passphrase: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> 
 /// CA and `state.key` must exist (a broker that never ran has nothing to
 /// hand over).
 pub fn export(data_dir: &Path, passphrase: &[u8]) -> Result<Vec<u8>, Error> {
+    if !long_enough(passphrase) {
+        return Err(format!("passphrase: at least {MIN_PASSPHRASE} characters").into());
+    }
     let mut files = BTreeMap::new();
     for name in KeyFile::NAMES.iter().copied() {
         let path = data_dir.join(name);
@@ -155,6 +166,9 @@ mod tests {
         std::fs::write(a.join("secrets.key"), b"secrets key").unwrap();
         let pass = b"correct horse battery";
         assert!(export(&a, b"short").is_err(), "a short passphrase");
+        // characters are counted, not bytes
+        assert!(export(&a, "пароль".as_bytes()).is_err(), "6 characters");
+        assert!(export(&a, "довгий пароль".as_bytes()).is_ok());
         let bundle = export(&a, pass).unwrap();
         assert!(import(&dir("b"), &bundle, b"wrong passphrase!").is_err());
         let mut bad = bundle.clone();

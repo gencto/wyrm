@@ -1011,7 +1011,7 @@ impl Control {
             .filter(|s| *s == always || req.sections.contains(s))
             .collect();
         if let SealWith::Passphrase(p) = &req.seal {
-            if p.len() < crate::keys::MIN_PASSPHRASE {
+            if !crate::keys::long_enough(p) {
                 return Err(RequestError::ShortPassphrase);
             }
         }
@@ -3817,7 +3817,6 @@ mod tests {
             let e = ctl.check_request(&req, Judged::Backup).unwrap_err();
             assert_eq!(e, want, "{name}");
             assert!(!all_of(&e).contains(PASSPHRASE), "{name}: {e:?}");
-            // the same refusal wherever the request enters, and nothing is made
             // sizes alone are refused by the same rules, but for those of
             // `keys`: nothing is made
             let sizes = ctl.check_request(&req, Judged::Sizes);
