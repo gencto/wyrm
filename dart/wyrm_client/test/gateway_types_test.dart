@@ -96,6 +96,7 @@ void main() {
               'kind': const VStr('ldap'),
               'label': const VStr('Company directory'),
               'icon': const VStr('directory'),
+              'reauth_days': const VInt(30),
             }),
           ]),
           'local': const VStr('admins_only'),
@@ -106,9 +107,10 @@ void main() {
         i.signIn.single,
         const SignInOption(
           id: 'corp',
-          kind: SignInKind.ldap,
+          kind: SourceKind.ldap,
           label: 'Company directory',
           icon: SignInIcon.directory,
+          reauthDays: 30,
         ),
       );
     });

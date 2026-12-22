@@ -99,6 +99,7 @@ void main() {
               'kind': const VStr('oidc'),
               'label': const VStr('Entra ID'),
               'icon': const VStr('microsoft'),
+              'reauth_days': const VInt(7),
             }),
             VMap({
               'id': const VStr('corp'),
@@ -113,23 +114,57 @@ void main() {
       expect(i.signIn, const [
         SignInOption(
           id: 'entra',
-          kind: SignInKind.oidc,
+          kind: SourceKind.oidc,
           label: 'Entra ID',
           icon: SignInIcon.microsoft,
+          reauthDays: 7,
         ),
-        // a mark this client does not know is the generic one
-        SignInOption(id: 'corp', kind: SignInKind.ldap, label: 'CORP'),
+        // a mark this client does not know is the generic one; a gateway
+        // older than `reauth_days` names no number
+        SignInOption(id: 'corp', kind: SourceKind.ldap, label: 'CORP'),
       ]);
       expect(i.local, LocalMode.adminsOnly);
     });
 
-    test('a kind or a mode that is none is refused by its field', () {
+    test('a mode that is none is refused by its field', () {
       expect(
         () => GatewayInfo.fromValue(
           VMap({...base, 'local': const VStr('sometimes')}),
         ),
         throwsA(_decodeError('GatewayInfo.local')),
       );
+    });
+
+    test('a kind of method this client does not know is unknown, and the '
+        'methods it knows still decode', () {
+      final i = GatewayInfo.fromValue(
+        VMap({
+          ...base,
+          'sign_in': VArray([
+            VMap({
+              'id': const VStr('x'),
+              'kind': const VStr('saml'),
+              'label': const VStr('X'),
+              'reauth_days': const VInt(14),
+            }),
+            VMap({
+              'id': const VStr('corp'),
+              'kind': const VStr('ldap'),
+              'label': const VStr('CORP'),
+            }),
+          ]),
+        }),
+      );
+      expect(i.signIn, const [
+        SignInOption(
+          id: 'x',
+          kind: SourceKind.unknown,
+          label: 'X',
+          reauthDays: 14,
+        ),
+        SignInOption(id: 'corp', kind: SourceKind.ldap, label: 'CORP'),
+      ]);
+      // a kind that is no text is still a malformed answer
       expect(
         () => GatewayInfo.fromValue(
           VMap({
@@ -137,7 +172,7 @@ void main() {
             'sign_in': VArray([
               VMap({
                 'id': const VStr('x'),
-                'kind': const VStr('saml'),
+                'kind': const VInt(1),
                 'label': const VStr('X'),
               }),
             ]),
@@ -293,9 +328,7 @@ void main() {
       expect(given.until, isNull);
       expect(given.source, 'entra');
       expect(
-        () => AccessRequest.listFromValue(
-          VArray([_request(state: 'maybe')]),
-        ),
+        () => AccessRequest.listFromValue(VArray([_request(state: 'maybe')])),
         throwsA(_decodeError('AccessRequest[0].state')),
       );
     });
@@ -614,14 +647,13 @@ void main() {
           'POST /api/users/olena.k/sign-out',
         ]),
       );
-      expect(
-        (bodies['POST /api/access-requests/r1/give']! as VMap).v,
-        {'role': const VStr('viewer'), 'until': const VInt(99)},
-      );
-      expect(
-        (bodies['POST /api/sign-in/methods/corp/test']! as VMap).v,
-        {'user': const VStr('olena.k')},
-      );
+      expect((bodies['POST /api/access-requests/r1/give']! as VMap).v, {
+        'role': const VStr('viewer'),
+        'until': const VInt(99),
+      });
+      expect((bodies['POST /api/sign-in/methods/corp/test']! as VMap).v, {
+        'user': const VStr('olena.k'),
+      });
       await expectLater(
         gw.setLocalMode(LocalMode.off),
         throwsA(isA<WyrmException>()),

@@ -297,7 +297,12 @@ as String?,
 /// @nodoc
 mixin _$SignInOption {
 
- String get id; SignInKind get kind; String get label; SignInIcon get icon;
+ String get id;/// [SourceKind.unknown]: a kind of a newer gateway, which this client
+/// cannot sign in with.
+ SourceKind get kind; String get label; SignInIcon get icon;/// Every how many days a device key of this method's people needs a
+/// full sign-in (in place of `devices.password_every_days`). Null from
+/// a gateway older than the field (2026-12-22).
+ int? get reauthDays;
 /// Create a copy of SignInOption
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -309,20 +314,20 @@ $SignInOptionCopyWith<SignInOption> get copyWith => _$SignInOptionCopyWithImpl<S
 @override
 bool operator ==(Object other) {
   final _this = this as SignInOption;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInOption&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SignInOption&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.icon, _this.icon) || other.icon == _this.icon)&&(identical(other.reauthDays, _this.reauthDays) || other.reauthDays == _this.reauthDays));
 }
 
 
 @override
 int get hashCode {
   final _this = this as SignInOption;
-  return Object.hash(runtimeType,_this.id,_this.kind,_this.label,_this.icon);
+  return Object.hash(runtimeType,_this.id,_this.kind,_this.label,_this.icon,_this.reauthDays);
 }
 
 @override
 String toString() {
   final _this = this as SignInOption;
-  return 'SignInOption(id: ${_this.id}, kind: ${_this.kind}, label: ${_this.label}, icon: ${_this.icon})';
+  return 'SignInOption(id: ${_this.id}, kind: ${_this.kind}, label: ${_this.label}, icon: ${_this.icon}, reauthDays: ${_this.reauthDays})';
 }
 
 
@@ -333,7 +338,7 @@ abstract mixin class $SignInOptionCopyWith<$Res>  {
   factory $SignInOptionCopyWith(SignInOption value, $Res Function(SignInOption) _then) = _$SignInOptionCopyWithImpl;
 @useResult
 $Res call({
- String id, SignInKind kind, String label, SignInIcon icon
+ String id, SourceKind kind, String label, SignInIcon icon, int? reauthDays
 });
 
 
@@ -350,13 +355,14 @@ class _$SignInOptionCopyWithImpl<$Res>
 
 /// Create a copy of SignInOption
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? icon = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? icon = null,Object? reauthDays = freezed,}) {
   return _then(SignInOption(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as SignInKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
+as SourceKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
 as String,icon: null == icon ? _self.icon : icon // ignore: cast_nullable_to_non_nullable
-as SignInIcon,
+as SignInIcon,reauthDays: freezed == reauthDays ? _self.reauthDays : reauthDays // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 
@@ -441,10 +447,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  SignInKind kind,  String label,  SignInIcon icon)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  SourceKind kind,  String label,  SignInIcon icon,  int? reauthDays)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SignInOption() when $default != null:
-return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
+return $default(_that.id,_that.kind,_that.label,_that.icon,_that.reauthDays);case _:
   return orElse();
 
 }
@@ -462,10 +468,10 @@ return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  SignInKind kind,  String label,  SignInIcon icon)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  SourceKind kind,  String label,  SignInIcon icon,  int? reauthDays)  $default,) {final _that = this;
 switch (_that) {
 case _SignInOption():
-return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
+return $default(_that.id,_that.kind,_that.label,_that.icon,_that.reauthDays);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -482,10 +488,10 @@ return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  SignInKind kind,  String label,  SignInIcon icon)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  SourceKind kind,  String label,  SignInIcon icon,  int? reauthDays)?  $default,) {final _that = this;
 switch (_that) {
 case _SignInOption() when $default != null:
-return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
+return $default(_that.id,_that.kind,_that.label,_that.icon,_that.reauthDays);case _:
   return null;
 
 }
@@ -497,13 +503,19 @@ return $default(_that.id,_that.kind,_that.label,_that.icon);case _:
 
 
 class _SignInOption extends SignInOption {
-  const _SignInOption({required this.id, required this.kind, required this.label, this.icon = SignInIcon.generic}): super._();
+  const _SignInOption({required this.id, required this.kind, required this.label, this.icon = SignInIcon.generic, this.reauthDays}): super._();
   
 
 @override final  String id;
-@override final  SignInKind kind;
+/// [SourceKind.unknown]: a kind of a newer gateway, which this client
+/// cannot sign in with.
+@override final  SourceKind kind;
 @override final  String label;
 @override@JsonKey() final  SignInIcon icon;
+/// Every how many days a device key of this method's people needs a
+/// full sign-in (in place of `devices.password_every_days`). Null from
+/// a gateway older than the field (2026-12-22).
+@override final  int? reauthDays;
 
 /// Create a copy of SignInOption
 /// with the given fields replaced by the non-null parameter values.
@@ -515,18 +527,18 @@ _$SignInOptionCopyWith<_SignInOption> get copyWith => __$SignInOptionCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SignInOption&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SignInOption&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.label, label) || other.label == label)&&(identical(other.icon, icon) || other.icon == icon)&&(identical(other.reauthDays, reauthDays) || other.reauthDays == reauthDays));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,kind,label,icon);
+    return Object.hash(runtimeType,id,kind,label,icon,reauthDays);
 }
 
 @override
 String toString() {
-    return 'SignInOption(id: $id, kind: $kind, label: $label, icon: $icon)';
+    return 'SignInOption(id: $id, kind: $kind, label: $label, icon: $icon, reauthDays: $reauthDays)';
 }
 
 
@@ -537,7 +549,7 @@ abstract mixin class _$SignInOptionCopyWith<$Res> implements $SignInOptionCopyWi
   factory _$SignInOptionCopyWith(_SignInOption value, $Res Function(_SignInOption) _then) = __$SignInOptionCopyWithImpl;
 @override @useResult
 $Res call({
- String id, SignInKind kind, String label, SignInIcon icon
+ String id, SourceKind kind, String label, SignInIcon icon, int? reauthDays
 });
 
 
@@ -554,13 +566,14 @@ class __$SignInOptionCopyWithImpl<$Res>
 
 /// Create a copy of SignInOption
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? icon = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? label = null,Object? icon = null,Object? reauthDays = freezed,}) {
   return _then(_SignInOption(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as SignInKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
+as SourceKind,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
 as String,icon: null == icon ? _self.icon : icon // ignore: cast_nullable_to_non_nullable
-as SignInIcon,
+as SignInIcon,reauthDays: freezed == reauthDays ? _self.reauthDays : reauthDays // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 
