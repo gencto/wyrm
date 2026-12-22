@@ -171,9 +171,6 @@ pub enum ModelError {
     // a bot
     #[error("{0}: one line of at most {MAX_FIELD} bytes")]
     FieldLine(&'static str),
-    /// The names of the platform's formats, comma separated.
-    #[error("format: one of {0}")]
-    FormatOneOf(String),
     #[error("commands: {0} bots only send (ADR 0039)")]
     SendOnly(&'static str),
     #[error("from: an email address (name@example.com)")]
@@ -202,10 +199,6 @@ pub enum ModelError {
     AttachTwice(String),
     #[error("attach: at most {MAX_ATTACHMENTS} files")]
     AttachMany,
-    #[error("kind: text, photo, document or location")]
-    MsgKind,
-    #[error("format: not for this bot's platform")]
-    FormatOfPlatform,
     #[error("{field}: not for {platform}")]
     NotFor {
         field: &'static str,
@@ -257,8 +250,6 @@ pub enum ModelError {
     SendVar(String),
 
     // a chat user
-    #[error("level: read or write")]
-    Level,
     #[error("select: required (full keys)")]
     NoSelect,
     #[error("select: at most {MAX_SELECT} keys")]

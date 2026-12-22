@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use wyrm_core::args::Fault;
+use wyrm_core::named::Named;
 use wyrm_core::{Perm, Value};
 use wyrm_link_api::net::NetPolicy;
 
@@ -95,6 +96,14 @@ impl Form<'_> {
     pub fn choice(&self, k: &str, names: &[&str]) -> Result<Option<String>, FieldError> {
         wyrm_link_api::args::enum_name(self.0.get(k), names)
             .map(|n| n.map(str::to_owned))
+            .map_err(|e| FieldError::Choice(k.to_owned(), e.to_string()))
+    }
+
+    /// A choice among values of a closed set, read as [`Form::choice`] reads a name.
+    pub fn one_of<T: Named>(&self, k: &str, among: &[T]) -> Result<Option<T>, FieldError> {
+        let names: Vec<&str> = among.iter().map(|x| x.name()).collect();
+        wyrm_link_api::args::enum_name(self.0.get(k), &names)
+            .map(|n| n.and_then(T::from_name))
             .map_err(|e| FieldError::Choice(k.to_owned(), e.to_string()))
     }
 
@@ -402,15 +411,9 @@ impl BotDef {
         if let Some(net) = net {
             check_net(net, &endpoint)?;
         }
-        let format = match f.choice("format", &kind.format_names())? {
-            None => kind.default_format(),
-            Some(s) => Format::from_name(&s)
-                .filter(|x| kind.formats().contains(x))
-                .ok_or_else(|| {
-                    let names: Vec<&str> = kind.formats().iter().map(|x| x.name()).collect();
-                    ModelError::FormatOneOf(names.join(", "))
-                })?,
-        };
+        let format = f
+            .one_of("format", kind.formats())?
+            .unwrap_or_else(|| kind.default_format());
         let commands = f.flag("commands", kind.inbound)?;
         if commands && !kind.inbound {
             return Err(ModelError::SendOnly(kind.display));
@@ -718,17 +721,10 @@ impl Template {
         check_name(name, "name")?;
         let f = Form(m);
         f.reject_unknown(TemplateField::NAMES)?;
-        let kinds: Vec<&str> = MsgKind::ALL.iter().map(|k| k.name()).collect();
-        let msg = match f.choice("kind", &kinds)? {
-            None => MsgKind::Text,
-            Some(s) => MsgKind::from_name(&s).ok_or(ModelError::MsgKind)?,
-        };
-        let format = match f.choice("format", &kind.format_names())? {
-            None => kind.default_format(),
-            Some(s) => Format::from_name(&s)
-                .filter(|x| kind.formats().contains(x))
-                .ok_or(ModelError::FormatOfPlatform)?,
-        };
+        let msg = f.one_of("kind", MsgKind::ALL)?.unwrap_or(MsgKind::Text);
+        let format = f
+            .one_of("format", kind.formats())?
+            .unwrap_or_else(|| kind.default_format());
         let title = Self::title_of(&f, kind)?;
         let text = f.text("text")?.unwrap_or_default();
         if text.len() > MAX_TEMPLATE_TEXT {
@@ -1029,10 +1025,9 @@ impl User {
     pub fn parse_rights(m: &Map, site: Option<&str>) -> Result<(Perm, Vec<String>), ModelError> {
         let f = Form(m);
         f.reject_unknown(UserField::NAMES)?;
-        let level = match f.choice("level", UserLevel::NAMES)? {
-            None => Perm::Read,
-            Some(n) => UserLevel::from_name(&n).ok_or(ModelError::Level)?.perm(),
-        };
+        let level = f
+            .one_of("level", UserLevel::ALL)?
+            .map_or(Perm::Read, UserLevel::perm);
         let mut select = f.list("select")?;
         if select.is_empty() {
             let site = site.ok_or(ModelError::NoSelect)?;
