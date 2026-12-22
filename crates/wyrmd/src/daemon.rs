@@ -438,11 +438,25 @@ impl Daemon {
             }
             // Coalesce bursts (several installs in a row).
             while self.reload.try_recv().is_ok() {}
+            // the peers see this broker leave before they see it come back
+            tokio::time::sleep(REJOIN_GAP).await;
             tracing::info!("ACL changed: rebuilding the router runtime");
         }
         Ok(())
     }
 }
+
+/// How long a rebuild keeps the broker away from its peers after the old runtime closed.
+/// A Zenoh 1.10.2 router sends what its routers declared (queryables, subscribers,
+/// liveliness tokens) to the routers that are new in its routing trees, told by their place
+/// in its graph, and computes the trees at most once per 100 ms. A router that leaves and
+/// one that joins between two computations can share a place: the new one is not new, gets
+/// nothing, and its queries to that peer find no queryable until the trees change again
+/// (the peer still reads this broker). Three computations apart, the old runtime is out of
+/// the peers' trees before the new one is in them. Measured on a loaded machine, e2e
+/// `flows_configure_brokers_below`: 4 of 79 runs had a broker that never read its
+/// upstream's signing keys, none of 72 with the gap.
+const REJOIN_GAP: Duration = Duration::from_millis(300);
 
 /// How long a broker start waits for an old runtime (a rebuild, or a
 /// restart in the same process) to let the QUIC peer ports go: one
