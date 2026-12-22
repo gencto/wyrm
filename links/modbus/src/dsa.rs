@@ -61,109 +61,120 @@ use wyrm_link_sdk::{Args, LinkError};
 /// The root action.
 pub const ACTION: &str = "import_dsa";
 
-// Attribute names (`ModbusConnection.java:38-65`, `IpConnection.java:25-27`,
-// `SerialConn.java:29-32`, `SlaveFolder.java:52-66`).
-const RESTORE_TYPE: &str = "restoreType";
-const TRANSPORT: &str = "transport type";
-const HOST: &str = "host";
-const PORT: &str = "port";
-const COMM_PORT: &str = "comm port id";
-const COMM_PORT_MANUAL: &str = "comm port id (manual entry)";
-const BAUD: &str = "baud rate";
-const DATA_BITS: &str = "data bits";
-const STOP_BITS: &str = "stop bits";
-const PARITY: &str = "parity";
-const TIMEOUT: &str = "Timeout";
-const RETRIES: &str = "retries";
-const MAX_BITS: &str = "max read bit count";
-const MAX_REGS: &str = "max read register count";
-const MAX_WRITE: &str = "max write register count";
-const DISCARD: &str = "discard data delay";
-const MULTI_WRITE: &str = "use multiple write commands";
-const MULTI_WRITE_ONLY: &str = "use multiple write commands only";
-const SLAVE_ID: &str = "slave id";
-const INTERVAL: &str = "polling interval";
-const ZERO_FAIL: &str = "zero on failed poll";
-const BATCH: &str = "use batch polling";
-const CONTIGUOUS: &str = "contiguous batch requests only";
-const SUPPRESS: &str = "suppress non-cov update duration";
-const TYPE: &str = "type";
-const OFFSET: &str = "offset";
-const REGS: &str = "number of registers";
-const DATA_TYPE: &str = "data type";
-const BIT: &str = "bit";
-const SCALING: &str = "scaling";
-const SCALING_OFFSET: &str = "scaling offset";
-const WRITABLE: &str = "writable";
-/// Status leaves (`ModbusConnection.java:67`, `SlaveFolder.java:68`).
-const STATUS_LEAVES: [&str; 2] = ["Connection Status", "Device Status"];
+wyrm_core::name_enum! {
+    /// The attributes of a DSA Modbus node (`ModbusConnection.java:38-65`,
+    /// `IpConnection.java:25-27`, `SerialConn.java:29-32`,
+    /// `SlaveFolder.java:52-66`).
+    enum Attr as "DSA attribute" without codec {
+        RestoreType => "restoreType",
+        Transport => "transport type",
+        Host => "host",
+        Port => "port",
+        CommPort => "comm port id",
+        CommPortManual => "comm port id (manual entry)",
+        Baud => "baud rate",
+        DataBits => "data bits",
+        StopBits => "stop bits",
+        Parity => "parity",
+        Timeout => "Timeout",
+        Retries => "retries",
+        MaxBits => "max read bit count",
+        MaxRegs => "max read register count",
+        MaxWrite => "max write register count",
+        Discard => "discard data delay",
+        MultiWrite => "use multiple write commands",
+        MultiWriteOnly => "use multiple write commands only",
+        SlaveId => "slave id",
+        Interval => "polling interval",
+        ZeroFail => "zero on failed poll",
+        Batch => "use batch polling",
+        Contiguous => "contiguous batch requests only",
+        Suppress => "suppress non-cov update duration",
+        Type => "type",
+        Offset => "offset",
+        Regs => "number of registers",
+        DataType => "data type",
+        Bit => "bit",
+        Scaling => "scaling",
+        ScalingOffset => "scaling offset",
+        Writable => "writable",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// Status leaves (`ModbusConnection.java:67`, `SlaveFolder.java:68`).
+    enum StatusLeaf as "DSA status leaf" without codec {
+        Connection => "Connection Status",
+        Device => "Device Status",
+    }
+}
 
 /// What a serial connection needs to load in DSA (`ModbusLink.java:391-393`)
 /// besides transport and port, with what we set instead. The write mode is
 /// always set by the restore (`ModbusLink.java:364-372`).
-const SERIAL_NEEDS: &[(&str, &str)] = &[
-    (BAUD, "9600 set"),
-    (DATA_BITS, "8 set"),
-    (STOP_BITS, "1 set"),
-    (PARITY, "none set"),
-    (TIMEOUT, "500 ms set"),
-    (RETRIES, "2 set"),
-    (MAX_BITS, "2000 set"),
-    (MAX_REGS, "125 set"),
-    (MAX_WRITE, "no equivalent"),
-    (DISCARD, "0 set"),
+const SERIAL_NEEDS: &[(Attr, &str)] = &[
+    (Attr::Baud, "9600 set"),
+    (Attr::DataBits, "8 set"),
+    (Attr::StopBits, "1 set"),
+    (Attr::Parity, "none set"),
+    (Attr::Timeout, "500 ms set"),
+    (Attr::Retries, "2 set"),
+    (Attr::MaxBits, "2000 set"),
+    (Attr::MaxRegs, "125 set"),
+    (Attr::MaxWrite, "no equivalent"),
+    (Attr::Discard, "0 set"),
 ];
 
 /// What a two-tier IP device needs to load in DSA (`ModbusLink.java:421-423`)
 /// besides host, port, slave id and polling interval.
-const LEGACY_NEEDS: &[(&str, &str)] = &[
-    (TRANSPORT, "TCP set"),
-    (TIMEOUT, "500 ms set"),
-    (RETRIES, "2 set"),
-    (MAX_BITS, "2000 set"),
-    (MAX_REGS, "125 set"),
-    (MAX_WRITE, "no equivalent"),
-    (DISCARD, "0 set"),
+const LEGACY_NEEDS: &[(Attr, &str)] = &[
+    (Attr::Transport, "TCP set"),
+    (Attr::Timeout, "500 ms set"),
+    (Attr::Retries, "2 set"),
+    (Attr::MaxBits, "2000 set"),
+    (Attr::MaxRegs, "125 set"),
+    (Attr::MaxWrite, "no equivalent"),
+    (Attr::Discard, "0 set"),
 ];
 
 /// The connection attributes a two-tier IP device carries
 /// (`ModbusLink.java:582-599`).
-const CONN_ATTRS: [&str; 8] = [
-    TRANSPORT,
-    TIMEOUT,
-    RETRIES,
-    MAX_BITS,
-    MAX_REGS,
-    MAX_WRITE,
-    DISCARD,
-    MULTI_WRITE,
+const CONN_ATTRS: [Attr; 8] = [
+    Attr::Transport,
+    Attr::Timeout,
+    Attr::Retries,
+    Attr::MaxBits,
+    Attr::MaxRegs,
+    Attr::MaxWrite,
+    Attr::Discard,
+    Attr::MultiWrite,
 ];
 
 /// Our param → the DSA attribute, to name the field of a refused node.
-const DSA_FIELD: &[(&str, &str)] = &[
-    ("host", HOST),
-    ("port", PORT),
-    ("serial_port", COMM_PORT),
-    ("baud_rate", BAUD),
-    ("data_bits", DATA_BITS),
-    ("stop_bits", STOP_BITS),
-    ("parity", PARITY),
-    ("timeout_ms", TIMEOUT),
-    ("retries", RETRIES),
-    ("unit", SLAVE_ID),
-    ("max_regs", MAX_REGS),
-    ("max_bits", MAX_BITS),
-    ("republish_s", SUPPRESS),
-    ("contiguous_only", CONTIGUOUS),
-    ("table", TYPE),
-    ("addr", OFFSET),
-    ("dtype", DATA_TYPE),
-    ("bit", BIT),
-    ("regs", REGS),
-    ("poll_s", INTERVAL),
-    ("scale", SCALING),
-    ("offset", SCALING_OFFSET),
-    ("writable", WRITABLE),
+const DSA_FIELD: &[(&str, Attr)] = &[
+    ("host", Attr::Host),
+    ("port", Attr::Port),
+    ("serial_port", Attr::CommPort),
+    ("baud_rate", Attr::Baud),
+    ("data_bits", Attr::DataBits),
+    ("stop_bits", Attr::StopBits),
+    ("parity", Attr::Parity),
+    ("timeout_ms", Attr::Timeout),
+    ("retries", Attr::Retries),
+    ("unit", Attr::SlaveId),
+    ("max_regs", Attr::MaxRegs),
+    ("max_bits", Attr::MaxBits),
+    ("republish_s", Attr::Suppress),
+    ("contiguous_only", Attr::Contiguous),
+    ("table", Attr::Type),
+    ("addr", Attr::Offset),
+    ("dtype", Attr::DataType),
+    ("bit", Attr::Bit),
+    ("regs", Attr::Regs),
+    ("poll_s", Attr::Interval),
+    ("scale", Attr::Scaling),
+    ("offset", Attr::ScalingOffset),
+    ("writable", Attr::Writable),
 ];
 
 /// A node's params.
@@ -219,7 +230,8 @@ pub fn convert(text: &str, name: Option<&str>) -> Result<Converted, LinkError> {
     };
     let root = Dsa(&root);
     let mut cv = Conv::default();
-    let tops = if root.restore_type().is_some() || root.has(HOST) || root.has(COMM_PORT) {
+    let tops = if root.restore_type().is_some() || root.has(Attr::Host) || root.has(Attr::CommPort)
+    {
         let Some(n) = name else {
             return Err(LinkError::invalid_parameter(
                 "name: required for the export of one connection",
@@ -265,39 +277,39 @@ struct Dsa<'a>(&'a JsonMap<String, Json>);
 
 impl<'a> Dsa<'a> {
     /// Attribute `name` (`@name`).
-    fn get(self, name: &str) -> Option<&'a Json> {
+    fn get(self, name: Attr) -> Option<&'a Json> {
         self.0.get(&format!("@{name}")).filter(|v| !v.is_null())
     }
 
-    fn has(self, name: &str) -> bool {
+    fn has(self, name: Attr) -> bool {
         self.get(name).is_some()
     }
 
     /// An integer attribute (also as text, `Util.getIntValue`); `None` when absent or no
     /// integer.
-    fn int(self, name: &str) -> Option<i64> {
+    fn int(self, name: Attr) -> Option<i64> {
         self.get(name).and_then(integer)
     }
 
     /// A finite number attribute (also as text, `Util.getDoubleValue`); `None` when absent or
     /// no number.
-    fn num(self, name: &str) -> Option<f64> {
+    fn num(self, name: Attr) -> Option<f64> {
         self.get(name).and_then(number)
     }
 
     /// A boolean attribute (also `"true"`/`"false"` in any case); `None` when absent or no
     /// boolean.
-    fn flag(self, name: &str) -> Option<bool> {
+    fn flag(self, name: Attr) -> Option<bool> {
         self.get(name).and_then(boolean)
     }
 
     /// An attribute as the file has it, for a report; `None` when absent.
-    fn shown(self, name: &str) -> Option<String> {
+    fn shown(self, name: Attr) -> Option<String> {
         self.get(name).map(Json::to_string)
     }
 
     /// A string attribute (a number or boolean as its text).
-    fn text(self, name: &str) -> Option<String> {
+    fn text(self, name: Attr) -> Option<String> {
         match self.get(name)? {
             Json::String(s) => Some(s.clone()),
             Json::Number(n) => Some(n.to_string()),
@@ -307,7 +319,7 @@ impl<'a> Dsa<'a> {
     }
 
     fn restore_type(self) -> Option<String> {
-        self.text(RESTORE_TYPE)
+        self.text(Attr::RestoreType)
     }
 
     /// Children by decoded name: object values under keys without `$`,
@@ -440,7 +452,12 @@ impl Conv {
     }
 
     /// `field` of the DSA node at `path` is not carried (or not as it was).
-    fn drop(&mut self, path: &str, field: &str, reason: impl Into<String>) {
+    fn drop(&mut self, path: &str, field: Attr, reason: impl Into<String>) {
+        self.drop_part(path, field.name(), reason);
+    }
+
+    /// [`Conv::drop`] of a part of the node that is no attribute.
+    fn drop_part(&mut self, path: &str, field: &str, reason: impl Into<String>) {
         self.dropped.push(entry(&[
             ("path", path),
             ("field", field),
@@ -486,27 +503,29 @@ impl Conv {
         for (name, n) in nodes {
             match n.restore_type().as_deref() {
                 // `ModbusLink.java:376-398`
-                Some("conn") if n.has(HOST) && n.has(PORT) => tops.push((name, Top::Ip(n))),
-                Some("conn") if n.has(COMM_PORT) || n.has(COMM_PORT_MANUAL) => {
+                Some("conn") if n.has(Attr::Host) && n.has(Attr::Port) => {
+                    tops.push((name, Top::Ip(n)))
+                }
+                Some("conn") if n.has(Attr::CommPort) || n.has(Attr::CommPortManual) => {
                     tops.push((name, Top::Serial(n)))
                 }
                 Some("conn") => self.drop(
                     &name,
-                    HOST,
+                    Attr::Host,
                     "a connection without host and port or comm port id: DSA does not load it",
                 ),
-                Some("folder") if n.has(HOST) && n.has(PORT) => {
-                    if !(n.has(SLAVE_ID) && n.has(INTERVAL)) {
+                Some("folder") if n.has(Attr::Host) && n.has(Attr::Port) => {
+                    if !(n.has(Attr::SlaveId) && n.has(Attr::Interval)) {
                         self.drop(
                             &name,
-                            SLAVE_ID,
+                            Attr::SlaveId,
                             "a two-tier device without slave id or polling interval: DSA does not load it",
                         );
                         continue;
                     }
                     let key = (
-                        n.text(HOST).unwrap_or_default(),
-                        n.text(PORT).unwrap_or_default(),
+                        n.text(Attr::Host).unwrap_or_default(),
+                        n.text(Attr::Port).unwrap_or_default(),
                     );
                     match legacy.get(&key) {
                         Some(&i) => {
@@ -522,22 +541,22 @@ impl Conv {
                 }
                 Some("folder") => self.drop(
                     &name,
-                    RESTORE_TYPE,
+                    Attr::RestoreType,
                     "a device or folder without a connection: import its connection",
                 ),
                 Some("editable folder") => self.drop(
                     &name,
-                    RESTORE_TYPE,
+                    Attr::RestoreType,
                     "a local slave (setup local slave): slave mode is not imported",
                 ),
                 Some(other) => self.drop(
                     &name,
-                    RESTORE_TYPE,
+                    Attr::RestoreType,
                     format!("{other:?} is not a DSA Modbus connection"),
                 ),
                 None => self.drop(
                     &name,
-                    RESTORE_TYPE,
+                    Attr::RestoreType,
                     "not a DSA Modbus node (no restoreType): DSA removes it at start",
                 ),
             }
@@ -547,7 +566,7 @@ impl Conv {
 
     /// An integer attribute in `lo..=hi`: `default` when missing, reported
     /// and clamped (or the default) when outside or not a number.
-    fn int_in(&mut self, n: Dsa, path: &str, attr: &str, lo: i64, hi: i64, default: i64) -> u64 {
+    fn int_in(&mut self, n: Dsa, path: &str, attr: Attr, lo: i64, hi: i64, default: i64) -> u64 {
         let v = match n.get(attr) {
             None => default,
             Some(j) => match integer(j) {
@@ -566,7 +585,7 @@ impl Conv {
         u64::try_from(v).unwrap_or(0)
     }
 
-    fn bool_of(&mut self, n: Dsa, path: &str, attr: &str, default: bool) -> bool {
+    fn bool_of(&mut self, n: Dsa, path: &str, attr: Attr, default: bool) -> bool {
         match n.get(attr) {
             None => default,
             Some(j) => boolean(j).unwrap_or_else(|| {
@@ -610,7 +629,7 @@ impl Conv {
         let mut children = Vec::new();
         let mut taken = BTreeSet::new();
         for (dn, d) in devices {
-            if STATUS_LEAVES.contains(&dn.as_str()) {
+            if StatusLeaf::from_name(&dn).is_some() {
                 continue;
             }
             let path = match &top {
@@ -618,10 +637,10 @@ impl Conv {
                 _ => format!("{dsa_name}/{dn}"),
             };
             // `ModbusConnection.java:190-195`
-            if !(d.has(SLAVE_ID) && d.has(INTERVAL)) {
+            if !(d.has(Attr::SlaveId) && d.has(Attr::Interval)) {
                 self.drop(
                     &path,
-                    RESTORE_TYPE,
+                    Attr::RestoreType,
                     "not a device (no slave id or polling interval): DSA removes it at start",
                 );
                 continue;
@@ -643,12 +662,12 @@ impl Conv {
 
     /// Each of `needs` that `n` lacks: DSA does not load such a
     /// connection; ours takes the default named beside it.
-    fn missing(&mut self, n: Dsa, path: &str, needs: &[(&str, &str)]) {
+    fn missing(&mut self, n: Dsa, path: &str, needs: &[(Attr, &str)]) {
         for (attr, default) in needs {
-            if !n.has(attr) {
+            if !n.has(*attr) {
                 self.drop(
                     path,
-                    attr,
+                    *attr,
                     format!("missing (DSA does not load the connection): {default}"),
                 );
             }
@@ -676,10 +695,10 @@ impl Conv {
 
     /// The transport of `n`, upper case (reported when missing).
     fn transport(&mut self, n: Dsa, path: &str, default: &str) -> String {
-        n.text(TRANSPORT)
+        n.text(Attr::Transport)
             .map(|t| t.to_ascii_uppercase())
             .unwrap_or_else(|| {
-                self.drop(path, TRANSPORT, format!("missing: {default} set"));
+                self.drop(path, Attr::Transport, format!("missing: {default} set"));
                 default.to_owned()
             })
     }
@@ -691,23 +710,30 @@ impl Conv {
             "UDP" => {
                 self.drop(
                     path,
-                    TRANSPORT,
+                    Attr::Transport,
                     "UDP: Modbus UDP is not supported (ruling 14); connection not imported",
                 );
                 return None;
             }
             other => {
-                self.drop(path, TRANSPORT, format!("unknown transport {other:?}"));
+                self.drop(
+                    path,
+                    Attr::Transport,
+                    format!("unknown transport {other:?}"),
+                );
                 return None;
             }
         }
-        let Some(port) = n.int(PORT).and_then(|p| u64::try_from(p).ok()) else {
-            self.drop(path, PORT, "not a port number");
+        let Some(port) = n.int(Attr::Port).and_then(|p| u64::try_from(p).ok()) else {
+            self.drop(path, Attr::Port, "not a port number");
             return None;
         };
         let params = BTreeMap::from([
             ("transport".into(), Value::from("tcp")),
-            ("host".into(), Value::Str(n.text(HOST).unwrap_or_default())),
+            (
+                "host".into(),
+                Value::Str(n.text(Attr::Host).unwrap_or_default()),
+            ),
             ("port".into(), Value::UInt(port)),
         ]);
         Some(("ip_connection", params, true))
@@ -727,21 +753,25 @@ impl Conv {
             "ASCII" => {
                 self.drop(
                     path,
-                    TRANSPORT,
+                    Attr::Transport,
                     "ASCII: Modbus ASCII is not supported (ruling 14); connection not imported",
                 );
                 return None;
             }
             other => {
-                self.drop(path, TRANSPORT, format!("unknown transport {other:?}"));
+                self.drop(
+                    path,
+                    Attr::Transport,
+                    format!("unknown transport {other:?}"),
+                );
                 return None;
             }
         }
         let mut params = ParamMap::new();
         let port = n
-            .text(COMM_PORT)
+            .text(Attr::CommPort)
             .filter(|p| !p.trim().is_empty())
-            .or_else(|| n.text(COMM_PORT_MANUAL))
+            .or_else(|| n.text(Attr::CommPortManual))
             .unwrap_or_default();
         let mut enabled = true;
         if !serial_path_ok(&port) {
@@ -755,7 +785,7 @@ impl Conv {
             );
         }
         params.insert("serial_port".into(), Value::Str(port));
-        for (attr, ours) in [(BAUD, "baud_rate"), (DATA_BITS, "data_bits")] {
+        for (attr, ours) in [(Attr::Baud, "baud_rate"), (Attr::DataBits, "data_bits")] {
             if let Some(j) = n.get(attr) {
                 let Some(x) = integer(j).and_then(|x| u64::try_from(x).ok()) else {
                     self.drop(path, attr, format!("not an integer: {j}"));
@@ -765,13 +795,13 @@ impl Conv {
             }
         }
         // jssc: 1, 2, or 3 for 1.5 stop bits.
-        let stop = match (n.has(STOP_BITS), n.int(STOP_BITS)) {
+        let stop = match (n.has(Attr::StopBits), n.int(Attr::StopBits)) {
             (false, _) | (true, Some(1)) => 1,
             (true, Some(2)) => 2,
             (true, _) => {
                 self.drop(
                     path,
-                    STOP_BITS,
+                    Attr::StopBits,
                     "only 1 and 2 are supported (DSA 3 = 1.5); connection not imported",
                 );
                 return None;
@@ -779,14 +809,17 @@ impl Conv {
         };
         params.insert("stop_bits".into(), Value::UInt(stop));
         // `ParityType.parseParity`: anything else is NONE.
-        let parity = n.text(PARITY).unwrap_or_default().to_ascii_uppercase();
+        let parity = n
+            .text(Attr::Parity)
+            .unwrap_or_default()
+            .to_ascii_uppercase();
         let ours = match parity.as_str() {
             "ODD" => "odd",
             "EVEN" => "even",
             "MARK" | "SPACE" => {
                 self.drop(
                     path,
-                    PARITY,
+                    Attr::Parity,
                     format!("{parity}: not supported (ruling 14); connection not imported"),
                 );
                 return None;
@@ -801,39 +834,39 @@ impl Conv {
     /// devices' `(max_regs, max_bits)`. Defaults as DSA restores them
     /// (`ModbusLink.java:353-358`, `:200-207`).
     fn common_params(&mut self, n: Dsa, path: &str, params: &mut ParamMap) -> (u64, u64) {
-        let timeout = self.int_in(n, path, TIMEOUT, 100, 10_000, 500);
+        let timeout = self.int_in(n, path, Attr::Timeout, 100, 10_000, 500);
         params.insert("timeout_ms".into(), Value::UInt(timeout));
-        let retries = self.int_in(n, path, RETRIES, 0, 5, 2);
+        let retries = self.int_in(n, path, Attr::Retries, 0, 5, 2);
         params.insert("retries".into(), Value::UInt(retries));
-        let mode = match n.text(MULTI_WRITE) {
+        let mode = match n.text(Attr::MultiWrite) {
             Some(m) if m.eq_ignore_ascii_case("Always") => "multiple",
             Some(m) if m.eq_ignore_ascii_case("Never") => "single",
             Some(m) if m.eq_ignore_ascii_case("As Appropriate") => "auto",
             Some(m) => {
                 self.drop(
                     path,
-                    MULTI_WRITE,
+                    Attr::MultiWrite,
                     format!("unknown {m:?}: auto set (As Appropriate)"),
                 );
                 "auto"
             }
             // `ModbusLink.java:364-372`
-            None if n.flag(MULTI_WRITE_ONLY) == Some(true) => "multiple",
+            None if n.flag(Attr::MultiWriteOnly) == Some(true) => "multiple",
             None => "auto",
         };
         params.insert("write_mode".into(), Value::from(mode));
-        let max_bits = self.int_in(n, path, MAX_BITS, 1, 2000, 2000);
-        let max_regs = self.int_in(n, path, MAX_REGS, 1, 125, 125);
-        if let Some(j) = n.shown(MAX_WRITE) {
+        let max_bits = self.int_in(n, path, Attr::MaxBits, 1, 2000, 2000);
+        let max_regs = self.int_in(n, path, Attr::MaxRegs, 1, 125, 125);
+        if let Some(j) = n.shown(Attr::MaxWrite) {
             self.drop(
                 path,
-                MAX_WRITE,
+                Attr::MaxWrite,
                 format!("{j}: no equivalent; a write carries up to 123 registers in one request"),
             );
         }
-        match (n.shown(DISCARD), n.int(DISCARD)) {
+        match (n.shown(Attr::Discard), n.int(Attr::Discard)) {
             (Some(_), Some(0)) | (None, _) => {}
-            (Some(j), _) => self.drop(path, DISCARD, format!("{j}: no equivalent")),
+            (Some(j), _) => self.drop(path, Attr::Discard, format!("{j}: no equivalent")),
         }
         (max_regs, max_bits)
     }
@@ -844,25 +877,25 @@ impl Conv {
         let field = DSA_FIELD
             .iter()
             .find(|(o, _)| *o == ours)
-            .map_or(RESTORE_TYPE, |(_, d)| *d);
+            .map_or(Attr::RestoreType, |(_, d)| *d);
         self.drop(path, field, format!("not imported: {}", e.message));
     }
 
     /// A device at DSA `path`, our `key` (`conn/id`).
     fn device(&mut self, d: Dsa, path: &str, key: &str, id: &str, c: &ConnCtx) -> Option<Node> {
-        let Some(unit) = d.int(SLAVE_ID).filter(|u| (0..=255).contains(u)) else {
-            let j = d.shown(SLAVE_ID).unwrap_or_default();
+        let Some(unit) = d.int(Attr::SlaveId).filter(|u| (0..=255).contains(u)) else {
+            let j = d.shown(Attr::SlaveId).unwrap_or_default();
             self.drop(
                 path,
-                SLAVE_ID,
+                Attr::SlaveId,
                 format!("{j}: units are 0…255; device not imported"),
             );
             return None;
         };
-        let Some(ms) = d.num(INTERVAL).filter(|ms| *ms > 0.0) else {
+        let Some(ms) = d.num(Attr::Interval).filter(|ms| *ms > 0.0) else {
             self.drop(
                 path,
-                INTERVAL,
+                Attr::Interval,
                 "not a positive number (ms); device not imported",
             );
             return None;
@@ -871,26 +904,33 @@ impl Conv {
         if poll_s != ms / 1000.0 {
             self.drop(
                 path,
-                INTERVAL,
+                Attr::Interval,
                 format!("{ms} ms is outside 10 ms…24 h: {poll_s} s set"),
             );
         }
-        if self.bool_of(d, path, ZERO_FAIL, false) {
+        if self.bool_of(d, path, Attr::ZeroFail, false) {
             self.drop(
                 path,
-                ZERO_FAIL,
+                Attr::ZeroFail,
                 "not supported (ruling 14): a failed poll shows bad quality, the last value stays",
             );
         }
         // Defaults as DSA restores them (`ModbusConnection.java:174-189`).
-        let batch = self.bool_of(d, path, BATCH, true);
-        let contiguous = self.bool_of(d, path, CONTIGUOUS, true);
-        let suppress_ms = match d.shown(SUPPRESS) {
+        let batch = self.bool_of(d, path, Attr::Batch, true);
+        let contiguous = self.bool_of(d, path, Attr::Contiguous, true);
+        let suppress_ms = match d.shown(Attr::Suppress) {
             None => 60_000.0,
-            Some(j) => d.num(SUPPRESS).filter(|x| *x >= 0.0).unwrap_or_else(|| {
-                self.drop(path, SUPPRESS, format!("not a duration: {j}; 60 s set"));
-                60_000.0
-            }),
+            Some(j) => d
+                .num(Attr::Suppress)
+                .filter(|x| *x >= 0.0)
+                .unwrap_or_else(|| {
+                    self.drop(
+                        path,
+                        Attr::Suppress,
+                        format!("not a duration: {j}; 60 s set"),
+                    );
+                    60_000.0
+                }),
         };
         let republish = if suppress_ms == 0.0 {
             // DSA 0: every poll publishes (`SlaveNode.java:377-378`).
@@ -898,7 +938,11 @@ impl Conv {
         } else {
             let s = suppress_ms / 1000.0;
             if s > 3600.0 {
-                self.drop(path, SUPPRESS, format!("{s} s is above 3600 s: 3600 s set"));
+                self.drop(
+                    path,
+                    Attr::Suppress,
+                    format!("{s} s is above 3600 s: 3600 s set"),
+                );
             }
             s.min(3600.0)
         };
@@ -956,7 +1000,7 @@ impl Conv {
         poll_s: f64,
     ) {
         for (cn, c) in n.children() {
-            if STATUS_LEAVES.contains(&cn.as_str()) {
+            if StatusLeaf::from_name(&cn).is_some() {
                 continue;
             }
             let cpath = format!("{path}/{cn}");
@@ -979,7 +1023,7 @@ impl Conv {
                     });
                 }
                 Some("folder") if p.depth >= MAX_FOLDER_DEPTH => {
-                    self.drop(
+                    self.drop_part(
                         &cpath,
                         "folder",
                         format!(
@@ -1012,7 +1056,7 @@ impl Conv {
                 }
                 _ => self.drop(
                     &cpath,
-                    RESTORE_TYPE,
+                    Attr::RestoreType,
                     "not a DSA Modbus point or folder: DSA removes it at start",
                 ),
             }
@@ -1023,13 +1067,13 @@ impl Conv {
     fn point(&mut self, n: Dsa, path: &str, poll_s: f64) -> Option<BTreeMap<String, Value>> {
         // `SlaveFolder.java:149-150`: DSA drops a point without one of these.
         for attr in [
-            TYPE,
-            OFFSET,
-            REGS,
-            DATA_TYPE,
-            SCALING,
-            SCALING_OFFSET,
-            WRITABLE,
+            Attr::Type,
+            Attr::Offset,
+            Attr::Regs,
+            Attr::DataType,
+            Attr::Scaling,
+            Attr::ScalingOffset,
+            Attr::Writable,
         ] {
             if !n.has(attr) {
                 self.drop(path, attr, "missing: DSA does not load the point either");
@@ -1037,22 +1081,26 @@ impl Conv {
             }
         }
         // DSA's point types are our tables' names in upper case
-        let table = n.text(TYPE).unwrap_or_default().to_ascii_lowercase();
+        let table = n.text(Attr::Type).unwrap_or_default().to_ascii_lowercase();
         let Some(table) = Table::from_name(&table) else {
-            self.drop(path, TYPE, format!("unknown point type {table:?}"));
+            self.drop(path, Attr::Type, format!("unknown point type {table:?}"));
             return None;
         };
         let bits = table.is_bits();
-        let Some(addr) = n.int(OFFSET).and_then(|a| u64::try_from(a).ok()) else {
-            self.drop(path, OFFSET, "not an address 0…65535");
+        let Some(addr) = n.int(Attr::Offset).and_then(|a| u64::try_from(a).ok()) else {
+            self.drop(path, Attr::Offset, "not an address 0…65535");
             return None;
         };
-        let bit = if n.has(BIT) { n.int(BIT) } else { Some(-1) };
+        let bit = if n.has(Attr::Bit) {
+            n.int(Attr::Bit)
+        } else {
+            Some(-1)
+        };
         let Some(bit) = bit else {
-            self.drop(path, BIT, "not an integer");
+            self.drop(path, Attr::Bit, "not an integer");
             return None;
         };
-        let dtype_name = n.text(DATA_TYPE).unwrap_or_default();
+        let dtype_name = n.text(Attr::DataType).unwrap_or_default();
         let (dtype, bit) = match dtype(&dtype_name, bits, bit) {
             Ok(d) => d,
             Err((field, why)) => {
@@ -1066,13 +1114,13 @@ impl Conv {
         );
         let (mut scale, mut offset) = (1.0, 0.0);
         if numeric {
-            let scaling = n.num(SCALING);
-            let add = n.num(SCALING_OFFSET);
+            let scaling = n.num(Attr::Scaling);
+            let add = n.num(Attr::ScalingOffset);
             let (Some(scaling), Some(add)) = (scaling, add) else {
                 let attr = if scaling.is_none() {
-                    SCALING
+                    Attr::Scaling
                 } else {
-                    SCALING_OFFSET
+                    Attr::ScalingOffset
                 };
                 self.drop(path, attr, "not a number");
                 return None;
@@ -1080,7 +1128,7 @@ impl Conv {
             if scaling == 0.0 {
                 self.drop(
                     path,
-                    SCALING,
+                    Attr::Scaling,
                     "0: DSA divides the raw value by it; point not imported",
                 );
                 return None;
@@ -1088,20 +1136,20 @@ impl Conv {
             scale = 1.0 / scaling;
             offset = add;
         }
-        let mut writable = self.bool_of(n, path, WRITABLE, false);
+        let mut writable = self.bool_of(n, path, Attr::Writable, false);
         if writable && !matches!(table, Table::Coil | Table::Holding) {
             self.drop(
                 path,
-                WRITABLE,
+                Attr::Writable,
                 "only coil and holding points can be written: imported read-only",
             );
             writable = false;
         }
         let regs = if matches!(dtype, DType::Char | DType::VarChar) {
-            match n.int(REGS).and_then(|r| u64::try_from(r).ok()) {
+            match n.int(Attr::Regs).and_then(|r| u64::try_from(r).ok()) {
                 Some(r) => r,
                 None => {
-                    self.drop(path, REGS, "not a register count");
+                    self.drop(path, Attr::Regs, "not a register count");
                     return None;
                 }
             }
@@ -1145,7 +1193,7 @@ struct Parent<'a> {
 /// a 32-bit SWAP the two words, a 64-bit SWAP reverses the four words,
 /// SWAPSWAP swaps words and bytes (DCBA); M10K has no modbus4j code and is
 /// read as a 32-bit int of `hi, lo` (`SlaveNode.java:265-267,282-300`).
-fn dtype(name: &str, bits: bool, bit: i64) -> Result<(DType, u64), (&'static str, String)> {
+fn dtype(name: &str, bits: bool, bit: i64) -> Result<(DType, u64), (Attr, String)> {
     use DType::*;
     let upper = name.to_ascii_uppercase();
     let d = match upper.as_str() {
@@ -1177,7 +1225,7 @@ fn dtype(name: &str, bits: bool, bit: i64) -> Result<(DType, u64), (&'static str
         "UINT32M10K" => U32M10k,
         "INT32M10KSWAP" => I32M10kWSwap,
         "UINT32M10KSWAP" => U32M10kWSwap,
-        _ => return Err((DATA_TYPE, format!("unknown DSA data type {name:?}"))),
+        _ => return Err((Attr::DataType, format!("unknown DSA data type {name:?}"))),
     };
     // Coil and discrete hold bits whatever the type (`SlaveFolder.java:317-319`).
     if bits {
@@ -1191,7 +1239,7 @@ fn dtype(name: &str, bits: bool, bit: i64) -> Result<(DType, u64), (&'static str
     match bit {
         -1 => Ok((Bits16, 0)),
         0..=15 => Ok((Binary, u64::try_from(bit).unwrap_or(0))),
-        _ => Err((BIT, format!("{bit}: a register has bits 0…15"))),
+        _ => Err((Attr::Bit, format!("{bit}: a register has bits 0…15"))),
     }
 }
 
