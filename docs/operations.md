@@ -196,7 +196,9 @@ journal has a warning for each round and one error at the end.
   `respawn` of procd, `restart: unless-stopped`). Nothing is flushed: the
   start recovers as after a kill (§1).
 - A slow host is not a dead one. A read that does not come back is waited for,
-  not asked again, so one read has 35 s.
+  not asked again, so one read has 35 s. In six runs of the peer e2e tests at
+  low priority (Apple M4 Max) 100 of 100 reads took 1 ms or less; a loaded
+  4-core board is not measured yet.
 - Nothing counts while the router is rebuilt (each router has a check of its
   own, from zero), while the broker is replaced by an update or a restore, on
   a standby, which has no router, and before the first answer.

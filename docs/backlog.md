@@ -395,6 +395,12 @@ binary at once, load average about 100).
   link is closed as it does) starved the broker in 20 of 20
   rounds and stayed so; with the watch 20 of 20 were healed (test
   `a_link_that_flaps_while_another_router_joins_is_reconnected`).
+  Likely the CI failure of `flows_configure_brokers_below` ("plant learns
+  central's flow key through edge", 60 s): seen once in 63 runs of the code
+  before `rejoin` on a loaded machine. `edge` was reachable from central but
+  never took central's new key, no port wait was in the way, and `side` had
+  left central just before `edge` joined it. Not traced inside Zenoh, and
+  `rejoin` was not run under that load.
   Remove `rejoin` and `REJOIN_GAP` with the Zenoh release that fixes #2874.
 - A value put before its storage subscribed. The storage manager starts
   each storage on a task of its own; the admin attached at once and a value

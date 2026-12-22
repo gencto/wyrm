@@ -39,7 +39,7 @@ pub struct Pace {
 
 /// A read that does not come back is waited for by every following round, so a router that
 /// is only slow has 35 s to answer one read (three limits and the two pauses between them);
-/// `docs/operations.md` §2 has the measured times.
+/// `docs/operations.md` "The self-check" has the measured times.
 pub const PACE: Pace = Pace {
     every: Duration::from_secs(10),
     limit: Duration::from_secs(5),
