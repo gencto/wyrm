@@ -139,7 +139,7 @@ impl Api {
         let host = self.url.url.host.text();
         let addrs = wyrm_link_sdk::outbound::resolve(&host, self.url.port)
             .await
-            .map_err(ApiError::Transport)?;
+            .map_err(|e| ApiError::Transport(e.to_string()))?;
         let addr = addrs
             .first()
             .ok_or_else(|| ApiError::Transport(format!("resolve {host}: no address")))?;

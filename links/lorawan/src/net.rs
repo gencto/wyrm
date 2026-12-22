@@ -860,13 +860,17 @@ pub async fn open_ws(
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_owned();
-    let tcp = tokio::time::timeout(
-        b.timeout,
-        tokio::net::TcpStream::connect((host.as_str(), b.port)),
-    )
+    // only to an address the links may reach (no link-local or metadata one)
+    let tcp = tokio::time::timeout(b.timeout, async {
+        let addrs = wyrm_link_sdk::outbound::resolve(&host, b.port)
+            .await
+            .map_err(|e| OpenError::Connect(target.clone(), e.to_string()))?;
+        tokio::net::TcpStream::connect(addrs.as_slice())
+            .await
+            .map_err(|e| OpenError::Connect(target.clone(), e.to_string()))
+    })
     .await
-    .map_err(|_elapsed| OpenError::Timeout(target.clone()))?
-    .map_err(|e| OpenError::Connect(target.clone(), e.to_string()))?;
+    .map_err(|_elapsed| OpenError::Timeout(target.clone()))??;
     let _nodelay = tcp.set_nodelay(true);
     let authority = if host.contains(':') {
         format!("[{host}]:{}", b.port)
@@ -1022,6 +1026,37 @@ async fn run_ws<S>(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
     use super::*;
+
+    /// A WebSocket session goes to no address `outbound` refuses (link-local, metadata).
+    #[tokio::test]
+    async fn a_websocket_goes_to_no_refused_address() {
+        let broker = BrokerCfg {
+            host: "169.254.169.254".into(),
+            port: 80,
+            tls: false,
+            ca_pem: String::new(),
+            cert_pem: String::new(),
+            key_pem: Secret::new(String::new()),
+            username: String::new(),
+            password: Secret::new("t".to_owned()),
+            client_id: String::new(),
+            keepalive_s: 30,
+            timeout: Duration::from_secs(5),
+        };
+        let cfg = WsCfg {
+            broker: &broker,
+            path: "/app",
+        };
+        let want = wyrm_link_sdk::outbound::resolve(&broker.host, broker.port)
+            .await
+            .unwrap_err()
+            .to_string();
+        match open_ws(&cfg, Server::Loriot, false).await {
+            Err(OpenError::Connect(_, why)) => assert_eq!(why, want),
+            Err(other) => panic!("{other}"),
+            Ok(_) => panic!("connected"),
+        }
+    }
 
     #[test]
     fn topics_of_both_servers() {
