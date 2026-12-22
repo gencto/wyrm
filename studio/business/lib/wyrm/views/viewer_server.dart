@@ -93,12 +93,16 @@ final class ViewerServer {
   /// How long a request or an idle connection may send nothing.
   static const quiet = Duration(seconds: 30);
 
+  /// How long [stop] waits for the WebSockets to take their close.
+  static const closing = Duration(seconds: 1);
+
   var _busy = 0;
 
   /// The one-time codes of *Open in browser*.
   final handoffs = ViewerHandoffs();
   var _secure = false;
   final _sockets = <WebSocket>{};
+  final _passages = <_Passage>{};
 
   /// The port it listens on; null while it does not.
   int? get port => _server?.port;
@@ -124,9 +128,12 @@ final class ViewerServer {
     final server = _server;
     _server = null;
     handoffs.clear();
-    for (final s in _sockets.toList()) {
-      await s.close(WebSocketStatus.goingAway);
-    }
+    // A side that takes nothing cannot take its close either: it is not
+    // waited for past [closing], its silence ends it ([quiet]).
+    await Future.wait([
+      for (final p in _passages.toList()) p.end(WebSocketStatus.goingAway),
+    ]).timeout(closing, onTimeout: () => const []);
+    _passages.clear();
     _sockets.clear();
     await server?.close(force: true);
   }
@@ -439,20 +446,22 @@ final class ViewerServer {
   /// What [from] sends goes to [to]; when [from] closes, [to] is closed
   /// with its code where a peer may send that code.
   void _join(WebSocket from, WebSocket to) {
-    from.listen(
-      to.add,
-      onError: (Object _) {},
+    late final _Passage passage;
+    passage = _Passage(
+      from,
+      to,
       onDone: () {
         _sockets
           ..remove(from)
           ..remove(to);
+        _passages.remove(passage);
         final code = from.closeCode;
         unawaited(
-          to.close(_sendable(code) ? code : WebSocketStatus.goingAway),
+          passage.end(_sendable(code) ? code : WebSocketStatus.goingAway),
         );
       },
-      cancelOnError: true,
     );
+    _passages.add(passage);
   }
 
   /// A close code one side may send: normal closure, or one of the
@@ -515,6 +524,49 @@ final class ViewerServer {
             .firstOrNull
             ?.type ??
         ContentType.binary;
+  }
+}
+
+/// One direction of a passed WebSocket. A frame is read from one side only
+/// when the other side takes it: a viewer that reads slowly slows the
+/// gateway's stream down (which drops what is late by its own rules), it
+/// does not fill Studio's memory.
+final class _Passage {
+  _Passage(WebSocket from, this._to, {required void Function() onDone}) {
+    _reading = from.listen(
+      (frame) {
+        if (!_frames.isClosed) {
+          _frames.add(frame);
+        }
+      },
+      onError: (Object _) {},
+      onDone: onDone,
+      cancelOnError: true,
+    );
+    _frames
+      ..onPause = _reading.pause
+      ..onResume = _reading.resume;
+    _sent = _to.addStream(_frames.stream);
+  }
+
+  final WebSocket _to;
+  final _frames = StreamController<Object?>(sync: true);
+  late final StreamSubscription<Object?> _reading;
+  late final Future<void> _sent;
+
+  /// Passes nothing more and closes the receiving side with [code], after
+  /// the frames it was already given: a WebSocket cannot be closed while a
+  /// stream is added to it.
+  Future<void> end(int? code) async {
+    unawaited(_frames.close());
+    // reads on, so that the other side's close is seen
+    _reading.resume();
+    try {
+      await _sent;
+      await _to.close(code);
+    } on Object {
+      // it is gone already
+    }
   }
 }
 

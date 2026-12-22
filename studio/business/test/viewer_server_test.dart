@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:business/wyrm/views/view_access.dart';
@@ -38,12 +39,35 @@ final class _Gateway {
     server.listen((r) => unawaited(_serve(r)));
   }
 
+  /// How many frames of the answer to `flood` were taken off its hands.
+  var flooded = 0;
+  static const floodFrames = 1024;
+
+  /// 64 MiB in frames that do not compress, the first two bytes their
+  /// number; it makes the next frame only when the last one was taken.
+  Stream<List<int>> _flood() async* {
+    final random = Random(1);
+    final noise = [for (var i = 0; i < 64 * 1024; i++) random.nextInt(256)];
+    for (var n = 0; n < floodFrames; n++) {
+      flooded = n + 1;
+      yield Uint8List.fromList(noise)
+        ..[0] = n >> 8
+        ..[1] = n & 0xff;
+    }
+  }
+
   Future<void> _serve(HttpRequest r) async {
     if (r.uri.path == '/api/ws') {
       tickets.add(r.uri.queryParameters['ticket']);
-      final ws = await WebSocketTransformer.upgrade(r);
+      final ws = await WebSocketTransformer.upgrade(
+        r,
+        // the flood's bytes are noise: packing them only costs time
+        compression: CompressionOptions.compressionOff,
+      );
       ws.listen((m) {
-        if (m == 'end') {
+        if (m == 'flood') {
+          unawaited(ws.addStream(_flood()));
+        } else if (m == 'end') {
           unawaited(ws.close(4001, 'session ended'));
         } else {
           ws.add(m);
@@ -237,6 +261,55 @@ void main() {
       [9, 8, 7],
     ]);
     expect(ws.closeCode, 4001);
+  });
+
+  group('a viewer that does not read', () {
+    late WebSocket ws;
+    late StreamSubscription<Object?> reading;
+    final got = <int>[];
+
+    /// Asks for the flood, reads nothing, and waits until no more of it
+    /// is taken.
+    Future<void> stall() async {
+      got.clear();
+      ws = await WebSocket.connect(
+        'ws://127.0.0.1:${server.port}/api/ws?ticket=t1',
+        compression: CompressionOptions.compressionOff,
+      );
+      reading = ws.listen((m) {
+        if (m is List<int>) {
+          got.add(m[0] << 8 | m[1]);
+        }
+      })..pause();
+      ws.add('flood');
+      var before = -1;
+      while (gateway.flooded == 0 || gateway.flooded != before) {
+        before = gateway.flooded;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+
+    test('holds the gateway back; nothing is lost when it reads on', () async {
+      await stall();
+      // what the sockets' own buffers hold, not the whole answer
+      expect(gateway.flooded, lessThan(_Gateway.floodFrames ~/ 2));
+      reading.resume();
+      while (got.length < _Gateway.floodFrames) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(got, [for (var n = 0; n < _Gateway.floodFrames; n++) n]);
+      await ws.close();
+    });
+
+    test('does not hold up a stop', () async {
+      await stall();
+      await server.stop().timeout(const Duration(seconds: 5));
+      expect(server.port, isNull);
+      reading.resume();
+      await ws.close();
+    });
+
+    tearDown(() => reading.cancel());
   });
 
   test("the viewer's files: a file by its name, the page for any other "
