@@ -74,7 +74,7 @@ SsoMethodData ssoMethodDataOf(
     label: m.label,
     icon: m.mark.icon,
     problem: mine ? attempt.failure?.sso : null,
-    busy: mine && (attempt.step != null || r.waiting.startSso),
+    busy: mine && attempt.failure == null,
     waiting: mine && attempt.step != null,
     canReopen: mine && attempt.step != null && attempt.url != null,
   );

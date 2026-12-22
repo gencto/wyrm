@@ -200,14 +200,15 @@ void main() {
       expect(find.text('Log out'), findsOneWidget);
     });
 
-    testWidgets('while it starts: busy, nothing to cancel or open yet', (
-      tester,
-    ) async {
+    testWidgets('while it starts: busy, nothing to open yet, and Cancel '
+        '(#269)', (tester) async {
       final asked = <String>[];
+      var cancelled = 0;
       await tester.pumpWidget(
         locked(
           keyHere: false,
           onSso: asked.add,
+          onSsoCancel: () => cancelled++,
           sso: const SsoMethodData(
             id: 'entra',
             label: 'Microsoft Entra ID',
@@ -221,7 +222,12 @@ void main() {
       await tester.tap(find.text('Continue with Microsoft Entra ID'));
       expect(asked, isEmpty);
       expect(find.text('Open the browser again'), findsNothing);
-      expect(find.text('Cancel'), findsNothing);
+      expect(
+        find.text('Opening the sign-in page of Microsoft Entra ID…'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      expect(cancelled, 1);
     });
 
     testWidgets('no address to open: Cancel alone', (tester) async {

@@ -776,11 +776,11 @@ final class SsoMethodData extends Equatable {
   final SsoProblem? problem;
 
   /// Its sign-in runs (starting, or in the browser): a press starts no
-  /// second one.
+  /// second one, and the idle lock offers to cancel it.
   final bool busy;
 
-  /// The browser is open and the sign-in waits for it: it can be
-  /// cancelled.
+  /// The browser is open and the sign-in waits for it; [busy] without it
+  /// is a sign-in that only starts.
   final bool waiting;
 
   /// There is an address to open again while it waits.

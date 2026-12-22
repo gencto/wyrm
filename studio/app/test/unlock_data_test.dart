@@ -5,6 +5,7 @@ import 'package:business/redux/sso_attempt/models/sso_attempt_state.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/host_platform.dart';
+import 'package:models/login_failure.dart';
 import 'package:models/sign_in_mark.dart';
 import 'package:models/sign_in_method.dart';
 import 'package:models/sign_in_method_kind.dart';
@@ -101,6 +102,24 @@ void main() {
 
     final idle = lockWith(const SsoAttemptState());
     expect((idle?.busy, idle?.waiting, idle?.canReopen), (false, false, false));
+
+    // the browser is not open yet: busy, so the lock can cancel it
+    final starting = lockWith(
+      const SsoAttemptState(methodId: 'entra', purpose: SsoPurpose.confirm),
+    );
+    expect(
+      (starting?.busy, starting?.waiting, starting?.canReopen),
+      (true, false, false),
+    );
+
+    final failed = lockWith(
+      const SsoAttemptState(
+        methodId: 'entra',
+        purpose: SsoPurpose.confirm,
+        failure: LoginFailure.idpUnreachable,
+      ),
+    );
+    expect((failed?.busy, failed?.waiting), (false, false));
 
     final open = lockWith(
       const SsoAttemptState(

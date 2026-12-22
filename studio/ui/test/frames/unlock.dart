@@ -599,7 +599,7 @@ void _unlock() {}
 /// method's button where the password would be. [waiting]: its sign-in is
 /// in the browser, so the button is busy and the card offers the browser
 /// again and Cancel.
-Widget lockSso({bool waiting = false}) => LockScreen(
+Widget lockSso({bool waiting = false, bool starting = false}) => LockScreen(
   vm: LockScreenVm(
     user: 'olena.k',
     site: 'plant',
@@ -611,7 +611,7 @@ Widget lockSso({bool waiting = false}) => LockScreen(
       id: 'entra',
       label: 'Microsoft Entra ID',
       icon: AppIcon.markMicrosoft,
-      busy: waiting,
+      busy: waiting || starting,
       waiting: waiting,
       canReopen: waiting,
     ),

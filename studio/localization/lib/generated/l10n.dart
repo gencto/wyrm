@@ -26984,6 +26984,16 @@ class S {
     );
   }
 
+  /// `Opening the sign-in page of {label}…`
+  String lockSsoStarting(Object label) {
+    return Intl.message(
+      'Opening the sign-in page of $label…',
+      name: 'lockSsoStarting',
+      desc: '',
+      args: [label],
+    );
+  }
+
   /// `Finish signing in with {label} in your browser. Studio unlocks when the browser comes back.`
   String lockSsoWaiting(Object label) {
     return Intl.message(

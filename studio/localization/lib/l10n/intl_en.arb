@@ -3401,6 +3401,7 @@
     "unlockDueDirDaysNext": "It was {days} days since the last sign-in with {label} here. Log in with the password; {name} works again after this login.",
     "unlockDuePlainTitle": "{site} asks for a fresh sign-in",
     "unlockDuePlainText": "{name} works again after this login.",
+    "lockSsoStarting": "Opening the sign-in page of {label}…",
     "lockSsoWaiting": "Finish signing in with {label} in your browser. Studio unlocks when the browser comes back.",
     "signInNewer": "{count, plural, =1{{labels} needs a newer WYRM Studio.} other{{labels} need a newer WYRM Studio.}}"
 }

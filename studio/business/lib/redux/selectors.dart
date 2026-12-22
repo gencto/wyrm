@@ -383,9 +383,6 @@ extension WaitingFor on Waiting {
   /// (`StartSsoAction`, `FinishSsoAction`).
   bool get sso => any(const [StartSsoAction, FinishSsoAction]);
 
-  /// `StartSsoAction` is in flight.
-  bool get startSso => on<StartSsoAction>();
-
   /// `FinishSsoAction` is in flight.
   bool get finishSso => on<FinishSsoAction>();
 

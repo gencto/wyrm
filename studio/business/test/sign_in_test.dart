@@ -12,6 +12,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_method_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/redux/services/sso_return/sso_return.dart';
 import 'package:business/redux/session/actions/ask_access_action.dart';
 import 'package:business/redux/session/actions/leave_no_role_action.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
@@ -1003,6 +1004,64 @@ void main() {
       expect(s.state.session.token, isNull);
     });
 
+    for (final fails in [false, true]) {
+      test("Cancel while the lock's sign-in only starts: "
+          '${fails ? 'a refusal' : 'an answer'} that comes later does '
+          'nothing (#269)', () async {
+        final session = FakeSession();
+        final back = FakeSsoReturn();
+        final browser = FakeWebBrowser();
+        final s = fakeStore(
+          login: FakeLogin(session: session),
+          ssoReturn: back,
+          webBrowser: browser,
+        );
+        await fill(s);
+        await s.dispatchAndWait(LogInAction());
+        s.dispatchSync(LockAction());
+        final hold = session.signIn.startHold = Completer<void>();
+        final start = s.dispatchAndWait(
+          StartSsoAction('entra', purpose: SsoPurpose.confirm),
+        );
+        await settle();
+        expect(session.signIn.started, isNotNull);
+        expect(s.state.ssoAttempt.methodId, 'entra');
+
+        await s.dispatchAndWait(CancelSsoAction());
+        if (fails) {
+          hold.completeError(refusal('idp_unreachable'));
+        } else {
+          hold.complete();
+        }
+        final status = await start;
+
+        expect(status.isCompletedOk, isTrue);
+        expect(browser.opened, isEmpty);
+        expect(back.listening, isFalse);
+        expect(s.state.ssoAttempt, const SsoAttemptState());
+        expect(s.state.device.locked, isTrue);
+        expect(s.state.session.token, isNotNull);
+      });
+    }
+
+    test('Cancel before the return channel is open: the gateway is not '
+        'asked (#269)', () async {
+      final session = FakeSession();
+      final s = fakeStore(login: FakeLogin(session: session));
+      await fill(s);
+      await s.dispatchAndWait(LogInAction());
+      s.dispatchSync(LockAction());
+
+      final start = s.dispatchAndWait(
+        StartSsoAction('entra', purpose: SsoPurpose.confirm),
+      );
+      await s.dispatchAndWait(CancelSsoAction());
+      await start;
+
+      expect(session.signIn.started, isNull);
+      expect(s.state.ssoAttempt, const SsoAttemptState());
+    });
+
     test('sets the local mode, also for the log-in page', () async {
       final (s, session) = await signedIn();
 
@@ -1146,6 +1205,38 @@ void main() {
       await channel.close();
     });
 
+    test('a stop while the port only opens closes it, and a listen after '
+        'it keeps its own (#269)', () async {
+      final got = <SsoReturned>[];
+      final service = SsoReturnService(
+        listener: _Returns(got.add),
+        channel: LoopbackSsoReturn(),
+      );
+      final http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      Future<HttpClientResponse> ask(Uri at) =>
+          http.getUrl(at).then((r) => r.close());
+
+      final first = service.listen();
+      final stopped = service.stop();
+      final second = service.listen();
+      final gone = await first;
+      await stopped;
+      final open = await second;
+
+      await expectLater(ask(gone), throwsA(isA<Exception>()));
+      final res = await ask(
+        open.replace(queryParameters: {'attempt': 'a2', 'code': 'c2'}),
+      );
+      await res.drain<void>();
+      expect(res.statusCode, HttpStatus.ok);
+
+      final last = service.listen();
+      await service.stop();
+      await expectLater(ask(await last), throwsA(isA<Exception>()));
+      expect(got.map((r) => r.attempt), ['a2']);
+    });
+
     test('a link is a return only at wyrm-studio://sso', () {
       final r = SsoReturned.of(
         Uri.parse('wyrm-studio://sso?attempt=a&code=c'),
@@ -1158,4 +1249,14 @@ void main() {
       expect(SsoReturned.of(Uri.parse('wyrm-studio://sso?attempt=a')), isNull);
     });
   });
+}
+
+/// Hands each return to [onBack].
+class _Returns implements SsoReturnServiceListener {
+  _Returns(this.onBack);
+
+  final void Function(SsoReturned returned) onBack;
+
+  @override
+  void onReturn(SsoReturned returned) => onBack(returned);
 }

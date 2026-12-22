@@ -32,6 +32,10 @@ import 'set_sso_progress_action.dart';
 /// password log-in does: the gateway then counts the sign-in as the one
 /// `reauth_days` asks for (`password_due`, ADR 0060 §3.5).
 ///
+/// From step 1 until it ends `ssoAttempt.methodId` names it, which is what
+/// a screen draws as busy; *Cancel* (`CancelSsoAction`) ends it at any
+/// step, and an answer that comes later does nothing.
+///
 /// The return finishes it (`FinishSsoAction`). [purpose] `test` is *Sign
 /// in as you to test* of Access › Sign-in: the same steps on the session's
 /// gateway, and no session starts. [purpose] `confirm` is the idle lock's
@@ -63,6 +67,10 @@ class StartSsoAction extends Action with WaitingAction {
     final SsoStarted started;
     try {
       final returnTo = await deps.ssoReturn.listen();
+      if (!identical(deps.sso, flight)) {
+        // Cancelled before the gateway was asked.
+        return null;
+      }
       started = gateway == null
           ? await session!.signIn.ssoStart(
               methodId,

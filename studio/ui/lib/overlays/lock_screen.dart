@@ -123,7 +123,7 @@ class LockScreen extends StatelessWidget {
   final ValueChanged<String>? onPassword;
 
   /// The button of [LockScreenVm.sso], and *Open the browser again* and
-  /// *Cancel* while that sign-in waits for the browser.
+  /// *Cancel* while that sign-in runs.
   final ValueChanged<LockSsoTap>? onSso;
   final VoidCallback? onLogOut;
   final VoidCallback? onActivity;
@@ -175,6 +175,10 @@ class LockScreen extends StatelessWidget {
         final m? when m.waiting => LockSsoWaitVm(
           text: s.lockSsoWaiting(m.label),
           again: m.canReopen ? s.signInOpenAgain : null,
+          cancel: s.cancel,
+        ),
+        final m? when m.busy => LockSsoWaitVm(
+          text: s.lockSsoStarting(m.label),
           cancel: s.cancel,
         ),
         _ => null,

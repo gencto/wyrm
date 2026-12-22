@@ -3316,6 +3316,7 @@
     "unlockDueDirDaysNext": "Від останнього входу через {label} тут минуло {days} днів. Увійдіть з паролем; після цього входу {name} знову працює.",
     "unlockDuePlainTitle": "{site} просить новий вхід",
     "unlockDuePlainText": "Після цього входу {name} знову працює.",
+    "lockSsoStarting": "Відкриваємо сторінку входу {label}…",
     "lockSsoWaiting": "Завершіть вхід через {label} у браузері. Studio розблокується, коли браузер повернеться.",
     "signInNewer": "{count, plural, =1{{labels} потребує новішої версії WYRM Studio.} other{{labels} потребують новішої версії WYRM Studio.}}"
 }

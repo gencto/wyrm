@@ -34,16 +34,17 @@ final class LockSsoAgain extends LockSsoTap {
   const LockSsoAgain();
 }
 
-/// *Cancel* while the sign-in waits for the browser.
+/// *Cancel* while the sign-in starts or waits for the browser.
 final class LockSsoCancel extends LockSsoTap {
   const LockSsoCancel();
 }
 
-/// The sign-in of an OpenID Connect account that waits for the browser,
-/// under its button on the lock, resolved.
+/// The sign-in of an OpenID Connect account that starts or waits for the
+/// browser, under its button on the lock, resolved.
 final class LockSsoWaitVm extends Equatable {
   const LockSsoWaitVm({required this.text, required this.cancel, this.again});
 
+  /// `Opening the sign-in page of <method>…`, then
   /// `Finish signing in with <method> in your browser. …`
   final String text;
 
@@ -105,8 +106,8 @@ final class LockCardVm extends Equatable {
   /// An OpenID Connect account: its button in place of the password.
   final SsoButtonVm? sso;
 
-  /// That sign-in waits for the browser: what it says and offers. The
-  /// button is then busy ([SsoButtonVm.busy]).
+  /// That sign-in starts or waits for the browser: what it says and
+  /// offers. The button is then busy ([SsoButtonVm.busy]).
   final LockSsoWaitVm? ssoWait;
 
   @override
@@ -309,7 +310,7 @@ class _LockCardState extends State<_LockCard> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final vm = widget.vm;
-    // A sign-in that waits keeps its button on screen, also when it was
+    // A sign-in that runs keeps its button on screen, also when it was
     // started from the key's card and the card was built again.
     final usePassword =
         _password ||

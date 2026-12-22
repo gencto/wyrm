@@ -592,6 +592,7 @@ class FakeSignIn implements SignInCalls {
   }) async {
     _run('sso start $id');
     started = (returnTo: returnTo, challenge: challenge, purpose: purpose);
+    await startHold?.future;
     return const SsoStarted(
       url: 'https://idp.example/authorize?t',
       attempt: 't1',
@@ -608,6 +609,9 @@ class FakeSignIn implements SignInCalls {
     this.verifier = verifier;
     return ssoTest;
   }
+
+  /// When set, `ssoStart` waits for it before it answers.
+  Completer<void>? startHold;
 
   /// The next `ssoConfirm` throws this (another account at the IdP, …).
   Object? confirmFails;

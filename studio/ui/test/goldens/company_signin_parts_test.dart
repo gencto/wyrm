@@ -185,6 +185,11 @@ void main() {
   );
 
   testWidgets(
+    'the idle lock while the sign-in only starts: a busy button and Cancel',
+    (t) => shoot(t, 'unlock_lock_oidc_starting', lockSso(starting: true)),
+  );
+
+  testWidgets(
     'password_due of an OpenID Connect account names the days of its method',
     (t) => shoot(
       t,
