@@ -40,6 +40,26 @@ enum SignInKind implements WireName {
   static SignInKind? fromWire(String s) => wireByName(values, s);
 }
 
+/// The kind of the method an account comes from (`source_kind` of a user).
+/// Open, unlike [SignInKind]: a newer gateway may name a kind this client
+/// does not have, and that reads as [unknown], so the user still decodes
+/// and nothing takes it for another kind.
+enum SourceKind {
+  oidc,
+  ldap,
+  unknown;
+
+  /// Null for no kind (a local account, a method removed since).
+  static SourceKind? fromWire(String? s) => switch (s) {
+    null => null,
+    _ => switch (SignInKind.fromWire(s)) {
+      SignInKind.oidc => oidc,
+      SignInKind.ldap => ldap,
+      null => unknown,
+    },
+  };
+}
+
 /// The mark on a method's button (`store.rs` `Icon`). The set grows: a mark
 /// this client does not know decodes as [generic].
 enum SignInIcon implements WireName {
@@ -758,9 +778,9 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
     required String source,
     String? sourceLabel,
 
-    /// Null for a local account, for a method that was removed, and for a
-    /// kind this client does not know.
-    SignInKind? sourceKind,
+    /// Null for a local account and for a method that was removed;
+    /// [SourceKind.unknown] for a kind this client does not know.
+    SourceKind? sourceKind,
     String? subject,
     @Default(<String>[]) List<String> groups,
     @Default(<String>[]) List<String> groupRoles,
@@ -792,9 +812,7 @@ abstract class GatewayUserDetail with _$GatewayUserDetail {
       devices: m.integer('devices'),
       source: m.str('source'),
       sourceLabel: m.strOrNull('source_label'),
-      // a kind this client does not know is no kind, as for a removed
-      // method
-      sourceKind: SignInKind.fromWire(m.strOr('source_kind', '')),
+      sourceKind: SourceKind.fromWire(m.strOrNull('source_kind')),
       subject: m.strOrNull('subject'),
       groups: m.stringsOr('groups'),
       groupRoles: m.stringsOr('group_roles'),

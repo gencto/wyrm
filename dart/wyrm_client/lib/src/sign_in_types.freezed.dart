@@ -4230,9 +4230,9 @@ mixin _$GatewayUserDetail {
 
  String get name; bool get disabled;/// The roles in force now (groups and by hand).
  List<String> get roles; int get devices;/// `local`, or the id of a sign-in method.
- String get source; String? get sourceLabel;/// Null for a local account, for a method that was removed, and for a
-/// kind this client does not know.
- SignInKind? get sourceKind; String? get subject; List<String> get groups; List<String> get groupRoles;/// The last sign-in and the last re-check, seconds since the Unix
+ String get source; String? get sourceLabel;/// Null for a local account and for a method that was removed;
+/// [SourceKind.unknown] for a kind this client does not know.
+ SourceKind? get sourceKind; String? get subject; List<String> get groups; List<String> get groupRoles;/// The last sign-in and the last re-check, seconds since the Unix
 /// epoch; null for a local account.
  int? get signedIn; int? get checked; List<HandRole> get byHand;/// The identity attributes the gateway holds for the person now
 /// (ADR 0061), when they were read, and how they stand.
@@ -4272,7 +4272,7 @@ abstract mixin class $GatewayUserDetailCopyWith<$Res>  {
   factory $GatewayUserDetailCopyWith(GatewayUserDetail value, $Res Function(GatewayUserDetail) _then) = _$GatewayUserDetailCopyWithImpl;
 @useResult
 $Res call({
- String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SignInKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
+ String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SourceKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
 });
 
 
@@ -4298,7 +4298,7 @@ as List<String>,devices: null == devices ? _self.devices : devices // ignore: ca
 as int,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
 as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
-as SignInKind?,subject: freezed == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
+as SourceKind?,subject: freezed == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
 as String?,groups: null == groups ? _self.groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,groupRoles: null == groupRoles ? _self.groupRoles : groupRoles // ignore: cast_nullable_to_non_nullable
 as List<String>,signedIn: freezed == signedIn ? _self.signedIn : signedIn // ignore: cast_nullable_to_non_nullable
@@ -4392,7 +4392,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SourceKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayUserDetail() when $default != null:
 return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand,_that.attrs,_that.attrsAt,_that.attrsState);case _:
@@ -4413,7 +4413,7 @@ return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SourceKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUserDetail():
 return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand,_that.attrs,_that.attrsAt,_that.attrsState);case _:
@@ -4433,7 +4433,7 @@ return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SignInKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  bool disabled,  List<String> roles,  int devices,  String source,  String? sourceLabel,  SourceKind? sourceKind,  String? subject,  List<String> groups,  List<String> groupRoles,  int? signedIn,  int? checked,  List<HandRole> byHand,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayUserDetail() when $default != null:
 return $default(_that.name,_that.disabled,_that.roles,_that.devices,_that.source,_that.sourceLabel,_that.sourceKind,_that.subject,_that.groups,_that.groupRoles,_that.signedIn,_that.checked,_that.byHand,_that.attrs,_that.attrsAt,_that.attrsState);case _:
@@ -4466,9 +4466,9 @@ class _GatewayUserDetail extends GatewayUserDetail {
 /// `local`, or the id of a sign-in method.
 @override final  String source;
 @override final  String? sourceLabel;
-/// Null for a local account, for a method that was removed, and for a
-/// kind this client does not know.
-@override final  SignInKind? sourceKind;
+/// Null for a local account and for a method that was removed;
+/// [SourceKind.unknown] for a kind this client does not know.
+@override final  SourceKind? sourceKind;
 @override final  String? subject;
  final  List<String> _groups;
 @override@JsonKey() List<String> get groups {
@@ -4541,7 +4541,7 @@ abstract mixin class _$GatewayUserDetailCopyWith<$Res> implements $GatewayUserDe
   factory _$GatewayUserDetailCopyWith(_GatewayUserDetail value, $Res Function(_GatewayUserDetail) _then) = __$GatewayUserDetailCopyWithImpl;
 @override @useResult
 $Res call({
- String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SignInKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
+ String name, bool disabled, List<String> roles, int devices, String source, String? sourceLabel, SourceKind? sourceKind, String? subject, List<String> groups, List<String> groupRoles, int? signedIn, int? checked, List<HandRole> byHand, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState
 });
 
 
@@ -4567,7 +4567,7 @@ as List<String>,devices: null == devices ? _self.devices : devices // ignore: ca
 as int,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as String,sourceLabel: freezed == sourceLabel ? _self.sourceLabel : sourceLabel // ignore: cast_nullable_to_non_nullable
 as String?,sourceKind: freezed == sourceKind ? _self.sourceKind : sourceKind // ignore: cast_nullable_to_non_nullable
-as SignInKind?,subject: freezed == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
+as SourceKind?,subject: freezed == subject ? _self.subject : subject // ignore: cast_nullable_to_non_nullable
 as String?,groups: null == groups ? _self._groups : groups // ignore: cast_nullable_to_non_nullable
 as List<String>,groupRoles: null == groupRoles ? _self._groupRoles : groupRoles // ignore: cast_nullable_to_non_nullable
 as List<String>,signedIn: freezed == signedIn ? _self.signedIn : signedIn // ignore: cast_nullable_to_non_nullable

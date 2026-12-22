@@ -342,9 +342,10 @@ void main() {
         }),
       );
       expect(u.isLocal, isFalse);
-      expect(u.sourceKind, SignInKind.oidc);
+      expect(u.sourceKind, SourceKind.oidc);
       expect(u.byHand.single.until, 999);
-      // a kind this client does not know: the user still reads (#269)
+      // a kind this client does not know reads as unknown: the user still
+      // reads (#269)
       final newer = GatewayUserDetail.fromValue(
         VMap({
           'name': const VStr('ivan'),
@@ -355,7 +356,8 @@ void main() {
           'source_kind': const VStr('saml'),
         }),
       );
-      expect((newer.source, newer.sourceKind), ('badge', null));
+      expect(newer.source, 'badge');
+      expect(newer.sourceKind, SourceKind.unknown);
       final local = GatewayUserDetail.fromValue(
         VMap({
           'name': const VStr('admin'),
@@ -366,6 +368,7 @@ void main() {
         }),
       );
       expect(local.isLocal, isTrue);
+      expect(local.sourceKind, isNull);
       expect(local.byHand, isEmpty);
     });
   });
