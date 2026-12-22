@@ -89,7 +89,18 @@ void main() {
 
   Future<void> settle([int ms = 0]) =>
       Future<void>.delayed(Duration(milliseconds: ms));
-  Future<void> batch() => settle(260);
+
+  /// The state of `edge` comes with a batch of values (every 200 ms), later
+  /// on a busy computer: waits for it, not for a time.
+  Future<void> edgeIs(SiteReach reach) async {
+    final waited = Stopwatch()..start();
+    while (siteReachOf(s.state, 'edge') != reach &&
+        waited.elapsed < const Duration(seconds: 10)) {
+      await settle(20);
+    }
+    expect(siteReachOf(s.state, 'edge'), reach);
+  }
+
   int now() => DateTime.now().toUtc().microsecondsSinceEpoch;
   int calls(String op, String key) =>
       api.calls.where((c) => c.op == op && c.key == key).length;
@@ -108,7 +119,7 @@ void main() {
     api.children_[down] = [broker('edge')];
     await s.dispatchAndWait(FollowSitesAction(show: true));
     connected('edge', true);
-    await batch();
+    await edgeIs(.reached);
   }
 
   LiveValue sample(num v, DateTime t) =>
@@ -249,14 +260,12 @@ void main() {
       await s.dispatchAndWait(SwitchSiteAction('edge'));
       await settle(20);
       connected('edge', false);
-      await batch();
-      expect(siteReachOf(s.state, 'edge'), SiteReach.away);
+      await edgeIs(.away);
       expect(SelectSite(s.state).viewedStale, StaleReason.away);
       final reads = calls('children', down);
 
       connected('edge', true);
-      await batch();
-      expect(siteReachOf(s.state, 'edge'), SiteReach.reached);
+      await edgeIs(.reached);
       expect(SelectSite(s.state).viewedStale, isNull);
       // the switcher's sites are read again once the site answers
       expect(calls('children', down), greaterThan(reads));
