@@ -348,7 +348,10 @@ struct is what `~meta` declares (`X::action()`) and what the handler gets
 into the struct and is never copied). A field `T` is required, `Option<T>`
 optional; whole numbers go through `Value::to_int`; a closed set is a
 `name_enum!` type with `#[param(choice)]` (by name) or `#[param(enum)]` (by
-index); a name that is no field is refused; every refusal names its field. A
+index); the same `name_enum!` type is a node parameter of
+`#[derive(Params)]` as the field `#[param(named)]` (the schema of
+`#[param(enum)]`, read through `Named`, no `ParamEnum` impl beside it); a
+name that is no field is refused; every refusal names its field. A
 name is one field: two fields of one struct with one name do not compile, and
 neither does a name that comes again through `flatten` (the derive asserts it
 in a `const` over `Args::NAMES`, in every crate, with no list to keep).

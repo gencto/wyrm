@@ -81,14 +81,9 @@ pub const TELEGRAM: Platform = Platform {
     identity: |me| decode::me(me).username,
     raw_methods: RAW_METHODS,
     // every Bot API param that names a chat or an account
-    raw_chat_params: &[
-        Param::ChatId,
-        Param::FromChatId,
-        Param::UserId,
-        Param::SenderChatId,
-    ],
+    raw_chat_params: &[Param::Chat, Param::FromChat, Param::User, Param::SenderChat],
     // inline and business messages name no chat the link can check
-    raw_refused_params: &[Param::InlineMessageId, Param::BusinessConnectionId],
+    raw_refused_params: &[Param::InlineMessage, Param::BusinessConnection],
     poll,
     updates,
     extra: Extra::NONE,
@@ -128,17 +123,17 @@ wyrm_core::name_enum! {
     /// The Bot API params `send_raw` knows by name: those that name a chat or an account,
     /// and those that name what the link cannot check.
     enum Param as "Bot API param" without codec {
-        ChatId => "chat_id",
-        FromChatId => "from_chat_id",
-        UserId => "user_id",
-        SenderChatId => "sender_chat_id",
-        InlineMessageId => "inline_message_id",
-        BusinessConnectionId => "business_connection_id",
+        Chat => "chat_id",
+        FromChat => "from_chat_id",
+        User => "user_id",
+        SenderChat => "sender_chat_id",
+        InlineMessage => "inline_message_id",
+        BusinessConnection => "business_connection_id",
     }
 }
 
-const CHAT: &[Param; 1] = &[Param::ChatId];
-const FROM: &[Param; 2] = &[Param::ChatId, Param::FromChatId];
+const CHAT: &[Param; 1] = &[Param::Chat];
+const FROM: &[Param; 2] = &[Param::Chat, Param::FromChat];
 
 /// What `send_raw` may call, by exact name (fail closed): messages in a known chat, never
 /// what would take the updates or the bot away from the link (`getUpdates`, webhooks,
