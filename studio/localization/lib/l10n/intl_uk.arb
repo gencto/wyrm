@@ -46,6 +46,8 @@
     "discard": "Скасувати все",
     "nothingStaged": "Нічого не підготовлено. Змініть значення або параметр.",
     "brokerRefused": "Брокер відхилив зміну; наступні не застосовано.",
+    "actionDeclined": "{action}: дія не вдалася; наступні зміни не застосовано.",
+    "@actionDeclined": {"placeholders": {"action": {"type": "String"}}},
     "needsLevelYouHaveIt": "Потрібно {level} · у вас є",
     "needsLevelYouHave": "Потрібно {level} · у вас {have}",
     "designGallery": "Галерея дизайну",

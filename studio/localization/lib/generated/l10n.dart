@@ -388,6 +388,16 @@ class S {
     );
   }
 
+  /// `{action} did not succeed; the changes after it were not applied.`
+  String actionDeclined(String action) {
+    return Intl.message(
+      '$action did not succeed; the changes after it were not applied.',
+      name: 'actionDeclined',
+      desc: '',
+      args: [action],
+    );
+  }
+
   /// `Needs {level} · you have it`
   String needsLevelYouHaveIt(Object level) {
     return Intl.message(

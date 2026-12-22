@@ -15,6 +15,7 @@ import 'package:business/redux/nodes/actions/toggle_node_action.dart';
 import 'package:business/wyrm/calls.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/apply_refusal.dart';
 import 'package:models/change_op.dart';
 import 'package:models/change_side.dart';
 import 'package:models/error_kind.dart';
@@ -319,6 +320,44 @@ void main() {
     expect(
       s.state.nodes.answers[InvokeNodeAction.resultId(dev, 'export')]?.lines,
       contains('  "format": "wyrm-driver-branch/1",'),
+    );
+  });
+
+  test('a staged action that answers success false is not applied: it and '
+      'the changes after it stay, with its message, and no answer is '
+      'kept', () async {
+    const dev = 'wy/central/downstream/m/dev';
+    api.invokes['$dev ▸ import'] = [
+      Value.from({'success': false, 'message': 'point t1 is there already'}),
+    ];
+    s
+      ..dispatchSync(StageInvokeAction(dev, 'import', const {'data': 'x'}))
+      ..dispatchSync(StageInvokeAction('$dev/t1', 'edit', const {'unit': 'V'}));
+
+    await s.dispatchAndWait(ApplyChangesAction());
+
+    expect(
+      [for (final c in s.state.changes.table.values) c.action],
+      ['import', 'edit'],
+    );
+    expect(s.state.changes.view, hasLength(2));
+    expect(
+      api.calls.where((c) => c.op == 'invoke').map((c) => c.action),
+      ['import'],
+      reason: 'the loop stops at the action that said no',
+    );
+    expect(
+      s.state.changes.message,
+      const ApplyRefusal.said(
+        key: dev,
+        action: 'import',
+        message: 'point t1 is there already',
+      ),
+    );
+    expect(s.state.changes.open, isTrue);
+    expect(
+      s.state.nodes.answers[InvokeNodeAction.resultId(dev, 'import')],
+      isNull,
     );
   });
 

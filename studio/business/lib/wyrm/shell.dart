@@ -10,6 +10,7 @@ import '../redux/app_state.dart';
 import 'decode/node_glyph.dart';
 import 'freshness.dart';
 import 'keys.dart';
+import 'labels.dart';
 
 /// A staged change as the review panel shows it: whether the user's grants
 /// reach the level it needs, and the level they have on its key.
@@ -189,6 +190,16 @@ List<String> viewedViaOf(AppState s) => _Shell(s).viewedVia;
 Set<String> awaySitesOf(AppState s) => _Shell(s).awaySites;
 
 List<ReviewCard> reviewCardsOf(AppState s) => _Shell(s).reviewCards;
+
+/// What a human reads for [action] of the node [key]: its `display` when
+/// the node's meta is read and says one, else its name made readable.
+String actionTitleOf(AppState s, String key, String action) => labelOf(
+  action,
+  display: s.nodes.detail[key]?.actions
+      .where((a) => a.name == action)
+      .firstOrNull
+      ?.display,
+);
 
 String reviewAuditOf(AppState s) => _Shell(s).reviewAudit;
 

@@ -14,7 +14,8 @@ final class BrokerSaidVm extends Equatable {
   final String? key;
 
   /// `timeout: the device did not answer`, the status alone, or the
-  /// words; with the key before it when there is one.
+  /// words; with the key before it when there is one (the key alone when
+  /// nothing was said).
   String get text {
     final said = switch ((status, message)) {
       (final st?, final m?) when m.isNotEmpty => S.current.errStatusLine(st, m),
@@ -22,6 +23,7 @@ final class BrokerSaidVm extends Equatable {
       (null, final m) => m ?? '',
     };
     return switch (key) {
+      final k? when said.isEmpty => k,
       final k? => S.current.errStatusLine(k, said),
       null => said,
     };

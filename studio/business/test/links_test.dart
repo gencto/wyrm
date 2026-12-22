@@ -16,7 +16,7 @@ import 'package:business/redux/quarantine/actions/set_admission_options_action.d
 import 'package:business/wyrm/failures.dart';
 import 'package:business/wyrm/link_directions.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:models/call_refusal.dart';
+import 'package:models/apply_refusal.dart';
 import 'package:models/catalog_row.dart';
 import 'package:models/change_side.dart';
 import 'package:models/error_call.dart';
@@ -247,10 +247,14 @@ void main() {
     expect(s.state.changes.view, hasLength(2), reason: 'nothing after it ran');
     expect(
       s.state.changes.message,
-      isA<CallRefusal>()
-          .having((r) => r.status.known, 'status', Status.permissionDenied)
-          .having((r) => r.message, 'message', contains('no'))
-          .having((r) => r.key, 'key', isNotNull),
+      isA<ApplyRefusalRefused>()
+          .having(
+            (r) => r.refusal.status.known,
+            'status',
+            Status.permissionDenied,
+          )
+          .having((r) => r.refusal.message, 'message', contains('no'))
+          .having((r) => r.refusal.key, 'key', isNotNull),
     );
     expect(api.calls.where((c) => c.op == 'set'), hasLength(1));
   });

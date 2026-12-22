@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../alerts/notice.dart';
@@ -6,6 +7,7 @@ import '../buttons/button.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
 import '../indicators/quality_mark.dart';
+import '../models/broker_said.dart';
 import '../models/change_words.dart';
 import '../models/tone.dart';
 import '../theme/extensions/colors.dart';
@@ -144,6 +146,32 @@ class ChangeCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Why the last apply stopped, as the drawer says it: the broker refused a
+/// call ([ReviewRefusalVm.broker], with its status), or an action answered
+/// that it did not succeed ([ReviewRefusalVm.action]: its title and its own
+/// words, no status).
+final class ReviewRefusalVm extends Equatable {
+  const ReviewRefusalVm.broker(this.said) : action = null;
+  const ReviewRefusalVm.action(String this.action, this.said);
+
+  /// The title of the action that said no; null for a refusal of the
+  /// broker.
+  final String? action;
+  final BrokerSaidVm said;
+
+  /// The notice's sentence.
+  String get title => switch (action) {
+    final a? => S.current.actionDeclined(a),
+    null => S.current.brokerRefused,
+  };
+
+  /// The key and the words that came, in mono under it.
+  String get detail => said.text;
+
+  @override
+  List<Object?> get props => [action, said];
 }
 
 /// The words of the review drawer, localized by the connector.

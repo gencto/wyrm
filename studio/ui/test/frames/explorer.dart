@@ -13,6 +13,7 @@ import 'package:ui/indicators/quality_mark.dart';
 import 'package:ui/indicators/sample_mark.dart';
 import 'package:ui/indicators/status_pill.dart';
 import 'package:ui/indicators/value_type.dart';
+import 'package:ui/models/broker_said.dart';
 import 'package:ui/models/change_words.dart';
 import 'package:ui/models/disabled.dart';
 import 'package:ui/overlays/review_panel.dart';
@@ -687,10 +688,23 @@ Widget explorerDevice() => _shell(
   _page(points: _points(select: false), inspector: _deviceInspector()),
 );
 
+/// The review drawer after an apply that stopped at an action which
+/// answered that it did not succeed: its title and its own words.
+Widget explorerReviewDeclined() => explorerReview(
+  refusal: const ReviewRefusalVm.action(
+    'Import',
+    BrokerSaidVm(
+      key: 'wy/plant/downstream/modbus/tcp-boiler/plc1',
+      message: 'point t3 is there already; remove it or import with merge',
+    ),
+  ),
+);
+
 /// The review drawer open over the screen.
-Widget explorerReview() => _shell(
+Widget explorerReview({ReviewRefusalVm? refusal}) => _shell(
   _page(),
   drawer: ReviewPanel(
+    error: refusal?.detail,
     cards: const [
       ChangeCardVm(
         id: '1',
@@ -723,7 +737,7 @@ Widget explorerReview() => _shell(
         allowed: false,
       ),
     ],
-    labels: const ReviewLabels(
+    labels: ReviewLabels(
       title: '3 staged changes',
       rights: 'Site plant · applied with your rights: olena, operator (write)',
       apply: 'Apply 2 changes',
@@ -733,7 +747,7 @@ Widget explorerReview() => _shell(
       empty: 'Nothing staged.',
       note: 'Each write is checked by the link and recorded in sys/audit/modbus. A value shows only after it is read back.',
       audit: 'sys/audit/modbus',
-      refused: 'The broker refused a change',
+      refused: refusal?.title ?? 'The broker refused a change',
     ),
     onApply: () {},
     onDiscard: () {},

@@ -5,6 +5,7 @@ import 'package:models/action_answer.dart';
 import 'package:models/agent_config.dart';
 import 'package:models/agent_task.dart';
 import 'package:models/answer_fault.dart';
+import 'package:models/apply_refusal.dart';
 import 'package:models/approval_mode.dart';
 import 'package:models/approval_refusal.dart';
 import 'package:models/assistant_panel.dart';
@@ -2857,16 +2858,17 @@ extension type SelectFlows(AppState _state) {
     final value = _state.live.values[key];
     final fresh = SelectLive(_state).freshnessOf(key);
     final now = _state.clock.now;
-    return (_runs[id] ??= Memo<FlowRun?>()).of(
-      [steps, value, fresh, now],
-      () => flowRunOf(steps, value: value, freshness: fresh, now: now),
-    );
+    return (_runs[id] ??= Memo<FlowRun?>()).of([
+      steps,
+      value,
+      fresh,
+      now,
+    ], () => flowRunOf(steps, value: value, freshness: fresh, now: now));
   }
 
   /// A run on Flows is live and runs: its times move on every second.
-  bool get ticking => [
-    for (final id in _state.flows.view) ?runOf(id),
-  ].any((r) => r.ticking);
+  bool get ticking =>
+      [for (final id in _state.flows.view) ?runOf(id)].any((r) => r.ticking);
 }
 
 /// The last run of each flow, by id, kept while what it is made of is the
@@ -3108,13 +3110,18 @@ extension type SelectChanges(AppState _state) {
   bool get open => _state.changes.open;
 
   /// Returns message
-  CallRefusal? get message => _state.changes.message;
+  ApplyRefusal? get message => _state.changes.message;
 
   /// Returns reviewCards
   List<ReviewCard> get reviewCards => reviewCardsOf(_state);
 
   /// Returns reviewAudit
   String get reviewAudit => reviewAuditOf(_state);
+
+  /// The title of [action] of the node [key], as the review drawer names
+  /// it.
+  String actionTitle(String key, String action) =>
+      actionTitleOf(_state, key, action);
 }
 
 extension type SelectHistorian(AppState _state) {
@@ -3974,9 +3981,8 @@ extension type SelectViewEditor(AppState _state) {
 
   /// The page on the stage has a parameter: a menu entry can show one
   /// item per child of its node.
-  String? get stageParam => editorProjectOf(
-    _e,
-  )?.page(_e.page ?? '')?.params.keys.firstOrNull;
+  String? get stageParam =>
+      editorProjectOf(_e)?.page(_e.page ?? '')?.params.keys.firstOrNull;
 
   ViewCellWidth get width => _e.width;
   bool get canUndo => _e.undo.isNotEmpty;

@@ -72,6 +72,10 @@ void main() {
   );
   testWidgets('device', (t) => shoot(t, 'explorer_device', explorerDevice()));
   testWidgets('review', (t) => shoot(t, 'explorer_review', explorerReview()));
+  testWidgets(
+    'review: an action that answered it did not succeed',
+    (t) => shoot(t, 'explorer_review_declined', explorerReviewDeclined()),
+  );
   testWidgets('empty', (t) => shoot(t, 'explorer_empty', explorerEmpty()));
   testWidgets(
     'offline',

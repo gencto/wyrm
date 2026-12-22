@@ -11,7 +11,6 @@ import '../containers/fault_boundary.dart';
 import '../containers/refresh_frame.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/level_badge.dart';
-import '../models/broker_said.dart';
 import '../models/change_words.dart';
 import '../overlays/problems_drawer.dart';
 import '../overlays/review_panel.dart';
@@ -291,7 +290,7 @@ final class StudioFrameVm extends Equatable {
   final List<ProblemVm> problems;
   final int quarantined;
   final bool reviewOpen;
-  final BrokerSaidVm? reviewError;
+  final ReviewRefusalVm? reviewError;
   final bool applying;
   final List<ReviewCardData> cards;
 
@@ -615,7 +614,7 @@ class StudioFrame extends StatelessWidget {
           ? null
           : ReviewPanel(
               cards: _cards,
-              error: vm.reviewError?.text,
+              error: vm.reviewError?.detail,
               applying: vm.applying,
               labels: ReviewLabels(
                 title: s.stagedChanges(vm.cards.length),
@@ -632,7 +631,7 @@ class StudioFrame extends StatelessWidget {
                 empty: s.nothingStaged,
                 note: s.reviewNote(vm.audit),
                 audit: vm.audit,
-                refused: s.brokerRefused,
+                refused: vm.reviewError?.title ?? s.brokerRefused,
                 close: s.closeLabel,
               ),
               onApply: onApply,

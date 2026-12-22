@@ -3,6 +3,7 @@ import 'package:models/error_kind.dart';
 import 'package:models/json_value.dart';
 import 'package:models/param_spec.dart';
 import 'package:models/studio_error.dart';
+import 'package:models/sys_verdict.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'decode/sys_verdict.dart';
@@ -99,6 +100,20 @@ Future<Value> askOne(
   return rows.isEmpty ? const VNull() : rows.first;
 }
 
+/// The first of the [rows] [action] on [key] answered that says it did
+/// not succeed (`{success: false, message}`, read by [sysRunOf]); null
+/// when none does. Such an answer is the action's own "no": the call has
+/// no refusal status.
+SysVerdict? declinedOf(List<Value> rows, String key, String action) {
+  for (final r in rows) {
+    final verdict = sysRunOf(r, where: '$action on $key');
+    if (!verdict.success) {
+      return verdict;
+    }
+  }
+  return null;
+}
+
 /// `{success, message}` of an install-style answer ([sysRunOf]): throws a
 /// `broker` error with the message when the answer does not say it
 /// succeeded. A `success` that is no bool is a failure, never a success.
@@ -109,8 +124,8 @@ void requireSuccess(
   String action, {
   String? thing,
 }) {
-  final verdict = sysRunOf(answer, where: '$action on $key');
-  if (!verdict.success) {
+  final verdict = declinedOf([answer], key, action);
+  if (verdict != null) {
     throw StudioException(
       StudioError(
         kind: ErrorKind.broker,

@@ -1,7 +1,9 @@
 import 'package:models/action_answer.dart';
+import 'package:models/apply_refusal.dart';
 import 'package:models/call_refusal.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/action_answer.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -15,7 +17,9 @@ import '../../nodes/actions/retrieve_details_action.dart';
 ///
 /// It stops at the first refusal: what was applied leaves the list, the
 /// refused change and the ones after it stay, and the broker's message is
-/// kept in `changes.message` for the review panel. The meta of every key an
+/// kept in `changes.message` for the review panel. An action that answers
+/// `{success: false, message}` is refused the same way, in its own words:
+/// it has no status, and its answer is not kept. The meta of every key an
 /// applied change touched is read again, so the points table shows the new
 /// `cfg`. What an applied action answered is kept where a run-now action
 /// keeps its answer (`nodes.answers`), so the Explorer shows it under the
@@ -27,7 +31,7 @@ class ApplyChangesAction extends Action with WaitingAction {
     final done = <String>{};
     final touched = <String>{};
     final answers = <String, ActionAnswer>{};
-    CallRefusal? refusal;
+    ApplyRefusal? refusal;
     for (final id in changes.view) {
       final c = changes.table[id];
       // a change the user's grants do not reach is not sent (none is,
@@ -40,6 +44,16 @@ class ApplyChangesAction extends Action with WaitingAction {
           final rows = await api
               .invoke(c.key, action, Value.from(c.args.unlock))
               .toList();
+          // The action's own "no" (`{success: false, message}`): not
+          // applied, as a run-now action shows it as an error.
+          if (declinedOf(rows, c.key, action) case final no?) {
+            refusal = ApplyRefusal.said(
+              key: c.key,
+              action: action,
+              message: no.message ?? '',
+            );
+            break;
+          }
           answers[InvokeNodeAction.resultId(c.key, action)] = actionAnswerOf(
             rows,
           );
@@ -49,10 +63,8 @@ class ApplyChangesAction extends Action with WaitingAction {
         done.add(id);
         touched.add(c.key);
       } on WyrmException catch (e) {
-        refusal = CallRefusal(
-          status: e.status,
-          message: e.message,
-          key: c.key,
+        refusal = ApplyRefusal.refused(
+          CallRefusal(status: e.status, message: e.message, key: c.key),
         );
         break;
       }
@@ -76,7 +88,7 @@ class _Applied extends Action {
   _Applied(this.done, this.message, this.answers);
 
   final Set<String> done;
-  final CallRefusal? message;
+  final ApplyRefusal? message;
   final Map<String, ActionAnswer> answers;
 
   @override
