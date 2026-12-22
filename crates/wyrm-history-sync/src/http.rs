@@ -224,12 +224,6 @@ pub enum TargetUrlError {
     Place,
 }
 
-impl From<TargetUrlError> for String {
-    fn from(e: TargetUrlError) -> Self {
-        e.to_string()
-    }
-}
-
 /// `scheme://host[:port][/base]`: TLS or not, host, port, base path. Read by
 /// [`wyrm_core::weburl`]; no query or fragment. The message never repeats the URL.
 pub fn parse_url(url: &str) -> Result<(bool, String, u16, String), TargetUrlError> {
