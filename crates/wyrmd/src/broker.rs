@@ -382,6 +382,7 @@ impl Broker {
             Box::pin(async move { zenoh::session::init(rt.into()).await })
         });
         ctl.open_history_sessions_with(Some(opener.clone()));
+        storages_ready(&session, cfg, ctl).await;
         let mut admin = ctl.attach(session.clone()).await?;
         if let Some(g) = gateway {
             // downstream sites may have changed at runtime (install, quarantine)
@@ -515,6 +516,70 @@ impl Broker {
         }
         self.session.close().await?;
         self.runtime.close().await?;
+        close_left_transports(&self.runtime).await;
         Ok(())
+    }
+}
+
+/// Closes of a runtime that still holds transports, after its own close.
+const CLOSE_AGAIN: usize = 3;
+
+/// Zenoh 1.10.2 closes a runtime's transports once: one whose handshake ends while the
+/// runtime closes is put into the transport manager after that and stays. It holds its QUIC
+/// endpoint, so the next runtime cannot bind the peer listener's port, and its peer (a
+/// downstream broker) goes on holding a connection to a router that routes nothing and does
+/// not dial again. The tasks that make transports have ended when a close returns, so
+/// another close finds every transport left.
+async fn close_left_transports(runtime: &Runtime) {
+    for _ in 0..CLOSE_AGAIN {
+        let rt = DynamicRuntime::from(runtime.clone());
+        // the count blocks on Zenoh's own threads
+        let left = tokio::task::spawn_blocking(move || rt.get_transports_blocking().len())
+            .await
+            .unwrap_or(0);
+        if left == 0 {
+            return;
+        }
+        tracing::warn!(
+            left,
+            "transports left in a closed router runtime: closed again"
+        );
+        let rt = runtime.clone();
+        // a task of its own: a close of a runtime whose tables a Zenoh panic poisoned panics
+        let _ = tokio::spawn(async move { rt.close().await }).await;
+    }
+}
+
+/// How long a start waits for the router's `~val` storages.
+const STORAGES_WAIT: Duration = Duration::from_secs(10);
+
+/// Wait until every `~val` storage of the router takes samples. Zenoh's storage manager
+/// (1.10.2) starts each storage on a task of its own, and the admin puts a value when it
+/// changes: one put before the storage's subscriber is there is in no storage, and a `get`
+/// of it has no answer, until it changes again. A storage that is not there in time is
+/// reported and the start goes on.
+async fn storages_ready(session: &Session, cfg: &Config, ctl: &Control) {
+    let external: Vec<String> = ctl
+        .registry()
+        .links
+        .into_iter()
+        .filter(|(_, l)| l.mode == Mode::External)
+        .map(|(id, _)| id)
+        .collect();
+    let deadline = tokio::time::Instant::now() + STORAGES_WAIT;
+    for (name, key) in config::val_storage_keys(&cfg.site, &external) {
+        let Ok(probe) = session.declare_publisher(key).await else {
+            continue;
+        };
+        loop {
+            if matches!(probe.matching_status().await, Ok(m) if m.matching()) {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                tracing::warn!(storage = %name, "the router's storage takes no samples yet");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 }
