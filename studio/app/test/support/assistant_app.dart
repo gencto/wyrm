@@ -10,13 +10,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/theme/common.dart';
+import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../business/test/support/agent_records.dart';
 import '../../../business/test/support/fake_wyrm.dart';
+import 'settled.dart';
 
 export '../../../business/test/support/agent_records.dart';
 export '../../../business/test/support/fake_wyrm.dart';
+export 'settled.dart' show Until;
 
 /// The Assistant tab over a fake gateway: a site `central` with the agent
 /// link `agent` and its tasks, as the connector reads them when the tab is
@@ -38,7 +41,7 @@ class AssistantApp {
            ),
          ),
        ) {
-    store = fakeStore(login: login);
+    store = fakeStore(login: login, viewCatalog: wyrmCatalogSchemas());
     api
       ..children_['wy/central/sys/links'] = [Child('agent', NodeMeta())]
       ..metas['wy/central/sys/links/agent'] = NodeMeta(
@@ -105,15 +108,9 @@ class AssistantApp {
   }
 
   /// Lets the fake broker's answers arrive and the screen follow them.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      // a read may wait for the broker's version (2 s) before it goes on
-      await tester.pump(const Duration(seconds: 1));
-    }
-  }
+  // a read may wait for the broker's version (2 s) before it goes on
+  Future<void> settle(WidgetTester tester, {Until? until}) =>
+      settled(tester, frame: const Duration(seconds: 1), until: until);
 }
 
 /// A record (`~state`) of a task with a plan of three steps: a `config`

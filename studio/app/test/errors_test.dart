@@ -57,6 +57,8 @@ import 'package:ui/overlays/panel_dialog.dart';
 import 'package:ui/theme/common.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'support/settled.dart';
+
 // How these tests read an error: through the app's mapper and the words
 // `ui` says of it (`ErrorSaid`), as the screens do.
 
@@ -1117,11 +1119,14 @@ void main() {
       expect(find.textContaining('$settingsFile.broken'), findsOneWidget);
       expect(file.readAsStringSync(), 'not a database {{{', reason: 'kept');
 
-      await tester.runAsync(() async {
-        await tester.tap(find.text('Start with fresh settings'));
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      });
-      await tester.pump();
+      // the tap's file work runs in real time
+      await tester.runAsync(
+        () => tester.tap(find.text('Start with fresh settings')),
+      );
+      await settled(
+        tester,
+        until: Until('Studio starts again', () => started > 0),
+      );
 
       expect(started, 1);
       expect(file.existsSync(), isFalse);

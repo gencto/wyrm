@@ -14,6 +14,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 import 'common/latest.dart';
 import 'common/text_clipboard.dart';
 import 'redux/app_state.dart';
+import 'redux/assistant/actions/set_reads_projects_action.dart';
 import 'redux/device/actions/show_step_up_action.dart';
 import 'redux/services/access_watch/access_watch.dart';
 import 'redux/services/access_watch/access_watch_dispatcher.dart';
@@ -67,6 +68,7 @@ import 'wyrm/mcp/tools/studio_tools.dart';
 import 'wyrm/session.dart';
 import 'wyrm/sso.dart';
 import 'wyrm/step_up.dart';
+import 'wyrm/studio_calls.dart';
 import 'wyrm/views/served_project.dart';
 import 'wyrm/views/view_access.dart';
 import 'wyrm/views/view_projects.dart';
@@ -99,11 +101,13 @@ class AppDependencies {
     this.newPkce = SsoPkce.random,
     this.accessWait = const Duration(seconds: 25),
     this.accessRetry = const Duration(seconds: 5),
+    StudioCalls? studioCalls,
     this.viewerRoot,
     this.viewCatalog = const {},
   }) : login =
            login ??
            GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
+       studioCalls = studioCalls ?? StudioCalls(),
        gatewayInfo = gatewayInfo ?? const HttpInfoReader();
 
   /// The directory of the viewer's web build that Studio shares
@@ -161,6 +165,9 @@ class AppDependencies {
   /// bound is 25 s), and the pause after a read that failed.
   final Duration accessWait;
   final Duration accessRetry;
+
+  /// The assistant's calls to this run of Studio (ADR 0058).
+  final StudioCalls studioCalls;
 
   /// The long poll of the access request of an account without a role.
   late final accessWatch = AccessWatchService(
@@ -328,6 +335,7 @@ class AppDependencies {
     treeWatch.detach();
     liveLists.detach();
     agentTasks.detach();
+    studioCalls.end();
     flowWatch.detach();
     flowPreview.detach();
     viewBridge.detach();
@@ -597,6 +605,9 @@ class AppDependencies {
     await accessWatch.start();
     await gatewayBrowser.start();
     await viewerShare.start();
+    if (await settings.get<bool>(SetReadsProjectsAction.key) case false) {
+      await _store.dispatchAndWait(SetReadsProjectsAction(on: false));
+    }
     if (await settings.get<int>(SetViewSharePortAction.key) case final port?) {
       await _store.dispatchAndWait(SetViewSharePortAction(port));
     }

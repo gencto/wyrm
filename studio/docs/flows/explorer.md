@@ -930,6 +930,24 @@ sequenceDiagram
     A1->>ST: dispatchAndWait(RetrieveLinkHistoryAction)
 ```
 
+## AssistantDrawer ▸ onReadsProjects
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ExplorerPage
+    participant R1 as AssistantDrawerConnector
+    participant A1 as SetReadsProjectsAction
+    participant ST as AppState
+
+    User->>UI: AssistantDrawer ▸ onReadsProjects
+    UI->>R1: onReadsProjects()
+    R1->>A1: dispatch
+    Note over A1: async
+    A1->>ST: copyWith(assistant.readsProjects)
+```
+
 ## AssistantDrawer ▸ onAddAgent
 
 ```mermaid
@@ -953,7 +971,7 @@ sequenceDiagram
     actor User
     participant UI as ExplorerPage
     participant R1 as AssistantDrawerConnector
-    participant A1 as drawer ? ShowDrawerAction(shown: true) : ShowAssistantAction(shown: true)
+    participant A1 as _showing
 
     User->>UI: AssistantDrawer ▸ onShow
     UI->>R1: onShow()
@@ -968,7 +986,7 @@ sequenceDiagram
     actor User
     participant UI as ExplorerPage
     participant R1 as AssistantDrawerConnector
-    participant A1 as drawer ? ShowDrawerAction(shown: false) : ShowAssistantAction(shown: false)
+    participant A1 as _showing
 
     User->>UI: AssistantDrawer ▸ onHide
     UI->>R1: onHide()
@@ -1065,6 +1083,43 @@ sequenceDiagram
     A1->>ST: dispatchSync(SetChipAction)
 ```
 
+## TaskMade ▸ onReview
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ExplorerPage
+    participant R1 as TaskMadeConnector
+    participant A1 as ReviewDraftAction
+    participant ST as AppState
+
+    User->>UI: TaskMade ▸ onReview
+    UI->>R1: onReview()
+    R1->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(SelectDraftAction)
+    A1->>ST: dispatchSync(GoAction.push)
+```
+
+## TaskMade ▸ onPlace
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ExplorerPage
+    participant R1 as TaskMadeConnector
+    participant A1 as ShowOfferedPlaceAction
+    participant ST as AppState
+
+    User->>UI: TaskMade ▸ onPlace
+    UI->>R1: onPlace()
+    R1->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(ShowPlaceAction)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `ExplorerPageConnector` — 1 dispatch
@@ -1124,14 +1179,17 @@ _Not drawn — these files dispatch outside any interaction:_
 | `AssistantDrawer ▸ onPanel` | `SetPanelAction` | — |
 | `AssistantDrawer ▸ onMode` | `StageAgentParamAction.mode` | `changes.table, changes.view` |
 | `AssistantDrawer ▸ onRemovePrefix` | `StageAgentParamAction.removePrefix` | `changes.table, changes.view` |
+| `AssistantDrawer ▸ onReadsProjects` | `SetReadsProjectsAction` | `assistant.readsProjects` |
 | `AssistantDrawer ▸ onAddAgent` | `GoAction.push` | — |
-| `AssistantDrawer ▸ onShow` | `drawer ? ShowDrawerAction(shown: true) : ShowAssistantAction(shown: true)` | — |
-| `AssistantDrawer ▸ onHide` | `drawer ? ShowDrawerAction(shown: false) : ShowAssistantAction(shown: false)` | — |
+| `AssistantDrawer ▸ onShow` | `_showing` | — |
+| `AssistantDrawer ▸ onHide` | `_showing` | — |
 | `AssistantDrawer ▸ onNew` | `NewTaskAction` | `tasks.selectedTask` |
 | `AssistantDrawer ▸ onNewTask` | `SetSelectedTaskAction` | `tasks.selectedTask` |
 | `AssistantDrawer ▸ onTask` | `OpenTaskAction` | — |
 | `AssistantDrawer ▸ onOpenFull` | `GoAfterAction` | — |
 | `AssistantDrawer ▸ onCloseDrawer` | `SetDrawerAction` | `assistant.drawer` |
+| `TaskMade ▸ onReview` | `ReviewDraftAction` | — |
+| `TaskMade ▸ onPlace` | `ShowOfferedPlaceAction` | — |
 
 `?` marks a dispatch that only runs under a condition.
 

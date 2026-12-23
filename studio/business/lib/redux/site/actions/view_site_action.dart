@@ -126,6 +126,7 @@ class _Viewed extends Action {
       draft: state.assistant.draft,
       panel: state.assistant.panel,
       shown: state.assistant.shown,
+      readsProjects: state.assistant.readsProjects,
     ),
   );
 

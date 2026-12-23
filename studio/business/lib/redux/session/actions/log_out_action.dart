@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
 import '../../app_state.dart';
+import '../../assistant/models/assistant_state.dart';
 import '../../common/action.dart';
 import '../../discovery/models/discovery_state.dart';
 import '../../drafts/models/drafts_state.dart';
@@ -34,6 +35,8 @@ class LogOutAction extends Action with WaitingAction {
 AppState loggedOut(AppState s) => AppState.initial().copyWith(
   theme: s.theme,
   drafts: DraftsState(inbox: s.drafts.inbox, next: s.drafts.next),
+  // whether the assistant may read the projects is this computer's
+  assistant: AssistantState(readsProjects: s.assistant.readsProjects),
   discovery: DiscoveryState(pins: s.discovery.pins),
   language: s.language,
   connectivity: s.connectivity,

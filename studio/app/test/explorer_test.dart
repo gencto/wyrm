@@ -92,6 +92,17 @@ void main() {
     await app.settle(t);
   }
 
+  /// *Save as…*, to its end: Studio says how it went after the file.
+  Future<void> saveAs(WidgetTester t, ExplorerApp app) async {
+    int said() => app.store.state.problems.notices.length;
+    final had = said();
+    await t.tap(text('Save as…').first);
+    await app.settle(
+      t,
+      until: Until('how the save went', () => said() > had),
+    );
+  }
+
   /// A tab of the node on screen (the header has an `Actions` too).
   Future<void> tab(WidgetTester t, ExplorerApp app, String s) async {
     // the tab bar, whatever its id type
@@ -373,7 +384,7 @@ void main() {
       await t.enterText(find.byType(TextFormField).last, '10');
       await tap(t, app, 'Run now');
 
-      await tap(t, app, 'Save as…');
+      await saveAs(t, app);
       expect(asked, 'Save the answer of Read registers');
       final file = File('${dir.path}/plc1-read_registers.json');
       expect(file.readAsStringSync(), endsWith(']\n'));
@@ -388,7 +399,7 @@ void main() {
 
       // a second save never replaces the first
       file.writeAsStringSync('mine');
-      await tap(t, app, 'Save as…');
+      await saveAs(t, app);
       expect(file.readAsStringSync(), 'mine');
       expect(
         File('${dir.path}/plc1-read_registers (2).json').existsSync(),
@@ -493,7 +504,7 @@ void main() {
         await app.settle(t);
         await tab(t, app, 'Actions');
         await tap(t, app, 'Export');
-        await tap(t, app, 'Save as…');
+        await saveAs(t, app);
         return File('${dir.path}/$name');
       }
 
@@ -542,7 +553,7 @@ void main() {
 
       // a folder that is gone when the file is written
       directoryPicker = (_) async => '${dir.path}/gone';
-      await tap(t, app, 'Save as…');
+      await saveAs(t, app);
       final n = app.store.state.problems.notices.last;
       expect(
         (n.kind, n.fault),

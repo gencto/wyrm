@@ -106,22 +106,6 @@ class StudioMcpDispatcher implements StudioMcpServiceListener {
 
   /// The refusal of [tool] while nobody is there to act for; null when it
   /// may run.
-  ToolRefused? _closed(StudioTool tool) {
-    if (tool.whileClosed) {
-      return null;
-    }
-    final state = _store.state;
-    if (!SelectSession(state).isAvailable) {
-      return const ToolRefused(
-        McpRefusal.loggedOut,
-        'Nobody is logged in to Studio.',
-      );
-    }
-    return SelectDevice(state).locked
-        ? const ToolRefused(
-            McpRefusal.locked,
-            'Studio is locked. The person unlocks it.',
-          )
-        : null;
-  }
+  ToolRefused? _closed(StudioTool tool) =>
+      tool.whileClosed ? null : closedNow(_store.state);
 }

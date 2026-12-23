@@ -1,4 +1,6 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/agent_config.dart';
+import 'package:models/ask_field.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/decode/agent_config.dart';
@@ -28,6 +30,7 @@ class RetrieveAgentAction extends Action with WaitingAction {
         config: null,
         configInvalid: false,
         secrets: null,
+        asks: const ISetConst({}),
       );
     }
     final key = '$root/downstream/$id';
@@ -52,6 +55,10 @@ class RetrieveAgentAction extends Action with WaitingAction {
       // the names were of the agent read before (maybe another site's):
       // not known until they are read for this one
       secrets: key == assistant.agent ? assistant.secrets : null,
+      asks: {
+        for (final f in AskField.values)
+          if (meta?.actions?['ask']?.params.containsKey(f.wire) ?? false) f,
+      }.lock,
     );
   }
 

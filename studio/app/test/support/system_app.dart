@@ -33,6 +33,7 @@ import 'package:ui/theme/common.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../business/test/support/fake_wyrm.dart';
+import 'settled.dart';
 
 export '../../../business/test/support/fake_wyrm.dart';
 
@@ -526,14 +527,8 @@ class SystemApp {
 
   /// Lets the fake broker's answers arrive and the screen follow them,
   /// within one second of the clock (the Log tab reads every 5 s).
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(WidgetTester tester, {Until? until}) =>
+      settled(tester, until: until);
 
   /// Takes System off the screen (its timers stop, it unwatches).
   Future<void> leave(WidgetTester tester) async {

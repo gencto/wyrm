@@ -6,6 +6,7 @@ import 'package:ui/assistant/choices_card.dart';
 import 'package:ui/assistant/conversation.dart';
 import 'package:ui/assistant/found_card.dart';
 import 'package:ui/assistant/more_rows_card.dart';
+import 'package:ui/assistant/offered_places.dart';
 import 'package:ui/assistant/plan_card.dart';
 import 'package:ui/assistant/result_card.dart';
 import 'package:ui/assistant/rights_panel.dart';
@@ -14,13 +15,17 @@ import 'package:ui/assistant/stopped_card.dart';
 import 'package:ui/assistant/suggestion_tile.dart';
 import 'package:ui/assistant/task_badge.dart';
 import 'package:ui/assistant/task_card.dart';
+import 'package:ui/assistant/task_draft_card.dart';
 import 'package:ui/assistant/task_list.dart';
+import 'package:ui/assistant/task_made.dart';
 import 'package:ui/charts/trend.dart';
+import 'package:ui/drafts/draft_change_view.dart';
 import 'package:ui/indicators/app_icon.dart';
 import 'package:ui/indicators/level_badge.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/overlays/search_palette.dart';
 import 'package:ui/pages/assistant_page.dart';
+import 'package:ui/views/view_checks.dart';
 
 import 'trend.dart' show trendFormat;
 
@@ -378,6 +383,7 @@ Widget _assistant({
   bool replaces = false,
   String? replacedBy,
   RightsPanelVm? rights,
+  ValueChanged<bool>? onReadsProjects,
   ChoicesCardVm? choices,
   TaskBadge badge = .awaitingApproval,
   PlanCardVm? plan,
@@ -385,7 +391,10 @@ Widget _assistant({
   ValueChanged<int>? onOpenFlow,
   RunCardVm? run,
   ResultCardVm? result,
+  Widget? made,
 }) => AssistantPage(
+  made: made,
+  onReadsProjects: onReadsProjects,
   sections: [
     TaskSectionVm(
       section: .now,
@@ -529,6 +538,61 @@ PlanCardVm assistantPlanCard({List<bool>? ticks}) => PlanCardVm(
   ],
 );
 
+/// The drafts of a task and the places it proposes: one that waits, one
+/// that was accepted, one that Studio did not take.
+Widget assistantDrafts() => _assistant(
+  badge: .done,
+  made: TaskMade(vm: taskMade, onReview: (_) {}, onPlace: (_) {}),
+  card: const TaskCardVm(badge: .done, note: TaskNoteDone()),
+);
+
+const taskMade = TaskMadeVm(
+  drafts: [
+    TaskDraftCardVm(
+      id: 'd-1',
+      title: 'Bigger numbers on the pump page',
+      state: .accepted,
+      changes: [DraftChangeVm(kind: .page, name: 'overview', isNew: false)],
+    ),
+    TaskDraftCardVm(
+      id: 'd-2',
+      title: 'A page of the alarms of the pump station',
+      state: .waiting,
+      changes: [
+        DraftChangeVm(kind: .page, name: 'alarms', isNew: true),
+        DraftChangeVm(kind: .artifact, name: 'trend.html', isNew: true),
+      ],
+      faults: [
+        ViewCheckVm(
+          tone: .warn,
+          text: '`wy/plant/downstream/alarm/pumps` does not exist.',
+        ),
+      ],
+    ),
+    TaskDraftCardVm.refused(
+      title: 'A page of the energy of the plant',
+      faults: [
+        ViewCheckVm(tone: .bad, text: 'There is no component `root`.'),
+        ViewCheckVm(
+          tone: .bad,
+          text: '`root` names the child `sum`, which is not defined.',
+        ),
+        ViewCheckVm(
+          tone: .bad,
+          text: 'The action `publish` is not one Studio runs.',
+        ),
+        ViewCheckVm(tone: .warn, text: 'The table shows no more than 50 rows.'),
+        ViewCheckVm(tone: .warn, text: 'The chart has no title.'),
+      ],
+    ),
+  ],
+  places: [
+    OfferedProject('Pump station', page: 'alarms'),
+    OfferedNode('wy/plant/downstream/modbus/tcp-line2/ahu2'),
+    OfferedWorkspace(.history),
+  ],
+);
+
 /// Board *AssistantRights*: what the agent may do; a mode change is staged.
 Widget assistantRights() => _assistant(
   plan: assistantPlanCard(ticks: const [true, true]),
@@ -557,6 +621,7 @@ Widget assistantRights() => _assistant(
     sentTo: 'api.anthropic.com',
     staged: true,
   ),
+  onReadsProjects: (_) {},
 );
 
 /// The drawer's conversation about the valve.

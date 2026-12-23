@@ -29296,6 +29296,131 @@ class S {
   String get mcpUndo {
     return Intl.message('Undo', name: 'mcpUndo', desc: '', args: []);
   }
+
+  /// `Draft`
+  String get chatDraft {
+    return Intl.message('Draft', name: 'chatDraft', desc: '', args: []);
+  }
+
+  /// `A draft Studio could not read`
+  String get chatDraftUnread {
+    return Intl.message(
+      'A draft Studio could not read',
+      name: 'chatDraftUnread',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not taken`
+  String get chatDraftRefused {
+    return Intl.message(
+      'Not taken',
+      name: 'chatDraftRefused',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count} more`
+  String chatDraftMore(int count) {
+    return Intl.message(
+      '$count more',
+      name: 'chatDraftMore',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Nothing changes before you accept it.`
+  String get chatDraftNote {
+    return Intl.message(
+      'Nothing changes before you accept it.',
+      name: 'chatDraftNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The assistant hears it with your next message about this task.`
+  String get chatDraftToldNote {
+    return Intl.message(
+      'The assistant hears it with your next message about this task.',
+      name: 'chatDraftToldNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio did not take this draft. The assistant was told why and may send another one.`
+  String get chatDraftRefusedNote {
+    return Intl.message(
+      'Studio did not take this draft. The assistant was told why and may send another one.',
+      name: 'chatDraftRefusedNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Review`
+  String get chatDraftReview {
+    return Intl.message('Review', name: 'chatDraftReview', desc: '', args: []);
+  }
+
+  /// `Show the draft`
+  String get chatDraftSee {
+    return Intl.message(
+      'Show the draft',
+      name: 'chatDraftSee',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open {name}`
+  String chatOpen(String name) {
+    return Intl.message('Open $name', name: 'chatOpen', desc: '', args: [name]);
+  }
+
+  /// `Open the view {name}`
+  String chatOpenView(String name) {
+    return Intl.message(
+      'Open the view $name',
+      name: 'chatOpenView',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Open the dataflow {name}`
+  String chatOpenFlow(String name) {
+    return Intl.message(
+      'Open the dataflow $name',
+      name: 'chatOpenFlow',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Let the assistant read my projects`
+  String get mayReadProjects {
+    return Intl.message(
+      'Let the assistant read my projects',
+      name: 'mayReadProjects',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When this is on, the assistant may read all view projects kept in this Studio, and the texts it reads go to the model's provider.`
+  String get mayReadProjectsNote {
+    return Intl.message(
+      'When this is on, the assistant may read all view projects kept in this Studio, and the texts it reads go to the model\'s provider.',
+      name: 'mayReadProjectsNote',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

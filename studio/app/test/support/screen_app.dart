@@ -18,8 +18,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ui/theme/common.dart';
 
 import '../../../business/test/support/fake_wyrm.dart';
+import 'settled.dart';
 
 export '../../../business/test/support/fake_wyrm.dart';
+export 'settled.dart' show Until;
 
 /// The site of every screen test.
 const plant = 'wy/plant';
@@ -150,14 +152,11 @@ class ScreenApp {
   /// Lets the fake broker's answers arrive and the screen follow them, in
   /// [rounds] of 100 ms of the clock (a read that collects values for a
   /// while needs more of them).
-  Future<void> settle(WidgetTester tester, {int rounds = 6}) async {
-    for (var i = 0; i < rounds; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(
+    WidgetTester tester, {
+    int rounds = 6,
+    Until? until,
+  }) => settled(tester, rounds: rounds, until: until);
 
   /// Takes the screen off (its timers stop, it unwatches).
   Future<void> leave(WidgetTester tester) async {

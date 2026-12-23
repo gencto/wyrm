@@ -7,6 +7,7 @@ import 'package:business/wyrm/decode/artifact_decl.dart';
 import 'package:business/wyrm/decode/draft_texts.dart';
 import 'package:business/wyrm/drafts/apply_draft.dart';
 import 'package:business/wyrm/drafts/draft_shown.dart';
+import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:business/wyrm/views/view_project.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/draft_change.dart';
@@ -19,6 +20,10 @@ import 'package:models/draft_undo.dart';
 import 'package:models/draft_use.dart';
 import 'package:models/draft_use_kind.dart';
 import 'package:models/inbox_draft.dart';
+import 'package:models/refused_draft.dart';
+import 'package:ui/assistant/offered_places.dart';
+import 'package:ui/assistant/task_draft_card.dart';
+import 'package:ui/assistant/task_made.dart';
 import 'package:ui/charts/trend.dart' show TrendFormat;
 import 'package:ui/drafts/draft_change_view.dart';
 import 'package:ui/drafts/draft_effects.dart';
@@ -28,6 +33,7 @@ import 'package:ui/pages/drafts_page.dart';
 import 'package:ui/views/view_checks.dart';
 import 'package:ui/views/view_stage.dart';
 
+import 'shell_mappers.dart';
 import 'views_mappers.dart';
 
 // The inbox of drafts (ADR 0058, amendment 2) as it is drawn. Every text of
@@ -124,6 +130,68 @@ DraftHeadVm _headOf(DraftShown shown, {required bool busy}) {
     busy: busy,
   );
 }
+
+/// What the assistant made in the task [id]: its drafts, and the places it
+/// proposes to open.
+TaskMadeVm taskMadeOf(Selectors r, String? id) => id == null
+    ? const TaskMadeVm()
+    : TaskMadeVm(
+        drafts: [
+          for (final d in r.draftsOf(id)) d.card,
+          ?r.tasks.refusedDrafts[id]?.card,
+        ],
+        places: [
+          for (final p
+              in r.tasks.offers[id] ?? const IListConst<StudioPlace>([]))
+            ?_placeOf(r, p),
+        ],
+      );
+
+/// A place the assistant proposes, as its button names it. Null: a draft of
+/// the inbox, which the assistant cannot name as a place (it has a card).
+OfferedPlaceVm? _placeOf(Selectors r, StudioPlace place) => switch (place) {
+  WorkspacePlace(:final workspace) => OfferedWorkspace(workspace.tab),
+  NodePlace(:final key) => OfferedNode(shownPlain(key)),
+  ProjectPlace(:final project, :final page) => OfferedProject(
+    shownPlain(
+      r.views.projects.where((p) => p.id == project).firstOrNull?.title ??
+          project,
+    ),
+    page: page == null ? null : shownPlain(page),
+  ),
+  FlowPlace(:final id) => OfferedFlow(shownPlain(id)),
+  InboxPlace() => null,
+};
+
+/// A draft in the conversation of the task it was made in.
+extension InboxDraftCard on InboxDraft {
+  TaskDraftCardVm get card => TaskDraftCardVm(
+    id: id,
+    title: shownPlain(draft.title),
+    state: row.state,
+    changes: [for (final c in draft.changes) _changeOf(c)],
+    faults: _checksOf(faults),
+  );
+}
+
+/// A draft of a task that was not taken.
+extension RefusedDraftCard on RefusedDraft {
+  TaskDraftCardVm get card => TaskDraftCardVm.refused(
+    title: switch (title) {
+      final t? => shownPlain(t),
+      null => null,
+    },
+    faults: _checksOf(faults),
+  );
+}
+
+/// What the checks found, what refuses the draft first.
+List<ViewCheckVm> _checksOf(Iterable<DraftFault> faults) => [
+  for (final f in faults)
+    if (f.level == .bad) f.check,
+  for (final f in faults)
+    if (f.level != .bad) f.check,
+];
 
 DraftChangeVm _changeOf(DraftChange c) => switch (c) {
   ProjectDraftChange(:final base) => DraftChangeVm(

@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/agent_config.dart';
 import 'package:models/approval_refusal.dart';
+import 'package:models/ask_field.dart';
 import 'package:models/assistant_panel.dart';
 import 'package:models/audit_entry.dart';
 
@@ -42,5 +43,13 @@ abstract class AssistantState with _$AssistantState {
     ISet<String>? secrets,
     String? timelineKey,
     @Default(IListConst([])) IList<AuditEntry> timelineAudit,
+
+    /// The assistant may read the person's view projects (ADR 0058): the
+    /// setting of this computer.
+    @Default(true) bool readsProjects,
+
+    /// What the agent's `ask` takes beyond the task; empty for a link from
+    /// before there was more.
+    @Default(ISetConst({})) ISet<AskField> asks,
   }) = _AssistantState;
 }

@@ -29,8 +29,10 @@ import 'package:ui/theme/common.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../business/test/support/fake_wyrm.dart';
+import 'settled.dart';
 
 export '../../../business/test/support/fake_wyrm.dart';
+export 'settled.dart' show Until;
 
 /// Explorer over a fake gateway: the site `central` with the modbus link
 /// `modbus`, its connection `tcp`, the device `plc1` and its points, a
@@ -423,15 +425,9 @@ class ExplorerApp {
   }
 
   /// Lets the fake broker's answers arrive and the screen follow them.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      // a read may wait for the broker's version (2 s) before it goes on
-      await tester.pump(const Duration(seconds: 1));
-    }
-  }
+  // a read may wait for the broker's version (2 s) before it goes on
+  Future<void> settle(WidgetTester tester, {Until? until}) =>
+      settled(tester, frame: const Duration(seconds: 1), until: until);
 
   /// What the clipboard was given, in order.
   static List<String> watchClipboard(WidgetTester tester) {

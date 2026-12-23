@@ -1,11 +1,6 @@
-import 'dart:convert';
-
 import 'package:models/mcp_tool_id.dart';
 
-import '../../artifacts/artifact_rules.dart' show isArtifactFile;
-import '../../views/view_project.dart';
-import '../../views/view_projects.dart';
-import '../project_texts.dart';
+import '../kept_projects.dart';
 import '../studio_host.dart';
 import '../studio_tool.dart';
 
@@ -35,38 +30,36 @@ final class ProjectsTool extends StudioTool {
 
   @override
   Future<ToolAnswer> run(ToolCall call) async {
-    final out = <Object?>[];
-    for (final p in projectEntriesOf(await call.deps.viewProjects.list())) {
-      final texts = await projectTexts(call.state, call.deps, p.id);
-      final manifest = texts == null ? null : manifestOf(texts);
-      out.add({
-        'id': p.id,
-        'title': p.title,
-        if (p.description.isNotEmpty) 'description': p.description,
-        'tags': p.tags.unlock,
-        'home': ?manifest?.home,
-        'pages': [
-          for (final page in manifest?.pages ?? const <ViewPageDef>[])
-            {
-              'id': page.id,
-              'title': page.title,
-              'file': ?page.artifact?.file,
-              'bytes': utf8.encode(texts?.docs[page.doc] ?? '').length,
-            },
-        ],
-        'files': [
-          for (final MapEntry(:key, :value)
-              in texts?.docs.entries ?? const <MapEntry<String, String>>[])
-            if (isArtifactFile(key))
-              {'file': key, 'bytes': utf8.encode(value).length},
-        ],
-        // the manifest does not read: only its text can be read
-        if (manifest == null) 'unreadable': true,
-        'published': ?p.published?.number,
-        'draft_changed': p.draftChanged,
-        'in_builder': call.viewEditor.project == p.id,
-      });
-    }
-    return ToolJson({'projects': out});
+    final kept = await keptProjects(call.state, call.deps);
+    return ToolJson({
+      'projects': [
+        for (final p in kept)
+          {
+            'id': p.entry.id,
+            'title': p.entry.title,
+            if (p.entry.description.isNotEmpty)
+              'description': p.entry.description,
+            'tags': p.entry.tags.unlock,
+            'home': ?p.manifest?.home,
+            'pages': [
+              for (final page in p.pages)
+                {
+                  'id': page.id,
+                  'title': page.title,
+                  'file': ?page.artifact?.file,
+                  'bytes': p.bytesOf(page.doc),
+                },
+            ],
+            'files': [
+              for (final f in p.files) {'file': f, 'bytes': p.bytesOf(f)},
+            ],
+            // the manifest does not read: only its text can be read
+            if (p.manifest == null) 'unreadable': true,
+            'published': ?p.entry.published?.number,
+            'draft_changed': p.entry.draftChanged,
+            'in_builder': call.viewEditor.project == p.entry.id,
+          },
+      ],
+    });
   }
 }
