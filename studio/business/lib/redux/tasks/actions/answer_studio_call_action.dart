@@ -165,12 +165,12 @@ class AnswerStudioCallAction extends Action {
       case StudioCallOp.open:
         final place = placeOf(McpArgs.of(c.args, placeNames));
         await checkPlace(this, deps, place);
-        if (closedNow(state) case final closed?) {
-          throw closed;
+        // the project was read meanwhile: a button that is not on the
+        // person's screen is not said to be there
+        if (_gone(task) case final gone?) {
+          throw gone;
         }
-        if (assistant.agent == task.agent) {
-          dispatchSync(OfferPlaceAction(id, place));
-        }
+        dispatchSync(OfferPlaceAction(id, place));
         return offeredAnswer;
       case null:
         throw const ToolRefused(
@@ -180,25 +180,28 @@ class AnswerStudioCallAction extends Action {
     }
   }
 
-  /// Why nothing of the projects may leave now; null: it may. The store is
-  /// read and the broker waited for between any two askings.
-  ToolRefused? _withheld(TaskRef task) {
-    if (closedNow(state) case final closed?) {
-      return closed;
-    }
-    if (assistant.agent != task.agent) {
-      return const ToolRefused(
-        McpRefusal.locked,
-        'The person went to another site in Studio.',
-      );
-    }
-    return assistant.readsProjects
-        ? null
-        : const ToolRefused(
-            McpRefusal.notAllowed,
-            'The person does not let the assistant read their projects.',
-          );
-  }
+  /// Why nothing is done for the task now: nobody is logged in, Studio is
+  /// locked, or it shows another site or person than the task is of; null:
+  /// go on. The store is read and the broker waited for between any two
+  /// askings, so each step that acts asks first.
+  ToolRefused? _gone(TaskRef task) =>
+      closedNow(state) ??
+      (site.user == task.user && assistant.agent == task.agent
+          ? null
+          : const ToolRefused(
+              McpRefusal.locked,
+              'The person went to another site in Studio.',
+            ));
+
+  /// Why nothing of the projects may leave now; null: it may.
+  ToolRefused? _withheld(TaskRef task) =>
+      _gone(task) ??
+      (assistant.readsProjects
+          ? null
+          : const ToolRefused(
+              McpRefusal.notAllowed,
+              'The person does not let the assistant read their projects.',
+            ));
 
   void _mayRead(TaskRef task) {
     if (_withheld(task) case final no?) {
@@ -233,8 +236,8 @@ class AnswerStudioCallAction extends Action {
     }
     final title = await _titleOf(text, claim);
     // Studio may be locked or left since the call came
-    if (closedNow(state) case final closed?) {
-      throw closed;
+    if (_gone(task) case final gone?) {
+      throw gone;
     }
     final take = TakeDraftAction(
       text,

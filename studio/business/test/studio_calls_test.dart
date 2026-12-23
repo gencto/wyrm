@@ -593,6 +593,56 @@ void main() {
     },
   );
 
+  /// Raises [n] and lets [change] come while Studio's store is read for it.
+  Future<void> whileRead(int n, AppState Function(AppState) change) async {
+    final gate = settings.gate = Completer<void>();
+    link.raise(n);
+    await settings.waiting.future;
+    store.dispatchSync(_Put(change));
+    settings.gate = null;
+    gate.complete();
+    await rest();
+  }
+
+  for (final (what, code, change)
+      in <(String, String, AppState Function(AppState))>[
+        (
+          'another site is opened',
+          'closed',
+          (s) => s.copyWith.assistant(agent: 'wy/north/downstream/agent'),
+        ),
+        ('Studio is locked', 'closed', (s) => s.copyWith.device(locked: true)),
+        (
+          'the reading goes off',
+          'not_allowed',
+          (s) => s.copyWith.assistant(readsProjects: false),
+        ),
+      ]) {
+    test('$what while a draft is looked at: it is not taken', () async {
+      await ask();
+      final n = link.call(
+        'draft',
+        body: draftJson([pageChange('Hi', base: '0' * 64)]),
+      );
+      await whileRead(n, change);
+      expect(codeOf(link.taken[n]), code);
+      expect(store.state.drafts.inbox, isEmpty);
+      expect(store.state.tasks.refusedDrafts, isEmpty);
+    });
+  }
+
+  test('another site is opened while a place is looked up: no button, and '
+      'none is said to be there', () async {
+    await ask();
+    final n = link.call('open', args: {'project': id});
+    await whileRead(
+      n,
+      (s) => s.copyWith.assistant(agent: 'wy/north/downstream/agent'),
+    );
+    expect(codeOf(link.taken[n]), 'closed');
+    expect(store.state.tasks.offers, isEmpty);
+  });
+
   test('signed out, nothing is sent', () async {
     await ask();
     final n = link.call('projects', args: {});
