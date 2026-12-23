@@ -5,6 +5,8 @@ enum McpToolId {
   projects('studio_projects'),
   projectRead('studio_project_read'),
   draftCheck('studio_draft_check'),
+  draft('studio_draft'),
+  draftStatus('studio_draft_status'),
   open('studio_open'),
   settings('studio_settings'),
   settingsSet('studio_settings_set'),

@@ -117,10 +117,11 @@ as String,
 
 
 class ClientDraftSource implements DraftSource {
-  const ClientDraftSource({required this.name});
+  const ClientDraftSource({required this.name, this.id});
   
 
  final  String name;
+ final  String? id;
 
 /// Create a copy of DraftSource
 /// with the given fields replaced by the non-null parameter values.
@@ -132,18 +133,18 @@ $ClientDraftSourceCopyWith<ClientDraftSource> get copyWith => _$ClientDraftSourc
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ClientDraftSource&&(identical(other.name, name) || other.name == name));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ClientDraftSource&&(identical(other.name, name) || other.name == name)&&(identical(other.id, id) || other.id == id));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name);
+    return Object.hash(runtimeType,name,id);
 }
 
 @override
 String toString() {
-    return 'DraftSource.client(name: $name)';
+    return 'DraftSource.client(name: $name, id: $id)';
 }
 
 
@@ -154,7 +155,7 @@ abstract mixin class $ClientDraftSourceCopyWith<$Res> implements $DraftSourceCop
   factory $ClientDraftSourceCopyWith(ClientDraftSource value, $Res Function(ClientDraftSource) _then) = _$ClientDraftSourceCopyWithImpl;
 @useResult
 $Res call({
- String name
+ String name, String? id
 });
 
 
@@ -171,10 +172,11 @@ class _$ClientDraftSourceCopyWithImpl<$Res>
 
 /// Create a copy of DraftSource
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? name = null,Object? id = freezed,}) {
   return _then(ClientDraftSource(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String,
+as String,id: freezed == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

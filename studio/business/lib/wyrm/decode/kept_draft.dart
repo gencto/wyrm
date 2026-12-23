@@ -19,7 +19,10 @@ String keptDraftText(InboxDraft d) => jsonEncode({
   'draft': draftText(d.draft),
   'source': switch (d.source) {
     ChatDraftSource(:final link, :final task) => {'link': link, 'task': task},
-    ClientDraftSource(:final name) => {'client': name},
+    ClientDraftSource(:final name, :final id) => {
+      'client': name,
+      'id': ?id,
+    },
   },
   'received': d.receivedUs,
   'state': d.state.wire,
@@ -66,7 +69,8 @@ InboxDraft? keptDraftOf(String id, String text) {
       link: link,
       task: task,
     ),
-    {'client': final String name} => DraftSource.client(name: name),
+    {'client': final String name} && final Map<String, Object?> m =>
+      DraftSource.client(name: name, id: _text(m['id'])),
     _ => null,
   };
   return switch ((draft, source, json['received'], json['state'])) {

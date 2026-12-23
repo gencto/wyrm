@@ -12,6 +12,8 @@ sealed class DraftSource with _$DraftSource {
   }) = ChatDraftSource;
 
   /// A client of Studio's MCP server (ADR 0079), by the name the person
-  /// gave it.
-  const factory DraftSource.client({required String name}) = ClientDraftSource;
+  /// gave it. Two clients may have the same one: [id] says which of them it
+  /// is; null for a draft kept before there was an id.
+  const factory DraftSource.client({required String name, String? id}) =
+      ClientDraftSource;
 }
