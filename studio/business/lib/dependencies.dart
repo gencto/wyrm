@@ -527,7 +527,11 @@ class AppDependencies {
     final kept = await viewProjects.readVersion(id, version.number);
     return kept == null
         ? null
-        : servedProjectText(contentOf(kept), writes: entry.writes);
+        : servedProjectText(
+            contentOf(kept),
+            writes: entry.writes,
+            artifacts: entry.artifactsInBrowser,
+          );
   }
 
   /// The idle lock's clock (ADR 0050 §1.4).

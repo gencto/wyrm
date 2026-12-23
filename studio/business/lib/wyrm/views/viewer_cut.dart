@@ -44,7 +44,10 @@ final class ViewerCut {
 
 /// The scope of [project]; throws a [FormatException] for a manifest that
 /// does not read.
-ViewerCut viewerCutOf(ViewProjectContent project) {
+ViewerCut viewerCutOf(
+  ViewProjectContent project, {
+  required bool artifacts,
+}) {
   final nodes = <String>{};
   final below = <String>{};
   final unserved = <String>{};
@@ -57,6 +60,9 @@ ViewerCut viewerCutOf(ViewProjectContent project) {
     // An HTML page declares patterns: a session takes nodes and trees, so
     // each is widened to one; the page's host still holds it to the pattern.
     void artifact(ViewArtifact a) {
+      if (!artifacts) {
+        return;
+      }
       for (final p in [...a.reads, if (a.allowWrites) ...a.writes]) {
         if (artifactPatternFault(p, writes: true) != null) {
           continue;

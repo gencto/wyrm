@@ -133,6 +133,7 @@ final class ArtifactHost {
   var _writing = false;
   var _declined = 0;
   var _open = true;
+  var _shown = true;
 
   /// The messages the page may send now, and when that was counted.
   double _credit = ArtifactLimits.burst.toDouble();
@@ -243,6 +244,7 @@ final class ArtifactHost {
         unawaited(_subs.remove(k)?.cancel());
         _values.remove(k);
         _changed.remove(k);
+        _metas.remove(k);
       }
       _post(artifactAnswer(r.id));
       return;
@@ -319,14 +321,26 @@ final class ArtifactHost {
     }
   }
 
+  /// Whether the frame is on screen: a page scrolled away keeps its last
+  /// state and gets no values until it is back.
+  void shown({required bool on}) {
+    _shown = on;
+    if (on && (_changed.isNotEmpty || _listed.isNotEmpty)) {
+      _schedule();
+    }
+  }
+
   void _schedule() {
-    if (_open) {
+    if (_open && _shown) {
       _timer ??= Timer(flushEvery, _flush);
     }
   }
 
   void _flush() {
     _timer = null;
+    if (!_shown) {
+      return;
+    }
     if (_changed.isNotEmpty) {
       final out = {
         for (final k in _changed)

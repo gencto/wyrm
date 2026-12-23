@@ -3,6 +3,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../common/services/interface.dart';
 import '../../../wyrm/artifacts/artifact_host.dart';
+import '../../../wyrm/artifacts/artifact_rules.dart';
 
 /// What the hosts of the artifacts on screen ask of the app.
 abstract class ArtifactBridgeServiceListener implements ArtifactApp {}
@@ -28,10 +29,10 @@ class ArtifactBridgeService extends DisposableServiceInterface {
   }
 
   /// A host for the page [artifact] shown in [frame]; null when nobody is
-  /// logged in.
+  /// logged in, or as many pages run as may ([ArtifactLimits.frames]).
   ArtifactHost? host(ViewArtifact artifact, ArtifactPage frame) {
     final api = _api;
-    if (api == null) {
+    if (api == null || _hosts.length >= ArtifactLimits.frames) {
       return null;
     }
     late final ArtifactHost host;

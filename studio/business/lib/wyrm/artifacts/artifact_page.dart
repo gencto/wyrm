@@ -6,12 +6,17 @@ import 'artifact_rules.dart';
 // file itself, after a head of the host's own.
 
 /// What the page may load: nothing. Its scripts and styles are inline, its
-/// pictures are in the file (`data:`) or made by it (`blob:`). It never
-/// reaches the network. (`frame-src`, `form-action` and `base-uri` do not
-/// come from `default-src` in every engine, so they are written out.)
+/// pictures are in the file (`data:`) or made by it (`blob:`), its fonts are
+/// the system's. (`form-action` and `base-uri` do not come from
+/// `default-src`; the rest is written out for an engine that errs.)
+///
+/// No policy names WebRTC: Chrome sends its packets whatever stands here
+/// (measured 2026-12-23). A desktop web view switches it off (Lockdown
+/// Mode); a browser has no such switch, so a page there is drawn only when
+/// the project's `artifactsInBrowser` is on.
 const artifactCsp =
     // ignore: lines_longer_than_80_chars, one policy, one line.
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// [file] as the document a frame loads. The head goes before the first
 /// byte of the file and the file is not looked into: an HTML parser takes
@@ -27,15 +32,40 @@ String artifactDocument(String file) => [
 ].join();
 
 /// Why a file cannot be an artifact.
-enum ArtifactFileFault { empty, tooLarge }
+enum ArtifactFileFault {
+  empty,
+  tooLarge,
 
-/// Why [file] cannot be an artifact; null when it can.
+  /// It names `RTCPeerConnection`.
+  webRtc,
+
+  /// It holds a frame, an object or an embed.
+  frame,
+}
+
+final _rtc = RegExp('RTCPeerConnection', caseSensitive: false);
+final _frame = RegExp(
+  r'<\s*(?:iframe|frame|frameset|object|embed|portal|fencedframe)\b',
+  caseSensitive: false,
+);
+
+/// Why [file] cannot be an artifact; null when it can. The last two stop an
+/// accident, not an attack: a script can put both names together.
 ArtifactFileFault? artifactFileFault(String file) => file.trim().isEmpty
     ? ArtifactFileFault.empty
     : file.length > ArtifactLimits.fileBytes ||
           utf8.encode(file).length > ArtifactLimits.fileBytes
     ? ArtifactFileFault.tooLarge
+    : _rtc.hasMatch(file)
+    ? ArtifactFileFault.webRtc
+    : _frame.hasMatch(file)
+    ? ArtifactFileFault.frame
     : null;
+
+/// The script that hands [message] to a page that is the top document of a
+/// web view.
+String artifactPost(String message) =>
+    'window.postMessage(${jsonEncode(message)}, "*");';
 
 /// `wyrm.js`: the page's side of `wyrm-bridge/1`
 /// (docs/design/specs/artifacts.md). It runs in the page, so the host
@@ -44,15 +74,17 @@ ArtifactFileFault? artifactFileFault(String file) => file.trim().isEmpty
 /// out that the page's policy does not name.
 ///
 /// In a frame the messages go to the parent. In a web view, where the page
-/// is the top document, they go to the channel `wyrmHost`
-/// (`postMessage(text)`), and the host's come as `message` events.
+/// is the top document, they go to the channel `wyrm`
+/// (`postMessage(text)`), which this script takes before it puts its own
+/// `wyrm` in that place; the host's come as `message` events, sent with
+/// [artifactPost].
 // ignore: unnecessary_raw_strings, a `$` written in it later stays JavaScript.
 const artifactScript = r'''
 (() => {
   'use strict';
   const framed = window.parent !== window;
   const up = window.parent;
-  const channel = window.wyrmHost;
+  const channel = window.wyrm;
   const send = framed ? (m) => up.postMessage(m, '*') : (m) => channel && channel.postMessage(m);
   const {stringify, parse} = JSON;
 

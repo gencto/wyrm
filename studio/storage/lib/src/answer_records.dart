@@ -26,8 +26,7 @@ final class AnswerRecords {
   /// Writes record [id] at [at] (UTC), and drops the oldest beyond [keep].
   Future<void> write(String id, String text, DateTime at) async {
     final ids = {...await _ids(), id: at.toUtc().microsecondsSinceEpoch};
-    final order = ids.keys.toList()
-      ..sort((a, b) => ids[b]!.compareTo(ids[a]!));
+    final order = ids.keys.toList()..sort((a, b) => ids[b]!.compareTo(ids[a]!));
     for (final old in order.skip(keep)) {
       ids.remove(old);
       await _storage.delete(keyOf(old));

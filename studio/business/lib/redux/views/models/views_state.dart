@@ -57,6 +57,10 @@ abstract class ViewsState with _$ViewsState {
     /// as the gateway said when the project opened; null: not asked.
     bool? artifactWrites,
 
+    /// HTML pages are drawn here; off in a browser the project does not
+    /// allow them in (*In a browser too*).
+    @Default(true) bool artifactsShown,
+
     /// A kept project runs inside Studio (*Open* in Views), not in the lab.
     @Default(false) bool running,
 

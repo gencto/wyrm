@@ -20,6 +20,7 @@ class ShowViewProjectAction extends Action with SyncsView, ReadsSiteWrites {
     required this.catalog,
     this.writes = false,
     this.inStudio = false,
+    this.artifacts = true,
   });
 
   final ViewProjectContent project;
@@ -30,6 +31,10 @@ class ShowViewProjectAction extends Action with SyncsView, ReadsSiteWrites {
 
   /// It runs inside Studio (*Open* in Views), not in a preview window.
   final bool inStudio;
+
+  /// Its HTML pages are drawn: always in Studio, in a browser when the
+  /// project allows it.
+  final bool artifacts;
 
   @override
   Future<AppState?> reduce() async {
@@ -53,6 +58,7 @@ class ShowViewProjectAction extends Action with SyncsView, ReadsSiteWrites {
           project: true,
           readOnly: !writes,
           artifactWrites: site,
+          artifactsShown: artifacts,
           running: inStudio,
           editing: null,
           open: true,

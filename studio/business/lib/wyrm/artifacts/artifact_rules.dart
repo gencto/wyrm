@@ -46,7 +46,10 @@ abstract final class ArtifactLimits {
 
   /// The patterns of one list; the length and the segments of a key or a
   /// pattern, and the `**` in one: what a match may cost.
-  static const patterns = 64;
+  static const patterns = 256;
+
+  /// Pages that run at once in one window.
+  static const frames = 6;
   static const keyLength = 512;
   static const segments = 32;
   static const doubleWildcards = 2;
@@ -59,6 +62,12 @@ final _unseen = RegExp(
   '[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e'
   '\u2060-\u206f\ufeff\ufff9-\ufffb]',
 );
+
+/// The name a project gives an HTML file (ADR 0058 amendment 2).
+final _fileName = RegExp(r'^[A-Za-z0-9_-]{1,59}\.html$');
+
+/// [name] is a file of a project that holds HTML.
+bool isArtifactFile(String name) => _fileName.hasMatch(name);
 
 /// Whether [text] has a character a person cannot see.
 bool hasUnseen(String text) => _unseen.hasMatch(text);

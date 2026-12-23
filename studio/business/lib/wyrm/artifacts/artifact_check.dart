@@ -27,7 +27,9 @@ List<ViewCheck> checkArtifact(
   void line(ViewCheckLevel level, String text, [String? key]) =>
       out.add(ViewCheck(level: level, text: text, part: part, key: key));
 
-  if (html == null) {
+  if (!isArtifactFile(a.file)) {
+    line(.bad, '`${shownPlain(a.file)}` is not a name like `plan.html`.');
+  } else if (html == null) {
     line(.bad, 'The project has no file `${a.file}`.');
   } else {
     switch (artifactFileFault(html)) {
@@ -35,8 +37,12 @@ List<ViewCheck> checkArtifact(
         line(.bad, '`${a.file}` is empty.');
       case .tooLarge:
         line(.bad, '`${a.file}` is larger than 1 MiB.');
+      case .webRtc:
+        line(.bad, '`${a.file}` names `RTCPeerConnection`: it is not drawn.');
+      case .frame:
+        line(.bad, '`${a.file}` holds a frame: it is not drawn.');
       case null:
-        line(.ok, '`${a.file}` runs in a frame without a network.');
+        line(.ok, '`${a.file}` runs in a frame of its own.');
     }
   }
 

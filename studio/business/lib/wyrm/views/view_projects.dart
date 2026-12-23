@@ -42,6 +42,7 @@ IList<ViewProjectEntry> projectEntriesOf(List<StoredProjectEntry> stored) => [
       ].lock,
       draftChanged: e.draftChanged,
       writes: e.writes,
+      artifactsInBrowser: e.artifactsInBrowser,
       withdrawn: e.withdrawn,
     ),
 ].lock;
@@ -56,6 +57,7 @@ StoredProjectMeta storedMetaOf(ViewProjectMeta m) => StoredProjectMeta(
   style: m.style,
   groups: _labels(m.groups),
   writes: m.writes,
+  artifactsInBrowser: m.artifactsInBrowser,
 );
 
 List<String> _labels(Iterable<String> all) => {

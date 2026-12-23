@@ -3,6 +3,7 @@ import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_content.dart';
 
+import '../../../wyrm/artifacts/artifact_rules.dart';
 import '../../../wyrm/decode/view_doc.dart';
 import '../../../wyrm/decode/view_project.dart';
 import '../../../wyrm/views/view_project.dart';
@@ -37,7 +38,10 @@ class UpdateViewProjectAction extends Action with SyncsView {
     final docs = {
       ...old.unlockView,
       for (final MapEntry(key: file, value: text) in project.docs.entries)
-        if (file == project.manifest ? reads : _readsAsPage(text)) file: text,
+        if (file == project.manifest
+            ? reads
+            : isArtifactFile(file) || _readsAsPage(text))
+          file: text,
     }.lock;
     if (docs == old && manifest == views.manifest) {
       return null;

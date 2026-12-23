@@ -60,6 +60,7 @@ Future<void> newView(BuildContext context) async {
           description: asked.description,
           groups: asked.groups.lock,
           writes: asked.writes,
+          artifactsInBrowser: asked.artifactsInBrowser,
         ),
         template: asked.template.domain,
       ),
@@ -313,6 +314,7 @@ Future<void> editViewDetails(BuildContext context) async {
       groups: p.groups.unlockView,
       legacyRoles: p.legacyRoles.unlockView,
       writes: p.writes,
+      artifactsInBrowser: p.artifactsInBrowser,
     ),
     knownGroups: SelectViews(
       StoreProvider.state<AppState>(context),
@@ -330,6 +332,7 @@ Future<void> editViewDetails(BuildContext context) async {
           style: p.style,
           groups: asked.groups.lock,
           writes: asked.writes,
+          artifactsInBrowser: asked.artifactsInBrowser,
         ),
       ),
     );
