@@ -22,7 +22,8 @@ struct Args {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Validate the config and exit. With `--state`, also open every
+    /// Validate the config and exit: refused is what a start refuses; a link, or a node of a
+    /// link, that would not run is a line `warning: …`. With `--state`, also open every
     /// control-plane store of that directory (a copy of a broker's state,
     /// laid out as a data_dir) with this binary: what a broker runs a newer
     /// version with before it updates to it (ADR 0048).
@@ -323,7 +324,14 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
                     println!("{line}");
                 }
             }
-            println!("ok");
+            let wrong = crate::embedded::check_links(&cfg)?;
+            for w in &wrong {
+                println!("warning: {w}");
+            }
+            match wrong.len() {
+                0 => println!("ok"),
+                n => println!("ok, {n} warning(s): the broker starts, these do not run"),
+            }
             return Ok(ExitCode::SUCCESS);
         }
         Some(Cmd::UpdateGuard) => {

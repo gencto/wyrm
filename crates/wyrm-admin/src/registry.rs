@@ -628,6 +628,15 @@ pub enum Op {
         #[n(1)]
         on: bool,
     },
+    /// `sys/links/<id>` ▸ `stop` (true) and `start` (false): a stopped link stays stopped
+    /// over a restart of the broker and a rebuild of its router.
+    #[n(41)]
+    SetLinkStopped {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        stopped: bool,
+    },
 }
 
 /// At most this many signing sites per upstream site, and keys per site.
@@ -1190,6 +1199,9 @@ pub struct Registry {
     /// Upstream site → the flow keys it lets reach `config` on sites below (ADR 0075).
     #[serde(default)]
     pub flow_config_signers: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Links an operator stopped: not started until `start` (`Op::SetLinkStopped`).
+    #[serde(default)]
+    pub stopped: BTreeSet<String>,
 }
 
 /// Replaced params kept per link.
@@ -1312,6 +1324,7 @@ impl Registry {
     /// had a certificate is retired.
     fn remove_link(&mut self, id: &str) -> Result<(), String> {
         self.history.remove(id);
+        self.stopped.remove(id);
         // its sinks read for a link that is gone
         self.historian.sinks.retain(|_, s| s.link != *id);
         let def = self
@@ -1798,6 +1811,19 @@ impl Registry {
         Ok(())
     }
 
+    /// `Op::SetLinkStopped`: whether an operator stopped a link.
+    fn set_link_stopped(&mut self, id: &str, stopped: bool) -> Result<(), String> {
+        if !self.links.contains_key(id) {
+            return Err(format!("no link {id}"));
+        }
+        if stopped {
+            self.stopped.insert(id.to_owned());
+        } else {
+            self.stopped.remove(id);
+        }
+        Ok(())
+    }
+
     /// `Op::RemovePackage`: a package that no link runs.
     fn remove_package(&mut self, name: &str) -> Result<(), String> {
         let driver = format!("pkg:{name}");
@@ -1897,8 +1923,9 @@ impl wyrm_state::State for Registry {
     // 17: `PeerDef::allow_config`, `signers`; 18: `config_signers` (ADR 0018);
     // 19: history sinks and `keep_after_sync_days` (ADR 0026);
     // 20: `PackageDef::{state, previous, last_update}` (ADR 0048);
-    // 21: `PeerDef::allow_flow_config`, `flow_config_signers` (ADR 0075)
-    const SCHEMA: u32 = 21;
+    // 21: `PeerDef::allow_flow_config`, `flow_config_signers` (ADR 0075);
+    // 22: `stopped`
+    const SCHEMA: u32 = 22;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -1975,6 +2002,7 @@ impl wyrm_state::State for Registry {
                 h.keep_free_mib = *keep_free_mib;
                 h.retention_days = *retention_days;
             }
+            Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
             Op::PutPackage(def) => {
                 validate_link_id(&def.name).map_err(|e| format!("package {e}"))?;
@@ -2165,6 +2193,27 @@ mod tests {
             log_level: None,
             grants: Vec::new(),
         }
+    }
+
+    /// The mark of a stopped link needs a link and goes with it: a new link of the same id
+    /// starts.
+    #[test]
+    fn a_stopped_mark_goes_with_its_link() {
+        let stop = |stopped| Op::SetLinkStopped {
+            id: "l1".into(),
+            stopped,
+        };
+        let install = || Op::Install(def("l1", Mode::Embedded));
+        let mut r = Registry::default();
+        assert!(r.apply(&stop(true)).is_err(), "no such link");
+        r.apply(&install()).unwrap();
+        r.apply(&stop(true)).unwrap();
+        assert!(r.stopped.contains("l1"));
+        r.apply(&stop(false)).unwrap();
+        assert!(r.stopped.is_empty());
+        r.apply(&stop(true)).unwrap();
+        r.apply(&Op::Remove("l1".into())).unwrap();
+        assert!(r.stopped.is_empty());
     }
 
     /// ADR 0018: an upstream's signing keys are checked, stored by

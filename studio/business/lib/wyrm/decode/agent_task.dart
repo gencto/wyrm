@@ -1,6 +1,8 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/agent_task.dart';
 import 'package:models/finding_refusal.dart';
+import 'package:models/flow_proposal.dart';
+import 'package:models/flow_target.dart';
 import 'package:models/plan_step.dart';
 import 'package:models/step_check.dart';
 import 'package:models/step_kind.dart';
@@ -19,6 +21,7 @@ import 'package:wyrm_client/wyrm_client.dart'
         AgentAnswerOptions,
         AgentAnswerText,
         AgentFindingRefusal,
+        AgentFlowProposal,
         AgentPlanStep,
         AgentQuestion,
         AgentStepCheck,
@@ -33,6 +36,7 @@ import 'package:wyrm_client/wyrm_client.dart'
 
 import '../mappers/values.dart' show toDart;
 import 'decoded.dart';
+import 'flow_def.dart';
 
 // The agent link's task (`links/agent`, ADR 0049) as Studio's domain: the
 // `~state` record and the public `~val` are decoded by `wyrm_client`
@@ -134,6 +138,7 @@ FindingRefusal _refusal(AgentFindingRefusal r) => switch (r) {
 StepKind _kind(AgentStepKind k) => switch (k) {
   AgentStepKind.set => StepKind.set,
   AgentStepKind.invoke => StepKind.invoke,
+  AgentStepKind.deploy => StepKind.deploy,
   AgentStepKind.wait => StepKind.wait,
   AgentStepKind.expect => StepKind.expect,
   AgentStepKind.sleep => StepKind.sleep,
@@ -152,7 +157,8 @@ StepStatus _status(AgentStepStatus s) => switch (s) {
 
 /// One step of the plan. Its arguments are what the step sends, whole:
 /// `set` its value, `invoke` its arguments, `expect` its test (`equals`,
-/// `min`/`max`, `changes`). They are any value an action takes (no schema
+/// `min`/`max`, `changes`); a `deploy` sends its definition, which is in
+/// [PlanStep.flow]. They are any value an action takes (no schema
 /// here), so they are kept as plain Dart values, converted once, here.
 PlanStep _step(AgentPlanStep s) => PlanStep(
   kind: _kind(s.kind),
@@ -172,8 +178,14 @@ PlanStep _step(AgentPlanStep s) => PlanStep(
       'max': ?s.max,
       if (s.changes) 'changes': true,
     },
-    AgentStepKind.wait || AgentStepKind.sleep => const <String, Object?>{},
+    AgentStepKind.deploy ||
+    AgentStepKind.wait ||
+    AgentStepKind.sleep => const <String, Object?>{},
   }.lock,
+  flow: switch ((s.flow, s.def)) {
+    (final f?, final def?) => _flow(f, def),
+    _ => null,
+  },
   seconds: s.seconds,
   level: s.level,
   approval: s.approval,
@@ -194,6 +206,39 @@ PlanStep _step(AgentPlanStep s) => PlanStep(
     ),
   },
 );
+
+/// The flow a `deploy` step puts in place. Its definition is read as the
+/// editor reads a deployed one; what the editor cannot draw is still shown
+/// and can be approved (the engine compiled it), only not opened.
+FlowProposal _flow(AgentFlowProposal f, Value def) {
+  final read = flowReadOf(f.id, def);
+  return FlowProposal(
+    id: f.id,
+    base: f.base,
+    restores: f.restores,
+    blocks: f.blocks,
+    targets: [
+      for (final t in f.targets) FlowTarget(key: t.key, level: t.level),
+    ].lock,
+    sources: f.sources.lock,
+    def: switch (toDart(def)) {
+      final Map<String, Object?> m => m.lock,
+      _ => const IMapConst({}),
+    },
+    draft: switch (read) {
+      Valid(:final value) => value.draft,
+      Invalid() => null,
+    },
+    placed: switch (read) {
+      Valid(:final value) => value.placed,
+      Invalid() => const ISetConst({}),
+    },
+    unreadable: switch (read) {
+      Valid() => null,
+      Invalid(:final field) => field,
+    },
+  );
+}
 
 /// The fixed word a link's refusal starts with: `out_of_range` of
 /// `out_of_range: 21.5 is above max 21`; null when the text has none.

@@ -11,6 +11,7 @@ import 'package:models/approval_refusal.dart';
 import 'package:models/assistant_panel.dart';
 import 'package:models/audit_entry.dart';
 import 'package:models/finding_refusal.dart';
+import 'package:models/flow_proposal.dart';
 import 'package:models/plan_step.dart';
 import 'package:models/quality.dart';
 import 'package:models/step_args_note.dart';
@@ -115,6 +116,7 @@ extension StepKindVerb on StepKind {
   StepVerb get verb => switch (this) {
     StepKind.set => .set,
     StepKind.invoke => .invoke,
+    StepKind.deploy => .deploy,
     StepKind.wait => .wait,
     StepKind.expect => .expect,
     StepKind.sleep => .sleep,
@@ -200,6 +202,8 @@ extension HoldBlocked on Hold {
     HoldNoRows() => const BlockedNoRows(),
     HoldNoSite() => const BlockedNoSite(),
     HoldChipsFull(:final max) => BlockedChipsFull(max),
+    HoldFlowUnsaved(:final flow) => BlockedFlowUnsaved(flow),
+    HoldFlowUnreadable(:final field) => BlockedFlowUnreadable(field),
   };
 }
 
@@ -338,16 +342,35 @@ extension AgentTaskItem on AgentTask {
   }
 }
 
+extension FlowProposalView on FlowProposal {
+  /// The proposed flow on the plan card; [opens]: the plan waits, so the
+  /// editor is offered, [hold] saying why it cannot open it now.
+  FlowProposalVm view({required bool opens, required Hold? hold}) =>
+      FlowProposalVm(
+        id: id,
+        base: base,
+        restores: restores,
+        blocks: blocks,
+        commands: [
+          for (final t in targets) FlowCommandVm(t.key, t.level.access),
+        ],
+        sources: sources.unlockView,
+        opens: opens,
+        blocked: hold?.blocked,
+      );
+}
+
 /// One plan step as the plan card shows it: [args] are the step's
 /// arguments, masked where `business` masks them; [choice] its tick;
 /// [revealed] whether masked arguments are shown now (null: nothing to
-/// reveal); [fixes] its tiles.
+/// reveal); [fixes] its tiles; [flow] what a `deploy` puts in place.
 PlanStepVm planStepVm(
   PlanStep s, {
   required List<ShownArg> args,
   required StepChoice? choice,
   required bool? revealed,
   required List<SuggestionTileVm> fixes,
+  required FlowProposalVm? flow,
 }) => PlanStepVm(
   n: s.n,
   verb: s.kind.verb,
@@ -363,6 +386,7 @@ PlanStepVm planStepVm(
       },
     if (s.timeoutArg case final sec?) StepArgVm.timeout(sec),
   ],
+  flow: flow,
   check: s.kind.changes ? s.check.view : null,
   argsNote: s.argsNote?.vm,
   revealed: revealed,

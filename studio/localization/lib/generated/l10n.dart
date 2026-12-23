@@ -14593,6 +14593,135 @@ class S {
     );
   }
 
+  /// `new flow`
+  String get proposalNew {
+    return Intl.message('new flow', name: 'proposalNew', desc: '', args: []);
+  }
+
+  /// `changes version {base}`
+  String proposalChanged(Object base) {
+    return Intl.message(
+      'changes version $base',
+      name: 'proposalChanged',
+      desc: '',
+      args: [base],
+    );
+  }
+
+  /// `changes version {base}: brings back version {version}`
+  String proposalRestores(Object base, Object version) {
+    return Intl.message(
+      'changes version $base: brings back version $version',
+      name: 'proposalRestores',
+      desc: '',
+      args: [base, version],
+    );
+  }
+
+  /// `{n, plural, =1{Commands 1 target; you sign for it} other{Commands {n} targets; you sign for each}}`
+  String proposalCommands(num n) {
+    return Intl.plural(
+      n,
+      one: 'Commands 1 target; you sign for it',
+      other: 'Commands $n targets; you sign for each',
+      name: 'proposalCommands',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Commands nothing`
+  String get proposalNoCommands {
+    return Intl.message(
+      'Commands nothing',
+      name: 'proposalNoCommands',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{n, plural, =1{Reads 1 key} other{Reads {n} keys}}`
+  String proposalSources(num n) {
+    return Intl.plural(
+      n,
+      one: 'Reads 1 key',
+      other: 'Reads $n keys',
+      name: 'proposalSources',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `Reads nothing`
+  String get proposalNoSources {
+    return Intl.message(
+      'Reads nothing',
+      name: 'proposalNoSources',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open in the flow editor`
+  String get proposalOpen {
+    return Intl.message(
+      'Open in the flow editor',
+      name: 'proposalOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The editor opens it as a draft, not deployed. Approve deploys the flow as it is proposed here, without changes made in the editor.`
+  String get proposalOpenNote {
+    return Intl.message(
+      'The editor opens it as a draft, not deployed. Approve deploys the flow as it is proposed here, without changes made in the editor.',
+      name: 'proposalOpenNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The flow editor holds changes of {flow} that are not deployed. Deploy or undo them first.`
+  String proposalUnsaved(Object flow) {
+    return Intl.message(
+      'The flow editor holds changes of $flow that are not deployed. Deploy or undo them first.',
+      name: 'proposalUnsaved',
+      desc: '',
+      args: [flow],
+    );
+  }
+
+  /// `The flow editor cannot draw this definition: {field}`
+  String proposalUnreadable(Object field) {
+    return Intl.message(
+      'The flow editor cannot draw this definition: $field',
+      name: 'proposalUnreadable',
+      desc: '',
+      args: [field],
+    );
+  }
+
+  /// `{flow} changed since it was proposed`
+  String proposalOutdated(Object flow) {
+    return Intl.message(
+      '$flow changed since it was proposed',
+      name: 'proposalOutdated',
+      desc: '',
+      args: [flow],
+    );
+  }
+
+  /// `The editor shows the deployed version. Ask the assistant for a new plan.`
+  String get proposalOutdatedLine {
+    return Intl.message(
+      'The editor shows the deployed version. Ask the assistant for a new plan.',
+      name: 'proposalOutdatedLine',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `{s} s`
   String planSleep(Object s) {
     return Intl.message('$s s', name: 'planSleep', desc: '', args: [s]);

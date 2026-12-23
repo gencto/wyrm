@@ -233,6 +233,47 @@ Widget assistantFix() {
   );
 }
 
+/// Board *Assistant* with a plan that deploys a changed flow: what it
+/// commands and reads, and the way to the flow editor.
+Widget assistantDeploy() => _assistant(
+  plan: const PlanCardVm(
+    line: PlanChecked(now: 1, atRun: 0),
+    badge: .awaitingApproval,
+    steps: [
+      PlanStepVm(
+        n: 1,
+        verb: .deploy,
+        node: 'wy/plant/dataflows',
+        level: AccessLevel.config,
+        flow: FlowProposalVm(
+          id: 'ahu2_co2',
+          base: 3,
+          blocks: 9,
+          commands: [
+            FlowCommandVm('$_line2/ahu2/damper/~set', AccessLevel.write),
+            FlowCommandVm('$_line2/ahu2/~act/reset', AccessLevel.config),
+          ],
+          sources: ['$_line2/ahu2/co2', '$_line2/ahu2/fans/**'],
+          opens: true,
+        ),
+        check: .now,
+        why: 'the damper opens when CO2 stays above 900 ppm',
+        ticked: true,
+      ),
+    ],
+  ),
+  onTick: (_, {required on}) {},
+  onOpenFlow: (_) {},
+  card: const TaskCardVm(
+    badge: .awaitingApproval,
+    note: TaskNoteSigns(role: 'engineer'),
+    buttons: [
+      TaskButtonVm(.reject),
+      TaskButtonVm(.approve, count: 1),
+    ],
+  ),
+);
+
 /// Board *AssistantDone* with *Same for more units?*: one row ticked.
 Widget assistantMore() => _assistant(
   badge: .done,
@@ -341,6 +382,7 @@ Widget _assistant({
   TaskBadge badge = .awaitingApproval,
   PlanCardVm? plan,
   Toggled<int>? onTick,
+  ValueChanged<int>? onOpenFlow,
   RunCardVm? run,
   ResultCardVm? result,
 }) => AssistantPage(
@@ -402,6 +444,7 @@ Widget _assistant({
   ],
   plan: plan,
   onTick: onTick,
+  onOpenFlow: onOpenFlow,
   run: run,
   result: result,
   more: more,

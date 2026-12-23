@@ -132,6 +132,36 @@ async fn spawn_agent(
     .unwrap()
 }
 
+/// The flow engine as the broker starts it: the human's key is trusted whole, the agent's as
+/// its `prefixes` say and as no proof key (`Control::agent_flow_keys`).
+async fn spawn_engine(
+    session: &zenoh::Session,
+    dir: &str,
+    prefixes: &[&str],
+) -> LinkHandle<wyrm_flow::Engine> {
+    let host = wyrm_flow::FlowHost::open(&temp_dir(dir), b"flow-test-hmac-key", SITE).unwrap();
+    let root = format!("wy/{SITE}/dataflows");
+    let mut lc = LinkConfig::new(SITE, "dataflows");
+    lc.admin_keys = vec![test_key().verifying_key()];
+    let agent = ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED).verifying_key();
+    let prefixes: Vec<String> = prefixes.iter().map(|&p| p.to_owned()).collect();
+    lc.limited_keys = Vec::from_iter(wyrm_link_sdk::agent::flow_key(
+        agent, SITE, "agent", &prefixes,
+    ));
+    lc.root = Some(root);
+    wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
+        session.clone(),
+        lc,
+        wyrm_flow::EngineStart {
+            host,
+            admin_keys: vec![test_key().verifying_key()],
+            proof_keys: Vec::new(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
 /// A fresh private directory for one test.
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!(
@@ -1544,11 +1574,7 @@ async fn a_stranger_approves_only_what_they_sign() {
                     "propose",
                     json!({"op": "set", "path": "downstream/mock/p1", "value": 6}),
                 ),
-                (
-                    "t3",
-                    "propose",
-                    json!({"op": "invoke", "path": "dataflows", "action": "deploy", "args": {"def": def}}),
-                ),
+                ("t3", "propose", json!({"op": "deploy", "def": def})),
                 (
                     "t4",
                     "propose",
@@ -1567,22 +1593,7 @@ async fn a_stranger_approves_only_what_they_sign() {
     all.extend(script());
     all.extend(script());
     let env = Env::start(p, all).await;
-    let dir = temp_dir("who-flows");
-    let host = wyrm_flow::FlowHost::open(&dir, b"flow-test-hmac-key", SITE).unwrap();
-    let mut lc = LinkConfig::new(SITE, "dataflows");
-    lc.root = Some(format!("wy/{SITE}/dataflows"));
-    lc.admin_keys = vec![test_key().verifying_key()];
-    let engine = wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
-        env.session.clone(),
-        lc,
-        wyrm_flow::EngineStart {
-            host,
-            admin_keys: vec![test_key().verifying_key()],
-            proof_keys: Vec::new(),
-        },
-    )
-    .await
-    .unwrap();
+    let engine = spawn_engine(&env.session, "who-flows", &["dataflows"]).await;
     let p1 = || {
         let v = env.mock.as_ref().unwrap().ctx().last("p1").unwrap().v;
         v.as_f64().unwrap()
@@ -2711,5 +2722,496 @@ async fn findings_are_bounded_inside_the_askers_rights_and_stay() {
         hash,
         "findings are no part of the plan"
     );
+    env.stop().await;
+}
+
+const FLOWS: &str = "wy/test/dataflows";
+const DEPLOY: &str = "wy/test/dataflows/~act/deploy";
+const P1_SET: &str = "wy/test/downstream/mock/p1/~set";
+
+/// A flow that writes p0 to `target`; the version is the model's guess, never used.
+fn copy_flow(target: &str) -> Json {
+    json!({
+        "id": "copy",
+        "version": 99,
+        "permissions": {"maxperm": "write"},
+        "nodes": {
+            "src": {"type": "subscribe", "key": "downstream/mock/p0"},
+            "out": {"type": "set", "path": target},
+        },
+        "edges": [["src.out", "out.in"]],
+    })
+}
+
+/// `approve` of step 1 with the proofs `proofs`.
+fn approve_deploy(tok: Vec<u8>, proofs: &[(&str, Vec<u8>)]) -> Value {
+    let of_step = proofs
+        .iter()
+        .map(|(k, t)| ((*k).to_owned(), Value::Bytes(t.clone())))
+        .collect();
+    with(
+        approvals(&[("1", tok)]),
+        "proofs",
+        Value::Map(BTreeMap::from([("1".to_owned(), Value::Map(of_step))])),
+    )
+}
+
+/// The definition of `copy` as deployed.
+async fn deployed(env: &Env) -> Option<Value> {
+    let c = WyrmClient::new(env.session.clone()).with_timeout(Duration::from_secs(5));
+    match c.doc(&format!("{FLOWS}/copy"), "~def").await {
+        Ok(raw) => Some(wyrm_core::codec::from_slice(&raw).unwrap()),
+        Err(e) if e.is(Status::NotFound) => None,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// ADR 0049, amendment 2026-12-23: the agent proposes a flow, the person sees what it
+/// commands, and it is deployed with the person's proofs, one version above the current one
+/// and only on the version it was written on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flow_is_proposed_approved_and_deployed_on_its_version() {
+    let deploy = |input: Json| vec![tool_use(&[("d", "propose", with_op(input))]), end("Plan.")];
+    let mut script = Vec::new();
+    for base in [None, Some(1), Some(2), Some(3)] {
+        let mut input = json!({"def": copy_flow("downstream/mock/p1")});
+        if let Some(b) = base {
+            input["base"] = json!(b);
+        }
+        script.extend(deploy(input));
+    }
+    script.extend(deploy(json!({"path": "dataflows/copy", "version": 1})));
+    // even where the agent may write on its own, a deploy waits for a person
+    let p = AgentParams {
+        require_approval: wyrm_link_agent::tools::ApprovalMode::Never,
+        ..params(&["downstream/mock", "dataflows/copy"])
+    };
+    let env = Env::start(p, script).await;
+    let engine = spawn_engine(&env.session, "deploy-flows", &["dataflows/copy"]).await;
+    let human = env.human(Perm::Config);
+
+    // 1. a new flow
+    let (id, _) = env.ask("copy p0 to p1").await.unwrap();
+    let doc = env.wait_state(&id, "awaiting_approval").await;
+    let step = plan_step(&doc, 0);
+    assert_eq!(field(&step, "deploy").as_deref(), Some(FLOWS));
+    assert_eq!(field(&step, "level").as_deref(), Some("config"));
+    let shown = get(&step, "proposal");
+    assert_eq!(field(shown, "kind").as_deref(), Some("flow"));
+    assert_eq!(field(shown, "change").as_deref(), Some("new"));
+    assert_eq!(get(shown, "blocks"), &Value::UInt(2));
+    let target = &items(shown, "targets")[0];
+    assert_eq!(field(target, "key").as_deref(), Some(P1_SET));
+    assert_eq!(field(target, "level").as_deref(), Some("write"));
+    assert_eq!(items(shown, "sources"), [Value::from(P0)]);
+    let def = get(&step, "def").clone();
+    assert_eq!(get(&def, "version"), &Value::UInt(1));
+    assert_eq!(deployed(&env).await, None, "nothing is deployed by a plan");
+
+    // refused before anything runs: no proof, a proof too many, another person's
+    let own = |k: &str| human_token("user:op", k);
+    let k0 = format!("{P0}/~set");
+    for (proofs, want) in [
+        (vec![], "no proof for"),
+        (
+            vec![(P1_SET, own(P1_SET)), (&k0, own(&k0))],
+            "does not command",
+        ),
+        (
+            vec![(P1_SET, human_token("user:x", P1_SET))],
+            "must come from",
+        ),
+    ] {
+        let e = env
+            .task_action(&human, &id, "approve", approve_deploy(own(DEPLOY), &proofs))
+            .await
+            .unwrap_err();
+        assert!(e.is(Status::PermissionDenied), "{e}");
+        assert!(e.message.contains(want), "{e}");
+    }
+    // bound proofs, as the gateway makes them
+    let bound = |def: &Value| {
+        SigningTokens::new(test_key(), SITE)
+            .subject("user:op")
+            .bound_to(wyrm_client::proof_binding(def))
+            .token(P1_SET)
+            .unwrap()
+    };
+    let other = with(def.clone(), "description", Value::from("another"));
+    let e = env
+        .task_action(
+            &human,
+            &id,
+            "approve",
+            approve_deploy(own(DEPLOY), &[(P1_SET, bound(&other))]),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.is(Status::PermissionDenied), "{e}");
+    // a proof is no command: the target refuses it
+    let e = WyrmClient::new(env.session.clone())
+        .with_tokens(Arc::new(Fixed(bound(&def))))
+        .set("wy/test/downstream/mock/p1", 77.0)
+        .await
+        .unwrap_err();
+    assert!(e.is(Status::PermissionDenied), "{e}");
+
+    env.task_action(
+        &human,
+        &id,
+        "approve",
+        approve_deploy(own(DEPLOY), &[(P1_SET, bound(&def))]),
+    )
+    .await
+    .unwrap();
+    let doc = env.wait_state(&id, "done").await;
+    let (status, text) = result_of(&plan_step(&doc, 0)).unwrap();
+    assert_eq!(status, "ok", "{text}");
+    assert!(text.contains("version 1 (approval)"), "{text}");
+    assert_eq!(deployed(&env).await, Some(def.clone()));
+
+    // 2. changed: one version above
+    let (id, _) = env.ask("again").await.unwrap();
+    let doc = env.wait_state(&id, "awaiting_approval").await;
+    let step = plan_step(&doc, 0);
+    let shown = get(&step, "proposal");
+    assert_eq!(field(shown, "change").as_deref(), Some("changed"));
+    assert_eq!(get(get(shown, "base"), "version"), &Value::UInt(1));
+    let second = get(&step, "def").clone();
+    assert_eq!(get(&second, "version"), &Value::UInt(2));
+    let approve = |def: &Value| approve_deploy(own(DEPLOY), &[(P1_SET, bound(def))]);
+    env.task_action(&human, &id, "approve", approve(&second))
+        .await
+        .unwrap();
+    env.wait_state(&id, "done").await;
+    assert_eq!(deployed(&env).await, Some(second.clone()));
+
+    // 3. somebody deploys after the plan was written: refused, and theirs stays
+    let (id, _) = env.ask("again").await.unwrap();
+    let doc = env.wait_state(&id, "awaiting_approval").await;
+    let planned = get(&plan_step(&doc, 0), "def").clone();
+    let theirs = with(other.clone(), "version", Value::UInt(3));
+    let proofs = BTreeMap::from([(P1_SET.to_owned(), own(P1_SET))]);
+    human
+        .invoke_one(
+            FLOWS,
+            "deploy",
+            wyrm_client::deploy_args(theirs.clone(), &proofs),
+        )
+        .await
+        .unwrap();
+    let e = env
+        .task_action(&human, &id, "approve", approve(&planned))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("changed since the plan"), "{e}");
+    assert_eq!(deployed(&env).await, Some(theirs));
+    env.task_action(&human, &id, "reject", Value::Map(BTreeMap::new()))
+        .await
+        .unwrap();
+
+    // 4. removed and made again up to the same version: not the same flow
+    let (id, _) = env.ask("again").await.unwrap();
+    let doc = env.wait_state(&id, "awaiting_approval").await;
+    let planned = get(&plan_step(&doc, 0), "def").clone();
+    human
+        .invoke_one(
+            &format!("{FLOWS}/copy"),
+            "remove",
+            Value::Map(BTreeMap::new()),
+        )
+        .await
+        .unwrap();
+    for version in [1, 2, 3] {
+        let d = with(def.clone(), "version", Value::UInt(version));
+        human
+            .invoke_one(
+                FLOWS,
+                "deploy",
+                wyrm_client::deploy_args(d, &BTreeMap::from([(P1_SET.to_owned(), own(P1_SET))])),
+            )
+            .await
+            .unwrap();
+    }
+    let e = env
+        .task_action(&human, &id, "approve", approve(&planned))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("changed since the plan"), "{e}");
+    env.task_action(&human, &id, "reject", Value::Map(BTreeMap::new()))
+        .await
+        .unwrap();
+
+    // 5. an earlier version is brought back as a new one, with its definition shown
+    let (id, _) = env.ask("bring version 1 back").await.unwrap();
+    let doc = env.wait_state(&id, "awaiting_approval").await;
+    let step = plan_step(&doc, 0);
+    assert_eq!(get(get(&step, "proposal"), "restores"), &Value::UInt(1));
+    let back = get(&step, "def").clone();
+    assert_eq!(back, with(def, "version", Value::UInt(4)));
+    env.task_action(&human, &id, "approve", approve(&back))
+        .await
+        .unwrap();
+    env.wait_state(&id, "done").await;
+    assert_eq!(deployed(&env).await, Some(back));
+    engine.stop().await;
+    env.stop().await;
+}
+
+/// What the model is told of flows, and what it may not propose.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flow_outside_the_prefixes_or_past_the_step_is_not_proposed() {
+    let ask = |id: &'static str, input: Json| (id, "propose", with_op(input));
+    let raw = json!({"op": "invoke", "path": "dataflows", "action": "deploy", "args": {"def": copy_flow("downstream/mock/p1")}});
+    let mut wide = copy_flow("downstream/mock/p1");
+    wide["nodes"]["src"]["key"] = json!("downstream/**");
+    let mut below = copy_flow("wy/d/downstream/mock/~act/x");
+    below["permissions"]["maxperm"] = json!("config");
+    below["nodes"]["out"] =
+        json!({"type": "invoke", "path": "wy/d/downstream/mock", "action": "x"});
+    below["edges"] = json!([["src.out", "out.in"]]);
+    let mut broken = copy_flow("downstream/mock/p1");
+    broken["edges"] = json!([["src.nope", "out.in"]]);
+    let mut foreign = copy_flow("downstream/mock/p1");
+    foreign["id"] = json!("other");
+    let script = vec![
+        tool_use(&[
+            ("raw", "propose", raw),
+            (
+                "roll",
+                "propose",
+                json!({"op": "invoke", "path": "dataflows/copy", "action": "rollback", "args": {"version": 1}}),
+            ),
+            ask("target", json!({"def": copy_flow("downstream/plc/p1")})),
+            ask("below", json!({"def": below})),
+            ask("source", json!({"def": wide})),
+            ask("broken", json!({"def": broken})),
+            ask("foreign", json!({"def": foreign})),
+            ask(
+                "path",
+                json!({"def": copy_flow("downstream/mock/p1"), "path": "dataflows/copy/x"}),
+            ),
+            ask("none", json!({"path": "dataflows/copy", "version": 7})),
+            ask("good", json!({"def": copy_flow("downstream/mock/p1")})),
+            ask("twice", json!({"def": copy_flow("downstream/mock/p1")})),
+            (
+                "stop",
+                "propose",
+                json!({"op": "invoke", "path": "dataflows/copy", "action": "stop"}),
+            ),
+            ("names", "node_types", json!({})),
+            (
+                "entry",
+                "node_types",
+                json!({"types": ["subscribe", "nope"]}),
+            ),
+            (
+                "check",
+                "flow_validate",
+                json!({"def": copy_flow("downstream/mock/p1")}),
+            ),
+        ]),
+        end("Plan."),
+    ];
+    let env = Env::start(params(&["downstream/mock", "dataflows/copy"]), script).await;
+    let engine = spawn_engine(&env.session, "refused-flows", &["dataflows/copy"]).await;
+    let (id, _) = env.ask("copy p0 to p1").await.unwrap();
+    let doc = env.wait_state(&id, "awaiting_approval").await;
+    let seen = env.llm.seen();
+    let said = |id: &str| result_for(&seen, id).to_string();
+    for (id, want) in [
+        ("raw", "op=deploy"),
+        ("roll", "op=deploy"),
+        ("target", "the agent may not"),
+        ("below", "a site below"),
+        ("source", "the agent may not"),
+        ("broken", "does not compile"),
+        ("foreign", "outside allowed_prefixes"),
+        ("path", "the definition is of"),
+        ("none", "dataflows/copy"),
+        ("twice", "step 1 deploys this flow already"),
+        ("names", "subscribe"),
+        ("entry", "nope"),
+        ("check", "targets"),
+    ] {
+        assert!(said(id).contains(want), "{id}: {}", said(id));
+    }
+    assert_eq!(plan_len(&doc), 2, "{doc:?}");
+    // the flow is not there yet: its `stop` is planned at the level it will ask for
+    let stop = plan_step(&doc, 1);
+    assert_eq!(field(&stop, "level").as_deref(), Some("config"));
+    assert_eq!(items(&stop, "after"), [Value::UInt(1)]);
+    engine.stop().await;
+    env.stop().await;
+}
+
+/// Review 2026-12-23: an agent of one flow reads that flow alone, by its tools and by its key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_of_one_flow_reads_no_other() {
+    let of_other = [
+        ("def", "flow_get", json!({"id": "other"})),
+        ("meta", "node_meta", json!({"path": "dataflows/other"})),
+        ("list", "tree_list", json!({"path": "dataflows"})),
+        ("keys", "tree_resolve", json!({"path": "dataflows"})),
+        (
+            "value",
+            "value_get",
+            json!({"paths": ["dataflows/other", "dataflows/other/x"]}),
+        ),
+        (
+            "expect",
+            "propose",
+            json!({"op": "expect", "path": "dataflows/other"}),
+        ),
+    ];
+    let mut calls = of_other.to_vec();
+    calls.push((
+        "check",
+        "flow_validate",
+        json!({"def": copy_flow("downstream/mock/p1")}),
+    ));
+    calls.push(("names", "node_types", json!({})));
+    let script = vec![tool_use(&calls), end("Read.")];
+    let prefixes = ["downstream/mock", "dataflows/copy"];
+    let env = Env::start(params(&prefixes), script).await;
+    let engine = spawn_engine(&env.session, "one-flow", &prefixes).await;
+    let flows = format!("wy/{SITE}/dataflows");
+    let human = env.human(Perm::Config);
+    let mut secret = copy_flow("downstream/mock/p1");
+    secret["id"] = json!("other");
+    secret["description"] = json!("the secret recipe");
+    secret["nodes"] = json!({"src": {"type": "number", "value": 4711}});
+    secret["edges"] = json!([]);
+    human
+        .invoke_one(
+            &flows,
+            "deploy",
+            wyrm_client::deploy_args(
+                wyrm_mcp::json::json_to_value(&secret).unwrap(),
+                &BTreeMap::new(),
+            ),
+        )
+        .await
+        .unwrap();
+
+    let (id, _) = env.ask("what do the flows do?").await.unwrap();
+    env.wait_state(&id, "done").await;
+    let seen = env.llm.seen();
+    for (id, ..) in &of_other {
+        let said = result_for(&seen, id).to_string();
+        assert!(said.contains("outside allowed_prefixes"), "{id}: {said}");
+        assert!(!said.contains("4711") && !said.contains("recipe"), "{said}");
+    }
+    for (id, want) in [("check", "targets"), ("names", "subscribe")] {
+        let said = result_for(&seen, id).to_string();
+        assert!(said.contains(want), "{id}: {said}");
+        assert!(!said.contains("other"), "no stored flow in it: {said}");
+    }
+
+    // its own tokens reach no more than the engine trusts them with
+    let allowed: Vec<String> = prefixes.iter().map(|p| format!("wy/{SITE}/{p}")).collect();
+    let key = ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED);
+    let own = wyrm_link_agent::service_tokens(key, SITE, "agent", &allowed);
+    for (key, signs) in [
+        ("~act/validate", true),
+        ("~act/node_types", true),
+        ("copy/~act/history", true),
+        ("other/~act/history", false),
+        ("other/~act/watch", false),
+        ("other/~def", false),
+        ("~act/deploy", false),
+        ("~act/preview", false),
+        ("~act/get_block", false),
+        ("~act/list_blocks", false),
+    ] {
+        assert_eq!(
+            own.token(&format!("{flows}/{key}")).is_some(),
+            signs,
+            "{key}"
+        );
+    }
+    engine.stop().await;
+    env.stop().await;
+}
+
+fn with_op(mut input: Json) -> Json {
+    input["op"] = json!("deploy");
+    input
+}
+
+/// One token for every request.
+struct Fixed(Vec<u8>);
+
+impl TokenSource for Fixed {
+    fn token(&self, _key: &str) -> Option<Vec<u8>> {
+        Some(self.0.clone())
+    }
+}
+
+/// Review 2026-12-23: a flow must not read for the agent what the agent may not read itself.
+/// Where `downstream` as a whole is allowed, a pattern can hold the agent's own subtree (its
+/// task records), in every form a source has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flow_reads_nothing_of_the_agents_own_subtree() {
+    let reads = |node: Json| json!({"id": "peek", "nodes": {"r": node}, "edges": []});
+    let sub = |key: &str| json!({"type": "subscribe", "key": key});
+    let mut inner = reads(json!({"type": "block:peek"}));
+    inner["blocks"] = json!({"peek": {"inputs": [], "outputs": [], "nodes": {"r": sub("downstream/*/tasks/*")}, "edges": []}});
+    let mut each = inner.clone();
+    each["nodes"]["r"] = json!({"type": "block:peek", "each": {"items": ["a", "b"]}});
+    let mut repeat = inner.clone();
+    repeat["nodes"]["r"] = json!({"type": "repeat", "block": "peek"});
+    let cases = vec![
+        ("key", reads(sub("downstream/agent/tasks/t1"))),
+        ("pattern", reads(sub("downstream/**"))),
+        ("star", reads(sub("downstream/*/tasks/*"))),
+        (
+            "scope",
+            reads(json!({"type": "subscribe", "key_scope": "downstream/**"})),
+        ),
+        (
+            "live",
+            reads(json!({"type": "liveliness", "key": "downstream/*"})),
+        ),
+        (
+            "value",
+            reads(json!({"type": "load_value", "key_scope": "downstream/**"})),
+        ),
+        (
+            "history",
+            reads(json!({"type": "load_history", "key_scope": "downstream/*/tasks/*"})),
+        ),
+        (
+            "node",
+            reads(json!({"type": "get_node", "key_scope": "downstream/**"})),
+        ),
+        // the node is allowed, the children it lists are not
+        (
+            "list",
+            reads(json!({"type": "list_children", "path": "downstream"})),
+        ),
+        ("block", inner),
+        ("each", each),
+        ("repeat", repeat),
+    ];
+    let ids: Vec<&'static str> = cases.iter().map(|(id, _)| *id).collect();
+    let calls: Vec<_> = cases
+        .into_iter()
+        .map(|(id, def)| (id, "propose", with_op(json!({"def": def}))))
+        .collect();
+    let script = vec![tool_use(&calls), end("Nothing.")];
+    let env = Env::start(params(&["downstream", "dataflows"]), script).await;
+    let engine = spawn_engine(&env.session, "own-flows", &["dataflows"]).await;
+    let (id, _) = env.ask("look at the agent").await.unwrap();
+    let seen = env.llm.seen();
+    for call in ids {
+        let said = result_for(&seen, call).to_string();
+        assert!(
+            said.contains("reads or commands a node the agent may not"),
+            "{call}: {said}"
+        );
+    }
+    assert_eq!(plan_len(&env.doc(&id).await), 0);
+    engine.stop().await;
     env.stop().await;
 }

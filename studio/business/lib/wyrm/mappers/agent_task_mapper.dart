@@ -42,7 +42,8 @@ wc.TaskRow _wireRow(TaskRow r) =>
 /// said about it (number, level, check, reason, result). A secret argument
 /// (`PlanStep.secret`), and any argument of a step whose schema is not
 /// known ([withheld]), is never written: `secrets_left_out` names it, and
-/// the person adds it before the plan is run.
+/// the person adds it before the plan is run. A `deploy` is written as the
+/// `invoke` it is for that command: the gateway adds the proofs.
 Map<String, Object?> planFile(AgentTask t) => {
   'about': t.ask,
   if (secretsLeftOut(t) case final left when left.isNotEmpty)
@@ -58,6 +59,11 @@ Map<String, Object?> planFile(AgentTask t) => {
             for (final e in s.args.entries)
               if (!withheld(s).contains(e.key)) e.key: e.value,
           },
+        },
+        StepKind.deploy => {
+          'invoke': s.key,
+          'action': 'deploy',
+          'args': {'def': s.flow?.def.unlock ?? const <String, Object?>{}},
         },
         StepKind.wait => {'wait': s.key, 'timeout_s': s.seconds ?? 10},
         StepKind.expect => {

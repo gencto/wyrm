@@ -18,6 +18,10 @@ enum NoticeKind {
   /// arguments in `StudioNotice.leftOut`.
   planSaved,
 
+  /// A flow the assistant proposed was not opened: the flow changed since
+  /// (`StudioNotice.path`: its id), and the editor shows the deployed one.
+  proposalOutdated,
+
   /// The answer of a node's action was saved as a file
   /// (`StudioNotice.path`).
   answerSaved,

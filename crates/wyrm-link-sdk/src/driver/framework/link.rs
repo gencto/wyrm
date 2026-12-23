@@ -60,17 +60,7 @@ impl Core {
         // they were made on; new bootstrap params win over them.
         let persist = Persist::open(&ctx, &tree.0);
         let source = persist.as_ref().and_then(Persist::load).unwrap_or(tree.0);
-        let mut top = map_of(&source);
-        // Default: always poll; only an explicit `false` gates on subscribers.
-        let poll_unsubscribed = on_unless_false(&mut top, "poll_unsubscribed");
-        let conns_raw = take(&mut top, "connections")
-            .map(|v| map_of(&v))
-            .unwrap_or_default();
-        if let Some(k) = top.keys().next() {
-            return Err(LinkError::invalid_parameter(format!(
-                "params.{k}: unknown field"
-            )));
-        }
+        let (poll_unsubscribed, conns_raw) = root(&source)?;
         let mut fw = Core {
             drv,
             ctx,
