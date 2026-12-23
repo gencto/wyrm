@@ -259,6 +259,32 @@ void main() {
       },
     );
 
+    test('the unit of a key let go meanwhile is not kept', () async {
+      const key = 'wy/s/downstream/plc/boiler/t';
+      api
+        ..metas[key] = NodeMeta(unit: const TText('bar'))
+        ..metaDelay = const Duration(milliseconds: 20);
+      await ask('subscribe', {
+        'keys': [key],
+      });
+      await ask('unsubscribe', {
+        'keys': [key],
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      // The answer came for a key nobody follows: it is forgotten, so the
+      // key is asked about again when it is followed again.
+      api
+        ..metas[key] = NodeMeta(unit: const TText('kPa'))
+        ..initial[key] = [_sample(2)];
+      await ask('subscribe', {
+        'keys': [key],
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await pumpEventQueue();
+      expect(api.calls.where((c) => c.op == 'meta'), hasLength(2));
+      expect(values()[key], containsPair('unit', 'kPa'));
+    });
+
     test('a page off the screen gets no values until it is back', () async {
       const key = 'wy/s/downstream/plc/boiler/t';
       await ask('subscribe', {

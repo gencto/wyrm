@@ -294,13 +294,19 @@ final class ArtifactHost {
     if (_metas.containsKey(key)) {
       return;
     }
+    final ViewMeta meta;
     try {
-      _metas[key] = viewMetaOf(await _api.meta(key));
+      meta = viewMetaOf(await _api.meta(key));
     } on Object catch (e) {
       // The value says what is wrong with the key.
       _log.fine('meta $key: ${e.runtimeType}');
       return;
     }
+    // Let go meanwhile: nothing of the key is kept.
+    if (!_open || !_subs.containsKey(key)) {
+      return;
+    }
+    _metas[key] = meta;
     if (_values.containsKey(key)) {
       _mark(key);
     }
