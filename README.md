@@ -17,9 +17,9 @@ Flutter app, is the desktop window onto one broker or a chain of them.
 nodes, and it is kin to the dragon on Zenoh's logo.
 
 > **Status: before 1.0 (version 0.4.1).** The protocol (`spec/` 0.2.50) and the
-> broker are tested on every commit (unit, fixture and end-to-end tests). Every
-> protocol link is tested against its own simulator. No link has been checked
-> against a real device yet ([ADR 0029](docs/adr/0029-delegated-decisions.md),
+> broker are tested on every commit (unit, fixture and end-to-end tests). Protocol links
+> are tested against simulators; so far only the MikroTik link has also run
+> against a real device ([ADR 0029](docs/adr/0029-delegated-decisions.md),
 > decision 5). Expect changes.
 
 ## What you get
@@ -31,10 +31,12 @@ nodes, and it is kin to the dragon on Zenoh's logo.
 - Broker storage `storage/**` for folders and typed values people create.
 
 **Links (connectors)**
-- Protocols: Modbus TCP/RTU (master and slave), BACnet/IP, KNX (KNXnet/IP), OPC UA, Siemens S7, SNMP v2c/v3, MQTT and Sparkplug B, HTTP/REST JSON, Prometheus/OpenMetrics.
+- Automation: Modbus TCP/RTU (master and slave), BACnet/IP, KNX (KNXnet/IP), OPC UA (client and server), Siemens S7, EtherNet/IP, CAN with J1939 and CANopen.
+- Energy and metering: DNP3, IEC 60870-5-104 and -101, DLMS/COSEM, wired and wireless M-Bus.
+- IT and IoT: MQTT with Sparkplug B, LoRaWAN network servers, SNMP v2c/v3, MikroTik RouterOS, HTTP/REST JSON, Prometheus/OpenMetrics.
 - File stores: S3 and compatible stores, Google Drive, WebDAV, a local directory.
 - History sync to PostgreSQL/TimescaleDB, MySQL/MariaDB, MongoDB, InfluxDB and DynamoDB.
-- Messengers: Telegram (paired users can read and set points from a chat) and Slack.
+- Messengers: Telegram (paired users can read and set points from a chat), Slack, Microsoft Teams, email and webhooks.
 - Three ways to run a link: embedded, as a process, or as a sandboxed WebAssembly component. Links install while the broker runs: from the official list, a zip, a URL, Git or a `.wasm` file ([links](docs/links.md)).
 
 **Logic and data**
@@ -129,19 +131,29 @@ To use Studio with this broker:
 
 ### Platforms
 
-The `wyrmd` release workflow ([`packaging/wyrmd`](packaging/wyrmd/README.md)) builds static Linux binaries for x86-64, ARM64, 32-bit ARMv7 and ARMv6 (with VFP), and macOS binaries for Apple silicon and Intel. No release is published yet: build from source until then. On 32-bit ARM, WASM links and the `wasm` flow node run on an interpreter, about 10 times slower than on the other targets. Windows and RISC-V 64 are not targets yet (packaging/wyrmd/README.md says why).
+The `wyrmd` release workflow ([`packaging/wyrmd`](packaging/wyrmd/README.md)) builds static Linux binaries for x86-64, ARM64, 32-bit ARMv7 and ARMv6 (with VFP), and macOS binaries for Apple silicon and Intel. No binary release of `wyrmd` is published yet: use the container images or a board image, or build from source. On 32-bit ARM, WASM links and the `wasm` flow node run on an interpreter, about 10 times slower than on the other targets. Windows and RISC-V 64 are not targets yet (packaging/wyrmd/README.md says why).
 
 ### Containers
 
-[`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6: static binaries (glibc linked in, ADR 0055), no shell, a non-root user. A `docker-v<version>` tag publishes them on Docker Hub as `genctouk/wyrmd`, `genctouk/wyrm-link-<name>`, `genctouk/wyrm-sim-<name>` and `genctouk/wyrm-tools`. No release is published yet: build them here until then.
+[`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6: static binaries (glibc linked in, ADR 0055), no shell, a non-root user. A `docker-v<version>` tag publishes them on [Docker Hub](https://hub.docker.com/u/genctouk) as `genctouk/wyrmd`, `genctouk/wyrm-link-<name>`, `genctouk/wyrm-sim-<name>` and `genctouk/wyrm-tools`.
+
+```sh
+docker pull genctouk/wyrmd:0.4.1
+```
+
+To build them from the source instead:
 
 ```sh
 docker compose -f deploy/docker/compose.yaml up -d --build
 ```
 
+### Board images
+
+An `images-v*` release holds OpenWrt images with the broker inside for Raspberry Pi 4 and 5 and Banana Pi BPI-R4. The [install page](https://wyrm.gencto.uk/install/) puts your site name, links and network into one in the browser ([operations](docs/operations.md), "Board images"). They boot in QEMU; none has run on a real board yet.
+
 ## Official links
 
-Each `links-v*` release on GitHub holds every official link as a package: WASM, and process binaries for linux-x86_64, linux-aarch64 and macos-aarch64 (from the next release also linux-armv7, linux-armv6 and macos-x86_64). The release `links-index` holds the index. To get the official list in Studio's install wizard and in `install_repo`, set `packages.repository: "official"` in `wyrmd.json5`. The broker then checks the SHA-256 of every package. The manifest is [`links/official.json`](links/official.json); [links.md §12a](docs/links.md) describes the release.
+Each `links-v*` release on GitHub holds every official link as a package: WASM, and process binaries for Linux (x86_64, aarch64, armv7, armv6) and macOS (aarch64, x86_64). The release `links-index` holds the index. To get the official list in Studio's install wizard and in `install_repo`, set `packages.repository: "official"` in `wyrmd.json5`. The broker then checks the SHA-256 of every package. The manifest is [`links/official.json`](links/official.json); [links.md §12a](docs/links.md) describes the release.
 
 ## Repository
 
@@ -182,7 +194,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-- `spec/` is normative. A change there needs four more steps: update `spec/fixtures/gen.py`, regenerate the 28 fixtures, make every SDK's fixture test pass, and add a line to `spec/CHANGELOG.md`.
+- `spec/` is normative. A change there needs four more steps: update `spec/fixtures/gen.py`, regenerate the 30 fixtures, make every SDK's fixture test pass, and add a line to `spec/CHANGELOG.md`.
 - A decision goes into `docs/adr/`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the code rules (wire enums, QoS, logging, drivers).
 - Zenoh is pinned to an exact version, now 1.10.2. The MSRV is Rust 1.97 (wasmtime 51).
