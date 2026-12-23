@@ -1752,7 +1752,7 @@ impl Admin {
     /// version after an update that did not go on.
     async fn start_again(&self, links: &[LinkDef], sub: &str) {
         for l in links {
-            let _ = self.start_link(&l.id, sub).await;
+            let _ = self.resume_link(&l.id, sub).await;
         }
     }
 
@@ -1924,10 +1924,15 @@ impl Admin {
         }
         // The check goes on by itself, with the package still this update's.
         claim.checking();
+        let stopped_by_operator = ctl.registry().stopped.clone();
         let mut plan = UpdatePlan {
             name: name.clone(),
             report,
-            links: before,
+            // a link an operator stopped is not expected back
+            links: before
+                .into_iter()
+                .filter(|l| !stopped_by_operator.contains(&l.id))
+                .collect(),
             auto_rollback_s: opts.auto_rollback_s,
             hot,
             sub: sub.to_owned(),
@@ -2170,14 +2175,14 @@ impl Admin {
                 // still on the new version: its links start again
                 ctl.clear_rollback(name);
                 for l in &links {
-                    let _ = self.start_link(&l.id, sub).await;
+                    let _ = self.resume_link(&l.id, sub).await;
                 }
                 return Err(e);
             }
         };
         let mut problems = done.problems;
         for l in links.iter().filter(|l| !done.held.contains(&l.id)) {
-            if let Err(e) = self.start_link(&l.id, sub).await {
+            if let Err(e) = self.resume_link(&l.id, sub).await {
                 problems.push(format!("{}: not started ({})", l.id, e.message));
             }
         }

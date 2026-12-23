@@ -275,6 +275,8 @@ type it cannot take) does not stop the link (security review HS-1, ADR 0031):
 3. It confirms the batch, so the cursor moves past the skipped rows.
 4. When the very first rows since the link started are all refused, the link
    stops as `failed` instead: the database refuses everything, not one row.
+   Link params that do not do (no `sink`, an unknown field) are `failed` too, with the
+   reason in `error`, until you edit them.
 
 CAUTION: a skipped row is not sent again. Read `rows_refused` and `error`
 after a change of schema or of a point's type.

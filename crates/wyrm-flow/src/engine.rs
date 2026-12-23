@@ -1046,6 +1046,52 @@ pub fn command_targets(raw: &Value, site: &str) -> Result<Vec<String>, def::DefE
     Ok(targets(&def, site))
 }
 
+/// What a definition is and reaches, counted from the definition as it runs: custom blocks,
+/// repeats and `each` copies inlined. One reading for everyone who decides by it: `validate`,
+/// and the gateway that signs a deploy (ADR 0049, amendment 2026-12-23).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reach {
+    pub id: String,
+    pub version: u64,
+    /// The blocks the author placed (an instance is one).
+    pub blocks: u64,
+    /// Each command target once, with the level its deployer proves ([`target_level`]).
+    pub targets: BTreeMap<String, Perm>,
+    /// Every key expression it reads: static keys, the scopes of keys that come from a port,
+    /// and `<key>/*` where a node lists children.
+    pub sources: std::collections::BTreeSet<String>,
+}
+
+/// The [`Reach`] of `raw` on `site`.
+pub fn reach(raw: &Value, site: &str) -> Result<Reach, def::DefError> {
+    Ok(reach_of(&def::parse(raw)?, site))
+}
+
+fn reach_of(def: &FlowDef, site: &str) -> Reach {
+    let mut sources = std::collections::BTreeSet::new();
+    for r in crate::scope::reads(def) {
+        let full = crate::scope::full_key(site, &r.key);
+        if r.children {
+            let below = crate::scope::children_of(&full).unwrap_or_else(|| format!("{full}/*"));
+            sources.insert(below);
+        }
+        sources.insert(full);
+    }
+    Reach {
+        id: def.id.clone(),
+        version: def.version,
+        blocks: crate::decode::blocks_of(&def.raw),
+        targets: targets(def, site)
+            .into_iter()
+            .map(|t| {
+                let level = target_level(&t, site);
+                (t, level)
+            })
+            .collect(),
+        sources,
+    }
+}
+
 /// The engine reads through the broker's own session, which no ACL sees: a `subscribe` or
 /// `liveliness` source may name only keys under this site's `downstream/`, `dataflows/` or
 /// `storage/`, never `sys/`, `pub/`, `upstream/` or another site (security review FLOW-1: a
@@ -1855,6 +1901,7 @@ fn proves_targets(
     ];
     let sub = who.claims.as_ref().map(|c| c.sub.as_str());
     let mut signer: Option<VerifyingKey> = None;
+    let bound = wyrm_client::proof_binding(raw);
     // one proof per target key: two blocks with one target share it (a token is taken once)
     let unique: std::collections::BTreeSet<String> = targets(&def, site).into_iter().collect();
     for t in unique {
@@ -1878,6 +1925,7 @@ fn proves_targets(
                 .verifier
                 .verify(tok, ke, None, now)
                 .map_err(|_| denied("proof rejected"))?;
+            for_this_def(&claims, &bound).map_err(denied)?;
             if sub != Some(claims.sub.as_str()) || perm < needed {
                 return Err(denied(&format!(
                     "proof does not give the deployer {}",
@@ -1896,6 +1944,7 @@ fn proves_targets(
             .verifier
             .verify_on_site(tok, ke, d, now)
             .map_err(|e| denied(&format!("proof rejected: {}", e.reason())))?;
+        for_this_def(&claims, &bound).map_err(denied)?;
         let same = sub.is_some_and(|s| claims.sub == s || claims.sub == format!("{s}@{site}"));
         if scopes.is_some() || !same || perm < needed {
             return Err(denied(&format!(
@@ -1922,6 +1971,18 @@ struct ProofTrust<'a> {
     verifier: &'a Verifier,
     own_keys: &'a [VerifyingKey],
     below: &'a [String],
+}
+
+/// A proof bound to arguments (claim `args`) proves this definition only ([`wyrm_client::proof_binding`]):
+/// one bound to another definition, or to a command, is no proof here.
+fn for_this_def(
+    claims: &wyrm_core::ptok::PtokClaims,
+    bound: &[u8; 32],
+) -> Result<(), &'static str> {
+    match &claims.args {
+        Some(h) if h[..] != bound[..] => Err("the proof is bound to another definition"),
+        _ => Ok(()),
+    }
 }
 
 /// The key of `keys` whose signature `tok` carries.
@@ -2072,7 +2133,29 @@ fn block_rows(host: &FlowHost) -> Vec<Value> {
     rows
 }
 
-/// `validate`: whether `def` compiles, and why not.
+/// The [`Reach`] of a definition in the answer of `validate` (spec 06 0.2.52): `blocks`,
+/// `targets` `[{key, level}]`, `sources` `[<key expression>]`.
+fn reach_value(def: &FlowDef, site: &str) -> [(String, Value); 3] {
+    let reach = reach_of(def, site);
+    let targets = reach
+        .targets
+        .into_iter()
+        .map(|(key, level)| {
+            Value::Map(BTreeMap::from([
+                ("key".to_owned(), Value::Str(key)),
+                ("level".to_owned(), Value::from(level.name())),
+            ]))
+        })
+        .collect();
+    let sources = reach.sources.into_iter().map(Value::Str).collect();
+    [
+        ("blocks".to_owned(), Value::UInt(reach.blocks)),
+        ("targets".to_owned(), Value::Array(targets)),
+        ("sources".to_owned(), Value::Array(sources)),
+    ]
+}
+
+/// `validate`: whether `def` compiles, and why not; what it commands and reads when it does.
 fn validate(host: &FlowHost, args: actions::Validate) -> BTreeMap<String, Value> {
     let mut m = BTreeMap::new();
     match compile(
@@ -2081,8 +2164,9 @@ fn validate(host: &FlowHost, args: actions::Validate) -> BTreeMap<String, Value>
         &host.site,
         &host.below_sites(),
     ) {
-        Ok(_) => {
+        Ok((def, _)) => {
             m.insert("ok".into(), Value::Bool(true));
+            m.extend(reach_value(&def, &host.site));
         }
         Err(e) => {
             m.insert("ok".into(), Value::Bool(false));
@@ -2973,6 +3057,24 @@ mod tests {
         assert!(refused(&up, tok(&gateway, "d", "user:u@top", Perm::Config))
             .message
             .contains("only a deployer of this site"));
+        // a proof bound to a definition (claim `args`) proves that one only
+        let bound = |def: &Value| {
+            SigningTokens::new(gateway.clone(), "d")
+                .subject("user:u@s")
+                .grants(vec![Grant {
+                    k: "wy/**".into(),
+                    p: Perm::Config,
+                }])
+                .max(Perm::Config)
+                .bound_to(wyrm_client::proof_binding(def))
+                .token(t)
+                .unwrap()
+        };
+        let args = proof_args(&[(t, bound(&def))]);
+        assert!(proves_targets(&def, Some(&args), &user, "s", &trust).is_ok());
+        assert!(refused(&user, bound(&Value::Null))
+            .message
+            .contains("another definition"));
         // no proof at all
         let e = proves_targets(&def, Some(&proof_args(&[])), &user, "s", &trust).unwrap_err();
         assert!(e.message.contains("no proof"), "{e}");

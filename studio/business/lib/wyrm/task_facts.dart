@@ -55,7 +55,10 @@ extension TaskFacts on AgentTask {
   /// changed something.
   String? get changedNode => plan
       .where((s) => s.result?.status == StepStatus.ok && s.kind.changes)
-      .map((s) => s.key)
+      .map((s) => switch (s.flow) {
+        final f? => '${s.key}/${f.id}',
+        null => s.key,
+      })
       .lastOrNull;
 
   /// The plan waits to be approved and no task took its place.

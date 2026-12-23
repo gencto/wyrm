@@ -58,6 +58,8 @@ tokio::task_local! {
     static SECRETS: SecretStore;
     /// Where each secret may be sent (see [`Bindings`]).
     static BINDINGS: Bindings;
+    /// Set while params are only checked, with no link and so no secrets ([`Mqtt::check_tree`]).
+    static OFFLINE: ();
 }
 
 /// Where a password goes: host, port, tls, CA file, CA PEM (the same
@@ -289,6 +291,9 @@ impl Params for Conn {
                     "tls",
                     "a password is never sent in plaintext to a non-loopback host",
                 ));
+            }
+            if OFFLINE.try_with(|()| ()).is_ok() {
+                return Ok(c);
             }
             let dest = (
                 c.host.clone(),
@@ -1032,6 +1037,14 @@ pub struct Mqtt {
     inner: Framework<MqttDriver>,
     secrets: SecretStore,
     bindings: Bindings,
+}
+
+impl Mqtt {
+    /// What is wrong in the link's params, without starting it ([`Framework::check_tree`]).
+    /// Of an `auth_ref` only its form is checked: the running link alone holds the secret.
+    pub fn check_tree(params: &Value) -> wyrm_link_sdk::Result<Vec<String>> {
+        OFFLINE.sync_scope((), || Framework::<MqttDriver>::check_tree(params))
+    }
 }
 
 impl Link for Mqtt {

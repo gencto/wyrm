@@ -9,7 +9,8 @@ import '../frames/harness.dart';
 
 /// Boards *Assistant*, *AssistantRun*, *AssistantDone*, *AssistantFailed*:
 /// a task that waits for approval, the same task after a refused approval,
-/// a step with the model's words and a fix, its run, how it ended (with the
+/// a step with the model's words and a fix, a step that deploys a flow, its
+/// run, how it ended (with the
 /// review and the ways out, or while the model reviews), *Same for more
 /// units?*, and a replaced plan.
 void main() {
@@ -105,6 +106,7 @@ void main() {
 
   for (final (name, height, board) in [
     ('assistant_fix', 1400.0, assistantFix),
+    ('assistant_deploy', 1000.0, assistantDeploy),
     ('assistant_more', 1100.0, assistantMore),
     ('assistant_replaced', 940.0, assistantReplaced),
     ('assistant_reviewing', 940.0, () => assistantFailed(reviewing: true)),

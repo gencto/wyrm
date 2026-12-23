@@ -215,6 +215,71 @@ void main() {
       expect((p[4].node, p[4].seconds), (null, 2.0));
     });
 
+    test('a deploy step carries its definition and what it reaches', () {
+      final def = VMap({'id': const VStr('co2'), 'version': const VInt(4)});
+      final step = {
+        'n': const VInt(1),
+        'deploy': const VStr('wy/s/dataflows'),
+        'def': def,
+        'proposal': VMap({
+          'kind': const VStr('flow'),
+          'id': const VStr('co2'),
+          'change': const VStr('changed'),
+          'base': VMap({'version': const VInt(3), 'sha256': const VStr('ab')}),
+          'blocks': const VInt(2),
+          'targets': VArray([
+            VMap({
+              'key': const VStr('$_node/~set'),
+              'level': const VStr('write'),
+            }),
+          ]),
+          'sources': VArray([const VStr('wy/s/downstream/m/**')]),
+        }),
+        'level': const VStr('config'),
+        'approval': const VBool(true),
+      };
+      final s = AgentPlanStep.fromValue(VMap(step));
+      expect(
+        (s.kind, s.node, s.def),
+        (AgentStepKind.deploy, 'wy/s/dataflows', def),
+      );
+      expect(
+        s.flow,
+        const AgentFlowProposal(
+          id: 'co2',
+          base: 3,
+          blocks: 2,
+          targets: [AgentFlowTarget(key: '$_node/~set', level: Perm.write)],
+          sources: ['wy/s/downstream/m/**'],
+        ),
+      );
+      // what is shown is hashed: another target is another plan
+      expect(
+        planHash(VArray([VMap(step)])),
+        isNot(
+          planHash(
+            VArray([
+              VMap({...step}..remove('proposal')),
+            ]),
+          ),
+        ),
+      );
+      // a deploy that does not say what it is does not read
+      expect(
+        () => AgentPlanStep.fromValue(VMap({...step}..remove('proposal'))),
+        throwsA(_decodeError('AgentPlanStep.proposal')),
+      );
+      expect(
+        () => AgentPlanStep.fromValue(
+          VMap({
+            ...step,
+            'proposal': VMap({'kind': const VStr('view')}),
+          }),
+        ),
+        throwsA(_decodeError('AgentPlanStep.proposal.kind')),
+      );
+    });
+
     test('optional fields may be absent; required ones may not', () {
       final minimal = VMap({
         'state': const VStr('done'),

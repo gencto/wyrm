@@ -1,34 +1,32 @@
 # Assistant chat
 
-Boards (canvas row *Assistant*, y 9700): `AssistantAsk` (1 · it asks back), `Assistant` (2 · plan to approve, clickable: answers, ticks, Slave ID fix, Approve → run), `AssistantRun` (3), `AssistantDone` (4 · done, and do it again), `AssistantFailed` (4 · stopped), `AssistantRights` (what it may do), `AssistantDrawer` (in Explorer, about the selection, ⌘J). Broker side: **ADR 0049** (proposed). This spec replaces the "Built now" paragraph of `docs/studio.md` §7.8; the boards win for what is visible.
+Boards (canvas row *Assistant*, y 9700): `AssistantAsk` (1 · it asks back), `Assistant` (2 · plan to approve, clickable: answers, ticks, Slave ID fix, Approve → run), `AssistantRun` (3), `AssistantDone` (4 · done, and do it again), `AssistantFailed` (4 · stopped), `AssistantRights` (what it may do), `AssistantDrawer` (in Explorer, about the selection, ⌘J). Broker side: **ADR 0049**. This spec is the truth for `docs/studio.md` §7.8; the boards win for what is visible.
 
 ## 1. What is built and what differs
 
-| Board | Built now (phase 12) | Missing in Studio | Needs from the broker |
-|---|---|---|---|
-| Task list (Now / Today / Earlier, state pill per task) | `tasks/*` with live states, selection | grouping by day, `owner` and short result under the name (`done · read only`, `rejected by olena`, `failed at step 3`) | `doc` (ADR 0049 §1) for owner, result, step |
-| Conversation: ask, model lines, `read · …` chips, `nothing changed` | ask, `text`, `tool` rows as read chips, `state` rows — only for asks made in this session | the record of older tasks (from `~state.log`), the line *nothing changed* when a turn only read | §1 |
-| `ChoicesCard` (3 questions, options with detail, *Write the plan*, *Or answer in your own words*) | — | the card, the answer line *from the card* | §5 `ask_user`, `awaiting_answer`, `answer` |
-| `PlanCard` (state line, Show/Hide steps, the note about grey *why* lines) with `PlanStepCard`s (n, verb, action, key, level badge, args read-only via `param_form`, check line, *why*, tick on config steps, warning with fixes) | a note instead of the plan; closing card says what the task waits for | the whole card | §1 plan, §6 wait/expect, §8 `check`/`warn` |
-| **Approve n changes and run**, Reject, the line *Signs one token per ticked step…* | Approve disabled with the reason; Reject, Cancel work | ticks, the count in the label, Approve enabled | §2 approvals through the gateway, §3 level, §4 partial |
-| `RunCard` (n · step · result, *stops at the first step that fails*) | — | the card | §7 progress in `~val` |
-| `ResultCard` (device facts, points with values and tags, Open in Explorer, Trend, Save as a plan, *Same for more units?* rows → *Make a plan for 2 units*) | — | the card; Save as a plan (download JSON for `wyrm-agent run`); the rows table | §6 (plan format), §9 `parent` |
-| `StoppedCard` (code, what it read, three ways out with tags *1 change* / *2 changes* / *nothing*) | — | the card; each way out is a follow-up ask | §9 `parent` |
-| Composer with `@` chips and *+ from Explorer*, hint per state | text box, disabled with a reason when there is no agent | chips, the per-state hint | §9 `context` |
-| What it may do: This task facts, What it read, Who approves (3 modes), prefixes as chips with *+ prefix*, Model, Today, API key, Sent to | `cfg` keys as facts, reads of this session | modes as a picker, prefix chips (edit = `sys/links/<id>` edit params, config), *Today* with used / budget, *set / not set* | §10 `budget_used_today`, `secrets` |
-| Explorer drawer (⌘J): ask about the selection, *What I found* rows, mini timeline, audit line, suggested step, *Approve and run*, *Ask ivan first* | — | the drawer | §1, §2, §9; findings: amendment 2 |
+Read against the code on 2026-12-23. The widgets are in `ui/lib/assistant/`, the decisions in `business/lib/wyrm/assistant_view.dart` and `approval.dart`, the mapping in `app/lib/mappers/assistant_{shown,mappers}.dart`, the actions in `business/lib/redux/{assistant,tasks}/actions/`.
+
+| Board | Built | Not built, or different |
+|---|---|---|
+| Task list | `task_list.dart`: *Now* and *Earlier*, a state badge per task, who asked when it was not the user, *failed at step n*, *nothing changed*, *replaced by \<id>* | No group *Today*: the record has no time to group by |
+| Conversation | `conversation.dart`: the ask, the model's lines, read chips, states, notes and errors. An older task shows its conversation from `~state.log` | — |
+| `ChoicesCard` | `choices_card.dart`: open questions as option tiles (one or several), *Write the plan*, own words in the box, answered questions as one line (*from the card: …*) | — |
+| `PlanCard` | `plan_card.dart`: state line, Show/Hide steps, per step the number, verb, action, full key, level, arguments (masked when secret), check line, *why*, warnings, the model's words apart, fixes, ticks | Arguments are lines `name value`, not a read-only `param_form` |
+| — (no board) A step that deploys a flow | `plan_card.dart` `FlowProposalVm`: §3 *Deploy step*, golden `assistant_deploy` | A flow with targets on a site below is not proposed (ADR 0049, amendment 3) |
+| Approve n changes and run, Reject | `task_card.dart`: the count of ticked steps, the reason when Approve is off, a refusal by step, Reject with a reason (`assistant_dialogs.dart`), Cancel | A task of an agent on another site than the gateway's own cannot be approved (said on the card) |
+| `RunCard` | `run_card.dart`: a row per step with its answer, how it ends or ended, the time it took | — |
+| `ResultCard` | `result_card.dart`, `more_rows_card.dart`: the keys the plan touched with their live values, *Open in Explorer*, *Trend*, *Save as a plan*, *Same for more units?* | No device facts of their own; the rows are picked, not edited, and there is no *+ Row* |
+| `StoppedCard` | `stopped_card.dart`: the step and its code, what it said, the model's review, the ways out as tiles | — |
+| Composer | `assistant_composer.dart`: a hint per state, `@` chips, *+ from Explorer* with a key picker | — |
+| What it may do | `rights_panel.dart`: the three modes, prefix chips, model, tokens of today, the API key set or not, where it is sent. Changes are staged and go through Review | — |
+| Explorer drawer (⌘J) | `assistant_drawer.dart`, `found_card.dart`: the same cards, *What I found*, the point's timeline with audit marks, the second button | §5 says what differs |
 
 Copy fix: the board's third approval mode says *Never — everything runs without a person*. The agent's `never` still asks a person for every `config` step (`ApprovalMode::Never` = like `config`). Studio says **Never — write steps run at once; config steps still wait for a person**.
 
-## 2. Order of work
-1. Read the record (`doc`, §1): task list details, old conversations, `PlanCard` read-only (no ticks, Approve still disabled).
-2. Approve through the gateway (§2–4): ticks, label count, Approve enabled, Reject with reason.
-3. Progress (§7): `RunCard`, then `ResultCard` and `StoppedCard` from the per-step results.
-4. Asking back (§5): `ChoicesCard`, state `awaiting_answer` in the pill and the list.
-5. Follow-ups and context (§9): ways out, *Make a plan for n units*, `@` chips, *+ from Explorer*.
-6. What it may do (§10) and the Explorer drawer.
-
-Each step ships when its broker part is merged; before that the board's part is not drawn (no disabled promises), except Approve, which keeps today's disabled state with its reason until step 2.
+## 2. What is next
+- Views and projects in the chat: tools that read the open project, and drafts of pages (ADR 0058, amendment 2, parts C and G).
+- A flow *draft* beside the deploy step, for a flow the person wants to change first (the same amendment). Until then *Open in the flow editor* of a deploy step gives that way.
+- Follow-ups in the same task (`docs/studio.md` §10 item 2); today a follow-up is a new task with a `parent`.
 
 ## 3. Cards
 A closed catalogue in `ui/lib/assistant/`, each a dumb widget with its own Vm (`data-driven-widgets`); the connector maps `AgentTask` + `TaskEvent`s to a list of card Vms in order. New models through `frx add-model`: `TaskQuestion {id, text, options, multiple, freeText}`, `TaskOption {id, label, detail}`, `StepResult {n, result, text, time}`; `PlanStep` gains `n`, `verb` (`set | invoke | wait | expect | sleep`), `check` (`now | at_run`), `warn`, `modelWarn`, `after`; `TaskState` gains `awaitingAnswer` and `skipped` results (`frx add-enum` / `add-field`). The suggestions of the ADR 0049 amendment: `TaskSuggestion {id, label, detail, changes, step?, rows}`, `TaskRow {key, label, detail}` (as in `wyrm_client`); `AgentTask` gains `replacedBy`, `review`, `reviewing`.
@@ -36,6 +34,7 @@ A closed catalogue in `ui/lib/assistant/`, each a dumb widget with its own Vm (`
 - **ReadTraceCard**: one chip per `tool` event, `read · <tool> <short key>`; ends with *nothing changed* when the turn proposed nothing.
 - **ChoicesCard**: per question a group of option tiles (radio, or checkboxes when `multiple`), the detail under each label, border `accent` when picked; *Write the plan* → `answer {answers}`; typing in the composer instead sends `answer` with text. After answering, the card folds into one line *from the card: …*.
 - **PlanCard**: header `Plan · n steps`, state line (`awaiting approval · checked` amber; `approved by <who> · k tokens` teal), Show/Hide steps. **PlanStepCard**: number ring (ember when it changes plant), verb chip (INVOKE ember, others grey), action, full key in mono, level badge (`config` coral-soft, `write`, `read` grey), args through `param_form` read-only (a field with a warning gets the warn border), the check line (`✓ …` teal, `◷ checked when it runs …` grey), `why: …` grey, a tick on steps that need approval, and the warning box: `warn` (the link's own finding) and `model_warn` (the model's words, shown with the label *the assistant says* and never as a check of the link), with the fixes the model offered: the suggestions with `step` = this step (each fix = a follow-up `ask {parent}` that replaces this plan; ADR 0049 amendment).
+- **Deploy step** (2026-12-23, ADR 0049 amendment 3). The step puts a dataflow in place. The card shows the flow's name, *new flow* or *changes version n* (*brings back version k*), the number of blocks, every command target with its level badge, and every key the flow reads. No list is folded: the person signs a proof for each target. The gateway counts the same from the definition and refuses a step that shows anything else. The tick is locked, with the key, when the user lacks the level on the deploy or on one target. *Open in the flow editor* (while the plan waits) puts the definition into the editor as a draft that is not deployed (`ProposeFlowAction`): it opens dirty on the version it was written on; opened again, it keeps the person's changes. The button is off with the reason while the editor holds changes of another flow, or when Studio cannot draw the definition. When the flow has a newer version by then, the editor shows the deployed one and a notice says why. *Approve* deploys the plan's definition, not the draft; the card says so.
 - **Secret arguments** (decided 2026-11-14, ADR 0029). An argument is masked (`••••••`) when the `~meta` of the step's node marks it as a password. When that schema is not known (`check: at_run`: an earlier step makes the node; or the meta cannot be read, e.g. outside the user's rights; or it does not describe the action), any argument may be a secret: every argument of the step is masked, with *Show arguments* to look at them, and none is written by *Save as a plan* (`secrets_left_out` names them). The record is read again after each step, so once the node exists its schema is read and only its secrets stay masked. **Approve waits for a look** (decided 2026-11-14, ADR 0029): while a step that runs once approved has arguments masked this way, Approve is disabled and says which step to show first (*Show the arguments of step n first…*); one *Show arguments* per step is enough, and the approve action refuses the same way, so an approval never covers values nobody looked at. A known secret (password editor) stays masked and needs no look. The agent link's `secrets` action does not help here: it names the link's own secrets, not the parameters of other links.
 - Approve bar: **Approve n changes and run** (n = ticked; disabled at 0), Reject (asks a reason), the line *Signs one token per ticked step with your rights (<role>). Unticked steps are left out.* A step that depends on an unticked one shows *skipped: needs step k*.
 - **RunCard**: rows `n · step` + result (`running…` ember spinner, ok teal, failed coral, waiting grey); note `stops at the first step that fails` / `all steps passed · 41 s` / `stopped · steps 1–k stay done`.
@@ -78,14 +77,17 @@ Built (step 7, golden `assistant_drawer_found`): **What I found** (`FoundCard`) 
 Errors follow `errors.md`: a refused approve names the step and the right missing (*step 4 needs config on sys/history/**; you have write*); a lost stream re-reads the record instead of retrying the ask.
 
 ## 7. Checklist
-- [ ] Record through `doc`; old tasks show their conversation.
-- [ ] ChoicesCard and `awaiting_answer`.
-- [ ] PlanCard with steps, levels, checks, why, warnings and fixes.
-- [ ] Ticks, partial approve, dependants skipped, Approve through the gateway, refusal per step.
-- [ ] RunCard from `~val`; ResultCard; StoppedCard with ways out.
-- [ ] Save as a plan (`wyrm-agent run` format).
-- [x] Composer hints, `@` chips, + from Explorer with a key picker (step 7).
-- [x] Ways out, fixes on a step, *Same for more units?*, a replaced plan (step 5).
-- [x] What it may do: modes, prefix chips, budget, secret set/not set; copy fix for *Never* (step 6).
-- [x] Explorer drawer ⌘J (step 6); *What I found* rows and the mini timeline with audit marks (step 7).
-- [ ] `frx doctor`, `dart analyze`; goldens for the 7 boards.
+- [x] Record through `doc`; old tasks show their conversation (`app/test/assistant_ask_test.dart`, `assistant_screen_test.dart`).
+- [x] ChoicesCard and `awaiting_answer` (`assistant_ask_test.dart`).
+- [x] PlanCard with steps, levels, checks, why, warnings and fixes (`assistant_test.dart`, `ui/test/plan_card_test.dart`).
+- [x] Ticks, partial approve, dependants skipped, Approve through the gateway, refusal per step (`assistant_test.dart`).
+- [x] RunCard from `~val`; ResultCard; StoppedCard with ways out (`assistant_run_test.dart`, `assistant_ways_out_test.dart`).
+- [x] Save as a plan (`wyrm-agent run` format; `business/test/assistant_test.dart`).
+- [x] Composer hints, `@` chips, + from Explorer with a key picker.
+- [x] Ways out, fixes on a step, *Same for more units?*, a replaced plan.
+- [x] What it may do: modes, prefix chips, budget, secret set/not set; copy fix for *Never* (`assistant_panel_test.dart`).
+- [x] Explorer drawer ⌘J; *What I found* rows and the mini timeline with audit marks (`assistant_drawer_test.dart`).
+- [x] Deploy step: the card, the lock on a target, the draft in the editor (`assistant_deploy_test.dart`, `business/test/propose_flow_test.dart`).
+- [x] Goldens for the boards (`ui/test/goldens/assistant_*.png`).
+- [ ] A deploy step approved in Studio against a live agent with a real model.
+- [ ] Views and projects in the chat (§2).

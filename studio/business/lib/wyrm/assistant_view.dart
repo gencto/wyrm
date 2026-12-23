@@ -361,6 +361,9 @@ List<Object?> assistantInputsOf(
     s.site,
     s.changes.table,
     s.language,
+    // *Open in the flow editor* of a proposed flow
+    r.flowEditor.unsavedFlow,
+    s.flowEditor.proposed,
     r.waiting.agent,
     r.waiting.links,
     r.waiting.askAgent,

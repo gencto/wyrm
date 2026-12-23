@@ -4,7 +4,8 @@
 //! sends a `~set` or `~act`.
 
 use crate::decode::ReadIn;
-use crate::error::{PayloadError, PolicyError, ProposeError, ReadError, SuggestError};
+use crate::error::{FlowError, PayloadError, PolicyError, ProposeError, ReadError, SuggestError};
+use crate::flow::{Proofs, Proposal, DEPLOY_SUFFIX};
 use serde_json::{json, Map, Value as Json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -13,6 +14,7 @@ use wyrm_core::profile::ProfileDef;
 use wyrm_core::{Attachment, Perm, Sample, StatusGroup, Value};
 use wyrm_mcp::check;
 use wyrm_mcp::json::{meta_to_json, profile_to_json, sample_to_json};
+use zenoh::key_expr::keyexpr;
 use zenoh::query::ConsolidationMode;
 
 const LIST_LIMIT_MAX: usize = 1000;
@@ -51,7 +53,7 @@ pub struct Policy {
     pub mode: ApprovalMode,
 }
 
-fn under(key: &str, prefix: &str) -> bool {
+pub(crate) fn under(key: &str, prefix: &str) -> bool {
     key == prefix
         || key
             .strip_prefix(prefix)
@@ -86,6 +88,51 @@ impl Policy {
 }
 
 impl Policy {
+    /// `wy/<site>/dataflows`: the flow engine's node.
+    pub fn flows(&self) -> String {
+        format!("wy/{}/dataflows", self.site)
+    }
+
+    /// May the model have all of `source` (a key expression) read? The part before its first
+    /// wildcard lies inside what the model may read, and nothing it matches is what the model
+    /// may never read: the agent's own subtree (its task records) and `sys`. A single key is
+    /// refused by the prefix; `downstream/**` holds the agent link too.
+    pub fn may_read_all(&self, source: &str) -> Result<(), PolicyError> {
+        let bad = || PolicyError::Pattern(source.to_owned());
+        let Ok(read) = keyexpr::new(source) else {
+            return Err(bad());
+        };
+        let fixed: Vec<&str> = source
+            .split('/')
+            .take_while(|seg| !seg.contains(['*', '$', '~']))
+            .collect();
+        self.may_read(&fixed.join("/"))?;
+        for excluded in [self.own.clone(), format!("wy/{}/sys", self.site)] {
+            // `a/**` holds `a` itself
+            let all = format!("{excluded}/**");
+            let Ok(all) = keyexpr::new(&all) else {
+                return Err(bad());
+            };
+            if read.intersects(all) {
+                return Err(PolicyError::TakesIn {
+                    source_key: source.to_owned(),
+                    excluded,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// May the model ask the flow engine for its block catalog and check a definition with it?
+    /// Only an agent whose prefixes reach a flow.
+    fn may_use_flows(&self) -> Result<(), PolicyError> {
+        let root = self.flows();
+        if self.allowed.iter().any(|p| under(p, &root)) {
+            return Ok(());
+        }
+        self.may_read(&root)
+    }
+
     /// May the model read `node`? Only under `allowed_prefixes` or
     /// `wy/<site>/pub/**`, never the agent's own subtree. Checked in every
     /// read tool, whatever the token would allow (defence in depth).
@@ -131,12 +178,14 @@ pub fn node_key(site: &str, path: &str) -> Result<String, PolicyError> {
 }
 
 wyrm_core::name_enum! {
-    /// What one step of a plan does. `set` and `invoke` change the site; `wait`, `expect` and
+    /// What one step of a plan does. `set`, `invoke` and `deploy` change the site; `wait`, `expect` and
     /// `sleep` only read (the plan proves itself) and need no approval. The names are the keys of
     /// a step in the `wyrm-agent run` plan format (`wyrm_mcp::gw::Step`, ADR 0033, 0049 §6).
     pub enum OpKind as "op kind" {
         Set => "set",
         Invoke => "invoke",
+        /// Deploy a dataflow, new or changed (`crate::flow`).
+        Deploy => "deploy",
         /// Wait until the node exists.
         Wait => "wait",
         /// Wait until the point's value passes a test.
@@ -148,7 +197,10 @@ wyrm_core::name_enum! {
 impl OpKind {
     /// Does the step send a `~set` or an `~act`?
     pub fn changes(self) -> bool {
-        matches!(self, Self::Set | Self::Invoke)
+        match self {
+            Self::Set | Self::Invoke | Self::Deploy => true,
+            Self::Wait | Self::Expect | Self::Sleep => false,
+        }
     }
 }
 
@@ -219,9 +271,11 @@ pub struct PlanOp {
     /// `expect`, empty for `sleep`.
     pub key: String,
     pub action: Option<String>,
-    /// `set`: the value; `invoke`: the argument map; `expect`: the test, a map with one of
+    /// `set`: the value; `invoke`: the argument map; `deploy`: the definition; `expect`: the test, a map with one of
     /// `equals`, `min`/`max`, `changes` (empty: any value); else null.
     pub payload: Value,
+    /// `deploy`: what the definition is and what it reaches, for the person who approves it.
+    pub proposal: Option<Proposal>,
     /// `wait`/`expect`: the timeout; `sleep`: its length. Seconds.
     pub seconds: Option<f64>,
     /// The level the request needs; `read` for a step that changes nothing.
@@ -293,7 +347,8 @@ impl PlanOp {
     }
 
     /// The step in the `wyrm-agent run` plan format: `{"set": <node>, "value"}`,
-    /// `{"invoke": <node>, "action", "args"}`, `{"wait": <node>, "timeout_s"}`,
+    /// `{"invoke": <node>, "action", "args"}`, `{"deploy": <dataflows>, "def", "proposal"}`,
+    /// `{"wait": <node>, "timeout_s"}`,
     /// `{"expect": <node>, "equals" | "min"/"max" | "changes", "timeout_s"}`, `{"sleep_s"}`.
     fn run_format(&self) -> BTreeMap<String, Value> {
         let mut m = BTreeMap::new();
@@ -311,6 +366,16 @@ impl PlanOp {
                     Value::from(self.action.as_deref().unwrap_or_default()),
                 );
                 m.insert("args".to_owned(), self.payload.clone());
+            }
+            OpKind::Deploy => {
+                m.insert(
+                    "deploy".to_owned(),
+                    Value::from(self.key.strip_suffix(DEPLOY_SUFFIX).unwrap_or(&self.key)),
+                );
+                m.insert("def".to_owned(), self.payload.clone());
+                if let Some(p) = &self.proposal {
+                    m.insert("proposal".to_owned(), p.to_value());
+                }
             }
             OpKind::Wait => {
                 m.insert("wait".to_owned(), node);
@@ -371,12 +436,17 @@ impl PlanOp {
     }
 
     /// The request body of a step that changes something, byte for byte as the run sends
-    /// it: what a human approval may be bound to (claim `args`, spec 04).
-    pub fn request_payload(&self) -> Result<Vec<u8>, PayloadError> {
+    /// it: what a human approval may be bound to (claim `args`, spec 04). `proofs` are those of
+    /// a deploy; no other step has any.
+    pub fn request_payload(&self, proofs: &Proofs) -> Result<Vec<u8>, PayloadError> {
         Ok(match self.op {
             OpKind::Set => wyrm_client::set_payload(self.payload.clone())?,
             OpKind::Invoke => wyrm_client::invoke_payload(&self.payload)?,
-            _ => return Err(PayloadError::NoRequest),
+            OpKind::Deploy => wyrm_client::invoke_payload(&wyrm_client::deploy_args(
+                self.payload.clone(),
+                proofs,
+            ))?,
+            OpKind::Wait | OpKind::Expect | OpKind::Sleep => return Err(PayloadError::NoRequest),
         })
     }
 
@@ -715,6 +785,19 @@ fn limit_warning(meta: &wyrm_core::NodeMeta, v: &Value) -> Option<String> {
     })
 }
 
+/// A person's approval does not outlive long waits: the model learns it here, not the person
+/// at the step.
+fn within_an_approval(plan: &[PlanOp], needs_approval: bool) -> Result<(), ProposeError> {
+    let waits = waits_before(plan, plan.len() + 1, |_| false);
+    if needs_approval && waits > MAX_WAIT_BEFORE_APPROVAL_S {
+        return Err(ProposeError::Waits {
+            waits,
+            max: MAX_WAIT_BEFORE_APPROVAL_S,
+        });
+    }
+    Ok(())
+}
+
 /// Dry-run check of a proposal (the `wyrm-mcp` rules): node key, policy,
 /// `~meta` (type, enum, bounds, action schema), level, approval need. `plan` is the plan so
 /// far: a step on a node that does not exist yet is taken when an earlier step may make it
@@ -726,12 +809,8 @@ pub async fn check_proposal(
     input: &Json,
 ) -> Result<PlanOp, ProposeError> {
     let input = crate::decode::propose(input)?;
-    let op = match input.op.as_str() {
-        "flow_apply" => return Err(ProposeError::FlowApply),
-        other => {
-            OpKind::from_name(other).ok_or_else(|| ProposeError::UnknownOp(other.to_owned()))?
-        }
-    };
+    let op =
+        OpKind::from_name(&input.op).ok_or_else(|| ProposeError::UnknownOp(input.op.clone()))?;
     let reason = input
         .reason
         .as_deref()
@@ -748,6 +827,7 @@ pub async fn check_proposal(
         key: String::new(),
         action: None,
         payload: Value::Null,
+        proposal: None,
         seconds: None,
         level: Perm::Read,
         needs_approval: false,
@@ -762,6 +842,21 @@ pub async fn check_proposal(
         return Ok(PlanOp {
             seconds: Some(seconds(input.seconds, "seconds", 1.0)?),
             after: after_of(input.after.as_deref(), plan, op, "")?,
+            ..blank
+        });
+    }
+    if op == OpKind::Deploy {
+        let planned = crate::flow::plan_deploy(reader, policy, plan, &input).await?;
+        within_an_approval(plan, true)?;
+        return Ok(PlanOp {
+            after: after_of(input.after.as_deref(), plan, op, &planned.node)?,
+            key: format!("{}{DEPLOY_SUFFIX}", policy.flows()),
+            node: planned.node,
+            payload: planned.def,
+            proposal: Some(Proposal::Flow(planned.proposal)),
+            // a person always: the agent's own key deploys nothing
+            level: Perm::Config,
+            needs_approval: true,
             ..blank
         });
     }
@@ -782,6 +877,13 @@ pub async fn check_proposal(
             after,
             ..blank
         });
+    }
+    if input
+        .action
+        .as_deref()
+        .is_some_and(|a| op == OpKind::Invoke && crate::flow::deploys(policy, &node, a))
+    {
+        return Err(FlowError::UseDeploy.into());
     }
     policy.may_touch(&node)?;
     let action = match op {
@@ -829,20 +931,20 @@ pub async fn check_proposal(
             Perm::Write,
             None,
         ),
-        (None, Some(_)) => (Value::Map(input.args.clone()), Perm::Write, None),
+        (None, Some(a)) => (
+            Value::Map(input.args.clone()),
+            // a flow an earlier step deploys: its actions are known
+            match under(&node, &policy.flows()) && a != "trigger" {
+                true => Perm::Config,
+                false => Perm::Write,
+            },
+            None,
+        ),
     };
     if check::is_control_plane(&policy.site, &node) {
         level = Perm::Config;
     }
-    // A person's approval does not outlive long waits: the model learns it here, not the
-    // person at the step.
-    let waits = waits_before(plan, plan.len() + 1, |_| false);
-    if policy.mode.needs_approval(level) && waits > MAX_WAIT_BEFORE_APPROVAL_S {
-        return Err(ProposeError::Waits {
-            waits,
-            max: MAX_WAIT_BEFORE_APPROVAL_S,
-        });
-    }
+    within_an_approval(plan, policy.mode.needs_approval(level))?;
     Ok(PlanOp {
         node,
         key,
@@ -876,19 +978,24 @@ pub fn definitions() -> Json {
          "input_schema": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}}}, "required": ["paths"]}},
         {"name": "profiles", "description": "Node profiles under wy/<site>/pub/<name>/~meta. This is also the device-model catalog: a profile named `<vendor>:<model>` describes one device model, and its `attr` carries the model data (e.g. `registers`, point profiles, typical cfg, documentation links). Filter by a name substring.",
          "input_schema": {"type": "object", "properties": {"filter": {"type": "string"}}}},
-        {"name": "flow_get", "description": "Definition (~def) and state of a flow.",
-         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-        {"name": "flow_validate", "description": "Compile a flow definition (spec 06) on the flow engine without deploying it.",
+        {"name": "flow_get", "description": "The definition (~def) of a flow as JSON, whole: a long one comes in parts. The first line says `bytes <from>–<to> of <size>, text <mark>, next <n>`: go on with from=<n>. The last part says `end, base <version>` and the flow's state. Read a flow to its end before you change it: a deploy replaces the whole definition and needs that `base`. Another <mark> in the middle: the flow was deployed anew, start again.",
+         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}, "from": {"type": "integer"}}, "required": ["id"]}},
+        {"name": "flow_validate", "description": "Compile a flow definition (spec 06) on the flow engine without deploying it: {ok, error?, targets (what it commands), sources (what it reads)}. A definition is {\"id\": \"<name>\", \"description\": \"…\", \"permissions\": {\"maxperm\": \"read\"|\"write\"}, \"nodes\": {\"<node_id>\": {\"type\": \"<block type>\", …its params}}, \"edges\": [[\"<node_id>.<output>\", \"<node_id>.<input>\"]], \"layout\": {\"<node_id>\": [x, y]}}. Keys inside it are relative to the site (`downstream/mock/p0`). `maxperm` is `write` when a block commands a node.",
          "input_schema": {"type": "object", "properties": {"def": {"type": "object"}}, "required": ["def"]}},
+        {"name": "node_types", "description": "The blocks a flow may use. Without arguments: their type names by category. filter: a line for each block whose type, category or description holds the text. types: the whole entry of up to 6 blocks (inputs, outputs, params with types, defaults and choices). Read the entry of every block before you put it into a definition.",
+         "input_schema": {"type": "object", "properties": {"types": {"type": "array", "items": {"type": "string"}}, "filter": {"type": "string"}}}},
         {"name": "spec", "description": "The normative WYRM spec: 01 keyspace, 02 meta, 03 val, 04 attachment, 05 methods, 06 flow-def, readme, tables, changelog. Without a section: the list.",
          "input_schema": {"type": "object", "properties": {"section": {"type": "string"}}}},
-        {"name": "propose", "description": "Add one step to the task plan. It is NOT executed now: it is checked against ~meta (type, enum, min/max, action schema) and the agent's allowed_prefixes, then shown to a human who approves the steps they want. op=set needs `value`; op=invoke needs `action` and `args`. Prove the plan with steps that only read and need no approval: op=wait (until the node `path` exists), op=expect (until the value of `path` is `equals`, or within `min`/`max`, or `changes`; none of them: any value), op=sleep (`seconds`). The answer is {ok, n, check, warn?}: `check` is `now` (checked against the live tree) or `at_run` (the node does not exist yet; an earlier step makes it); show `warn` to the person. An error result means the step was not added; fix it or explain why it is impossible. Read the node with node_meta first.",
+        {"name": "propose", "description": "Add one step to the task plan. It is NOT executed now: it is checked against ~meta (type, enum, min/max, action schema) and the agent's allowed_prefixes, then shown to a human who approves the steps they want. op=set needs `value`; op=invoke needs `action` and `args`; op=deploy puts a dataflow in place, new or changed: it needs `def`, the whole definition (its `version` is set for you, always one above the current one) and, for a flow that exists, `base` from the last part of flow_get, or `path` (dataflows/<id>) and `version` to bring an earlier version back; the engine compiles it now and nothing is deployed; the person sees the flow and what it commands. Start, stop, reload and remove a flow with op=invoke on dataflows/<id>. Prove the plan with steps that only read and need no approval: op=wait (until the node `path` exists), op=expect (until the value of `path` is `equals`, or within `min`/`max`, or `changes`; none of them: any value), op=sleep (`seconds`). The answer is {ok, n, check, warn?}: `check` is `now` (checked against the live tree) or `at_run` (the node does not exist yet; an earlier step makes it); show `warn` to the person. An error result means the step was not added; fix it or explain why it is impossible. Read the node with node_meta first.",
          "input_schema": {"type": "object", "properties": {
             "op": {"type": "string", "enum": OpKind::NAMES},
             "path": path,
             "value": {"description": "New value for op=set (enum by name or index; binary as {\"$bytes\": \"<base64>\"})."},
             "action": {"type": "string", "description": "Action name for op=invoke."},
             "args": {"type": "object", "description": "Action arguments for op=invoke."},
+            "def": {"type": "object", "description": "op=deploy: the whole flow definition (see flow_validate)."},
+            "base": {"type": "integer", "description": "op=deploy with `def` of a flow that exists: the `base` of flow_get's last part."},
+            "version": {"type": "integer", "description": "op=deploy without `def`: the earlier version of the flow `path` to bring back."},
             "equals": {"description": "op=expect: the value to wait for."},
             "min": {"type": "number"}, "max": {"type": "number"},
             "changes": {"type": "boolean", "description": "op=expect: two different values are seen."},
@@ -936,6 +1043,7 @@ wyrm_core::name_enum! {
         Profiles => "profiles",
         FlowGet => "flow_get",
         FlowValidate => "flow_validate",
+        NodeTypes => "node_types",
         Spec => "spec",
         Propose => "propose",
         Suggest => "suggest",
@@ -986,6 +1094,9 @@ pub struct Reader<'a> {
 
 type Out = Result<Json, String>;
 
+/// Bytes of a flow's `~val` in `flow_get`.
+const MAX_FLOW_STATE: usize = 1_000;
+
 /// The input of a read tool, typed.
 fn read_in(input: &Json) -> Result<ReadIn, String> {
     crate::decode::read_in(input).map_err(|e| e.to_string())
@@ -1006,6 +1117,7 @@ impl Reader<'_> {
             Tool::Profiles => self.profiles(input).await,
             Tool::FlowGet => self.flow_get(input).await,
             Tool::FlowValidate => self.flow_validate(input).await,
+            Tool::NodeTypes => self.node_types(input).await,
             Tool::Spec => read_in(input).map(|i| spec(&i)),
             Tool::Propose | Tool::Suggest | Tool::Found | Tool::AskUser => return None,
         })
@@ -1195,33 +1307,54 @@ impl Reader<'_> {
         self.policy.may_read(&node)?;
         let key = format!("{node}/~def");
         let payload = self.get_one(&key, self.client.proof(&key)).await?;
-        let def: Value = wyrm_core::codec::from_slice(&payload).map_err(err)?;
-        let state = self
-            .read_val(&node)
-            .await
-            .map(|s| sample_to_json(&s))
-            .unwrap_or_else(|e| json!({ "error": e.to_string() }));
-        Ok(json!({ "id": id, "state": state, "def": wyrm_mcp::json::value_to_json(&def) }))
+        let part = crate::flow::part(&payload, input.from.unwrap_or(0)).map_err(err)?;
+        let mut text = part.head;
+        if part.last {
+            let state = self
+                .read_val(&node)
+                .await
+                .map(|s| sample_to_json(&s))
+                .unwrap_or_else(|e| json!({ "error": e.to_string() }));
+            text.push_str("\nstate ");
+            text.push_str(&cut(&state.to_string(), MAX_FLOW_STATE));
+        }
+        text.push('\n');
+        text.push_str(&part.body);
+        Ok(Json::String(text))
     }
 
     async fn flow_validate(&self, input: &Json) -> Out {
         let input = &read_in(input)?;
-        self.policy
-            .may_read(&format!("wy/{}/dataflows", self.site))?;
+        self.policy.may_use_flows()?;
         let def = input.def.clone().ok_or("`def` is required")?;
-        let mut args = BTreeMap::new();
-        args.insert("def".to_owned(), def);
+        let args = Value::Map(BTreeMap::from([("def".to_owned(), def)]));
         let r = self
             .client
-            .invoke_one(
-                &format!("wy/{}/dataflows", self.site),
-                "validate",
-                Value::Map(args),
-            )
+            .invoke_one(&self.policy.flows(), "validate", args)
             .await
             .map_err(err)?;
         Ok(r.map(|v| wyrm_mcp::json::value_to_json(&v))
             .unwrap_or(Json::Null))
+    }
+
+    /// The block catalog of the engine (`dataflows/~act/node_types`) in parts the model can
+    /// read: the names by category; with `filter` the blocks whose name, category or text
+    /// holds it, a line each; with `types` those blocks whole.
+    async fn node_types(&self, input: &Json) -> Out {
+        let input = &read_in(input)?;
+        self.policy.may_use_flows()?;
+        let r = self
+            .client
+            .invoke_one(
+                &self.policy.flows(),
+                "node_types",
+                Value::Map(BTreeMap::new()),
+            )
+            .await
+            .map_err(err)?;
+        let rows = crate::decode::catalog(r.unwrap_or(Value::Null)).map_err(err)?;
+        crate::flow::catalog_part(&rows, input.types.as_deref(), input.filter.as_deref())
+            .map_err(err)
     }
 }
 
@@ -1271,6 +1404,7 @@ mod tests {
             payload: Value::Null,
             seconds,
             level: Perm::Read,
+            proposal: None,
             needs_approval: false,
             reason: None,
             check: Check::Now,
@@ -1332,6 +1466,7 @@ mod tests {
             key: "wy/s/downstream/m/p/~set".into(),
             action: None,
             payload: Value::Float(1.0),
+            proposal: None,
             level: Perm::Write,
             needs_approval: false, // planned under mode `config`
             reason: None,

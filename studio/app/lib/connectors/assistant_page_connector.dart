@@ -1,7 +1,6 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/assistant/actions/ask_agent_action.dart';
 import 'package:business/redux/assistant/actions/follow_drawer_action.dart';
 import 'package:business/redux/assistant/actions/pick_suggestion_action.dart';
 import 'package:business/redux/assistant/actions/send_ask_action.dart';
@@ -17,20 +16,20 @@ import 'package:business/redux/assistant/actions/set_watched_action.dart';
 import 'package:business/redux/assistant/actions/show_assistant_action.dart';
 import 'package:business/redux/assistant/actions/show_drawer_action.dart';
 import 'package:business/redux/assistant/actions/stage_agent_param_action.dart';
-import 'package:business/redux/nodes/actions/open_trend_action.dart';
-import 'package:business/redux/nodes/actions/select_node_action.dart';
+import 'package:business/redux/flow_editor/actions/propose_flow_action.dart';
 import 'package:business/redux/nodes/actions/set_history_window_action.dart';
 import 'package:business/redux/nodes/actions/zoom_history_action.dart';
 import 'package:business/redux/tasks/actions/answer_task_action.dart';
-import 'package:business/redux/tasks/actions/approve_task_action.dart';
 import 'package:business/redux/tasks/actions/new_task_action.dart';
 import 'package:business/redux/tasks/actions/open_task_action.dart';
 import 'package:business/redux/tasks/actions/set_selected_task_action.dart';
+import 'package:business/wyrm/flow_view/flow_view.dart' show newFlowId;
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/assistant/assistant_composer.dart';
 import 'package:ui/assistant/assistant_drawer.dart';
 import 'package:ui/assistant/choices_card.dart';
+import 'package:ui/assistant/plan_card.dart' show FlowProposalVm;
 import 'package:ui/assistant/task_badge.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/assistant_page.dart';
@@ -42,6 +41,7 @@ import '../mappers/assistant_shown.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
 import '../navigation/go_after_action.dart';
+import '../navigation/task_button_action.dart';
 
 /// The Assistant tab (spec `assistant.md`): the agent's tasks, the selected
 /// task's conversation and cards, the ask box, *This task* and *What it may
@@ -83,6 +83,7 @@ class AssistantPageConnector extends StatelessWidget {
           onTick: vm.ticks?.onToggle,
           onFix: vm.onPickSuggestion,
           onReveal: vm.onReveal,
+          onOpenFlow: vm.onOpenFlow,
           run: shown.run,
           result: shown.result,
           more: shown.more.unlockView,
@@ -169,6 +170,7 @@ class AssistantDrawerConnector extends StatelessWidget {
           onTick: vm.ticks?.onToggle,
           onFix: vm.onPickSuggestion,
           onReveal: vm.onReveal,
+          onOpenFlow: vm.onOpenFlow,
           run: shown.run,
           stopped: shown.stopped,
           onWay: vm.onPickSuggestion,
@@ -248,35 +250,18 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
       onReveal: id == null
           ? null
           : (n) => dispatchSync(SetStepRevealAction.toggle(id, n)),
-      // a button of the card that starts its action at once: what it names
-      // (a task, a node, a point) is on the button
-      onStart: (b) => switch (b.button) {
-        // what is on screen now: the plan and the ticks as shown
-        TaskButton.approve => switch (id) {
-          final id? => dispatch(
-            ApproveTaskAction(
-              id,
-              plan: shown.planHash,
-              steps: (ticked ?? const IListConst([])).unlockView,
+      // the proposed definition as the editor's draft, then the editor on
+      // the flow it changes, or on a new flow
+      onOpenFlow: id == null
+          ? null
+          : (n) => dispatch(
+              GoAfterAction(FlowEditorRoute(id: _flowRoute(shown, n)), [
+                ProposeFlowAction(id, n),
+              ]),
             ),
-          ),
-          null => null,
-        },
-        TaskButton.followUp => dispatch(
-          AskAgentAction(text: b.says, parent: b.name),
-        ),
-        TaskButton.replacement => dispatch(OpenTaskAction(b.name)),
-        TaskButton.explorer => dispatch(
-          GoAfterAction(const ExplorerRoute(), [SelectNodeAction(b.name)]),
-        ),
-        TaskButton.trend => dispatch(
-          GoAfterAction(const ExplorerRoute(), [
-            SetDrawerAction(open: false),
-            OpenTrendAction(b.name),
-          ]),
-        ),
-        // these ask first: their dialogs start them
-        TaskButton.reject || TaskButton.cancel || TaskButton.save => null,
+      onStart: (b) => switch (taskButtonAction(b, shown)) {
+        final action? => dispatch(action),
+        null => null,
       },
       onTimelineWindow: (w) => dispatchSync(ZoomHistoryAction(w.start, w.end)),
       onTimelineReset: () => dispatchSync(SetHistoryWindowAction(null)),
@@ -315,6 +300,13 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
       onCloseDrawer: () => dispatchSync(SetDrawerAction(open: false)),
     );
   }
+
+  /// The editor's route for the flow of step [n].
+  static String _flowRoute(AssistantShown shown, int n) =>
+      switch (shown.plan?.steps.where((s) => s.n == n).firstOrNull?.flow) {
+        FlowProposalVm(base: _?, :final id) => id,
+        _ => newFlowId,
+      };
 }
 
 /// What the Assistant draws ([shown], compared, with the ticks made of it)
@@ -328,6 +320,7 @@ class _Vm extends Vm {
     required this.onAnswer,
     required this.onPickSuggestion,
     required this.onReveal,
+    required this.onOpenFlow,
     required this.onStart,
     required this.onTimelineWindow,
     required this.onTimelineReset,
@@ -356,6 +349,7 @@ class _Vm extends Vm {
            onAnswer != null,
            onPickSuggestion != null,
            onReveal != null,
+           onOpenFlow != null,
          ],
        );
 
@@ -375,6 +369,9 @@ class _Vm extends Vm {
   /// A suggestion (a fix, a way out, more units) of the task was picked.
   final ValueChanged<String>? onPickSuggestion;
   final ValueChanged<int>? onReveal;
+
+  /// The proposed flow of a step opens in the flow editor.
+  final ValueChanged<int>? onOpenFlow;
 
   /// A button of the task's card that starts its action at once.
   final ValueChanged<TaskButtonVm> onStart;

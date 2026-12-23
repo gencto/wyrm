@@ -74,6 +74,7 @@ enum AgentModeVm {
 enum StepVerb {
   set,
   invoke,
+  deploy,
   wait,
   expect,
   sleep;
@@ -82,7 +83,7 @@ enum StepVerb {
   String get label => name.toUpperCase();
 
   /// The step changes the plant: its ring and chip are ember.
-  bool get changes => this == set || this == invoke;
+  bool get changes => this == set || this == invoke || this == deploy;
 }
 
 /// How a step of a run ended, as the plan and the run say it: the link's

@@ -1189,6 +1189,15 @@ async fn link_params_update_history_rollback() {
         .unwrap();
     assert_eq!(rev, Some(Value::UInt(3)));
     count(2).await;
+    // new params do not start a link an operator stopped; `start` runs it with them
+    c.invoke_one(&node, "stop", m(&[])).await.unwrap();
+    let edit = m(&[("params", mock(4))]);
+    c.invoke_one(&node, "update", edit).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let state = last_val(&c, &format!("{node}/state")).await;
+    assert_eq!(state, Some(Value::UInt(link_state("stopped"))));
+    c.invoke_one(&node, "start", m(&[])).await.unwrap();
+    count(4).await;
     // a link from wyrmd.json5 is edited there
     assert!(c
         .invoke_one(
@@ -1494,4 +1503,145 @@ async fn a_router_that_stops_answering_ends_the_process() {
     );
     assert!(log.contains("the router does not answer"), "{log}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The value of `sys/links/<id>/state` for a state's name (docs/broker.md, in this order).
+fn link_state(name: &str) -> u64 {
+    let all = [
+        "installed",
+        "starting",
+        "connected",
+        "stopping",
+        "stopped",
+        "failed",
+    ];
+    all.iter().position(|n| *n == name).unwrap() as u64
+}
+
+/// `stop` of a link holds over a restart of the broker, for an embedded link and a process
+/// one, both named in `wyrmd.json5`; `start` ends it, and that holds too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_link_stays_stopped_over_a_restart() {
+    let dir = temp_dir("stopped");
+    let links = r#"links: {
+        in_a: { driver: "mock" },
+        in_b: { driver: "mock" },
+        proc: { driver: "mock", mode: "process" },
+    },"#;
+    let ids = ["in_a", "in_b", "proc"];
+    let state = |c: WyrmClient, id: &'static str, want: &'static str| async move {
+        let node = format!("wy/{SITE}/sys/links/{id}/state");
+        eventually(&format!("{id} {}", want), 30, || async {
+            let v = last_val(&c, &node).await?;
+            (v == Value::UInt(link_state(want))).then_some(())
+        })
+        .await;
+    };
+    let act = |c: WyrmClient, id: &'static str, action: &'static str| async move {
+        let node = format!("wy/{SITE}/sys/links/{id}");
+        c.invoke_one(&node, action, args_map(&[])).await.unwrap();
+    };
+
+    let env = Env::start_in(&dir, links).await;
+    let c = env.client().await;
+    for id in ids {
+        state(c.clone(), id, "connected").await;
+    }
+    act(c.clone(), "in_a", "stop").await;
+    act(c.clone(), "proc", "stop").await;
+    drop(c);
+    env.stop().await;
+
+    let env = Env::start_in(&dir, links).await;
+    let c = env.client().await;
+    state(c.clone(), "in_b", "connected").await;
+    state(c.clone(), "in_a", "stopped").await;
+    state(c.clone(), "proc", "stopped").await;
+    act(c.clone(), "in_a", "start").await;
+    act(c.clone(), "proc", "start").await;
+    drop(c);
+    env.stop().await;
+
+    let env = Env::start_in(&dir, links).await;
+    let c = env.client().await;
+    for id in ids {
+        state(c.clone(), id, "connected").await;
+    }
+    drop(c);
+    env.stop().await;
+}
+
+/// `wyrmd check` refuses what a start of the broker refuses, and warns of a link or a node
+/// that would not run while the broker does.
+#[test]
+fn check_says_what_a_start_would() {
+    let dir = temp_dir("check");
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |links: &str| {
+        let file = dir.join("wyrmd.json5");
+        let data = dir.join("data");
+        let text = format!(
+            r#"{{ site: "s", data_dir: "{}", listen: ["tcp/127.0.0.1:7447"], links: {{ {links} }} }}"#,
+            data.display()
+        );
+        std::fs::write(&file, text).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+            .arg("-c")
+            .arg(&file)
+            .arg("check")
+            .output()
+            .unwrap();
+        assert!(!data.exists(), "a check writes nothing");
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(text).unwrap())
+    };
+    let tree = |point: &str| {
+        format!(
+            r#"m: {{ driver: "mockdev", params: {{ connections: {{ c: {{ devices: {{ d: {{
+                points: {{ good: {{}}, p: {{ {point} }} }} }} }} }} }} }} }}"#
+        )
+    };
+
+    // the second: a secret by its name, which only the running link holds
+    let by_ref = r#"m: { driver: "mqtt", params: { connections: { c: {
+        host: "127.0.0.1", username: "u", auth_ref: "pw" } } } }"#;
+    for links in [&tree(""), by_ref] {
+        let (ok, said) = check(links);
+        assert!(ok && said.trim() == "ok", "{links}: {said}");
+    }
+
+    // refused at a start, so here too
+    for (links, why) in [
+        (
+            r#"m: { driver: "mock", params: { password: "x" } }"#,
+            "password",
+        ),
+        (r#"m: { driver: "nothing" }"#, "not compiled in"),
+        (r#"m: { driver: "mock", mode: "process" }"#, "tls/"),
+        (r#"m: { driver: "mock", params: { oops: 1 } }"#, "links.m"),
+    ] {
+        let (ok, said) = check(links);
+        assert!(!ok && said.contains(why), "{links}: {said}");
+    }
+
+    // the broker starts: the node, or the link, does not run
+    for (links, why) in [
+        (
+            by_ref.replace(r#""pw""#, r#""no such name""#),
+            "links.m: c: ",
+        ),
+        (tree("oops: 1"), "links.m: c/d/p: oops"),
+        (tree(r#"function: "nonsense""#), "links.m: c/d/p: "),
+        (
+            r#"m: { driver: "mockdev", params: { conections: {} } }"#.to_owned(),
+            "links.m: the link does not start: params.conections",
+        ),
+    ] {
+        let (ok, said) = check(&links);
+        assert!(
+            ok && said.contains(why) && said.contains("ok, 1 warning"),
+            "{links}: {said}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

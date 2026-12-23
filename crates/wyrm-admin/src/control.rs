@@ -855,11 +855,14 @@ mod link_actions {
                         "forced: the hold is lifted",
                     );
                 }
+                // before the start: a link that does not come up now is still to run
+                admin.mark_stopped(id, false)?;
                 admin.start_link(id, sub).await.map(|_| None)
             }
             "stop" => {
                 <()>::decode(args)?;
-                admin.stop_link(id, sub).await.map(|_| None)
+                admin.stop_link(id, sub).await?;
+                admin.mark_stopped(id, true).map(|()| None)
             }
             "remove" => {
                 <()>::decode(args)?;

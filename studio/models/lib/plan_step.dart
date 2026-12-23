@@ -3,6 +3,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'package:wyrm_core/wyrm_core.dart' show Perm;
 
+import 'flow_proposal.dart';
 import 'step_check.dart';
 import 'step_kind.dart';
 import 'step_result.dart';
@@ -40,6 +41,9 @@ abstract class PlanStep with _$PlanStep {
     /// all are masked until the person reveals them, and none is written
     /// to a file.
     @Default(true) bool argsKnown,
+
+    /// `deploy`: the flow it puts in place.
+    FlowProposal? flow,
 
     /// `wait`/`expect`: the timeout; `sleep`: its length. Seconds.
     double? seconds,
