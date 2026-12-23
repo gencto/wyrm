@@ -268,7 +268,8 @@ How a call travels. The link keeps it in the task's record and raises `studio: <
 - A refused `studio_result` (another person or instance, too long, another shape) leaves the call open, so Studio can still answer with `too_big` or `invalid`. An answer to a call that is done is `invalid_parameter`. 64 KiB is the CBOR of the arguments; through a gateway they must fit one WebSocket frame, so Studio keeps to 60 KiB.
 - The link reads a draft by the schema and the bounds in bytes before Studio sees it. Its faults have Studio's form: `{level, text, change?, at?}`. Such a draft counts as one of the five; one cut by `max_tokens` does not, and nothing of that turn is run.
 - `ui_catalog` with `bridge` gives `bridge.md` and `example.html`. For a `catalog` the link does not know, A2UI parts are an error; the flow and HTML drafts work.
-- In `studio`, `null` and an absent name are the same, and names the link does not know are left. `v` other than 1 is refused.
+- In `studio`, `null` and an absent name are the same, and names the link does not know are left. `v` other than 1 is refused. In `draft`, `said` is cut at 2000 bytes, as an answer in the person's own words is.
+- The parts of `studio_read` carry no mark of the document's version. When the document changed since the part before, Studio answers `stale` and the model starts again.
 
 Bounds of a run change with this: `max_tokens` 16 000 → 32 000, `llm_timeout_s` 240 → 600 (its maximum), `max_turns` 16 → 24; five `draft` calls in a task, the sixth is refused with the faults that stay. A `draft` cut by `max_tokens` is an error that says so, and the model sends the pages one by one. An artifact made in the chat is bounded by the answer, about 100 KB of text; a larger one comes through ADR 0079.
 

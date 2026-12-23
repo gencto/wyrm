@@ -127,7 +127,7 @@ impl DraftSaid {
             accepted: r.req("accepted")?,
             said: r
                 .opt::<String>("said")?
-                .map(|s| s.trim().to_owned())
+                .map(|s| crate::truncate(s.trim(), crate::MAX_ANSWER))
                 .filter(|s| !s.is_empty()),
         })
     }
@@ -886,6 +886,9 @@ mod tests {
             DraftSaid::read(map(&d)).unwrap().said.as_deref(),
             Some("not now")
         );
+        let long = json!({"id": "d-7", "accepted": true, "said": "x".repeat(3000)});
+        let said = DraftSaid::read(map(&long)).unwrap().said.unwrap();
+        assert_eq!(said, format!("{}…", "x".repeat(2000)));
         assert!(DraftSaid::read(map(&json!({"id": "d-7"}))).is_err());
     }
 }

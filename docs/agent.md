@@ -171,7 +171,8 @@ itself while the model plans. An Ask without `studio` (`wyr`, another client) ha
 - Only the person who asked may call the two, and only with the `instance` of the Ask. `config`
   on the link does not replace that.
 - Without an answer in 60 s the model is told that Studio is closed, and goes on.
-- A follow-up Ask may say what became of a draft: `draft: {id, accepted, said?}`.
+- A follow-up Ask may say what became of a draft: `draft: {id, accepted, said?}`
+  (`said` is cut at 2000 bytes).
 - Limits: five drafts and 100 calls in a task. A draft is at most 2 MiB; a page or a flow in it
   256 KiB, an HTML page 1 MiB. In practice `max_tokens` bounds a draft first: a cut draft is
   not sent, and the model is told to send less at a time.

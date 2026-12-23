@@ -175,11 +175,9 @@ impl Calls {
             (None, Some(e)) => decode::error(e)?,
             _ => return Err(CallError::OneOf),
         };
-        if let Some(open) = self.close() {
-            // a planner that is gone has no use for it
-            let _ = open.tx.send(answer);
-        }
-        Ok(())
+        let open = self.close().ok_or(CallError::NotOpen(id))?;
+        // nobody waits any more: the planner is gone, and the answer is late
+        open.tx.send(answer).map_err(|_late| CallError::NotOpen(id))
     }
 
     /// The call that waits ends, and its text is dropped: it was answered, its time is over,

@@ -258,7 +258,9 @@ impl Agent {
                     return;
                 }
             }
-            let _ = out.done(None).await;
+            if let Err(e) = out.done(None).await {
+                tracing::debug!(error = %e, "studio_args: the reader is gone");
+            }
         });
         Ok(())
     }
