@@ -260,6 +260,16 @@ How a call travels. The link keeps it in the task's record and raises `studio: <
 - One call at a time. No answer in 60 s is a tool error the model reads (*Studio is closed*). The link goes on sending its `wait` items each second meanwhile, so the ask's stream (300 s between items) does not end.
 - The bodies are dropped when Studio has answered and with the task: the broker passes a draft on, it never serves one.
 
+**As built in the link (2026-12-23, part C).** What the text above left open:
+
+- An item of the `studio_args` stream is a text of ≤ 48 KiB that ends at a character. The texts in their order are the JSON of the draft, `{title, why?, project?, changes}`.
+- `studio_calls` has `args` for `projects`, `read` and `open`, and `bytes` instead for `draft`. Every call of the task stays there (≤ 100), done or not. `studio` leaves `~val` when the call is done. The answer to `studio_result` is `{ok: true}`.
+- `result` by `op`: `projects` the list itself; `read` `{from, to, size, text}` with `next` (= `to`) or, at the end, `base`; `draft` `{ok, id?, faults, more?}`; `open` `{ok: true}`. A `read` whose numbers do not fit its text or the part asked for is refused.
+- A refused `studio_result` (another person or instance, too long, another shape) leaves the call open, so Studio can still answer with `too_big` or `invalid`. An answer to a call that is done is `invalid_parameter`. 64 KiB is the CBOR of the arguments; through a gateway they must fit one WebSocket frame, so Studio keeps to 60 KiB.
+- The link reads a draft by the schema and the bounds in bytes before Studio sees it. Its faults have Studio's form: `{level, text, change?, at?}`. Such a draft counts as one of the five; one cut by `max_tokens` does not, and nothing of that turn is run.
+- `ui_catalog` with `bridge` gives `bridge.md` and `example.html`. For a `catalog` the link does not know, A2UI parts are an error; the flow and HTML drafts work.
+- In `studio`, `null` and an absent name are the same, and names the link does not know are left. `v` other than 1 is refused.
+
 Bounds of a run change with this: `max_tokens` 16 000 → 32 000, `llm_timeout_s` 240 → 600 (its maximum), `max_turns` 16 → 24; five `draft` calls in a task, the sixth is refused with the faults that stay. A `draft` cut by `max_tokens` is an error that says so, and the model sends the pages one by one. An artifact made in the chat is bounded by the answer, about 100 KB of text; a larger one comes through ADR 0079.
 
 What `studio_read` returns goes to the model's provider. *Let the assistant read my projects* in *What it may do* (on by default) is `read` in the ask; off, `studio_projects` and `studio_read` are not offered, and a draft can only make new things. After *Accept* or *Decline* Studio adds `draft: {id, accepted, said?}` to the follow-up `ask`; the finished task is not woken.
