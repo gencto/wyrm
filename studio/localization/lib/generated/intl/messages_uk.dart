@@ -7560,6 +7560,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Панель 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
     "viewsWithdrawn": m775,
+    "viewsWithheld": MessageLookupByLibrary.simpleMessage(
+      "Значення не показано",
+    ),
     "viewsWrite": MessageLookupByLibrary.simpleMessage("Записати"),
     "viewsYes": MessageLookupByLibrary.simpleMessage("так"),
     "waitNotRead": MessageLookupByLibrary.simpleMessage(

@@ -14,6 +14,7 @@ import 'package:business/redux/studio_mcp/actions/add_mcp_client_action.dart';
 import 'package:business/redux/studio_mcp/actions/remove_mcp_client_action.dart';
 import 'package:business/redux/studio_mcp/actions/set_mcp_client_sees_action.dart';
 import 'package:business/wyrm/decode/draft.dart' show documentHash;
+import 'package:business/wyrm/decode/view_doc.dart' show ViewBindings;
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:business/wyrm/mcp/studio_mcp.dart';
 import 'package:business/wyrm/mcp/tools/studio_tools.dart';
@@ -423,9 +424,13 @@ void main() {
       await see();
       final id = await proposed(draft([value(_temp)]));
       await draw({'draft': id});
-      final (texts, page, network) = desk.host.drawn!;
+      final (texts, page, only) = desk.host.drawn!;
       expect(page, 'main');
-      expect(network, isFalse);
+      // the kept page reads it already; what the draft adds is no part of it
+      ViewBindings reads(String key) =>
+          only!.shown(ViewBindings(keys: {key})).bindings;
+      expect(reads(_temp).keys, {_temp});
+      expect(reads('wy/plant/downstream/modbus/boiler/sp2').keys, isEmpty);
       expect(texts.docs['main.a2ui.jsonl'], contains('"Now"'));
       expect(await kept(), example);
     });
@@ -437,7 +442,7 @@ void main() {
       expect(desk.host.drawn!.$2, 'a');
       await draw({'draft': id, 'page': 'main'});
       expect(desk.host.drawn!.$2, 'main');
-      expect(desk.host.drawn!.$3, isFalse);
+      expect(desk.host.drawn!.$3, isNotNull);
     });
 
     test('not together with a project, not once it is answered', () async {
@@ -456,6 +461,37 @@ void main() {
     final id = await proposed(draft([value(_temp)]));
     expect(await desk.refusal('studio_open', {'draft': id}), isNull);
     expect((desk.host.opened.single as InboxPlace).id, id);
+  });
+
+  test('while the person looks at one draft, no client changes what the '
+      'inbox shows', () async {
+    final one = await proposed(draft([value(_temp)]));
+    final two = await proposed(draft([html('<p>x</p>')]));
+    await desk.store.dispatchAndWait(SelectDraftAction(one));
+    desk.host.screen = StudioScreen.drafts;
+    for (final (tool, args) in [
+      ('studio_open', {'draft': two}),
+      ('studio_open', {'workspace': 'views'}),
+      ('studio_open', {'project': 'boilers'}),
+      ('studio_settings_set', {'name': 'language', 'value': 'uk'}),
+      ('studio_settings_set', {'name': 'theme', 'value': 'dark'}),
+    ]) {
+      expect(await desk.refusal(tool, args), 'busy', reason: '$args');
+    }
+    expect(desk.host.opened, isEmpty);
+    expect(desk.store.state.drafts.selected, one);
+    expect(desk.store.state.drafts.guard, isNull);
+    // the same one again, and a new one that only waits
+    expect(await desk.refusal('studio_open', {'draft': one}), isNull);
+    await proposed(draft([value(_temp)]));
+    expect(desk.store.state.drafts.selected, one);
+    // its row may have moved the buttons: a press now does nothing
+    expect(desk.store.state.drafts.guard, isNotNull);
+    await desk.store.dispatchAndWait(AcceptDraftAction(one));
+    expect((await status(one)).single['state'], 'waiting');
+    // off that page the client may show things again
+    desk.host.screen = StudioScreen.workspace;
+    expect(await desk.refusal('studio_open', {'draft': two}), isNull);
   });
 
   test('a flow: checked by the engine, accepted into the editor, not '

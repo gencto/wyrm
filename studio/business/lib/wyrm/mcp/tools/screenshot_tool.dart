@@ -12,6 +12,7 @@ import '../../../redux/drafts/actions/read_draft_outcome_action.dart';
 import '../../decode/mcp_args.dart';
 import '../../drafts/apply_draft.dart';
 import '../../drafts/draft_reach.dart';
+import '../../drafts/kept_reads.dart';
 import '../../views/view_project.dart';
 import '../own_drafts.dart';
 import '../project_texts.dart';
@@ -36,9 +37,11 @@ final class ScreenshotTool extends StudioTool {
       '$maxPictureSide pixels a side: a page of a kept project (`project` '
       'and `page`), or a page as a waiting draft of this client would make it '
       '(`draft`; `page` picks another than the first one it changes). An '
-      'HTML page is drawn as its name only, and a draft loads no picture '
-      'from an address. A page with parameters is drawn without them. It '
-      'needs the switch *May see pages* that the person gives this client.';
+      'HTML page is drawn as its name only. A draft loads no picture from '
+      'an address and shows only the values the kept pages of its project '
+      'read already: a part that reads another key is marked, with no '
+      'value. A page with parameters is drawn without them. It needs the '
+      'switch *May see pages* that the person gives this client.';
 
   @override
   bool get seesPages => true;
@@ -96,9 +99,7 @@ final class ScreenshotTool extends StudioTool {
     ViewsDensity density,
   ) async {
     final texts = await projectTexts(call.state, call.deps, project);
-    return texts == null
-        ? null
-        : call.host.picture(texts, page, density, network: true);
+    return texts == null ? null : call.host.picture(texts, page, density);
   }
 
   /// The page as [id] would make it of its project as that is now.
@@ -143,7 +144,7 @@ final class ScreenshotTool extends StudioTool {
             ),
             shown,
             density,
-            network: false,
+            only: KeptReads.of(read.now),
           );
   }
 

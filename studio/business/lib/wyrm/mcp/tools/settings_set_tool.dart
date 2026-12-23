@@ -7,6 +7,7 @@ import '../../../redux/studio_mcp/actions/set_studio_setting_action.dart';
 import '../../decode/studio_settings.dart';
 import '../studio_host.dart';
 import '../studio_tool.dart';
+import 'open_tool.dart' show keepsInbox;
 
 /// `studio_settings_set`: sets one of the settings; the person sees a
 /// notice with *Undo*.
@@ -74,6 +75,7 @@ final class SettingsSetTool extends StudioTool {
         '`value` is not one this setting takes.',
       );
     }
+    keepsInbox(call);
     await call.dispatch(
       SetStudioSettingAction(
         setting,

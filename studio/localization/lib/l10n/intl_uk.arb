@@ -2635,6 +2635,7 @@
     "viewsTabMessages": "A2UI",
     "viewsTabData": "Дані",
     "viewsNoChecks": "Ще нічого не перевірено.",
+    "viewsWithheld": "Значення не показано",
     "viewsEmpty": "Документ нічого не малює.",
     "viewsConfirmSetTitle": "Записати це значення?",
     "viewsConfirmRunTitle": "Виконати цю дію?",

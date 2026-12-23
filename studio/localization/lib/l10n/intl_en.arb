@@ -2693,6 +2693,7 @@
     "viewsTabMessages": "A2UI",
     "viewsTabData": "Data",
     "viewsNoChecks": "Nothing is checked yet.",
+    "viewsWithheld": "Value not shown",
     "viewsEmpty": "The document draws nothing.",
     "viewsConfirmSetTitle": "Write this value?",
     "viewsConfirmRunTitle": "Run this action?",

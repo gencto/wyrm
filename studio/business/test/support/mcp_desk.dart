@@ -8,6 +8,7 @@ import 'package:business/redux/common/action.dart';
 import 'package:business/redux/studio_mcp/actions/add_mcp_client_action.dart';
 import 'package:business/redux/studio_mcp/actions/set_studio_mcp_enabled_action.dart';
 import 'package:business/redux/studio_mcp/actions/start_studio_mcp_action.dart';
+import 'package:business/wyrm/drafts/kept_reads.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:models/json_value.dart';
 import 'package:models/view_project_content.dart';
@@ -24,8 +25,8 @@ final class FakeStudioHost implements StudioHost {
   final inFront = <String, bool>{};
   var pictures = 0;
 
-  /// The texts, the page and whether it may load, of the last [picture].
-  (ViewProjectContent, String, bool)? drawn;
+  /// The texts, the page and what it may read, of the last [picture].
+  (ViewProjectContent, String, KeptReads?)? drawn;
 
   /// Runs inside [picture], before it answers.
   Future<void> Function()? whileDrawing;
@@ -75,10 +76,10 @@ final class FakeStudioHost implements StudioHost {
     ViewProjectContent project,
     String page,
     ViewsDensity density, {
-    required bool network,
+    KeptReads? only,
   }) async {
     pictures++;
-    drawn = (project, page, network);
+    drawn = (project, page, only);
     await whileDrawing?.call();
     return page == 'none' ? null : Uint8List.fromList([137, 80, 78, 71]);
   }

@@ -315,7 +315,7 @@ void main() {
     expect(picture['type'], 'image');
     expect(picture['mimeType'], 'image/png');
     expect(desk.host.drawn?.$2, 'main');
-    expect(desk.host.drawn?.$3, isTrue, reason: 'a kept page loads pictures');
+    expect(desk.host.drawn?.$3, isNull, reason: 'a kept page is drawn whole');
     for (final none in [
       <String, Object?>{},
       {'project': 'boilers'},

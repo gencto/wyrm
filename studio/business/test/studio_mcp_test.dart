@@ -24,7 +24,19 @@ import 'support/mcp_desk.dart';
 void main() {
   late McpDesk desk;
 
-  setUp(() async => desk = await McpDesk.open());
+  setUp(() async {
+    desk = await McpDesk.open();
+    // what a picture is asked of
+    await depsOf(desk.store).viewProjects.save(
+      const StoredProject(
+        id: 'a',
+        title: 'A',
+        manifest: 'project.json',
+        docs: {'project.json': '{"wyrm_views":1,"id":"a","pages":[]}'},
+      ),
+      nowUs: 1,
+    );
+  });
   tearDown(() => desk.close());
 
   /// The same empty `403`, whatever the reason.
@@ -459,7 +471,11 @@ void main() {
     for (final MapEntry(:key, :value) in by.entries) {
       final hints = value['annotations']! as Map<String, Object?>;
       expect(value['title'], isNotEmpty, reason: key);
-      final changes = key == 'studio_open' || key == 'studio_settings_set';
+      final changes = const {
+        'studio_open',
+        'studio_settings_set',
+        'studio_draft',
+      }.contains(key);
       expect(hints['readOnlyHint'], !changes, reason: key);
       expect(hints['destructiveHint'], false, reason: key);
       expect(hints['openWorldHint'], false, reason: key);
@@ -488,7 +504,7 @@ void main() {
         const CallToolRequest(name: 'studio_projects'),
       );
       expect(jsonDecode((listed.content.single as TextContent).text), {
-        'projects': <Object?>[],
+        'projects': [containsPair('id', 'a')],
       });
       final set = await client.callTool(
         const CallToolRequest(

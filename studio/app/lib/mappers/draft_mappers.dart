@@ -50,7 +50,7 @@ DraftOpenVm _openOf(Selectors r, DraftShown shown, TrendFormat format) {
   final changes = shown.draft.draft.changes;
   final change = changes[drafts.change];
   return DraftOpenVm(
-    head: _headOf(shown, busy: r.waiting.settleDraft),
+    head: _headOf(shown, busy: r.waiting.settleDraft || drafts.guard != null),
     changes: [for (final c in changes) _changeOf(c)],
     picked: drafts.change,
     side: switch (drafts.side) {

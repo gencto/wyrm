@@ -16,9 +16,13 @@ class ReadDraftOutcomeAction extends Action with ReadsDraftBase {
   DraftResult? get outcome => _outcome;
   DraftResult? _outcome;
 
+  /// The project it was applied to; null: there is none.
+  DraftProject? now;
+
   @override
   Future<AppState?> reduce() async {
-    _outcome = applyDraft(draft, await projectNow(draft.project ?? ''));
+    final base = now = await projectNow(draft.project ?? '');
+    _outcome = applyDraft(draft, base);
     return null;
   }
 }

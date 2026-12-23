@@ -13,6 +13,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 import 'checks_draft.dart';
 import 'draft_reads.dart';
+import 'guards_drafts.dart';
 import 'keep_drafts_action.dart';
 
 /// Takes the draft [text] (JSON of `contracts/studio/draft.schema.json`)
@@ -74,8 +75,10 @@ class TakeDraftAction extends Action with ReadsDraftBase, ChecksDraft {
 }
 
 /// The last step, all at once: many drafts may be checked at a time, and
-/// none takes the number or the place of another.
-class _PutTaken extends Action {
+/// none takes the number or the place of another. It never takes the place
+/// of the draft on screen; its row may move that one's buttons, so they
+/// wait a moment.
+class _PutTaken extends Action with GuardsDrafts {
   _PutTaken(this.draft, this.source, this.faults, this.place);
 
   final Draft draft;
@@ -97,6 +100,7 @@ class _PutTaken extends Action {
     final given = id = 'd-${state.drafts.next}';
     return state.copyWith.drafts(
       next: state.drafts.next + 1,
+      guard: state.drafts.selected == null ? null : guard(),
       inbox: kept.insert(
         0,
         InboxDraft(

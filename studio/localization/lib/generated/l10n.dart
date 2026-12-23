@@ -21150,6 +21150,16 @@ class S {
     );
   }
 
+  /// `Value not shown`
+  String get viewsWithheld {
+    return Intl.message(
+      'Value not shown',
+      name: 'viewsWithheld',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `The document draws nothing.`
   String get viewsEmpty {
     return Intl.message(

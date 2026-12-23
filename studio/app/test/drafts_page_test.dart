@@ -7,11 +7,13 @@ import 'package:app/common/trend.dart';
 import 'package:app/connectors/drafts_page_connector.dart';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/drafts/actions/guards_drafts.dart';
 import 'package:business/redux/drafts/actions/show_draft_change_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/wyrm/decode/draft.dart' show documentHash;
 import 'package:business/wyrm/decode/view_doc.dart';
 import 'package:business/wyrm/drafts/draft_answer.dart';
+import 'package:business/wyrm/drafts/draft_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -140,6 +142,8 @@ void main() {
       ),
     );
     await settle(t);
+    expect(store.state.drafts.guard == null, store.state.drafts.inbox.isEmpty);
+    await t.pump(DraftGuard.life);
   }
 
   Future<void> leave(WidgetTester t) async {
@@ -229,10 +233,17 @@ void main() {
     await settle(t);
     expect(find.text('Hello pumps'), findsNothing);
 
-    await t.tap(find.text('Accept'));
-    await settle(t);
     DraftState state() =>
         store.state.drafts.inbox.firstWhere((d) => d.id == id).state;
+    // the page picked it, not the person: the buttons wait a moment
+    store.dispatchSync(GuardDraftsAction());
+    await t.pump();
+    await t.tap(find.text('Accept'));
+    await settle(t);
+    expect(state(), DraftState.waiting);
+    await t.pump(DraftGuard.life);
+    await t.tap(find.text('Accept'));
+    await settle(t);
     expect(state(), DraftState.accepted);
     await t.tap(find.text('Undo'));
     await settle(t);

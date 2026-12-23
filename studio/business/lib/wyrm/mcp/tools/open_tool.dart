@@ -28,7 +28,7 @@ final class OpenTool extends StudioTool {
       '(with `page` for one of its pages), a dataflow, or a draft this client '
       'proposed, by its id. Give one of them. '
       'Refused with `busy` while the person has unsaved changes or a dialog '
-      'open: then ask the person.';
+      'open, or looks at another draft in the inbox: then ask the person.';
 
   @override
   bool get readOnly => false;
@@ -92,6 +92,13 @@ final class OpenTool extends StudioTool {
         'The person has unsaved changes or a dialog open in Studio.',
       );
     }
+    keepsInbox(
+      call,
+      draft: switch (place) {
+        InboxPlace(:final id) => id,
+        _ => null,
+      },
+    );
     await call.host.open(place);
     return const ToolJson({'ok': true});
   }
@@ -127,6 +134,20 @@ final class OpenTool extends StudioTool {
         "The person's rights do not reach that workspace.",
       );
     }
+  }
+}
+
+/// Refuses what would change the inbox under the person's hand while it is
+/// on screen: they may be about to press *Accept*. Only [draft], the one
+/// they look at, may be shown again.
+void keepsInbox(ToolCall call, {String? draft}) {
+  final on = call.state.drafts.selected;
+  if (call.host.screen == StudioScreen.drafts &&
+      (draft == null || on != null && on != draft)) {
+    throw const ToolRefused(
+      McpRefusal.busy,
+      'The person looks at a draft in the inbox of Studio.',
+    );
   }
 }
 

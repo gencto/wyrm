@@ -5,6 +5,8 @@ import 'package:models/view_project_content.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
 
+import '../drafts/kept_reads.dart';
+
 /// What Studio's MCP server asks of the program around it (ADR 0079): the
 /// window, its pages and the catalog the pages are drawn with, which
 /// `business` cannot name. `app` implements it on a desktop; nothing else
@@ -36,13 +38,14 @@ abstract interface class StudioHost {
 
   /// The page [page] of the texts [project] as a PNG drawn at [density], its
   /// longer side at most [maxPictureSide]; null when there is no such page.
-  /// Without [network] nothing is loaded from an address the page names: a
-  /// page nobody accepted sends no request (ADR 0058).
+  /// A page nobody accepted gives [only]: it loads nothing from an address
+  /// it names (ADR 0058), reads no key beside those and has the parts that
+  /// read another marked.
   Future<Uint8List?> picture(
     ViewProjectContent project,
     String page,
     ViewsDensity density, {
-    required bool network,
+    KeptReads? only,
   });
 }
 
@@ -79,6 +82,9 @@ enum StudioScreen {
 
   /// A kept project running in Studio.
   view('view'),
+
+  /// The inbox of drafts.
+  drafts('drafts'),
   viewEditor('view_editor'),
   flowEditor('flow_editor'),
 

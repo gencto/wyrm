@@ -2,9 +2,11 @@ import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/drafts/actions/guards_drafts.dart';
 import 'package:business/redux/drafts/actions/select_draft_action.dart';
 import 'package:business/redux/views/actions/open_view_page_action.dart';
 import 'package:business/wyrm/decode/studio_contract.dart';
+import 'package:business/wyrm/drafts/kept_reads.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -56,6 +58,7 @@ final class DesktopHost implements StudioHost {
   StudioScreen get screen => switch (appRouter.current.name) {
     StudioRoute.name => .workspace,
     ViewRunRoute.name => .view,
+    DraftsRoute.name => .drafts,
     ViewEditorRoute.name => .viewEditor,
     FlowEditorRoute.name => .flowEditor,
     LogInRoute.name || SplashRoute.name => .signIn,
@@ -90,8 +93,13 @@ final class DesktopHost implements StudioHost {
     showStudioWindow();
     if (place case InboxPlace(:final id)
         when appRouter.current.name == DraftsRoute.name) {
-      // on screen already: leaving the page would drop the pick
-      await _store.dispatchAndWait(SelectDraftAction(id));
+      // On screen already. The window came to the front under a hand that may
+      // be about to press.
+      if (_store.state.drafts.selected == id) {
+        _store.dispatchSync(GuardDraftsAction());
+      } else {
+        await _store.dispatchAndWait(SelectDraftAction.shown(id));
+      }
       return;
     }
     _store.dispatchSync(GoAction.popUntilRoot());
@@ -110,7 +118,10 @@ final class DesktopHost implements StudioHost {
         _store.dispatchSync(GoAction.workspace(.flows));
         await _store.dispatchAndWait(GoAction.push(FlowEditorRoute(id: id)));
       case InboxPlace(:final id):
-        await _store.dispatchAndWait(SelectDraftAction(id));
+        await _store.dispatchAndWait(SelectDraftAction.shown(id));
+        if (appRouter.current.name == DraftsRoute.name) {
+          return; // the person opened it meanwhile
+        }
         await _store.dispatchAndWait(GoAction.push(const DraftsRoute()));
     }
   }
@@ -124,13 +135,13 @@ final class DesktopHost implements StudioHost {
     ViewProjectContent project,
     String page,
     ViewsDensity density, {
-    required bool network,
+    KeptReads? only,
   }) => pictureOfPage(
     _store.state,
     _store.dependencies! as AppDependencies,
     project,
     page,
     density,
-    network: network,
+    only: only,
   );
 }

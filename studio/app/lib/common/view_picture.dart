@@ -7,6 +7,7 @@ import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/services/view_bridge/view_bridge.dart';
 import 'package:business/wyrm/decode/view_doc.dart';
+import 'package:business/wyrm/drafts/kept_reads.dart';
 import 'package:business/wyrm/mcp/project_texts.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:flutter/rendering.dart';
@@ -30,16 +31,17 @@ import 'trend.dart';
 /// The page [page] of the texts [project] as a PNG, drawn beside the
 /// windows (ADR 0079, `studio_screenshot`): nothing on screen changes, it
 /// works while the window is hidden, and nothing in it acts. Its values
-/// are read by a bridge of its own, with the rights of the session. Without
-/// [network] it loads nothing from an address it names. Null when there is
-/// no such page.
+/// are read by a bridge of its own, with the rights of the session. A page
+/// nobody accepted gives [only]: it reads no key beside those, marks the
+/// parts that name another, and loads nothing from an address it names.
+/// Null when there is no such page.
 Future<Uint8List?> pictureOfPage(
   AppState state,
   AppDependencies deps,
   ViewProjectContent project,
   String page,
   ViewsDensity density, {
-  required bool network,
+  KeptReads? only,
 }) async {
   final def = manifestOf(project)?.page(page);
   final text = def == null ? null : project.docs[def.doc];
@@ -50,9 +52,12 @@ Future<Uint8List?> pictureOfPage(
   // card with the name of the file.
   final html = def.artifact;
   final doc = parseViewDoc(html == null ? text : '');
-  final values = _Values();
+  final all = bindingsOf(doc);
+  final reads = only?.shown(all) ?? PictureReads(bindings: all);
+  final network = only == null;
+  final values = _Values()..data.addAll(reads.examples);
   if (deps.session case final session?) {
-    await values.read(bindingsOf(doc), session.api);
+    await values.read(reads.bindings, session.api);
   }
   final (size, drawn) = switch (density) {
     .auto || .desktop => (const Size(1280, 800), ViewDensity.desktop),
@@ -78,6 +83,7 @@ Future<Uint8List?> pictureOfPage(
               density: drawn,
               format: trendFormat(),
               network: network,
+              withheld: reads.withheld,
               onAction: (_) {},
             )
           : ViewScope(
