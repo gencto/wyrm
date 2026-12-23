@@ -30,6 +30,7 @@ import 'package:ui/pages/views_page.dart';
 import '../common/app_store.dart';
 import '../mappers/view_project_mappers.dart';
 import '../navigation/view_project_actions.dart';
+import 'viewer_server_dialogs.dart';
 
 // The dialogs Views opens over [BuildContext] (studio-rules §4: a connector
 // takes no context): each asks the person, then starts one action through
@@ -112,6 +113,8 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
       );
     case .sharePort:
       await pickSharePort(context);
+    case .server:
+      await showViewerServer(context);
     case .openBrowser:
       await StoreProvider.dispatchAndWait<AppState>(
         context,

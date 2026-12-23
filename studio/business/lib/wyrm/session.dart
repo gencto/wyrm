@@ -21,6 +21,10 @@ abstract interface class WyrmSession {
   /// `true` while the WebSocket is open; `false` while it reconnects.
   Stream<bool> get connection;
 
+  /// Completes when the gateway no longer knows this session (it ended, or
+  /// its user was signed out). Never for one closed here.
+  Future<void> get ended;
+
   /// The gateway in use.
   GatewayAddress get base;
 
@@ -98,8 +102,42 @@ abstract interface class WyrmSession {
   /// requests and a person's company account. Admin only.
   SignInCalls get signIn;
 
+  /// The viewer servers the gateway knows, and a session cut to one
+  /// project (ADR 0078).
+  ViewerCalls get viewers;
+
   /// Close the client and the HTTP connection.
   Future<void> close();
+}
+
+/// The gateway's viewer servers (ADR 0078): the records are for an
+/// administrator, [cut] for every person. A refusal throws a
+/// [WyrmException] with its `viewerRefusal`.
+abstract interface class ViewerCalls {
+  /// The records, the oldest first.
+  Future<List<GatewayViewer>> list();
+
+  /// Registers a viewer server by its certificate request (PEM).
+  Future<ViewerRegistered> add({
+    required String name,
+    required List<String> names,
+    required int port,
+    required String csr,
+  });
+
+  /// Enables or disables the record [id], called [name].
+  Future<void> setEnabled(String id, String name, {required bool enabled});
+
+  /// Removes the record [id], called [name].
+  Future<void> remove(String id, String name);
+
+  /// A session of this person that reaches only [keys] of [project], up
+  /// to `write` with [write]. It ends with this session.
+  Future<GatewaySession> cut({
+    required String project,
+    required Iterable<String> keys,
+    required bool write,
+  });
 }
 
 /// The calls of Access › Sign-in (ADR 0060), all for an administrator of
@@ -307,13 +345,16 @@ abstract interface class WyrmLogin {
   });
 
   /// Starts a company sign-in with the OIDC method [id] on [gateway]:
-  /// the URL to open in the browser and the attempt (RFC 8252).
+  /// the URL to open in the browser and the attempt (RFC 8252). On a page
+  /// of a viewer server [returnTo] is its record and [viewerName] the host
+  /// the browser is on (ADR 0078).
   Future<SsoStarted> ssoStart(
     GatewayAddress gateway,
     String id, {
     required Uri returnTo,
     required String challenge,
     String? device,
+    String? viewerName,
   });
 
   /// The session of a finished company sign-in: the one-time [code] the
@@ -395,6 +436,7 @@ final class GatewayLogin implements WyrmLogin {
     required Uri returnTo,
     required String challenge,
     String? device,
+    String? viewerName,
   }) async {
     final http = _client();
     try {
@@ -404,6 +446,7 @@ final class GatewayLogin implements WyrmLogin {
         returnTo: returnTo.toString(),
         challenge: challenge,
         device: device,
+        viewerName: viewerName,
         http: http,
       );
     } finally {
@@ -589,6 +632,9 @@ final class _GatewaySession implements WyrmSession {
   Stream<bool> get connection => _client.connection;
 
   @override
+  Future<void> get ended => _client.ended;
+
+  @override
   Future<GatewayIdentity> identity() => _gw.identity();
 
   @override
@@ -675,6 +721,9 @@ final class _GatewaySession implements WyrmSession {
   late final SignInCalls signIn = _GatewaySignIn(_gw);
 
   @override
+  late final ViewerCalls viewers = _GatewayViewers(_gw);
+
+  @override
   Future<void> close() async {
     await _client.close();
     _gw.dispose();
@@ -708,6 +757,37 @@ final class _GatewayRoleless implements RolelessSession {
 
   @override
   Future<void> close() async => _gw.dispose();
+}
+
+final class _GatewayViewers implements ViewerCalls {
+  const _GatewayViewers(this._gw);
+
+  final WyrmGateway _gw;
+
+  @override
+  Future<List<GatewayViewer>> list() => _gw.viewers();
+
+  @override
+  Future<ViewerRegistered> add({
+    required String name,
+    required List<String> names,
+    required int port,
+    required String csr,
+  }) => _gw.addViewer(name: name, names: names, port: port, csr: csr);
+
+  @override
+  Future<void> setEnabled(String id, String name, {required bool enabled}) =>
+      _gw.setViewerEnabled(id, enabled);
+
+  @override
+  Future<void> remove(String id, String name) => _gw.removeViewer(id);
+
+  @override
+  Future<GatewaySession> cut({
+    required String project,
+    required Iterable<String> keys,
+    required bool write,
+  }) => _gw.viewerSession(project: project, keys: keys, write: write);
 }
 
 final class _GatewaySignIn implements SignInCalls {

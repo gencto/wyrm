@@ -7,10 +7,15 @@ import 'dart:io';
 import 'dart:math' show Random;
 import 'dart:typed_data';
 
+import 'package:basic_utils/basic_utils.dart' hide StringUtils;
 import 'package:business/wyrm/views/view_access.dart';
 import 'package:business/wyrm/views/viewer_handoff.dart';
+import 'package:business/wyrm/views/viewer_known.dart';
+import 'package:business/wyrm/views/viewer_place.dart';
 import 'package:business/wyrm/views/viewer_server.dart';
+import 'package:business/wyrm/views/viewer_tls.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pointycastle/asn1.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 /// What the stand-in gateway saw of one request.
@@ -87,6 +92,12 @@ final class _Gateway {
       final who = switch (r.headers.value('authorization')) {
         'Bearer good' => ('ann', 'write', 'wy/plant/downstream/**'),
         'Bearer boss' => ('root', 'config', 'wy/**'),
+        // two sessions cut to the project `boiler`
+        'Bearer cut' || 'Bearer cut-2' => (
+          'ann',
+          'read',
+          'wy/plant/downstream/x',
+        ),
         _ => null,
       };
       if (who == null) {
@@ -105,6 +116,11 @@ final class _Gateway {
               'exp': const VInt(4102444800),
               'site': const VStr('plant'),
               'groups': const VArray([VStr('ot')]),
+              if (who.$2 == 'read')
+                'viewer': const VMap({
+                  'project': VStr('boiler'),
+                  'write': VBool(false),
+                }),
             }).toCbor(),
           );
       }
@@ -117,6 +133,42 @@ final class _Gateway {
     }
     await r.response.close();
   }
+}
+
+/// A gateway that keeps the bytes of each request's head as they came and
+/// refuses it.
+final class _RawGateway {
+  late final ServerSocket server;
+  final heads = <List<String>>[];
+
+  Uri get base => Uri.parse('http://127.0.0.1:${server.port}');
+
+  Future<void> start() async {
+    server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((socket) {
+      var text = '';
+      socket.listen((part) {
+        text += latin1.decode(part);
+        if (text.contains('\r\n\r\n')) {
+          heads.add(text.split('\r\n\r\n').first.split('\r\n'));
+          text = '';
+          socket
+            ..write(
+              'HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n'
+              'connection: close\r\n\r\n',
+            )
+            ..close().ignore();
+        }
+      }, onError: (Object _) {});
+    });
+  }
+
+  /// The values of the header [name] in the last request.
+  List<String> last(String name) => [
+    for (final line in heads.last.skip(1))
+      if (line.toLowerCase().startsWith('$name:'))
+        line.substring(name.length + 1).trim(),
+  ];
 }
 
 void main() {
@@ -548,5 +600,267 @@ void main() {
         );
       }
     });
+  });
+
+  group('a server the gateway knows', () {
+    final key = ViewerKey.make();
+    final now = DateTime.utc(2026, 12, 23, 10);
+    late _RawGateway raw;
+    late ViewerServer known;
+
+    ViewerServer make(Uri gateway, {KnownViewer? as}) => ViewerServer(
+      gateway: gateway,
+      client: HttpClient(),
+      webRoot: root,
+      known: as,
+      project: (_, _) async => null,
+    );
+
+    KnownViewer record({
+      int port = 1,
+      List<String> names = const ['desk.plant.example'],
+    }) => KnownViewer(
+      id: 'aa',
+      site: 'plant',
+      names: names,
+      port: port,
+      key: key,
+      clock: () => now,
+    );
+
+    /// Sends [head] as it is and waits for the end of the answer.
+    Future<void> say(int port, List<String> head) async {
+      final before = raw.heads.length;
+      final socket = await Socket.connect('127.0.0.1', port);
+      socket.write('${head.join('\r\n')}\r\n\r\n');
+      await socket.flush();
+      while (raw.heads.length == before) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      socket.destroy();
+    }
+
+    /// The last request carries one pair of headers, and they sign its own
+    /// method and target for this computer's address.
+    void signed() {
+      final [method, target, ...] = raw.heads.last.first.split(' ');
+      expect(raw.last(viewerClientHeader), ['127.0.0.1']);
+      final [id, time, signature] = raw
+          .last(viewerServerHeader)
+          .single
+          .split('.');
+      expect((id, int.parse(time)), ('aa', now.millisecondsSinceEpoch ~/ 1000));
+      final parts =
+          ASN1Parser(
+                base64Url.decode(base64Url.normalize(signature)),
+              ).nextObject()
+              as ASN1Sequence;
+      final [r, v] = [
+        for (final e in parts.elements!) (e as ASN1Integer).integer!,
+      ];
+      final parameters = key.private.parameters!;
+      expect(
+        CryptoUtils.ecVerify(
+          ECPublicKey(parameters.G * key.private.d, parameters),
+          viewerRequestMessage(
+            site: 'plant',
+            id: 'aa',
+            time: int.parse(time),
+            address: '127.0.0.1',
+            method: method,
+            target: target,
+          ),
+          ECSignature(r, v),
+          algorithm: 'SHA-256/ECDSA',
+        ),
+        isTrue,
+        reason: '$method $target',
+      );
+    }
+
+    /// A browser that names itself: doubled, and in other letter case.
+    List<String> forged(int port) => [
+      'Host: 127.0.0.1:$port',
+      'Wyrm-Viewer: aa.1.forged',
+      'WYRM-VIEWER: aa.2.forged',
+      'wyrm-client: 10.9.9.9',
+      'Wyrm-Client: 10.9.9.8',
+    ];
+
+    setUp(() async {
+      raw = _RawGateway();
+      await raw.start();
+      known = make(raw.base, as: record());
+      await known.start();
+    });
+
+    tearDown(() async {
+      await known.stop();
+      await raw.server.close();
+    });
+
+    test("it signs the target with its query as it goes out; the browser's "
+        'own headers go nowhere', () async {
+      final port = known.port!;
+      for (final target in const [
+        '/api/me',
+        '/api/me?',
+        '/api/info?a=b%2Fc&d=%7Ex&e=1+2&&f',
+        '/api/info?q=%d1%96',
+        r"/api/info?x=a'(b)*!,;:@/?[]{}|$",
+      ]) {
+        await say(port, ['GET $target HTTP/1.1', ...forged(port)]);
+        signed();
+      }
+      await say(port, [
+        'POST /api/login?x=%2f HTTP/1.1',
+        ...forged(port),
+        'content-length: 0',
+      ]);
+      signed();
+    });
+
+    test('and the upgrade of a WebSocket', () async {
+      final port = known.port!;
+      for (final target in const [
+        '/api/ws?ticket=t-1',
+        '/api/ws',
+        '/api/ws?',
+        '/api/ws?ticket=a%2Bb&x=%7E',
+      ]) {
+        await say(port, [
+          'GET $target HTTP/1.1',
+          ...forged(port),
+          'connection: Upgrade',
+          'upgrade: websocket',
+          'sec-websocket-version: 13',
+          'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==',
+        ]);
+        signed();
+      }
+    });
+
+    test('it asks who a session is with the same headers', () async {
+      final port = known.port!;
+      await say(port, [
+        'GET /viewer/api/projects/boiler HTTP/1.1',
+        ...forged(port),
+        'authorization: Bearer good',
+      ]);
+      expect(raw.heads.last.first, 'GET /api/me HTTP/1.1');
+      signed();
+    });
+
+    test("without a record the browser's headers go nowhere and none are "
+        'sent', () async {
+      final plain = make(raw.base);
+      await plain.start();
+      addTearDown(plain.stop);
+      final port = plain.port!;
+      await say(port, ['GET /api/me HTTP/1.1', ...forged(port)]);
+      expect(raw.last(viewerServerHeader), isEmpty);
+      expect(raw.last(viewerClientHeader), isEmpty);
+    });
+
+    test('it passes the two steps of a company sign-in, and nothing else '
+        'under that path', () async {
+      Future<int> post(ViewerServer s, String path) async {
+        final req = await client.postUrl(
+          Uri.parse('http://127.0.0.1:${s.port}$path'),
+        );
+        final res = await req.close();
+        await res.drain<void>();
+        return res.statusCode;
+      }
+
+      expect(await post(known, '/api/sso/entra/start'), 403);
+      expect(await post(known, '/api/sso/exchange'), 403);
+      expect(raw.heads, hasLength(2));
+      for (final path in const [
+        '/api/sso/entra/callback',
+        '/api/sso/entra/start/x',
+        '/api/sso/a%2Fb/start',
+        '/api/sso',
+        '/api/viewers',
+        '/api/viewer-session',
+      ]) {
+        expect(await post(known, path), 404, reason: path);
+      }
+      final plain = make(raw.base);
+      await plain.start();
+      addTearDown(plain.stop);
+      expect(await post(plain, '/api/sso/entra/start'), 404);
+      expect(raw.heads, hasLength(2));
+    });
+
+    test('it tells its page the record only at a name of the record, over '
+        'TLS and on its port', () async {
+      final probe = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+      final port = probe.port;
+      await probe.close();
+      final tls = makeViewerCertificate(
+        const ['desk.plant.example'],
+        now: DateTime.now(),
+        key: key,
+      ).context();
+      final s = make(raw.base, as: record(port: port));
+      await s.start(port: port, tls: tls);
+      addTearDown(s.stop);
+      client.badCertificateCallback = (_, _, _) => true;
+
+      Future<(int, String)> ask(Uri base, {String? host}) async {
+        final req = await client.getUrl(base.resolve(viewerServerPath));
+        if (host != null) {
+          req.headers.set('host', host);
+        }
+        req.persistentConnection = false;
+        final res = await req.close();
+        return (res.statusCode, await utf8.decodeStream(res));
+      }
+
+      final here = Uri.parse('https://127.0.0.1:$port');
+      expect(
+        await ask(here, host: 'desk.plant.example:$port'),
+        (200, '{"id":"aa"}'),
+      );
+      expect((await ask(here)).$1, 404, reason: 'not a name of the record');
+      expect(
+        (await ask(Uri.parse('http://127.0.0.1:${known.port}'))).$1,
+        404,
+        reason: 'plain HTTP on this computer',
+      );
+      await s.stop();
+      final moved = make(raw.base, as: record(port: port + 1));
+      await moved.start(port: port, tls: tls);
+      addTearDown(moved.stop);
+      expect((await ask(here, host: 'desk.plant.example:$port')).$1, 404);
+    });
+  });
+
+  test('a session cut to a project opens that project alone; the one '
+      'Studio handed over as the person at Studio', () async {
+    final own = ViewerServer(
+      gateway: gateway.base,
+      client: HttpClient(),
+      webRoot: root,
+      handedTo: (session) => session == 'cut' ? 'boiler' : null,
+      project: (id, who) async {
+        asked.add((id, who));
+        return servedJson({'id': id});
+      },
+    );
+    await server.stop();
+    server = own;
+    await own.start();
+    expect(
+      (await get('/viewer/api/projects/boiler', bearer: 'cut')).$1,
+      200,
+    );
+    expect(asked.single.$2.admin, isTrue);
+    expect((await get('/viewer/api/projects/vault', bearer: 'cut')).$1, 404);
+    expect(asked, hasLength(1), reason: 'not even looked up');
+    // a cut session from elsewhere: only what its person may open
+    await get('/viewer/api/projects/boiler', bearer: 'cut-2');
+    expect(asked.last.$2.admin, isFalse);
   });
 }

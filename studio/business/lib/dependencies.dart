@@ -288,6 +288,7 @@ class AppDependencies {
       await viewerShare.attach(
         gateway.base.uri,
         () => GatewayTrust(pins).client(),
+        info: () => login.info(session.base),
       );
     }
     if (old != null && !identical(old, session)) {
@@ -488,6 +489,7 @@ class AppDependencies {
       KeyValueStorage(:final path?) => File(path).parent.path,
       _ => null,
     },
+    records: viewerRoot == null ? null : ViewerServers(settings),
     clock: clock,
   );
 

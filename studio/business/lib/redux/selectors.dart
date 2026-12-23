@@ -276,7 +276,10 @@ import 'updates/actions/rollback_package_action.dart';
 import 'updates/actions/update_package_action.dart';
 import 'view_editor/models/view_editor_state.dart';
 import 'views/actions/open_views_lab_action.dart';
+import 'views/actions/register_viewer_server_action.dart';
+import 'views/actions/remove_viewer_server_action.dart';
 import 'views/actions/run_view_action.dart';
+import 'views/actions/set_viewer_server_enabled_action.dart';
 
 /// The facade: mix it in and every substate's selectors are in scope.
 ///
@@ -376,6 +379,14 @@ extension WaitingFor on Waiting {
 
   /// An action of a view runs (`wyrm.set`, `wyrm.invoke`).
   bool get runView => on<RunViewAction>();
+
+  /// This Studio's record as a viewer server is being made or changed
+  /// (ADR 0078).
+  bool get viewerServer => any(const [
+    RegisterViewerServerAction,
+    SetViewerServerEnabledAction,
+    RemoveViewerServerAction,
+  ]);
 
   /// History looks for the recorded points the session reads (ADR 0062).
   bool get findReadablePoints => on<FindReadablePointsAction>();

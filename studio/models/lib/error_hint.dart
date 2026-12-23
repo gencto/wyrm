@@ -137,4 +137,35 @@ sealed class ErrorHint with _$ErrorHint {
 
   /// The broker sent an empty part before the end of a file.
   const factory ErrorHint.emptyPart() = ErrorHintEmptyPart;
+
+  /// The gateway did not say what it serves, so Studio does not know how
+  /// to ask it.
+  const factory ErrorHint.gatewaySilent() = ErrorHintGatewaySilent;
+
+  /// The gateway vouches for no viewer server at [name] (ADR 0078): one
+  /// of its own names, or no name of a computer.
+  const factory ErrorHint.viewerNameRefused(String name) =
+      ErrorHintViewerNameRefused;
+
+  /// The gateway has as many viewer servers as it keeps.
+  const factory ErrorHint.viewerTooMany() = ErrorHintViewerTooMany;
+
+  /// The published view reads no key of the site, so there is nothing a
+  /// session of its own could reach.
+  const factory ErrorHint.viewReadsNothing() = ErrorHintViewReadsNothing;
+
+  /// The published view reads [count] keys; a session of its own takes at
+  /// most [most].
+  const factory ErrorHint.viewTooManyKeys({
+    required int count,
+    required int most,
+  }) = ErrorHintViewTooManyKeys;
+
+  /// The published view reads [key], which no session of one view reaches
+  /// (a whole site, or no node).
+  const factory ErrorHint.viewKeyTooWide(String key) = ErrorHintViewKeyTooWide;
+
+  /// A session for one view asked for what only a log-in opens (ADR 0078,
+  /// `viewer_session`).
+  const factory ErrorHint.viewSessionOnly() = ErrorHintViewSessionOnly;
 }

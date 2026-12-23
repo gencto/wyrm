@@ -16559,6 +16559,46 @@ class S {
     );
   }
 
+  /// `register viewer server {name}`
+  String stepUpAddViewer(String name) {
+    return Intl.message(
+      'register viewer server $name',
+      name: 'stepUpAddViewer',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `enable viewer server {name}`
+  String stepUpEnableViewer(String name) {
+    return Intl.message(
+      'enable viewer server $name',
+      name: 'stepUpEnableViewer',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `disable viewer server {name}`
+  String stepUpDisableViewer(String name) {
+    return Intl.message(
+      'disable viewer server $name',
+      name: 'stepUpDisableViewer',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `remove viewer server {name}`
+  String stepUpRemoveViewer(String name) {
+    return Intl.message(
+      'remove viewer server $name',
+      name: 'stepUpRemoveViewer',
+      desc: '',
+      args: [name],
+    );
+  }
+
   /// `enable user {name}`
   String stepUpEnableUser(String name) {
     return Intl.message(
@@ -18304,6 +18344,96 @@ class S {
     return Intl.message(
       'The system could not use the device key. The log of Studio says why.',
       name: 'errSignFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway did not say what it serves. Nothing was sent. Try again.`
+  String get errGatewaySilent {
+    return Intl.message(
+      'The gateway did not say what it serves. Nothing was sent. Try again.',
+      name: 'errGatewaySilent',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway does not vouch for a viewer server at {name}. It refuses its own names and addresses, and names of no computer. Remove this name, or use another one that leads to this computer.`
+  String errViewerNameRefused(String name) {
+    return Intl.message(
+      'The gateway does not vouch for a viewer server at $name. It refuses its own names and addresses, and names of no computer. Remove this name, or use another one that leads to this computer.',
+      name: 'errViewerNameRefused',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The gateway already has 32 viewer servers. Remove one that is not used.`
+  String get errViewerTooMany {
+    return Intl.message(
+      'The gateway already has 32 viewer servers. Remove one that is not used.',
+      name: 'errViewerTooMany',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This view reads nothing from the site, so no session can be made for it alone. Copy the link and log in on the page.`
+  String get errViewReadsNothing {
+    return Intl.message(
+      'This view reads nothing from the site, so no session can be made for it alone. Copy the link and log in on the page.',
+      name: 'errViewReadsNothing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This view reads {count} keys. A session for one view takes at most {most}. Copy the link and log in on the page.`
+  String errViewTooManyKeys(int count, int most) {
+    return Intl.message(
+      'This view reads $count keys. A session for one view takes at most $most. Copy the link and log in on the page.',
+      name: 'errViewTooManyKeys',
+      desc: '',
+      args: [count, most],
+    );
+  }
+
+  /// `This view reads {key}. A session for one view cannot reach it. Copy the link and log in on the page.`
+  String errViewKeyTooWide(String key) {
+    return Intl.message(
+      'This view reads $key. A session for one view cannot reach it. Copy the link and log in on the page.',
+      name: 'errViewKeyTooWide',
+      desc: '',
+      args: [key],
+    );
+  }
+
+  /// `Register this Studio as a viewer server`
+  String get errDeedRegisterViewer {
+    return Intl.message(
+      'Register this Studio as a viewer server',
+      name: 'errDeedRegisterViewer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Change the record of this viewer server`
+  String get errDeedChangeViewer {
+    return Intl.message(
+      'Change the record of this viewer server',
+      name: 'errDeedChangeViewer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open the view in a browser`
+  String get errDeedOpenInBrowser {
+    return Intl.message(
+      'Open the view in a browser',
+      name: 'errDeedOpenInBrowser',
       desc: '',
       args: [],
     );
@@ -21151,6 +21281,36 @@ class S {
     return Intl.message(
       'Open WYRM Studio',
       name: 'trayOpenStudio',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{title} (shared)`
+  String trayProjectShared(String title) {
+    return Intl.message(
+      '$title (shared)',
+      name: 'trayProjectShared',
+      desc: '',
+      args: [title],
+    );
+  }
+
+  /// `Views are shared on this computer`
+  String get traySharingHere {
+    return Intl.message(
+      'Views are shared on this computer',
+      name: 'traySharingHere',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Views are shared on the network`
+  String get traySharingNetwork {
+    return Intl.message(
+      'Views are shared on the network',
+      name: 'traySharingNetwork',
       desc: '',
       args: [],
     );
@@ -25851,6 +26011,96 @@ class S {
     );
   }
 
+  /// `This page has a session for this view only. Copy its link in Studio and log in on the page to do this.`
+  String get errViewSessionOnly {
+    return Intl.message(
+      'This page has a session for this view only. Copy its link in Studio and log in on the page to do this.',
+      name: 'errViewSessionOnly',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This session has ended`
+  String get viewerSessionEnded {
+    return Intl.message(
+      'This session has ended',
+      name: 'viewerSessionEnded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open the view from Studio again, or log in here.`
+  String get viewerSessionEndedNote {
+    return Intl.message(
+      'Open the view from Studio again, or log in here.',
+      name: 'viewerSessionEndedNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The sign-in did not go through. Try again.`
+  String get viewerSsoFailed {
+    return Intl.message(
+      'The sign-in did not go through. Try again.',
+      name: 'viewerSsoFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway does not take a company sign-in on this page now. Log in with a password, or ask an administrator.`
+  String get viewerSsoReturn {
+    return Intl.message(
+      'The gateway does not take a company sign-in on this page now. Log in with a password, or ask an administrator.',
+      name: 'viewerSsoReturn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Some actions will not run`
+  String get viewsUnservedTitle {
+    return Intl.message(
+      'Some actions will not run',
+      name: 'viewsUnservedTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The browser gets a session for this view only. These actions need the rights of a full log-in and will be refused there:\n{actions}\nTo run them, copy the link and log in on the page.`
+  String viewsUnservedMessage(String actions) {
+    return Intl.message(
+      'The browser gets a session for this view only. These actions need the rights of a full log-in and will be refused there:\n$actions\nTo run them, copy the link and log in on the page.',
+      name: 'viewsUnservedMessage',
+      desc: '',
+      args: [actions],
+    );
+  }
+
+  /// `and {count} more`
+  String viewsUnservedMore(int count) {
+    return Intl.message(
+      'and $count more',
+      name: 'viewsUnservedMore',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Open anyway`
+  String get viewsUnservedOpen {
+    return Intl.message(
+      'Open anyway',
+      name: 'viewsUnservedOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `This view is not available`
   String get viewerNotAvailable {
     return Intl.message(
@@ -26086,6 +26336,381 @@ class S {
     return Intl.message('Change', name: 'viewsPortConfirm', desc: '', args: []);
   }
 
+  /// `Other computers open the views over HTTPS with a certificate of the site. A computer that trusts the site's CA shows no warning: see Viewer server.`
+  String get viewsActShareNetworkSite {
+    return Intl.message(
+      'Other computers open the views over HTTPS with a certificate of the site. A computer that trusts the site\'s CA shows no warning: see Viewer server.',
+      name: 'viewsActShareNetworkSite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Viewer server…`
+  String get viewsActServer {
+    return Intl.message(
+      'Viewer server…',
+      name: 'viewsActServer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway does not know this computer. Registered, it gets a certificate of the site, and the gateway counts each viewer by their own address.`
+  String get viewsActServerNone {
+    return Intl.message(
+      'The gateway does not know this computer. Registered, it gets a certificate of the site, and the gateway counts each viewer by their own address.',
+      name: 'viewsActServerNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway knows this computer.`
+  String get viewsActServerGood {
+    return Intl.message(
+      'The gateway knows this computer.',
+      name: 'viewsActServerGood',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The record of this computer is disabled.`
+  String get viewsActServerOff {
+    return Intl.message(
+      'The record of this computer is disabled.',
+      name: 'viewsActServerOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The record of this computer needs attention.`
+  String get viewsActServerTrouble {
+    return Intl.message(
+      'The record of this computer needs attention.',
+      name: 'viewsActServerTrouble',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Viewer server`
+  String get viewerServerTitle {
+    return Intl.message(
+      'Viewer server',
+      name: 'viewerServerTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `What the gateway of {site} knows of this computer as a server of views.`
+  String viewerServerNote(String site) {
+    return Intl.message(
+      'What the gateway of $site knows of this computer as a server of views.',
+      name: 'viewerServerNote',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `The gateway does not know this computer. An administrator of {site} can register it here: they log in to Studio on this computer and open this window. Until then the views use the certificate Studio made itself.`
+  String viewerServerAskAdmin(String site) {
+    return Intl.message(
+      'The gateway does not know this computer. An administrator of $site can register it here: they log in to Studio on this computer and open this window. Until then the views use the certificate Studio made itself.',
+      name: 'viewerServerAskAdmin',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Only an administrator of {site} can change or remove the record.`
+  String viewerServerChangeAdmin(String site) {
+    return Intl.message(
+      'Only an administrator of $site can change or remove the record.',
+      name: 'viewerServerChangeAdmin',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `Name`
+  String get viewerServerName {
+    return Intl.message('Name', name: 'viewerServerName', desc: '', args: []);
+  }
+
+  /// `Names and addresses`
+  String get viewerServerNames {
+    return Intl.message(
+      'Names and addresses',
+      name: 'viewerServerNames',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Other computers open the views at these names and addresses, on the port {port}. The certificate stands for them. They cannot be changed later: a change makes a new record. Separate them with commas.`
+  String viewerServerNamesNote(int port) {
+    return Intl.message(
+      'Other computers open the views at these names and addresses, on the port $port. The certificate stands for them. They cannot be changed later: a change makes a new record. Separate them with commas.',
+      name: 'viewerServerNamesNote',
+      desc: '',
+      args: [port],
+    );
+  }
+
+  /// `Name at least one address or name of this computer.`
+  String get viewerServerNamesNone {
+    return Intl.message(
+      'Name at least one address or name of this computer.',
+      name: 'viewerServerNamesNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `At most {most} names.`
+  String viewerServerNamesMany(int most) {
+    return Intl.message(
+      'At most $most names.',
+      name: 'viewerServerNamesMany',
+      desc: '',
+      args: [most],
+    );
+  }
+
+  /// `{name} is not an IPv4 address or a name of a computer.`
+  String viewerServerNamesBad(String name) {
+    return Intl.message(
+      '$name is not an IPv4 address or a name of a computer.',
+      name: 'viewerServerNamesBad',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `The new record replaces the one the gateway has now.`
+  String get viewerServerReplaces {
+    return Intl.message(
+      'The new record replaces the one the gateway has now.',
+      name: 'viewerServerReplaces',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Register`
+  String get viewerServerRegister {
+    return Intl.message(
+      'Register',
+      name: 'viewerServerRegister',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Register again…`
+  String get viewerServerAgain {
+    return Intl.message(
+      'Register again…',
+      name: 'viewerServerAgain',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Enable`
+  String get viewerServerEnable {
+    return Intl.message(
+      'Enable',
+      name: 'viewerServerEnable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Disable`
+  String get viewerServerDisable {
+    return Intl.message(
+      'Disable',
+      name: 'viewerServerDisable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remove…`
+  String get viewerServerRemove {
+    return Intl.message(
+      'Remove…',
+      name: 'viewerServerRemove',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Save the CA certificate…`
+  String get viewerServerSaveCa {
+    return Intl.message(
+      'Save the CA certificate…',
+      name: 'viewerServerSaveCa',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Certificate until`
+  String get viewerServerUntil {
+    return Intl.message(
+      'Certificate until',
+      name: 'viewerServerUntil',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `CA, SHA-256`
+  String get viewerServerCa {
+    return Intl.message(
+      'CA, SHA-256',
+      name: 'viewerServerCa',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Install the CA certificate on the computers of the viewers, and compare its SHA-256 there. Their browsers then open the views with no warning. Studio renews the certificate of this computer itself while somebody is logged in.`
+  String get viewerServerCaNote {
+    return Intl.message(
+      'Install the CA certificate on the computers of the viewers, and compare its SHA-256 there. Their browsers then open the views with no warning. Studio renews the certificate of this computer itself while somebody is logged in.',
+      name: 'viewerServerCaNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway knows this computer, and the views use a certificate of the site.`
+  String get viewerServerGood {
+    return Intl.message(
+      'The gateway knows this computer, and the views use a certificate of the site.',
+      name: 'viewerServerGood',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway knows this computer. The views are not open to the network now.`
+  String get viewerServerLocal {
+    return Intl.message(
+      'The gateway knows this computer. The views are not open to the network now.',
+      name: 'viewerServerLocal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The record is disabled. Other computers get the certificate Studio made itself.`
+  String get viewerServerDisabled {
+    return Intl.message(
+      'The record is disabled. Other computers get the certificate Studio made itself.',
+      name: 'viewerServerDisabled',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway has this record no more, or it is disabled there. Other computers get the certificate Studio made itself. Register this computer again.`
+  String get viewerServerRefused {
+    return Intl.message(
+      'The gateway has this record no more, or it is disabled there. Other computers get the certificate Studio made itself. Register this computer again.',
+      name: 'viewerServerRefused',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The certificate ended on {date}. Other computers get the certificate Studio made itself. Register this computer again.`
+  String viewerServerExpired(String date) {
+    return Intl.message(
+      'The certificate ended on $date. Other computers get the certificate Studio made itself. Register this computer again.',
+      name: 'viewerServerExpired',
+      desc: '',
+      args: [date],
+    );
+  }
+
+  /// `The gateway no longer accepts {name}, so it does not renew the certificate. It is good until {date}. Register this computer again without that name.`
+  String viewerServerNameRefused(String name, String date) {
+    return Intl.message(
+      'The gateway no longer accepts $name, so it does not renew the certificate. It is good until $date. Register this computer again without that name.',
+      name: 'viewerServerNameRefused',
+      desc: '',
+      args: [name, date],
+    );
+  }
+
+  /// `This computer has other addresses now than the record names. Register it again with its addresses.`
+  String get viewerServerMoved {
+    return Intl.message(
+      'This computer has other addresses now than the record names. Register it again with its addresses.',
+      name: 'viewerServerMoved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The views use the port {port}, the record names {was}. Company sign-in does not come back to the views. Use the port {was} again, or register this computer again.`
+  String viewerServerPortMoved(int port, int was) {
+    return Intl.message(
+      'The views use the port $port, the record names $was. Company sign-in does not come back to the views. Use the port $was again, or register this computer again.',
+      name: 'viewerServerPortMoved',
+      desc: '',
+      args: [port, was],
+    );
+  }
+
+  /// `Remove this viewer server?`
+  String get viewerServerRemoveTitle {
+    return Intl.message(
+      'Remove this viewer server?',
+      name: 'viewerServerRemoveTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The gateway forgets this computer, and its certificate and key are deleted here. Other computers then get the certificate Studio made itself. Links copied before may stop working.`
+  String get viewerServerRemoveMessage {
+    return Intl.message(
+      'The gateway forgets this computer, and its certificate and key are deleted here. Other computers then get the certificate Studio made itself. Links copied before may stop working.',
+      name: 'viewerServerRemoveMessage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `CA certificate saved to {path}`
+  String sysCaSaved(String path) {
+    return Intl.message(
+      'CA certificate saved to $path',
+      name: 'sysCaSaved',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `The CA certificate was not saved`
+  String get sysCaNotSaved {
+    return Intl.message(
+      'The CA certificate was not saved',
+      name: 'sysCaNotSaved',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Open in browser`
   String get viewsActOpenBrowser {
     return Intl.message(
@@ -26096,10 +26721,10 @@ class S {
     );
   }
 
-  /// `Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute.`
+  /// `Opens this view in the browser of this computer without another log-in. A gateway that can gives the browser a session for this view only, an older one gets yours. The link works once, for a minute.`
   String get viewsActOpenBrowserNote {
     return Intl.message(
-      'Opens this view in the browser of this computer with your session. Nobody logs in again; the link works once, for a minute.',
+      'Opens this view in the browser of this computer without another log-in. A gateway that can gives the browser a session for this view only, an older one gets yours. The link works once, for a minute.',
       name: 'viewsActOpenBrowserNote',
       desc: '',
       args: [],

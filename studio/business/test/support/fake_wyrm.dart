@@ -362,6 +362,12 @@ class FakeSession implements WyrmSession {
   @override
   Stream<bool> get connection => connected.stream;
 
+  /// Completed by a test: the gateway no longer knows this session.
+  final gone = Completer<void>();
+
+  @override
+  Future<void> get ended => gone.future;
+
   @override
   GatewayAddress get base =>
       addressOf(baseUri ?? Uri.parse('http://127.0.0.1:8445'));
@@ -374,6 +380,9 @@ class FakeSession implements WyrmSession {
     final v? => GatewayIdentity.fromValue(v),
     null => who,
   };
+
+  @override
+  final viewers = FakeViewers();
 
   /// The users `/api/users` answers, by name.
   final userTable = <String, GatewayUser>{};
@@ -1077,6 +1086,9 @@ class FakeLogin implements WyrmLogin {
 
   /// What the last browser sign-in was started and finished with.
   ({String id, Uri returnTo, String challenge, String? device})? ssoStarted;
+
+  /// The `viewer_name` of the last `ssoStart`.
+  String? ssoViewerName;
   ({String attempt, String code, String verifier})? ssoOpened;
 
   /// The next `ssoStart` / `ssoOpen` throws this.
@@ -1098,7 +1110,9 @@ class FakeLogin implements WyrmLogin {
     required Uri returnTo,
     required String challenge,
     String? device,
+    String? viewerName,
   }) async {
+    ssoViewerName = viewerName;
     ssoStarted = (
       id: id,
       returnTo: returnTo,
@@ -1213,6 +1227,7 @@ Store<AppState> fakeStore({
   SsoReturnChannel? ssoReturn,
   SsoPkce Function()? newPkce,
   Duration accessRetry = Duration.zero,
+  String? viewerRoot,
 }) => Store<AppState>(
   initialState: initial ?? AppState.initial(),
   dependencies: (s) => AppDependencies(
@@ -1229,6 +1244,7 @@ Store<AppState> fakeStore({
     ssoChannel: ssoReturn ?? FakeSsoReturn(),
     newPkce: newPkce ?? SsoPkce.random,
     accessRetry: accessRetry,
+    viewerRoot: viewerRoot,
   ),
 );
 
@@ -1269,3 +1285,115 @@ class FakeClipboard implements TextClipboard {
 /// The store's dependencies, typed.
 AppDependencies depsOf(Store<AppState> store) =>
     store.dependencies! as AppDependencies;
+
+/// The viewer servers of a gateway (ADR 0078): it answers each certificate
+/// request with a certificate of the key that asked, and keeps the cut
+/// sessions it gave.
+class FakeViewers implements ViewerCalls {
+  final records = <GatewayViewer>[];
+
+  /// What was asked, in order: `add <name>`, `remove <id>`, `list`, ….
+  final calls = <String>[];
+
+  /// The cuts asked for.
+  final cuts = <({String project, List<String> keys, bool write})>[];
+
+  /// What the next call of a name (`add`, `cut`, …) throws.
+  final fails = <String, Exception>{};
+
+  /// The SHA-256 of the key each request is of; a request is not read
+  /// here, so a test says it.
+  String Function(String csr) keyOf = (_) => '';
+
+  /// The certificate a registration gets.
+  String Function(String csr, List<String> names) certificateOf = (_, _) => '';
+  var ca = Uint8List.fromList([1, 2, 3]);
+  var notAfter = 1800000000;
+  var _next = 0;
+
+  void _said(String call, [String about = '']) {
+    calls.add(about.isEmpty ? call : '$call $about');
+    if (fails.remove(call) case final e?) {
+      throw e;
+    }
+  }
+
+  @override
+  Future<List<GatewayViewer>> list() async {
+    _said('list');
+    return [...records];
+  }
+
+  @override
+  Future<ViewerRegistered> add({
+    required String name,
+    required List<String> names,
+    required int port,
+    required String csr,
+  }) async {
+    _said('add', name);
+    if (records.any((r) => r.keySha256 == keyOf(csr))) {
+      throw refusedAs('viewer_exists');
+    }
+    final viewer = GatewayViewer(
+      id: '${++_next}'.padLeft(32, '0'),
+      name: name,
+      names: names,
+      port: port,
+      by: 'user:admin',
+      at: 0,
+      enabled: true,
+      keySha256: keyOf(csr),
+    );
+    records.add(viewer);
+    return ViewerRegistered(
+      viewer: viewer,
+      issue: ViewerIssue(
+        certificate: certificateOf(csr, names),
+        ca: ca,
+        notAfter: notAfter,
+      ),
+    );
+  }
+
+  @override
+  Future<void> setEnabled(
+    String id,
+    String name, {
+    required bool enabled,
+  }) async {
+    _said(enabled ? 'enable' : 'disable', id);
+    final i = records.indexWhere((r) => r.id == id);
+    records[i] = records[i].copyWith(enabled: enabled);
+  }
+
+  @override
+  Future<void> remove(String id, String name) async {
+    _said('remove', id);
+    if (!records.any((r) => r.id == id)) {
+      throw WyrmException.of(Status.notFound, 'no such viewer server');
+    }
+    records.removeWhere((r) => r.id == id);
+  }
+
+  @override
+  Future<GatewaySession> cut({
+    required String project,
+    required Iterable<String> keys,
+    required bool write,
+  }) async {
+    _said('cut', project);
+    cuts.add((project: project, keys: keys.toList(), write: write));
+    return GatewaySession(session: 'cut-${cuts.length}', exp: 1800000000);
+  }
+
+  static WyrmException refusedAs(String code, {String? name}) =>
+      WyrmException.fromError(
+        VMap({
+          'status': VInt(Status.invalidMessage.code),
+          'message': VStr(code.replaceAll('_', ' ')),
+          'code': VStr(code),
+          if (name != null) 'name': VStr(name),
+        }),
+      );
+}

@@ -1307,4 +1307,338 @@ String toString() {
 
 
 
+/// @nodoc
+
+
+class ErrorHintGatewaySilent implements ErrorHint {
+  const ErrorHintGatewaySilent();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintGatewaySilent);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.gatewaySilent()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintViewerNameRefused implements ErrorHint {
+  const ErrorHintViewerNameRefused(this.name);
+  
+
+ final  String name;
+
+/// Create a copy of ErrorHint
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ErrorHintViewerNameRefusedCopyWith<ErrorHintViewerNameRefused> get copyWith => _$ErrorHintViewerNameRefusedCopyWithImpl<ErrorHintViewerNameRefused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintViewerNameRefused&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'ErrorHint.viewerNameRefused(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ErrorHintViewerNameRefusedCopyWith<$Res> implements $ErrorHintCopyWith<$Res> {
+  factory $ErrorHintViewerNameRefusedCopyWith(ErrorHintViewerNameRefused value, $Res Function(ErrorHintViewerNameRefused) _then) = _$ErrorHintViewerNameRefusedCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$ErrorHintViewerNameRefusedCopyWithImpl<$Res>
+    implements $ErrorHintViewerNameRefusedCopyWith<$Res> {
+  _$ErrorHintViewerNameRefusedCopyWithImpl(this._self, this._then);
+
+  final ErrorHintViewerNameRefused _self;
+  final $Res Function(ErrorHintViewerNameRefused) _then;
+
+/// Create a copy of ErrorHint
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(ErrorHintViewerNameRefused(
+null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ErrorHintViewerTooMany implements ErrorHint {
+  const ErrorHintViewerTooMany();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintViewerTooMany);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.viewerTooMany()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintViewReadsNothing implements ErrorHint {
+  const ErrorHintViewReadsNothing();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintViewReadsNothing);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.viewReadsNothing()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintViewTooManyKeys implements ErrorHint {
+  const ErrorHintViewTooManyKeys({required this.count, required this.most});
+  
+
+ final  int count;
+ final  int most;
+
+/// Create a copy of ErrorHint
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ErrorHintViewTooManyKeysCopyWith<ErrorHintViewTooManyKeys> get copyWith => _$ErrorHintViewTooManyKeysCopyWithImpl<ErrorHintViewTooManyKeys>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintViewTooManyKeys&&(identical(other.count, count) || other.count == count)&&(identical(other.most, most) || other.most == most));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,count,most);
+}
+
+@override
+String toString() {
+    return 'ErrorHint.viewTooManyKeys(count: $count, most: $most)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ErrorHintViewTooManyKeysCopyWith<$Res> implements $ErrorHintCopyWith<$Res> {
+  factory $ErrorHintViewTooManyKeysCopyWith(ErrorHintViewTooManyKeys value, $Res Function(ErrorHintViewTooManyKeys) _then) = _$ErrorHintViewTooManyKeysCopyWithImpl;
+@useResult
+$Res call({
+ int count, int most
+});
+
+
+
+
+}
+/// @nodoc
+class _$ErrorHintViewTooManyKeysCopyWithImpl<$Res>
+    implements $ErrorHintViewTooManyKeysCopyWith<$Res> {
+  _$ErrorHintViewTooManyKeysCopyWithImpl(this._self, this._then);
+
+  final ErrorHintViewTooManyKeys _self;
+  final $Res Function(ErrorHintViewTooManyKeys) _then;
+
+/// Create a copy of ErrorHint
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? count = null,Object? most = null,}) {
+  return _then(ErrorHintViewTooManyKeys(
+count: null == count ? _self.count : count // ignore: cast_nullable_to_non_nullable
+as int,most: null == most ? _self.most : most // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ErrorHintViewKeyTooWide implements ErrorHint {
+  const ErrorHintViewKeyTooWide(this.key);
+  
+
+ final  String key;
+
+/// Create a copy of ErrorHint
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ErrorHintViewKeyTooWideCopyWith<ErrorHintViewKeyTooWide> get copyWith => _$ErrorHintViewKeyTooWideCopyWithImpl<ErrorHintViewKeyTooWide>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintViewKeyTooWide&&(identical(other.key, key) || other.key == key));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key);
+}
+
+@override
+String toString() {
+    return 'ErrorHint.viewKeyTooWide(key: $key)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ErrorHintViewKeyTooWideCopyWith<$Res> implements $ErrorHintCopyWith<$Res> {
+  factory $ErrorHintViewKeyTooWideCopyWith(ErrorHintViewKeyTooWide value, $Res Function(ErrorHintViewKeyTooWide) _then) = _$ErrorHintViewKeyTooWideCopyWithImpl;
+@useResult
+$Res call({
+ String key
+});
+
+
+
+
+}
+/// @nodoc
+class _$ErrorHintViewKeyTooWideCopyWithImpl<$Res>
+    implements $ErrorHintViewKeyTooWideCopyWith<$Res> {
+  _$ErrorHintViewKeyTooWideCopyWithImpl(this._self, this._then);
+
+  final ErrorHintViewKeyTooWide _self;
+  final $Res Function(ErrorHintViewKeyTooWide) _then;
+
+/// Create a copy of ErrorHint
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? key = null,}) {
+  return _then(ErrorHintViewKeyTooWide(
+null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ErrorHintViewSessionOnly implements ErrorHint {
+  const ErrorHintViewSessionOnly();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintViewSessionOnly);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.viewSessionOnly()';
+}
+
+
+}
+
+
+
+
 // dart format on

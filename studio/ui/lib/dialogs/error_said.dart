@@ -115,7 +115,10 @@ enum ErrorDeed {
   readDevices,
   signOut,
   enableDevice,
-  probeRange;
+  probeRange,
+  registerViewer,
+  changeViewer,
+  openInBrowser;
 
   String get label => switch (this) {
     logIn => S.current.errDeedLogIn,
@@ -124,6 +127,9 @@ enum ErrorDeed {
     signOut => S.current.errDeedSignOut,
     enableDevice => S.current.errDeedEnableDevice,
     probeRange => S.current.errDeedProbeRange,
+    registerViewer => S.current.errDeedRegisterViewer,
+    changeViewer => S.current.errDeedChangeViewer,
+    openInBrowser => S.current.errDeedOpenInBrowser,
   };
 }
 

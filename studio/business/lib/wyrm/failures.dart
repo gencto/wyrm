@@ -144,6 +144,7 @@ StudioError refusalOf(
   return StudioError(
     kind: kind,
     message: e.message,
+    hint: e.viewerRefusal == .viewerSession ? const .viewSessionOnly() : null,
     status: e.status,
     key: key,
     call: call,

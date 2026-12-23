@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
+import 'package:ui/overlays/viewer_server_dialog.dart';
 import 'package:ui/theme/common.dart';
 
 import '../frames/harness.dart';
@@ -77,6 +78,71 @@ void main() {
           tags: ['line2'],
           groups: ['OT-Engineers', 'Operators'],
           writes: true,
+        ),
+      ),
+    ),
+  );
+
+  ViewerServerDialog server(ViewerServerDialogVm vm) => ViewerServerDialog(
+    vm: vm,
+    onRegister: (_) {},
+    onEnabled: (_) {},
+    onRemove: () {},
+    onSaveCa: () {},
+  );
+
+  ViewerServerRecordVm record({ViewerServerFault? fault}) =>
+      ViewerServerRecordVm(
+        name: 'WYRM Studio, desk.plant.example',
+        names: const ['10.20.0.31', 'desk.plant.example'],
+        port: 8480,
+        until: DateTime(2027, 3, 23),
+        caFingerprint: [for (var i = 0; i < 32; i++) 'A${i % 10}'].join(':'),
+        fault: fault,
+      );
+
+  testWidgets(
+    'views: this computer registered as a viewer server',
+    (t) => shoot(
+      t,
+      'views_server_register',
+      server(
+        const ViewerServerDialogVm(
+          site: 'plant',
+          port: 8480,
+          admin: true,
+          proposed: ['10.20.0.31', 'desk.plant.example'],
+        ),
+      ),
+    ),
+  );
+
+  testWidgets(
+    'views: the gateway knows this computer',
+    (t) => shoot(
+      t,
+      'views_server_known',
+      server(
+        ViewerServerDialogVm(
+          site: 'plant',
+          port: 8480,
+          admin: true,
+          record: record(),
+        ),
+      ),
+    ),
+  );
+
+  testWidgets(
+    'views: a record with another port, seen by no administrator',
+    (t) => shoot(
+      t,
+      'views_server_port',
+      server(
+        ViewerServerDialogVm(
+          site: 'plant',
+          port: 8490,
+          record: record(fault: .port),
         ),
       ),
     ),

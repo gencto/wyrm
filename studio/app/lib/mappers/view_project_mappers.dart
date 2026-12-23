@@ -9,6 +9,8 @@ import 'package:ui/overlays/new_view_dialog.dart';
 import 'package:ui/pages/views_page.dart';
 import 'package:ui/views/view_preview.dart';
 
+import 'viewer_server_mappers.dart';
+
 /// What Views draws: the projects by the filter and the one picked.
 ViewsVm viewsVmOf(Selectors r) => ViewsVm(
   filter: r.views.projectsFilter.tab,
@@ -28,6 +30,8 @@ ViewsShareVm viewsShareOf(ViewShare share) => ViewsShareVm(
   address: share.address,
   network: share.network,
   fingerprint: share.fingerprint,
+  certified: share.certified,
+  server: viewsServerOf(share),
   fault: switch (share.fault) {
     ViewShareFault.portBusy => .portBusy,
     ViewShareFault.noViewer => .noViewer,

@@ -35,4 +35,13 @@ sealed class StepUpDeed with _$StepUpDeed {
   const factory StepUpDeed.enableUser(String name) = StepUpDeedEnableUser;
 
   const factory StepUpDeed.removeDevice() = StepUpDeedRemoveDevice;
+
+  /// Registers this Studio as the viewer server [name] (ADR 0078).
+  const factory StepUpDeed.addViewer(String name) = StepUpDeedAddViewer;
+
+  const factory StepUpDeed.enableViewer(String name) = StepUpDeedEnableViewer;
+
+  const factory StepUpDeed.disableViewer(String name) = StepUpDeedDisableViewer;
+
+  const factory StepUpDeed.removeViewer(String name) = StepUpDeedRemoveViewer;
 }

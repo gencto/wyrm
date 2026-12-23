@@ -8,6 +8,8 @@ import 'package:wyrm_client/wyrm_client.dart' show GatewayIdentity, Value;
 
 import 'view_access.dart';
 import 'viewer_handoff.dart';
+import 'viewer_known.dart';
+import 'viewer_place.dart';
 
 final _log = Logger('studio.viewer');
 
@@ -27,7 +29,12 @@ typedef ServedProject = Future<String?> Function(String id, ProjectViewer who);
 ///   passed to the gateway as they come. Nothing is added: a viewer reads
 ///   and writes with its own session and rights, Studio never lends its
 ///   own. Every other path of the gateway answers `404` here: the server
-///   is no second door to its administration.
+///   is no second door to its administration. A server the gateway knows
+///   ([known], ADR 0078) signs whose address each request has, also when a
+///   browser sent such headers itself (those are dropped), and passes the
+///   start and the exchange of a company sign-in.
+/// - `/viewer/api/server`: the id of [known], for the page's company
+///   sign-in; `404` when the browser is not on one of its names.
 ///
 /// It is one process with Studio's windows, so what a caller can make it
 /// hold is bounded: [maxRequests] at once, [maxBody] per request,
@@ -49,7 +56,11 @@ final class ViewerServer {
     required this.client,
     required this.project,
     this.webRoot,
+    this.known,
+    this.handedTo = _nobody,
   });
+
+  static String? _nobody(String session) => null;
 
   /// The gateway requests are passed to (`http(s)://host:port`).
   final Uri gateway;
@@ -61,6 +72,15 @@ final class ViewerServer {
   /// The directory of the viewer's web build; null: no viewer is packed,
   /// only the project and the gateway are served.
   final Directory? webRoot;
+
+  /// This server as the gateway knows it; null: it does not, and every
+  /// request counts at this computer's address.
+  final KnownViewer? known;
+
+  /// The project Studio handed the session to (*Open in browser*), or
+  /// null. That tab is the person at Studio, who may see every project
+  /// Studio keeps, though its session is cut to one.
+  final String? Function(String session) handedTo;
 
   HttpServer? _server;
 
@@ -75,6 +95,20 @@ final class ViewerServer {
     '/api/invoke',
     '/api/confirm',
   };
+
+  /// `POST /api/sso/<method>/start` and `POST /api/sso/exchange`: a company
+  /// sign-in on the page. Only a server the gateway knows is told where to
+  /// send the browser back.
+  bool _signsIn(HttpRequest request) =>
+      known != null &&
+      request.method == 'POST' &&
+      switch (request.uri.path.split('/')) {
+        ['', 'api', 'sso', 'exchange'] => true,
+        ['', 'api', 'sso', final id, 'start'] => _methodId.hasMatch(id),
+        _ => false,
+      };
+
+  static final _methodId = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
 
   /// The most requests served at once; one more answers `503`.
   static const maxRequests = 64;
@@ -166,8 +200,11 @@ final class ViewerServer {
       switch (segments) {
         case ['api', 'ws']:
           await _socket(request);
-        case ['api', ...] when passedPaths.contains(request.uri.path):
+        case ['api', ...]
+            when passedPaths.contains(request.uri.path) || _signsIn(request):
           await _pass(request);
+        case ['viewer', 'api', 'server']:
+          await _known(request);
         case ['viewer', 'api', 'handoff']:
           await _handoff(request);
         case ['viewer', 'api', 'projects', final id]:
@@ -251,6 +288,27 @@ final class ViewerServer {
     if (text == null) {
       return _plain(request, HttpStatus.notFound);
     }
+    return _json(request, text);
+  }
+
+  /// `/viewer/api/server`: the id of the gateway's record of this server,
+  /// when the browser is where the gateway would send it back.
+  Future<void> _known(HttpRequest request) {
+    final id = switch (known) {
+      final k?
+          when _secure &&
+              k.port == _server?.port &&
+              k.names.contains(request.headers.host?.toLowerCase()) =>
+        k.id,
+      _ => null,
+    };
+    if (id == null || request.method != 'GET') {
+      return _plain(request, HttpStatus.notFound);
+    }
+    return _json(request, viewerServerText(id));
+  }
+
+  Future<void> _json(HttpRequest request, String text) async {
     request.response
       ..statusCode = HttpStatus.ok
       ..headers.contentType = ContentType.json
@@ -258,34 +316,72 @@ final class ViewerServer {
       ..write(text);
     await request.response.close();
   }
+
+  /// The headers that name the browser of [request] to the gateway, for
+  /// the request [method] [target] that goes there; none without a record.
+  Map<String, String> _names(
+    HttpRequest request,
+    String method,
+    String target,
+  ) => switch ((known, request.connectionInfo?.remoteAddress.address)) {
+    (final k?, final address?) => k.headers(
+      address: address,
+      method: method,
+      target: target,
+    ),
+    _ => const {},
+  };
+
+  /// The path and query [uri] is asked for with.
+  static String _target(Uri uri) =>
+      uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path;
 
   /// `/viewer/api/projects/<id>`.
   Future<void> _project(HttpRequest request, String id) async {
     if (request.method != 'GET') {
       return _plain(request, HttpStatus.methodNotAllowed);
     }
-    final who = await _viewer(request);
-    final text = who == null ? null : await project(id, who);
+    final me = await _viewer(request);
+    final text = me == null ? null : await _served(request, id, me);
     if (text == null) {
       return _plain(request, HttpStatus.notFound);
     }
-    request.response
-      ..statusCode = HttpStatus.ok
-      ..headers.contentType = ContentType.json
-      ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
-      ..write(text);
-    await request.response.close();
+    return _json(request, text);
+  }
+
+  /// The project [id] for [me]. A session cut to a project (ADR 0078)
+  /// opens that one alone. The gateway checks the project's name against
+  /// nothing, so it opens by itself only what its person may open; the
+  /// tab Studio handed it to is the person at Studio.
+  Future<String?> _served(HttpRequest request, String id, GatewayIdentity me) {
+    final cut = me.viewer;
+    if (cut != null && cut.project != id) {
+      return Future.value();
+    }
+    final handed = cut != null && handedTo(_bearer(request) ?? '') == id;
+    return project(
+      id,
+      handed ? const ProjectViewer(admin: true) : ProjectViewer.of(me),
+    );
+  }
+
+  /// The session of [request], or null.
+  static String? _bearer(HttpRequest request) {
+    const lead = 'Bearer ';
+    final v = request.headers.value(HttpHeaders.authorizationHeader);
+    return v != null && v.startsWith(lead) ? v.substring(lead.length) : null;
   }
 
   /// Who the gateway says the request's session is; null when it has no
   /// session or the gateway does not know it.
-  Future<ProjectViewer?> _viewer(HttpRequest request) async {
-    final bearer = request.headers.value(HttpHeaders.authorizationHeader);
-    if (bearer == null || !bearer.startsWith('Bearer ')) {
+  Future<GatewayIdentity?> _viewer(HttpRequest request) async {
+    final bearer = _bearer(request);
+    if (bearer == null) {
       return null;
     }
     final ask = await client.getUrl(gateway.resolve('/api/me'));
-    ask.headers.set(HttpHeaders.authorizationHeader, bearer);
+    ask.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
+    _names(request, 'GET', _target(ask.uri)).forEach(ask.headers.set);
     final answer = await ask.close();
     final bytes = await answer.fold(BytesBuilder(copy: false), (b, chunk) {
       b.add(chunk);
@@ -295,9 +391,7 @@ final class ViewerServer {
       return null;
     }
     try {
-      return ProjectViewer.of(
-        GatewayIdentity.fromValue(Value.fromCbor(bytes.takeBytes())),
-      );
+      return GatewayIdentity.fromValue(Value.fromCbor(bytes.takeBytes()));
     } on Object {
       // not an answer of a gateway
       return null;
@@ -331,6 +425,11 @@ final class ViewerServer {
         ask.headers.set(name, v);
       }
     }
+    _names(
+      request,
+      ask.method.toUpperCase(),
+      _target(ask.uri),
+    ).forEach(ask.headers.set);
     ask.contentLength = request.contentLength;
     var sent = 0;
     try {
@@ -412,13 +511,17 @@ final class ViewerServer {
     if (_sockets.length >= maxSockets * 2) {
       return _plain(request, HttpStatus.serviceUnavailable);
     }
+    // an empty query (`/api/ws?`) is no query: `WebSocket.connect` drops it
+    final asked = request.uri;
+    final to = _onGateway(
+      asked.query.isEmpty ? Uri(path: asked.path) : asked,
+      scheme: gateway.scheme == 'https' ? 'wss' : 'ws',
+    );
     final WebSocket up;
     try {
       up = await WebSocket.connect(
-        _onGateway(
-          request.uri,
-          scheme: gateway.scheme == 'https' ? 'wss' : 'ws',
-        ).toString(),
+        to.toString(),
+        headers: _names(request, 'GET', _target(to)),
         customClient: client,
       );
     } on Object {
