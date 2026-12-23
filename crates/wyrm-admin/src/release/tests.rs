@@ -1961,6 +1961,47 @@ fn the_guard_starts_only_a_verified_binary() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The documented unit has `UMask=0077` and root writes the guard there: the broker's user
+/// must still be able to run it. The umask is the process's own, so the test runs itself
+/// again under a shell that sets it.
+#[cfg(unix)]
+#[test]
+fn the_guard_can_be_run_whatever_the_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    const UNDER: &str = "WYRM_TEST_UNDER_UMASK";
+    if std::env::var_os(UNDER).is_none() {
+        let out = std::process::Command::new("sh")
+            .args(["-c", "umask 077; exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().unwrap())
+            .args(["the_guard_can_be_run_whatever_the_umask", "--nocapture"])
+            .env(UNDER, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let mode = |p: &Path| p.metadata().unwrap().permissions().mode() & 0o777;
+    let d = scratch("umask");
+    let bin = d.join("wyrmd");
+    std::fs::write(&bin, b"v1").unwrap();
+    assert_eq!(mode(&bin), 0o600, "the umask is not in force");
+    let l = Layout::install(&d.join("wyrm"), &bin, "0.1.0").unwrap();
+    assert_eq!(mode(&l.bin_of("0.1.0")), 0o755);
+    assert_eq!(mode(&l.guard()), 0o755);
+    assert_eq!(mode(&l.trusted()), 0o644);
+
+    // another binary is there: the guard is written anew
+    std::fs::write(l.guard(), b"old").unwrap();
+    assert!(l.refresh_guard_verified(&[]).unwrap());
+    assert_eq!(mode(&l.guard()), 0o755);
+    // the same binary, left 0700 by an older version: the mode is put right
+    std::fs::set_permissions(l.guard(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!l.refresh_guard_verified(&[]).unwrap());
+    assert_eq!(mode(&l.guard()), 0o755);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// The archive may not bring the files the broker keeps beside the
 /// binary, and the binary must be the one the signed release names.
 #[test]
