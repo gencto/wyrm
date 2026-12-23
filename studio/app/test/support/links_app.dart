@@ -18,6 +18,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../business/test/support/fake_wyrm.dart';
 import 'link_install_app.dart' show FakeFilePicker;
+import 'settled.dart';
 
 export '../../../business/test/support/fake_wyrm.dart';
 
@@ -409,14 +410,8 @@ class LinksApp {
   }
 
   /// Lets the fake broker's answers arrive and the screen follow them.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(WidgetTester tester, {Until? until}) =>
+      settled(tester, until: until);
 
   /// Taps the text [label] on Links (a tab, a row, an action, a button).
   Future<void> tap(WidgetTester tester, String label) async {

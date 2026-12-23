@@ -4,7 +4,6 @@ import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/drafts/actions/guards_drafts.dart';
 import 'package:business/redux/drafts/actions/select_draft_action.dart';
-import 'package:business/redux/views/actions/open_view_page_action.dart';
 import 'package:business/wyrm/decode/studio_contract.dart';
 import 'package:business/wyrm/drafts/kept_reads.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
@@ -17,9 +16,7 @@ import 'package:models/workspace.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 
 import '../navigation/app_router.dart';
-import '../navigation/explore_action.dart';
-import '../navigation/go_action.dart';
-import '../navigation/view_project_actions.dart';
+import '../navigation/show_place_action.dart';
 import 'preview_windows.dart';
 import 'view_picture.dart';
 import 'window.dart';
@@ -105,30 +102,7 @@ final class DesktopHost implements StudioHost {
       }
       return;
     }
-    _store.dispatchSync(GoAction.popUntilRoot());
-    switch (place) {
-      case WorkspacePlace(:final workspace):
-        _store.dispatchSync(GoAction.workspace(workspace));
-      case NodePlace(:final key):
-        await _store.dispatchAndWait(ExploreAction(key));
-      case ProjectPlace(:final project, :final page):
-        _store.dispatchSync(GoAction.workspace(.views));
-        await _store.dispatchAndWait(
-          RunViewInStudioAction(project, still: still),
-        );
-        if (page != null && still()) {
-          _store.dispatchSync(OpenViewPageAction(page, root: true));
-        }
-      case FlowPlace(:final id):
-        _store.dispatchSync(GoAction.workspace(.flows));
-        await _store.dispatchAndWait(GoAction.push(FlowEditorRoute(id: id)));
-      case InboxPlace(:final id):
-        await _store.dispatchAndWait(SelectDraftAction.shown(id));
-        if (!still() || appRouter.current.name == DraftsRoute.name) {
-          return; // too late, or the person opened it meanwhile
-        }
-        await _store.dispatchAndWait(GoAction.push(const DraftsRoute()));
-    }
+    await _store.dispatchAndWait(ShowPlaceAction(place, still: still));
   }
 
   @override

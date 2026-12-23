@@ -48,6 +48,7 @@ class AssistantDrawer extends StatelessWidget {
     this.second,
     this.onSecond,
     this.onNewTask,
+    this.made,
     this.noAgent = false,
     this.found,
     this.onTimelineWindow,
@@ -93,6 +94,10 @@ class AssistantDrawer extends StatelessWidget {
   /// *New task*: a question in the drawer then starts a task of its own;
   /// null before a task.
   final VoidCallback? onNewTask;
+
+  /// The drafts of the task and the places it proposes to open
+  /// (`TaskMade`), above its card.
+  final Widget? made;
 
   /// The ask box, in the drawer's density.
   final AssistantComposer composer;
@@ -216,6 +221,7 @@ class AssistantDrawer extends StatelessWidget {
                           if (run case final r?) RunCard(vm: r),
                           if (stopped case final st?)
                             StoppedCard(vm: st, onPick: onWay),
+                          ?made,
                           if (card case final k?)
                             TaskCard(vm: k, onButton: onButton),
                           if (second case final t?)

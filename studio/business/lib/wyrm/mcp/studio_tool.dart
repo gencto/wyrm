@@ -76,6 +76,24 @@ final class McpTurn {
   }
 }
 
+/// Why nobody is there to act for: nobody is logged in, or Studio is
+/// locked. Null: the person is there. Asked before a call runs and again
+/// before its answer leaves.
+ToolRefused? closedNow(AppState state) {
+  if (!SelectSession(state).isAvailable) {
+    return const ToolRefused(
+      McpRefusal.loggedOut,
+      'Nobody is logged in to Studio.',
+    );
+  }
+  return SelectDevice(state).locked
+      ? const ToolRefused(
+          McpRefusal.locked,
+          'Studio is locked. The person unlocks it.',
+        )
+      : null;
+}
+
 /// A call as a tool gets it.
 final class ToolCall with Selectors {
   const ToolCall({

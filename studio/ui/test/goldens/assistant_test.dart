@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/theme/common.dart';
 
 import '../frames/assistant.dart';
 import '../frames/harness.dart';
@@ -104,22 +105,30 @@ void main() {
     );
   });
 
-  for (final (name, height, board) in [
-    ('assistant_fix', 1400.0, assistantFix),
-    ('assistant_deploy', 1000.0, assistantDeploy),
-    ('assistant_more', 1100.0, assistantMore),
-    ('assistant_replaced', 940.0, assistantReplaced),
-    ('assistant_reviewing', 940.0, () => assistantFailed(reviewing: true)),
-    ('assistant_rights', 1400.0, assistantRights),
-    ('assistant_drawer', 940.0, assistantDrawer),
-    ('assistant_drawer_found', 1000.0, assistantDrawerFound),
-    ('assistant_key_picker', 700.0, assistantKeyPicker),
+  for (final (name, height, board, theme) in [
+    ('assistant_drafts', 1150.0, assistantDrafts, darkTheme()),
+    ('assistant_drafts_light', 1150.0, assistantDrafts, lightTheme()),
+    ('assistant_rights_light', 1400.0, assistantRights, lightTheme()),
+    ('assistant_fix', 1400.0, assistantFix, darkTheme()),
+    ('assistant_deploy', 1000.0, assistantDeploy, darkTheme()),
+    ('assistant_more', 1100.0, assistantMore, darkTheme()),
+    ('assistant_replaced', 940.0, assistantReplaced, darkTheme()),
+    (
+      'assistant_reviewing',
+      940.0,
+      () => assistantFailed(reviewing: true),
+      darkTheme(),
+    ),
+    ('assistant_rights', 1400.0, assistantRights, darkTheme()),
+    ('assistant_drawer', 940.0, assistantDrawer, darkTheme()),
+    ('assistant_drawer_found', 1000.0, assistantDrawerFound, darkTheme()),
+    ('assistant_key_picker', 700.0, assistantKeyPicker, darkTheme()),
   ]) {
     testWidgets(name, (tester) async {
       tester.view.physicalSize = Size(1364, height);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(frame(board()));
+      await tester.pumpWidget(frame(board(), theme: theme));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );

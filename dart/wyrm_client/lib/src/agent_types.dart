@@ -569,7 +569,8 @@ abstract class AgentLastStep with _$AgentLastStep {
 }
 
 /// A task's public `~val`: `{state, step, of, last?, suggestions?,
-/// findings?, reviewing?, replaced_by?}` (numbers, fixed words and task ids
+/// findings?, reviewing?, replaced_by?, studio?}` (numbers, fixed words and
+/// task ids
 /// only; the texts are in the record, [AgentTaskRecord]).
 @freezed
 abstract class AgentTaskValue with _$AgentTaskValue {
@@ -590,6 +591,9 @@ abstract class AgentTaskValue with _$AgentTaskValue {
 
     /// The follow-up task that took this one's place.
     String? replacedBy,
+
+    /// The call of [AgentTaskRecord.studioCalls] that waits for Studio.
+    int? studio,
   }) = _AgentTaskValue;
 
   /// `state`, `step` and `of` are required (`lib.rs` module doc); the
@@ -607,6 +611,7 @@ abstract class AgentTaskValue with _$AgentTaskValue {
       findings: m.integerOr('findings', 0),
       reviewing: m.booleanOr('reviewing', false),
       replacedBy: m.textOrNull('replaced_by'),
+      studio: m.integerOrNull('studio'),
     );
   }
 }
@@ -614,7 +619,7 @@ abstract class AgentTaskValue with _$AgentTaskValue {
 /// A task's restricted record, the `~state` document of `tasks/<id>`:
 /// `{state, owner, ask, plan[], plan_hash, questions[]?, suggestions[]?,
 /// findings[]?, findings_refused?, parent?, replaced_by?, context[]?, step,
-/// log[], error?, review?, reviewing?, tokens}`.
+/// log[], error?, review?, reviewing?, tokens, studio_calls[]?}`.
 @freezed
 abstract class AgentTaskRecord with _$AgentTaskRecord {
   const factory AgentTaskRecord({
@@ -666,6 +671,9 @@ abstract class AgentTaskRecord with _$AgentTaskRecord {
 
     /// LLM tokens the task used.
     required int tokens,
+
+    /// What the model asks Studio for (ADR 0058, amendment 2).
+    @Default(<AgentStudioCall>[]) List<AgentStudioCall> studioCalls,
   }) = _AgentTaskRecord;
 
   /// `state`, `owner`, `ask`, `plan`, `plan_hash`, `step`, `log` and
@@ -699,6 +707,7 @@ abstract class AgentTaskRecord with _$AgentTaskRecord {
       review: m.textOrNull('review'),
       reviewing: m.booleanOr('reviewing', false),
       tokens: m.integer('tokens'),
+      studioCalls: m.listOr('studio_calls', AgentStudioCall.fromValue),
     );
   }
 }
@@ -746,4 +755,108 @@ sealed class AgentReply with _$AgentReply {
       state: m.name('state', AgentTaskState.values),
     );
   }
+}
+
+/// What Studio tells the agent of itself with an `ask` (`studio`, ADR 0058,
+/// amendment 2): names only, never a text. With it the model may ask that
+/// one Studio ([instance]) for more ([AgentTaskRecord.studioCalls]).
+@freezed
+abstract class AgentStudio with _$AgentStudio {
+  const AgentStudio._();
+
+  const factory AgentStudio({
+    /// One run of Studio: 32 hex digits, random.
+    required String instance,
+
+    /// The catalog its pages are made of (`wyrm:views/0.1`).
+    required String catalog,
+
+    /// The person lets the assistant read their projects.
+    required bool read,
+
+    /// What is on screen; null: nothing of the kind.
+    String? project,
+    String? page,
+    String? flow,
+    String? selection,
+  }) = _AgentStudio;
+
+  /// The version of the shape.
+  static const version = 1;
+
+  Value toValue() => VMap({
+    'v': const VInt(version),
+    'instance': VStr(instance),
+    'catalog': VStr(catalog),
+    'read': VBool(read),
+    'project': ?_text(project),
+    'page': ?_text(page),
+    'flow': ?_text(flow),
+    'selection': ?_text(selection),
+  });
+}
+
+/// What the person did with a draft of the task an `ask` follows (`draft`).
+@freezed
+abstract class AgentDraftOutcome with _$AgentDraftOutcome {
+  const AgentDraftOutcome._();
+
+  const factory AgentDraftOutcome({
+    required String id,
+    required bool accepted,
+
+    /// The person's word for the author.
+    String? said,
+  }) = _AgentDraftOutcome;
+
+  Value toValue() => VMap({
+    'id': VStr(id),
+    'accepted': VBool(accepted),
+    'said': ?_text(said),
+  });
+}
+
+Value? _text(String? s) => s == null ? null : VStr(s);
+
+/// One call of the model for Studio (`~state.studio_calls`).
+@freezed
+abstract class AgentStudioCall with _$AgentStudioCall {
+  const factory AgentStudioCall({
+    required int id,
+
+    /// `projects`, `read`, `draft` or `open`; the set may grow.
+    required String op,
+
+    /// The tool's input; null for a `draft`, whose body
+    /// [AgentCalls.agentStudioArgs] gives.
+    Value? args,
+
+    /// How long that body is.
+    @Default(0) int bytes,
+    @Default(false) bool done,
+  }) = _AgentStudioCall;
+
+  /// `id` and `op` are required.
+  factory AgentStudioCall.fromValue(Value v, [String path = 'AgentStudioCall']) {
+    final m = WireMap.of(v, path);
+    return AgentStudioCall(
+      id: m.integer('id'),
+      op: m.str('op'),
+      args: m.has('args') ? m['args'] : null,
+      bytes: m.integerOr('bytes', 0),
+      done: m.booleanOr('done', false),
+    );
+  }
+}
+
+/// Studio's answer to an [AgentStudioCall].
+@freezed
+sealed class AgentStudioAnswer with _$AgentStudioAnswer {
+  const factory AgentStudioAnswer.result(Value result) = AgentStudioResult;
+
+  /// [code] of `contracts/studio/calls.json` (`errors`).
+  const factory AgentStudioAnswer.error({
+    required String code,
+    required String message,
+  }) = AgentStudioError;
 }

@@ -410,6 +410,7 @@ RightsPanelVm _rights(_Read r) {
     blocked: r.editHold?.blocked,
     staged: params.staged,
     modeUnknown: params.mode == null,
+    readsProjects: r.assistant.readsProjects,
   );
 }
 

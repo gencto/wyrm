@@ -3259,7 +3259,8 @@ mixin _$AgentTaskValue {
  int get step; int get of; AgentLastStep? get last;/// How many suggestions and findings the record holds.
  int get suggestions; int get findings;/// The model reads why the run stopped.
  bool get reviewing;/// The follow-up task that took this one's place.
- String? get replacedBy;
+ String? get replacedBy;/// The call of [AgentTaskRecord.studioCalls] that waits for Studio.
+ int? get studio;
 /// Create a copy of AgentTaskValue
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -3271,20 +3272,20 @@ $AgentTaskValueCopyWith<AgentTaskValue> get copyWith => _$AgentTaskValueCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as AgentTaskValue;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentTaskValue&&(identical(other.state, _this.state) || other.state == _this.state)&&(identical(other.step, _this.step) || other.step == _this.step)&&(identical(other.of, _this.of) || other.of == _this.of)&&(identical(other.last, _this.last) || other.last == _this.last)&&(identical(other.suggestions, _this.suggestions) || other.suggestions == _this.suggestions)&&(identical(other.findings, _this.findings) || other.findings == _this.findings)&&(identical(other.reviewing, _this.reviewing) || other.reviewing == _this.reviewing)&&(identical(other.replacedBy, _this.replacedBy) || other.replacedBy == _this.replacedBy));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentTaskValue&&(identical(other.state, _this.state) || other.state == _this.state)&&(identical(other.step, _this.step) || other.step == _this.step)&&(identical(other.of, _this.of) || other.of == _this.of)&&(identical(other.last, _this.last) || other.last == _this.last)&&(identical(other.suggestions, _this.suggestions) || other.suggestions == _this.suggestions)&&(identical(other.findings, _this.findings) || other.findings == _this.findings)&&(identical(other.reviewing, _this.reviewing) || other.reviewing == _this.reviewing)&&(identical(other.replacedBy, _this.replacedBy) || other.replacedBy == _this.replacedBy)&&(identical(other.studio, _this.studio) || other.studio == _this.studio));
 }
 
 
 @override
 int get hashCode {
   final _this = this as AgentTaskValue;
-  return Object.hash(runtimeType,_this.state,_this.step,_this.of,_this.last,_this.suggestions,_this.findings,_this.reviewing,_this.replacedBy);
+  return Object.hash(runtimeType,_this.state,_this.step,_this.of,_this.last,_this.suggestions,_this.findings,_this.reviewing,_this.replacedBy,_this.studio);
 }
 
 @override
 String toString() {
   final _this = this as AgentTaskValue;
-  return 'AgentTaskValue(state: ${_this.state}, step: ${_this.step}, of: ${_this.of}, last: ${_this.last}, suggestions: ${_this.suggestions}, findings: ${_this.findings}, reviewing: ${_this.reviewing}, replacedBy: ${_this.replacedBy})';
+  return 'AgentTaskValue(state: ${_this.state}, step: ${_this.step}, of: ${_this.of}, last: ${_this.last}, suggestions: ${_this.suggestions}, findings: ${_this.findings}, reviewing: ${_this.reviewing}, replacedBy: ${_this.replacedBy}, studio: ${_this.studio})';
 }
 
 
@@ -3295,7 +3296,7 @@ abstract mixin class $AgentTaskValueCopyWith<$Res>  {
   factory $AgentTaskValueCopyWith(AgentTaskValue value, $Res Function(AgentTaskValue) _then) = _$AgentTaskValueCopyWithImpl;
 @useResult
 $Res call({
- AgentTaskState state, int step, int of, AgentLastStep? last, int suggestions, int findings, bool reviewing, String? replacedBy
+ AgentTaskState state, int step, int of, AgentLastStep? last, int suggestions, int findings, bool reviewing, String? replacedBy, int? studio
 });
 
 
@@ -3312,7 +3313,7 @@ class _$AgentTaskValueCopyWithImpl<$Res>
 
 /// Create a copy of AgentTaskValue
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? state = null,Object? step = null,Object? of = null,Object? last = freezed,Object? suggestions = null,Object? findings = null,Object? reviewing = null,Object? replacedBy = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? state = null,Object? step = null,Object? of = null,Object? last = freezed,Object? suggestions = null,Object? findings = null,Object? reviewing = null,Object? replacedBy = freezed,Object? studio = freezed,}) {
   return _then(AgentTaskValue(
 state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
 as AgentTaskState,step: null == step ? _self.step : step // ignore: cast_nullable_to_non_nullable
@@ -3322,7 +3323,8 @@ as AgentLastStep?,suggestions: null == suggestions ? _self.suggestions : suggest
 as int,findings: null == findings ? _self.findings : findings // ignore: cast_nullable_to_non_nullable
 as int,reviewing: null == reviewing ? _self.reviewing : reviewing // ignore: cast_nullable_to_non_nullable
 as bool,replacedBy: freezed == replacedBy ? _self.replacedBy : replacedBy // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,studio: freezed == studio ? _self.studio : studio // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 /// Create a copy of AgentTaskValue
@@ -3419,10 +3421,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( AgentTaskState state,  int step,  int of,  AgentLastStep? last,  int suggestions,  int findings,  bool reviewing,  String? replacedBy)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( AgentTaskState state,  int step,  int of,  AgentLastStep? last,  int suggestions,  int findings,  bool reviewing,  String? replacedBy,  int? studio)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AgentTaskValue() when $default != null:
-return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_that.findings,_that.reviewing,_that.replacedBy);case _:
+return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_that.findings,_that.reviewing,_that.replacedBy,_that.studio);case _:
   return orElse();
 
 }
@@ -3440,10 +3442,10 @@ return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( AgentTaskState state,  int step,  int of,  AgentLastStep? last,  int suggestions,  int findings,  bool reviewing,  String? replacedBy)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( AgentTaskState state,  int step,  int of,  AgentLastStep? last,  int suggestions,  int findings,  bool reviewing,  String? replacedBy,  int? studio)  $default,) {final _that = this;
 switch (_that) {
 case _AgentTaskValue():
-return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_that.findings,_that.reviewing,_that.replacedBy);case _:
+return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_that.findings,_that.reviewing,_that.replacedBy,_that.studio);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -3460,10 +3462,10 @@ return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( AgentTaskState state,  int step,  int of,  AgentLastStep? last,  int suggestions,  int findings,  bool reviewing,  String? replacedBy)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( AgentTaskState state,  int step,  int of,  AgentLastStep? last,  int suggestions,  int findings,  bool reviewing,  String? replacedBy,  int? studio)?  $default,) {final _that = this;
 switch (_that) {
 case _AgentTaskValue() when $default != null:
-return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_that.findings,_that.reviewing,_that.replacedBy);case _:
+return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_that.findings,_that.reviewing,_that.replacedBy,_that.studio);case _:
   return null;
 
 }
@@ -3475,7 +3477,7 @@ return $default(_that.state,_that.step,_that.of,_that.last,_that.suggestions,_th
 
 
 class _AgentTaskValue implements AgentTaskValue {
-  const _AgentTaskValue({required this.state, required this.step, required this.of, this.last, this.suggestions = 0, this.findings = 0, this.reviewing = false, this.replacedBy});
+  const _AgentTaskValue({required this.state, required this.step, required this.of, this.last, this.suggestions = 0, this.findings = 0, this.reviewing = false, this.replacedBy, this.studio});
   
 
 @override final  AgentTaskState state;
@@ -3490,6 +3492,8 @@ class _AgentTaskValue implements AgentTaskValue {
 @override@JsonKey() final  bool reviewing;
 /// The follow-up task that took this one's place.
 @override final  String? replacedBy;
+/// The call of [AgentTaskRecord.studioCalls] that waits for Studio.
+@override final  int? studio;
 
 /// Create a copy of AgentTaskValue
 /// with the given fields replaced by the non-null parameter values.
@@ -3501,18 +3505,18 @@ _$AgentTaskValueCopyWith<_AgentTaskValue> get copyWith => __$AgentTaskValueCopyW
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentTaskValue&&(identical(other.state, state) || other.state == state)&&(identical(other.step, step) || other.step == step)&&(identical(other.of, of) || other.of == of)&&(identical(other.last, last) || other.last == last)&&(identical(other.suggestions, suggestions) || other.suggestions == suggestions)&&(identical(other.findings, findings) || other.findings == findings)&&(identical(other.reviewing, reviewing) || other.reviewing == reviewing)&&(identical(other.replacedBy, replacedBy) || other.replacedBy == replacedBy));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentTaskValue&&(identical(other.state, state) || other.state == state)&&(identical(other.step, step) || other.step == step)&&(identical(other.of, of) || other.of == of)&&(identical(other.last, last) || other.last == last)&&(identical(other.suggestions, suggestions) || other.suggestions == suggestions)&&(identical(other.findings, findings) || other.findings == findings)&&(identical(other.reviewing, reviewing) || other.reviewing == reviewing)&&(identical(other.replacedBy, replacedBy) || other.replacedBy == replacedBy)&&(identical(other.studio, studio) || other.studio == studio));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,state,step,of,last,suggestions,findings,reviewing,replacedBy);
+    return Object.hash(runtimeType,state,step,of,last,suggestions,findings,reviewing,replacedBy,studio);
 }
 
 @override
 String toString() {
-    return 'AgentTaskValue(state: $state, step: $step, of: $of, last: $last, suggestions: $suggestions, findings: $findings, reviewing: $reviewing, replacedBy: $replacedBy)';
+    return 'AgentTaskValue(state: $state, step: $step, of: $of, last: $last, suggestions: $suggestions, findings: $findings, reviewing: $reviewing, replacedBy: $replacedBy, studio: $studio)';
 }
 
 
@@ -3523,7 +3527,7 @@ abstract mixin class _$AgentTaskValueCopyWith<$Res> implements $AgentTaskValueCo
   factory _$AgentTaskValueCopyWith(_AgentTaskValue value, $Res Function(_AgentTaskValue) _then) = __$AgentTaskValueCopyWithImpl;
 @override @useResult
 $Res call({
- AgentTaskState state, int step, int of, AgentLastStep? last, int suggestions, int findings, bool reviewing, String? replacedBy
+ AgentTaskState state, int step, int of, AgentLastStep? last, int suggestions, int findings, bool reviewing, String? replacedBy, int? studio
 });
 
 
@@ -3540,7 +3544,7 @@ class __$AgentTaskValueCopyWithImpl<$Res>
 
 /// Create a copy of AgentTaskValue
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? state = null,Object? step = null,Object? of = null,Object? last = freezed,Object? suggestions = null,Object? findings = null,Object? reviewing = null,Object? replacedBy = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? state = null,Object? step = null,Object? of = null,Object? last = freezed,Object? suggestions = null,Object? findings = null,Object? reviewing = null,Object? replacedBy = freezed,Object? studio = freezed,}) {
   return _then(_AgentTaskValue(
 state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
 as AgentTaskState,step: null == step ? _self.step : step // ignore: cast_nullable_to_non_nullable
@@ -3550,7 +3554,8 @@ as AgentLastStep?,suggestions: null == suggestions ? _self.suggestions : suggest
 as int,findings: null == findings ? _self.findings : findings // ignore: cast_nullable_to_non_nullable
 as int,reviewing: null == reviewing ? _self.reviewing : reviewing // ignore: cast_nullable_to_non_nullable
 as bool,replacedBy: freezed == replacedBy ? _self.replacedBy : replacedBy // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,studio: freezed == studio ? _self.studio : studio // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 
@@ -3588,7 +3593,8 @@ mixin _$AgentTaskRecord {
  String? get review;/// The model reads why the run stopped; its ways out come as
 /// suggestions when it ends.
  bool get reviewing;/// LLM tokens the task used.
- int get tokens;
+ int get tokens;/// What the model asks Studio for (ADR 0058, amendment 2).
+ List<AgentStudioCall> get studioCalls;
 /// Create a copy of AgentTaskRecord
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -3600,20 +3606,20 @@ $AgentTaskRecordCopyWith<AgentTaskRecord> get copyWith => _$AgentTaskRecordCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as AgentTaskRecord;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentTaskRecord&&(identical(other.state, _this.state) || other.state == _this.state)&&(identical(other.owner, _this.owner) || other.owner == _this.owner)&&(identical(other.ask, _this.ask) || other.ask == _this.ask)&&const DeepCollectionEquality().equals(other.plan, _this.plan)&&(identical(other.planHash, _this.planHash) || other.planHash == _this.planHash)&&(identical(other.shownPlanHash, _this.shownPlanHash) || other.shownPlanHash == _this.shownPlanHash)&&const DeepCollectionEquality().equals(other.questions, _this.questions)&&const DeepCollectionEquality().equals(other.suggestions, _this.suggestions)&&const DeepCollectionEquality().equals(other.findings, _this.findings)&&const DeepCollectionEquality().equals(other.findingsRefused, _this.findingsRefused)&&(identical(other.parent, _this.parent) || other.parent == _this.parent)&&(identical(other.replacedBy, _this.replacedBy) || other.replacedBy == _this.replacedBy)&&const DeepCollectionEquality().equals(other.context, _this.context)&&(identical(other.step, _this.step) || other.step == _this.step)&&const DeepCollectionEquality().equals(other.log, _this.log)&&(identical(other.error, _this.error) || other.error == _this.error)&&(identical(other.review, _this.review) || other.review == _this.review)&&(identical(other.reviewing, _this.reviewing) || other.reviewing == _this.reviewing)&&(identical(other.tokens, _this.tokens) || other.tokens == _this.tokens));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentTaskRecord&&(identical(other.state, _this.state) || other.state == _this.state)&&(identical(other.owner, _this.owner) || other.owner == _this.owner)&&(identical(other.ask, _this.ask) || other.ask == _this.ask)&&const DeepCollectionEquality().equals(other.plan, _this.plan)&&(identical(other.planHash, _this.planHash) || other.planHash == _this.planHash)&&(identical(other.shownPlanHash, _this.shownPlanHash) || other.shownPlanHash == _this.shownPlanHash)&&const DeepCollectionEquality().equals(other.questions, _this.questions)&&const DeepCollectionEquality().equals(other.suggestions, _this.suggestions)&&const DeepCollectionEquality().equals(other.findings, _this.findings)&&const DeepCollectionEquality().equals(other.findingsRefused, _this.findingsRefused)&&(identical(other.parent, _this.parent) || other.parent == _this.parent)&&(identical(other.replacedBy, _this.replacedBy) || other.replacedBy == _this.replacedBy)&&const DeepCollectionEquality().equals(other.context, _this.context)&&(identical(other.step, _this.step) || other.step == _this.step)&&const DeepCollectionEquality().equals(other.log, _this.log)&&(identical(other.error, _this.error) || other.error == _this.error)&&(identical(other.review, _this.review) || other.review == _this.review)&&(identical(other.reviewing, _this.reviewing) || other.reviewing == _this.reviewing)&&(identical(other.tokens, _this.tokens) || other.tokens == _this.tokens)&&const DeepCollectionEquality().equals(other.studioCalls, _this.studioCalls));
 }
 
 
 @override
 int get hashCode {
   final _this = this as AgentTaskRecord;
-  return Object.hashAll([runtimeType,_this.state,_this.owner,_this.ask,const DeepCollectionEquality().hash(_this.plan),_this.planHash,_this.shownPlanHash,const DeepCollectionEquality().hash(_this.questions),const DeepCollectionEquality().hash(_this.suggestions),const DeepCollectionEquality().hash(_this.findings),const DeepCollectionEquality().hash(_this.findingsRefused),_this.parent,_this.replacedBy,const DeepCollectionEquality().hash(_this.context),_this.step,const DeepCollectionEquality().hash(_this.log),_this.error,_this.review,_this.reviewing,_this.tokens]);
+  return Object.hashAll([runtimeType,_this.state,_this.owner,_this.ask,const DeepCollectionEquality().hash(_this.plan),_this.planHash,_this.shownPlanHash,const DeepCollectionEquality().hash(_this.questions),const DeepCollectionEquality().hash(_this.suggestions),const DeepCollectionEquality().hash(_this.findings),const DeepCollectionEquality().hash(_this.findingsRefused),_this.parent,_this.replacedBy,const DeepCollectionEquality().hash(_this.context),_this.step,const DeepCollectionEquality().hash(_this.log),_this.error,_this.review,_this.reviewing,_this.tokens,const DeepCollectionEquality().hash(_this.studioCalls)]);
 }
 
 @override
 String toString() {
   final _this = this as AgentTaskRecord;
-  return 'AgentTaskRecord(state: ${_this.state}, owner: ${_this.owner}, ask: ${_this.ask}, plan: ${_this.plan}, planHash: ${_this.planHash}, shownPlanHash: ${_this.shownPlanHash}, questions: ${_this.questions}, suggestions: ${_this.suggestions}, findings: ${_this.findings}, findingsRefused: ${_this.findingsRefused}, parent: ${_this.parent}, replacedBy: ${_this.replacedBy}, context: ${_this.context}, step: ${_this.step}, log: ${_this.log}, error: ${_this.error}, review: ${_this.review}, reviewing: ${_this.reviewing}, tokens: ${_this.tokens})';
+  return 'AgentTaskRecord(state: ${_this.state}, owner: ${_this.owner}, ask: ${_this.ask}, plan: ${_this.plan}, planHash: ${_this.planHash}, shownPlanHash: ${_this.shownPlanHash}, questions: ${_this.questions}, suggestions: ${_this.suggestions}, findings: ${_this.findings}, findingsRefused: ${_this.findingsRefused}, parent: ${_this.parent}, replacedBy: ${_this.replacedBy}, context: ${_this.context}, step: ${_this.step}, log: ${_this.log}, error: ${_this.error}, review: ${_this.review}, reviewing: ${_this.reviewing}, tokens: ${_this.tokens}, studioCalls: ${_this.studioCalls})';
 }
 
 
@@ -3624,7 +3630,7 @@ abstract mixin class $AgentTaskRecordCopyWith<$Res>  {
   factory $AgentTaskRecordCopyWith(AgentTaskRecord value, $Res Function(AgentTaskRecord) _then) = _$AgentTaskRecordCopyWithImpl;
 @useResult
 $Res call({
- AgentTaskState state, String owner, String ask, List<AgentPlanStep> plan, String planHash, String shownPlanHash, List<AgentQuestion> questions, List<TaskSuggestion> suggestions, List<TaskFinding> findings, Map<AgentFindingRefusal, int> findingsRefused, String? parent, String? replacedBy, List<String> context, int step, List<String> log, String? error, String? review, bool reviewing, int tokens
+ AgentTaskState state, String owner, String ask, List<AgentPlanStep> plan, String planHash, String shownPlanHash, List<AgentQuestion> questions, List<TaskSuggestion> suggestions, List<TaskFinding> findings, Map<AgentFindingRefusal, int> findingsRefused, String? parent, String? replacedBy, List<String> context, int step, List<String> log, String? error, String? review, bool reviewing, int tokens, List<AgentStudioCall> studioCalls
 });
 
 
@@ -3641,7 +3647,7 @@ class _$AgentTaskRecordCopyWithImpl<$Res>
 
 /// Create a copy of AgentTaskRecord
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? state = null,Object? owner = null,Object? ask = null,Object? plan = null,Object? planHash = null,Object? shownPlanHash = null,Object? questions = null,Object? suggestions = null,Object? findings = null,Object? findingsRefused = null,Object? parent = freezed,Object? replacedBy = freezed,Object? context = null,Object? step = null,Object? log = null,Object? error = freezed,Object? review = freezed,Object? reviewing = null,Object? tokens = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? state = null,Object? owner = null,Object? ask = null,Object? plan = null,Object? planHash = null,Object? shownPlanHash = null,Object? questions = null,Object? suggestions = null,Object? findings = null,Object? findingsRefused = null,Object? parent = freezed,Object? replacedBy = freezed,Object? context = null,Object? step = null,Object? log = null,Object? error = freezed,Object? review = freezed,Object? reviewing = null,Object? tokens = null,Object? studioCalls = null,}) {
   return _then(AgentTaskRecord(
 state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
 as AgentTaskState,owner: null == owner ? _self.owner : owner // ignore: cast_nullable_to_non_nullable
@@ -3662,7 +3668,8 @@ as List<String>,error: freezed == error ? _self.error : error // ignore: cast_nu
 as String?,review: freezed == review ? _self.review : review // ignore: cast_nullable_to_non_nullable
 as String?,reviewing: null == reviewing ? _self.reviewing : reviewing // ignore: cast_nullable_to_non_nullable
 as bool,tokens: null == tokens ? _self.tokens : tokens // ignore: cast_nullable_to_non_nullable
-as int,
+as int,studioCalls: null == studioCalls ? _self.studioCalls : studioCalls // ignore: cast_nullable_to_non_nullable
+as List<AgentStudioCall>,
   ));
 }
 
@@ -3747,10 +3754,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( AgentTaskState state,  String owner,  String ask,  List<AgentPlanStep> plan,  String planHash,  String shownPlanHash,  List<AgentQuestion> questions,  List<TaskSuggestion> suggestions,  List<TaskFinding> findings,  Map<AgentFindingRefusal, int> findingsRefused,  String? parent,  String? replacedBy,  List<String> context,  int step,  List<String> log,  String? error,  String? review,  bool reviewing,  int tokens)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( AgentTaskState state,  String owner,  String ask,  List<AgentPlanStep> plan,  String planHash,  String shownPlanHash,  List<AgentQuestion> questions,  List<TaskSuggestion> suggestions,  List<TaskFinding> findings,  Map<AgentFindingRefusal, int> findingsRefused,  String? parent,  String? replacedBy,  List<String> context,  int step,  List<String> log,  String? error,  String? review,  bool reviewing,  int tokens,  List<AgentStudioCall> studioCalls)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AgentTaskRecord() when $default != null:
-return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_that.shownPlanHash,_that.questions,_that.suggestions,_that.findings,_that.findingsRefused,_that.parent,_that.replacedBy,_that.context,_that.step,_that.log,_that.error,_that.review,_that.reviewing,_that.tokens);case _:
+return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_that.shownPlanHash,_that.questions,_that.suggestions,_that.findings,_that.findingsRefused,_that.parent,_that.replacedBy,_that.context,_that.step,_that.log,_that.error,_that.review,_that.reviewing,_that.tokens,_that.studioCalls);case _:
   return orElse();
 
 }
@@ -3768,10 +3775,10 @@ return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_tha
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( AgentTaskState state,  String owner,  String ask,  List<AgentPlanStep> plan,  String planHash,  String shownPlanHash,  List<AgentQuestion> questions,  List<TaskSuggestion> suggestions,  List<TaskFinding> findings,  Map<AgentFindingRefusal, int> findingsRefused,  String? parent,  String? replacedBy,  List<String> context,  int step,  List<String> log,  String? error,  String? review,  bool reviewing,  int tokens)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( AgentTaskState state,  String owner,  String ask,  List<AgentPlanStep> plan,  String planHash,  String shownPlanHash,  List<AgentQuestion> questions,  List<TaskSuggestion> suggestions,  List<TaskFinding> findings,  Map<AgentFindingRefusal, int> findingsRefused,  String? parent,  String? replacedBy,  List<String> context,  int step,  List<String> log,  String? error,  String? review,  bool reviewing,  int tokens,  List<AgentStudioCall> studioCalls)  $default,) {final _that = this;
 switch (_that) {
 case _AgentTaskRecord():
-return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_that.shownPlanHash,_that.questions,_that.suggestions,_that.findings,_that.findingsRefused,_that.parent,_that.replacedBy,_that.context,_that.step,_that.log,_that.error,_that.review,_that.reviewing,_that.tokens);case _:
+return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_that.shownPlanHash,_that.questions,_that.suggestions,_that.findings,_that.findingsRefused,_that.parent,_that.replacedBy,_that.context,_that.step,_that.log,_that.error,_that.review,_that.reviewing,_that.tokens,_that.studioCalls);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -3788,10 +3795,10 @@ return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_tha
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( AgentTaskState state,  String owner,  String ask,  List<AgentPlanStep> plan,  String planHash,  String shownPlanHash,  List<AgentQuestion> questions,  List<TaskSuggestion> suggestions,  List<TaskFinding> findings,  Map<AgentFindingRefusal, int> findingsRefused,  String? parent,  String? replacedBy,  List<String> context,  int step,  List<String> log,  String? error,  String? review,  bool reviewing,  int tokens)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( AgentTaskState state,  String owner,  String ask,  List<AgentPlanStep> plan,  String planHash,  String shownPlanHash,  List<AgentQuestion> questions,  List<TaskSuggestion> suggestions,  List<TaskFinding> findings,  Map<AgentFindingRefusal, int> findingsRefused,  String? parent,  String? replacedBy,  List<String> context,  int step,  List<String> log,  String? error,  String? review,  bool reviewing,  int tokens,  List<AgentStudioCall> studioCalls)?  $default,) {final _that = this;
 switch (_that) {
 case _AgentTaskRecord() when $default != null:
-return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_that.shownPlanHash,_that.questions,_that.suggestions,_that.findings,_that.findingsRefused,_that.parent,_that.replacedBy,_that.context,_that.step,_that.log,_that.error,_that.review,_that.reviewing,_that.tokens);case _:
+return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_that.shownPlanHash,_that.questions,_that.suggestions,_that.findings,_that.findingsRefused,_that.parent,_that.replacedBy,_that.context,_that.step,_that.log,_that.error,_that.review,_that.reviewing,_that.tokens,_that.studioCalls);case _:
   return null;
 
 }
@@ -3803,7 +3810,7 @@ return $default(_that.state,_that.owner,_that.ask,_that.plan,_that.planHash,_tha
 
 
 class _AgentTaskRecord implements AgentTaskRecord {
-  const _AgentTaskRecord({required this.state, required this.owner, required this.ask, required  List<AgentPlanStep> plan, required this.planHash, required this.shownPlanHash,  List<AgentQuestion> questions = const <AgentQuestion>[],  List<TaskSuggestion> suggestions = const <TaskSuggestion>[],  List<TaskFinding> findings = const <TaskFinding>[],  Map<AgentFindingRefusal, int> findingsRefused = const <AgentFindingRefusal, int>{}, this.parent, this.replacedBy,  List<String> context = const <String>[], required this.step, required  List<String> log, this.error, this.review, this.reviewing = false, required this.tokens}): _plan = plan,_questions = questions,_suggestions = suggestions,_findings = findings,_findingsRefused = findingsRefused,_context = context,_log = log;
+  const _AgentTaskRecord({required this.state, required this.owner, required this.ask, required  List<AgentPlanStep> plan, required this.planHash, required this.shownPlanHash,  List<AgentQuestion> questions = const <AgentQuestion>[],  List<TaskSuggestion> suggestions = const <TaskSuggestion>[],  List<TaskFinding> findings = const <TaskFinding>[],  Map<AgentFindingRefusal, int> findingsRefused = const <AgentFindingRefusal, int>{}, this.parent, this.replacedBy,  List<String> context = const <String>[], required this.step, required  List<String> log, this.error, this.review, this.reviewing = false, required this.tokens,  List<AgentStudioCall> studioCalls = const <AgentStudioCall>[]}): _plan = plan,_questions = questions,_suggestions = suggestions,_findings = findings,_findingsRefused = findingsRefused,_context = context,_log = log,_studioCalls = studioCalls;
   
 
 @override final  AgentTaskState state;
@@ -3886,6 +3893,15 @@ class _AgentTaskRecord implements AgentTaskRecord {
 @override@JsonKey() final  bool reviewing;
 /// LLM tokens the task used.
 @override final  int tokens;
+/// What the model asks Studio for (ADR 0058, amendment 2).
+ final  List<AgentStudioCall> _studioCalls;
+/// What the model asks Studio for (ADR 0058, amendment 2).
+@override@JsonKey() List<AgentStudioCall> get studioCalls {
+  if (_studioCalls is EqualUnmodifiableListView) return _studioCalls;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_studioCalls);
+}
+
 
 /// Create a copy of AgentTaskRecord
 /// with the given fields replaced by the non-null parameter values.
@@ -3897,18 +3913,18 @@ _$AgentTaskRecordCopyWith<_AgentTaskRecord> get copyWith => __$AgentTaskRecordCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentTaskRecord&&(identical(other.state, state) || other.state == state)&&(identical(other.owner, owner) || other.owner == owner)&&(identical(other.ask, ask) || other.ask == ask)&&const DeepCollectionEquality().equals(other.plan, _plan)&&(identical(other.planHash, planHash) || other.planHash == planHash)&&(identical(other.shownPlanHash, shownPlanHash) || other.shownPlanHash == shownPlanHash)&&const DeepCollectionEquality().equals(other.questions, _questions)&&const DeepCollectionEquality().equals(other.suggestions, _suggestions)&&const DeepCollectionEquality().equals(other.findings, _findings)&&const DeepCollectionEquality().equals(other.findingsRefused, _findingsRefused)&&(identical(other.parent, parent) || other.parent == parent)&&(identical(other.replacedBy, replacedBy) || other.replacedBy == replacedBy)&&const DeepCollectionEquality().equals(other.context, _context)&&(identical(other.step, step) || other.step == step)&&const DeepCollectionEquality().equals(other.log, _log)&&(identical(other.error, error) || other.error == error)&&(identical(other.review, review) || other.review == review)&&(identical(other.reviewing, reviewing) || other.reviewing == reviewing)&&(identical(other.tokens, tokens) || other.tokens == tokens));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentTaskRecord&&(identical(other.state, state) || other.state == state)&&(identical(other.owner, owner) || other.owner == owner)&&(identical(other.ask, ask) || other.ask == ask)&&const DeepCollectionEquality().equals(other.plan, _plan)&&(identical(other.planHash, planHash) || other.planHash == planHash)&&(identical(other.shownPlanHash, shownPlanHash) || other.shownPlanHash == shownPlanHash)&&const DeepCollectionEquality().equals(other.questions, _questions)&&const DeepCollectionEquality().equals(other.suggestions, _suggestions)&&const DeepCollectionEquality().equals(other.findings, _findings)&&const DeepCollectionEquality().equals(other.findingsRefused, _findingsRefused)&&(identical(other.parent, parent) || other.parent == parent)&&(identical(other.replacedBy, replacedBy) || other.replacedBy == replacedBy)&&const DeepCollectionEquality().equals(other.context, _context)&&(identical(other.step, step) || other.step == step)&&const DeepCollectionEquality().equals(other.log, _log)&&(identical(other.error, error) || other.error == error)&&(identical(other.review, review) || other.review == review)&&(identical(other.reviewing, reviewing) || other.reviewing == reviewing)&&(identical(other.tokens, tokens) || other.tokens == tokens)&&const DeepCollectionEquality().equals(other.studioCalls, _studioCalls));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,state,owner,ask,const DeepCollectionEquality().hash(_plan),planHash,shownPlanHash,const DeepCollectionEquality().hash(_questions),const DeepCollectionEquality().hash(_suggestions),const DeepCollectionEquality().hash(_findings),const DeepCollectionEquality().hash(_findingsRefused),parent,replacedBy,const DeepCollectionEquality().hash(_context),step,const DeepCollectionEquality().hash(_log),error,review,reviewing,tokens]);
+    return Object.hashAll([runtimeType,state,owner,ask,const DeepCollectionEquality().hash(_plan),planHash,shownPlanHash,const DeepCollectionEquality().hash(_questions),const DeepCollectionEquality().hash(_suggestions),const DeepCollectionEquality().hash(_findings),const DeepCollectionEquality().hash(_findingsRefused),parent,replacedBy,const DeepCollectionEquality().hash(_context),step,const DeepCollectionEquality().hash(_log),error,review,reviewing,tokens,const DeepCollectionEquality().hash(_studioCalls)]);
 }
 
 @override
 String toString() {
-    return 'AgentTaskRecord(state: $state, owner: $owner, ask: $ask, plan: $plan, planHash: $planHash, shownPlanHash: $shownPlanHash, questions: $questions, suggestions: $suggestions, findings: $findings, findingsRefused: $findingsRefused, parent: $parent, replacedBy: $replacedBy, context: $context, step: $step, log: $log, error: $error, review: $review, reviewing: $reviewing, tokens: $tokens)';
+    return 'AgentTaskRecord(state: $state, owner: $owner, ask: $ask, plan: $plan, planHash: $planHash, shownPlanHash: $shownPlanHash, questions: $questions, suggestions: $suggestions, findings: $findings, findingsRefused: $findingsRefused, parent: $parent, replacedBy: $replacedBy, context: $context, step: $step, log: $log, error: $error, review: $review, reviewing: $reviewing, tokens: $tokens, studioCalls: $studioCalls)';
 }
 
 
@@ -3919,7 +3935,7 @@ abstract mixin class _$AgentTaskRecordCopyWith<$Res> implements $AgentTaskRecord
   factory _$AgentTaskRecordCopyWith(_AgentTaskRecord value, $Res Function(_AgentTaskRecord) _then) = __$AgentTaskRecordCopyWithImpl;
 @override @useResult
 $Res call({
- AgentTaskState state, String owner, String ask, List<AgentPlanStep> plan, String planHash, String shownPlanHash, List<AgentQuestion> questions, List<TaskSuggestion> suggestions, List<TaskFinding> findings, Map<AgentFindingRefusal, int> findingsRefused, String? parent, String? replacedBy, List<String> context, int step, List<String> log, String? error, String? review, bool reviewing, int tokens
+ AgentTaskState state, String owner, String ask, List<AgentPlanStep> plan, String planHash, String shownPlanHash, List<AgentQuestion> questions, List<TaskSuggestion> suggestions, List<TaskFinding> findings, Map<AgentFindingRefusal, int> findingsRefused, String? parent, String? replacedBy, List<String> context, int step, List<String> log, String? error, String? review, bool reviewing, int tokens, List<AgentStudioCall> studioCalls
 });
 
 
@@ -3936,7 +3952,7 @@ class __$AgentTaskRecordCopyWithImpl<$Res>
 
 /// Create a copy of AgentTaskRecord
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? state = null,Object? owner = null,Object? ask = null,Object? plan = null,Object? planHash = null,Object? shownPlanHash = null,Object? questions = null,Object? suggestions = null,Object? findings = null,Object? findingsRefused = null,Object? parent = freezed,Object? replacedBy = freezed,Object? context = null,Object? step = null,Object? log = null,Object? error = freezed,Object? review = freezed,Object? reviewing = null,Object? tokens = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? state = null,Object? owner = null,Object? ask = null,Object? plan = null,Object? planHash = null,Object? shownPlanHash = null,Object? questions = null,Object? suggestions = null,Object? findings = null,Object? findingsRefused = null,Object? parent = freezed,Object? replacedBy = freezed,Object? context = null,Object? step = null,Object? log = null,Object? error = freezed,Object? review = freezed,Object? reviewing = null,Object? tokens = null,Object? studioCalls = null,}) {
   return _then(_AgentTaskRecord(
 state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
 as AgentTaskState,owner: null == owner ? _self.owner : owner // ignore: cast_nullable_to_non_nullable
@@ -3957,7 +3973,8 @@ as List<String>,error: freezed == error ? _self.error : error // ignore: cast_nu
 as String?,review: freezed == review ? _self.review : review // ignore: cast_nullable_to_non_nullable
 as String?,reviewing: null == reviewing ? _self.reviewing : reviewing // ignore: cast_nullable_to_non_nullable
 as bool,tokens: null == tokens ? _self.tokens : tokens // ignore: cast_nullable_to_non_nullable
-as int,
+as int,studioCalls: null == studioCalls ? _self._studioCalls : studioCalls // ignore: cast_nullable_to_non_nullable
+as List<AgentStudioCall>,
   ));
 }
 
@@ -4295,6 +4312,1150 @@ class _$AgentReplyEventCopyWithImpl<$Res>
 task: null == task ? _self.task : task // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as AgentEventKind,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$AgentStudio {
+
+/// One run of Studio: 32 hex digits, random.
+ String get instance;/// The catalog its pages are made of (`wyrm:views/0.1`).
+ String get catalog;/// The person lets the assistant read their projects.
+ bool get read;/// What is on screen; null: nothing of the kind.
+ String? get project; String? get page; String? get flow; String? get selection;
+/// Create a copy of AgentStudio
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentStudioCopyWith<AgentStudio> get copyWith => _$AgentStudioCopyWithImpl<AgentStudio>(this as AgentStudio, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as AgentStudio;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentStudio&&(identical(other.instance, _this.instance) || other.instance == _this.instance)&&(identical(other.catalog, _this.catalog) || other.catalog == _this.catalog)&&(identical(other.read, _this.read) || other.read == _this.read)&&(identical(other.project, _this.project) || other.project == _this.project)&&(identical(other.page, _this.page) || other.page == _this.page)&&(identical(other.flow, _this.flow) || other.flow == _this.flow)&&(identical(other.selection, _this.selection) || other.selection == _this.selection));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as AgentStudio;
+  return Object.hash(runtimeType,_this.instance,_this.catalog,_this.read,_this.project,_this.page,_this.flow,_this.selection);
+}
+
+@override
+String toString() {
+  final _this = this as AgentStudio;
+  return 'AgentStudio(instance: ${_this.instance}, catalog: ${_this.catalog}, read: ${_this.read}, project: ${_this.project}, page: ${_this.page}, flow: ${_this.flow}, selection: ${_this.selection})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentStudioCopyWith<$Res>  {
+  factory $AgentStudioCopyWith(AgentStudio value, $Res Function(AgentStudio) _then) = _$AgentStudioCopyWithImpl;
+@useResult
+$Res call({
+ String instance, String catalog, bool read, String? project, String? page, String? flow, String? selection
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentStudioCopyWithImpl<$Res>
+    implements $AgentStudioCopyWith<$Res> {
+  _$AgentStudioCopyWithImpl(this._self, this._then);
+
+  final AgentStudio _self;
+  final $Res Function(AgentStudio) _then;
+
+/// Create a copy of AgentStudio
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? instance = null,Object? catalog = null,Object? read = null,Object? project = freezed,Object? page = freezed,Object? flow = freezed,Object? selection = freezed,}) {
+  return _then(AgentStudio(
+instance: null == instance ? _self.instance : instance // ignore: cast_nullable_to_non_nullable
+as String,catalog: null == catalog ? _self.catalog : catalog // ignore: cast_nullable_to_non_nullable
+as String,read: null == read ? _self.read : read // ignore: cast_nullable_to_non_nullable
+as bool,project: freezed == project ? _self.project : project // ignore: cast_nullable_to_non_nullable
+as String?,page: freezed == page ? _self.page : page // ignore: cast_nullable_to_non_nullable
+as String?,flow: freezed == flow ? _self.flow : flow // ignore: cast_nullable_to_non_nullable
+as String?,selection: freezed == selection ? _self.selection : selection // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [AgentStudio].
+extension AgentStudioPatterns on AgentStudio {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AgentStudio value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _AgentStudio() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AgentStudio value)  $default,){
+final _that = this;
+switch (_that) {
+case _AgentStudio():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AgentStudio value)?  $default,){
+final _that = this;
+switch (_that) {
+case _AgentStudio() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String instance,  String catalog,  bool read,  String? project,  String? page,  String? flow,  String? selection)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _AgentStudio() when $default != null:
+return $default(_that.instance,_that.catalog,_that.read,_that.project,_that.page,_that.flow,_that.selection);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String instance,  String catalog,  bool read,  String? project,  String? page,  String? flow,  String? selection)  $default,) {final _that = this;
+switch (_that) {
+case _AgentStudio():
+return $default(_that.instance,_that.catalog,_that.read,_that.project,_that.page,_that.flow,_that.selection);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String instance,  String catalog,  bool read,  String? project,  String? page,  String? flow,  String? selection)?  $default,) {final _that = this;
+switch (_that) {
+case _AgentStudio() when $default != null:
+return $default(_that.instance,_that.catalog,_that.read,_that.project,_that.page,_that.flow,_that.selection);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class _AgentStudio extends AgentStudio {
+  const _AgentStudio({required this.instance, required this.catalog, required this.read, this.project, this.page, this.flow, this.selection}): super._();
+  
+
+/// One run of Studio: 32 hex digits, random.
+@override final  String instance;
+/// The catalog its pages are made of (`wyrm:views/0.1`).
+@override final  String catalog;
+/// The person lets the assistant read their projects.
+@override final  bool read;
+/// What is on screen; null: nothing of the kind.
+@override final  String? project;
+@override final  String? page;
+@override final  String? flow;
+@override final  String? selection;
+
+/// Create a copy of AgentStudio
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$AgentStudioCopyWith<_AgentStudio> get copyWith => __$AgentStudioCopyWithImpl<_AgentStudio>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentStudio&&(identical(other.instance, instance) || other.instance == instance)&&(identical(other.catalog, catalog) || other.catalog == catalog)&&(identical(other.read, read) || other.read == read)&&(identical(other.project, project) || other.project == project)&&(identical(other.page, page) || other.page == page)&&(identical(other.flow, flow) || other.flow == flow)&&(identical(other.selection, selection) || other.selection == selection));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,instance,catalog,read,project,page,flow,selection);
+}
+
+@override
+String toString() {
+    return 'AgentStudio(instance: $instance, catalog: $catalog, read: $read, project: $project, page: $page, flow: $flow, selection: $selection)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$AgentStudioCopyWith<$Res> implements $AgentStudioCopyWith<$Res> {
+  factory _$AgentStudioCopyWith(_AgentStudio value, $Res Function(_AgentStudio) _then) = __$AgentStudioCopyWithImpl;
+@override @useResult
+$Res call({
+ String instance, String catalog, bool read, String? project, String? page, String? flow, String? selection
+});
+
+
+
+
+}
+/// @nodoc
+class __$AgentStudioCopyWithImpl<$Res>
+    implements _$AgentStudioCopyWith<$Res> {
+  __$AgentStudioCopyWithImpl(this._self, this._then);
+
+  final _AgentStudio _self;
+  final $Res Function(_AgentStudio) _then;
+
+/// Create a copy of AgentStudio
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? instance = null,Object? catalog = null,Object? read = null,Object? project = freezed,Object? page = freezed,Object? flow = freezed,Object? selection = freezed,}) {
+  return _then(_AgentStudio(
+instance: null == instance ? _self.instance : instance // ignore: cast_nullable_to_non_nullable
+as String,catalog: null == catalog ? _self.catalog : catalog // ignore: cast_nullable_to_non_nullable
+as String,read: null == read ? _self.read : read // ignore: cast_nullable_to_non_nullable
+as bool,project: freezed == project ? _self.project : project // ignore: cast_nullable_to_non_nullable
+as String?,page: freezed == page ? _self.page : page // ignore: cast_nullable_to_non_nullable
+as String?,flow: freezed == flow ? _self.flow : flow // ignore: cast_nullable_to_non_nullable
+as String?,selection: freezed == selection ? _self.selection : selection // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$AgentDraftOutcome {
+
+ String get id; bool get accepted;/// The person's word for the author.
+ String? get said;
+/// Create a copy of AgentDraftOutcome
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentDraftOutcomeCopyWith<AgentDraftOutcome> get copyWith => _$AgentDraftOutcomeCopyWithImpl<AgentDraftOutcome>(this as AgentDraftOutcome, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as AgentDraftOutcome;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentDraftOutcome&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.accepted, _this.accepted) || other.accepted == _this.accepted)&&(identical(other.said, _this.said) || other.said == _this.said));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as AgentDraftOutcome;
+  return Object.hash(runtimeType,_this.id,_this.accepted,_this.said);
+}
+
+@override
+String toString() {
+  final _this = this as AgentDraftOutcome;
+  return 'AgentDraftOutcome(id: ${_this.id}, accepted: ${_this.accepted}, said: ${_this.said})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentDraftOutcomeCopyWith<$Res>  {
+  factory $AgentDraftOutcomeCopyWith(AgentDraftOutcome value, $Res Function(AgentDraftOutcome) _then) = _$AgentDraftOutcomeCopyWithImpl;
+@useResult
+$Res call({
+ String id, bool accepted, String? said
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentDraftOutcomeCopyWithImpl<$Res>
+    implements $AgentDraftOutcomeCopyWith<$Res> {
+  _$AgentDraftOutcomeCopyWithImpl(this._self, this._then);
+
+  final AgentDraftOutcome _self;
+  final $Res Function(AgentDraftOutcome) _then;
+
+/// Create a copy of AgentDraftOutcome
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? accepted = null,Object? said = freezed,}) {
+  return _then(AgentDraftOutcome(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,accepted: null == accepted ? _self.accepted : accepted // ignore: cast_nullable_to_non_nullable
+as bool,said: freezed == said ? _self.said : said // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [AgentDraftOutcome].
+extension AgentDraftOutcomePatterns on AgentDraftOutcome {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AgentDraftOutcome value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _AgentDraftOutcome() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AgentDraftOutcome value)  $default,){
+final _that = this;
+switch (_that) {
+case _AgentDraftOutcome():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AgentDraftOutcome value)?  $default,){
+final _that = this;
+switch (_that) {
+case _AgentDraftOutcome() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  bool accepted,  String? said)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _AgentDraftOutcome() when $default != null:
+return $default(_that.id,_that.accepted,_that.said);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  bool accepted,  String? said)  $default,) {final _that = this;
+switch (_that) {
+case _AgentDraftOutcome():
+return $default(_that.id,_that.accepted,_that.said);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  bool accepted,  String? said)?  $default,) {final _that = this;
+switch (_that) {
+case _AgentDraftOutcome() when $default != null:
+return $default(_that.id,_that.accepted,_that.said);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class _AgentDraftOutcome extends AgentDraftOutcome {
+  const _AgentDraftOutcome({required this.id, required this.accepted, this.said}): super._();
+  
+
+@override final  String id;
+@override final  bool accepted;
+/// The person's word for the author.
+@override final  String? said;
+
+/// Create a copy of AgentDraftOutcome
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$AgentDraftOutcomeCopyWith<_AgentDraftOutcome> get copyWith => __$AgentDraftOutcomeCopyWithImpl<_AgentDraftOutcome>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentDraftOutcome&&(identical(other.id, id) || other.id == id)&&(identical(other.accepted, accepted) || other.accepted == accepted)&&(identical(other.said, said) || other.said == said));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,accepted,said);
+}
+
+@override
+String toString() {
+    return 'AgentDraftOutcome(id: $id, accepted: $accepted, said: $said)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$AgentDraftOutcomeCopyWith<$Res> implements $AgentDraftOutcomeCopyWith<$Res> {
+  factory _$AgentDraftOutcomeCopyWith(_AgentDraftOutcome value, $Res Function(_AgentDraftOutcome) _then) = __$AgentDraftOutcomeCopyWithImpl;
+@override @useResult
+$Res call({
+ String id, bool accepted, String? said
+});
+
+
+
+
+}
+/// @nodoc
+class __$AgentDraftOutcomeCopyWithImpl<$Res>
+    implements _$AgentDraftOutcomeCopyWith<$Res> {
+  __$AgentDraftOutcomeCopyWithImpl(this._self, this._then);
+
+  final _AgentDraftOutcome _self;
+  final $Res Function(_AgentDraftOutcome) _then;
+
+/// Create a copy of AgentDraftOutcome
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? accepted = null,Object? said = freezed,}) {
+  return _then(_AgentDraftOutcome(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,accepted: null == accepted ? _self.accepted : accepted // ignore: cast_nullable_to_non_nullable
+as bool,said: freezed == said ? _self.said : said // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$AgentStudioCall {
+
+ int get id;/// `projects`, `read`, `draft` or `open`; the set may grow.
+ String get op;/// The tool's input; null for a `draft`, whose body
+/// [AgentCalls.agentStudioArgs] gives.
+ Value? get args;/// How long that body is.
+ int get bytes; bool get done;
+/// Create a copy of AgentStudioCall
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentStudioCallCopyWith<AgentStudioCall> get copyWith => _$AgentStudioCallCopyWithImpl<AgentStudioCall>(this as AgentStudioCall, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as AgentStudioCall;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentStudioCall&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.op, _this.op) || other.op == _this.op)&&(identical(other.args, _this.args) || other.args == _this.args)&&(identical(other.bytes, _this.bytes) || other.bytes == _this.bytes)&&(identical(other.done, _this.done) || other.done == _this.done));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as AgentStudioCall;
+  return Object.hash(runtimeType,_this.id,_this.op,_this.args,_this.bytes,_this.done);
+}
+
+@override
+String toString() {
+  final _this = this as AgentStudioCall;
+  return 'AgentStudioCall(id: ${_this.id}, op: ${_this.op}, args: ${_this.args}, bytes: ${_this.bytes}, done: ${_this.done})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentStudioCallCopyWith<$Res>  {
+  factory $AgentStudioCallCopyWith(AgentStudioCall value, $Res Function(AgentStudioCall) _then) = _$AgentStudioCallCopyWithImpl;
+@useResult
+$Res call({
+ int id, String op, Value? args, int bytes, bool done
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentStudioCallCopyWithImpl<$Res>
+    implements $AgentStudioCallCopyWith<$Res> {
+  _$AgentStudioCallCopyWithImpl(this._self, this._then);
+
+  final AgentStudioCall _self;
+  final $Res Function(AgentStudioCall) _then;
+
+/// Create a copy of AgentStudioCall
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? op = null,Object? args = freezed,Object? bytes = null,Object? done = null,}) {
+  return _then(AgentStudioCall(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as int,op: null == op ? _self.op : op // ignore: cast_nullable_to_non_nullable
+as String,args: freezed == args ? _self.args : args // ignore: cast_nullable_to_non_nullable
+as Value?,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as int,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [AgentStudioCall].
+extension AgentStudioCallPatterns on AgentStudioCall {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AgentStudioCall value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _AgentStudioCall() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AgentStudioCall value)  $default,){
+final _that = this;
+switch (_that) {
+case _AgentStudioCall():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AgentStudioCall value)?  $default,){
+final _that = this;
+switch (_that) {
+case _AgentStudioCall() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  String op,  Value? args,  int bytes,  bool done)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _AgentStudioCall() when $default != null:
+return $default(_that.id,_that.op,_that.args,_that.bytes,_that.done);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  String op,  Value? args,  int bytes,  bool done)  $default,) {final _that = this;
+switch (_that) {
+case _AgentStudioCall():
+return $default(_that.id,_that.op,_that.args,_that.bytes,_that.done);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  String op,  Value? args,  int bytes,  bool done)?  $default,) {final _that = this;
+switch (_that) {
+case _AgentStudioCall() when $default != null:
+return $default(_that.id,_that.op,_that.args,_that.bytes,_that.done);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class _AgentStudioCall implements AgentStudioCall {
+  const _AgentStudioCall({required this.id, required this.op, this.args, this.bytes = 0, this.done = false});
+  
+
+@override final  int id;
+/// `projects`, `read`, `draft` or `open`; the set may grow.
+@override final  String op;
+/// The tool's input; null for a `draft`, whose body
+/// [AgentCalls.agentStudioArgs] gives.
+@override final  Value? args;
+/// How long that body is.
+@override@JsonKey() final  int bytes;
+@override@JsonKey() final  bool done;
+
+/// Create a copy of AgentStudioCall
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$AgentStudioCallCopyWith<_AgentStudioCall> get copyWith => __$AgentStudioCallCopyWithImpl<_AgentStudioCall>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentStudioCall&&(identical(other.id, id) || other.id == id)&&(identical(other.op, op) || other.op == op)&&(identical(other.args, args) || other.args == args)&&(identical(other.bytes, bytes) || other.bytes == bytes)&&(identical(other.done, done) || other.done == done));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,op,args,bytes,done);
+}
+
+@override
+String toString() {
+    return 'AgentStudioCall(id: $id, op: $op, args: $args, bytes: $bytes, done: $done)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$AgentStudioCallCopyWith<$Res> implements $AgentStudioCallCopyWith<$Res> {
+  factory _$AgentStudioCallCopyWith(_AgentStudioCall value, $Res Function(_AgentStudioCall) _then) = __$AgentStudioCallCopyWithImpl;
+@override @useResult
+$Res call({
+ int id, String op, Value? args, int bytes, bool done
+});
+
+
+
+
+}
+/// @nodoc
+class __$AgentStudioCallCopyWithImpl<$Res>
+    implements _$AgentStudioCallCopyWith<$Res> {
+  __$AgentStudioCallCopyWithImpl(this._self, this._then);
+
+  final _AgentStudioCall _self;
+  final $Res Function(_AgentStudioCall) _then;
+
+/// Create a copy of AgentStudioCall
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? op = null,Object? args = freezed,Object? bytes = null,Object? done = null,}) {
+  return _then(_AgentStudioCall(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as int,op: null == op ? _self.op : op // ignore: cast_nullable_to_non_nullable
+as String,args: freezed == args ? _self.args : args // ignore: cast_nullable_to_non_nullable
+as Value?,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as int,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$AgentStudioAnswer {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentStudioAnswer);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'AgentStudioAnswer()';
+}
+
+
+}
+
+/// @nodoc
+class $AgentStudioAnswerCopyWith<$Res>  {
+$AgentStudioAnswerCopyWith(AgentStudioAnswer _, $Res Function(AgentStudioAnswer) __);
+}
+
+
+/// Adds pattern-matching-related methods to [AgentStudioAnswer].
+extension AgentStudioAnswerPatterns on AgentStudioAnswer {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AgentStudioResult value)?  result,TResult Function( AgentStudioError value)?  error,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case AgentStudioResult() when result != null:
+return result(_that);case AgentStudioError() when error != null:
+return error(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AgentStudioResult value)  result,required TResult Function( AgentStudioError value)  error,}){
+final _that = this;
+switch (_that) {
+case AgentStudioResult():
+return result(_that);case AgentStudioError():
+return error(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AgentStudioResult value)?  result,TResult? Function( AgentStudioError value)?  error,}){
+final _that = this;
+switch (_that) {
+case AgentStudioResult() when result != null:
+return result(_that);case AgentStudioError() when error != null:
+return error(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Value result)?  result,TResult Function( String code,  String message)?  error,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case AgentStudioResult() when result != null:
+return result(_that.result);case AgentStudioError() when error != null:
+return error(_that.code,_that.message);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Value result)  result,required TResult Function( String code,  String message)  error,}) {final _that = this;
+switch (_that) {
+case AgentStudioResult():
+return result(_that.result);case AgentStudioError():
+return error(_that.code,_that.message);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Value result)?  result,TResult? Function( String code,  String message)?  error,}) {final _that = this;
+switch (_that) {
+case AgentStudioResult() when result != null:
+return result(_that.result);case AgentStudioError() when error != null:
+return error(_that.code,_that.message);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class AgentStudioResult implements AgentStudioAnswer {
+  const AgentStudioResult(this.result);
+  
+
+ final  Value result;
+
+/// Create a copy of AgentStudioAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentStudioResultCopyWith<AgentStudioResult> get copyWith => _$AgentStudioResultCopyWithImpl<AgentStudioResult>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentStudioResult&&(identical(other.result, result) || other.result == result));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,result);
+}
+
+@override
+String toString() {
+    return 'AgentStudioAnswer.result(result: $result)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentStudioResultCopyWith<$Res> implements $AgentStudioAnswerCopyWith<$Res> {
+  factory $AgentStudioResultCopyWith(AgentStudioResult value, $Res Function(AgentStudioResult) _then) = _$AgentStudioResultCopyWithImpl;
+@useResult
+$Res call({
+ Value result
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentStudioResultCopyWithImpl<$Res>
+    implements $AgentStudioResultCopyWith<$Res> {
+  _$AgentStudioResultCopyWithImpl(this._self, this._then);
+
+  final AgentStudioResult _self;
+  final $Res Function(AgentStudioResult) _then;
+
+/// Create a copy of AgentStudioAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? result = null,}) {
+  return _then(AgentStudioResult(
+null == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
+as Value,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AgentStudioError implements AgentStudioAnswer {
+  const AgentStudioError({required this.code, required this.message});
+  
+
+ final  String code;
+ final  String message;
+
+/// Create a copy of AgentStudioAnswer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentStudioErrorCopyWith<AgentStudioError> get copyWith => _$AgentStudioErrorCopyWithImpl<AgentStudioError>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentStudioError&&(identical(other.code, code) || other.code == code)&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,code,message);
+}
+
+@override
+String toString() {
+    return 'AgentStudioAnswer.error(code: $code, message: $message)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentStudioErrorCopyWith<$Res> implements $AgentStudioAnswerCopyWith<$Res> {
+  factory $AgentStudioErrorCopyWith(AgentStudioError value, $Res Function(AgentStudioError) _then) = _$AgentStudioErrorCopyWithImpl;
+@useResult
+$Res call({
+ String code, String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentStudioErrorCopyWithImpl<$Res>
+    implements $AgentStudioErrorCopyWith<$Res> {
+  _$AgentStudioErrorCopyWithImpl(this._self, this._then);
+
+  final AgentStudioError _self;
+  final $Res Function(AgentStudioError) _then;
+
+/// Create a copy of AgentStudioAnswer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? code = null,Object? message = null,}) {
+  return _then(AgentStudioError(
+code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
+as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }
