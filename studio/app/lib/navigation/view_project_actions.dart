@@ -1,6 +1,7 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
+import 'package:business/wyrm/mcp/studio_host.dart' show StillWanted;
 import 'package:business/wyrm/views/view_projects.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 
@@ -40,7 +41,7 @@ class RunViewInStudioAction extends Action {
   final String id;
 
   /// Whether it is still wanted, asked after each wait; null: it is.
-  final bool Function()? still;
+  final StillWanted? still;
 
   bool get _wanted => still?.call() ?? true;
 

@@ -91,7 +91,7 @@ final class DesktopHost implements StudioHost {
   @override
   Future<void> open(
     StudioPlace place, {
-    required bool Function() still,
+    required StillWanted still,
   }) async {
     showStudioWindow();
     if (place case InboxPlace(:final id)

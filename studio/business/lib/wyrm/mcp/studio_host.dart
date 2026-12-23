@@ -7,6 +7,9 @@ import 'package:models/workspace.dart';
 
 import '../drafts/kept_reads.dart';
 
+/// Whether what a client asked for is still wanted.
+typedef StillWanted = bool Function();
+
 /// What Studio's MCP server asks of the program around it (ADR 0079): the
 /// window, its pages and the catalog the pages are drawn with, which
 /// `business` cannot name. `app` implements it on a desktop; nothing else
@@ -32,7 +35,7 @@ abstract interface class StudioHost {
 
   /// Shows [place] in the main window, in front. It takes no further step
   /// once [still] says no.
-  Future<void> open(StudioPlace place, {required bool Function() still});
+  Future<void> open(StudioPlace place, {required StillWanted still});
 
   /// Keeps the preview window of [project] in front, or lets it go.
   Future<void> keepInFront(String project, {required bool on});

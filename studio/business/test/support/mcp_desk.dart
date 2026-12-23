@@ -67,7 +67,7 @@ final class FakeStudioHost implements StudioHost {
   @override
   Future<void> open(
     StudioPlace place, {
-    required bool Function() still,
+    required StillWanted still,
   }) async {
     opened.add(place);
     await whileOpening?.call();
