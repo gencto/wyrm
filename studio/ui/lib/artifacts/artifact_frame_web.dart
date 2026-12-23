@@ -6,6 +6,10 @@ import 'package:web/web.dart' as web;
 
 import 'artifact_frame.dart';
 
+/// The frame is one of a browser, where code can find a way out that no
+/// policy closes: it is drawn only when the project allows it.
+const artifactFrameInBrowser = true;
+
 /// The frame of a browser: an `iframe` that may run scripts and nothing
 /// else.
 ArtifactFrame? artifactFrame() => _WebFrame();

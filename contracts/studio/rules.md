@@ -31,3 +31,4 @@ A page is a list of A2UI messages: one `createSurface` with a `surfaceId` and `c
 - `Switch`: sets a point that is on or off.
 - `Slider`: sets a number between `min` and `max`.
 - `Button`: runs one action.
+- `Artifact`: an HTML file of the project in a frame of its own; for what no other part can draw. Leave `allowWrites` out: a person gives it.

@@ -202,6 +202,25 @@ ViewProject viewProjectOf(String text) {
   );
 }
 
+/// The file of a page of the manifest, and what it is.
+final class _PageFile {
+  const _PageFile(this.name, [this.artifact]);
+
+  final String name;
+  final ViewArtifact? artifact;
+}
+
+/// Null for a page of a kind this Studio does not draw, or without a file.
+_PageFile? _fileOf(Map<String, Object?> page) =>
+    switch ((page['kind'], page['doc'])) {
+      (null, final String doc) => _PageFile(doc),
+      (htmlPageKind, _) => switch (viewArtifactOf(page)) {
+        final a? => _PageFile(a.file, a),
+        null => null,
+      },
+      _ => null,
+    };
+
 /// Whether [nav] is the menu of a manifest (its `nav`).
 bool readsAsViewNav(List<Object?> nav) {
   try {
@@ -228,25 +247,6 @@ ViewNavDef _nav(Object? n) => switch (n) {
     ),
   _ => throw FormatException('A menu item is not read: $n'),
 };
-
-/// The file of a page of the manifest, and what it is.
-final class _PageFile {
-  const _PageFile(this.name, [this.artifact]);
-
-  final String name;
-  final ViewArtifact? artifact;
-}
-
-/// Null for a page of a kind this Studio does not draw, or without a file.
-_PageFile? _fileOf(Map<String, Object?> page) =>
-    switch ((page['kind'], page['doc'])) {
-      (null, final String doc) => _PageFile(doc),
-      (htmlPageKind, _) => switch (viewArtifactOf(page)) {
-        final a? => _PageFile(a.file, a),
-        null => null,
-      },
-      _ => null,
-    };
 
 String? _str(Object? v) => v is String ? v : null;
 

@@ -2193,6 +2193,88 @@
     "action"
    ],
    "additionalProperties": false
+  },
+  "Artifact": {
+   "type": "object",
+   "properties": {
+    "file": {
+     "type": "string"
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 80,
+     "maximum": 4000
+    },
+    "reads": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "writes": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "queries": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "allowWrites": {
+     "type": "string"
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "file"
+   ],
+   "additionalProperties": false
   }
  }
 }

@@ -386,9 +386,9 @@ final class ArtifactChild {
       key: '$parent/${child.name}',
       node: m.ty == null,
       display: named ? null : m.displayName,
-      type: named ? null : m.ty?.toString(),
+      type: named ? null : m.ty?.wire,
       unit: named ? null : m.unit?.toString(),
-      writable: !named && m.writable != null,
+      writable: !named && (m.writable ?? .never) != .never,
     );
   }
 

@@ -2,14 +2,20 @@
 // declare, what a parameter may put into it, *Import page*, and the
 // permission to set values, which is of the file's bytes.
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:async_redux/async_redux.dart';
+import 'package:business/redux/app_state.dart';
 import 'package:business/redux/view_editor/models/view_editor_state.dart';
+import 'package:business/redux/views/actions/set_view_source_action.dart';
+import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/redux/views/models/views_state.dart';
 import 'package:business/wyrm/artifacts/artifact_check.dart';
 import 'package:business/wyrm/artifacts/artifact_import.dart';
 import 'package:business/wyrm/artifacts/artifact_page.dart';
 import 'package:business/wyrm/artifacts/artifact_rules.dart';
 import 'package:business/wyrm/decode/artifact_decl.dart';
+import 'package:business/wyrm/decode/draft.dart';
 import 'package:business/wyrm/decode/view_project.dart';
 import 'package:business/wyrm/views/served_project.dart';
 import 'package:business/wyrm/views/view_editor.dart';
@@ -17,12 +23,15 @@ import 'package:business/wyrm/views/view_now.dart';
 import 'package:business/wyrm/views/viewer_cut.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/draft_change.dart';
 import 'package:models/json_value.dart';
 import 'package:models/view_artifact.dart';
 import 'package:models/view_check_level.dart';
 import 'package:models/view_origin.dart';
 import 'package:models/view_place.dart';
 import 'package:models/view_project_content.dart';
+
+import 'support/fake_wyrm.dart';
 
 const _under = 'wy/s/downstream/plc';
 const _claim =
@@ -282,6 +291,124 @@ void main() {
     });
   });
 
+  // Whoever wrote the file can write its hash too: only the switch of the
+  // builder gives the permission, not a text that names the right hash.
+  group('a right hash from outside gives no permission', () {
+    final part = {
+      'id': 'a',
+      'component': 'Artifact',
+      'file': 'plan.html',
+      'writes': ['$_under/sp'],
+      'allowWrites': artifactHash(_html),
+    };
+    final html = {
+      'id': 'plan',
+      'kind': 'html',
+      'title': 'Plan',
+      'file': 'plan.html',
+      'writes': ['$_under/sp'],
+      'allowWrites': artifactHash(_html),
+    };
+
+    /// The lab with the kept project of [pages] and [doc], at its first page.
+    Future<Store<AppState>> lab(
+      List<Map<String, Object?>> pages,
+      String doc,
+    ) async {
+      final store = fakeStore();
+      await store.dispatchAndWait(
+        ShowViewProjectAction(
+          ViewProjectContent(
+            id: 'p',
+            title: 'P',
+            manifest: 'p.project.json',
+            docs: {
+              'p.project.json': _manifest(pages),
+              'main.jsonl': doc,
+              'plan.html': _html,
+            }.lock,
+          ),
+          catalog: const {},
+          inStudio: true,
+        ),
+      );
+      return store;
+    }
+
+    bool none(Store<AppState> s) => s.state.views.docs.values.every(
+      (doc) => !doc.contains(artifactHash(_html)),
+    );
+
+    test('pasted as the document of a page', () async {
+      final store = await lab([_a2ui], _doc(const []));
+      store.dispatchSync(SetViewSourceAction(_doc([part])));
+      expect(store.state.views.docs['main.jsonl'], contains('plan.html'));
+      expect(none(store), isTrue);
+    });
+
+    test('pasted under an escaped name', () async {
+      final store = await lab([_a2ui], _doc(const []));
+      store.dispatchSync(
+        SetViewSourceAction(
+          _doc([part]).replaceAll('allowWrites', r'allow\u0057rites'),
+        ),
+      );
+      expect(store.state.views.docs['main.jsonl'], contains('plan.html'));
+      expect(none(store), isTrue);
+    });
+
+    test('pasted as a manifest, which takes back those of the parts '
+        'too', () async {
+      final store = await lab([_a2ui], _doc([part]));
+      expect(none(store), isFalse);
+      store.dispatchSync(SetViewSourceAction(_manifest([_a2ui, html])));
+      expect(store.state.views.docs['p.project.json'], contains('plan.html'));
+      expect(none(store), isTrue);
+      expect(store.state.views.docs['plan.html'], _html);
+    });
+
+    test('a text without one stays as it is, to the last line end', () {
+      for (final text in ['{"a": 1}\n', '{"a": 1}\r\n\n{ "b":2}', '', 'x\n']) {
+        expect(withoutPermissions(text), text);
+      }
+      expect(
+        withoutPermissions('{"pages":[{"allowWrites":"x"}]}\r\n{"a": 1}\n'),
+        '{"pages":[{}]}\r\n{"a": 1}\n',
+      );
+    });
+
+    test('pasted alone', () {
+      final store = fakeStore()
+        ..dispatchSync(SetViewSourceAction(_doc([part])));
+      expect(store.state.views.source, contains('plan.html'));
+      expect(store.state.views.source, isNot(contains('allowWrites')));
+    });
+
+    test('in the draft of an assistant', () {
+      final read = draftOf(
+        jsonEncode({
+          'title': 'A plan',
+          'project': 'p',
+          'changes': [
+            {
+              'kind': 'page',
+              'page': 'main',
+              'base': null,
+              'title': 'Main',
+              'doc': [
+                for (final line in _doc([part]).split('\n')) jsonDecode(line),
+              ],
+            },
+          ],
+        }),
+      );
+      final page =
+          (read as DraftReadable).draft.changes.single as PageDraftChange;
+      expect(page.doc, contains('plan.html'));
+      expect(page.doc, isNot(contains('allowWrites')));
+    });
+  });
+
   group('parameters', () {
     final docs = {
       'p.project.json': _manifest([
@@ -429,5 +556,15 @@ void main() {
     ]) {
       expect(artifactCsp, contains("$d 'none'"));
     }
+  });
+
+  test('the example page of the contract is one Studio takes', () {
+    final html = File('../../contracts/studio/example.html').readAsStringSync();
+    expect(artifactFileFault(html), isNull);
+    final claim = artifactClaimOf(html);
+    expect(claim.unread, isFalse);
+    expect(claim.title, 'Line temperatures');
+    expect(claim.reads, isNotEmpty);
+    expect(claim.writes, isNotEmpty);
   });
 }

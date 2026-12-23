@@ -3910,8 +3910,11 @@ extension type SelectViews(AppState _state) {
   /// The HTML file the page on screen is (ADR 0058); null: a document.
   ViewArtifact? get artifact => viewNow(_state.views).artifact;
 
-  /// Returns artifactsShown
-  bool get artifactsShown => _state.views.artifactsShown;
+  /// The project on screen allows its HTML pages in a browser (ADR 0058,
+  /// amendment 1): its switch as Studio keeps it now, or as the server sent
+  /// it. No project (a sample, a pasted text): no.
+  bool get artifactsInBrowser =>
+      keptOnScreen?.artifactsInBrowser ?? _state.views.servedInBrowser;
 
   /// Returns artifactWrites
   bool? get artifactWrites => _state.views.artifactWrites;

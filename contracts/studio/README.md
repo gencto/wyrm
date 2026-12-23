@@ -11,5 +11,5 @@ What the agent link (the built-in chat), Studio and Studio's MCP server agree on
 | `catalog.json` | the schemas of the parts of `wyrm:views/0.1`. **Written, not edited**: `cd studio/ui && WYRM_WRITE_CONTRACT=1 flutter test test/catalog_contract_test.dart` after a change of the catalog | `ui_catalog`, `studio_catalog` |
 | `rules.md` | how a page is written, and a line for each part (the test asks for one) | the same |
 | `example.a2ui.jsonl` | a whole page | the same |
-
-The text of `wyrm-bridge/1` (what an artifact may call) joins as `bridge.md` with the bridge itself.
+| `bridge.md` | `wyrm-bridge/1`: what an HTML page (an artifact) may call, its file, its limits | the `spec` tool of `wyrm-mcp` (`bridge`) |
+| `example.html` | a whole HTML page | the same (`example`), and `studio/business/test/artifact_project_test.dart` |

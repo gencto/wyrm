@@ -48,6 +48,52 @@ Map<String, Object> viewArtifactJson(ViewArtifact a) => {
   'allowWrites': ?a.allowWrites,
 };
 
+/// [text] (a manifest, or an A2UI document) without a permission to write.
+/// The hash in `allowWrites` says for which file it was given, not by whom:
+/// whoever wrote the file can write its hash too. So a text that comes from
+/// outside, pasted or in an assistant's draft, brings none; a person gives
+/// it in the builder. Lines that carry none stay as they are written.
+String withoutPermissions(String text) {
+  if (_withoutPermission(text) case final whole?) {
+    return whole;
+  }
+  return text.replaceAllMapped(
+    _line,
+    (m) => _withoutPermission(m[0]!) ?? m[0]!,
+  );
+}
+
+final _line = RegExp(r'[^\r\n]+');
+
+/// The JSON object [text] without the permissions of the pages or the
+/// components it lists; null when it holds none, or is no JSON object.
+String? _withoutPermission(String text) {
+  final Object? json;
+  try {
+    json = jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+  if (json is! Map<String, Object?>) {
+    return null;
+  }
+  var held = false;
+  void clear(Object? list) {
+    for (final one in list is List<Object?> ? list : const <Object?>[]) {
+      if (one is Map<String, Object?> && one.containsKey('allowWrites')) {
+        one.remove('allowWrites');
+        held = true;
+      }
+    }
+  }
+
+  clear(json['pages']);
+  if (json['updateComponents'] case final Map<String, Object?> up) {
+    clear(up['components']);
+  }
+  return held ? jsonEncode(json) : null;
+}
+
 /// The texts [all] as the value of a part's property; null when there are
 /// none.
 JsonValue? textsProp(IList<String> all) =>

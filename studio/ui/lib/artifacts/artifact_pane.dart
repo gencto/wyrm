@@ -17,21 +17,40 @@ import 'artifact_port.dart';
 /// Makes the frame of a page; null where there is none.
 typedef ArtifactFrameMaker = ArtifactFrame? Function();
 
+/// Where frames are made: this platform, or the one a test plays.
+final class ArtifactPlatform {
+  const ArtifactPlatform({required this.inBrowser, required this.makeFrame});
+
+  final bool inBrowser;
+  final ArtifactFrameMaker makeFrame;
+}
+
+const _here = ArtifactPlatform(
+  inBrowser: artifactFrameInBrowser,
+  makeFrame: artifactFrame,
+);
+
+/// The platform a test plays; a release build does not read it.
+@visibleForTesting
+ArtifactPlatform? debugArtifactPlatform;
+
+ArtifactPlatform get _platform {
+  var platform = _here;
+  assert(() {
+    platform = debugArtifactPlatform ?? _here;
+    return true;
+  }(), 'set by a test only');
+  return platform;
+}
+
 /// The place of an HTML page in a view (ADR 0058): it runs in a frame of
 /// its own and reaches the broker only through the app's host
 /// ([ArtifactScope]). What does not run is a card that says why. In the
 /// builder nothing runs: the card names the file.
 class ArtifactPane extends StatefulWidget {
-  const ArtifactPane({
-    required this.vm,
-    this.makeFrame = artifactFrame,
-    super.key,
-  });
+  const ArtifactPane({required this.vm, super.key});
 
   final ArtifactVm vm;
-
-  /// The frame of this platform; a test gives its own.
-  final ArtifactFrameMaker makeFrame;
 
   @override
   State<ArtifactPane> createState() => _ArtifactPaneState();
@@ -45,6 +64,7 @@ class _ArtifactPaneState extends State<ArtifactPane> implements ArtifactPlace {
   StreamSubscription<String>? _messages;
   ScrollPosition? _scroll;
   String? _html;
+  bool? _allowed;
   var _editing = false;
   var _shown = true;
 
@@ -62,8 +82,10 @@ class _ArtifactPaneState extends State<ArtifactPane> implements ArtifactPlace {
       _scroll = scroll?..addListener(_look);
     }
     final html = _scope?.files[widget.vm.file];
-    if (_run == 0 || html != _html) {
+    final allowed = _scope?.inBrowser;
+    if (_run == 0 || html != _html || allowed != _allowed) {
       _html = html;
+      _allowed = allowed;
       _start();
     }
   }
@@ -105,11 +127,18 @@ class _ArtifactPaneState extends State<ArtifactPane> implements ArtifactPlace {
       _halt = .unavailable;
       return;
     }
+    // The one place an HTML page gets a frame, whichever way its project
+    // was opened: in a browser only when the project allows it.
+    final platform = _platform;
+    if (platform.inBrowser && !scope.inBrowser) {
+      _halt = .studioOnly;
+      return;
+    }
     switch (scope.port.open(widget.vm, this)) {
       case ArtifactHalted(:final why):
         _halt = why;
       case ArtifactRuns(:final link):
-        final frame = widget.makeFrame();
+        final frame = platform.makeFrame();
         if (frame == null) {
           link.close();
           _halt = .unavailable;

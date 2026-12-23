@@ -14,7 +14,6 @@ final class ArtifactHostPort implements ArtifactPort {
   const ArtifactHostPort({
     required this.bridge,
     required this.files,
-    required this.here,
   });
 
   final ArtifactBridgeService bridge;
@@ -22,15 +21,8 @@ final class ArtifactHostPort implements ArtifactPort {
   /// The HTML files of the project on screen.
   final IMap<String, String> files;
 
-  /// The project's HTML pages are drawn in this program: always in Studio,
-  /// in a browser when the project allows it.
-  final bool here;
-
   @override
   ArtifactOpened open(ArtifactVm artifact, ArtifactPlace place) {
-    if (!here) {
-      return const ArtifactHalted(.studioOnly);
-    }
     final html = files[artifact.file];
     if (html == null) {
       return const ArtifactHalted(.noFile);

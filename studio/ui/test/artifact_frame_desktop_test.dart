@@ -21,10 +21,10 @@ class _Web extends PlatformWebViewController {
   final ran = <String>[];
   late _Navigation navigation;
   JavaScriptChannelParams? channel;
-  String? rtc;
+  var rtc = true;
 
   /// Loads finish, and scripts end.
-  bool answers = true;
+  var answers = true;
 
   Future<NavigationDecision> goes(String url, {bool main = true}) async =>
       await navigation.asks(NavigationRequest(url: url, isMainFrame: main));
@@ -46,7 +46,7 @@ class _Web extends PlatformWebViewController {
 
   @override
   Future<Object> runJavaScriptReturningResult(String javaScript) async =>
-      rtc ?? 'undefined';
+      rtc ? 'undefined' : 'function';
 
   @override
   Future<void> runJavaScript(String javaScript) {
@@ -142,7 +142,7 @@ void main() {
 
   test('a lock that did not take keeps the page out', () async {
     final f = frame();
-    platform.web.rtc = 'function';
+    platform.web.rtc = false;
     expect(await f.load(_page), ArtifactFrameFault.notLocked);
     expect(platform.web.shown, [_empty]);
     expect(platform.web.channel, isNull);

@@ -2067,7 +2067,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Для HTML-сторінок потрібна macOS 14 або новіша.",
     ),
     "artifactRefused": MessageLookupByLibrary.simpleMessage(
-      "Цей файл не показано: причина на вкладці Перевірки.",
+      "Файл не показано: у ньому є те, що сторінці заборонено.",
     ),
     "artifactReload": MessageLookupByLibrary.simpleMessage("Запустити знову"),
     "artifactStudioOnly": MessageLookupByLibrary.simpleMessage(

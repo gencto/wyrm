@@ -2057,7 +2057,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "HTML pages need macOS 14 or newer.",
     ),
     "artifactRefused": MessageLookupByLibrary.simpleMessage(
-      "This file is not drawn: the Checks tab says why.",
+      "This file is not drawn: it uses what a page may not.",
     ),
     "artifactReload": MessageLookupByLibrary.simpleMessage("Start again"),
     "artifactStudioOnly": MessageLookupByLibrary.simpleMessage(

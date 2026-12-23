@@ -140,6 +140,7 @@ class ArtifactScope extends InheritedWidget {
   const ArtifactScope({
     required this.port,
     required this.files,
+    required this.inBrowser,
     required super.child,
     this.covered = false,
     super.key,
@@ -154,10 +155,15 @@ class ArtifactScope extends InheritedWidget {
   /// page again when its file changed.
   final IMap<String, String> files;
 
+  /// The project allows its HTML pages in a browser.
+  final bool inBrowser;
+
   static ArtifactScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ArtifactScope>();
 
   @override
   bool updateShouldNotify(ArtifactScope old) =>
-      old.files != files || old.covered != covered;
+      old.files != files ||
+      old.inBrowser != inBrowser ||
+      old.covered != covered;
 }
