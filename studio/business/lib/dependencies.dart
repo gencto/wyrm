@@ -25,6 +25,7 @@ import 'redux/services/artifact_bridge/artifact_bridge.dart';
 import 'redux/services/artifact_bridge/artifact_bridge_dispatcher.dart';
 import 'redux/services/connectivity/connectivity.dart';
 import 'redux/services/connectivity/connectivity_dispatcher.dart';
+import 'redux/services/draft_bridge/draft_bridge_dispatcher.dart';
 import 'redux/services/flow_preview/flow_preview.dart';
 import 'redux/services/flow_preview/flow_preview_dispatcher.dart';
 import 'redux/services/flow_watch/flow_watch.dart';
@@ -95,6 +96,7 @@ class AppDependencies {
     this.accessWait = const Duration(seconds: 25),
     this.accessRetry = const Duration(seconds: 5),
     this.viewerRoot,
+    this.viewCatalog = const {},
   }) : login =
            login ??
            GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
@@ -103,6 +105,11 @@ class AppDependencies {
   /// The directory of the viewer's web build that Studio shares
   /// (ADR 0057); null: this build has none.
   final String? viewerRoot;
+
+  /// The catalog of `ui` (part name → the JSON schema of its properties):
+  /// a draft is checked against it before anything shows it (ADR 0058).
+  /// Empty: no draft is taken.
+  final Map<String, Object> viewCatalog;
 
   /// The DNS-SD side of the browse; bonsoir when null.
   final GatewayBrowserBackend? _browser;
@@ -219,6 +226,9 @@ class AppDependencies {
   /// The view projects Studio keeps on this computer (docs/studio.md §7.9).
   late final viewProjects = ViewProjects(settings);
 
+  /// The inbox of what assistants propose (ADR 0058), as it is kept.
+  late final drafts = Drafts(settings);
+
   /// What a preview window of the kept project [id] is handed
   /// (docs/studio.md §7.9): the project (as the views lab holds it when
   /// the lab has it, unsaved edits included), the session in use, the CA
@@ -280,6 +290,7 @@ class AppDependencies {
     flowWatch.attach(session.api);
     flowPreview.attach(session.api);
     viewBridge.attach(session.api);
+    draftBridge.attach(session.api);
     artifactBridge.attach(session.api);
     // the gateway's `me` stream, when it serves one (ADR 0062)
     rights.attach(
@@ -316,6 +327,7 @@ class AppDependencies {
     flowWatch.detach();
     flowPreview.detach();
     viewBridge.detach();
+    draftBridge.detach();
     artifactBridge.detach();
     rights.detach();
     await viewerShare.detach();
@@ -460,6 +472,12 @@ class AppDependencies {
     return base != null && ((await login.info(base))?.artifactWrites ?? false);
   }
 
+  /// The values of the page of a draft on screen in the inbox: a bridge of
+  /// its own, so what is proposed never writes where a view reads.
+  late final draftBridge = ViewBridgeService(
+    listener: DraftBridgeDispatcher(store: _store),
+  );
+
   /// The values, lists and meta of the view on screen in the views lab
   /// (docs/design/specs/genui-views.md).
   late final viewBridge = ViewBridgeService(
@@ -553,6 +571,7 @@ class AppDependencies {
     await flowPreview.start();
     await traffic.start();
     await viewBridge.start();
+    await draftBridge.start();
     await artifactBridge.start();
     await rights.start();
     await idleLock.start();

@@ -219,6 +219,10 @@ extension ArtifactAllows on ViewArtifact {
 /// rights on them.
 String nodesOf(String p) => _nodeOf(p);
 
+/// The one action the pattern [p] of `writes` names; null: it names nodes,
+/// to set and to run any action of.
+String? actionOf(String p) => _actionOf(p);
+
 /// [pattern] as a node a session for one project takes (ADR 0078): what is
 /// before its first wildcard, and everything below when it has one.
 String widenedPattern(String pattern) {

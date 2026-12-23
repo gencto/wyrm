@@ -70,7 +70,8 @@ typedef ViewImageSource = ImageProvider Function(Uri address, Duration age);
 /// picture from an address, kept in a cache on the disk so it is shown at
 /// once the next time and when the address does not answer. With
 /// `refresh` it is read again on that period and the new picture replaces
-/// the old one without a blank between them.
+/// the old one without a blank between them. Where the surface may not
+/// use the network ([ViewScope.network]) the address stands as text.
 class ViewImage extends StatefulWidget {
   const ViewImage({required this.vm, this.source = network, super.key});
 
@@ -108,11 +109,14 @@ class _ViewImageState extends State<ViewImage> {
   ImageInfo? _info;
   Timer? _again;
   var _missing = false;
+  var _network = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_stream == null) {
+    final network = ViewScope.networkOf(context);
+    if (_stream == null || network != _network) {
+      _network = network;
       _start();
     }
   }
@@ -130,7 +134,7 @@ class _ViewImageState extends State<ViewImage> {
     _again?.cancel();
     _again = null;
     final address = widget.vm.address;
-    if (address == null) {
+    if (address == null || !_network) {
       _stop();
       setState(() {
         _info?.dispose();
@@ -208,7 +212,13 @@ class _ViewImageState extends State<ViewImage> {
           color: c.ground2,
           child: Center(
             child: Text(
-              _missing ? S.current.viewsNoImage : '',
+              switch (widget.vm.address) {
+                final address? when !_network => '$address',
+                _ => _missing ? S.current.viewsNoImage : '',
+              },
+              maxLines: 3,
+              overflow: .ellipsis,
+              textAlign: .center,
               style: boardText(size: d.type.label, color: c.text4),
             ),
           ),

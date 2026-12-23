@@ -32,6 +32,8 @@ import 'package:ui/pages/views_page.dart';
 import '../common/app_store.dart';
 import '../common/install_file_actions.dart';
 import '../mappers/view_project_mappers.dart';
+import '../navigation/app_router.dart';
+import '../navigation/go_action.dart';
 import '../navigation/view_project_actions.dart';
 import 'viewer_server_dialogs.dart';
 
@@ -74,6 +76,13 @@ Future<void> newView(BuildContext context) async {
 /// first asks here; the rest starts its one action. The project is read
 /// when the action runs.
 Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
+  if (a == .drafts) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      GoAction.push(const DraftsRoute()),
+    );
+    return;
+  }
   final p = SelectViews(StoreProvider.state<AppState>(context)).pickedProject;
   if (p == null) {
     return;
@@ -103,6 +112,8 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
         context,
         UnpublishViewProjectAction(p.id),
       );
+    case .drafts:
+      break; // above: it needs no project
     case .share:
       final share = StoreProvider.state<AppState>(context).views.share;
       await StoreProvider.dispatchAndWait<AppState>(

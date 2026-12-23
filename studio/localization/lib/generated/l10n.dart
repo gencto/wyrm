@@ -28217,6 +28217,18 @@ class S {
     );
   }
 
+  /// `{count, plural, =0{Review drafts} other{Review drafts ({count})}}`
+  String draftsOpen(int count) {
+    return Intl.plural(
+      count,
+      zero: 'Review drafts',
+      other: 'Review drafts ($count)',
+      name: 'draftsOpen',
+      desc: '',
+      args: [count],
+    );
+  }
+
   /// `No drafts wait.`
   String get draftsNone {
     return Intl.message(
@@ -28368,15 +28380,20 @@ class S {
     );
   }
 
-  /// `Reads now`
+  /// `Would read`
   String get draftReadsNew {
-    return Intl.message('Reads now', name: 'draftReadsNew', desc: '', args: []);
+    return Intl.message(
+      'Would read',
+      name: 'draftReadsNew',
+      desc: '',
+      args: [],
+    );
   }
 
-  /// `Would write now`
+  /// `Would write`
   String get draftWritesNew {
     return Intl.message(
-      'Would write now',
+      'Would write',
       name: 'draftWritesNew',
       desc: '',
       args: [],
@@ -28485,6 +28502,401 @@ class S {
     return Intl.message(
       'The preview sets no values.',
       name: 'draftNoWrites',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `What the author says`
+  String get draftAuthorSays {
+    return Intl.message(
+      'What the author says',
+      name: 'draftAuthorSays',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View project {name}`
+  String draftOfProject(String name) {
+    return Intl.message(
+      'View project $name',
+      name: 'draftOfProject',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Dataflow {id} on {site}`
+  String draftOfFlow(String id, String site) {
+    return Intl.message(
+      'Dataflow $id on $site',
+      name: 'draftOfFlow',
+      desc: '',
+      args: [id, site],
+    );
+  }
+
+  /// `What changes`
+  String get draftDifference {
+    return Intl.message(
+      'What changes',
+      name: 'draftDifference',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Would load from these addresses`
+  String get draftLoadsNew {
+    return Intl.message(
+      'Would load from these addresses',
+      name: 'draftLoadsNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom blocks added`
+  String get draftBlocksAdded {
+    return Intl.message(
+      'Custom blocks added',
+      name: 'draftBlocksAdded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom blocks removed`
+  String get draftBlocksRemoved {
+    return Intl.message(
+      'Custom blocks removed',
+      name: 'draftBlocksRemoved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom blocks changed`
+  String get draftBlocksChanged {
+    return Intl.message(
+      'Custom blocks changed',
+      name: 'draftBlocksChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Other fields change`
+  String get draftFieldsChanged {
+    return Intl.message(
+      'Other fields change',
+      name: 'draftFieldsChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Other parts change too.`
+  String get draftRest {
+    return Intl.message(
+      'Other parts change too.',
+      name: 'draftRest',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New access`
+  String get draftReach {
+    return Intl.message('New access', name: 'draftReach', desc: '', args: []);
+  }
+
+  /// `Accept allows this and nothing else.`
+  String get draftReachNote {
+    return Intl.message(
+      'Accept allows this and nothing else.',
+      name: 'draftReachNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It gives no new access.`
+  String get draftReachNone {
+    return Intl.message(
+      'It gives no new access.',
+      name: 'draftReachNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Would ask these queries`
+  String get draftQueriesNew {
+    return Intl.message(
+      'Would ask these queries',
+      name: 'draftQueriesNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Would run these actions`
+  String get draftActsNew {
+    return Intl.message(
+      'Would run these actions',
+      name: 'draftActsNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Would set values and run any action here`
+  String get draftCommandsNew {
+    return Intl.message(
+      'Would set values and run any action here',
+      name: 'draftCommandsNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `off until a person allows it in the builder`
+  String get draftOff {
+    return Intl.message(
+      'off until a person allows it in the builder',
+      name: 'draftOff',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `on the page {page}`
+  String draftOnPage(String page) {
+    return Intl.message(
+      'on the page $page',
+      name: 'draftOnPage',
+      desc: '',
+      args: [page],
+    );
+  }
+
+  /// `in the block {block}`
+  String draftInBlock(String block) {
+    return Intl.message(
+      'in the block $block',
+      name: 'draftInBlock',
+      desc: '',
+      args: [block],
+    );
+  }
+
+  /// `The most the dataflow may do: {level}`
+  String draftMaxperm(String level) {
+    return Intl.message(
+      'The most the dataflow may do: $level',
+      name: 'draftMaxperm',
+      desc: '',
+      args: [level],
+    );
+  }
+
+  /// `The most the dataflow may do: {level} (now: {was})`
+  String draftMaxpermWas(String level, String was) {
+    return Intl.message(
+      'The most the dataflow may do: $level (now: $was)',
+      name: 'draftMaxpermWas',
+      desc: '',
+      args: [level, was],
+    );
+  }
+
+  /// `An HTML page, {size}. Its text is shown: the page of a draft does not run.`
+  String draftHtmlNote(String size) {
+    return Intl.message(
+      'An HTML page, $size. Its text is shown: the page of a draft does not run.',
+      name: 'draftHtmlNote',
+      desc: '',
+      args: [size],
+    );
+  }
+
+  /// `The HTML pages on this page do not run in the preview.`
+  String get draftHtmlInside {
+    return Intl.message(
+      'The HTML pages on this page do not run in the preview.',
+      name: 'draftHtmlInside',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This dataflow was checked on another site. Open that site to accept it.`
+  String get draftOtherSite {
+    return Intl.message(
+      'This dataflow was checked on another site. Open that site to accept it.',
+      name: 'draftOtherSite',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It cannot be undone here: what it changed was changed again.`
+  String get draftUndoChanged {
+    return Intl.message(
+      'It cannot be undone here: what it changed was changed again.',
+      name: 'draftUndoChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The new project is open in the builder. Close it there to undo.`
+  String get draftUndoOpen {
+    return Intl.message(
+      'The new project is open in the builder. Close it there to undo.',
+      name: 'draftUndoOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Reading what it changes…`
+  String get draftReading {
+    return Intl.message(
+      'Reading what it changes…',
+      name: 'draftReading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `There is nothing here now.`
+  String get draftNoPageNow {
+    return Intl.message(
+      'There is nothing here now.',
+      name: 'draftNoPageNow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The changed blocks are listed under “What changes”. Accept opens the dataflow in the editor.`
+  String get draftNoPicture {
+    return Intl.message(
+      'The changed blocks are listed under “What changes”. Accept opens the dataflow in the editor.',
+      name: 'draftNoPicture',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Preview of the page`
+  String get draftPreview {
+    return Intl.message(
+      'Preview of the page',
+      name: 'draftPreview',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name`
+  String get draftFieldTitle {
+    return Intl.message('Name', name: 'draftFieldTitle', desc: '', args: []);
+  }
+
+  /// `Description`
+  String get draftFieldDescription {
+    return Intl.message(
+      'Description',
+      name: 'draftFieldDescription',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tags`
+  String get draftFieldTags {
+    return Intl.message('Tags', name: 'draftFieldTags', desc: '', args: []);
+  }
+
+  /// `Style guide`
+  String get draftFieldStyle {
+    return Intl.message(
+      'Style guide',
+      name: 'draftFieldStyle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `First page`
+  String get draftFieldHome {
+    return Intl.message(
+      'First page',
+      name: 'draftFieldHome',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Menu`
+  String get draftFieldMenu {
+    return Intl.message('Menu', name: 'draftFieldMenu', desc: '', args: []);
+  }
+
+  /// `empty`
+  String get draftFieldEmpty {
+    return Intl.message('empty', name: 'draftFieldEmpty', desc: '', args: []);
+  }
+
+  /// `The wires between the blocks change.`
+  String get draftWires {
+    return Intl.message(
+      'The wires between the blocks change.',
+      name: 'draftWires',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `You answered: {text}`
+  String draftSaid(String text) {
+    return Intl.message(
+      'You answered: $text',
+      name: 'draftSaid',
+      desc: '',
+      args: [text],
+    );
+  }
+
+  /// `For example: keep the old colours`
+  String get draftDeclineHint {
+    return Intl.message(
+      'For example: keep the old colours',
+      name: 'draftDeclineHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick a draft to see what it changes. Nothing changes before you accept it.`
+  String get draftsPickNote {
+    return Intl.message(
+      'Pick a draft to see what it changes. Nothing changes before you accept it.',
+      name: 'draftsPickNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nothing changes here.`
+  String get draftSame {
+    return Intl.message(
+      'Nothing changes here.',
+      name: 'draftSame',
       desc: '',
       args: [],
     );

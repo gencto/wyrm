@@ -235,6 +235,10 @@ bool readsAsViewNav(List<Object?> nav) {
   }
 }
 
+/// The menu [nav] of a manifest; throws a [FormatException] for one that
+/// does not read ([readsAsViewNav]).
+List<ViewNavDef> viewNavOf(List<Object?> nav) => nav.map(_nav).toList();
+
 ViewNavDef _nav(Object? n) => switch (n) {
   {'page': final String page, 'each': final String each} => ViewNavDef(
     page: page,

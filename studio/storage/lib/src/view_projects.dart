@@ -233,6 +233,16 @@ final class StoredProjectMeta {
   final bool artifactsInBrowser;
 }
 
+/// What names and labels a project beside its title, as an accepted draft
+/// changes it (ADR 0058): who may open it and what it may set are not here.
+final class StoredLabels {
+  const StoredLabels({this.tags = const [], this.description = '', this.style});
+
+  final List<String> tags;
+  final String description;
+  final String? style;
+}
+
 /// A view project with its documents: the manifest's file name and every
 /// file it names (the manifest among them), file name → text.
 final class StoredProject {
@@ -352,12 +362,13 @@ final class ViewProjects {
   /// under its id) and returns the list. A project kept before keeps its
   /// created time, its labels and its versions; a new one is created at
   /// [nowUs] (µs since the epoch, UTC). [who] saved it; [pages] are the
-  /// titles of its pages (null: as they were).
+  /// titles of its pages, [labels] its labels (null: as they were).
   Future<List<StoredProjectEntry>> save(
     StoredProject project, {
     required int nowUs,
     String who = '',
     List<String>? pages,
+    StoredLabels? labels,
   }) async {
     final all = await list();
     final was = all.where((e) => e.id == project.id).firstOrNull;
@@ -374,6 +385,9 @@ final class ViewProjects {
                 ))
             ._with(
               title: project.title,
+              tags: labels?.tags,
+              description: labels?.description,
+              style: labels == null ? null : () => labels.style,
               pages: pages,
               changedUs: nowUs,
               changedBy: who,

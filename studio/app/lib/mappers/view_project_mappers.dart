@@ -5,6 +5,7 @@ import 'package:models/view_project_template.dart';
 import 'package:models/view_projects_filter.dart';
 import 'package:models/view_share.dart';
 import 'package:models/view_share_fault.dart';
+import 'package:models/workspace.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
 import 'package:ui/pages/views_page.dart';
 import 'package:ui/views/view_preview.dart';
@@ -22,6 +23,7 @@ ViewsVm viewsVmOf(Selectors r) => ViewsVm(
   picked: r.views.pickedProject?.id,
   now: r.clock.now,
   share: viewsShareOf(r.views.share),
+  drafts: r.drafts.waitingAt[Workspace.views] ?? 0,
 );
 
 /// *Share views* as Views draws it.

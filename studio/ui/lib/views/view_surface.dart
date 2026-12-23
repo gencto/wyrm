@@ -88,6 +88,7 @@ class ViewSurface extends StatefulWidget {
     this.picked,
     this.onPick,
     this.onBox,
+    this.network = true,
     super.key,
   });
 
@@ -119,6 +120,9 @@ class ViewSurface extends StatefulWidget {
   /// In the builder: a part of a canvas or of a stack was dragged to
   /// this box.
   final ValueChanged<ViewBoxMove>? onBox;
+
+  /// Parts may read the addresses the document names ([ViewScope.network]).
+  final bool network;
 
   @override
   State<ViewSurface> createState() => ViewSurfaceState();
@@ -332,6 +336,7 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
   Widget build(BuildContext context) => ViewScope(
     density: widget.density,
     format: widget.format,
+    network: widget.network,
     child: Stack(
       children: [
         switch (widget.onPick) {

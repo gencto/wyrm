@@ -164,11 +164,16 @@ class ViewScope extends InheritedWidget {
     required this.density,
     required this.format,
     required super.child,
+    this.network = true,
     super.key,
   });
 
   final ViewDensity density;
   final TrendFormat format;
+
+  /// A part may read an address the document names. False for a document
+  /// nobody accepted: to show it must send no request (ADR 0058).
+  final bool network;
 
   static ViewScope of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ViewScope>()!;
@@ -179,7 +184,12 @@ class ViewScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<ViewScope>()?.density ??
       .desktop;
 
+  /// Whether a part here may read an address ([network]); true outside a
+  /// surface.
+  static bool networkOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ViewScope>()?.network ?? true;
+
   @override
   bool updateShouldNotify(ViewScope old) =>
-      old.density != density || old.format != format;
+      old.density != density || old.format != format || old.network != network;
 }

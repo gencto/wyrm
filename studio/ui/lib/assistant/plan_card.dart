@@ -690,9 +690,7 @@ class _Step extends StatelessWidget {
                 if (vm.flow case final f?)
                   _Flow(
                     vm: f,
-                    onOpen: onOpenFlow == null
-                        ? null
-                        : () => onOpenFlow!(vm.n),
+                    onOpen: onOpenFlow == null ? null : () => onOpenFlow!(vm.n),
                   ),
                 for (final StepArgVm(:name, :text) in vm.args)
                   Row(

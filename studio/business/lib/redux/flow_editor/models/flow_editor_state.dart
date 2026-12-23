@@ -63,7 +63,9 @@ abstract class FlowEditorState with _$FlowEditorState {
     /// The repeated step the popup shows open, by its name.
     String? pipelineRow,
     @Default(IMapConst({})) IMap<String, int> shownCopies,
-    /// The definition a task of the assistant proposed, as it came, while
+
+    /// The definition a task of the assistant or an accepted draft of the
+    /// inbox (ADR 0058) proposed, as it came, while
     /// the draft started from it; null for any other draft.
     FlowDraft? proposed,
   }) = _FlowEditorState;

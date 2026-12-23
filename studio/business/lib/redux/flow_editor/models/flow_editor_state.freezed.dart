@@ -23,7 +23,8 @@ mixin _$FlowEditorState {
  LibraryOff? get libraryOff;/// The route the editor was opened on (`newFlowId`: a new flow).
  String? get route;/// The pipeline popup shows over the editor (ADR 0076).
  bool get pipelineOpen;/// The repeated step the popup shows open, by its name.
- String? get pipelineRow; IMap<String, int> get shownCopies;/// The definition a task of the assistant proposed, as it came, while
+ String? get pipelineRow; IMap<String, int> get shownCopies;/// The definition a task of the assistant or an accepted draft of the
+/// inbox (ADR 0058) proposed, as it came, while
 /// the draft started from it; null for any other draft.
  FlowDraft? get proposed;
 /// Create a copy of FlowEditorState
@@ -236,7 +237,8 @@ class _FlowEditorState implements FlowEditorState {
 /// The repeated step the popup shows open, by its name.
 @override final  String? pipelineRow;
 @override@JsonKey() final  IMap<String, int> shownCopies;
-/// The definition a task of the assistant proposed, as it came, while
+/// The definition a task of the assistant or an accepted draft of the
+/// inbox (ADR 0058) proposed, as it came, while
 /// the draft started from it; null for any other draft.
 @override final  FlowDraft? proposed;
 

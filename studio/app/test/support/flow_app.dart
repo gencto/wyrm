@@ -1,6 +1,5 @@
 import 'package:app/common/app_store.dart';
 import 'package:app/connectors/flow_editor_page_connector.dart';
-import 'package:app/connectors/flows_page_connector.dart';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/live/actions/set_live_values_action.dart';
@@ -9,6 +8,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/wyrm/decode/plain_value.dart';
+import 'package:business/wyrm/flow_view/flow_view.dart' show newFlowId;
 import 'package:business/wyrm/mappers/values.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
