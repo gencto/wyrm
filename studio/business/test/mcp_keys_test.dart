@@ -32,6 +32,23 @@ final class _Quiet implements StudioMcpServiceListener {
   ) => throw UnimplementedError();
 }
 
+final class _Counted implements McpKeys {
+  final _all = MemoryMcpKeys();
+  var reads = 0;
+
+  @override
+  List<int>? read(String id) {
+    reads++;
+    return _all.read(id);
+  }
+
+  @override
+  void write(String id, List<int> key) => _all.write(id, key);
+
+  @override
+  void delete(String id) => _all.delete(id);
+}
+
 void main() {
   late Directory dir;
   late StudioMcpService service;
@@ -105,6 +122,41 @@ void main() {
     Link(file.path).createSync(away.path);
     expect(await prove(token), 403);
   }, skip: Platform.isWindows);
+
+  test('a kept client whose id Studio did not make is none', () async {
+    final settings = InMemoryKeyValueStorage();
+    final kept = McpClients(settings);
+    KeptMcpClient client(String id) => KeptMcpClient(
+      id: id,
+      name: 'laptop',
+      tokenSha256: '0' * 64,
+      addedUs: 1,
+    );
+    // an id names a file
+    await kept.write([
+      for (final id in ['../../secret', 'a/b_cdefghij', '', 'Ab0-_9xyzABC'])
+        client(id),
+    ]);
+    expect([for (final c in await kept.read()) c.id], ['Ab0-_9xyzABC']);
+  });
+
+  test('only a name of a client reads a key file, and one', () async {
+    final keys = _Counted();
+    final one = StudioMcpService(
+      listener: _Quiet(),
+      kept: McpClients(InMemoryKeyValueStorage()),
+      keys: keys,
+      tools: const [],
+    );
+    await one.attach(FakeStudioHost(), port: 0);
+    await one.add('a');
+    final name = ClientProof.nameOf(ClientProof.keyOf((await one.add('b'))!));
+    keys.reads = 0;
+    expect(one.signerOf('0' * 32), isNull);
+    expect(keys.reads, 0);
+    expect(one.signerOf(name), isNotNull);
+    expect(keys.reads, 1);
+  });
 
   test('a client whose key cannot be kept private is not made', () async {
     File('${dir.path}/${FileMcpKeys.folder}').writeAsStringSync('');

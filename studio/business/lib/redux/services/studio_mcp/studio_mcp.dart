@@ -73,6 +73,10 @@ class StudioMcpService extends DisposableServiceInterface
   StudioContract? _contract;
   List<KeptMcpClient> _clients = const [];
   final _savedUse = <String, int>{};
+
+  /// The name on the wire → the client's id. Who asks for a proof has shown
+  /// nothing: only a name that is here reads a key file, and one of them.
+  final _names = <String, String>{};
   StudioMcp? _server;
   Future<void> _turn = Future.value();
 
@@ -91,6 +95,12 @@ class StudioMcpService extends DisposableServiceInterface
         _contract = await host.contract();
         _host = host;
         _clients = await _kept.read();
+        _names.clear();
+        for (final c in _clients) {
+          if (_keys.read(c.id) case final key?) {
+            _names[ClientProof.nameOf(key)] = c.id;
+          }
+        }
         _tellClients();
       });
 
@@ -140,7 +150,9 @@ class StudioMcpService extends DisposableServiceInterface
       final secret = base64Url.encode(bits(32)).replaceAll('=', '');
       final id = base64Url.encode(bits(9));
       // first: a client whose key cannot be kept private is not made
-      _keys.write(id, ClientProof.keyOf(secret));
+      final key = ClientProof.keyOf(secret);
+      _keys.write(id, key);
+      _names[ClientProof.nameOf(key)] = id;
       await _put([
         ..._clients,
         KeptMcpClient(
@@ -165,6 +177,7 @@ class StudioMcpService extends DisposableServiceInterface
     ];
     _clients = left;
     _savedUse.remove(id);
+    _names.removeWhere((_, of) => of == id);
     await _server?.end(id);
     await _put(left);
     _keys.delete(id);
@@ -197,13 +210,12 @@ class StudioMcpService extends DisposableServiceInterface
 
   @override
   McpSigner? signerOf(String name) {
-    for (final c in _clients) {
-      final key = _keys.read(c.id);
-      if (key != null && ClientProof.nameOf(key) == name) {
-        return McpSigner(c.id, key);
-      }
-    }
-    return null;
+    final id = _names[name];
+    // read each time: a file that others may read now is no key any more
+    final key = id == null ? null : _keys.read(id);
+    return id != null && key != null && ClientProof.nameOf(key) == name
+        ? McpSigner(id, key)
+        : null;
   }
 
   @override
