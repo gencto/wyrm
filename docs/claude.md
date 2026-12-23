@@ -90,7 +90,32 @@ claude mcp add wyrm -- ~/.local/share/wyrm-mcp/server/wyrm-mcp \
 
 Each release is also entered in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.gencto/wyrm`, for clients that install from it. Claude itself does not list servers of that registry.
 
-Without `--gateway`, `wyrm-mcp` is the Zenoh-side server with approval tokens ([mcp.md](mcp.md)).
+Without `--gateway` and `--studio`, `wyrm-mcp` is the Zenoh-side server with approval tokens ([mcp.md](mcp.md)).
+
+## Claude and WYRM Studio on this computer
+WYRM Studio has a server of its own for Claude (ADR 0079): Claude reads its view projects, checks a page, opens a screen and changes the look. It writes no value, runs no action and deploys nothing; that stays with the gateway user above. It is off by default and listens on this computer only.
+
+1. In Studio, open **System → Studio for Claude** and turn it on. The dialog shows the address, usually `http://127.0.0.1:8481/mcp`.
+2. Give the client a name and choose **Add client**. The token is shown once.
+3. Connect the client:
+   - **Claude Desktop**: in Settings → Extensions → WYRM, fill in **WYRM Studio** (the address) and **Token of WYRM Studio**. Studio's tools (`studio_*`) appear beside the broker's.
+   - **Claude Code**, through `wyrm-mcp`. Set `WYRM_STUDIO_TOKEN` in the shell that starts Claude Code, or keep the token in a file with the mode 0600 and add `--studio-token-file <file>`:
+     ```bash
+     claude mcp add wyrm-studio -- ~/.local/share/wyrm-mcp/server/wyrm-mcp --studio http://127.0.0.1:8481
+     ```
+   - **Claude Code**, directly: the command that the dialog shows.
+
+`wyrm-mcp` asks Studio to prove itself and never sends the token. A client that connects directly sends the token to whatever listens on the port. CAUTION: on a computer with other users, connect through `wyrm-mcp`, or keep Studio open while the client runs.
+
+- `--read-only` (**Read-only** in the extension) holds for Studio too: Claude cannot open a screen or change a setting.
+- Pictures of pages show live values. They are off until you turn on **May see pages** for the client.
+- While Studio is locked or logged out, only `studio_status` answers.
+- **Remove** in the dialog ends a client at once.
+
+| Message | Cause |
+|---|---|
+| `WYRM Studio does not answer at …` | Studio is closed, its server is off, or it took another port (the dialog shows it). |
+| `… did not prove to be the WYRM Studio that gave this connector its token` | The client was removed, the token is another one, or another program has the port. Add a client again and put the new token into the settings. |
 
 ## Claude on the web and mobile: the remote connector
 The gateway serves an MCP endpoint at `https://<broker>/mcp` itself, with its own OAuth 2.1 sign-in (ADR 0041 stage B). You add it once on claude.ai, and it works on the web, in Desktop and on mobile. It is off by default. It needs a public HTTPS name that Claude's servers can reach.

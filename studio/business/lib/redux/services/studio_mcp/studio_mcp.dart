@@ -10,6 +10,7 @@ import 'package:models/mcp_refusal.dart';
 import 'package:storage/storage.dart';
 
 import '../../../common/services/interface.dart';
+import '../../../wyrm/mcp/client_proof.dart';
 import '../../../wyrm/mcp/studio_host.dart';
 import '../../../wyrm/mcp/studio_mcp.dart';
 import '../../../wyrm/mcp/studio_tool.dart';
@@ -173,15 +174,9 @@ class StudioMcpService extends DisposableServiceInterface
     String? found;
     // every client is compared, each to its end: how long it takes says
     // nothing of a token
+    final got = Digest(tokenHash).toString();
     for (final c in _clients) {
-      final want = c.tokenSha256;
-      final got = Digest(tokenHash).toString();
-      var differs = want.length ^ got.length;
-      for (var i = 0; i < got.length; i++) {
-        differs |=
-            got.codeUnitAt(i) ^ (i < want.length ? want.codeUnitAt(i) : 0);
-      }
-      if (differs == 0) {
+      if (ClientProof.same(got, c.tokenSha256)) {
         found = c.id;
       }
     }
@@ -190,6 +185,22 @@ class StudioMcpService extends DisposableServiceInterface
     }
     return found;
   }
+
+  @override
+  List<int>? keyOf(String name) {
+    for (final c in _clients) {
+      final key = _bytes(c.tokenSha256);
+      if (ClientProof.nameOf(key) == name) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  static List<int> _bytes(String hex) => [
+    for (var i = 0; i + 1 < hex.length; i += 2)
+      int.parse(hex.substring(i, i + 2), radix: 16),
+  ];
 
   @override
   Future<ToolAnswer?> call(String client, String tool, JsonMap args) async {

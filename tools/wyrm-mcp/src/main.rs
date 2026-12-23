@@ -69,7 +69,7 @@ struct Cli {
     /// self-signed one); without it the public web roots. Empty = none.
     #[arg(long = "gateway-ca", env = "WYR_GATEWAY_CA")]
     gateway_ca: Option<String>,
-    /// Refuse every change (with --gateway; also WYRM_MCP_READ_ONLY=true).
+    /// Refuse every change (with --gateway and --studio; also WYRM_MCP_READ_ONLY=true).
     #[arg(long)]
     read_only: bool,
     /// Let config-level changes through (with --gateway; the role still
@@ -156,7 +156,7 @@ async fn run_gateway(cli: Cli, url: String) -> Result<(), Error> {
         url: url.clone(),
         user: cli.user.clone(),
         password,
-        read_only: cli.read_only || env_flag("WYRM_MCP_READ_ONLY"),
+        read_only: read_only(&cli),
         allow_config: cli.allow_config || env_flag("WYRM_MCP_ALLOW_CONFIG"),
     });
     // A wrong password or an unreachable gateway is only a warning: the
@@ -228,7 +228,7 @@ fn studio(cli: &Cli, at: &str) -> Result<wyrm_mcp::studio::Studio, Error> {
             )
         }
     };
-    Ok(Studio::new(at.parse()?, &token)?)
+    Ok(Studio::new(at.parse()?, &token, read_only(cli))?)
 }
 
 #[cfg(not(feature = "studio"))]
@@ -246,6 +246,11 @@ async fn with_studio<S>(_server: S, _cli: &Cli, _at: &str) -> Result<(), Error> 
 fn given(s: &str) -> Option<&str> {
     let s = s.trim();
     (!s.is_empty() && !s.starts_with("${")).then_some(s)
+}
+
+/// The effective `read_only`, for the broker's tools and for Studio's.
+fn read_only(cli: &Cli) -> bool {
+    cli.read_only || env_flag("WYRM_MCP_READ_ONLY")
 }
 
 /// On only for `true`, `1`, `yes`, `on`: anything else (unset, a typo, an

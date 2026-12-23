@@ -13,7 +13,7 @@ default = ["http", "gateway", "studio"]
 # Tools over a user gateway (ADR 0041): Claude Desktop's connector, `wyrm-agent`'s operations.
 gateway = ["dep:wyrm-gateway-client", "tokio/sync"]
 # WYRM Studio's tools (ADR 0079): a client of the MCP server of the Studio on this computer.
-studio = ["dep:bytes", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "tokio/net"]
+studio = ["dep:bytes", "dep:subtle", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "tokio/net"]
 # Streamable HTTP transport (loopback only).
 http = ["rmcp/transport-streamable-http-server", "dep:axum"]
 
@@ -40,6 +40,7 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 axum = { workspace = true, optional = true, features = ["http1", "tokio"] }
 bytes = { workspace = true, optional = true }
+subtle = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, optional = true, features = ["tokio"] }
 http-body-util = { workspace = true, optional = true }
@@ -50,7 +51,7 @@ rcgen.workspace = true
 rmcp = { workspace = true, features = ["client"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 wyrm-link-mock.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util", "process"] }
 
 [lints]
 workspace = true

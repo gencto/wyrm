@@ -9,7 +9,9 @@ import 'package:business/redux/studio_mcp/actions/remove_mcp_client_action.dart'
 import 'package:business/redux/studio_mcp/actions/set_mcp_client_sees_action.dart';
 import 'package:business/redux/studio_mcp/actions/set_studio_mcp_enabled_action.dart';
 import 'package:business/redux/studio_mcp/actions/start_studio_mcp_action.dart';
+import 'package:business/wyrm/mcp/client_proof.dart';
 import 'package:business/wyrm/mcp/studio_mcp.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mcp_dart/mcp_dart.dart';
 import 'package:models/mcp_refusal.dart';
@@ -130,6 +132,114 @@ void main() {
         await desk.refusal('studio_screenshot', {'project': 'a', 'page': 'b'}),
         'not_allowed',
       );
+    });
+  });
+
+  group('a client that signs', () {
+    final nonce = 'ab' * 32;
+    const whole = {
+      ...list,
+      'params': {
+        '_meta': {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientInfo': {'name': 't', 'version': '1'},
+          'io.modelcontextprotocol/clientCapabilities': <String, Object?>{},
+        },
+      },
+    };
+
+    List<int> key() => sha256.convert(utf8.encode(desk.token)).bytes;
+
+    Future<McpReply> prove(String name, {String? of, String? host}) =>
+        desk.send(
+          null,
+          method: 'GET',
+          path: '/mcp/proof',
+          withToken: false,
+          host: host,
+          headers: {'wyrm-client': name, 'wyrm-nonce': of ?? nonce},
+        );
+
+    Future<McpReply> signed(
+      String nonce, {
+      int? at,
+      int? port,
+      Object? body = whole,
+      Object? over = whole,
+      String path = '/mcp',
+    }) {
+      String header(String mac) => [
+        'Wyrm id=${ClientProof.nameOf(key())}',
+        'at=${at ?? DateTime.now().millisecondsSinceEpoch}',
+        'nonce=$nonce',
+        'mac=$mac',
+      ].join(',');
+      final blank = header('0' * 64);
+      final mac = ClientProof(key(), port ?? desk.port).ofRequest(
+        SignedRequest.of(blank)!,
+        utf8.encode(jsonEncode(over)),
+      );
+      return desk.send(
+        body,
+        withToken: false,
+        path: path,
+        headers: {
+          'authorization': blank.replaceFirst('0' * 64, mac),
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/list',
+        },
+      );
+    }
+
+    test('the texts are those of wyrm-mcp', () {
+      // the same vector is in tools/wyrm-mcp/src/studio/proof.rs
+      final key = sha256.convert(utf8.encode('0123456789abcdef')).bytes;
+      final proof = ClientProof(key, 8481);
+      final r = SignedRequest.of(
+        'Wyrm id=${'0' * 32},at=1700000000000,nonce=$nonce,mac=${'0' * 64}',
+      )!;
+      expect(
+        [
+          ClientProof.nameOf(key),
+          proof.ofStudio(nonce),
+          proof.ofRequest(r, utf8.encode('{}')),
+        ],
+        const [
+          '67108fb9751ed09cf3e7d688bcbcd655',
+          '00e446d8394a94bcaa085f57cbc9b8ecd6b070bca8cb7df2d7c94066f3425180',
+          '393369700bb1a85b2c7d0c9290722217b5065bb8720b0c9424382ae2002c5444',
+        ],
+      );
+    });
+
+    test('Studio proves itself to a client it knows, for its port', () async {
+      final r = await prove(ClientProof.nameOf(key()));
+      expect(r.status, 200);
+      expect(r.body, ClientProof(key(), desk.port).ofStudio(nonce));
+      expect(r.body, isNot(ClientProof(key(), 1).ofStudio(nonce)));
+      refusedSilently(await prove('0' * 32));
+      refusedSilently(await prove(ClientProof.nameOf(key()), of: 'short'));
+      refusedSilently(
+        await prove(ClientProof.nameOf(key()), host: 'evil.example'),
+      );
+    });
+
+    test('a signed request is taken once, as it was signed', () async {
+      String n(int i) => i.toRadixString(16).padLeft(64, '0');
+      expect((await signed(n(1))).status, 200);
+      refusedSilently(await signed(n(1)));
+      refusedSilently(await signed(n(2), over: 'another body'));
+      refusedSilently(await signed(n(3), port: 1));
+      refusedSilently(await signed(n(4), path: '/mcp?x=1'));
+      final now = DateTime.now().millisecondsSinceEpoch;
+      refusedSilently(await signed(n(5), at: now - 40000));
+      refusedSilently(await signed(n(6), at: now + 40000));
+      // what was refused is not used up
+      expect((await signed(n(2))).status, 200);
+      await desk.store.dispatchAndWait(
+        RemoveMcpClientAction(desk.store.state.studioMcp.clients.single.id),
+      );
+      refusedSilently(await signed(n(7)));
     });
   });
 

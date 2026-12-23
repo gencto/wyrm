@@ -1,6 +1,8 @@
 //! WYRM Studio's tools for a client that only starts local programs (ADR 0079): Claude Desktop
 //! speaks MCP over this process's stdio, and the calls go to the MCP server of the running
-//! Studio on this computer, `http://127.0.0.1:<port>/mcp`, with the token of one of its clients.
+//! Studio on this computer, `http://127.0.0.1:<port>/mcp`, as one of its clients. The token is
+//! not sent: whoever listens there proves first that it is Studio ([`proof`]), and only then
+//! gets a request, signed, on the same connection.
 //!
 //! [`WithStudio`] puts Studio's tools (`studio_*`) beside those of another server, the broker's
 //! connector ([`crate::gateway`]) or none ([`NoTree`]). Every request is one POST of the
@@ -8,8 +10,11 @@
 //! later, and the next call finds it. A closed Studio is the answer of a tool, never the end of
 //! this process.
 
+mod proof;
+
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
+use hyper::client::conn::http1::{handshake, SendRequest};
 use hyper::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -29,7 +34,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
+use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
+use wyrm_core::{clock, hex, rand};
 use zeroize::Zeroizing;
+
+use proof::ClientKey;
 
 /// The port Studio listens on unless another program has it.
 pub const USUAL_PORT: u16 = 8481;
@@ -43,10 +52,30 @@ const STATUS: &str = "studio_status";
 const CONNECT: Duration = Duration::from_secs(3);
 /// Studio gives a call 60 s.
 const ANSWER: Duration = Duration::from_secs(75);
+/// The largest request Studio takes.
+const REQUEST_MAX: usize = 3 * 1024 * 1024;
 /// The longest answer: a picture of a page is the largest.
 const ANSWER_MAX: usize = 32 * 1024 * 1024;
+/// The longest answer that is still read as a proof.
+const PROOF_MAX: usize = 1024;
 /// The longest token file.
 const TOKEN_MAX: u64 = 4096;
+
+wyrm_core::name_enum! {
+    /// Studio's tools that change nothing, on screen or in a setting: those a read-only
+    /// connector passes on. The list is here and not taken from Studio's own hints; a tool that
+    /// is not in it counts as one that changes something.
+    enum Reads as "a tool of Studio that changes nothing" {
+        Status => "studio_status",
+        Catalog => "studio_catalog",
+        Projects => "studio_projects",
+        ProjectRead => "studio_project_read",
+        DraftCheck => "studio_draft_check",
+        DraftStatus => "studio_draft_status",
+        Screenshot => "studio_screenshot",
+        Settings => "studio_settings",
+    }
+}
 
 const INSTRUCTIONS: &str = "The studio_* tools work on WYRM Studio, the desktop program of the \
 person at this computer: its view projects (pages of `wyrm:views/0.1`), what its window shows and \
@@ -83,21 +112,23 @@ impl std::str::FromStr for StudioAddress {
     type Err = SetupError;
 
     fn from_str(s: &str) -> Result<Self, SetupError> {
-        let bad = || SetupError::Address(s.to_owned());
-        let rest = s.trim().strip_prefix("http://").ok_or_else(bad)?;
-        let rest = rest.strip_suffix('/').unwrap_or(rest);
-        let host = rest.strip_suffix("/mcp").unwrap_or(rest);
-        let port = match host.split_once(':') {
-            Some((h, p)) if is_here(h) => p.parse().ok().filter(|p| *p != 0),
-            None if is_here(host) => Some(USUAL_PORT),
-            _ => None,
-        };
-        port.map(|port| Self { port }).ok_or_else(bad)
+        let bad = |_: UrlError| SetupError::Address(s.to_owned());
+        let http = HttpUrl::parse(s.trim(), SchemeCase::Lower).map_err(bad)?;
+        // `localhost` is dialed as 127.0.0.1 too: no name is looked up
+        let here = http.url.host.is_local() && !http.url.host.is_ipv6();
+        let path = http.url.path.trim_end_matches('/');
+        let plain = !http.tls
+            && http.url.query.is_none()
+            && http.url.fragment.is_none()
+            && (path.is_empty() || path == "/mcp");
+        if here && plain {
+            Ok(Self {
+                port: http.url.port.unwrap_or(USUAL_PORT),
+            })
+        } else {
+            Err(SetupError::Address(s.to_owned()))
+        }
     }
-}
-
-fn is_here(host: &str) -> bool {
-    host == "127.0.0.1" || host == "localhost"
 }
 
 /// The token in the file at `path`, which only its owner may read.
@@ -137,11 +168,22 @@ pub enum StudioError {
         source: std::io::Error,
     },
     #[error(
-        "WYRM Studio refuses this client: its token was removed or is not the one Studio gave. \
-         Ask the person to add a client in System › Studio for Claude and to put the new token \
-         into the settings of this connector."
+        "what listens at http://127.0.0.1:{port}/mcp did not prove to be the WYRM Studio that gave \
+         this connector its token: the client was removed there, the token is another one, or \
+         another program has the port. Nothing was sent to it. Ask the person to look at System › \
+         Studio for Claude, to add a client there and to put the new token and the address into \
+         the settings of this connector."
     )]
+    NotProven { port: u16 },
+    #[error("WYRM Studio refused the request")]
     Refused,
+    #[error(
+        "{0}: this connector is read-only (its `read_only` setting), and the tool changes what \
+         Studio shows or a setting of it. Nothing was sent."
+    )]
+    ReadOnly(String),
+    #[error(transparent)]
+    Random(#[from] rand::NoRandomness),
     #[error("WYRM Studio takes no more calls for now: wait a minute")]
     TooMany,
     #[error("too large for WYRM Studio: a request holds at most 3 MiB")]
@@ -171,25 +213,29 @@ struct Said {
 /// The MCP server of the Studio on this computer, as one of its clients.
 pub struct Studio {
     at: StudioAddress,
-    /// `Bearer <token>`, marked sensitive: it is in no debug output.
-    bearer: hyper::header::HeaderValue,
+    key: ClientKey,
+    read_only: bool,
     /// The last list of tools held them all, not only [`STATUS`].
     listed: AtomicBool,
 }
 
 impl Studio {
-    pub fn new(at: StudioAddress, token: &str) -> Result<Self, SetupError> {
-        let text = Zeroizing::new(format!("Bearer {token}"));
-        let mut bearer = hyper::header::HeaderValue::from_str(&text)
-            .ok()
-            .filter(|_| !token.is_empty())
-            .ok_or(SetupError::TokenText)?;
-        bearer.set_sensitive(true);
+    /// `read_only`: only the tools of [`Reads`] are listed and called.
+    pub fn new(at: StudioAddress, token: &str, read_only: bool) -> Result<Self, SetupError> {
+        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(SetupError::TokenText);
+        }
         Ok(Self {
             at,
-            bearer,
+            key: ClientKey::new(token, at.port),
+            read_only,
             listed: AtomicBool::new(false),
         })
+    }
+
+    /// Whether this connector passes the tool `name` on.
+    fn passes(&self, name: &str) -> bool {
+        name.starts_with(PREFIX) && (!self.read_only || Reads::from_name(name).is_some())
     }
 
     /// The tools of Studio; while it is away, [`STATUS`] alone, which says so when it is called.
@@ -200,7 +246,7 @@ impl Studio {
                 self.listed.store(true, Ordering::Relaxed);
                 l.tools
                     .into_iter()
-                    .filter(|t| t.name.starts_with(PREFIX))
+                    .filter(|t| self.passes(&t.name))
                     .collect()
             }
             Err(e) => {
@@ -214,6 +260,13 @@ impl Studio {
     /// Calls a tool. Studio that came back since the list was read has more tools than the
     /// client knows: `true` beside the answer says so, once.
     async fn call(&self, call: CallToolRequestParams) -> (CallToolResult, bool) {
+        let failed = |e: StudioError| {
+            let text = ContentBlock::text(e.to_string());
+            (CallToolResult::error(vec![text]), false)
+        };
+        if !self.passes(&call.name) {
+            return failed(StudioError::ReadOnly(call.name.into_owned()));
+        }
         let mut params = Map::new();
         params.insert("name".into(), Json::from(call.name.as_ref()));
         params.insert(
@@ -225,10 +278,7 @@ impl Studio {
             .await;
         match answer {
             Ok(r) => (r, !self.listed.swap(true, Ordering::Relaxed)),
-            Err(e) => (
-                CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
-                false,
-            ),
+            Err(e) => failed(e),
         }
     }
 
@@ -241,6 +291,40 @@ impl Studio {
         tokio::time::timeout(ANSWER, self.post(method, params, tool))
             .await
             .unwrap_or(Err(StudioError::Slow))
+    }
+
+    fn host(&self) -> String {
+        format!("127.0.0.1:{}", self.at.port)
+    }
+
+    /// A connection to Studio. Whoever listens there gets a nonce and the client's name, which
+    /// are no secrets, and has to answer with what only Studio can say.
+    async fn proven(&self) -> Result<SendRequest<Full<Bytes>>, StudioError> {
+        let broken = |e: hyper::Error| StudioError::Broken(e.to_string());
+        let port = self.at.port;
+        let away = |source| StudioError::Away { port, source };
+        let stream = tokio::time::timeout(CONNECT, TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
+            .await
+            .map_err(|late| away(late.into()))?
+            .map_err(away)?;
+        let (mut to, connection) = handshake(TokioIo::new(stream)).await.map_err(broken)?;
+        // ends with the answer: `to` and the body hold it open
+        tokio::spawn(connection);
+        let nonce = nonce()?;
+        let request = Request::get("/mcp/proof")
+            .header(HOST, self.host())
+            .header("wyrm-client", self.key.name())
+            .header("wyrm-nonce", &nonce)
+            .body(Full::default())
+            .map_err(|e| StudioError::Broken(e.to_string()))?;
+        let answer = to.send_request(request).await.map_err(broken)?;
+        let said = Limited::new(answer.into_body(), PROOF_MAX).collect().await;
+        // an answer that is too long or breaks off is no proof either
+        if said.is_ok_and(|p| self.key.proves(&nonce, &p.to_bytes())) {
+            Ok(to)
+        } else {
+            Err(StudioError::NotProven { port })
+        }
     }
 
     async fn post<T: DeserializeOwned>(
@@ -262,10 +346,15 @@ impl Studio {
             }),
         );
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let port = self.at.port;
+        let body = Bytes::from(body.to_string());
+        if body.len() > REQUEST_MAX {
+            return Err(StudioError::TooLarge);
+        }
+        let mut to = self.proven().await?;
+        let auth = self.key.sign(clock::now_ms(), &nonce()?, &body);
         let mut request = Request::post("/mcp")
-            .header(HOST, format!("127.0.0.1:{port}"))
-            .header(AUTHORIZATION, self.bearer.clone())
+            .header(HOST, self.host())
+            .header(AUTHORIZATION, auth)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .header("mcp-protocol-version", REVISION)
@@ -273,21 +362,9 @@ impl Studio {
         if let Some(name) = tool {
             request = request.header("mcp-name", name);
         }
-        let request = request
-            .body(Full::new(Bytes::from(body.to_string())))
-            .map_err(|e| broken(&e))?;
-
-        let away = |source| StudioError::Away { port, source };
-        let stream = tokio::time::timeout(CONNECT, TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
-            .await
-            .map_err(|late| away(late.into()))?
-            .map_err(away)?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(|e| broken(&e))?;
-        // ends with the answer: `sender` and the body hold it open
-        tokio::spawn(connection);
-        let answer = sender.send_request(request).await.map_err(|e| broken(&e))?;
+        let request = request.body(Full::new(body)).map_err(|e| broken(&e))?;
+        // on the connection that was proven: if it is gone, this fails and none is opened
+        let answer = to.send_request(request).await.map_err(|e| broken(&e))?;
         match answer.status() {
             StatusCode::OK => {}
             StatusCode::FORBIDDEN => return Err(StudioError::Refused),
@@ -307,6 +384,11 @@ impl Studio {
             (None, None) => Err(broken(&"no result")),
         }
     }
+}
+
+/// 256 random bits in hex.
+fn nonce() -> Result<String, rand::NoRandomness> {
+    Ok(hex::encode(rand::bytes::<32>()?))
 }
 
 /// [`STATUS`] as it is offered while Studio is away.
@@ -447,12 +529,11 @@ mod tests {
     }
 
     #[test]
-    fn a_token_is_one_line_and_in_no_debug_output() {
+    fn a_token_is_one_line() {
         let at = StudioAddress { port: USUAL_PORT };
-        assert!(Studio::new(at, "").is_err());
-        assert!(Studio::new(at, "a\nb").is_err());
-        let s = Studio::new(at, "abc123").unwrap();
-        assert!(!format!("{:?}", s.bearer).contains("abc123"));
+        assert!(Studio::new(at, "", false).is_err());
+        assert!(Studio::new(at, "a\nb", false).is_err());
+        assert!(Studio::new(at, "abc123", false).is_ok());
     }
 
     #[cfg(unix)]

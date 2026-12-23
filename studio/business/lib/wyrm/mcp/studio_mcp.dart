@@ -12,6 +12,7 @@ import 'package:models/json_value.dart' show JsonMap;
 
 import '../decode/mcp_args.dart';
 import '../discovery.dart' show studioRelease;
+import 'client_proof.dart';
 import 'studio_host.dart';
 import 'studio_tool.dart';
 
@@ -22,6 +23,10 @@ abstract interface class StudioMcpBackend {
   /// The id of the client whose token has the SHA-256 [tokenHash], or
   /// null. It takes the same time for any token.
   String? clientOf(List<int> tokenHash);
+
+  /// The SHA-256 of the token of the client called [name] on the wire
+  /// ([ClientProof.nameOf]), or null.
+  List<int>? keyOf(String name);
 
   List<StudioTool> get tools;
   StudioContract get contract;
@@ -45,6 +50,10 @@ abstract interface class StudioMcpBackend {
 /// Every request, whatever its path, is refused with the same empty `403`
 /// unless its `Host` is `127.0.0.1:<port>`, it has no `Origin` and its
 /// token is a client's.
+///
+/// A client shows its token (`Bearer`), or, as `wyrm-mcp` does, asks at
+/// [proofPath] whether this is Studio and then signs each request
+/// ([ClientProof]): its token never leaves it.
 final class StudioMcp {
   StudioMcp(this._backend) {
     // The package writes requests to stderr otherwise.
@@ -61,6 +70,12 @@ final class StudioMcp {
 
   /// The path of the server.
   static const path = '/mcp';
+
+  /// Where a client asks Studio to prove itself: `GET` with [nameHeader] and
+  /// [nonceHeader]; the answer is the proof as text.
+  static const proofPath = '/mcp/proof';
+  static const nameHeader = 'wyrm-client';
+  static const nonceHeader = 'wyrm-nonce';
 
   /// The largest body; a larger one answers `413`.
   static const int maxBody = 3 * 1024 * 1024;
@@ -87,6 +102,7 @@ final class StudioMcp {
 
   HttpServer? _server;
   var _busy = 0;
+  final _seen = SeenRequests();
   final _uses = <String, _Use>{};
   final _sessions = <String, _Session>{};
 
@@ -146,11 +162,22 @@ final class StudioMcp {
     }
     _busy++;
     try {
-      final client = _clientOf(request);
-      if (client == null) {
+      if (!_isOurs(request)) {
         return await _plain(request, HttpStatus.forbidden);
       }
-      await _route(request, client);
+      if (request.uri.path == proofPath) {
+        return await _prove(request);
+      }
+      final auth = request.headers[HttpHeaders.authorizationHeader];
+      if (auth case [final one]) {
+        if (SignedRequest.of(one) case final signed?) {
+          return await _signed(request, signed);
+        }
+        if (_bearerOf(one) case final client?) {
+          return await _route(request, client);
+        }
+      }
+      await _plain(request, HttpStatus.forbidden);
     } on Object catch (e) {
       // never a text of the request: it carries a token
       _log.warning('mcp server: a request failed: ${e.runtimeType}');
@@ -164,24 +191,83 @@ final class StudioMcp {
     }
   }
 
-  /// Whose request it is, or null when it is refused.
-  String? _clientOf(HttpRequest request) {
-    final headers = request.headers;
-    final hosts = headers[HttpHeaders.hostHeader] ?? const [];
-    final auth = headers[HttpHeaders.authorizationHeader] ?? const [];
+  /// It was sent to this address, and by no page of a browser.
+  bool _isOurs(HttpRequest request) =>
+      switch (request.headers[HttpHeaders.hostHeader]) {
+        [final host] => host == '127.0.0.1:${_server?.port}',
+        _ => false,
+      } &&
+      request.headers['origin'] == null;
+
+  /// The client whose token [auth] shows, or null.
+  String? _bearerOf(String auth) {
     const lead = 'Bearer ';
-    if (hosts.length != 1 ||
-        hosts.single != '127.0.0.1:${_server?.port}' ||
-        headers['origin'] != null ||
-        auth.length != 1 ||
-        !auth.single.startsWith(lead)) {
-      return null;
-    }
-    final token = utf8.encode(auth.single.substring(lead.length));
-    return _backend.clientOf(sha256.convert(token).bytes);
+    return auth.startsWith(lead)
+        ? _backend.clientOf(
+            sha256.convert(utf8.encode(auth.substring(lead.length))).bytes,
+          )
+        : null;
   }
 
-  Future<void> _route(HttpRequest request, String client) async {
+  /// Shows a client that this is Studio, before it sends anything.
+  Future<void> _prove(HttpRequest request) async {
+    final names = request.headers[nameHeader];
+    final nonces = request.headers[nonceHeader];
+    final port = _server?.port;
+    if ((names, nonces) case ([final name], [final nonce])
+        when port != null &&
+            request.method == 'GET' &&
+            ClientProof.isNonce(nonce)) {
+      if (_backend.keyOf(name) case final key?) {
+        request.response.write(ClientProof(key, port).ofStudio(nonce));
+        return request.response.close();
+      }
+    }
+    await _plain(request, HttpStatus.forbidden);
+  }
+
+  /// A request that carries a MAC in the place of the token. Nothing is
+  /// counted against the client before the MAC is right: its name is no
+  /// secret.
+  Future<void> _signed(HttpRequest request, SignedRequest signed) async {
+    int now() => DateTime.now().millisecondsSinceEpoch;
+    final key = _backend.keyOf(signed.client);
+    final port = _server?.port;
+    if (key == null ||
+        port == null ||
+        request.method != 'POST' ||
+        request.uri.toString() != path ||
+        !_seen.fresh(signed.at, signed.nonce, now())) {
+      return _plain(request, HttpStatus.forbidden);
+    }
+    final body = await _body(request);
+    if (body == null) {
+      return _tooLarge(request);
+    }
+    final mac = ClientProof(key, port).ofRequest(signed, body);
+    // asked again: it may have been removed while the body came
+    final client =
+        ClientProof.same(signed.mac, mac) &&
+            _seen.take(signed.at, signed.nonce, now())
+        ? _backend.clientOf(key)
+        : null;
+    if (client == null) {
+      return _plain(request, HttpStatus.forbidden);
+    }
+    await _route(request, client, body: body);
+  }
+
+  Future<void> _tooLarge(HttpRequest request) {
+    request.response.persistentConnection = false;
+    return _plain(request, HttpStatus.requestEntityTooLarge);
+  }
+
+  /// [body]: it was read already.
+  Future<void> _route(
+    HttpRequest request,
+    String client, {
+    List<int>? body,
+  }) async {
     if (request.uri.path != path) {
       return _plain(request, HttpStatus.notFound);
     }
@@ -200,12 +286,11 @@ final class StudioMcp {
       return _plain(request, HttpStatus.tooManyRequests);
     }
     try {
-      final body = await _body(request);
-      if (body == null) {
-        request.response.persistentConnection = false;
-        return await _plain(request, HttpStatus.requestEntityTooLarge);
+      final read = body ?? await _body(request);
+      if (read == null) {
+        return await _tooLarge(request);
       }
-      final message = mcpMessageOf(body);
+      final message = mcpMessageOf(read);
       if (message == null) {
         return await _plain(request, HttpStatus.badRequest);
       }
