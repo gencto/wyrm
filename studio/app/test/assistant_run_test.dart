@@ -30,6 +30,12 @@ const Map<String, Object> _ok = {
 /// Boards *AssistantRun*, *AssistantDone*, *AssistantFailed* (spec
 /// `assistant.md` §2 step 3): the run from the public `~val` and the
 /// record, what a finished plan left, where a stopped one stopped.
+/// The file is written: the notice that says where comes after it.
+Until _saved(AssistantApp app) => Until(
+  'the plan is saved',
+  () => app.store.state.problems.notices.isNotEmpty,
+);
+
 void main() {
   setUpAll(() => S.load(const Locale('en')));
 
@@ -206,7 +212,7 @@ void main() {
     await app.pump(tester, selected: 't-1');
 
     await tester.tap(find.text('Save as a plan'));
-    await app.settle(tester);
+    await app.settle(tester, until: _saved(app));
 
     final file = File('${dir.path}/task-t-1.plan.json');
     final plan = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
@@ -350,7 +356,7 @@ void main() {
     await app.pump(tester, selected: 't-1');
 
     await tester.tap(find.text('Save as a plan'));
-    await app.settle(tester);
+    await app.settle(tester, until: _saved(app));
 
     final plan = jsonDecode(
       File('${dir.path}/task-t-1.plan.json').readAsStringSync(),

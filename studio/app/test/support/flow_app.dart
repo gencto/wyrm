@@ -24,6 +24,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../business/test/support/catalog_0229.dart';
 import '../../../business/test/support/fake_wyrm.dart';
+import 'settled.dart';
 
 export '../../../business/test/support/fake_wyrm.dart';
 
@@ -288,14 +289,12 @@ class FlowApp {
 
   /// Lets the fake broker's answers arrive and the screen follow them,
   /// past every debounce of the editor (preview 300 ms, validate 400 ms).
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 8; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(WidgetTester tester, {Until? until}) => settled(
+    tester,
+    rounds: 8,
+    real: const Duration(milliseconds: 5),
+    until: until,
+  );
 
   /// Takes the editor off the screen (it unwatches, its preview stops) and
   /// lets every timer of it run out.
