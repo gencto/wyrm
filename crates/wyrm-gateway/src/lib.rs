@@ -1457,19 +1457,25 @@ impl Gateway {
     /// whose account no longer holds (a company account's method and re-check, ADR 0060). Roles
     /// by hand count until their end; no session is needed.
     pub fn level_now(&self, name: &str, key: &str) -> Perm {
+        self.grants_now(name)
+            .map_or(Perm::None, |g| g.perm(&self.as_own(key)))
+    }
+
+    /// The grants user `name` holds now, as keys of this site: what [`Gateway::level_now`]
+    /// reads. `None` for a user that does not exist, is disabled, or whose account no longer
+    /// holds.
+    pub fn grants_now(&self, name: &str) -> Option<Grants> {
         let now = wyrm_core::clock::now_s();
         let roles = {
             let store = self.store();
             let db = store.state();
-            let Some(u) = db.users.get(name) else {
-                return Perm::None;
-            };
+            let u = db.users.get(name)?;
             if u.disabled || !self.account_holds(db, u, now) {
-                return Perm::None;
+                return None;
             }
             u.roles_at(now)
         };
-        self.grants_of(&roles).perm(&self.as_own(key))
+        Some(self.grants_of(&roles))
     }
 
     pub fn grants_of(&self, roles: &[String]) -> Grants {

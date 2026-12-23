@@ -20,7 +20,7 @@
 //! token for such a target carries that site and `config`; the deployer's proof is a token of
 //! that site at `config`, signed by a key of this site (admin or gateway), with the subject
 //! `<sub>` or `<sub>@<this site>`. Before each such command the deployer must still hold
-//! `config` there ([`Below::holds`]); a refusal is `permission_denied`, counted in
+//! `config` there ([`Below::holds_config`]); a refusal is `permission_denied`, counted in
 //! `~val.stats.commands.refused`, and the flow runs on. The broker below decides whether it
 //! trusts the flow key at all (`allow_flow_config`).
 //!
@@ -112,11 +112,14 @@ pub trait Below: Send + Sync {
     /// The sites below this broker (its downstream sites and those they relay).
     fn sites(&self) -> Vec<String>;
     /// Whether `subject`, who deployed a flow with proofs that `signer` (a key of this site:
-    /// an admin key or the gateway's) signed, still exists and still holds `level` on `key`
-    /// (a full key of a site below). Asked before each config command the flow sends: at
-    /// `config` on its target, and for a deploy there on what the placed flow reads and
-    /// commands ([`placed`]).
-    fn holds(&self, subject: &str, signer: &VerifyingKey, key: &str, level: Perm) -> bool;
+    /// an admin key or the gateway's) signed, still exists and still holds `config` on `key`
+    /// (a full key of a site below). Asked before each config command the flow sends.
+    fn holds_config(&self, subject: &str, signer: &VerifyingKey, key: &str) -> bool;
+    /// The grants `subject` holds now, as keys of this site (what the gateway writes into a
+    /// token's `auth`); `None` when the subject is gone. Asked before each deploy on a site
+    /// below: the deployer still holds what the placed flow reads and commands ([`placed`]),
+    /// by the rule of the deploy ([`auth_holds`]: a key or a pattern is covered as a whole).
+    fn auth_now(&self, subject: &str, signer: &VerifyingKey) -> Option<Vec<Grant>>;
 }
 
 /// What survives broker reloads: the store and the flow signing key.
@@ -394,7 +397,7 @@ impl State {
     /// The [`CommandGuard`](crate::nodes::CommandGuard) of a flow with config targets on sites
     /// below (ADR 0075 §5): before each command there, its deployer (subject and the key that
     /// signed its proofs, as kept with the definition) must still exist and hold `config` on
-    /// the target, by the broker's answer ([`Below::holds`]), and the site must still be
+    /// the target, by the broker's answer ([`Below::holds_config`]), and the site must still be
     /// below this broker. A refusal is counted in `stats.commands.refused`; the flow runs on.
     /// Commands on the flow's own site pass (the 2026-10-21 rule: no re-check for `write`).
     fn guard_for(
@@ -436,11 +439,13 @@ impl State {
             let ok = match (host.below(), &by, &key) {
                 (Some(below), Some(by), Some(key)) => {
                     below.sites().iter().any(|s| s == d)
-                        && below.holds(by, key, target, Perm::Config)
+                        && below.holds_config(by, key, target)
                         && inside.get(target).is_none_or(|needs| {
-                            needs
-                                .iter()
-                                .all(|(k, level)| below.holds(by, key, k, *level))
+                            below.auth_now(by, key).is_some_and(|auth| {
+                                needs
+                                    .iter()
+                                    .all(|(k, level)| auth_holds(&auth, k, *level, &site))
+                            })
                         })
                 }
                 _ => false,
@@ -1320,16 +1325,21 @@ fn placed(def: &FlowDef, site: &str) -> def::Result<Vec<Placed>> {
             node: id.clone(),
             why,
         };
-        let wired = def
-            .edges
-            .iter()
-            .any(|e| e.to.node == *id && e.to.port == "arg.def");
+        // an edge, or an input of a repeat's block (a column or a shared input feeds it)
+        let fed = |r: &str, to: &def::Endpoint| {
+            to.port == "arg.def" && (to.node == *id || format!("{r}/{}", to.node) == *id)
+        };
+        let wired = def.edges.iter().any(|e| fed("", &e.to))
+            || def
+                .repeats
+                .iter()
+                .any(|(r, model)| model.inputs.values().flatten().any(|to| fed(r, to)));
         match placed_by(n, site) {
             None => {}
             Some(_) if wired => {
                 return Err(refused(
-                    "the flow to deploy below is a constant of the block: no edge goes into \
-                     arg.def"
+                    "the flow to deploy below is a constant of the block: no edge and no input \
+                     of a repeat goes into arg.def"
                         .into(),
                 ));
             }
@@ -1509,6 +1519,7 @@ fn reads_sources_of(def: &FlowDef, who: &Caller, site: &str, role: &str) -> Resu
         if keyexpr::new(&full).is_err() {
             continue; // the compiler reports it
         }
+        from_this_site(who, &full, site)?;
         if !reads_at(auth, &full, site) {
             return Err(denied(format!("{full}: {role} may not read it")));
         }
@@ -1544,6 +1555,23 @@ fn reads_key(auth: &[Grant], full: &str) -> bool {
 /// ([`crate::scope::read_level`]).
 fn reads_at(auth: &[Grant], full: &str, site: &str) -> bool {
     auth_holds(auth, full, crate::scope::read_level(full), site)
+}
+
+/// A key of a site below is reached through a flow only by a caller of this site (its admin
+/// key or its gateway): the grants of a caller from an upstream site (a limited key signed its
+/// token) name this site, and they are not read for the sites below it. The proofs of a
+/// deploy follow the same rule ([`proves_targets`]).
+fn from_this_site(who: &Caller, full: &str, site: &str) -> Result<(), LinkError> {
+    if who.signer.is_some() && site_of(full).is_some_and(|d| d != site) {
+        return Err(LinkError::new(
+            Status::PermissionDenied,
+            format!(
+                "{full}: a site below is reached only by a caller of this site, by its admin \
+                 key or its gateway (ADR 0075)"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// [`holds_key`] for a key of this site or of a site below: a caller's `auth` names this
@@ -1640,6 +1668,7 @@ fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError>
                     continue;
                 };
                 let full = crate::scope::full_key(site, &k);
+                from_this_site(who, &full, site)?;
                 if !reads_at(auth, &full, site) {
                     return Err(denied(format!("{full}: the caller may not read it")));
                 }
@@ -1664,6 +1693,7 @@ fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError>
             "trigger needs the rights of the caller: a token with `auth` (spec 04)".into(),
         ));
     };
+    from_this_site(who, &full, site)?;
     let needed = target_level(&full, site);
     if !auth_holds(auth, &full, needed, site) {
         return Err(denied(format!(
@@ -1801,7 +1831,7 @@ fn deployer(who: &Caller) -> Option<String> {
 /// the gateway's), whose subject is the deployer's (`sub`) or the one this site's gateway gives
 /// the deployer there (`<sub>@<this site>`); a deployer whose own token came from above (a
 /// limited key) proves nothing below. Returns the key that signed the proofs below, which the
-/// re-check of each config command names ([`Below::holds`]); all of them must be signed
+/// re-check of each config command names ([`Below::holds_config`]); all of them must be signed
 /// by one key.
 fn proves_targets(
     raw: &Value,
@@ -1919,7 +1949,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Check a deploy's proofs ([`proves_targets`]) and give the deployer to keep with it.
+    /// What a deploy and a rollback ask of the deployer, in one place: it reads the flow's
+    /// sources ([`reads_sources`]), proves every command target ([`proves_targets`]) and holds
+    /// what the flows it places below do ([`holds_placed`]). Gives the deployer to keep.
     fn deployer_of(
         &self,
         host: &FlowHost,
@@ -1927,6 +1959,7 @@ impl Engine {
         proofs: Option<&actions::Proofs>,
         who: &Caller,
     ) -> Result<Deployer, LinkError> {
+        reads_sources(raw, who, &self.site)?;
         let below = host.below_sites();
         let trust = ProofTrust {
             verifier: &self.verifier,
@@ -1934,6 +1967,9 @@ impl Engine {
             below: &below,
         };
         let key = proves_targets(raw, proofs, who, &self.site, &trust)?;
+        if let Ok(def) = def::parse(raw) {
+            holds_placed(&def, who, &self.site, "the deployer")?;
+        }
         Ok(Deployer {
             by: deployer(who),
             key,
@@ -2420,12 +2456,7 @@ impl Link for Engine {
                         key: None,
                     }
                 } else {
-                    reads_sources(&raw, who, &self.site)?;
-                    let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
-                    if let Ok(def) = def::parse(&raw) {
-                        holds_placed(&def, who, &self.site, "the deployer")?;
-                    }
-                    by
+                    self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?
                 };
                 st.deploy(raw, Some(by), &shared).await?
             }
@@ -2518,7 +2549,6 @@ impl Link for Engine {
                 let a = actions::Rollback::decode(args)?;
                 let raw = st.rollback_def(id, a.version)?;
                 caller_covers(&raw, who)?;
-                reads_sources(&raw, who, &self.site)?;
                 let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
                 st.deploy(raw, Some(by), &shared).await?
             }
@@ -3506,7 +3536,6 @@ mod tests {
         check_below(&good, "s", &below).unwrap();
         // the placed flow is a constant of the block, it parses, it keeps the bounds below
         for (args, wired, why) in [
-            (m(&[("def", inner("write"))]), true, "no edge goes into"),
             (m(&[("def", Value::from("$in"))]), false, "constant map"),
             (m(&[]), false, "constant map"),
             (m(&[("def", m(&[("nodes", Value::UInt(1))]))]), false, ""),
@@ -3520,6 +3549,136 @@ mod tests {
             assert!(e.starts_with("nodes.dep.args.def: "), "{e}");
             assert!(e.contains(why), "{why}: {e}");
         }
+        // nothing binds `def` after the deploy: the block has no port `arg.def`, so an edge,
+        // a constant of the node and a repeat's column to it do not compile, and a constant
+        // that an instance of a custom block gives is checked as the block's own
+        let dep = |extra: &[(&str, Value)]| {
+            let mut n = vec![
+                ("type", Value::from("invoke")),
+                ("path", Value::from("wy/d/dataflows")),
+                ("action", Value::from("deploy")),
+                ("args", m(&[("def", inner("write"))])),
+            ];
+            n.extend(extra.iter().cloned());
+            m(&n)
+        };
+        let config = ("permissions", m(&[("maxperm", Value::from("config"))]));
+        let job = m(&[
+            ("nodes", m(&[("dep", dep(&[]))])),
+            (
+                "inputs",
+                Value::Array(vec![m(&[
+                    ("name", Value::from("d")),
+                    ("to", Value::from("dep.arg.def")),
+                ])]),
+            ),
+        ]);
+        let bound = [
+            // an edge
+            outer(m(&[("def", inner("write"))]), true),
+            // a constant of the node's ports
+            m(&[
+                ("id", Value::from("fleet")),
+                config.clone(),
+                (
+                    "nodes",
+                    m(&[(
+                        "dep",
+                        dep(&[("values", m(&[("arg.def", inner("config"))]))]),
+                    )]),
+                ),
+            ]),
+            // a block input, given by the instance
+            m(&[
+                ("id", Value::from("fleet")),
+                config.clone(),
+                ("blocks", m(&[("job", job.clone())])),
+                (
+                    "nodes",
+                    m(&[(
+                        "j",
+                        m(&[
+                            ("type", Value::from("block:job")),
+                            ("values", m(&[("d", inner("config"))])),
+                        ]),
+                    )]),
+                ),
+            ]),
+            // a block input, given by a column of a repeat
+            m(&[
+                ("id", Value::from("fleet")),
+                config.clone(),
+                ("blocks", m(&[("job", job)])),
+                (
+                    "nodes",
+                    m(&[(
+                        "r",
+                        m(&[
+                            ("type", Value::from("repeat")),
+                            ("block", Value::from("job")),
+                            ("columns", m(&[("d", Value::from("d"))])),
+                        ]),
+                    )]),
+                ),
+            ]),
+        ];
+        for (i, raw) in bound.iter().enumerate() {
+            let e = match def::compile(raw) {
+                Err(e) => e.to_string(),
+                Ok((def, _)) => match check_below(&def, "s", &below) {
+                    Err(e) => e.to_string(),
+                    Ok(()) => panic!("case {i}: a binding of arg.def compiled"),
+                },
+            };
+            // an action block takes no `values` at all; a constant an instance gives is
+            // written into the block's config, so it is the flow that is checked
+            let said = ["arg.def", "values", "stays at write", "arg.def"][i];
+            assert!(e.contains(said), "case {i}: {e}");
+        }
+        // the same block with its `def` as a constant compiles
+        def::compile(&outer(m(&[("def", inner("write"))]), false)).unwrap();
+        // a caller from an upstream site (a limited key signed its token) reaches no site
+        // below through a flow: not a source there, not a trigger of a command there
+        let reads_below = def::parse(&m(&[
+            ("id", Value::from("f")),
+            (
+                "nodes",
+                m(&[(
+                    "a",
+                    m(&[
+                        ("type", Value::from("subscribe")),
+                        ("key", Value::from("wy/d/storage/x")),
+                    ]),
+                )]),
+            ),
+        ]))
+        .unwrap();
+        let mut above = caller(Some(vec![g("wy/**", Perm::Config)]));
+        reads_sources_of(&reads_below, &above, "s", "the deployer").unwrap();
+        triggers(&good.nodes["dep"], &above, "s").unwrap();
+        above.signer = Some(vec![("wy/s".into(), Perm::Config)].into());
+        let e = reads_sources_of(&reads_below, &above, "s", "the deployer").unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        assert!(e.message.contains("only by a caller of this site"), "{e}");
+        let e = triggers(&good.nodes["dep"], &above, "s").unwrap_err();
+        assert!(e.message.contains("only by a caller of this site"), "{e}");
+        // its own site as before
+        let own = def::parse(&m(&[
+            ("id", Value::from("f")),
+            (
+                "nodes",
+                m(&[(
+                    "a",
+                    m(&[
+                        ("type", Value::from("subscribe")),
+                        ("key", Value::from("storage/x")),
+                    ]),
+                )]),
+            ),
+        ]))
+        .unwrap();
+        reads_sources_of(&own, &above, "s", "the deployer").unwrap();
+
         // config on the flows of every site, read elsewhere: places nothing that writes
         let flows_only = caller(Some(vec![
             g("wy/s/dataflows/**", Perm::Config),

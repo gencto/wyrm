@@ -519,26 +519,52 @@ impl wyrm_flow::Below for BrokerBelow {
             .unwrap_or_default()
     }
 
-    fn holds(
-        &self,
-        subject: &str,
-        signer: &wyrm_link_sdk::VerifyingKey,
-        key: &str,
-        level: wyrm_core::Perm,
-    ) -> bool {
+    fn holds_config(&self, subject: &str, signer: &wyrm_link_sdk::VerifyingKey, key: &str) -> bool {
         // proofs the gateway signed: the user of this site, as the gateway knows them now
         if let Some(gw) = self.gateway.as_ref().and_then(std::sync::Weak::upgrade) {
             if gw.verifying_key() == *signer {
                 return subject
                     .strip_prefix("user:")
                     .filter(|n| !n.contains('@'))
-                    .is_some_and(|n| gw.level_now(n, key) >= level);
+                    .is_some_and(|n| gw.level_now(n, key) >= wyrm_core::Perm::Config);
             }
         }
         // proofs an admin key signed: as long as this broker still has that key
         self.ctl
             .upgrade()
             .is_some_and(|c| c.config().admin_keys.contains(signer))
+    }
+
+    fn auth_now(
+        &self,
+        subject: &str,
+        signer: &wyrm_link_sdk::VerifyingKey,
+    ) -> Option<Vec<wyrm_core::ptok::Grant>> {
+        use wyrm_core::ptok::Grant;
+        if let Some(gw) = self.gateway.as_ref().and_then(std::sync::Weak::upgrade) {
+            if gw.verifying_key() == *signer {
+                let name = subject.strip_prefix("user:").filter(|n| !n.contains('@'))?;
+                let grants = gw.grants_now(name)?;
+                return Some(
+                    grants
+                        .list
+                        .iter()
+                        .map(|g| Grant {
+                            k: g.k.clone(),
+                            p: g.p.min(grants.max),
+                        })
+                        .collect(),
+                );
+            }
+        }
+        // an admin key holds everything, as long as this broker still has it
+        let ctl = self.ctl.upgrade()?;
+        ctl.config().admin_keys.contains(signer).then(|| {
+            vec![Grant {
+                k: "wy/**".into(),
+                p: wyrm_core::Perm::Config,
+            }]
+        })
     }
 }
 

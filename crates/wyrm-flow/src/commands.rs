@@ -120,6 +120,25 @@ pub(crate) fn arg_map(cfg: &Map, name: &str) -> Option<Map> {
     item::<Map>(name, v).ok()
 }
 
+/// Whether the block deploys a flow on a site by its full key (`wy/<site>/dataflows`, action
+/// `deploy`): the flow it carries (`args.def`) is then a constant of the block (ADR 0075,
+/// amendment 2026-12-23). It has no port `arg.def`, so no edge, block input, instance value or
+/// repeat column binds it, and a sample that reaches that name changes nothing: what is
+/// deployed is what the deploy of this flow checked.
+pub(crate) fn places(cfg: &Map) -> bool {
+    let mut r = Record::of(cfg.clone());
+    let text = |v: Option<Value>| v.and_then(|v| item::<String>("", v).ok());
+    let (Some(path), Some(action)) = (text(r.present("path")), text(r.present("action"))) else {
+        return false;
+    };
+    let mut parts = path.trim_matches('/').split('/');
+    action == "deploy"
+        && parts.next() == Some("wy")
+        && parts.next().is_some()
+        && parts.next() == Some("dataflows")
+        && parts.next().is_none()
+}
+
 /// The ports of `invoke` and `set` that no config changes ([`crate::nodes::fixed_ports`]): the
 /// arguments of an `invoke` (`arg.<name>`) come after them.
 pub(crate) fn fixed(ty: Core) -> Ports {
@@ -161,9 +180,11 @@ pub(crate) fn ports(ty: Core, cfg: &Map) -> Result<Ports, ConfigError> {
         only(cfg, InvokeParam::NAMES)?;
         req_s(cfg, "action")?;
         pick_of(cfg, "on", InvokeOn::Any)?;
+        let fixed_def = places(cfg);
         p.inputs.extend(
             arg_names(cfg)?
                 .into_iter()
+                .filter(|n| !(fixed_def && n == "def"))
                 .map(|n| (format!("arg.{n}"), PortType::Any)),
         );
     } else {
@@ -237,6 +258,8 @@ pub(crate) struct Command {
     auto_run: bool,
     enabled: bool,
     allow_bad: bool,
+    /// The block deploys a flow on a site ([`places`]): its `def` never changes.
+    fixed_def: bool,
     /// The port `trigger` ([`crate::trigger`]).
     trigger: crate::trigger::Port,
     /// The number of the last run sent to the writer.
@@ -308,6 +331,7 @@ pub(crate) fn build(
         auto_run: b(cfg, "auto_run", ty == "set")?,
         enabled: b(cfg, "enabled", true)?,
         allow_bad: b(cfg, "allow_bad", false)?,
+        fixed_def: core == Core::Invoke && places(cfg),
         trigger: crate::trigger::Port::default(),
         seq: 0,
         running: false,
@@ -649,6 +673,9 @@ impl Node for Command {
                 let Some(name) = p.strip_prefix("arg.") else {
                     return;
                 };
+                if self.fixed_def && name == "def" {
+                    return;
+                }
                 let auto = self.auto_run;
                 let What::Invoke { args, .. } = &mut self.what else {
                     return;
