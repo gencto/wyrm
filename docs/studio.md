@@ -453,13 +453,13 @@ Boards: row *Assistant* (Ask, Plan, Running, Done, Stopped, What it may do, In E
 |---|---|
 | Ask | `invoke('downstream/<agent>', 'ask', {task})` — a stream of progress rows, ending `{task, state}` |
 | task record | `tasks/<id>` `~state`: `{state, ask, plan[], log[], error?, tokens}` |
-| Approve | `invoke('downstream/<agent>/tasks/<id>', 'approve', {approvals: {<request key>: <ptok>}})` — §10 item 1 |
+| Approve | `invoke('downstream/<agent>/tasks/<id>', 'approve', {steps: [n…], plan: <hash>})` — the gateway signs (ADR 0049) |
 | Reject / Cancel | `reject {reason}`, `cancel` |
 | What it may do | the agent link's `cfg`: `model`, `require_approval`, `allowed_prefixes`, `budget_tokens_day`, and the name in `api_key_ref` (whether that secret is set is not readable: §10 item 12) |
 
 Cards (a closed catalogue in `ui/lib/assistant/`, each with its Vm): `ReadTraceCard` (what it read), `ChoicesCard` (§10 item 3), `PlanCard` with `PlanStepCard`s (op, key, action, `param_form` of the args read-only, level badge, check result, the model's reason in grey under "why"), `RunCard` (progress per step), `ResultCard` (new values, links to Explorer and History, **Save as a plan**: the plan as `{"steps": [{"invoke": key, "action": …, "args": …}]}` for `wyrm-agent run`), `StoppedCard` (code, message, what stays done, ways out). Approve signs only the ticked steps.
 
-What is built, what differs from the boards and the order of the rest: `studio/docs/design/specs/assistant.md` (broker side ADR 0049). Built now (phase 12), while §10 items 1, 3, 5 and 11 are open: the agent is the link of driver `agent` on the site on screen (none → an empty state that opens Add a link); the task list is `tasks/*` with live states from their `~val`; the conversation is the `ask` stream of this session (the ask, the model's lines, `tool` rows as read chips, the states it reached); the closing card says what the task waits for. The plan card shows a note until the gateway reads `~state` (item 11); Approve is shown disabled with the reason (item 1); Reject and Cancel work. The catalogue cards above and the Explorer drawer come with item 11.
+What is built and what differs from the boards: `studio/docs/design/specs/assistant.md` (broker side ADR 0049). The cards above, the ticks, *Approve* through the gateway, the run, the ways out and the Explorer drawer are built.
 
 ### 7.9 Tray and project previews
 Owner, 2026-12-02: closing the window sends Studio to the system tray, as Docker Desktop does; the tray's menu opens the workspaces and the preview of the first projects kept, each in a floating window of its own. Desktop only (macOS, Windows, Linux); the web and mobile are untouched.
@@ -522,7 +522,7 @@ Each item is a change on the Rust side with its own ADR or spec line; Studio sho
 1. ~~**Approvals through the gateway.** `approve` takes one human `ptok` per request key; a browser or app user has no key. The gateway should add them for a logged-in user, as it adds flow deploy proofs (`add_flow_proofs` in `crates/wyrm-gateway/src/ws.rs`), for the ticked steps only.~~ **Done** (ADR 0049: the gateway signs `approve {steps, plan}` per step).
 2. **Conversation.** (A follow-up task with `ask {parent, context}` is done, ADR 0049 §9; a `reply` in the same task is open.) `ask {task}` starts a task; a chat needs follow-ups in the same task (`reply {text}`) with the earlier turns in the model's context.
 3. ~~**Clarifying choices.** A model tool that asks the user (`question`, `options[]` taken from the tree), a state `awaiting_answer`, and `answer {choice}`.~~ **Done** (ADR 0049: `ask_user`, `awaiting_answer`, `answer {answers}`).
-4. **Plan steps beyond set/invoke.** (`wait`, `expect`, `sleep` are done, ADR 0049 §6; `deploy` is open.) `wait`, `expect` and `deploy` exist in `wyrm-agent` plans (ADR 0033) but not in the agent link (`flow_apply` is "not supported yet").
+4. ~~**Plan steps beyond set/invoke.** `wait`, `expect` and `deploy` exist in `wyrm-agent` plans (ADR 0033) but not in the agent link.~~ **Done** (ADR 0049: `wait`, `expect`, `sleep` §6; `deploy` amendment 3, with the card of a proposed flow and *Open in the flow editor*).
 5. ~~**Progress per step.** The public `~val` of a task is `{state}`; the run card needs the current step (and its answer) without reading `~state` again.~~ **Done** (ADR 0049: `~val {state, step, of, last: {n, ok, result}}`; texts in `~state`).
 6. ~~**Approving part of a plan.** Check that the executor runs only the steps with a token and records the rest as skipped.~~ **Done** (ADR 0049: a step without a token is `skipped`, with the steps that need it).
 7. **A dry run of a package.** `sys/links` ▸ `check_package {zip | url | git | repo}` → the checks of docs/links.md §4 and the manifest, installing nothing, so Studio does not keep a second copy of the rules.

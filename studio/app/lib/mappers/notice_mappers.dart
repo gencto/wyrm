@@ -28,6 +28,10 @@ extension StudioNoticeToast on StudioNotice {
           LeftOutVm(step: l.step, names: l.names.unlockView),
       ],
     ),
+    (null, NoticeKind.proposalOutdated) => ToastVm.proposalOutdated(
+      id,
+      flow: path ?? '',
+    ),
     (null, NoticeKind.answerSaved) => ToastVm.answerSaved(id, path: path ?? ''),
     (null, NoticeKind.answerNotSaved) => ToastVm.answerNotSaved(id, fault?.ui),
     (null, NoticeKind.rightsChanged) => ToastVm.rightsChanged(id),

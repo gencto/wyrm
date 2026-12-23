@@ -80,10 +80,54 @@ pub(super) enum Does {
         action: Option<String>,
         args: Value,
     },
+    /// `{deploy: <dataflows>, def, proposal}`.
+    Deploy {
+        node: String,
+        def: Value,
+        shown: Option<Shown>,
+    },
     /// `wait`, `expect` or `sleep_s`: it sends nothing.
     Nothing,
     /// None of these.
     Other,
+}
+
+/// What the `proposal` of a deploy tells the person about its definition.
+pub(super) struct Shown {
+    pub kind: String,
+    pub id: String,
+    pub change: String,
+    /// The version it was written on.
+    pub base: Option<u64>,
+    pub blocks: u64,
+    /// Each with the name of its level.
+    pub targets: Vec<(String, String)>,
+    pub sources: Vec<String>,
+}
+
+fn shown(mut r: Record) -> Result<Shown, DecodeError> {
+    Ok(Shown {
+        kind: r.req("kind")?,
+        id: r.req("id")?,
+        change: r.req("change")?,
+        base: r.opt_record("base", |mut b| b.req("version"))?,
+        blocks: r.req("blocks")?,
+        targets: r.records("targets", |mut t| Ok((t.req("key")?, t.req("level")?)))?,
+        sources: r.items("sources")?,
+    })
+}
+
+wyrm_core::name_enum! {
+    /// The names a step is known by: exactly one of them, or a reader that looks for them in
+    /// another order would show the person another step than the one signed.
+    enum Verb as "step verb" without codec {
+        Set => "set",
+        Invoke => "invoke",
+        Deploy => "deploy",
+        Wait => "wait",
+        Expect => "expect",
+        Sleep => "sleep_s",
+    }
 }
 
 /// One stored step, as far as an approval reads it.
@@ -97,7 +141,9 @@ pub(super) struct StepRecord {
 /// A step of the plan; a field of the wrong type is refused with its name.
 pub(super) fn step(v: &Value) -> Result<StepRecord, DecodeError> {
     let mut r = Record::new(v.clone())?;
-    let does = if let Some(node) = r.opt::<String>("set")? {
+    let does = if Verb::NAMES.iter().filter(|k| r.has(k)).count() > 1 {
+        Does::Other
+    } else if let Some(node) = r.opt::<String>("set")? {
         Does::Set {
             node,
             value: r.any("value").unwrap_or(Value::Null),
@@ -107,6 +153,12 @@ pub(super) fn step(v: &Value) -> Result<StepRecord, DecodeError> {
             node,
             action: r.opt("action")?,
             args: r.any("args").unwrap_or(Value::Null),
+        }
+    } else if let Some(node) = r.opt::<String>("deploy")? {
+        Does::Deploy {
+            node,
+            def: r.any("def").unwrap_or(Value::Null),
+            shown: r.opt_record("proposal", shown)?,
         }
     } else if r.present("wait").is_some()
         || r.present("expect").is_some()

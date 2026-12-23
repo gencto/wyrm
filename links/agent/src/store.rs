@@ -218,6 +218,9 @@ fn plan_op_value(op: &PlanOp) -> Value {
         m.insert("action".to_owned(), Value::from(a.as_str()));
     }
     m.insert("payload".to_owned(), op.payload.clone());
+    if let Some(p) = &op.proposal {
+        m.insert("proposal".to_owned(), p.to_value());
+    }
     m.insert("level".to_owned(), Value::UInt(op.level.code().into()));
     m.insert("approval".to_owned(), Value::Bool(op.needs_approval));
     if let Some(r) = &op.reason {
@@ -453,6 +456,7 @@ mod tests {
                     key: "wy/s/downstream/m/p/~act/go".into(),
                     action: Some("go".into()),
                     payload: Value::Map(BTreeMap::from([("a".to_owned(), Value::UInt(1))])),
+                    proposal: None,
                     level: Perm::Config,
                     needs_approval: true,
                     reason: Some("why".into()),

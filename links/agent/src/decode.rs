@@ -4,6 +4,8 @@
 //! never read as a default. Names a reader does not take are left (a record or an answer
 //! may carry more than this build knows).
 
+use crate::error::FlowError;
+use crate::flow::{Base, FlowProposal, Proposal, ProposalKind, Target};
 use crate::store::Extras;
 use crate::tools::Suggestion;
 use crate::tools::{Check, Finding, OpKind, PlanOp, Refused, Row, StepResult, StepStatus};
@@ -62,6 +64,7 @@ fn plan_op(mut r: Record) -> Result<PlanOp, DecodeError> {
         key: r.req("key")?,
         action: r.opt("action")?,
         payload: r.any("payload").unwrap_or(Value::Null),
+        proposal: r.opt_record("proposal", proposal)?,
         level,
         needs_approval: r.or("approval", false)?,
         reason: r.opt("reason")?,
@@ -71,6 +74,135 @@ fn plan_op(mut r: Record) -> Result<PlanOp, DecodeError> {
         warn: r.opt("warn")?,
         model_warn: r.opt("model_warn")?,
         after: r.items("after")?,
+    })
+}
+
+/// What a deploy step proposes, as the task keeps it ([`Proposal::to_value`]).
+fn proposal(mut r: Record) -> Result<Proposal, DecodeError> {
+    match r.req_with("kind", by_name::<ProposalKind>)? {
+        ProposalKind::Flow => Ok(Proposal::Flow(FlowProposal {
+            id: r.req("id")?,
+            base: r.opt_record("base", |mut b| {
+                Ok(Base {
+                    version: b.req("version")?,
+                    sha256: b.req("sha256")?,
+                })
+            })?,
+            restores: r.opt("restores")?,
+            blocks: r.req("blocks")?,
+            targets: r.records("targets", target)?,
+            sources: r.items("sources")?,
+        })),
+    }
+}
+
+/// One command target: `{key, level}`, the level by name.
+fn target(mut r: Record) -> Result<Target, DecodeError> {
+    Ok(Target {
+        key: r.req("key")?,
+        level: r.req_with("level", by_name::<Perm>)?,
+    })
+}
+
+// ---- answers of the flow engine ----
+
+/// What `validate` answers for a definition that compiles.
+pub(crate) struct Reach {
+    pub blocks: u64,
+    pub targets: Vec<Target>,
+    /// Every key expression it reads.
+    pub sources: Vec<String>,
+}
+
+/// The answer of `dataflows/~act/validate` (spec 06 0.2.52).
+pub(crate) fn validated(v: Value) -> Result<Reach, FlowError> {
+    let mut r = Record::at("validate", v)?;
+    if !r.or("ok", false)? {
+        let why = r.or("error", String::new())?;
+        return Err(FlowError::NotValid(why));
+    }
+    // an engine older than the fields: what it commands is not known, so it is not proposed
+    if !(r.has("blocks") && r.has("targets") && r.has("sources")) {
+        return Err(FlowError::EngineOld);
+    }
+    Ok(Reach {
+        blocks: r.req("blocks")?,
+        targets: r.records("targets", target)?,
+        sources: r.items("sources")?,
+    })
+}
+
+/// The tokens for the command targets of step `n` (`approve {proofs: {"<n>": {<target>: …}}}`).
+pub(crate) fn proofs_of_step(n: &str, v: Value) -> Result<BTreeMap<String, Value>, DecodeError> {
+    match v {
+        Value::Map(m) => Ok(m),
+        _ => Err(DecodeError::new(
+            format!("proofs[{n}]"),
+            wyrm_core::args::Fault::Type("a map of tokens by command target"),
+        )),
+    }
+}
+
+/// `def` as the version after the deployed one (`current`: its version and `layout`). A
+/// definition without a `layout` keeps the places its blocks have now: a model rarely sends
+/// them, and the person would find the flow they know drawn anew.
+pub(crate) fn next_version(
+    def: Value,
+    current: Option<(u64, Option<&BTreeMap<String, Value>>)>,
+) -> Value {
+    let Value::Map(mut m) = def else { return def };
+    let version = current.map_or(1, |(v, _)| v.saturating_add(1));
+    m.insert("version".to_owned(), Value::UInt(version));
+    if let Some((_, Some(places))) = current {
+        m.entry("layout".to_owned())
+            .or_insert_with(|| Value::Map(places.clone()));
+    }
+    Value::Map(m)
+}
+
+/// The head of a flow definition as the agent reads it.
+pub(crate) struct DefHead {
+    pub id: String,
+    pub version: Option<u64>,
+    pub layout: Option<BTreeMap<String, Value>>,
+}
+
+pub(crate) fn def_head(def: &Value) -> Result<DefHead, DecodeError> {
+    let mut r = Record::at("def", def.clone())?;
+    Ok(DefHead {
+        id: r.req("id")?,
+        version: r.opt("version")?,
+        // the compiler does not look at it: one of another type is none
+        layout: match r.any("layout") {
+            Some(Value::Map(m)) => Some(m),
+            _ => None,
+        },
+    })
+}
+
+/// The definitions `dataflows/<id>/~act/history` answers, oldest first.
+pub(crate) fn history(v: Value) -> Result<Vec<Value>, DecodeError> {
+    list("history", v, |_path, v| Ok(v))
+}
+
+/// One block of the catalog: what it is found by, and its entry as the engine gives it.
+pub(crate) struct CatalogRow {
+    pub ty: String,
+    pub category: String,
+    pub description: String,
+    pub entry: Value,
+}
+
+/// The answer of `dataflows/~act/node_types`.
+pub(crate) fn catalog(v: Value) -> Result<Vec<CatalogRow>, DecodeError> {
+    list("node_types", v, |path, entry| {
+        let mut r = Record::at(path, entry.clone())?;
+        Ok(CatalogRow {
+            ty: r.req("type")?,
+            category: r.or("category", String::new())?,
+            description: r.or("description", String::new())?,
+            entry,
+        })
     })
 }
 
@@ -267,7 +399,7 @@ pub(crate) fn found(j: &Json) -> Result<RowIn, DecodeError> {
     })
 }
 
-/// `propose {op, path?, value?, action?, args?, equals?, min?, max?, changes?, timeout_s?,
+/// `propose {op, path?, value?, action?, args?, def?, version?, base?, equals?, min?, max?, changes?, timeout_s?,
 /// seconds?, after?, reason?, warn?}`: what each op needs is checked by the caller.
 pub(crate) struct Propose {
     pub op: String,
@@ -276,6 +408,9 @@ pub(crate) struct Propose {
     pub value: Option<Value>,
     pub action: Option<String>,
     pub args: BTreeMap<String, Value>,
+    pub def: Option<Value>,
+    pub version: Option<u64>,
+    pub base: Option<u64>,
     pub equals: Option<Value>,
     pub changes: bool,
     pub min: Option<f64>,
@@ -296,6 +431,9 @@ pub(crate) fn propose(j: &Json) -> Result<Propose, DecodeError> {
         value: r.present("value"),
         action: r.opt("action")?,
         args: r.or("args", BTreeMap::new())?,
+        def: r.any("def"),
+        version: r.opt("version")?,
+        base: r.opt("base")?,
         equals: r.any("equals"),
         changes: r.or("changes", false)?,
         min: r.opt("min")?,
@@ -322,13 +460,13 @@ pub(crate) struct ReadIn {
     pub id: Option<String>,
     pub def: Option<Value>,
     pub section: Option<String>,
+    pub types: Option<Vec<String>>,
 }
 
 pub(crate) fn read_in(j: &Json) -> Result<ReadIn, DecodeError> {
     let mut r = input(j)?;
     Ok(ReadIn {
         path: r.opt("path")?,
-        from: r.opt("from")?,
         limit: r.opt("limit")?,
         matching: r.opt("match")?,
         depth: r.opt("depth")?,
@@ -338,6 +476,8 @@ pub(crate) fn read_in(j: &Json) -> Result<ReadIn, DecodeError> {
         id: r.opt("id")?,
         def: r.any("def"),
         section: r.opt("section")?,
+        from: r.opt("from")?,
+        types: r.opt_list("types", |path, v| wyrm_core::decode::item(&path, v))?,
     })
 }
 
