@@ -20,6 +20,8 @@
         "WYR_GATEWAY_CA": "${user_config.gateway_ca}",
         "WYRM_MCP_READ_ONLY": "${user_config.read_only}",
         "WYRM_MCP_ALLOW_CONFIG": "${user_config.allow_config}",
+        "WYRM_STUDIO": "${user_config.studio_url}",
+        "WYRM_STUDIO_TOKEN": "${user_config.studio_token}",
         "RUST_LOG": "warn"
       },
       "platform_overrides": {
@@ -66,6 +68,19 @@
       "title": "Allow config-level changes",
       "description": "Let Claude make config-level changes (config points and actions, anything under sys, dataflow deploys) when the user's role allows them. Off: Claude can only show them.",
       "default": false,
+      "required": false
+    },
+    "studio_url": {
+      "type": "string",
+      "title": "WYRM Studio (optional)",
+      "description": "The address System > Studio for Claude shows, http://127.0.0.1:8481/mcp: adds the tools of the WYRM Studio on this computer (its pages and settings). Leave empty without Studio.",
+      "required": false
+    },
+    "studio_token": {
+      "type": "string",
+      "title": "Token of WYRM Studio (optional)",
+      "description": "The token Studio shows once when you add a client there. Kept in the system keychain.",
+      "sensitive": true,
       "required": false
     }
   },

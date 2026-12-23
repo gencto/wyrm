@@ -80,6 +80,9 @@ flutter:
     - assets/views/
     # The icon of the system tray (macOS draws it as a template).
     - assets/tray/
+    # What Studio's MCP server tells those who write pages: copies of
+    # contracts/studio (app/test/studio_contract_test.dart compares them).
+    - assets/studio/
 
   # assets:
     # BASE_URL="http://localhost:8080"

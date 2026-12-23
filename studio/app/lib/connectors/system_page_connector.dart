@@ -42,6 +42,7 @@ import '../common/tab_visibility.dart';
 import '../dialogs/backup_dialogs.dart';
 import '../dialogs/broker_update_dialog.dart';
 import '../dialogs/profile_dialog.dart';
+import '../dialogs/studio_mcp_dialogs.dart';
 import '../mappers/rights_mappers.dart';
 import '../mappers/system_mappers.dart';
 import '../navigation/system_place.dart';
@@ -99,6 +100,9 @@ class SystemPageConnector extends StatelessWidget {
           onOpenBackup: (id) => unawaited(showBackupDialog(context, job: id)),
           onReadBackups: vm.onReadBackups,
           onElsewhere: vm.onElsewhere,
+          onStudioMcp: vm.studioMcp
+              ? () => unawaited(showStudioMcp(context))
+              : null,
         ),
       ),
     ),
@@ -206,6 +210,7 @@ class _Factory extends VmFactory<AppState, SystemPageConnector, _Vm>
     onRemoveProfile: (name) => dispatch(RemoveProfileAction(name)),
     onCopyCommand: (code) =>
         dispatch(CopyTextAction(code, const SystemNotice.commandCopied())),
+    studioMcp: studioMcp.offered,
     onElsewhere: (e) => dispatch(GoSystemPlaceAction(e.place)),
     onReadBackups: () => dispatch(RetrieveBackupsAction()),
   );
@@ -244,8 +249,9 @@ class _Vm extends Vm {
     required this.onClear,
     required this.onRemoveProfile,
     required this.onCopyCommand,
+    required this.studioMcp,
     required this.onElsewhere,
-  }) : super(equals: [screen, updateRuns, polling]);
+  }) : super(equals: [screen, updateRuns, polling, studioMcp]);
 
   final SystemScreenVm screen;
 
@@ -281,6 +287,9 @@ class _Vm extends Vm {
   final VoidCallback onClear;
   final ValueChanged<String> onRemoveProfile;
   final ValueChanged<String> onCopyCommand;
+
+  /// This Studio can run its own MCP server.
+  final bool studioMcp;
   final ValueChanged<SysElsewhere> onElsewhere;
   final VoidCallback onReadBackups;
 }

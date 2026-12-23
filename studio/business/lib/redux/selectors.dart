@@ -72,6 +72,8 @@ import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
 import 'package:models/log_read_error.dart';
 import 'package:models/login_failure.dart';
+import 'package:models/mcp_call.dart';
+import 'package:models/mcp_client_info.dart';
 import 'package:models/node_detail.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
@@ -273,6 +275,7 @@ import 'sign_in_admin/actions/test_sign_in_method_action.dart';
 import 'site/actions/retrieve_sites_action.dart';
 import 'sso_attempt/actions/finish_sso_action.dart';
 import 'sso_attempt/actions/start_sso_action.dart';
+import 'studio_mcp/actions/add_mcp_client_action.dart';
 import 'system/actions/clear_conns_action.dart';
 import 'system/actions/put_profile_action.dart';
 import 'system/actions/remove_profile_action.dart';
@@ -387,6 +390,9 @@ mixin NothingInFlight on Selectors {
 extension WaitingFor on Waiting {
   /// The views lab reads its catalog and samples.
   bool get viewsLab => on<OpenViewsLabAction>();
+
+  /// A client of Studio's MCP server is being added.
+  bool get addMcpClient => on<AddMcpClientAction>();
 
   /// A draft of the inbox is being accepted, declined or undone.
   bool get settleDraft => any(const [
@@ -4193,4 +4199,19 @@ extension type SelectStudioMcp(AppState _state) {
 
   /// Returns port
   int? get port => _state.studioMcp.port;
+
+  /// Returns offered
+  bool get offered => _state.studioMcp.offered;
+
+  /// Returns moved
+  bool get moved => _state.studioMcp.moved;
+
+  /// Returns fault
+  bool get fault => _state.studioMcp.fault;
+
+  /// Returns clients
+  IList<McpClientInfo> get clients => _state.studioMcp.clients;
+
+  /// Returns calls
+  IMap<String, IList<McpCall>> get calls => _state.studioMcp.calls;
 }

@@ -59,6 +59,7 @@ class SystemScreen extends StatelessWidget {
     required this.onOpenBackup,
     required this.onReadBackups,
     required this.onElsewhere,
+    this.onStudioMcp,
     super.key,
   });
 
@@ -125,6 +126,11 @@ class SystemScreen extends StatelessWidget {
   final ValueChanged<String> onOpenBackup;
   final VoidCallback onReadBackups;
   final ValueChanged<SysElsewhere> onElsewhere;
+
+  /// *Studio for Claude* (ADR 0079); null where Studio cannot run it.
+  final VoidCallback? onStudioMcp;
+
+  static const _studioMcp = 'studioMcp';
 
   @override
   Widget build(BuildContext context) => SystemPage(
@@ -197,7 +203,9 @@ class SystemScreen extends StatelessWidget {
     onOpenBackup: onOpenBackup,
     onReadBackups: onReadBackups,
     onElsewhere: (id) {
-      if (SysElsewhere.values.asNameMap()[id] case final e?) {
+      if (id == _studioMcp) {
+        onStudioMcp?.call();
+      } else if (SysElsewhere.values.asNameMap()[id] case final e?) {
         onElsewhere(e);
       }
     },
@@ -862,6 +870,8 @@ class SystemScreen extends StatelessWidget {
           if ((e != SysElsewhere.gallery && e != SysElsewhere.viewsLab) ||
               kDebugMode)
             ElsewhereVm(id: e.name, label: e.label),
+        if (onStudioMcp != null)
+          ElsewhereVm(id: _studioMcp, label: S.current.mcpTitle),
       ],
     );
   }

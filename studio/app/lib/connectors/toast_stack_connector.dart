@@ -4,6 +4,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/problems/actions/dismiss_toast_action.dart';
 import 'package:business/redux/problems/actions/retry_problem_action.dart';
+import 'package:business/redux/studio_mcp/actions/undo_studio_setting_action.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/alerts/toast_stack.dart';
@@ -28,6 +29,7 @@ class ToastStackConnector extends StatelessWidget {
         toasts: vm.toasts.unlockView,
         onDismiss: vm.onDismiss,
         onRetry: vm.onRetry,
+        onUndo: vm.onUndo,
         onDetails: (id) => unawaited(showToastDetails(context, id)),
       ),
     ),
@@ -44,6 +46,7 @@ class _Factory extends VmFactory<AppState, ToastStackConnector, _Vm>
     toasts: [for (final t in problems.shownToasts) t.vm].lock,
     onDismiss: (id) => dispatchSync(DismissToastAction(id)),
     onRetry: (id) => dispatch(RetryProblemAction(id)),
+    onUndo: (id) => dispatch(UndoStudioSettingAction(id)),
   );
 }
 
@@ -53,10 +56,12 @@ class _Vm extends Vm {
     required this.toasts,
     required this.onDismiss,
     required this.onRetry,
+    required this.onUndo,
   }) : super(equals: [toasts]);
 
   /// Oldest first; ids of errors and notices come from one counter.
   final IList<ToastVm> toasts;
   final ValueChanged<int> onDismiss;
   final ValueChanged<int> onRetry;
+  final ValueChanged<int> onUndo;
 }

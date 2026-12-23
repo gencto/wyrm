@@ -42,6 +42,8 @@ import 'redux/services/rights/rights.dart';
 import 'redux/services/rights/rights_dispatcher.dart';
 import 'redux/services/sso_return/sso_return.dart';
 import 'redux/services/sso_return/sso_return_dispatcher.dart';
+import 'redux/services/studio_mcp/studio_mcp.dart';
+import 'redux/services/studio_mcp/studio_mcp_dispatcher.dart';
 import 'redux/services/traffic/traffic.dart';
 import 'redux/services/traffic/traffic_dispatcher.dart';
 import 'redux/services/tree_watch/tree_watch.dart';
@@ -60,6 +62,8 @@ import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
 import 'wyrm/failures.dart';
+import 'wyrm/mcp/mcp_keys.dart';
+import 'wyrm/mcp/tools/studio_tools.dart';
 import 'wyrm/session.dart';
 import 'wyrm/sso.dart';
 import 'wyrm/step_up.dart';
@@ -528,6 +532,20 @@ class AppDependencies {
       _ => null,
     },
     records: viewerRoot == null ? null : ViewerServers(settings),
+    clock: clock,
+  );
+
+  /// Studio's own MCP server (ADR 0079). It listens only once a desktop's
+  /// window is up and the person turned it on (`StartStudioMcpAction`).
+  late final studioMcp = StudioMcpService(
+    listener: StudioMcpDispatcher(store: _store),
+    kept: McpClients(settings),
+    // beside Studio's settings and never in them
+    keys: switch (settings) {
+      KeyValueStorage(:final path?) => FileMcpKeys(File(path).parent.path),
+      _ => MemoryMcpKeys(),
+    },
+    tools: studioTools(),
     clock: clock,
   );
 

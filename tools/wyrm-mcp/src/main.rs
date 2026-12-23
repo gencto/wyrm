@@ -6,6 +6,9 @@
 //! `WYR_GATEWAY_PASSWORD`) and that user's role decides; without it, it talks
 //! Zenoh to a router as the service account `ai:<agent>` (ADR 0005).
 //!
+//! `--studio` adds the tools of the WYRM Studio on this computer (ADR 0079), beside those of
+//! `--gateway` or alone; the token of Studio comes from `WYRM_STUDIO_TOKEN` or a file.
+//!
 //! stdout is the JSON-RPC channel on stdio: logs go to stderr only.
 
 use clap::Parser;
@@ -66,13 +69,23 @@ struct Cli {
     /// self-signed one); without it the public web roots. Empty = none.
     #[arg(long = "gateway-ca", env = "WYR_GATEWAY_CA")]
     gateway_ca: Option<String>,
-    /// Refuse every change (with --gateway; also WYRM_MCP_READ_ONLY=true).
+    /// Refuse every change (with --gateway and --studio; also WYRM_MCP_READ_ONLY=true).
     #[arg(long)]
     read_only: bool,
     /// Let config-level changes through (with --gateway; the role still
     /// decides; also WYRM_MCP_ALLOW_CONFIG=true).
     #[arg(long)]
     allow_config: bool,
+    /// Add the tools of the WYRM Studio on this computer (System > Studio for
+    /// Claude), at this address or the usual one. Alone it serves nothing else;
+    /// with --gateway both. The token comes from WYRM_STUDIO_TOKEN or
+    /// --studio-token-file, never from an argument.
+    #[arg(long, env = "WYRM_STUDIO", num_args = 0..=1,
+          default_missing_value = "http://127.0.0.1:8481")]
+    studio: Option<String>,
+    /// A file with the token of Studio that only you can read (mode 0600).
+    #[arg(long, env = "WYRM_STUDIO_TOKEN_FILE")]
+    studio_token_file: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -106,6 +119,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
     if let Some(url) = cli.gateway.as_deref().and_then(given).map(str::to_owned) {
         return run_gateway(cli, url).await;
     }
+    if let Some(at) = cli.studio.as_deref().and_then(given).map(str::to_owned) {
+        return run_studio(&cli, &at).await;
+    }
     let key = cli.key.as_deref().map(load_key).transpose()?;
     if key.is_none() {
         tracing::warn!("no --key: read-only (set/invoke/deploy are refused)");
@@ -121,10 +137,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             timeout: Duration::from_secs(cli.timeout),
         },
     );
-    match cli.http {
-        None => serve_stdio(server).await,
-        Some(addr) => serve_http(server, addr).await,
-    }
+    serve(server, cli.http).await
 }
 
 #[cfg(feature = "gateway")]
@@ -143,7 +156,7 @@ async fn run_gateway(cli: Cli, url: String) -> Result<(), Error> {
         url: url.clone(),
         user: cli.user.clone(),
         password,
-        read_only: cli.read_only || env_flag("WYRM_MCP_READ_ONLY"),
+        read_only: read_only(&cli),
         allow_config: cli.allow_config || env_flag("WYRM_MCP_ALLOW_CONFIG"),
     });
     // A wrong password or an unreachable gateway is only a warning: the
@@ -158,10 +171,74 @@ async fn run_gateway(cli: Cli, url: String) -> Result<(), Error> {
         ),
         Err(e) => tracing::warn!("{e}"),
     }
-    match cli.http {
+    let Some(at) = cli.studio.as_deref().and_then(given) else {
+        return serve(server, cli.http).await;
+    };
+    with_studio(server, &cli, at).await
+}
+
+async fn serve<S>(server: S, http: Option<std::net::SocketAddr>) -> Result<(), Error>
+where
+    S: rmcp::ServerHandler + Clone + Send + Sync + 'static,
+{
+    match http {
         None => serve_stdio(server).await,
         Some(addr) => serve_http(server, addr).await,
     }
+}
+
+/// Studio's tools alone: neither a gateway nor a router is asked.
+#[cfg(feature = "studio")]
+async fn run_studio(cli: &Cli, at: &str) -> Result<(), Error> {
+    let server = wyrm_mcp::studio::WithStudio::new(wyrm_mcp::studio::NoTree, studio(cli, at)?);
+    serve(server, cli.http).await
+}
+
+/// Studio's tools beside those of `server`. What is wrong with Studio's settings does not take
+/// the broker away: it is a line of the log.
+#[cfg(feature = "studio")]
+async fn with_studio<S>(server: S, cli: &Cli, at: &str) -> Result<(), Error>
+where
+    S: rmcp::ServerHandler + Clone + Send + Sync + 'static,
+{
+    match studio(cli, at) {
+        Ok(studio) => serve(wyrm_mcp::studio::WithStudio::new(server, studio), cli.http).await,
+        Err(e) => {
+            tracing::error!("without the tools of Studio: {e}");
+            serve(server, cli.http).await
+        }
+    }
+}
+
+#[cfg(feature = "studio")]
+fn studio(cli: &Cli, at: &str) -> Result<wyrm_mcp::studio::Studio, Error> {
+    use wyrm_mcp::studio::{token_file, Studio};
+    let from_env = std::env::var("WYRM_STUDIO_TOKEN").map(Zeroizing::new).ok();
+    let token = match (
+        from_env.as_deref().map(String::as_str).and_then(given),
+        &cli.studio_token_file,
+    ) {
+        (Some(token), _) => Zeroizing::new(token.to_owned()),
+        (None, Some(path)) => token_file(path)?,
+        (None, None) => {
+            return Err(
+                "--studio: set WYRM_STUDIO_TOKEN to the token Studio gave (System > \
+                        Studio for Claude > Add client), or name its file by --studio-token-file"
+                    .into(),
+            )
+        }
+    };
+    Ok(Studio::new(at.parse()?, &token, read_only(cli))?)
+}
+
+#[cfg(not(feature = "studio"))]
+async fn run_studio(_cli: &Cli, _at: &str) -> Result<(), Error> {
+    Err("built without the `studio` feature".into())
+}
+
+#[cfg(not(feature = "studio"))]
+async fn with_studio<S>(_server: S, _cli: &Cli, _at: &str) -> Result<(), Error> {
+    Err("built without the `studio` feature".into())
 }
 
 /// A setting as given, `None` when empty or a placeholder a client left
@@ -169,6 +246,11 @@ async fn run_gateway(cli: Cli, url: String) -> Result<(), Error> {
 fn given(s: &str) -> Option<&str> {
     let s = s.trim();
     (!s.is_empty() && !s.starts_with("${")).then_some(s)
+}
+
+/// The effective `read_only`, for the broker's tools and for Studio's.
+fn read_only(cli: &Cli) -> bool {
+    cli.read_only || env_flag("WYRM_MCP_READ_ONLY")
 }
 
 /// On only for `true`, `1`, `yes`, `on`: anything else (unset, a typo, an
@@ -432,6 +514,16 @@ mod tests {
         assert_eq!(c.gateway.as_deref(), Some("https://broker.example"));
         assert_eq!(c.user, "claude");
         assert!(c.read_only && !c.allow_config);
+    }
+
+    #[test]
+    fn studio_cli_parses() {
+        let c = Cli::try_parse_from(["wyrm-mcp", "--studio"]).unwrap();
+        assert_eq!(c.studio.as_deref(), Some("http://127.0.0.1:8481"));
+        let c = Cli::try_parse_from(["wyrm-mcp", "--studio", "http://127.0.0.1:9"]).unwrap();
+        assert_eq!(c.studio.as_deref(), Some("http://127.0.0.1:9"));
+        // a token is not taken from the command line
+        assert!(Cli::try_parse_from(["wyrm-mcp", "--studio-token", "x"]).is_err());
     }
 
     #[test]
