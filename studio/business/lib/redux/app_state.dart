@@ -9,6 +9,7 @@ import 'clock/models/clock_state.dart';
 import 'connectivity/models/connectivity_state.dart';
 import 'device/models/device_state.dart';
 import 'discovery/models/discovery_state.dart';
+import 'drafts/models/drafts_state.dart';
 import 'flow_editor/models/flow_editor_state.dart';
 import 'flows/models/flows_state.dart';
 import 'historian/models/historian_state.dart';
@@ -27,6 +28,7 @@ import 'session/models/session_state.dart';
 import 'sign_in_admin/models/sign_in_admin_state.dart';
 import 'site/models/site_state.dart';
 import 'sso_attempt/models/sso_attempt_state.dart';
+import 'studio_mcp/models/studio_mcp_state.dart';
 import 'system/models/system_state.dart';
 import 'tasks/models/tasks_state.dart';
 import 'theme/models/theme_state.dart';
@@ -77,6 +79,8 @@ abstract class AppState with _$AppState {
     required ViewEditorState viewEditor,
     required SsoAttemptState ssoAttempt,
     required SignInAdminState signInAdmin,
+    required DraftsState drafts,
+    required StudioMcpState studioMcp,
   }) = _AppState;
 
   factory AppState.initial() => const AppState(
@@ -114,5 +118,7 @@ abstract class AppState with _$AppState {
     viewEditor: ViewEditorState(),
     ssoAttempt: SsoAttemptState(),
     signInAdmin: SignInAdminState(),
+    drafts: DraftsState(),
+    studioMcp: StudioMcpState(),
   );
 }

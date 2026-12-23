@@ -46,6 +46,7 @@ mod decode;
 pub mod error;
 pub mod llm;
 pub mod store;
+pub mod studio;
 pub mod tools;
 
 use crate::llm::{AnthropicClient, LlmClient};

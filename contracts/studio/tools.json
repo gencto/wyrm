@@ -1,0 +1,101 @@
+[
+ {
+  "name": "ui_catalog",
+  "description": "What a page of a view may be made of. Without `part`: the rules of a page's document and a line for each part. With it: the JSON schema of that part's properties. A name of the list that is no part (`example`) gives a text. Read it before you write a page; a property the schema does not name is refused.",
+  "input_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "part": {
+     "type": "string",
+     "maxLength": 64
+    }
+   }
+  }
+ },
+ {
+  "name": "studio_projects",
+  "description": "The view projects kept in the person's Studio: id, title, tags, pages and artifacts with their sizes. The text is read with studio_read.",
+  "input_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {}
+  }
+ },
+ {
+  "name": "studio_read",
+  "description": "One document of a view project, in parts: a page's document (`page`), an artifact (`file`), or the manifest (neither). The first line says which bytes these are and either `next <n>` (call again with `from` = n) or `end, base <hash>`. That hash is the `base` a draft needs to change the document, and it comes only with the last part.",
+  "input_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "project": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "page": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "file": {
+     "type": "string",
+     "maxLength": 64
+    },
+    "from": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "project"
+   ]
+  }
+ },
+ {
+  "name": "draft",
+  "description": "Propose a change of the person's screens or of one dataflow. Nothing changes: Studio checks it and shows it, and the person accepts or declines it. A page, an artifact and a flow are given whole, never as a difference. It is about one project (`project` with changes of the kinds project, page, artifact) or one flow (a single change of the kind flow, no `project`). `base` is the hash or the flow's version you read, null for something new. A project that does not exist needs a change of the kind `project` with a `title`. The answer lists the faults; with one of the level `bad` nothing was proposed: correct it and send the whole draft again. Publishing, who may open a project, the right to set values and removing anything are the person's own: a draft cannot ask for them.",
+  "input_schema": {
+   "$ref": "draft.schema.json"
+  }
+ },
+ {
+  "name": "studio_open",
+  "description": "Offer to show something in Studio: a workspace, a node, a page of a project, or a flow. Give one of them.",
+  "input_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "workspace": {
+     "type": "string",
+     "enum": [
+      "explorer",
+      "links",
+      "flows",
+      "views",
+      "history",
+      "access",
+      "sites",
+      "assistant",
+      "system"
+     ]
+    },
+    "node": {
+     "type": "string",
+     "maxLength": 512
+    },
+    "project": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "page": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "flow": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    }
+   }
+  }
+ }
+]

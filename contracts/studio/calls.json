@@ -1,0 +1,118 @@
+{
+ "ask_studio": [
+  {
+   "v": 1,
+   "instance": "00112233445566778899aabbccddeeff",
+   "catalog": "wyrm:views/0.1",
+   "read": true,
+   "project": "boilers",
+   "page": "main"
+  },
+  {
+   "v": 1,
+   "instance": "00112233445566778899aabbccddeeff",
+   "catalog": "wyrm:views/0.1",
+   "read": false
+  }
+ ],
+ "ops": [
+  "projects",
+  "read",
+  "draft",
+  "open"
+ ],
+ "errors": [
+  "closed",
+  "not_allowed",
+  "not_found",
+  "too_big",
+  "stale",
+  "invalid"
+ ],
+ "fault_levels": [
+  "bad",
+  "warn"
+ ],
+ "bounds": {
+  "part": 48000,
+  "part_result": 50000,
+  "result": 65536,
+  "args_part": 49152,
+  "wait_s": 60,
+  "drafts_per_task": 5,
+  "changes": 16,
+  "page": 262144,
+  "flow": 262144,
+  "artifact": 1048576,
+  "draft": 2097152,
+  "chat_read": 262144,
+  "waiting": 20,
+  "faults": 40
+ },
+ "studio_calls": [
+  {
+   "id": 3,
+   "op": "read",
+   "args": {
+    "project": "boilers",
+    "page": "main"
+   },
+   "done": false
+  },
+  {
+   "id": 4,
+   "op": "draft",
+   "bytes": 18211,
+   "done": false
+  }
+ ],
+ "studio_result": [
+  {
+   "id": 3,
+   "instance": "00112233445566778899aabbccddeeff",
+   "result": {
+    "from": 0,
+    "to": 812,
+    "size": 812,
+    "base": "0000000000000000000000000000000000000000000000000000000000000000",
+    "text": "…"
+   }
+  },
+  {
+   "id": 3,
+   "instance": "00112233445566778899aabbccddeeff",
+   "result": {
+    "from": 0,
+    "to": 48000,
+    "size": 90112,
+    "next": 48000,
+    "text": "…"
+   }
+  },
+  {
+   "id": 4,
+   "instance": "00112233445566778899aabbccddeeff",
+   "result": {
+    "ok": true,
+    "id": "d-7",
+    "faults": [
+     {
+      "level": "warn",
+      "change": 0,
+      "part": "temp",
+      "key": "wy/plant/downstream/modbus/boiler/temp",
+      "text": "…"
+     }
+    ]
+   }
+  },
+  {
+   "id": 4,
+   "instance": "00112233445566778899aabbccddeeff",
+   "error": {
+    "code": "not_allowed",
+    "message": "…"
+   }
+  }
+ ]
+}
