@@ -6,11 +6,13 @@
 //! |---|---|
 //! | `~meta.cfg` | `model`, `budget_tokens_day`, `allowed_prefixes`, `require_approval`, … |
 //! | `budget_used_today` | LLM tokens used this UTC day |
-//! | `~act/ask {task, parent?, context?}` | level `write`, stream: creates `tasks/<id>`, streams progress, ends with `{task, state}`; `parent` = a task this one follows (one that waits for a person is replaced by it), `context` = keys the asker attached |
-//! | `tasks/<id>/~val` | `{state, step, of, last?: {n, ok, result}, suggestions?, findings?, reviewing?, replaced_by?}` (public: numbers, fixed words and task ids only) |
-//! | `tasks/<id>/~state` | `{state, owner, ask, plan[], plan_hash, questions[]?, suggestions[]?, findings[]?, findings_refused?, parent?, replaced_by?, context[]?, step, log[], error?, review?, reviewing?, tokens}` (restricted: `list`); a suggestion is `{id, label, detail, changes, step?, rows?: [{key, label, detail}]}`, a finding `{key, label, detail}`, `findings_refused` = `{rights_unknown | rights_expired | outside_rights | limit | invalid: <count>}`; a step is the `wyrm-agent run` step (`{set, value}`, `{invoke, action, args}`, `{wait, timeout_s}`, `{expect, equals \| min/max \| changes, timeout_s}`, `{sleep_s}`) with `n, level, after?, approval, check, warn? (the link's finding), model_warn? (the model's words), reason?, result?: {status: ok \| failed \| skipped, message, time}` |
+//! | `~act/ask {task, parent?, context?, studio?, draft?}` | level `write`, stream: creates `tasks/<id>`, streams progress, ends with `{task, state}`; `parent` = a task this one follows (one that waits for a person is replaced by it), `context` = keys the asker attached; `studio` = the WYRM Studio that answers the model's calls ([`studio`]), `draft` = what the person did with an earlier draft |
+//! | `tasks/<id>/~val` | `{state, step, of, last?: {n, ok, result}, suggestions?, findings?, studio?, reviewing?, replaced_by?}` (public: numbers, fixed words and task ids only); `studio` = the call that waits |
+//! | `tasks/<id>/~state` | `{state, owner, ask, plan[], plan_hash, questions[]?, suggestions[]?, findings[]?, findings_refused?, parent?, replaced_by?, context[]?, studio_calls[]?, step, log[], error?, review?, reviewing?, tokens}` (restricted: `list`); a suggestion is `{id, label, detail, changes, step?, rows?: [{key, label, detail}]}`, a finding `{key, label, detail}`, `findings_refused` = `{rights_unknown | rights_expired | outside_rights | limit | invalid: <count>}`; a step is the `wyrm-agent run` step (`{set, value}`, `{invoke, action, args}`, `{wait, timeout_s}`, `{expect, equals \| min/max \| changes, timeout_s}`, `{sleep_s}`) with `n, level, after?, approval, check, warn? (the link's finding), model_warn? (the model's words), reason?, result?: {status: ok \| failed \| skipped, message, time}` |
 //! | `tasks/<id>/~act/approve {approvals, plan?}` | level `write`: `approvals` = `{<step number> \| <request key>: <ptok, bytes or base64>}`, one human token per step at the step's level; a step that needs one and gets none is skipped, with the steps that need it; `plan` = the `plan_hash` the approver read |
 //! | `tasks/<id>/~act/answer {answers?, text?}` | level `write`, stream like `ask`: `answers` = `{<question id>: [<option id>] \| text}` |
+//! | `tasks/<id>/~act/studio_args {id, instance}` | level `write`, the asker only, stream: the JSON of a draft in texts of ≤ 48 KiB, to be put together |
+//! | `tasks/<id>/~act/studio_result {id, instance, result \| error}` | level `write`, the asker only: Studio's answer to the call that waits, once |
 //! | `tasks/<id>/~act/reject`, `cancel` | level `write`; `cancel` also ends the review turn after a stopped run |
 //!
 //! States: `planning (⇄ awaiting_answer) → awaiting_approval → running → done | failed`
@@ -52,6 +54,7 @@ pub mod tools;
 
 use crate::llm::{AnthropicClient, LlmClient};
 use crate::store::{AgentStore, TaskRec};
+use crate::studio::tools::StudioTool;
 use crate::tools::{
     check_proposal, ApprovalMode, Finding, PlanOp, Policy, Reader, Refused, StepResult, StepStatus,
     Suggestion, Tool,
@@ -174,10 +177,10 @@ impl Default for AgentParams {
             api_key_ref: "anthropic_api_key".into(),
             agent_key_ref: "agent_key".into(),
             api_base: "https://api.anthropic.com".into(),
-            max_turns: 16,
-            max_tokens: 16_000,
+            max_turns: 24,
+            max_tokens: 32_000,
             fallbacks: true,
-            llm_timeout_s: 240,
+            llm_timeout_s: 600,
             review_turns: 4,
         }
     }
@@ -449,6 +452,9 @@ struct Task {
     /// a suggestion, and only until that token's `exp` ([`asker_rights`]). `None`: not
     /// known (a token without `auth`, or a restart: not persisted).
     rights: Option<Caller>,
+    /// The Studio that asked and the calls made to it; not persisted (they belong to the
+    /// planning, which a restart ends).
+    studio: Option<studio::Calls>,
 }
 
 impl Task {
@@ -500,6 +506,7 @@ impl Task {
             findings_refused: extras.findings_refused,
             reviewing: false,
             rights: None,
+            studio: None,
             step: 0,
             last: None,
             answer: None,
@@ -562,12 +569,16 @@ impl Task {
         self.error = Some(e);
         self.state = TaskState::Failed;
         self.suggestions.clear();
+        // a call that waits for Studio ends with the planning, and a draft's text with it
+        if let Some(s) = &mut self.studio {
+            s.close();
+        }
     }
 
-    /// Public `~val`: `{state, step, of, last?, suggestions?, findings?, reviewing?,
+    /// Public `~val`: `{state, step, of, last?, suggestions?, findings?, studio?, reviewing?,
     /// replaced_by?}` (ADR 0049 §7, amendments of 2026-11-14). `suggestions` and `findings`
     /// are their counts, `replaced_by`
-    /// a task id the link made: a reader learns that the record changed, not what it says. `~val` is broadcast and
+    /// a task id the link made, `studio` the number of the call that waits for Studio: a reader learns that the record changed, not what it says. `~val` is broadcast and
     /// answered without a token, to anyone who may read the link, while the record is
     /// restricted. So it holds numbers and the link's own fixed words only: `last` is
     /// `{n, ok, result}` of the latest finished step, `result` one of `ok`, `failed`,
@@ -584,6 +595,9 @@ impl Task {
         }
         if !self.findings.is_empty() {
             kv.push(("findings", Value::UInt(self.findings.len() as u64)));
+        }
+        if let Some(n) = self.studio.as_ref().and_then(studio::Calls::waiting) {
+            kv.push(("studio", Value::UInt(n.into())));
         }
         if self.reviewing {
             kv.push(("reviewing", Value::Bool(true)));
@@ -667,6 +681,9 @@ impl Task {
                         .collect(),
                 ),
             );
+        }
+        if let Some(calls) = self.studio.as_ref().and_then(studio::Calls::to_value) {
+            m.insert("studio_calls".to_owned(), calls);
         }
         m.insert("step".to_owned(), Value::UInt(self.step as u64));
         // what an approval names (`approve {plan}`): the reader approves this very plan
@@ -1132,7 +1149,7 @@ fn secret_key(ctx: &LinkCtx, name: &str) -> Result<Option<SigningKey>> {
 
 fn task_meta() -> NodeMeta {
     let mut m = NodeMeta::leaf(TypeCode::Map);
-    m.actions = Some(BTreeMap::from([
+    let mut actions = BTreeMap::from([
         (
             "approve".to_owned(),
             // `write` on the task: what a person may approve is decided by the tokens, one
@@ -1149,7 +1166,9 @@ fn task_meta() -> NodeMeta {
         ),
         ("reject".to_owned(), Reject::action().level(Perm::Write)),
         ("cancel".to_owned(), ActionMeta::new().level(Perm::Write)),
-    ]));
+    ]);
+    actions.extend(studio::run::actions());
+    m.actions = Some(actions);
     m
 }
 
@@ -1391,7 +1410,11 @@ impl Link for Agent {
                     // a stream, like `ask`: the planner goes on writing to it
                     return self.answer(&id, args, who, out).await;
                 }
+                if a == "studio_args" {
+                    return self.studio_args(&id, args, who, out);
+                }
                 let r = match a {
+                    "studio_result" => self.studio_result(&id, args, who).await?,
                     "approve" => self.approve(&id, args, who).await?,
                     "reject" => self.reject(&id, args, who).await?,
                     "cancel" => self.cancel(&id, who).await?,
@@ -1429,14 +1452,17 @@ impl Drop for Agent {
     }
 }
 
-/// `ask {task, parent?, context?}`: what to do, the task it follows, the keys the person
-/// attached (ADR 0049 §9).
+/// `ask {task, parent?, context?, studio?, draft?}`: what to do, the task it follows, the keys
+/// the person attached (ADR 0049 §9), the Studio that answers the model's calls and what the
+/// person did with an earlier draft (ADR 0058, amendment 2).
 #[derive(Args)]
 struct Ask {
     #[param(trim, nonempty)]
     task: String,
     parent: Option<String>,
     context: Option<Vec<String>>,
+    studio: Option<BTreeMap<String, Value>>,
+    draft: Option<BTreeMap<String, Value>>,
 }
 
 /// `approve {approvals | steps, plan?}` (ADR 0049 §2): `approvals` from a caller with its
@@ -1494,6 +1520,18 @@ impl Agent {
                 "task: at most {MAX_ASK_CHARS} characters"
             )));
         }
+        let bad = |e: wyrm_core::decode::DecodeError| LinkError::invalid_parameter(e.to_string());
+        let studio = a.studio.map(studio::StudioAsk::read).transpose();
+        let studio = studio.map_err(bad)?;
+        if studio.is_some() && who.claims.is_none() {
+            // nobody could answer the calls: only the asker may
+            return Err(LinkError::new(
+                Status::PermissionDenied,
+                "studio: needs a signed caller",
+            ));
+        }
+        let draft = a.draft.map(studio::DraftSaid::read).transpose();
+        let draft = draft.map_err(bad)?;
         let sub = caller_sub(who);
         let params = sh.params();
         let policy = sh.policy();
@@ -1598,6 +1636,7 @@ impl Agent {
                     findings_refused: BTreeMap::new(),
                     reviewing: false,
                     rights: asker_rights(who),
+                    studio: studio.clone().map(studio::Calls::new),
                 },
             );
             st.save_task(&id);
@@ -1658,6 +1697,8 @@ impl Agent {
             text,
             earlier,
             context,
+            studio,
+            draft,
         };
         let h = tokio::spawn(plan_task(sh.clone(), llm, id.clone(), brief, out, first));
         if let Some(t) = sh.lock().tasks.get_mut(&id) {
@@ -2076,6 +2117,8 @@ struct Brief {
     /// The parent task in short ([`brief`]).
     earlier: Option<String>,
     context: Vec<String>,
+    studio: Option<studio::StudioAsk>,
+    draft: Option<studio::DraftSaid>,
 }
 
 /// A task for the model of a follow-up ask (ADR 0049 §9): its ask, state, plan with the
@@ -2093,7 +2136,7 @@ fn brief(id: &str, t: &Task, policy: &Policy) -> String {
         .iter()
         .map(|s| wyrm_mcp::json::value_to_json(&s.to_value()))
         .collect();
-    let j = json!({
+    let mut j = json!({
         "task": id,
         "ask": t.ask,
         "state": t.state.name(),
@@ -2101,6 +2144,11 @@ fn brief(id: &str, t: &Task, policy: &Policy) -> String {
         "error": t.error,
         "suggestions": offered,
     });
+    // the person says of one of them by its id what they did with it (`ask {draft}`)
+    let drafts = t.studio.as_ref().map(studio::Calls::taken);
+    if let (Some(d), Some(o)) = (drafts.filter(|d| !d.is_empty()), j.as_object_mut()) {
+        o.insert("drafts".to_owned(), d.into());
+    }
     truncate(&j.to_string(), MAX_TOOL_RESULT)
 }
 
@@ -2287,6 +2335,10 @@ async fn first_message(reader: &Reader<'_>, brief: &Brief) -> String {
             ));
         }
     }
+    m.push_str(&studio::run::first_message(
+        brief.studio.as_ref(),
+        brief.draft.as_ref(),
+    ));
     m
 }
 
@@ -2374,12 +2426,25 @@ async fn plan_loop(
         site: &site,
         timeout: Duration::from_secs(5),
     };
-    let system = format!(
+    let mut system = format!(
         "{SYSTEM}\n\nSite: {site}. You may read and change only under: {:?} (and read wy/{site}/pub/**). Approval rule: {}.",
         policy.allowed,
         policy.mode.name()
     );
-    let tools = tools::definitions();
+    let mut tools = tools::definitions();
+    let studio = brief.studio.as_ref();
+    if let Some(s) = studio {
+        system.push_str("\n\n");
+        system.push_str(studio::tools::SYSTEM);
+        if !s.read {
+            system.push(' ');
+            system.push_str(studio::tools::NO_READ);
+        }
+        let more = studio::tools::definitions(s).map_err(|e| e.to_string())?;
+        if let Some(all) = tools.as_array_mut() {
+            all.extend(more);
+        }
+    }
     let mut messages =
         vec![json!({ "role": "user", "content": first_message(&reader, &brief).await })];
     for turn in 0..params.max_turns {
@@ -2398,12 +2463,24 @@ async fn plan_loop(
         let reply = model_turn(sh, llm, id, &params, body, reserved, sink).await?;
         let blocks = reply.blocks()?;
         let stop = reply.stop();
+        let draft_cut = stop == Ok(decode::StopReason::MaxTokens)
+            && matches!(blocks.last(), Some(decode::Block::ToolUse { name, .. })
+                if studio.and_then(|s| StudioTool::offered(name, s)) == Some(StudioTool::Draft));
         // Append-only history: the assistant content goes back verbatim.
+        let mut reply = reply;
+        if draft_cut {
+            reply.close_cut();
+        }
         messages.push(json!({ "role": "assistant", "content": reply.content }));
         match stop {
             Ok(decode::StopReason::ToolUse) => {}
             Ok(decode::StopReason::EndTurn | decode::StopReason::StopSequence) => return Ok(()),
             Ok(decode::StopReason::Refusal) => return Err("the model declined the task".into()),
+            Ok(decode::StopReason::MaxTokens) if draft_cut => {
+                progress(sink, id, "tool", "draft (error)").await;
+                messages.push(json!({ "role": "user", "content": cut_results(&blocks) }));
+                continue;
+            }
             Ok(decode::StopReason::MaxTokens) => {
                 return Err("the model ran out of output tokens".into())
             }
@@ -2424,6 +2501,15 @@ async fn plan_loop(
                 continue;
             };
             let (name, input) = (name.as_str(), &input);
+            let of_studio = studio.and_then(|s| Some((s, StudioTool::offered(name, s)?)));
+            if let Some((s, tool)) = of_studio {
+                let r = studio::run::tool(sh, id, s, tool, input, sink).await;
+                let (text, is_error) = studio::run::tool_text(r);
+                let mark = if is_error { " (error)" } else { "" };
+                progress(sink, id, "tool", &format!("{name}{mark}")).await;
+                results.push(tool_result(&tool_id, &text, is_error));
+                continue;
+            }
             let r = match Tool::from_name(name) {
                 Some(Tool::Propose) => propose(sh, &policy, id, input).await,
                 Some(Tool::Suggest) => suggest(sh, &policy, id, input).await,
@@ -2514,6 +2600,23 @@ async fn plan_loop(
         debug!(task = %id, turn, "planning turn");
     }
     Err(format!("no final answer after {} turns", params.max_turns))
+}
+
+/// A tool's answer as the Messages API takes it.
+fn tool_result(id: &str, text: &str, is_error: bool) -> Json {
+    json!({"type": "tool_result", "tool_use_id": id, "content": text, "is_error": is_error})
+}
+
+/// The answers to a turn that was cut off inside its last tool call, a `draft`: every call of
+/// it gets one, and none was run.
+fn cut_results(blocks: &[decode::Block]) -> Vec<Json> {
+    let calls = blocks.iter().filter_map(|b| match b {
+        decode::Block::ToolUse { id, .. } => Some(id),
+        _ => None,
+    });
+    calls
+        .map(|id| tool_result(id, studio::run::CUT, true))
+        .collect()
 }
 
 /// `ask_user`: one more question of this turn (`so_far` asked before it).
