@@ -4,6 +4,9 @@
 // `PlanOp::to_value`); then malformed ones.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -618,5 +621,96 @@ void main() {
       );
       await c.close();
     });
+
+  test('ask names the Studio that asks and what became of a draft', () async {
+    final conn = _Conn();
+    final c = FrameClient(conn);
+    const agent = 'wy/s/downstream/agent';
+    await c
+        .agentAsk(
+          agent,
+          'a bigger tank',
+          parent: 't-1',
+          studio: const AgentStudio(
+            instance: '00112233445566778899aabbccddeeff',
+            catalog: 'wyrm:views/0.1',
+            read: true,
+            project: 'boilers',
+            page: 'main',
+          ),
+          draft: const AgentDraftOutcome(id: 'd-7', accepted: false, said: 'too big'),
+        )
+        .drain<void>();
+    expect(
+        conn.sent.last.args,
+        Value.from({
+          'task': 'a bigger tank',
+          'parent': 't-1',
+          'studio': {
+            'v': 1,
+            'instance': '00112233445566778899aabbccddeeff',
+            'catalog': 'wyrm:views/0.1',
+            'read': true,
+            'project': 'boilers',
+            'page': 'main',
+          },
+          'draft': {'id': 'd-7', 'accepted': false, 'said': 'too big'},
+        }));
+    await c.close();
+  });
+
+  test('studio_args joins its parts as bytes, up to a bound', () async {
+    final conn = _Conn();
+    final c = FrameClient(conn);
+    const task = 'wy/s/downstream/agent/tasks/t-1';
+    final body = utf8.encode('{"t":"котел"}');
+    Map<String, Value> part(List<int> bytes) => {
+      'event': VMap({'type': const VStr('value'), 'v': VBytes(Uint8List.fromList(bytes))}),
+    };
+    // the cut is inside a character
+    conn.answer = (_) => [
+          part(body.sublist(0, 7)),
+          part(body.sublist(7)),
+          {'ok': const VBool(true)},
+        ];
+    expect(await c.agentStudioArgs(task, id: 4, instance: 'i', max: 100), '{"t":"котел"}');
+    expect(conn.sent.last.args, Value.from({'id': 4, 'instance': 'i'}));
+    await expectLater(
+        c.agentStudioArgs(task, id: 4, instance: 'i', max: 10),
+        throwsA(isA<WyrmException>().having((e) => e.status.known, 'status', Status.invalidParameter)));
+    await c.close();
+  });
+
+  test('studio_result answers a call with a result or an error', () async {
+    final conn = _Conn();
+    final c = FrameClient(conn);
+    const task = 'wy/s/downstream/agent/tasks/t-1';
+    await c.agentStudioResult(task, id: 3, instance: 'i', answer: AgentStudioAnswer.result(Value.from({'ok': true})));
+    expect(conn.sent.last.args, Value.from({'id': 3, 'instance': 'i', 'result': {'ok': true}}));
+    await c.agentStudioResult(task,
+        id: 4, instance: 'i', answer: const AgentStudioAnswer.error(code: 'closed', message: 'locked'));
+    expect(
+        conn.sent.last.args,
+        Value.from({
+          'id': 4,
+          'instance': 'i',
+          'error': {'code': 'closed', 'message': 'locked'},
+        }));
+    await c.close();
+  });
+
+  test('a call for Studio: its id in the value, its input in the record', () {
+    expect(
+        AgentTaskValue.fromValue(Value.from({'state': 'planning', 'step': 0, 'of': 0, 'studio': 3})).studio, 3);
+    // the shapes both sides test (contracts/studio/calls.json)
+    final contract =
+        jsonDecode(File('../../contracts/studio/calls.json').readAsStringSync()) as Map<String, Object?>;
+    final calls = [
+      for (final c in contract['studio_calls']! as List<Object?>) AgentStudioCall.fromValue(Value.from(c)),
+    ];
+    expect([for (final c in calls) (c.id, c.op, c.bytes, c.done)], [(3, 'read', 0, false), (4, 'draft', 18211, false)]);
+    expect(calls.first.args, Value.from({'project': 'boilers', 'page': 'main'}));
+    expect(calls.last.args, isNull);
+  });
   });
 }
