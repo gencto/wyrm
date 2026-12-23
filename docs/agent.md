@@ -48,7 +48,8 @@ A plan is `{"steps": [...]}`, run in order. A step is one of:
   again;
 - `{"set": <key>, "value": …}`;
 - `{"deploy": "wy/<site>/dataflows", "def": {…}}`: deploys a flow one version above the one
-  that runs (the gateway signs the proofs of its targets with your rights);
+  that runs (the gateway signs the proofs of its targets with your rights). The key is the
+  flow engine of one site, exactly; any other key is refused when the plan is read;
 - `{"wait": <key>, "timeout_s": N}`: waits until the node exists;
 - `{"expect": <key>, "equals": …}` or `"min"`/`"max"` or `"changes": true`, with
   `timeout_s`: waits until the value passes;

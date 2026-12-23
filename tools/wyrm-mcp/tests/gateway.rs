@@ -16,6 +16,7 @@ use rmcp::service::RunningService;
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::{json, Value as Json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -92,6 +93,48 @@ impl Link for Plant {
     }
 }
 
+/// `validate {def}` and `deploy {def}` at write level on the root, each run counted: a site's
+/// flow engine, or a link that happens to have actions of these names.
+struct Counts {
+    runs: Arc<AtomicUsize>,
+}
+
+impl Link for Counts {
+    const NAME: &'static str = "counts";
+    const VERSION: &'static str = "0.0.0";
+    type Config = Arc<AtomicUsize>;
+
+    async fn start(runs: Self::Config, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
+        for action in ["validate", "deploy"] {
+            ctx.declare_action(
+                "",
+                action,
+                ActionMeta::new()
+                    .param("def", ParamMeta::of(TypeCode::Map).required(true))
+                    // the gateway adds them to a deploy (ADR 0008)
+                    .param("proofs", ParamMeta::of(TypeCode::Map))
+                    .result(ActionResult::Type(TypeCode::Map))
+                    .level(Perm::Write),
+            )
+            .await?;
+        }
+        Ok(Self { runs })
+    }
+
+    async fn on_invoke(
+        &mut self,
+        _path: &str,
+        _action: &str,
+        _args: Value,
+        _who: &Caller,
+        out: wyrm_link_sdk::ReplySink,
+    ) -> wyrm_link_sdk::Result<()> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        out.reply(Value::Map([("ok".to_owned(), Value::Bool(true))].into()))
+            .await
+    }
+}
+
 #[derive(Clone, Default)]
 struct TestClient;
 
@@ -103,6 +146,7 @@ impl ClientHandler for TestClient {
 
 struct Env {
     gw: Arc<Gateway>,
+    session: zenoh::Session,
     url: String,
     ca: PathBuf,
     stop: Option<oneshot::Sender<()>>,
@@ -154,7 +198,7 @@ impl Env {
             .await
             .unwrap();
         let (stop, rx) = oneshot::channel::<()>();
-        tokio::spawn(gw.clone().serve(session, async {
+        tokio::spawn(gw.clone().serve(session.clone(), async {
             let _ = rx.await;
         }));
         let addr = tokio::time::timeout(Duration::from_secs(5), gw.local_addr())
@@ -162,6 +206,7 @@ impl Env {
             .unwrap();
         Self {
             gw,
+            session,
             url: format!("https://localhost:{}", addr.port()),
             ca,
             stop: Some(stop),
@@ -506,5 +551,148 @@ async fn a_large_file_argument_goes_by_http() {
     // the connector's socket still works
     let (e, me) = call(&mcp, "whoami", json!({})).await;
     assert!(!e, "{me}");
+    env.stop().await;
+}
+
+/// A check runs nothing but `validate` of a flow engine: the tools and a plan's `deploy` step
+/// refuse every other target before a request is sent, dry run or not, and take the engine of a
+/// site below.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flow_goes_to_a_flow_engine_only() {
+    let env = Env::start("engine").await;
+    env.gw.set_downstream_sites(vec!["edge".into()]);
+    let spawn = |site: &str, link: &str, root: Option<String>| {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let mut cfg = LinkConfig::new(site, link);
+        cfg.admin_keys = vec![env.gw.verifying_key()];
+        cfg.root = root;
+        let session = env.session.clone();
+        async move {
+            let link = wyrm_link_sdk::spawn::<Counts>(session, cfg, runs.clone())
+                .await
+                .unwrap();
+            (link, runs)
+        }
+    };
+    let (trap, trapped) = spawn(SITE, "trap", None).await;
+    let (engine, ran) = spawn("edge", "dataflows", Some("wy/edge/dataflows".into())).await;
+    let mcp = env.mcp("eng", "engineer password", false, true).await;
+    let def = json!({ "id": "f", "nodes": {}, "edges": [] });
+
+    // the link's `validate` is there to be run: the refusals below are the connector's
+    let args = json!({ "path": "downstream/trap", "action": "validate", "args": { "def": def }, "dry_run": false });
+    let (e, r) = call(&mcp, "action_invoke", args).await;
+    assert!(!e, "{r}");
+    assert_eq!(trapped.swap(0, Ordering::SeqCst), 1);
+
+    for (short, full) in [
+        ("downstream/trap", format!("wy/{SITE}/downstream/trap")),
+        ("storage", format!("wy/{SITE}/storage")),
+        ("dataflows/f", format!("wy/{SITE}/dataflows/f")),
+        ("wy/*/dataflows", "wy/*/dataflows".into()),
+        ("wy/**", "wy/**".into()),
+    ] {
+        for target in [short, full.as_str()] {
+            for (tool, args) in [
+                ("flow_check", json!({ "def": def, "dataflows": target })),
+                ("flow_deploy", json!({ "def": def, "dataflows": target })),
+                (
+                    "flow_deploy",
+                    json!({ "def": def, "dataflows": target, "dry_run": false }),
+                ),
+            ] {
+                let (e, r) = call(&mcp, tool, args).await;
+                assert!(e, "{tool} {target}: {r}");
+            }
+        }
+        let plan = json!({ "steps": [{ "deploy": full, "def": def }] });
+        for (tool, args) in [
+            ("plan_check", json!({ "plan": plan })),
+            ("plan_run", json!({ "plan": plan })),
+            ("plan_run", json!({ "plan": plan, "apply": true })),
+        ] {
+            let (e, r) = call(&mcp, tool, args).await;
+            assert!(
+                e && r.as_str().unwrap().contains("not a flow engine"),
+                "{tool} {full}: {r}"
+            );
+        }
+    }
+    assert_eq!(trapped.load(Ordering::SeqCst), 0);
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+
+    // the engine of a site below: one `validate` per check, then `validate` + `deploy`
+    let below = "wy/edge/dataflows";
+    let (e, r) = call(
+        &mcp,
+        "flow_check",
+        json!({ "def": def, "dataflows": below }),
+    )
+    .await;
+    assert!(!e && r["check"]["check"] == json!("ok"), "{r}");
+    let plan = json!({ "steps": [{ "deploy": below, "def": def }] });
+    let (e, r) = call(&mcp, "plan_check", json!({ "plan": plan })).await;
+    assert!(!e && r["checked"] == json!(true), "{r}");
+    assert_eq!(ran.swap(0, Ordering::SeqCst), 2);
+    let (e, r) = call(
+        &mcp,
+        "flow_deploy",
+        json!({ "def": def, "dataflows": below, "dry_run": false }),
+    )
+    .await;
+    assert!(!e && r["done"] == json!("ok"), "{r}");
+    assert_eq!(ran.load(Ordering::SeqCst), 2);
+
+    trap.stop().await;
+    engine.stop().await;
+    env.stop().await;
+}
+
+/// A link built before spec 05 0.2.33 would run an action asked with `?check`; its root does not
+/// say `attr.check`, so a dry run sends it no action query at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_link_is_not_asked_to_check() {
+    let env = Env::start("older").await;
+    let root = format!("wy/{SITE}/downstream/older");
+    let acts = Arc::new(AtomicUsize::new(0));
+    let seen = acts.clone();
+    let _older = env
+        .session
+        .declare_queryable(format!("{root}/**"))
+        .callback(move |q| {
+            let key = q.key_expr().as_str().to_owned();
+            if key.contains("/~act/") {
+                seen.fetch_add(1, Ordering::SeqCst);
+            } else if key.ends_with("/~meta") {
+                let meta = NodeMeta {
+                    actions: Some(
+                        [("reset".to_owned(), ActionMeta::new().level(Perm::Write))].into(),
+                    ),
+                    ..NodeMeta::folder()
+                };
+                let bytes = wyrm_core::codec::to_vec(&meta).unwrap();
+                let att = wyrm_core::Attachment::with_status(wyrm_core::Status::Ok);
+                let att = wyrm_core::codec::to_vec(&att).unwrap();
+                let _ = zenoh::Wait::wait(q.reply(key, bytes).attachment(att));
+            }
+        })
+        .await
+        .unwrap();
+    let mcp = env.mcp("claude", "operator password", false, false).await;
+
+    let (e, d) = call(
+        &mcp,
+        "action_invoke",
+        json!({ "path": "downstream/older", "action": "reset", "args": {} }),
+    )
+    .await;
+    assert!(!e, "{d}");
+    let said = d["checked_by_link"].as_str().unwrap();
+    assert!(said.contains("not offered by this link"), "{d}");
+    let plan = json!([{ "invoke": root, "action": "reset", "args": {} }]);
+    let (e, d) = call(&mcp, "plan_check", json!({ "plan": plan })).await;
+    assert!(!e && d["checked"] == json!(true), "{d}");
+    assert_eq!(d["steps"][0]["checked_by_link"], Json::Null, "{d}");
+    assert_eq!(acts.load(Ordering::SeqCst), 0);
     env.stop().await;
 }

@@ -12,7 +12,7 @@
 //! The session is opened lazily and opened again when the gateway closes it (expiry, a role
 //! change that revokes it, a broker rebuild); the password stays in memory only.
 
-use crate::gw::{self, LinkCheck, Step, Verdict};
+use crate::gw::{self, FlowEngine, LinkCheck, Step, Verdict};
 use crate::json::{json_to_value, value_to_json};
 use crate::spec;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -304,7 +304,7 @@ pub struct InvokeParams {
 pub struct FlowParams {
     /// The flow definition (spec 06): `{id, nodes, edges, …}`.
     pub def: Json,
-    /// The site's flow engine, default `wy/<this site>/dataflows`.
+    /// The site's flow engine, exactly `wy/<site>/dataflows`; default this site's.
     pub dataflows: Option<String>,
     /// Only validate (default true); a deploy sets the version one above the running one.
     #[serde(default = "yes")]
@@ -315,7 +315,7 @@ pub struct FlowParams {
 pub struct FlowCheckParams {
     /// The flow definition (spec 06): `{id, nodes, edges, …}`.
     pub def: Json,
-    /// The site's flow engine, default `wy/<this site>/dataflows`.
+    /// The site's flow engine, exactly `wy/<site>/dataflows`; default this site's.
     pub dataflows: Option<String>,
 }
 
@@ -599,23 +599,23 @@ impl GatewayMcp {
     async fn do_flow(&self, ext: &Extensions, p: FlowParams) -> Out {
         let sess = self.live(ext).await?;
         let (c, me) = (sess.conn.clone(), sess.me.clone());
-        let dataflows = full_key(
+        let engine = FlowEngine::parse(&full_key(
             &me.site,
             p.dataflows.as_deref().unwrap_or("dataflows"),
             false,
-        )?;
+        )?)?;
         let step = Step::Deploy {
-            dataflows: dataflows.clone(),
+            engine: engine.clone(),
             def: p.def,
         };
         let check = gw::checked_step(&c, &step).await;
         if p.dry_run || check.verdict == Verdict::Error {
-            let gate = self.gate(&sess, &dataflows, Perm::Config).err();
+            let gate = self.gate(&sess, engine.key(), Perm::Config).err();
             return Ok(
                 json!({ "dry_run": true, "check": check.into_json(), "refused_by_connector": gate }),
             );
         }
-        self.gate(&sess, &dataflows, Perm::Config)?;
+        self.gate(&sess, engine.key(), Perm::Config)?;
         Ok(gw::run_step(&c, &step).await?)
     }
 
@@ -639,7 +639,7 @@ impl GatewayMcp {
                 let (k, m) = meta(key.clone()).await?;
                 Some((k, crate::check::set_level(&m).unwrap_or(Perm::Config)))
             }
-            Step::Deploy { dataflows, .. } => Some((dataflows.clone(), Perm::Config)),
+            Step::Deploy { engine, .. } => Some((engine.key().to_owned(), Perm::Config)),
             Step::Wait { .. } | Step::Expect { .. } | Step::Sleep(_) => None,
         })
     }

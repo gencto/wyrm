@@ -2,7 +2,7 @@
 //! field; a field of the wrong type is refused with its name, never read as a default
 //! (docs/rust-rules.md rule 7). Names a step does not use are left.
 
-use crate::gw::{Step, Test};
+use crate::gw::{FlowEngine, Step, Test};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -105,7 +105,8 @@ fn step(s: &Json) -> Result<Step, PlanError> {
         let def = o.present("def").ok_or_else(|| bad("`def` is required"))?;
         flow_id(&def)?;
         return Ok(Step::Deploy {
-            dataflows: key(&o, "deploy", "wy/<site>/dataflows")?,
+            engine: FlowEngine::parse(&key(&o, "deploy", "wy/<site>/dataflows")?)
+                .map_err(|e| bad(format!("`deploy`: {e}")))?,
             def,
         });
     }
