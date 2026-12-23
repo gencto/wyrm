@@ -86,6 +86,34 @@ void main() {
       expect(lines[at + 2], const TraySeparator());
     });
 
+    test('shared views: the first line and the tooltip say so, each project '
+        'served is marked', () {
+      final lines = trayMenu(
+        signedIn: true,
+        sharing: TraySharing.network,
+        projects: const [
+          TrayProjectVm(id: 'plant', title: 'Plant · demo', shared: true),
+          TrayProjectVm(id: 'boiler', title: 'Boiler room'),
+        ],
+      );
+      expect(
+        lines.first,
+        const TrayItem(
+          label: 'Views are shared on the network',
+          enabled: false,
+        ),
+      );
+      expect(
+        _labels(lines),
+        containsAllInOrder(['Plant · demo (shared)', 'Boiler room']),
+      );
+      expect(
+        trayTooltip(TraySharing.here),
+        'WYRM Studio\nViews are shared on this computer',
+      );
+      expect(trayTooltip(), 'WYRM Studio');
+    });
+
     test('without a session only Open and Quit can be picked', () {
       final picked = [
         for (final i in trayMenu(

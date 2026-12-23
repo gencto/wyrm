@@ -21,7 +21,8 @@ import 'window.dart';
 /// Desktop does. A click shows the window; a right click opens the menu of
 /// [trayMenu]: the workspaces, the first projects kept (each opens its
 /// preview window) and *Quit*. The menu is built again when what it names
-/// changes: the session, the projects, the language.
+/// changes: the session, the projects, whether they are shared, the
+/// language.
 final class StudioTray {
   StudioTray._(this._store, this._previews, this._icon);
 
@@ -77,14 +78,18 @@ final class StudioTray {
   /// The menu in the language on screen.
   Future<void> _build(_Named named) async {
     await loadTrayWords(named.locale);
-    _icon.setTooltip(trayTooltip());
+    _icon.setTooltip(trayTooltip(named.sharing));
     final menu = na.Menu.create();
     if (menu == null) {
       return;
     }
     for (final line in trayMenu(
       signedIn: named.signedIn,
-      projects: [for (final p in named.projects) p.tray],
+      sharing: named.sharing,
+      projects: [
+        for (final p in named.projects)
+          p.trayOf(sharing: named.sharing != .off),
+      ],
     )) {
       switch (line) {
         case TraySeparator():
@@ -132,12 +137,14 @@ final class _Named extends Equatable {
     required this.signedIn,
     required this.projects,
     required this.locale,
+    required this.sharing,
   });
 
   factory _Named.of(AppState state) => _Named(
     signedIn: SelectSession(state).isAvailable,
     projects: SelectViews(state).firstProjects,
     locale: SelectLanguage(state).locale,
+    sharing: traySharingOf(state.views),
   );
 
   final bool signedIn;
@@ -146,6 +153,9 @@ final class _Named extends Equatable {
   /// The words of the menu follow the language on screen.
   final String locale;
 
+  /// Whether a browser can open one of the projects now.
+  final TraySharing sharing;
+
   @override
-  List<Object?> get props => [signedIn, projects, locale];
+  List<Object?> get props => [signedIn, projects, locale, sharing];
 }
