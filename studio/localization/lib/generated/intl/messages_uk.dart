@@ -538,13 +538,13 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m225(user, role) => "${user} (${role})";
 
   static String m226(key) =>
-      "Цей екран читає ${key}. Сесія для одного екрана не може його охопити. Скопіюй посилання та увійди на сторінці.";
+      "Цей екран читає ${key}. Сесія для одного екрана не може його охопити. Скопіюйте посилання та увійдіть на сторінці.";
 
   static String m227(count, most) =>
-      "Цей екран читає ${count} ключів. Сесія для одного екрана приймає щонайбільше ${most}. Скопіюй посилання та увійди на сторінці.";
+      "Цей екран читає ${count} ключів. Сесія для одного екрана приймає щонайбільше ${most}. Скопіюйте посилання та увійдіть на сторінці.";
 
   static String m228(name) =>
-      "Gateway не підтверджує сервер перегляду за адресою ${name}. Він відхиляє власні імена та адреси, а також імена, які не є іменами комп\'ютера. Прибери це ім\'я або вкажи інше, яке веде на цей комп\'ютер.";
+      "Gateway не підтверджує сервер перегляду за адресою ${name}. Він відхиляє власні імена та адреси, а також імена, які не є іменами комп\'ютера. Приберіть це ім\'я або вкажіть інше, яке веде на цей комп\'ютер.";
 
   static String m229(s) => "кожні ${s} с";
 
@@ -1679,10 +1679,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Змінити або видалити запис може лише адміністратор ${site}.";
 
   static String m711(date) =>
-      "Сертифікат закінчився ${date}. Інші комп\'ютери отримують сертифікат, який Studio створила сама. Зареєструй цей комп\'ютер знову.";
+      "Сертифікат закінчився ${date}. Інші комп\'ютери отримують сертифікат, який Studio створила сама. Зареєструйте цей комп\'ютер знову.";
 
   static String m712(name, date) =>
-      "Gateway більше не приймає ${name}, тому не поновлює сертифікат. Він діє до ${date}. Зареєструй цей комп\'ютер знову без цього імені.";
+      "Gateway більше не приймає ${name}, тому не поновлює сертифікат. Він діє до ${date}. Зареєструйте цей комп\'ютер знову без цього імені.";
 
   static String m713(name) =>
       "${name} не є адресою IPv4 або ім\'ям комп\'ютера.";
@@ -1690,13 +1690,13 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m714(most) => "Щонайбільше ${most} імен.";
 
   static String m715(port) =>
-      "Інші комп\'ютери відкривають екрани за цими іменами та адресами на порту ${port}. Сертифікат діє для них. Пізніше їх змінити не можна: зміна створює новий запис. Розділяй їх комами.";
+      "Інші комп\'ютери відкривають екрани за цими іменами та адресами на порту ${port}. Сертифікат діє для них. Пізніше їх змінити не можна: зміна створює новий запис. Розділяйте їх комами.";
 
   static String m716(site) =>
       "Що gateway сайту ${site} знає про цей комп\'ютер як сервер екранів.";
 
   static String m717(port, was) =>
-      "Екрани використовують порт ${port}, а в записі порт ${was}. Вхід через компанію не повертається до екранів. Поверни порт ${was} або зареєструй цей комп\'ютер знову.";
+      "Екрани використовують порт ${port}, а в записі порт ${was}. Вхід через компанію не повертається до екранів. Поверніть порт ${was} або зареєструйте цей комп\'ютер знову.";
 
   static String m718(keys) => "${keys} зберігає · Esc відкидає зміни";
 
@@ -1750,7 +1750,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m738(part) => "${part} немає в каталозі";
 
   static String m739(actions) =>
-      "Браузер отримає сесію лише для цього екрана. Ці дії потребують прав повного входу, тому там їх буде відхилено:\n${actions}\nЩоб виконувати їх, скопіюй посилання та увійди на сторінці.";
+      "Браузер отримає сесію лише для цього екрана. Ці дії потребують прав повного входу, тому там їх буде відхилено:\n${actions}\nЩоб виконувати їх, скопіюйте посилання та увійдіть на сторінці.";
 
   static String m740(count) => "і ще ${count}";
 
@@ -3119,7 +3119,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "errFileNotReadBecause": m200,
     "errFlowDefInvalid": m201,
     "errGatewaySilent": MessageLookupByLibrary.simpleMessage(
-      "Gateway не відповів, що він підтримує. Нічого не надіслано. Повтори спробу.",
+      "Gateway не відповів, що він підтримує. Нічого не надіслано. Повторіть спробу.",
     ),
     "errKindBroker": MessageLookupByLibrary.simpleMessage("брокер"),
     "errKindBusy": MessageLookupByLibrary.simpleMessage("зайнято"),
@@ -3258,15 +3258,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "errUserRole": m225,
     "errViewKeyTooWide": m226,
     "errViewReadsNothing": MessageLookupByLibrary.simpleMessage(
-      "Цей екран нічого не читає з сайту, тому окрему сесію для нього створити неможливо. Скопіюй посилання та увійди на сторінці.",
+      "Цей екран нічого не читає з сайту, тому окрему сесію для нього створити неможливо. Скопіюйте посилання та увійдіть на сторінці.",
     ),
     "errViewSessionOnly": MessageLookupByLibrary.simpleMessage(
-      "Ця сторінка має сесію лише для цього екрана. Щоб виконати дію, скопіюй посилання у Studio та увійди на сторінці.",
+      "Ця сторінка має сесію лише для цього екрана. Щоб виконати дію, скопіюйте посилання у Studio та увійдіть на сторінці.",
     ),
     "errViewTooManyKeys": m227,
     "errViewerNameRefused": m228,
     "errViewerTooMany": MessageLookupByLibrary.simpleMessage(
-      "Gateway вже має 32 сервери перегляду. Видали той, що не використовується.",
+      "Gateway вже має 32 сервери перегляду. Видаліть той, що не використовується.",
     ),
     "errWhatYouCanDo": MessageLookupByLibrary.simpleMessage("Що можна зробити"),
     "errWriteNote": MessageLookupByLibrary.simpleMessage(
@@ -6798,7 +6798,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerServerAskAdmin": m709,
     "viewerServerCa": MessageLookupByLibrary.simpleMessage("CA, SHA-256"),
     "viewerServerCaNote": MessageLookupByLibrary.simpleMessage(
-      "Встанови сертифікат CA на комп\'ютерах глядачів і порівняй там його SHA-256. Тоді їхні браузери відкривають екрани без попереджень. Studio сама поновлює сертифікат цього комп\'ютера, доки хтось увійшов.",
+      "Установіть сертифікат CA на комп\'ютерах глядачів і порівняйте там його SHA-256. Тоді їхні браузери відкривають екрани без попереджень. Studio сама поновлює сертифікат цього комп\'ютера, доки хтось увійшов.",
     ),
     "viewerServerChangeAdmin": m710,
     "viewerServerDisable": MessageLookupByLibrary.simpleMessage("Вимкнути"),
@@ -6814,7 +6814,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Gateway знає цей комп\'ютер. Зараз екрани не відкрито для мережі.",
     ),
     "viewerServerMoved": MessageLookupByLibrary.simpleMessage(
-      "Тепер цей комп\'ютер має інші адреси, ніж у записі. Зареєструй його знову з його адресами.",
+      "Тепер цей комп\'ютер має інші адреси, ніж у записі. Зареєструйте його знову з його адресами.",
     ),
     "viewerServerName": MessageLookupByLibrary.simpleMessage("Назва"),
     "viewerServerNameRefused": m712,
@@ -6824,13 +6824,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerServerNamesBad": m713,
     "viewerServerNamesMany": m714,
     "viewerServerNamesNone": MessageLookupByLibrary.simpleMessage(
-      "Вкажи щонайменше одну адресу або ім\'я цього комп\'ютера.",
+      "Вкажіть щонайменше одну адресу або ім\'я цього комп\'ютера.",
     ),
     "viewerServerNamesNote": m715,
     "viewerServerNote": m716,
     "viewerServerPortMoved": m717,
     "viewerServerRefused": MessageLookupByLibrary.simpleMessage(
-      "Gateway більше не має цього запису, або його там вимкнено. Інші комп\'ютери отримують сертифікат, який Studio створила сама. Зареєструй цей комп\'ютер знову.",
+      "Gateway більше не має цього запису, або його там вимкнено. Інші комп\'ютери отримують сертифікат, який Studio створила сама. Зареєструйте цей комп\'ютер знову.",
     ),
     "viewerServerRegister": MessageLookupByLibrary.simpleMessage(
       "Зареєструвати",
@@ -6856,13 +6856,13 @@ class MessageLookup extends MessageLookupByLibrary {
       "Ця сесія завершилася",
     ),
     "viewerSessionEndedNote": MessageLookupByLibrary.simpleMessage(
-      "Відкрий екран зі Studio ще раз або увійди тут.",
+      "Відкрийте екран зі Studio ще раз або увійдіть тут.",
     ),
     "viewerSsoFailed": MessageLookupByLibrary.simpleMessage(
-      "Вхід не вдався. Повтори спробу.",
+      "Вхід не вдався. Повторіть спробу.",
     ),
     "viewerSsoReturn": MessageLookupByLibrary.simpleMessage(
-      "Gateway зараз не приймає корпоративний вхід на цій сторінці. Увійди з паролем або звернися до адміністратора.",
+      "Gateway зараз не приймає корпоративний вхід на цій сторінці. Увійдіть з паролем або зверніться до адміністратора.",
     ),
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("Як таблиця"),
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Текст"),
@@ -6930,7 +6930,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewsActShareNetworkOn": m719,
     "viewsActShareNetworkSite": MessageLookupByLibrary.simpleMessage(
-      "Інші комп\'ютери відкривають екрани через HTTPS із сертифікатом сайту. Комп\'ютер, що довіряє CA сайту, не показує попереджень: дивись «Сервер перегляду».",
+      "Інші комп\'ютери відкривають екрани через HTTPS із сертифікатом сайту. Комп\'ютер, що довіряє CA сайту, не показує попереджень: дивіться «Сервер перегляду».",
     ),
     "viewsActShareNetworkStop": MessageLookupByLibrary.simpleMessage(
       "Лише цей комп\'ютер",

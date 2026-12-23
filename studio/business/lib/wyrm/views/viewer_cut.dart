@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_project_content.dart';
 
@@ -146,7 +148,7 @@ bool _taken(String key) {
   final parts = key.split('/');
   return parts.length >= 3 &&
       parts.first == 'wy' &&
-      key.codeUnits.length <= viewerCutKeyBytes - '/**'.length &&
+      utf8.encode(key).length <= viewerCutKeyBytes - '/**'.length &&
       parts.every(
         (p) =>
             p.isNotEmpty &&

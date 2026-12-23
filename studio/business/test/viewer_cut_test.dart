@@ -93,6 +93,12 @@ ViewProjectContent _project(
   }.lock,
 );
 
+/// Studio locked, and nothing else.
+class _Lock extends ReduxAction<AppState> {
+  @override
+  AppState reduce() => state.copyWith.device(locked: true);
+}
+
 void main() {
   group('what a session for one project reaches', () {
     test('a value and the target of an action are their nodes, a list and a '
@@ -142,6 +148,11 @@ void main() {
           reason: key,
         );
       }
+    });
+
+    test('a key is measured in bytes', () {
+      final key = 'wy/s/storage/${'ї' * 300}';
+      expect(viewerCutOf(_project([_button('b', key)])).tooWide, key);
     });
 
     test('the actions that need the rights of a full log-in are named, also '
@@ -308,7 +319,27 @@ void main() {
       expect(browser.opened, isEmpty);
     });
 
-    test('a project that reads nothing, or too much, is said', () async {
+    test('a gateway without these sessions is asked for none, and nothing is '
+        'said', () async {
+      await shared([_value('t', '/wy/central/storage/a')]);
+      login.info_ = const GatewayInfo(
+        site: 'central',
+        version: '0.4.0',
+        tls: true,
+      );
+      expect(await open(), isNull);
+      expect(viewers().cuts, isEmpty);
+    });
+
+    test('Studio locked meanwhile: the session goes nowhere', () async {
+      await shared([_value('t', '/wy/central/storage/a')]);
+      store.dispatchSync(_Lock());
+      expect(await open(), isNull);
+      expect(viewers().cuts, hasLength(1));
+      expect(browser.opened, isEmpty);
+    });
+
+    test('a project that reads nothing is said', () async {
       await shared([
         {'id': 't', 'component': 'Text', 'text': 'Hello'},
       ]);
@@ -316,7 +347,6 @@ void main() {
         (await open() as StudioException?)?.error.hint,
         const ErrorHint.viewReadsNothing(),
       );
-      await store.dispatchAndWait(PublishViewProjectAction('boiler'));
       expect(viewers().cuts, isEmpty);
       expect(browser.opened, isEmpty);
     });

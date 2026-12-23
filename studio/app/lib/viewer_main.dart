@@ -47,6 +47,18 @@ final _log = Logger('studio.viewer');
 /// action goes through the gateway with the viewer's own rights.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final page = Uri.base;
+  final landing = ViewerLanding.of(
+    page,
+    kept: ViewerSignIn.of(readViewerKeep(.signIn)),
+  );
+  // A one-time code of the address (Studio's, or of a company sign-in)
+  // leaves it and the browser's history before anything is asked.
+  if (landing.project case final id? when page.hasFragment || page.hasQuery) {
+    showViewerPath(viewerProjectPath(id));
+  } else if (page.path == viewerSsoPath) {
+    showViewerPath(viewerSsoPath);
+  }
   final store = newPreviewStore(
     await Environment.prod(),
     prompts: devicePrompts,
@@ -58,24 +70,12 @@ Future<void> main() async {
     ),
   );
   await (store.dependencies! as AppDependencies).warmUp();
-  final landing = ViewerLanding.of(
-    Uri.base,
-    kept: ViewerSignIn.of(readViewerKeep(.signIn)),
-  );
-  // A one-time code of the address (Studio's, or of a company sign-in)
-  // leaves it and the browser's history before anything is asked.
-  if (landing.project case final id?
-      when Uri.base.hasFragment || Uri.base.hasQuery) {
-    showViewerPath(viewerProjectPath(id));
-  } else if (Uri.base.path == viewerSsoPath) {
-    showViewerPath(viewerSsoPath);
-  }
   runApp(
     StoreProvider(
       store: store,
       child: ViewerApp(
         store: store,
-        host: ViewerHost(Uri.base),
+        host: ViewerHost(page),
         landing: landing,
       ),
     ),
