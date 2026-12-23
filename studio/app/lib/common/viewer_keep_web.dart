@@ -1,23 +1,24 @@
 import 'package:web/web.dart' as web;
 
-/// The key of the viewer's session in the tab's storage.
-const _key = 'wyrm.viewer.session';
+import 'viewer_keep_slot.dart';
 
-/// Where the viewer keeps its session over a reload of the page: the
-/// storage of this tab (`sessionStorage`), gone when the tab closes and
-/// not shared with another tab or origin. The page's origin serves the
-/// viewer alone (Studio's server), so no other script reads it.
-String? readViewerKeep() => web.window.sessionStorage.getItem(_key);
+/// Where the viewer keeps its session over a reload of the page, and a
+/// sign-in over its redirect: the storage of this tab (`sessionStorage`),
+/// gone when the tab closes and not shared with another tab or origin. The
+/// page's origin serves the viewer alone (Studio's server), so no other
+/// script reads it.
+String? readViewerKeep(ViewerKeepSlot slot) =>
+    web.window.sessionStorage.getItem(slot.key);
 
-/// Keeps [text]; null forgets it.
-void writeViewerKeep(String? text) => text == null
-    ? web.window.sessionStorage.removeItem(_key)
-    : web.window.sessionStorage.setItem(_key, text);
+/// Keeps [text] in [slot]; null forgets it.
+void writeViewerKeep(ViewerKeepSlot slot, String? text) => text == null
+    ? web.window.sessionStorage.removeItem(slot.key)
+    : web.window.sessionStorage.setItem(slot.key, text);
 
-/// Takes the fragment out of the address the browser shows and out of
-/// this entry of its history: a one-time code does not stay there.
-void dropViewerFragment() => web.window.history.replaceState(
-  null,
-  '',
-  web.window.location.pathname + web.window.location.search,
-);
+/// Shows [path] as the page's address, in place of this entry of its
+/// history: a one-time code does not stay there.
+void showViewerPath(String path) =>
+    web.window.history.replaceState(null, '', path);
+
+/// Leaves the page for [url].
+void leaveViewerFor(Uri url) => web.window.location.assign('$url');

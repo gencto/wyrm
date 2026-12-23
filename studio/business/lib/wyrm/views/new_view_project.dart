@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+/// The names below `/viewer/` that are the viewer's own, so no project is
+/// served there: its data (`api`) and the return of a sign-in (`sso`).
+const viewerOwnPaths = {'api', 'sso'};
+
 /// The id of a new project named [title]: lower case letters, digits and
 /// `-` (1–64), not one of [taken] (`pump-station`, then `pump-station-2`).
 /// Null when the name gives no id.
@@ -12,7 +16,7 @@ String? newViewProjectId(String title, Set<String> taken) {
     return null;
   }
   final base = words.length > 60 ? words.substring(0, 60) : words;
-  if (!taken.contains(base)) {
+  if (!taken.contains(base) && !viewerOwnPaths.contains(base)) {
     return base;
   }
   for (var n = 2; ; n++) {
