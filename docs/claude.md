@@ -99,11 +99,11 @@ WYRM Studio has a server of its own for Claude (ADR 0079): Claude reads its view
 2. Give the client a name and choose **Add client**. The token is shown once.
 3. Connect the client:
    - **Claude Desktop**: in Settings → Extensions → WYRM, fill in **WYRM Studio** (the address) and **Token of WYRM Studio**. Studio's tools (`studio_*`) appear beside the broker's.
-   - **Claude Code**, through `wyrm-mcp`. Set `WYRM_STUDIO_TOKEN` in the shell that starts Claude Code, or keep the token in a file with the mode 0600 and add `--studio-token-file <file>`:
+   - **Claude Code**, through `wyrm-mcp`. Set `WYRM_STUDIO_TOKEN` in the shell that starts Claude Code (`read -rs WYRM_STUDIO_TOKEN && export WYRM_STUDIO_TOKEN`, then paste the token and press Enter: it is not shown and not in the history), or keep the token in a file with the mode 0600 and add `--studio-token-file <file>`:
      ```bash
      claude mcp add wyrm-studio -- ~/.local/share/wyrm-mcp/server/wyrm-mcp --studio http://127.0.0.1:8481
      ```
-   - **Claude Code**, directly: the command that the dialog shows.
+   - **Claude Code**, directly: the command that the dialog shows. It names the variable `WYRM_STUDIO_TOKEN`, not the token; set the variable the same way in each terminal that starts Claude Code.
 
 `wyrm-mcp` asks Studio to prove itself and never sends the token. A client that connects directly sends the token to whatever listens on the port. CAUTION: on a computer with other users, connect through `wyrm-mcp`, or keep Studio open while the client runs.
 
@@ -130,6 +130,7 @@ WYRM Studio has a server of its own for Claude (ADR 0079): Claude reads its view
 
 | Message | Cause |
 |---|---|
+| `403` with no text, in a client that connects directly | The address has `localhost` in the place of `127.0.0.1`, `WYRM_STUDIO_TOKEN` is not set in the terminal of the client, or the client was removed. |
 | `WYRM Studio does not answer at …` | Studio is closed, its server is off, or it took another port (the dialog shows it). |
 | `… did not prove to be the WYRM Studio that gave this connector its token` | The client was removed, the token is another one, or another program has the port. Add a client again and put the new token into the settings. |
 
