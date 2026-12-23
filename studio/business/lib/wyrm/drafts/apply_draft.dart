@@ -4,6 +4,8 @@ import 'package:models/draft_applied.dart';
 import 'package:models/draft_change.dart';
 import 'package:models/draft_fault.dart';
 import 'package:models/draft_labels.dart';
+import 'package:models/draft_state.dart';
+import 'package:models/inbox_draft.dart';
 
 import '../decode/draft.dart';
 import '../decode/draft_texts.dart';
@@ -331,6 +333,33 @@ DraftLabels? labelsAcross(
     }
   }
   return null;
+}
+
+/// Whether [now] holds every text and the labels that [a] left: the write
+/// of the project that [a] stands for was made.
+bool leftBy(DraftApplied a, DraftProject? now) =>
+    now != null &&
+    now.labels == a.labels &&
+    a.after.entries.every(
+      (e) => switch (now.docs[e.key]) {
+        final text? => documentHash(text) == e.value,
+        null => false,
+      },
+    );
+
+/// The draft [d] as it stands over the project [now], when Accept did not
+/// end: a draft that waits and holds what it was about to write
+/// ([InboxDraft.applied]) was kept so right before its project was written.
+/// The project has it: it was accepted. It has not: it waits as before.
+/// Any other draft is as it is.
+InboxDraft settledOf(InboxDraft d, DraftProject? now) {
+  final applied = d.applied;
+  if (d.state != DraftState.waiting || applied == null) {
+    return d;
+  }
+  return leftBy(applied, now)
+      ? d.copyWith(state: DraftState.accepted)
+      : d.copyWith(applied: null);
 }
 
 /// Whether [now] is still what [a] made of nothing: Undo may remove it.

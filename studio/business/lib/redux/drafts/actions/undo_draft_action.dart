@@ -10,6 +10,7 @@ import '../../../wyrm/drafts/draft_shown.dart';
 import '../../../wyrm/views/view_projects.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../view_editor/actions/open_view_editor_action.dart';
 import '../../view_editor/actions/put_view_texts_action.dart';
 import '../../view_editor/actions/save_view_draft_action.dart';
 import 'draft_reads.dart';
@@ -106,6 +107,8 @@ class _UndoStored extends Action with Sequential, ReadsDraftBase {
             labels: storedLabelsOf(was!.labels),
           );
     done = true;
+    // a builder that was opening meanwhile read the draft's texts
+    await waitAllActionTypes([OpenViewEditorAction]);
     dispatchSync(
       PutDraftAction(
         _waiting(draft),
