@@ -4,12 +4,14 @@ import 'package:models/workspace.dart';
 
 import '../../../redux/app_state.dart';
 import '../../decode/mcp_args.dart';
+import '../own_drafts.dart';
 import '../project_texts.dart';
 import '../studio_host.dart';
 import '../studio_tool.dart';
 
-/// `studio_open`: shows a workspace, a node, a project or a flow in the
-/// main window. Refused while the person would lose something by it.
+/// `studio_open`: shows a workspace, a node, a project, a flow or a draft
+/// of this client in the main window. Refused while the person would lose
+/// something by it.
 final class OpenTool extends StudioTool {
   const OpenTool();
 
@@ -23,7 +25,8 @@ final class OpenTool extends StudioTool {
   String get description =>
       "Shows something in Studio's main window: a workspace, a node by its "
       'full key (`wy/<site>/…` of the site on screen), a view project '
-      '(with `page` for one of its pages), or a dataflow. Give one of them. '
+      '(with `page` for one of its pages), a dataflow, or a draft this client '
+      'proposed, by its id. Give one of them. '
       'Refused with `busy` while the person has unsaved changes or a dialog '
       'open: then ask the person.';
 
@@ -42,6 +45,7 @@ final class OpenTool extends StudioTool {
       'node': {'type': 'string', 'maxLength': 512},
       for (final name in const ['project', 'page', 'flow'])
         name: {'type': 'string', 'pattern': idPattern.pattern},
+      'draft': {'type': 'string', 'pattern': draftIdPattern.pattern},
     },
   };
 
@@ -79,6 +83,8 @@ final class OpenTool extends StudioTool {
         }
       case FlowPlace():
         _reach(call, .flows);
+      case InboxPlace(:final id):
+        call.ownDraft(id);
     }
     if (call.host.dialogOpen || holdsUnsaved(call.state)) {
       throw const ToolRefused(
@@ -100,13 +106,15 @@ final class OpenTool extends StudioTool {
       if (args.textOr('project', like: idPattern) case final id?)
         ProjectPlace(id, page: page),
       if (args.textOr('flow', like: idPattern) case final id?) FlowPlace(id),
+      if (args.textOr('draft', like: draftIdPattern) case final id?)
+        InboxPlace(id),
     ];
     if (places.length != 1 ||
         (page != null && places.single is! ProjectPlace)) {
       throw const ToolRefused(
         McpRefusal.invalid,
-        'Give one of `workspace`, `node`, `project` (with or without `page`) '
-        'and `flow`.',
+        'Give one of `workspace`, `node`, `project` (with or without `page`), '
+        '`flow` and `draft`.',
       );
     }
     return places.single;

@@ -2,12 +2,14 @@ import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/drafts/actions/select_draft_action.dart';
 import 'package:business/redux/views/actions/open_view_page_action.dart';
 import 'package:business/wyrm/decode/studio_contract.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:localization/localization.dart';
+import 'package:models/view_project_content.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
@@ -86,6 +88,12 @@ final class DesktopHost implements StudioHost {
   @override
   Future<void> open(StudioPlace place) async {
     showStudioWindow();
+    if (place case InboxPlace(:final id)
+        when appRouter.current.name == DraftsRoute.name) {
+      // on screen already: leaving the page would drop the pick
+      await _store.dispatchAndWait(SelectDraftAction(id));
+      return;
+    }
     _store.dispatchSync(GoAction.popUntilRoot());
     switch (place) {
       case WorkspacePlace(:final workspace):
@@ -101,6 +109,9 @@ final class DesktopHost implements StudioHost {
       case FlowPlace(:final id):
         _store.dispatchSync(GoAction.workspace(.flows));
         await _store.dispatchAndWait(GoAction.push(FlowEditorRoute(id: id)));
+      case InboxPlace(:final id):
+        await _store.dispatchAndWait(SelectDraftAction(id));
+        await _store.dispatchAndWait(GoAction.push(const DraftsRoute()));
     }
   }
 
@@ -110,14 +121,16 @@ final class DesktopHost implements StudioHost {
 
   @override
   Future<Uint8List?> picture(
-    String project,
+    ViewProjectContent project,
     String page,
-    ViewsDensity density,
-  ) => pictureOfPage(
+    ViewsDensity density, {
+    required bool network,
+  }) => pictureOfPage(
     _store.state,
     _store.dependencies! as AppDependencies,
     project,
     page,
     density,
+    network: network,
   );
 }

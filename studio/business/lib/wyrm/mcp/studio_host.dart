@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:models/json_value.dart';
+import 'package:models/view_project_content.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
 
@@ -33,13 +34,16 @@ abstract interface class StudioHost {
   /// Keeps the preview window of [project] in front, or lets it go.
   Future<void> keepInFront(String project, {required bool on});
 
-  /// The page [page] of [project] as a PNG drawn at [density], its longer
-  /// side at most [maxPictureSide]; null when there is no such page.
+  /// The page [page] of the texts [project] as a PNG drawn at [density], its
+  /// longer side at most [maxPictureSide]; null when there is no such page.
+  /// Without [network] nothing is loaded from an address the page names: a
+  /// page nobody accepted sends no request (ADR 0058).
   Future<Uint8List?> picture(
-    String project,
+    ViewProjectContent project,
     String page,
-    ViewsDensity density,
-  );
+    ViewsDensity density, {
+    required bool network,
+  });
 }
 
 /// The longest side of a picture, in pixels.
@@ -113,6 +117,13 @@ final class ProjectPlace extends StudioPlace {
 
   final String project;
   final String? page;
+}
+
+/// The draft [id] in the inbox.
+final class InboxPlace extends StudioPlace {
+  const InboxPlace(this.id);
+
+  final String id;
 }
 
 /// A dataflow in its editor.

@@ -10,6 +10,7 @@ import 'package:business/redux/studio_mcp/actions/set_studio_mcp_enabled_action.
 import 'package:business/redux/studio_mcp/actions/start_studio_mcp_action.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:models/json_value.dart';
+import 'package:models/view_project_content.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
 import 'package:storage/storage.dart';
@@ -22,6 +23,9 @@ final class FakeStudioHost implements StudioHost {
   final opened = <StudioPlace>[];
   final inFront = <String, bool>{};
   var pictures = 0;
+
+  /// The texts, the page and whether it may load, of the last [picture].
+  (ViewProjectContent, String, bool)? drawn;
 
   /// Runs inside [picture], before it answers.
   Future<void> Function()? whileDrawing;
@@ -68,11 +72,13 @@ final class FakeStudioHost implements StudioHost {
 
   @override
   Future<Uint8List?> picture(
-    String project,
+    ViewProjectContent project,
     String page,
-    ViewsDensity density,
-  ) async {
+    ViewsDensity density, {
+    required bool network,
+  }) async {
     pictures++;
+    drawn = (project, page, network);
     await whileDrawing?.call();
     return page == 'none' ? null : Uint8List.fromList([137, 80, 78, 71]);
   }
@@ -93,17 +99,28 @@ final class McpDesk {
     AppState? initial,
     bool loggedIn = true,
     DateTime Function()? clock,
+    FakeSession? session,
+    InMemoryKeyValueStorage? kept,
   }) async {
     // the tests' own block on sockets
     HttpOverrides.global = null;
-    final settings = InMemoryKeyValueStorage();
+    final settings = kept ?? InMemoryKeyValueStorage();
+    final host = FakeStudioHost();
+    final contract = await host.contract();
     final start = initial ?? AppState.initial();
     final store = fakeStore(
       initial: loggedIn ? start.copyWith.session(token: 'kept') : start,
       settings: settings,
       clock: clock,
+      // what the app hands its store (`run_env.dart`)
+      viewCatalog: {
+        for (final MapEntry(:key, :value) in contract.parts.entries)
+          key: value.raw,
+      },
     );
-    final host = FakeStudioHost();
+    if (session != null) {
+      await depsOf(store).attach(session);
+    }
     await store.dispatchAndWait(StartStudioMcpAction(host, port: 0));
     await store.dispatchAndWait(SetStudioMcpEnabledAction(on: true));
     final add = AddMcpClientAction('laptop');

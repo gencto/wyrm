@@ -15,6 +15,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_key_state.dart';
+import 'package:models/view_project_content.dart';
 import 'package:models/views_density.dart';
 import 'package:ui/artifacts/artifact_pane.dart';
 import 'package:ui/artifacts/artifact_port.dart';
@@ -26,21 +27,22 @@ import 'package:wyrm_client/wyrm_client.dart' show WyrmApi;
 
 import 'trend.dart';
 
-/// The page [page] of the kept project [project] as a PNG, drawn beside the
+/// The page [page] of the texts [project] as a PNG, drawn beside the
 /// windows (ADR 0079, `studio_screenshot`): nothing on screen changes, it
 /// works while the window is hidden, and nothing in it acts. Its values
-/// are read by a bridge of its own, with the rights of the session. Null
-/// when there is no such page.
+/// are read by a bridge of its own, with the rights of the session. Without
+/// [network] it loads nothing from an address it names. Null when there is
+/// no such page.
 Future<Uint8List?> pictureOfPage(
   AppState state,
   AppDependencies deps,
-  String project,
+  ViewProjectContent project,
   String page,
-  ViewsDensity density,
-) async {
-  final texts = await projectTexts(state, deps, project);
-  final def = texts == null ? null : manifestOf(texts)?.page(page);
-  final text = def == null ? null : texts?.docs[def.doc];
+  ViewsDensity density, {
+  required bool network,
+}) async {
+  final def = manifestOf(project)?.page(page);
+  final text = def == null ? null : project.docs[def.doc];
   if (def == null || text == null) {
     return null;
   }
@@ -75,11 +77,13 @@ Future<Uint8List?> pictureOfPage(
               data: values.data,
               density: drawn,
               format: trendFormat(),
+              network: network,
               onAction: (_) {},
             )
           : ViewScope(
               density: drawn,
               format: trendFormat(),
+              network: network,
               child: ArtifactPane(vm: ArtifactVm(file: html.file)),
             ),
     ),

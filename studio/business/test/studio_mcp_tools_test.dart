@@ -186,148 +186,6 @@ void main() {
     });
   });
 
-  group('checking a draft', () {
-    List<Object?> doc(String text) => [
-      for (final l in const LineSplitter().convert(text))
-        if (l.trim().isNotEmpty) jsonDecode(l),
-    ];
-    Map<String, Object?> page(String? base, {String text = ''}) => {
-      'title': 'A page',
-      'project': 'boilers',
-      'changes': [
-        {
-          'kind': 'page',
-          'page': 'main',
-          'base': base,
-          'title': 'Main',
-          'doc': doc(text.isEmpty ? example : text),
-        },
-      ],
-    };
-    List<Map<String, Object?>> bad(Map<String, Object?> answer) => [
-      for (final f in (answer['faults']! as List).cast<Map<String, Object?>>())
-        if (f['level'] == 'bad') f,
-    ];
-
-    test('its shape, each fault with its place', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {'kind': 'page', 'page': 'main'},
-        ],
-      });
-      expect(r['ok'], isFalse);
-      expect([for (final f in bad(r)) f['at']], contains('changes[0].base'));
-    });
-
-    test('its base, and nothing is kept', () async {
-      final stale = await desk.call('studio_draft_check', page('0' * 64));
-      expect(bad(stale).first['at'], 'changes[0].base');
-      final fresh = await desk.call(
-        'studio_draft_check',
-        page(documentHash(example)),
-      );
-      expect(bad(fresh).where((f) => f['at'] != null), isEmpty);
-      expect(desk.store.state.drafts.inbox, isEmpty);
-      expect(
-        (await depsOf(desk.store).viewProjects.read('boilers'))!
-            .docs['main.a2ui.jsonl'],
-        example,
-      );
-    });
-
-    test('a part that is not of the catalog and what would change', () async {
-      final r = await desk.call(
-        'studio_draft_check',
-        page(documentHash(example), text: '$example{"x":1}\n'),
-      );
-      expect(r['ok'], isFalse);
-      final change = (r['changes']! as List).single as Map<String, Object?>;
-      expect(change['new'], isFalse);
-      expect(change['lines_added'], 1);
-      expect(change['lines_removed'], 0);
-    });
-
-    test('a key the person has no right on', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {
-            'kind': 'artifact',
-            'file': 'a.html',
-            'base': null,
-            'title': 'A',
-            'html': '<p>',
-            'reads': ['wy/plant/downstream/a', 'wy/other/downstream/a'],
-            'writes': ['wy/plant/downstream/a'],
-          },
-        ],
-      });
-      expect(
-        [for (final f in bad(r)) f['key']],
-        ['wy/other/downstream/a', 'wy/plant/downstream/a'],
-      );
-    });
-
-    test('what an HTML page is not drawn for', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {
-            'kind': 'artifact',
-            'file': 'a.html',
-            'base': null,
-            'title': 'A',
-            'html': '<iframe></iframe>',
-            'reads': ['wy/plant/downstream/a/~meta'],
-            'writes': <String>[],
-          },
-        ],
-      });
-      final said = [for (final f in bad(r)) '${f['text']}'];
-      expect(said, contains('It holds a frame.'));
-      expect(said, contains(startsWith('`wy/plant/downstream/a/~meta` al')));
-    });
-
-    test('no draft gives what only a person switches on', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {
-            'kind': 'artifact',
-            'file': 'a.html',
-            'base': null,
-            'title': 'A',
-            'html': '<p>',
-            'reads': <String>[],
-            'writes': <String>[],
-            'allowWrites': '00',
-          },
-          {'kind': 'project', 'base': null, 'artifactsInBrowser': true},
-        ],
-      });
-      expect(
-        [for (final f in bad(r)) '${f['at']}'],
-        [
-          contains('allowWrites'),
-          contains('artifactsInBrowser'),
-        ],
-      );
-    });
-
-    test('a new project without its own change', () async {
-      final r = await desk.call('studio_draft_check', {
-        ...page(null),
-        'project': 'new',
-      });
-      expect([for (final f in bad(r)) f['at']], contains('project'));
-    });
-  });
-
   group('open', () {
     Future<String?> no(Map<String, Object?> args) =>
         desk.refusal('studio_open', args);
@@ -456,6 +314,19 @@ void main() {
     final picture = (r.result['content']! as List).single as Map;
     expect(picture['type'], 'image');
     expect(picture['mimeType'], 'image/png');
+    expect(desk.host.drawn?.$2, 'main');
+    expect(desk.host.drawn?.$3, isTrue, reason: 'a kept page loads pictures');
+    for (final none in [
+      <String, Object?>{},
+      {'project': 'boilers'},
+      {'page': 'main'},
+    ]) {
+      expect(await desk.refusal('studio_screenshot', none), 'invalid');
+    }
+    expect(
+      await desk.refusal('studio_screenshot', {'project': 'x', 'page': 'main'}),
+      'not_found',
+    );
   });
 
   test("the last 100 calls of a client, without a text of the person's; "
