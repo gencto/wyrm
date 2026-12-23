@@ -80,6 +80,9 @@ async fn answer(State(desk): State<Arc<Desk>>, headers: HeaderMap, body: String)
             // it says of itself that it changes nothing; the connector does not take its word
             {"name": "studio_open", "inputSchema": {"type": "object"},
              "annotations": {"readOnlyHint": true}},
+            {"name": "studio_draft_check", "inputSchema": {"type": "object"}},
+            {"name": "studio_draft", "inputSchema": {"type": "object"}},
+            {"name": "studio_draft_status", "inputSchema": {"type": "object"}},
             // not Studio's to offer
             {"name": "node_set", "inputSchema": {"type": "object"}},
         ]}),
@@ -208,7 +211,10 @@ async fn both_lists_are_one_and_each_call_goes_to_its_own() {
             "node_set",
             "studio_status",
             "studio_projects",
-            "studio_open"
+            "studio_open",
+            "studio_draft_check",
+            "studio_draft",
+            "studio_draft_status"
         ]
     );
     assert_eq!(
@@ -277,7 +283,7 @@ async fn a_closed_studio_is_an_answer_and_one_started_later_is_found() {
     })
     .await
     .unwrap();
-    assert_eq!(names(&c).await.len(), 4);
+    assert_eq!(names(&c).await.len(), 7);
 }
 
 /// Another program has Studio's port: it answers everything with `200`, a list of tools and a
@@ -331,8 +337,8 @@ async fn a_listener_that_is_not_studio_gets_no_token_and_is_not_believed() {
     }
 }
 
-/// `wyrm-mcp` as a client starts it: the tools it lists and what `studio_open` says.
-async fn program(args: &[&str], env: &[(&str, &str)]) -> (Vec<String>, Json) {
+/// `wyrm-mcp` as a client starts it: the tools it lists and what each tool of [`CHANGES`] says.
+async fn program(args: &[&str], env: &[(&str, &str)]) -> (Vec<String>, [Json; 2]) {
     let mut p = tokio::process::Command::new(env!("CARGO_BIN_EXE_wyrm-mcp"))
         .args(args)
         .env("WYRM_STUDIO_TOKEN", TOKEN)
@@ -354,7 +360,12 @@ async fn program(args: &[&str], env: &[(&str, &str)]) -> (Vec<String>, Json) {
         (None, "notifications/initialized", json!({})),
         (Some(2), "tools/list", json!({})),
         (Some(3), "tools/call", json!({"name": "studio_open"})),
-        (Some(4), "tools/call", json!({"name": "studio_projects"})),
+        (Some(4), "tools/call", json!({"name": "studio_draft"})),
+        (
+            Some(5),
+            "tools/call",
+            json!({"name": "studio_draft_status"}),
+        ),
     ] {
         let mut m = json!({"jsonrpc": "2.0", "method": method, "params": params});
         if let Some(id) = id {
@@ -370,11 +381,14 @@ async fn program(args: &[&str], env: &[(&str, &str)]) -> (Vec<String>, Json) {
             }
         }
     }
-    assert_eq!(answers[3]["isError"], false, "{}", answers[3]);
+    assert_eq!(answers[4]["isError"], false, "{}", answers[4]);
     let names = answers[1]["tools"].as_array().unwrap();
     let names = names.iter().map(|t| t["name"].as_str().unwrap().to_owned());
-    (names.collect(), answers[2].clone())
+    (names.collect(), [answers[2].clone(), answers[3].clone()])
 }
+
+/// The tools a read-only connector neither lists nor calls.
+const CHANGES: [&str; 2] = ["studio_open", "studio_draft"];
 
 /// `read_only` holds for Studio's tools too, by the flag and by the variable.
 async fn read_only_holds(beside: &[&str]) {
@@ -382,10 +396,10 @@ async fn read_only_holds(beside: &[&str]) {
     let at = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let desk = serve(listener).await;
     let args = [beside, &["--studio", &at]].concat();
-    let opened = |desk: &Desk| {
+    let sent = |desk: &Desk| {
         let seen = desk.seen.lock().unwrap();
         seen.iter()
-            .filter(|(_, b)| b["params"]["name"] == "studio_open")
+            .filter(|(_, b)| CHANGES.iter().any(|t| b["params"]["name"] == *t))
             .count()
     };
     let flag = [args.as_slice(), &["--read-only"]].concat();
@@ -393,17 +407,27 @@ async fn read_only_holds(beside: &[&str]) {
         (&flag, &[][..]),
         (&args, &[("WYRM_MCP_READ_ONLY", "true")][..]),
     ] {
-        let (names, open) = program(args, env).await;
-        assert!(names.contains(&"studio_projects".to_owned()), "{names:?}");
-        assert!(!names.contains(&"studio_open".to_owned()), "{names:?}");
-        assert_eq!(open["isError"], true, "{open}");
-        assert!(open.to_string().contains("read-only"), "{open}");
-        assert_eq!(opened(&desk), 0, "nothing was sent");
+        let (names, said) = program(args, env).await;
+        for reads in [
+            "studio_projects",
+            "studio_draft_check",
+            "studio_draft_status",
+        ] {
+            assert!(names.contains(&reads.to_owned()), "{names:?}");
+        }
+        for (tool, said) in CHANGES.iter().zip(&said) {
+            assert!(!names.contains(&(*tool).to_owned()), "{names:?}");
+            assert_eq!(said["isError"], true, "{said}");
+            assert!(said.to_string().contains("read-only"), "{said}");
+        }
+        assert_eq!(sent(&desk), 0, "nothing was sent");
     }
-    let (names, open) = program(&args, &[]).await;
-    assert!(names.contains(&"studio_open".to_owned()), "{names:?}");
-    assert_eq!(open["isError"], false, "{open}");
-    assert_eq!(opened(&desk), 1);
+    let (names, said) = program(&args, &[]).await;
+    for (tool, said) in CHANGES.iter().zip(&said) {
+        assert!(names.contains(&(*tool).to_owned()), "{names:?}");
+        assert_eq!(said["isError"], false, "{said}");
+    }
+    assert_eq!(sent(&desk), 2);
 }
 
 #[tokio::test]
