@@ -91,9 +91,15 @@ DraftShown? draftShownOf(AppState s) {
       d.base,
       entry,
       s.viewEditor.project,
+      s.viewEditor.manifest,
       s.viewEditor.docs,
       s.flowEditor.dirty,
-      s.site,
+      // Of the site only what the answer is made of (the root on screen
+      // and the gateway), each as the state holds it: the whole slice is
+      // a new object whenever the session says anything.
+      s.site.current,
+      s.site.name,
+      s.site.gateway,
     ],
     () => switch (draft.draft.changes.first) {
       final FlowDraftChange c => _flow(s, draft, c),
