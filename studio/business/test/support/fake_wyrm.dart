@@ -8,6 +8,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:business/wyrm/sso.dart';
+import 'package:business/wyrm/studio_calls.dart';
 import 'package:device_key/testing.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -1227,6 +1228,7 @@ Store<AppState> fakeStore({
   SsoReturnChannel? ssoReturn,
   SsoPkce Function()? newPkce,
   Duration accessRetry = Duration.zero,
+  StudioCalls? studioCalls,
   String? viewerRoot,
   Map<String, Object> viewCatalog = const {},
 }) => Store<AppState>(
@@ -1245,6 +1247,7 @@ Store<AppState> fakeStore({
     ssoChannel: ssoReturn ?? FakeSsoReturn(),
     newPkce: newPkce ?? SsoPkce.random,
     accessRetry: accessRetry,
+    studioCalls: studioCalls ?? StudioCalls(pause: Duration.zero),
     viewerRoot: viewerRoot,
     viewCatalog: viewCatalog,
   ),

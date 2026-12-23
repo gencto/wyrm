@@ -9,6 +9,7 @@ import 'package:models/answered_action.dart';
 import 'package:models/apply_refusal.dart';
 import 'package:models/approval_mode.dart';
 import 'package:models/approval_refusal.dart';
+import 'package:models/ask_field.dart';
 import 'package:models/assistant_panel.dart';
 import 'package:models/attention_item.dart';
 import 'package:models/audit_entry.dart';
@@ -92,6 +93,7 @@ import 'package:models/plan_step.dart';
 import 'package:models/preload_step.dart';
 import 'package:models/profile_info.dart';
 import 'package:models/quarantine_entry.dart';
+import 'package:models/refused_draft.dart';
 import 'package:models/requested_right.dart';
 import 'package:models/restore_check.dart';
 import 'package:models/restore_mode.dart';
@@ -208,6 +210,7 @@ import '../wyrm/mappers/agent_task_mapper.dart';
 import '../wyrm/mappers/flow_blocks.dart';
 import '../wyrm/mappers/live_overlay_mapper.dart';
 import '../wyrm/mappers/log_line_mapper.dart';
+import '../wyrm/mcp/studio_host.dart';
 import '../wyrm/rights.dart';
 import '../wyrm/session.dart';
 import '../wyrm/shell.dart';
@@ -641,6 +644,42 @@ extension AssistantScreen on Selectors {
     final id? => tasks.table[id],
     null => null,
   };
+
+  /// The drafts the assistant made in the task [id], the first one first.
+  List<InboxDraft> draftsOf(String id) => _draftsMade(assistant.agent, {id});
+
+  /// The drafts of the task [parent] of [agent] and of those it follows
+  /// that the person accepted or declined, the first one first.
+  List<InboxDraft> draftsDecided(String agent, String? parent) {
+    final chain = <String>{};
+    for (var id = parent; id != null && chain.add(id);) {
+      id = tasks.table[id]?.parent;
+    }
+    return [
+      for (final d in _draftsMade(agent, chain))
+        if (d.state != DraftState.waiting) d,
+    ];
+  }
+
+  List<InboxDraft> _draftsMade(String? agent, Set<String> of) => [
+    for (final d in drafts.inbox.reversed)
+      if (d.source case ChatDraftSource(:final link, :final task)
+          when link == agent && of.contains(task))
+        d,
+  ];
+
+  /// The id of the flow whose node is picked in Explorer while the
+  /// assistant is beside it.
+  String? get flowOnScreen {
+    final root = site.root;
+    final at = nodes.selectedNode;
+    if (!assistant.drawerShown || root == null || at == null) {
+      return null;
+    }
+    final flows = '$root/dataflows/';
+    final id = at.startsWith(flows) ? at.substring(flows.length) : '';
+    return id.isEmpty || id.contains('/') ? null : id;
+  }
 
   /// The tasks of the list, newest first: those under way, and those that
   /// ended.
@@ -3085,6 +3124,12 @@ extension type SelectTasks(AppState _state) {
 
   /// Returns events
   IMap<String, IList<TaskEvent>> get events => _state.tasks.events;
+
+  /// The last draft of a task, when Studio did not take it.
+  IMap<String, RefusedDraft> get refusedDrafts => _state.tasks.refusedDrafts;
+
+  /// What the assistant proposes to open, by task.
+  IMap<String, IList<StudioPlace>> get offers => _state.tasks.offers;
 }
 
 extension type SelectAssistant(AppState _state) {
@@ -3167,6 +3212,12 @@ extension type SelectAssistant(AppState _state) {
 
   /// Returns timelineAudit
   IList<AuditEntry> get timelineAudit => _state.assistant.timelineAudit;
+
+  /// The assistant may read the person's projects.
+  bool get readsProjects => _state.assistant.readsProjects;
+
+  /// What the agent's `ask` takes beyond the task.
+  ISet<AskField> get asks => _state.assistant.asks;
 }
 
 extension type SelectChanges(AppState _state) {
@@ -3464,7 +3515,7 @@ extension type SelectUpdates(AppState _state) {
   /// Returns acceptNew
   bool get acceptNew => _state.updates.acceptNew;
 
-  /// Returns asks
+  /// What the agent's `ask` takes beyond the task.
   String? get asks => _state.updates.asks;
 
   /// Returns message

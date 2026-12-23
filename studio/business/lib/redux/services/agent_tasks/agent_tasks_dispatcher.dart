@@ -32,6 +32,7 @@ class AgentTasksDispatcher implements AgentTasksServiceListener {
     int findings = 0,
     bool reviewing = false,
     String? replacedBy,
+    int? studio,
   }) => _store.dispatch(
     TaskStateHeardAction(
       id,
@@ -50,6 +51,7 @@ class AgentTasksDispatcher implements AgentTasksServiceListener {
       step: step,
       reviewing: reviewing,
       replacedBy: replacedBy,
+      studio: studio,
     ),
   );
 

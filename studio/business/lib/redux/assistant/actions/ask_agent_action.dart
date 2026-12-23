@@ -1,17 +1,26 @@
+import 'dart:convert';
+
 import 'package:async_redux/async_redux.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/agent_task.dart';
+import 'package:models/ask_field.dart';
+import 'package:models/draft_state.dart';
 import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
+import 'package:models/inbox_draft.dart';
 import 'package:models/task_event.dart';
 import 'package:models/task_event_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/decode/mcp_args.dart' show idPattern;
+import '../../../wyrm/decode/view_draft.dart' show viewCatalogId;
 import '../../../wyrm/failures.dart';
+import '../../../wyrm/studio_calls.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../tasks/actions/add_task_event_action.dart';
 import '../../tasks/actions/add_tasks_action.dart';
+import '../../tasks/actions/answer_studio_call_action.dart';
 import '../../tasks/actions/retrieve_task_record_action.dart';
 import '../../tasks/task_rows.dart';
 
@@ -27,6 +36,11 @@ import '../../tasks/task_rows.dart';
 /// context}`, ADR 0049 §9): the model gets the parent's ask, plan and
 /// results, and a parent that waits for approval or an answer is replaced
 /// by the new task.
+///
+/// To a link that takes it, the ask names this Studio ([_studio]), so the
+/// model may ask it for the person's projects and hand it drafts, and says
+/// what became of a draft of the tasks it follows ([_outcome]; ADR 0058,
+/// amendment 2, §3).
 class AskAgentAction extends Action with TaskRows, NonReentrant, WaitingAction {
   AskAgentAction({this.text, this.parent, this.context});
 
@@ -50,6 +64,9 @@ class AskAgentAction extends Action with TaskRows, NonReentrant, WaitingAction {
       return null;
     }
     String? id;
+    final outcome = _outcome(agent);
+    // the answer to a call, sent while the ask's own stream is open
+    Future<ActionStatus>? early;
     try {
       final keys = context ?? (text == null ? assistant.chips.toList() : []);
       await for (final r in deps.wyrm.agentAsk(
@@ -57,6 +74,15 @@ class AskAgentAction extends Action with TaskRows, NonReentrant, WaitingAction {
         ask,
         parent: parent,
         context: keys,
+        studio: _studio(),
+        draft: switch (outcome) {
+          final d? => AgentDraftOutcome(
+            id: d.id,
+            accepted: d.state == DraftState.accepted,
+            said: d.said,
+          ),
+          null => null,
+        },
       )) {
         final task = r.taskId;
         // another site was viewed meanwhile: its table is not this agent's
@@ -65,6 +91,10 @@ class AskAgentAction extends Action with TaskRows, NonReentrant, WaitingAction {
         }
         if (id == null) {
           id = task;
+          if (outcome != null) {
+            deps.studioCalls.told(outcome.id, outcome.state);
+          }
+          early = _mine(agent, task);
           // the task, its first line and its selection are one change on
           // screen: the first two do not notify, the third does
           dispatchSync(
@@ -97,6 +127,7 @@ class AskAgentAction extends Action with TaskRows, NonReentrant, WaitingAction {
         takeTaskRow(task, r);
       }
       await rowReads();
+      await early;
     } on WyrmException catch (e) {
       // the reads the rows started end before the refusal is said
       await rowReads();
@@ -137,6 +168,58 @@ class AskAgentAction extends Action with TaskRows, NonReentrant, WaitingAction {
     }
     return null;
   }
+
+  /// [task] is asked from here: its calls are this Studio's to answer, one
+  /// that was heard before this answer at once.
+  Future<ActionStatus>? _mine(String agent, String task) {
+    final user = site.user;
+    if (user == null || !assistant.asks.contains(AskField.studio)) {
+      return null;
+    }
+    final call = deps.studioCalls.asked(
+      TaskRef(user: user, agent: agent, task: task),
+    );
+    return call == null
+        ? null
+        : dispatchAndWait(AnswerStudioCallAction(task, call));
+  }
+
+  /// This Studio and the names of what is on screen, never a text; null for
+  /// a link that does not know the field. The names of a project go only
+  /// when the assistant may read it. A name the link would not take is
+  /// left out: it would refuse the whole ask.
+  AgentStudio? _studio() {
+    if (!assistant.asks.contains(AskField.studio)) {
+      return null;
+    }
+    final read = assistant.readsProjects;
+    final open = read && viewEditor.project != null;
+    return AgentStudio(
+      instance: deps.studioCalls.instance,
+      catalog: viewCatalogId,
+      read: read,
+      project: open ? _name(viewEditor.project) : null,
+      page: open ? _name(viewEditor.page) : null,
+      selection: open ? _part(viewEditor.selected) : null,
+      flow: _name(flowOnScreen),
+    );
+  }
+
+  static String? _name(String? s) =>
+      s != null && idPattern.hasMatch(s) ? s : null;
+
+  static String? _part(String? s) =>
+      s != null && utf8.encode(s).length <= 256 ? s : null;
+
+  /// The oldest draft of the tasks this ask follows that the person
+  /// accepted or declined and the assistant was not told of; one goes with
+  /// each ask.
+  InboxDraft? _outcome(String agent) => assistant.asks.contains(AskField.draft)
+      ? draftsDecided(
+          agent,
+          parent,
+        ).where((d) => !deps.studioCalls.knows(d.id, d.state)).firstOrNull
+      : null;
 }
 
 /// The task [id] the ask started is selected; with [clear] the draft and
