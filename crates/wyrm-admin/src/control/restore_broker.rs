@@ -4102,7 +4102,7 @@ mod tests {
         let h = TestHarness::<Admin>::start_with(
             super::super::AdminStart {
                 ctl: ctl.clone(),
-                embedded: Arc::new(tokio::sync::Mutex::new(Default::default())),
+                embedded: Default::default(),
             },
             |c| {
                 c.root = Some("wy/s/sys".into());

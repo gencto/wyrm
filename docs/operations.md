@@ -995,7 +995,19 @@ The recovery time (RTO) of a restart is the sum of:
 1. the supervisor's delay (`RestartSec`);
 2. the router build: the state is read from the snapshot and the WAL tail,
    the ACL generated, the listeners opened — one to three seconds;
-3. embedded links: started at once with the router;
+3. embedded links: the ones built into the broker start with the router,
+   several at a time, and the gateway answers when they are up. A WASM link
+   (a `wasm` package, the drivers `wasm` and `app`) compiles its component
+   first, some seconds of one core on a small board, and the broker waits
+   for all of them together 2 s at most: the rest start behind the running
+   gateway, show `state` `starting` in `sys/links` and connect one after
+   another. One core stays free meanwhile. A flow or a schedule that
+   commands such a link in the first seconds is refused, as with a process
+   link that is not back yet. A rebuild of the router finds the components
+   compiled, so they start with it. On a board with little
+   memory and many WASM links set `MALLOC_ARENA_MAX=2` in the broker's
+   environment (`Environment=` of its unit): it held 90 MB less on a
+   Raspberry Pi 4 with ten of them;
 4. process links: spawned by the supervisor when the admin attaches, which
    is before the listeners open, so a link's first connect is usually
    refused (one `cannot connect` warning per start) and its next one comes

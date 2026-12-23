@@ -74,6 +74,7 @@ mod links;
 mod peers;
 mod profiles;
 mod quarantine;
+mod running;
 mod runtime;
 mod sys_values;
 pub use agent::*;
@@ -86,6 +87,7 @@ use links::*;
 pub use peers::*;
 use profiles::*;
 use quarantine::*;
+use running::*;
 pub use runtime::*;
 pub use sys_values::*;
 
@@ -108,6 +110,11 @@ pub trait EmbeddedHost: Send + Sync + 'static {
         driver: String,
         params: Value,
     ) -> BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>>;
+    /// Does a link on `driver` take long to start (a WASM component is compiled first)? The
+    /// broker goes on without waiting for it, as for a process link.
+    fn slow_start(&self, _driver: &str) -> bool {
+        false
+    }
     /// Hot start (ADR 0023): swap the new component of `wasm` package `name`
     /// (already in the component store) into its running app links without
     /// a stop and start; returns the ids of the links it swapped. A host
@@ -861,8 +868,12 @@ mod link_actions {
             }
             "stop" => {
                 <()>::decode(args)?;
-                admin.stop_link(id, sub).await?;
-                admin.mark_stopped(id, true).map(|()| None)
+                // before the stop, which waits for a start under way: the mark holds also
+                // when the caller gave up waiting
+                if admin.def(id)?.mode != Mode::External {
+                    admin.mark_stopped(id, true)?;
+                }
+                admin.stop_link(id, sub).await.map(|()| None)
             }
             "remove" => {
                 <()>::decode(args)?;

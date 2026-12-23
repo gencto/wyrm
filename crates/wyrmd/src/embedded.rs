@@ -201,6 +201,11 @@ impl EmbeddedHost for Drivers {
         }
     }
 
+    fn slow_start(&self, driver: &str) -> bool {
+        // every other driver runs a component
+        !builtin_names().contains(&driver)
+    }
+
     fn reload_package(
         &self,
         name: &str,

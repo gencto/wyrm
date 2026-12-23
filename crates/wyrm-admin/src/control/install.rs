@@ -411,7 +411,7 @@ impl Admin {
             }
             ctl.schedule_reload(Rebuild::Links, &id);
         } else {
-            start_embedded(ctl, &self.ctx, &self.embedded, &def).await?;
+            self.embedded.start(ctl, &self.ctx, &def).await?;
             if ctl.cfg.per_link_router_rules {
                 ctl.schedule_reload(Rebuild::Links, &id);
             }

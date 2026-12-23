@@ -63,7 +63,7 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                 reread = false;
             }
         }
-        let running: HashSet<String> = embedded.lock().await.keys().cloned().collect();
+        let running = embedded.ids();
         for def in ctl.registry().links.values() {
             let up = connected.contains(&def.id);
             let state = match def.mode {
@@ -387,7 +387,7 @@ impl Admin {
             return Err(LinkError::invalid_parameter(why));
         }
         match def.mode {
-            Mode::Embedded => start_embedded(&self.ctl, &self.ctx, &self.embedded, &def).await?,
+            Mode::Embedded => self.embedded.start(&self.ctl, &self.ctx, &def).await?,
             Mode::Process => {
                 let spec = self
                     .ctl
@@ -427,12 +427,7 @@ impl Admin {
     pub(super) async fn stop_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
         let def = self.def(id)?;
         match def.mode {
-            Mode::Embedded => {
-                let link = self.embedded.lock().await.remove(id);
-                if let Some(l) = link {
-                    l.stop().await;
-                }
-            }
+            Mode::Embedded => self.embedded.stop(id).await,
             Mode::Process => self.ctl.supervisor.stop(id).await,
             Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
         }

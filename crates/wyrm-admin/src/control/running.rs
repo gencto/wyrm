@@ -1,0 +1,465 @@
+//! The embedded links of one router: which run, which are being started, and which still wait
+//! for their turn after the router is up ([`EmbeddedHost::slow_start`]).
+
+use std::sync::{MutexGuard, PoisonError};
+
+use super::*;
+
+/// How long [`Control::attach`] waits for the links that start slowly. A component compiled
+/// before (a rebuild of the router) starts well within it, so a rebuild has its links up as it
+/// always had; the first start of a broker goes on without the ones still compiling.
+const SLOW_START_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct State {
+    links: HashMap<String, Box<dyn RunningLink>>,
+    /// Links that start in the background and have not begun to.
+    queued: HashSet<String>,
+    starting: HashSet<String>,
+    /// Links asked to stop while they start: the start stops them itself, also when who asked
+    /// does not wait any more.
+    unwanted: HashSet<String>,
+    /// One start or stop of a link at a time.
+    turns: HashMap<String, Arc<AsyncMutex<()>>>,
+    /// The router goes: no link starts on it any more.
+    closed: bool,
+}
+
+/// The embedded links of one router; clones are the same table.
+#[derive(Clone, Default)]
+pub struct Running(Arc<Mutex<State>>);
+
+/// Takes a link out of `starting`, also when its start is dropped half way.
+struct Starting<'a>(&'a Running, &'a str);
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.0.state().starting.remove(self.1);
+    }
+}
+
+impl Running {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn turn(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = self.state().turns.entry(id.to_owned()).or_default().clone();
+        turn.lock_owned().await
+    }
+
+    /// The links that run, start or wait for their turn.
+    pub(super) fn ids(&self) -> HashSet<String> {
+        let s = self.state();
+        s.links
+            .keys()
+            .chain(&s.queued)
+            .chain(&s.starting)
+            .cloned()
+            .collect()
+    }
+
+    fn queue(&self, id: &str) {
+        self.state().queued.insert(id.to_owned());
+    }
+
+    fn unqueue(&self, id: &str) -> bool {
+        self.state().queued.remove(id)
+    }
+
+    /// Start the link `def`; nothing when it runs.
+    pub(super) async fn start(
+        &self,
+        ctl: &Control,
+        ctx: &LinkCtx,
+        def: &LinkDef,
+    ) -> Result<(), LinkError> {
+        let _turn = self.turn(&def.id).await;
+        self.unqueue(&def.id);
+        self.start_in_turn(ctl, ctx, def).await
+    }
+
+    /// Start a queued link as the registry has it now: since it was queued an operator may have
+    /// started, stopped, edited or removed it, or a restore may hold it.
+    async fn start_queued(&self, ctl: &Control, ctx: &LinkCtx, id: &str) -> Result<(), LinkError> {
+        let _turn = self.turn(id).await;
+        if !self.unqueue(id) || ctl.link_hold(id).is_some() {
+            return Ok(());
+        }
+        let def = {
+            let reg = ctl.registry();
+            if reg.stopped.contains(id) {
+                return Ok(());
+            }
+            reg.links.get(id).cloned()
+        };
+        match def {
+            Some(def) if def.mode == Mode::Embedded => self.start_in_turn(ctl, ctx, &def).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// The caller holds the link's turn.
+    async fn start_in_turn(
+        &self,
+        ctl: &Control,
+        ctx: &LinkCtx,
+        def: &LinkDef,
+    ) -> Result<(), LinkError> {
+        let id = def.id.as_str();
+        {
+            let mut s = self.state();
+            if s.links.contains_key(id) {
+                return Ok(());
+            }
+            if s.closed {
+                return Err(LinkError::internal("the router is being rebuilt"));
+            }
+            s.unwanted.remove(id);
+            s.starting.insert(id.to_owned());
+        }
+        let _starting = Starting(self, id);
+        let lcfg = ctl.embedded_link_config(id, ctl.link_grants(def))?;
+        let link = ctl
+            .host
+            .start(
+                ctx.client().clone(),
+                lcfg,
+                def.driver.clone(),
+                decode_params(&def.params),
+            )
+            .await?;
+        let refused = {
+            let mut s = self.state();
+            if s.closed || s.unwanted.remove(id) {
+                Some(link)
+            } else {
+                s.links.insert(id.to_owned(), link);
+                None
+            }
+        };
+        match refused {
+            Some(link) => {
+                link.stop().await;
+                Err(LinkError::internal("stopped while it started"))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Stop the link, or keep it from starting; returns when nothing of it runs.
+    pub(super) async fn stop(&self, id: &str) {
+        {
+            let mut s = self.state();
+            s.queued.remove(id);
+            if s.starting.contains(id) {
+                s.unwanted.insert(id.to_owned());
+            }
+        }
+        let _turn = self.turn(id).await;
+        let link = {
+            let mut s = self.state();
+            s.unwanted.remove(id);
+            s.links.remove(id)
+        };
+        if let Some(l) = link {
+            l.stop().await;
+        }
+    }
+
+    /// Start no more links on this router.
+    pub(super) fn close(&self) {
+        let mut s = self.state();
+        s.closed = true;
+        s.queued.clear();
+    }
+
+    /// Take every link that runs, to stop it.
+    pub(super) fn drain(&self) -> Vec<Box<dyn RunningLink>> {
+        self.state().links.drain().map(|(_, l)| l).collect()
+    }
+}
+
+/// How many embedded links start at a time: a WASM link compiles its component, seconds of
+/// one core on a small board, and one core stays free for the router.
+fn starts_at_a_time() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get().saturating_sub(1))
+        .clamp(1, 8)
+}
+
+/// Start the embedded links `defs`, several at a time. Returns when each that starts at once
+/// has started or failed (which is logged: a link that does not start holds no other). The
+/// ones the host calls slow get [`SLOW_START_GRACE`] more and then go on in the task returned,
+/// which ends early once `running` is closed.
+pub(super) async fn start_all_embedded(
+    ctl: &Arc<Control>,
+    ctx: &LinkCtx,
+    running: &Running,
+    defs: Vec<LinkDef>,
+) -> JoinHandle<()> {
+    let turns = Arc::new(tokio::sync::Semaphore::new(starts_at_a_time()));
+    let (slow, quick): (Vec<_>, Vec<_>) = defs
+        .into_iter()
+        .partition(|d| ctl.host.slow_start(&d.driver));
+    // all of them at once: the slow ones show as starting while the others start
+    for def in quick.iter().chain(&slow) {
+        running.queue(&def.id);
+    }
+    let start = |defs: Vec<LinkDef>| {
+        let mut starts = tokio::task::JoinSet::new();
+        for def in defs {
+            let (ctl, ctx, running) = (ctl.clone(), ctx.clone(), running.clone());
+            let turns = turns.clone();
+            starts.spawn(async move {
+                // the semaphore is never closed
+                let _turn = turns.acquire_owned().await;
+                if let Err(e) = running.start_queued(&ctl, &ctx, &def.id).await {
+                    warn!(link = %def.id, "embedded start failed: {}", e.message);
+                }
+            });
+        }
+        starts
+    };
+    join(start(quick)).await;
+    let slow = start(slow);
+    let mut rest = tokio::spawn(join(slow));
+    if tokio::time::timeout(SLOW_START_GRACE, &mut rest)
+        .await
+        .is_ok()
+    {
+        return tokio::spawn(async {});
+    }
+    info!("the broker goes on; WASM links still start");
+    rest
+}
+
+async fn join(mut starts: tokio::task::JoinSet<()>) {
+    while let Some(done) = starts.join_next().await {
+        if let Err(e) = done {
+            warn!("embedded start: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::control_hosted;
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    /// Driver `slow` starts when the test lets it (a permit of `go`), `quick` at once.
+    struct Gate {
+        go: tokio::sync::Semaphore,
+        /// The params of every start asked for.
+        asked: Mutex<Vec<Value>>,
+        up: AtomicUsize,
+    }
+
+    struct Up(Arc<Gate>);
+
+    impl RunningLink for Up {
+        fn stop(self: Box<Self>) -> BoxFut<'static, ()> {
+            Box::pin(async move {
+                self.0.up.fetch_sub(1, SeqCst);
+            })
+        }
+    }
+
+    struct Slow(Arc<Gate>);
+
+    impl EmbeddedHost for Slow {
+        fn drivers(&self) -> Vec<&'static str> {
+            vec!["slow", "quick"]
+        }
+        fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn slow_start(&self, driver: &str) -> bool {
+            driver == "slow"
+        }
+        fn start(
+            &self,
+            _: Session,
+            _: LinkConfig,
+            driver: String,
+            params: Value,
+        ) -> BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>> {
+            let gate = self.0.clone();
+            Box::pin(async move {
+                gate.asked.lock().unwrap().push(params);
+                if driver == "slow" {
+                    gate.go.acquire().await.unwrap().forget();
+                }
+                gate.up.fetch_add(1, SeqCst);
+                Ok(Box::new(Up(gate)) as Box<dyn RunningLink>)
+            })
+        }
+    }
+
+    fn def(id: &str, driver: &str, param: u64) -> LinkDef {
+        let params = Value::Map([("n".to_owned(), Value::UInt(param))].into());
+        LinkDef {
+            id: id.into(),
+            driver: driver.into(),
+            mode: Mode::Embedded,
+            params: encode_params(&params).unwrap(),
+            token_hash: String::new(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 0,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+        }
+    }
+
+    struct Bench {
+        gate: Arc<Gate>,
+        ctl: Arc<Control>,
+        session: Session,
+        at: Attached,
+    }
+
+    /// A broker with the links `defs`, attached.
+    async fn attached(name: &str, defs: Vec<LinkDef>) -> Bench {
+        let gate = Arc::new(Gate {
+            go: tokio::sync::Semaphore::new(0),
+            asked: Mutex::default(),
+            up: AtomicUsize::new(0),
+        });
+        let ctl = control_hosted(name, Arc::new(Slow(gate.clone())));
+        for d in defs {
+            ctl.apply(Op::Install(d)).unwrap();
+        }
+        let mut zc = zenoh::Config::default();
+        for (k, v) in [
+            ("mode", r#""peer""#),
+            ("listen/endpoints", "[]"),
+            ("connect/endpoints", "[]"),
+            ("scouting/multicast/enabled", "false"),
+            ("scouting/gossip/enabled", "false"),
+        ] {
+            zc.insert_json5(k, v).unwrap();
+        }
+        let session = zenoh::open(zc).await.unwrap();
+        let at = ctl.attach(session.clone()).await.unwrap();
+        Bench {
+            gate,
+            ctl,
+            session,
+            at,
+        }
+    }
+
+    impl Bench {
+        fn admin(&self) -> Admin {
+            Admin {
+                ctx: self.at.ctx().unwrap().clone(),
+                ctl: self.ctl.clone(),
+                embedded: self.at.embedded.clone(),
+                _broker: None,
+            }
+        }
+        fn asked(&self) -> Vec<Value> {
+            self.gate.asked.lock().unwrap().clone()
+        }
+        fn up(&self) -> usize {
+            self.gate.up.load(SeqCst)
+        }
+        async fn until(&self, what: &str, ok: impl Fn(&Self) -> bool) {
+            for _ in 0..500 {
+                if ok(self) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("not in 5 s: {what}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_broker_goes_on_while_a_slow_link_starts() {
+        let b = attached("slow-on", vec![def("a", "quick", 1), def("z", "slow", 1)]).await;
+        // `attach` came back with the quick link up and the slow one on its way
+        assert_eq!(b.up(), 1);
+        assert_eq!(b.asked().len(), 2);
+        assert!(b.at.embedded.ids().contains("z"), "shows as starting");
+        // a second start asked meanwhile is the same start
+        let admin = b.admin();
+        let again = tokio::spawn(async move { admin.start_link("z", "t").await });
+        b.gate.go.add_permits(5);
+        again.await.unwrap().unwrap();
+        b.until("both up", |b| b.up() == 2).await;
+        assert_eq!(b.asked().len(), 2);
+        let gate = b.gate.clone();
+        b.at.stop().await;
+        assert_eq!(gate.up.load(SeqCst), 0);
+        b.session.close().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_stopped_while_it_starts_does_not_run() {
+        let b = attached("slow-stop", vec![def("z", "slow", 1)]).await;
+        // who asked for the stop gives up waiting: the link stops all the same
+        let admin = b.admin();
+        let asked = tokio::spawn(async move { admin.stop_link("z", "t").await });
+        b.until("the stop is asked", |b| {
+            b.at.embedded.state().unwanted.contains("z")
+        })
+        .await;
+        asked.abort();
+        b.gate.go.add_permits(1);
+        b.until("nothing starts", |b| b.at.embedded.ids().is_empty())
+            .await;
+        assert_eq!(b.up(), 0);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_queued_link_starts_as_the_registry_has_it_then() {
+        // more links than start at a time: the last ones wait for their turn
+        let n = starts_at_a_time() + 2;
+        let ids: Vec<String> = (0..n).map(|i| format!("l{i}")).collect();
+        let defs = ids.iter().map(|id| def(id, "slow", 1)).collect();
+        let b = attached("slow-queue", defs).await;
+        let queued: Vec<String> = {
+            let s = b.at.embedded.state();
+            ids.into_iter().filter(|i| s.queued.contains(i)).collect()
+        };
+        assert_eq!(queued.len(), 2);
+        b.admin().stop_link(&queued[0], "t").await.unwrap();
+        let new = def(&queued[1], "slow", 2);
+        b.ctl
+            .apply(Op::Update {
+                id: new.id,
+                mode: new.mode,
+                params: new.params,
+            })
+            .unwrap();
+        b.gate.go.add_permits(n);
+        b.until("the rest is up", |b| b.up() == n - 1).await;
+        let two = Value::Map([("n".to_owned(), Value::UInt(2))].into());
+        assert_eq!(b.asked().len(), n - 1);
+        assert_eq!(b.asked().last(), Some(&two));
+        assert!(!b.at.embedded.ids().contains(&queued[0]));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_router_that_goes_waits_for_the_start_under_way() {
+        let b = attached("slow-close", vec![def("z", "slow", 1)]).await;
+        let (gate, session) = (b.gate.clone(), b.session.clone());
+        let stop = tokio::spawn(b.at.stop());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!stop.is_finished());
+        gate.go.add_permits(1);
+        stop.await.unwrap();
+        assert_eq!(gate.up.load(SeqCst), 0);
+        assert_eq!(gate.asked.lock().unwrap().len(), 1);
+        session.close().await.unwrap();
+    }
+}

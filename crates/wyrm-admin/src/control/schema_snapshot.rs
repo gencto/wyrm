@@ -150,7 +150,7 @@ fn state(ctl: &Control) {
 async fn harness(ctl: Arc<Control>) -> TestHarness<Admin> {
     let start = AdminStart {
         ctl,
-        embedded: Arc::new(AsyncMutex::new(HashMap::new())),
+        embedded: Default::default(),
     };
     TestHarness::<Admin>::start_with(start, |c| {
         c.root = Some("wy/s/sys".into());
@@ -331,7 +331,7 @@ async fn harness_with_upstream(
 ) -> TestHarness<Admin> {
     let start = AdminStart {
         ctl,
-        embedded: Arc::new(AsyncMutex::new(HashMap::new())),
+        embedded: Default::default(),
     };
     let limited = wyrm_link_sdk::LimitedKey {
         key: key.verifying_key(),
@@ -462,7 +462,7 @@ async fn an_upstream_callers_rollback_is_denied_before_its_arguments_are_read() 
     let mut admin = Admin {
         ctx: h.ctx().clone(),
         ctl,
-        embedded: Arc::new(AsyncMutex::new(HashMap::new())),
+        embedded: Default::default(),
         _broker: None,
     };
     let from = |signer: Option<wyrm_link_sdk::Signer>| Caller {
@@ -516,7 +516,7 @@ async fn what_does_not_exist_is_said_before_the_arguments_are_read() {
     let mut admin = Admin {
         ctx: h.ctx().clone(),
         ctl,
-        embedded: Arc::new(AsyncMutex::new(HashMap::new())),
+        embedded: Default::default(),
         _broker: None,
     };
     let who = Caller {

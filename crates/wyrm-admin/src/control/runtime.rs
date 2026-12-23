@@ -3,8 +3,6 @@
 
 use super::*;
 
-pub(super) type Running = Arc<AsyncMutex<HashMap<String, Box<dyn RunningLink>>>>;
-
 wyrm_core::name_enum! {
     /// What changed when the router has to be rebuilt (ADR 0006): an input of its ACL, of a
     /// trust list or of its config.
@@ -52,6 +50,8 @@ pub struct Attached {
     /// `downstream/<d>` and `upstream` reference nodes of peer brokers.
     pub(super) peers: Vec<LinkHandle<crate::peers::PeerRefs>>,
     pub(super) embedded: Running,
+    /// The links that still start in the background; joined, never aborted.
+    pub(super) starts: JoinHandle<()>,
     pub(super) tasks: Vec<JoinHandle<()>>,
     pub(super) history: Arc<wyrm_history::Historian>,
     pub(super) ctl: Arc<Control>,
@@ -88,8 +88,12 @@ impl Attached {
         }
         // Buffered history rows go to disk before the session closes.
         self.history.detach().await;
-        let links: Vec<_> = self.embedded.lock().await.drain().collect();
-        for (_, l) in links {
+        // A link that is being started ends its start first: a compilation cannot be cut off.
+        self.embedded.close();
+        if let Err(e) = self.starts.await {
+            warn!("embedded starts: {e}");
+        }
+        for l in self.embedded.drain() {
             l.stop().await;
         }
         for p in self.peers.drain(..) {
@@ -99,29 +103,6 @@ impl Attached {
             a.stop().await;
         }
     }
-}
-
-pub(super) async fn start_embedded(
-    ctl: &Control,
-    ctx: &LinkCtx,
-    running: &Running,
-    def: &LinkDef,
-) -> Result<(), LinkError> {
-    if running.lock().await.contains_key(&def.id) {
-        return Ok(());
-    }
-    let lcfg = ctl.embedded_link_config(&def.id, ctl.link_grants(def))?;
-    let link = ctl
-        .host
-        .start(
-            ctx.client().clone(),
-            lcfg,
-            def.driver.clone(),
-            decode_params(&def.params),
-        )
-        .await?;
-    running.lock().await.insert(def.id.clone(), link);
-    Ok(())
 }
 
 /// What refuses a `links` section of `wyrmd.json5`: asked by every start of the broker before
@@ -150,42 +131,6 @@ pub fn check_config_links(
         }
     }
     Ok(())
-}
-
-/// How many embedded links start at a time: a WASM link compiles its component, seconds of
-/// one core on a small board, and one core stays free for the router.
-fn starts_at_a_time() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get().saturating_sub(1))
-        .clamp(1, 8)
-}
-
-/// Start the embedded links `defs`, several at a time; returns when each has started or
-/// failed (which is logged: a link that does not start holds no other).
-async fn start_all_embedded(
-    ctl: &Arc<Control>,
-    ctx: &LinkCtx,
-    running: &Running,
-    defs: Vec<LinkDef>,
-) {
-    let turns = Arc::new(tokio::sync::Semaphore::new(starts_at_a_time()));
-    let mut starts = tokio::task::JoinSet::new();
-    for def in defs {
-        let (ctl, ctx, running) = (ctl.clone(), ctx.clone(), running.clone());
-        let turns = turns.clone();
-        starts.spawn(async move {
-            // the semaphore is never closed
-            let _turn = turns.acquire_owned().await;
-            if let Err(e) = start_embedded(&ctl, &ctx, &running, &def).await {
-                warn!(link = %def.id, "embedded start failed: {e}");
-            }
-        });
-    }
-    while let Some(done) = starts.join_next().await {
-        if let Err(e) = done {
-            warn!("embedded start: {e}");
-        }
-    }
 }
 
 pub struct AdminStart {
@@ -522,7 +467,7 @@ impl Control {
                 }
             }
         }
-        let embedded: Running = Arc::new(AsyncMutex::new(HashMap::new()));
+        let embedded = Running::default();
         let mut lcfg = LinkConfig::new(self.cfg.site.clone(), "admin");
         lcfg.root = Some(format!("wy/{}/sys", self.cfg.site));
         lcfg.admin_keys = self.cfg.admin_keys.clone();
@@ -573,7 +518,7 @@ impl Control {
             }
         }
         drop(reg);
-        start_all_embedded(self, &ctx, &embedded, in_process).await;
+        let starts = start_all_embedded(self, &ctx, &embedded, in_process).await;
         // `~val?history=` of this site's points; a downstream site's broker
         // answers for its own.
         let site = &self.cfg.site;
@@ -615,6 +560,7 @@ impl Control {
             admin: Some(admin),
             peers,
             embedded,
+            starts,
             tasks,
             history: self.history.clone(),
             ctl: self.clone(),
