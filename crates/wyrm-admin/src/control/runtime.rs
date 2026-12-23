@@ -124,6 +124,70 @@ pub(super) async fn start_embedded(
     Ok(())
 }
 
+/// What refuses a `links` section of `wyrmd.json5`: asked by every start of the broker before
+/// it touches the registry, and by `wyrmd check`. `remote`: there is a `tls/` listener for
+/// process links.
+pub fn check_config_links(
+    host: &dyn EmbeddedHost,
+    links: &[ConfigLink],
+    remote: bool,
+) -> Result<(), Error> {
+    for l in links {
+        encode_params(&l.params)?;
+        if l.mode == Mode::Process && !remote {
+            return Err(format!("{}: process mode needs a tls/ listener", l.id).into());
+        }
+        if l.driver == AGENT_DRIVER && l.mode == Mode::External {
+            return Err(format!("{}: agent links cannot be external", l.id).into());
+        }
+        if !host.drivers().contains(&l.driver.as_str()) && l.mode != Mode::External {
+            return Err(format!("{}: driver {} is not compiled in", l.id, l.driver).into());
+        }
+        crate::secrets::lint_params(&l.params, &format!("links.{}.params", l.id))?;
+        if l.mode != Mode::External {
+            host.validate(&l.driver, &l.params)
+                .map_err(|e| format!("links.{}: {e}", l.id))?;
+        }
+    }
+    Ok(())
+}
+
+/// How many embedded links start at a time: a WASM link compiles its component, seconds of
+/// one core on a small board, and one core stays free for the router.
+fn starts_at_a_time() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get().saturating_sub(1))
+        .clamp(1, 8)
+}
+
+/// Start the embedded links `defs`, several at a time; returns when each has started or
+/// failed (which is logged: a link that does not start holds no other).
+async fn start_all_embedded(
+    ctl: &Arc<Control>,
+    ctx: &LinkCtx,
+    running: &Running,
+    defs: Vec<LinkDef>,
+) {
+    let turns = Arc::new(tokio::sync::Semaphore::new(starts_at_a_time()));
+    let mut starts = tokio::task::JoinSet::new();
+    for def in defs {
+        let (ctl, ctx, running) = (ctl.clone(), ctx.clone(), running.clone());
+        let turns = turns.clone();
+        starts.spawn(async move {
+            // the semaphore is never closed
+            let _turn = turns.acquire_owned().await;
+            if let Err(e) = start_embedded(&ctl, &ctx, &running, &def).await {
+                warn!(link = %def.id, "embedded start failed: {e}");
+            }
+        });
+    }
+    while let Some(done) = starts.join_next().await {
+        if let Err(e) = done {
+            warn!("embedded start: {e}");
+        }
+    }
+}
+
 pub struct AdminStart {
     pub(super) ctl: Arc<Control>,
     pub(super) embedded: Running,
@@ -143,22 +207,10 @@ impl Control {
 
     /// Bring the registry in line with `wyrmd.json5` (config-origin links).
     pub fn bootstrap(&self, links: &[ConfigLink]) -> Result<(), Error> {
+        check_config_links(&*self.host, links, self.cfg.link_endpoint.is_some())?;
         let reg = self.registry();
         for l in links {
             let params = encode_params(&l.params)?;
-            if l.mode == Mode::Process && self.cfg.link_endpoint.is_none() {
-                return Err(format!("{}: process mode needs a tls/ listener", l.id).into());
-            }
-            if l.driver == AGENT_DRIVER && l.mode == Mode::External {
-                return Err(format!("{}: agent links cannot be external", l.id).into());
-            }
-            if !self.host.drivers().contains(&l.driver.as_str()) && l.mode != Mode::External {
-                return Err(format!("{}: driver {} is not compiled in", l.id, l.driver).into());
-            }
-            crate::secrets::lint_params(&l.params, &format!("links.{}.params", l.id))?;
-            if l.mode != Mode::External {
-                self.host.validate(&l.driver, &l.params)?;
-            }
             match reg.links.get(&l.id) {
                 None => {
                     // A new link never inherits secrets of an earlier one.
@@ -498,17 +550,19 @@ impl Control {
         )
         .await?;
         let ctx = admin.ctx().clone();
-        for def in self.registry().links.values() {
+        let reg = self.registry();
+        let mut in_process = Vec::new();
+        for def in reg.links.values() {
+            if reg.stopped.contains(&def.id) {
+                info!(link = %def.id, "not started: stopped by an operator");
+                continue;
+            }
             if let Some(why) = self.link_hold(&def.id) {
                 warn!(link = %def.id, "not started: {why}");
                 continue;
             }
             match def.mode {
-                Mode::Embedded => {
-                    if let Err(e) = start_embedded(self, &ctx, &embedded, def).await {
-                        warn!(link = %def.id, "embedded start failed: {e}");
-                    }
-                }
+                Mode::Embedded => in_process.push(def.clone()),
                 Mode::Process => match self.proc_spec_off(def).await {
                     Some(spec) => self.supervisor.start(spec),
                     None => {
@@ -518,6 +572,8 @@ impl Control {
                 Mode::External => {}
             }
         }
+        drop(reg);
+        start_all_embedded(self, &ctx, &embedded, in_process).await;
         // `~val?history=` of this site's points; a downstream site's broker
         // answers for its own.
         let site = &self.cfg.site;
