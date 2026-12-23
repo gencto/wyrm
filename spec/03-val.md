@@ -3,25 +3,25 @@
 ```
 { 0: v, 1: q, 2: t }
 ```
-| Ключ | Тип CBOR | Опис |
+| Key | CBOR type | Description |
 |---|---|---|
-| 0 `v` | за `~meta.type`: float64/int → number; tstr → string; bool; uint → enum index; map; array; bstr → binary; any → dynamic; null | значення |
+| 0 `v` | by `~meta.type`: float64/int → number; tstr → string; bool; uint → enum index; map; array; bstr → binary; any → dynamic; null | the value |
 | 1 `q` | uint | 0 good, 1 uncertain, 2 bad |
-| 2 `t` | uint | uhlc timestamp джерела, мікросекунди Unix |
+| 2 `t` | uint | uhlc timestamp of the source, Unix microseconds |
 
-Розширений код quality (`bad/disconnected`, `uncertain/stale`, …) — **не тут**, а в attachment ключ 1 (`qual`), бо потрібен рідко.
+The extended quality code (`bad/disconnected`, `uncertain/stale`, …) is **not here** but in the attachment, key 1 (`qual`), because it is rarely needed.
 
-## Правила
-- `t` — час **вимірювання**, не публікації. Якщо джерело не має часу — час на боці конектора.
-- Числа: encoder пише найкоротшу форму (int, якщо ціле; float32, якщо точно представиме — опція `cfg.precision`; інакше float64). Decoder приймає будь-яку.
-- Пустий `~val` (вузол без значення) не публікується.
-- Контейнери `~val` не мають.
+## Rules
+- `t` is the time of the **measurement**, not of the publication. If the source has no time, it is the time on the connector's side.
+- Numbers: an encoder writes the shortest form (int if whole; float32 if it is exact, option `cfg.precision`; else float64). A decoder accepts any.
+- An empty `~val` (a node without a value) is not published.
+- Containers have no `~val`.
 
-## Історія
-`get ~val?history=...` (параметри — 01) → CBOR array рядків `[t, v, q]` у порядку часу (масив, не map — компактніше для тисяч точок); з `agg` або `window` → `[t_start, value]` (без `q`; rollup пропускає `bad`).
-- Відповідає історик брокера (`sys/history`, ADR 0014), лише для точок, які він записує. Власник значення (з 0.2.40, ADR 0054) або storage брокера на той самий запит віддає останнє значення (map): клієнт бере лише масиви (`ConsolidationMode::None`).
-- Відповідь — один або кілька reply, кожен масив (≤ 5000 рядків); клієнт з'єднує їх за часом першого рядка. Точка записується, а в діапазоні рядків нема → один порожній масив. Точку ніхто не записує → жодного масиву.
-- Помилка (діапазон, `agg`, `window`, wildcard у ключі, діапазон, для якого історик мав би прочитати понад 5 000 000 одиниць (декодований семпл або заголовок блоку — по одній; блок, зведений із заголовка, без декодування, — одна), зайнятий історик) → reply без payload з attachment `status` (04).
-- Права — як у `subscribe`: ACL сесії на `~val` точки; `ptok` не потрібен (05).
+## History
+`get ~val?history=...` (parameters in 01) → a CBOR array of rows `[t, v, q]` in time order (an array, not a map: more compact for thousands of points); with `agg` or `window` → `[t_start, value]` (without `q`; a rollup skips `bad`).
+- The historian of the broker answers (`sys/history`, ADR 0014), only for points it records. The owner of the value (since 0.2.40, ADR 0054) or the broker's storage answers the same request with the last value (a map): a client takes only the arrays (`ConsolidationMode::None`).
+- The answer is one or more replies, each an array (≤ 5000 rows); the client joins them by the time of their first row. The point is recorded but the range has no rows → one empty array. Nobody records the point → no array at all.
+- An error (the range, `agg`, `window`, a wildcard in the key, a range for which the historian would have to read more than 5 000 000 units (a decoded sample or a block header counts as one; a block folded from its header without decoding counts as one), a busy historian) → a reply without a payload, with the attachment `status` (04).
+- The rights are as for `subscribe`: the ACL of the session on the point's `~val`; no `ptok` is needed (05).
 
-Фікстури: `val_*`, `hist_raw`, `hist_agg`.
+Fixtures: `val_*`, `hist_raw`, `hist_agg`.

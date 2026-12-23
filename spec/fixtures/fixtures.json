@@ -1,7 +1,7 @@
 [
  {
   "name": "val_number",
-  "description": "~val: число, good, uhlc ts",
+  "description": "~val: a number, good, uhlc ts",
   "hex": "a300fb40356666666666660100021b000640b5eecfe240",
   "len": 23,
   "json": {
@@ -25,7 +25,7 @@
  },
  {
   "name": "val_string",
-  "description": "~val: рядок",
+  "description": "~val: a string",
   "hex": "a300626f6e0100021b000640b5eecfe240",
   "len": 17,
   "json": {
@@ -37,7 +37,7 @@
  },
  {
   "name": "val_enum_idx",
-  "description": "~val: enum як індекс",
+  "description": "~val: an enum as its index",
   "hex": "a300020100021b000640b5eecfe240",
   "len": 15,
   "json": {
@@ -49,7 +49,7 @@
  },
  {
   "name": "val_binary",
-  "description": "~val: сирі байти",
+  "description": "~val: raw bytes",
   "hex": "a30044010203040100021b000640b5eecfe240",
   "len": 19,
   "json": {
@@ -61,7 +61,7 @@
  },
  {
   "name": "val_uncertain",
-  "description": "~val: uncertain/stale після рестарту",
+  "description": "~val: uncertain/stale after a restart",
   "hex": "a300fb40356666666666660101021b000640b5eecfe240",
   "len": 23,
   "json": {
@@ -73,7 +73,7 @@
  },
  {
   "name": "val_flow_progress",
-  "description": "~val вузла progress/<pipeline>: останній запуск і його кроки",
+  "description": "~val of the node progress/<pipeline>: the last run and its steps",
   "hex": "a300a56372756e036573746172741b000640b5eecfe2406573746174656772756e6e696e67657374657073a3666261636b7570a363656e641b000640b5eed5fcc06573746172741b000640b5eecfe24065737461746564646f6e65666e6f74696679a16573746174656770656e64696e67676a312f636f7079a565636f756e74016573746172741b000640b5eed5fcc06573746174656772756e6e696e6765746f74616c05676d6573736167656b66696c652032206f66203568706970656c696e65646d61696e0100021b000640b5eedd9de0",
   "len": 211,
   "json": {
@@ -107,7 +107,7 @@
  },
  {
   "name": "val_flow_progress_repeat",
-  "description": "~val вузла progress/<pipeline> з repeat: кроки екземплярів (за номером рядка) і поле repeated",
+  "description": "~val of the node progress/<pipeline> with a repeat: the steps of the instances (by row number) and the field repeated",
   "hex": "a300a66372756e016573746172741b000640b5eecfe2406573746174656772756e6e696e67657374657073a368722f302f776f726ba363656e641b000640b5eed2ef806573746172741b000640b5eecfe24065737461746564646f6e6568722f312f776f726ba463656e641b000640b5eed476206573746172741b000640b5eecfe240657374617465666661696c6564676d6573736167656774696d656f757468722f322f776f726ba26573746172741b000640b5eed168e06573746174656772756e6e696e6768706970656c696e65646d61696e687265706561746564a166722f776f726ba664646f6e650164726f777383a363726f7700647374657068722f302f776f726b656c6162656c6161a363726f7701647374657068722f312f776f726b656c6162656c6161a263726f7702647374657068722f322f776f726b6573746174656772756e6e696e67666661696c6564016772756e6e696e670169696e7374616e636573030100021b000640b5eed5fcc0",
   "len": 373,
   "json": {
@@ -166,7 +166,7 @@
  },
  {
   "name": "hist_raw",
-  "description": "~val?history=: рядки [t, v, q]",
+  "description": "~val?history=: rows [t, v, q]",
   "hex": "83831b000640b5eecfe240fb403566666666666600831b000640b5eed78360f94d6001831b000640b5eedf2480f602",
   "len": 47,
   "json": [
@@ -190,7 +190,7 @@
  },
  {
   "name": "hist_agg",
-  "description": "~val?history=&agg=avg&window=1m: рядки [t_start, v]",
+  "description": "~val?history=&agg=avg&window=1m: rows [t_start, v]",
   "hex": "82821b000640b5eecfe240fb4035733333333333821b000640b5f263694016",
   "len": 31,
   "json": [
@@ -207,7 +207,7 @@
  },
  {
   "name": "meta_number_full",
-  "description": "~meta повний для листового числового вузла (is=wy:number, type=number)",
+  "description": "full ~meta of a numeric leaf node (is=wy:number, type=number)",
   "hex": "a8000201010263c2b0430400050006a4636d6178f95780636d696ef9d10069707265636973696f6e016b696e74657276616c5f6d731903e807a26374616782646876616366666c6f6f723267646973706c61796f537570706c79206169722074656d700a11",
   "len": 101,
   "json": {
@@ -235,7 +235,7 @@
  },
  {
   "name": "meta_folder_full",
-  "description": "~meta повний для контейнера з дією reset",
+  "description": "full ~meta of a container with the action reset",
   "hex": "a5000108a1657265736574a366706172616d73a1646d6f6465a20104038264736f6674646861726466726573756c74006673747265616df409836b737570706c795f74656d706b72657475726e5f74656d706366616e0a050e03",
   "len": 90,
   "json": {
@@ -267,7 +267,7 @@
  },
  {
   "name": "meta_action_ui",
-  "description": "~meta з'єднання драйвера: дії з display/group, параметри з display/description/placeholder/editor; edit з clears (0.2.38)",
+  "description": "~meta of a driver's connection: actions with display/group, parameters with display/description/placeholder/editor; edit with clears (0.2.38)",
   "hex": "a3000108a46465646974a46567726f75706465646974656c6576656c0466706172616d73a1636d6178a3010166636c65617273f567646973706c6179634d617867646973706c617964456469746672656d6f7665a46567726f75706465646974656c6576656c0466706172616d73a067646973706c61796652656d6f76656772657374617274a3656c6576656c0466706172616d73a067646973706c617967526573746172746a6164645f646576696365a46567726f7570636e6577656c6576656c0466706172616d73a464686f7374a201026b706c616365686f6c6465726a31302e302e312e313939646e616d65a3010267646973706c6179644e616d65687265717569726564f564756e6974a401016764656661756c740167646973706c617968536c6176652049446b6465736372697074696f6e66312e2e3234376870617373776f7264a2010266656469746f726870617373776f726467646973706c61796a416464206465766963650a04",
   "len": 367,
   "json": {
@@ -329,7 +329,7 @@
  },
  {
   "name": "meta_profile_only",
-  "description": "~meta дитини, що повністю відповідає профілю",
+  "description": "~meta of a child that matches its profile in full",
   "hex": "a200020a03",
   "len": 5,
   "json": {
@@ -340,7 +340,7 @@
  },
  {
   "name": "meta_view_list",
-  "description": "~meta?view=list: масив дітей скорочено",
+  "description": "~meta?view=list: the array of children, short form",
   "hex": "84a6000201010263c2b0430a110bf40c6f537570706c79206169722074656d70a5000201010a090bf410f5a60004010304020a020bf40df5a400010a050bf511f5",
   "len": 65,
   "json": [
@@ -378,7 +378,7 @@
  },
  {
   "name": "meta_view_keys",
-  "description": "~meta?view=keys: префіксно стиснуті ключі ('/'-суфікс = push, '' = pop)",
+  "description": "~meta?view=keys: prefix-compressed keys (a '/' suffix = push, '' = pop)",
   "hex": "8865616875312f6b737570706c795f74656d706b72657475726e5f74656d706366616e6065616875322f6b737570706c795f74656d7060",
   "len": 55,
   "json": [
@@ -408,7 +408,7 @@
  },
  {
   "name": "profile_extends",
-  "description": "pub/<profile>/~meta: поля ~meta + текстовий ключ extends",
+  "description": "pub/<profile>/~meta: the ~meta fields + the text key extends",
   "hex": "a301010263c2b04367657874656e64736977793a6e756d626572",
   "len": 26,
   "json": {
@@ -420,7 +420,7 @@
  },
  {
   "name": "att_reply_ok",
-  "description": "attachment відповіді set/invoke: ok",
+  "description": "attachment of a set/invoke answer: ok",
   "hex": "a10000",
   "len": 3,
   "json": {
@@ -430,7 +430,7 @@
  },
  {
   "name": "att_reply_err",
-  "description": "attachment відповіді: out_of_range з деталлю",
+  "description": "attachment of an answer: out_of_range with a detail",
   "hex": "a2001829077376616c756520313530203e206d617820313230",
   "len": 25,
   "json": {
@@ -441,7 +441,7 @@
  },
  {
   "name": "att_stream_mid",
-  "description": "attachment стрімової відповіді",
+  "description": "attachment of a stream answer",
   "hex": "a309070a030bf4",
   "len": 7,
   "json": {
@@ -453,7 +453,7 @@
  },
  {
   "name": "att_stream_last",
-  "description": "attachment останньої відповіді стріму",
+  "description": "attachment of the last answer of a stream",
   "hex": "a309070a040bf5",
   "len": 7,
   "json": {
@@ -465,7 +465,7 @@
  },
  {
   "name": "att_refreshed",
-  "description": "attachment: кеш недійсний",
+  "description": "attachment: the cache is not valid",
   "hex": "a2000203f5",
   "len": 5,
   "json": {
@@ -476,7 +476,7 @@
  },
  {
   "name": "att_304",
-  "description": "attachment: ~meta не змінився з rev",
+  "description": "attachment: ~meta has not changed since rev",
   "hex": "a200000811",
   "len": 5,
   "json": {
@@ -487,7 +487,7 @@
  },
  {
   "name": "att_request_set",
-  "description": "attachment запиту set з ptok (placeholder) і trace",
+  "description": "attachment of a set request with a ptok (placeholder) and a trace",
   "hex": "a304490100000000000000000c6a757365723a6f6c656e610d50deadbeefdeadbeefdeadbeefdeadbeef",
   "len": 42,
   "json": {
@@ -499,7 +499,7 @@
  },
  {
   "name": "att_request_flow",
-  "description": "attachment запиту від флоу з maxperm=write",
+  "description": "attachment of a request from a flow with maxperm=write",
   "hex": "a3044901000000000000000005030c71666c6f773a7065616b2d73686176696e67",
   "len": 33,
   "json": {
@@ -511,7 +511,7 @@
  },
  {
   "name": "att_zstd",
-  "description": "attachment відповіді list зі стисненням",
+  "description": "attachment of a list answer with compression",
   "hex": "a200000e647a737464",
   "len": 9,
   "json": {
@@ -522,7 +522,7 @@
  },
  {
   "name": "ptok_claims_v1",
-  "description": "ptok v1 claims (перед підписом): 0x01 || cbor(claims) || ed25519 sig(64)",
+  "description": "ptok v1 claims (before signing): 0x01 || cbor(claims) || ed25519 sig(64)",
   "hex": "a8636578701a68e7792c636961741a68e77800636a74695011111111111111111111111111111111636d617803637375626a757365723a6f6c656e61647369746567706c616e742d6165726f6c657381686f70657261746f72666772616e747383a2616b781877792f706c616e742d612f646f776e73747265616d2f2a2a617002a2616b781f77792f706c616e742d612f646f776e73747265616d2f6261636e65742f2a2a617003a2616b7177792f706c616e742d612f7379732f2a2a617000",
   "len": 192,
   "json": {
@@ -554,7 +554,7 @@
  },
  {
   "name": "ptok_claims_auth",
-  "description": "ptok claims токена на дію з \"auth\": усі grants викликача (лише для перевірки від його імені)",
+  "description": "ptok claims of an action token with \"auth\": all grants of the caller (only for checks in their name)",
   "hex": "a9636578701a68e7792c636961741a68e77800636a74695022222222222222222222222222222222636d617803637375626a757365723a6f6c656e61646175746883a2616b781877792f706c616e742d612f646f776e73747265616d2f2a2a617003a2616b781d77792f706c616e742d612f646f776e73747265616d2f706c63312f2a2a617001a2616b7777792f706c616e742d612f64617461666c6f77732f2a2a617002647369746567706c616e742d6165726f6c657380666772616e747381a2616b781877792f706c616e742d612f646f776e73747265616d2f2a2a617003",
   "len": 225,
   "json": {
@@ -590,7 +590,7 @@
  },
  {
   "name": "ptok_claims_args",
-  "description": "ptok claims погодження, прив'язаного до аргументів: \"args\" = SHA-256 тіла запиту",
+  "description": "ptok claims of an approval bound to its arguments: \"args\" = SHA-256 of the request body",
   "hex": "a9636578701a68e7792c636961741a68e77800636a74695033333333333333333333333333333333636d617804637375626a757365723a6f6c656e6164617267735820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f647369746567706c616e742d6165726f6c657380666772616e747381a2616b782577792f706c616e742d612f7379732f6c696e6b732f7e6163742f696e7374616c6c5f75726c617004",
   "len": 172,
   "json": {

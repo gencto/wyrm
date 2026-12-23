@@ -330,7 +330,7 @@ also writes only what its author may write (ADR 0029, decision 10):
    whose key pattern matches decides (spec 04). Put a narrow grant before a
    wider one (ADR 0031, DQL-2).
 
-УВАГА: a target made before this rule has no stored rights. It writes
+WARNING: a target made before this rule has no stored rights. It writes
 nothing and stays `retrying` with "its author's rights are unknown" until
 someone with `config` edits it once (an `edit` with no fields is enough).
 

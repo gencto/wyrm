@@ -60,7 +60,7 @@ A plan is `{"steps": [...]}`, run in order. A step is one of:
 2. Read the result, then run `run <plan> --apply`. It stops at the first step that fails and
    says which.
 
-УВАГА: `--apply` changes the sites at once, with your rights. Read the check first.
+WARNING: `--apply` changes the sites at once, with your rights. Read the check first.
 
 ### Example: a Modbus device, history, upstream and a dataflow
 
@@ -249,17 +249,17 @@ The gateway op `doc {key, suffix: "~state"}` reads the record.
 - `config` and `never`: only `config` steps need a human; `write` steps run at once with the
   agent's key.
 
-УВАГА: with `config` or `never`, the model's plan writes without a human. The model reads
+WARNING: with `config` or `never`, the model's plan writes without a human. The model reads
 text that devices and users put in the tree: node names, descriptions, enum names, values,
 profiles, flow definitions. Anyone who can write such text can try to steer the plan
 (prompt injection). Use these modes only with narrow `allowed_prefixes`, and only where
 every write there is safe to make without review (security review AI-4, ADR 0031).
 
-ОБЕРЕЖНО: the `reason` and `model_warn` of a step, a question's text, a suggestion, a finding, `review`
+CAUTION: the `reason` and `model_warn` of a step, a question's text, a suggestion, a finding, `review`
 and the model's log lines come from the model too. Before you approve, read each step's key
 and arguments in `plan`, not only the reason.
 
-УВАГА: with `config` or `never`, one click on a suggestion card (a way out, a fix, *Make a
+WARNING: with `config` or `never`, one click on a suggestion card (a way out, a fix, *Make a
 plan for n units*) sends the model's text as a new Ask. That text can carry text the model
 read from devices (prompt injection, AI-4), and the new plan's `write` steps then run without
 a human. The tag `changes` (*nothing* at 0) is only the model's guess, not a check: a

@@ -84,7 +84,7 @@ twice, in the order the two samples come. Only the read's or the variable's
 result can write through `in` of a command, so the value written at deploy may
 lack the constant. The next real sample writes the right value.
 
-УВАГА: a variable's start value is born at the start, but it is not made of
+WARNING: a variable's start value is born at the start, but it is not made of
 constants. Wired to `in` of a `set` or an `invoke`, it still writes at
 deploy, at a hot swap and at a restart (ADR 0038 §6), and so does the first
 value of a `subscribe`. A pure block with no wired input never does: put the
@@ -195,7 +195,7 @@ the same value as before), its place in `inputs` on `index`, and an event on
 
 `trace` writes `msg` and the values of its inputs to the broker log.
 
-ОБЕРЕЖНО: `trace` writes at the level `trace` only, as every log line that
+CAUTION: `trace` writes at the level `trace` only, as every log line that
 holds values. Set the broker's `sys/log_level` to `trace` to see its lines,
 and set it back after.
 
@@ -368,7 +368,7 @@ what it gave before):
   taken as it is: `$1` is no group.
 - `case` takes the operator `regexp`: `in` as text has a match of the case.
 
-ОБЕРЕЖНО: a pattern is at most 256 bytes and 64 KiB compiled. The engine
+CAUTION: a pattern is at most 256 bytes and 64 KiB compiled. The engine
 (the `regex` crate) has linear time and no backreferences, so a pattern from a
 port cannot hang the flow. A pattern that does not compile matches nothing
 and replaces nothing.
@@ -385,7 +385,7 @@ offset (`2026-10-29T13:00:00`, read in `time_zone`), `yyyy-M-d`, `yyyy/M/d` and
 `±HH:MM`. A wall time in a DST gap moves forward; a time that occurs twice
 takes the earlier instant.
 
-УВАГА: the default zone is `UTC`, not the broker host's zone. Set `time_zone`
+WARNING: the default zone is `UTC`, not the broker host's zone. Set `time_zone`
 on every date block that shows or counts wall time.
 
 | Type | Inputs | Outputs | Parameters and what it gives |
@@ -515,7 +515,7 @@ runs on `dataflows/<id>/~act/trigger {node}` (the editor's `Run` button). The
 caller then needs read on the reader's key and all of its scope (for
 `list_children` also on the children), not a command's level.
 
-УВАГА: a run that a trigger starts flows on along the edges. When a `set` or an
+WARNING: a run that a trigger starts flows on along the edges. When a `set` or an
 `invoke` is downstream of the triggered node (directly, through other blocks
 or inside a custom block), the caller also needs that block's level on its
 target: `write` on the flow's own site, `config` on a site below (ADR 0075). A reader with no command downstream needs read
@@ -856,7 +856,7 @@ while its liveliness token is present (a link, a device or a broker that is up),
 `false` when the token goes. The editor names the field `Node` and the output
 `Alive`.
 
-УВАГА: the targets of `set` and `invoke` have no port. A flow changes what it
+WARNING: the targets of `set` and `invoke` have no port. A flow changes what it
 writes and the arguments of an action, never where it writes (ADR 0040 §1a).
 
 ## The action block and the command behaviours
@@ -899,7 +899,7 @@ What runs a command:
 - `invoke.result` is the last result. `invoke.out` stays: the result, or the
   error text with quality `bad`.
 
-УВАГА: a deploy, a hot swap, a reload and a restart never run a command through
+WARNING: a deploy, a hot swap, a reload and a restart never run a command through
 `trigger`, `auto_run` or `interval_ms`. A value that exists because the flow
 started (a variable's start value, a `const`, a parameter's echo, a timer's
 first tick, the first sample of a `subscribe`) only fills the field. The first
@@ -913,7 +913,7 @@ is no block type per behaviour. The older `on` of `invoke` still works for
 `in`: `change` is what `trigger` does, and `rising` or `falling` is a
 `rising_edge` or `falling_edge` block wired into `trigger`.
 
-ОБЕРЕЖНО: `run_on_start: true` is the one exception to the rule above. The
+CAUTION: `run_on_start: true` is the one exception to the rule above. The
 block then runs once at every start of the flow: each deploy, each hot swap,
 each reload and each broker restart. Set it only on a command that is safe to
 repeat.
@@ -1223,7 +1223,7 @@ applies to every node type, not only to the blocks.
   `bool` or `map` as the parameter, else `any`.
 - An echo output with no edge is never built and costs nothing.
 
-УВАГА: a parameter's echo sends at start. An edge from it to an `invoke` or a
+WARNING: a parameter's echo sends at start. An edge from it to an `invoke` or a
 `set` runs that command when the flow is deployed, restarted or hot-swapped.
 This is the one way a block fires a command by itself.
 
@@ -1232,7 +1232,7 @@ which: per parameter `port` (`in.<p>` when it has one), `default` (typed: a
 number stays a number) and `echo`; per type `port_types` and `echo_inputs`.
 
 An editor shows the live values of a deployed flow with
-`dataflows/<id>/~act/watch` (spec 06, "Живі значення"). The engine keeps the
+`dataflows/<id>/~act/watch` (spec 06, "Live values"). The engine keeps the
 last sample of every port from the start (spec 06 0.2.18), so a variable that
 sent its value once at deploy shows in every later snapshot and in `ports`.
 

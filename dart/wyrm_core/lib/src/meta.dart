@@ -554,7 +554,7 @@ class MetaPatch {
 }
 
 /// A profile `pub/<name>/~meta`: the fields of `~meta` plus `"extends"`,
-/// the parent profile (spec 02 "Успадкування").
+/// the parent profile (spec 02 "Inheritance").
 class ProfileDef {
   final NodeMeta meta;
   final String? extends_;

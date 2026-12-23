@@ -468,7 +468,7 @@ impl WyrmClient {
     }
 
     /// `~meta` of `node` with every absent field taken from its profile
-    /// chain (spec 02 "Успадкування"). Profiles given by code are not
+    /// chain (spec 02 "Inheritance"). Profiles given by code are not
     /// expanded yet.
     pub async fn meta_expanded(&self, node: &str) -> Result<NodeMeta> {
         let meta = self.meta(node).await?;

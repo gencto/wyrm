@@ -99,10 +99,10 @@ void main() {
     expect(HistoryAgg.values.map((a) => a.wire).toSet(), names);
   });
 
-  // spec 01: "- Суфікси `~meta ~val ~set ~act ~state ~def`; …"
+  // spec 01: "- Suffixes `~meta ~val ~set ~act ~state ~def`; …"
   test('DocSuffix names are spec 01 suffixes', () {
     final text = File('../../spec/01-keyspace.md').readAsStringSync();
-    final m = RegExp(r'Суфікси `([^`]+)`').firstMatch(text);
+    final m = RegExp(r'Suffixes `([^`]+)`').firstMatch(text);
     expect(m, isNotNull, reason: 'the suffix line of spec 01 moved');
     final suffixes = m!.group(1)!.split(' ').toSet();
     for (final s in DocSuffix.values) {

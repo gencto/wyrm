@@ -1,4 +1,4 @@
-//! Profiles (spec 02 "Успадкування", key space `pub/<profile>/~meta`): a
+//! Profiles (spec 02 "Inheritance", key space `pub/<profile>/~meta`): a
 //! profile has the structure of `~meta` plus `"extends"` (text key) naming
 //! its parent profile. A node field that is absent comes from its profile
 //! `is`, recursively through `extends`.
