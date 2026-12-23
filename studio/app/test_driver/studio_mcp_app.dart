@@ -43,7 +43,7 @@ Future<void> main(List<String> args) async {
   final own = await Directory.systemTemp.createTemp('studio-mcp');
   await runEnv(
     await Environment.dev(),
-    directory: own.path,
+    settings: own.path,
     onStore: (s) => store = s,
   );
   store

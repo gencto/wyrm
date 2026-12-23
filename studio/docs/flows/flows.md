@@ -34,9 +34,9 @@ sequenceDiagram
     VM->>A2: dispatchSync
     A2->>ST: copyWith(flows.selectedFlow)
 
-    User->>UI: onNew
-    UI->>VM: onNew()
-    VM->>NAV: GoAction.push FlowEditorRoute(id: newFlowId)
+    User->>UI: onDrafts
+    UI->>VM: onDrafts()
+    VM->>NAV: GoAction.push DraftsRoute
 
     User->>UI: onEdit
     UI->>VM: onEdit()
@@ -53,7 +53,7 @@ sequenceDiagram
 | `onShow` | `FollowFlowsAction` | `flows.follow` |
 | `onHide` | `FollowFlowsAction` | `flows.follow` |
 | `onRow` | `SetSelectedFlowAction` | `flows.selectedFlow` |
-| `onNew` | `GoAction.push` | — |
+| `onDrafts` | `GoAction.push` | — |
 | `onEdit` | `GoAction.push` | — |
 | `FlowRunClock ▸ onTick` | `TickClockAction` | `clock.now` |
 

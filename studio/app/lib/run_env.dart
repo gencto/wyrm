@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pro_pretty_logging/pro_pretty_logging.dart';
 import 'package:ui/models/unlock_prompts.dart';
+import 'package:ui/views/catalog/wyrm_catalog.dart';
 
 import 'app.dart';
 import 'common/app_store.dart';
@@ -52,12 +53,12 @@ final class _UiPrompts implements DevicePrompts {
 }
 
 /// Starts Studio on [env]. [onStore] is handed the store once it is made:
-/// the live driver of the preview windows (test_driver/) steps through it;
-/// [directory] holds its settings in the place of the person's own.
+/// the live drivers (test_driver/) step through it. [settings] is where they
+/// keep Studio's settings, away from the person's own.
 Future<void> runEnv(
   Environment env, {
-  @visibleForTesting String? directory,
   @visibleForTesting void Function(Store<AppState> store)? onStore,
+  @visibleForTesting String? settings,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -78,11 +79,13 @@ Future<void> runEnv(
     store = await createStore(
       env,
       prompts: devicePrompts,
-      directory: directory,
+      directory: settings,
       // the barrier's list keeps up with the mixin (debug builds)
       actionObservers: [BlockingActionCheck()],
       // the viewer Studio shares (ADR 0057), when this build has one
       viewerRoot: viewerRoot(),
+      // what a draft of the inbox is checked against (ADR 0058)
+      viewCatalog: wyrmCatalogSchemas(),
     );
   } on StorageFault catch (fault) {
     debugPrint('settings did not open: $fault');

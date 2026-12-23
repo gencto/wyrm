@@ -180,6 +180,13 @@ abstract final class AppSizes {
   /// tablet and phone widths, the value between a stepper's buttons.
   static const double viewEditorSide = 336;
 
+  /// The inbox of drafts: its list, the width from which the list, the
+  /// picture and the access stand side by side, the picture's height below
+  /// it.
+  static const double draftsList = 280;
+  static const double draftsWide = 1080;
+  static const double draftPicture = 560;
+
   /// The tree of the *Bind* dialog.
   static const double bindTree = 380;
 

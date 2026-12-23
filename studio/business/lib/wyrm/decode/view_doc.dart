@@ -54,7 +54,36 @@ final class ViewDoc {
   bool get isEmpty => messages.isEmpty;
 }
 
+const _create = 'createSurface';
+
+/// The messages of A2UI: a line holds one of them.
+const Set<String> _kinds = {
+  _create,
+  'updateComponents',
+  'updateDataModel',
+  'deleteSurface',
+};
+
+/// One message of a document: its line, its kind (one of [_kinds]) and its
+/// JSON.
+final class _Message {
+  const _Message(this.line, this.kind, this.json);
+
+  final int line;
+  final String kind;
+  final Map<String, Object?> json;
+
+  /// The surface it is for; null when it names none.
+  String? get surface => switch (json[kind]) {
+    {'surfaceId': final String id} => id,
+    _ => null,
+  };
+}
+
 /// Reads [jsonl] (one A2UI message per line), then [refine] on top of it.
+/// A view has one surface, the one that is drawn: a message for another one
+/// is a fault and changes nothing here, so what is read of a document is
+/// what is on screen. A message may stand before `createSurface`.
 /// `{name}` in a path or in an action's context is replaced by
 /// `params[name]` (a full key).
 ViewDoc parseViewDoc(
@@ -62,6 +91,7 @@ ViewDoc parseViewDoc(
   String refine = '',
   Map<String, String> params = const {},
 }) {
+  final read = <_Message>[];
   final messages = <JsonMap>[];
   final components = <String, JsonMap>{};
   final faults = <String>[];
@@ -100,16 +130,45 @@ ViewDoc parseViewDoc(
     final msg =
         _fill({...decoded, 'version': 'v0.9'}, params, false)!
             as Map<String, Object?>;
+    final kinds = _kinds.where(msg.containsKey).toList();
+    if (kinds.length > 1) {
+      faults.add('Line $n holds ${kinds.length} messages; a line has one.');
+    } else if (kinds.isEmpty || msg[kinds.single] is! Map<String, Object?>) {
+      faults.add('Line $n is not an A2UI message.');
+    } else {
+      read.add(_Message(n, kinds.single, msg));
+    }
+  }
+
+  // The surface created first, or the first one named when none is.
+  final surface =
+      [
+        for (final m in read)
+          if (m.kind == _create) ?m.surface,
+      ].firstOrNull ??
+      [for (final m in read) ?m.surface].firstOrNull;
+
+  for (final _Message(line: n, json: msg, surface: of) in read) {
+    if (of == null) {
+      faults.add('Line $n names no surface.');
+      continue;
+    }
     if (msg['createSurface'] case final Map<String, Object?> create) {
       if (surfaceId != null) {
         faults.add('Line $n creates a second surface; a view has one.');
         continue;
       }
-      surfaceId = create['surfaceId'] as String?;
-      catalogId = create['catalogId'] as String?;
+      surfaceId = of;
+      catalogId = switch (create['catalogId']) {
+        final String id => id,
+        _ => null,
+      };
       theme = create['theme'] != null;
       // The theme never reaches the renderer (§3.2).
       msg['createSurface'] = {...create}..remove('theme');
+    } else if (of != surface) {
+      faults.add('Line $n is for the surface `$of`; the view is `$surface`.');
+      continue;
     } else if (msg['updateComponents'] case final Map<String, Object?> up) {
       final list = up['components'];
       if (list is! List) {
@@ -125,9 +184,6 @@ ViewDoc parseViewDoc(
       }
     } else if (msg.containsKey('updateDataModel')) {
       faults.add('Line $n writes values; a stored view carries none.');
-      continue;
-    } else if (!msg.containsKey('deleteSurface')) {
-      faults.add('Line $n is not an A2UI message.');
       continue;
     }
     messages.add(_json(msg));

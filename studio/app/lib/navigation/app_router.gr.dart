@@ -43,6 +43,22 @@ class AssistantRoute extends PageRouteInfo<void> {
 }
 
 /// generated route for
+/// [DraftsPageConnector]
+class DraftsRoute extends PageRouteInfo<void> {
+  const DraftsRoute({List<PageRouteInfo>? children})
+    : super(DraftsRoute.name, initialChildren: children);
+
+  static const String name = 'DraftsRoute';
+
+  static PageInfo page = PageInfo(
+    name,
+    builder: (data) {
+      return const DraftsPageConnector();
+    },
+  );
+}
+
+/// generated route for
 /// [ExplorerPageConnector]
 class ExplorerRoute extends PageRouteInfo<void> {
   const ExplorerRoute({List<PageRouteInfo>? children})

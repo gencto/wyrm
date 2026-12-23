@@ -26,6 +26,7 @@ Store<AppState> newStore({
   Persistor<AppState>? persistor,
   List<ActionObserver<AppState>> actionObservers = const [],
   String? viewerRoot,
+  Map<String, Object> viewCatalog = const {},
 }) {
   _store = Store<AppState>(
     initialState: initialState,
@@ -35,6 +36,7 @@ Store<AppState> newStore({
       settings,
       prompts: prompts,
       viewerRoot: viewerRoot,
+      viewCatalog: viewCatalog,
     ),
     persistor: persistor,
     globalErrorObserver: (store) => _MyErrorObserver(),
@@ -127,6 +129,7 @@ Future<Store<AppState>> createStore(
   String? directory,
   List<ActionObserver<AppState>> actionObservers = const [],
   String? viewerRoot,
+  Map<String, Object> viewCatalog = const {},
 }) async {
   final settings = await openSettings(directory: directory);
 
@@ -146,6 +149,7 @@ Future<Store<AppState>> createStore(
     prompts: prompts,
     actionObservers: actionObservers,
     viewerRoot: viewerRoot,
+    viewCatalog: viewCatalog,
   );
 }
 

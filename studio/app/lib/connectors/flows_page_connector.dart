@@ -5,6 +5,7 @@ import 'package:business/redux/flows/actions/follow_flows_action.dart';
 import 'package:business/redux/flows/actions/set_selected_flow_action.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart' show newFlowId;
 import 'package:material_ui/material_ui.dart';
+import 'package:models/workspace.dart';
 import 'package:ui/pages/flows_page.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
@@ -14,8 +15,6 @@ import '../mappers/rights_mappers.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
 import 'flow_run_clock_connector.dart';
-
-export 'package:business/wyrm/flow_view/flow_view.dart' show newFlowId;
 
 /// Flows: the site's flows and their runs, live while shown, mapped by
 /// `flow_mappers.dart`; `FlowsPage` words them. One action per intent.
@@ -33,16 +32,16 @@ class FlowsPageConnector extends StatelessWidget {
       child: FlowRunClockConnector(
         child: FlowsPage(
           vm: vm.page,
-          onNew: vm.onNew,
+          onNew: () => vm.onEdit(newFlowId),
           onRow: vm.onRow,
           onEdit: vm.onEdit,
+          onDrafts: vm.onDrafts,
         ),
       ),
     ),
   );
 }
 
-/// Factory that creates a view-model for the StoreConnector.
 class _Factory extends VmFactory<AppState, FlowsPageConnector, _Vm>
     with Selectors {
   _Factory(super._connector);
@@ -62,11 +61,12 @@ class _Factory extends VmFactory<AppState, FlowsPageConnector, _Vm>
         editDisabled: picked == null
             ? null
             : site.lacks(Perm.read, key)?.disabled,
+        drafts: drafts.waitingAt[Workspace.flows] ?? 0,
       ),
       onShow: () => dispatchSync(FollowFlowsAction(show: true)),
       onHide: () => dispatchSync(FollowFlowsAction(show: false)),
       onRow: (id) => dispatchSync(SetSelectedFlowAction(id)),
-      onNew: () => dispatch(GoAction.push(FlowEditorRoute(id: newFlowId))),
+      onDrafts: () => dispatch(GoAction.push(const DraftsRoute())),
       onEdit: (id) => dispatch(GoAction.push(FlowEditorRoute(id: id))),
     );
   }
@@ -79,7 +79,7 @@ class _Vm extends Vm {
     required this.onShow,
     required this.onHide,
     required this.onRow,
-    required this.onNew,
+    required this.onDrafts,
     required this.onEdit,
   }) : super(equals: [page]);
 
@@ -87,6 +87,6 @@ class _Vm extends Vm {
   final VoidCallback onShow;
   final VoidCallback onHide;
   final ValueChanged<String> onRow;
-  final VoidCallback onNew;
+  final VoidCallback onDrafts;
   final ValueChanged<String> onEdit;
 }

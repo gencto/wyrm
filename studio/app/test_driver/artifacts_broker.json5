@@ -1,0 +1,10 @@
+// The broker test_driver/artifacts_app_test.dart talks to.
+{
+  site: "canary",
+  profile: "prod",
+  data_dir: "./build/artifacts-broker",
+  listen: ["tcp/127.0.0.1:18471"],
+  admin_keys: [],
+  gateway: { listen: "127.0.0.1:18470", admin_user: "admin" },
+  links: {},
+}

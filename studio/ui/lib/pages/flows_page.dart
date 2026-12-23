@@ -72,6 +72,7 @@ final class FlowsVm extends Equatable {
     this.pickedKey = '',
     this.newDisabled,
     this.editDisabled,
+    this.drafts = 0,
   });
 
   final String site;
@@ -85,10 +86,14 @@ final class FlowsVm extends Equatable {
   final Disabled? newDisabled;
   final Disabled? editDisabled;
 
+  /// How many drafts of flows wait (ADR 0058, amendment 2).
+  final int drafts;
+
   @override
   List<Object?> get props => [
     site,
     flows,
+    drafts,
     picked,
     pickedKey,
     newDisabled,
@@ -104,6 +109,7 @@ class FlowsPage extends StatelessWidget {
     required this.onNew,
     required this.onRow,
     required this.onEdit,
+    this.onDrafts,
     super.key,
   });
 
@@ -117,6 +123,9 @@ class FlowsPage extends StatelessWidget {
 
   /// Opens the editor on the flow of this id.
   final ValueChanged<String> onEdit;
+
+  /// The inbox of drafts; its button is there while a flow's draft waits.
+  final VoidCallback? onDrafts;
 
   /// `plc1/t1, plc1/t2 → plc1/sp`: two keys of each side below their site
   /// (or below `dataflows`).
@@ -219,11 +228,22 @@ class FlowsPage extends StatelessWidget {
         PageHeader(
           title: S.current.flowsOn(vm.site),
           subtitle: S.current.flowsSubtitle,
-          trailing: Button.primary(
-            label: S.current.newDataflow,
-            icon: AppIcon.uiAdd,
-            disabledReason: newReason,
-            onPressed: newReason == null ? onNew : null,
+          trailing: Row(
+            mainAxisSize: .min,
+            spacing: 10,
+            children: [
+              if (vm.drafts > 0)
+                Button.quiet(
+                  label: S.current.draftsOpen(vm.drafts),
+                  onPressed: onDrafts,
+                ),
+              Button.primary(
+                label: S.current.newDataflow,
+                icon: AppIcon.uiAdd,
+                disabledReason: newReason,
+                onPressed: newReason == null ? onNew : null,
+              ),
+            ],
           ),
         ),
         Gaps.underHeader,

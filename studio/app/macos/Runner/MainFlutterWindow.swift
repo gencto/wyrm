@@ -21,6 +21,7 @@ class MainFlutterWindow: NSWindow {
     self.isReleasedWhenClosed = false
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    ArtifactWebViews.register(flutterViewController)
 
     // A project's preview window (docs/studio.md §7.9) runs an engine of
     // its own; it gets the same plugins, and the same title bar as this
@@ -28,6 +29,7 @@ class MainFlutterWindow: NSWindow {
     // the project's header.
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
+      ArtifactWebViews.register(controller)
       if let window = controller.view.window {
         MainFlutterWindow.frameless(window)
       }
