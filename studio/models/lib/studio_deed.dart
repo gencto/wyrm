@@ -18,7 +18,10 @@ enum StudioDeed {
   changeViewer(CallVerb.run),
 
   /// *Open in browser* on a published view (ADR 0057).
-  openInBrowser(CallVerb.run);
+  openInBrowser(CallVerb.run),
+
+  /// *+ HTML file…* of the views builder (ADR 0058).
+  importPage(CallVerb.run);
 
   const StudioDeed(this.verb);
 

@@ -497,10 +497,7 @@ final class ArtifactHost {
         .invoke(
           dqlQueryKey(site, name),
           'get_table',
-          VMap({
-            if (r.from case final from?) 'from': VInt(from),
-            'limit': VInt(_rows(r.limit)),
-          }),
+          artifactTableArgs(from: r.from, limit: _rows(r.limit)),
         )
         .first;
     return artifactAnswer(r.id, artifactJsonOf(table));

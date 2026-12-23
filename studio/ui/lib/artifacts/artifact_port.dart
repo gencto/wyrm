@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/widgets.dart';
 
 import '../views/view_style.dart';
@@ -140,18 +141,23 @@ class ArtifactScope extends InheritedWidget {
     required this.port,
     required this.files,
     required super.child,
+    this.covered = false,
     super.key,
   });
 
+  /// Something of the app lies over everything: no page takes the pointer.
+  final bool covered;
+
   final ArtifactPort port;
 
-  /// What the port opens from, compared: another one, and the pages below
-  /// open again when their own file changed.
-  final Object files;
+  /// The HTML files of the project on screen, by name: a place opens its
+  /// page again when its file changed.
+  final IMap<String, String> files;
 
   static ArtifactScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ArtifactScope>();
 
   @override
-  bool updateShouldNotify(ArtifactScope old) => old.files != files;
+  bool updateShouldNotify(ArtifactScope old) =>
+      old.files != files || old.covered != covered;
 }

@@ -491,3 +491,8 @@ Object? _plain(Object? v) => switch (v) {
   },
   _ => v,
 };
+
+/// The arguments of `get_table` of a stored query: [limit] rows, those
+/// after the row [from].
+VMap artifactTableArgs({required int limit, int? from}) =>
+    VMap({if (from != null) 'from': VInt(from), 'limit': VInt(limit)});

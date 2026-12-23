@@ -2,12 +2,14 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/wyrm/views/view_shell.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_alarm_level.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_check.dart';
 import 'package:models/view_check_level.dart';
 import 'package:models/view_result.dart';
 import 'package:models/views_density.dart';
 import 'package:models/views_tab.dart';
 import 'package:models/views_width.dart';
+import 'package:ui/artifacts/artifact_port.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/pages/views_lab_data.dart';
@@ -102,6 +104,18 @@ ViewStageVm viewStageOf(Selectors r, {required TrendFormat format}) {
     shell: views.shell?.vm(r.clock.now),
     busy: r.waiting.runView,
     opening: r.waiting.viewsLab,
+    artifact: views.artifact?.vm,
+  );
+}
+
+/// An HTML page as its place is given it.
+extension ArtifactPlaced on ViewArtifact {
+  ArtifactVm get vm => ArtifactVm(
+    file: file,
+    reads: reads.unlockView,
+    writes: writes.unlockView,
+    queries: queries.unlockView,
+    allowWrites: allowWrites,
   );
 }
 

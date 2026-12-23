@@ -26,9 +26,11 @@ import 'package:ui/overlays/bind_dialog.dart';
 import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/overlays/name_dialog.dart';
 import 'package:ui/overlays/new_view_dialog.dart';
+import 'package:ui/pages/view_editor_page.dart';
 import 'package:ui/pages/views_page.dart';
 
 import '../common/app_store.dart';
+import '../common/install_file_actions.dart';
 import '../mappers/view_project_mappers.dart';
 import '../navigation/view_project_actions.dart';
 import 'viewer_server_dialogs.dart';
@@ -203,7 +205,15 @@ Future<void> pickSharePort(BuildContext context) async {
 
 /// *+ Page* in the builder: asks the page's name, then adds a dashboard
 /// page to the draft.
-Future<void> addViewPage(BuildContext context, {bool canvas = false}) async {
+Future<void> addViewPage(BuildContext context, EditorPageKind kind) async {
+  if (kind == .html) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      PickViewPageFileAction(),
+    );
+    return;
+  }
+  final canvas = kind == .canvas;
   final name = await NameDialog.ask(
     context,
     title: S.current.viewEdNewPageTitle,

@@ -30,7 +30,7 @@ const _claim =
     '"writes": ["$_under/sp"], "queries": ["dql:pumps"], '
     '"allowWrites": true}';
 const _html =
-    '<!doctype html><p>1</p>'
+    '<!doctype html><p>1</p> '
     '<script type="application/json" id="wyrm-artifact">$_claim</script>';
 
 String _manifest(List<Map<String, Object?>> pages) => jsonEncode({

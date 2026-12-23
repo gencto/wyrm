@@ -118,7 +118,8 @@ enum ErrorDeed {
   probeRange,
   registerViewer,
   changeViewer,
-  openInBrowser;
+  openInBrowser,
+  importPage;
 
   String get label => switch (this) {
     logIn => S.current.errDeedLogIn,
@@ -130,6 +131,7 @@ enum ErrorDeed {
     registerViewer => S.current.errDeedRegisterViewer,
     changeViewer => S.current.errDeedChangeViewer,
     openInBrowser => S.current.errDeedOpenInBrowser,
+    importPage => S.current.errDeedImportPage,
   };
 }
 

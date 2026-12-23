@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/json_value.dart';
 import 'package:models/view_artifact.dart';
 
 import 'view_doc.dart';
@@ -46,6 +47,11 @@ Map<String, Object> viewArtifactJson(ViewArtifact a) => {
   if (a.queries.isNotEmpty) 'queries': a.queries.unlock,
   'allowWrites': ?a.allowWrites,
 };
+
+/// The texts [all] as the value of a part's property; null when there are
+/// none.
+JsonValue? textsProp(IList<String> all) =>
+    all.isEmpty ? null : JsonValue.of(all.unlock);
 
 /// [a] with `{name}` in its patterns replaced by `params[name]`.
 ViewArtifact filledArtifact(ViewArtifact a, Map<String, String> params) {

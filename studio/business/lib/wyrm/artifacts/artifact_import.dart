@@ -1,5 +1,4 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
-import 'package:models/json_value.dart';
 
 import '../../redux/view_editor/models/view_editor_state.dart';
 import '../decode/artifact_decl.dart';
@@ -125,10 +124,8 @@ ViewPageDraft claimedPart(
   }
   final placed = viewArtifactOf(part.entries);
   final claim = artifactClaimOf(docs[placed?.file ?? ''] ?? '');
-  JsonValue? texts(IList<String> all) =>
-      all.isEmpty ? null : JsonValue.of(all.unlock);
-  var out = setProp(d, id, 'reads', texts(claim.reads));
-  out = setProp(out, id, 'writes', texts(claim.writes));
-  out = setProp(out, id, 'queries', texts(claim.queries));
+  var out = setProp(d, id, 'reads', textsProp(claim.reads));
+  out = setProp(out, id, 'writes', textsProp(claim.writes));
+  out = setProp(out, id, 'queries', textsProp(claim.queries));
   return setProp(out, id, 'allowWrites', null);
 }
