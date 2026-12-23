@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:business/wyrm/decode/draft.dart';
+import 'package:business/wyrm/decode/kept_draft.dart';
 import 'package:business/wyrm/decode/view_doc.dart';
 import 'package:business/wyrm/decode/view_schema.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +80,44 @@ void main() {
     expect(b['draft'], maxDraftBytes);
     expect(StudioCallOp.values.map((o) => o.wire), c['ops']);
     expect(StudioCallError.values.map((o) => o.wire), c['errors']);
+  });
+
+  test('a number that is not finite is refused where it is', () {
+    // `1e999` reads as infinity, which no JSON writes back
+    const page =
+        '{"title": "t", "project": "p", "changes": [{"kind": "page", '
+        '"page": "a", "base": null, "title": "A", '
+        '"doc": [{"x": 1}, {"y": {"z": [0, -1e999]}}]}]}';
+    const flow =
+        '{"title": "t", "changes": [{"kind": "flow", "id": "f", '
+        '"base": null, "def": {"nodes": {"a": {"gain": 1e999}}}}]}';
+    for (final (text, at) in [
+      (page, 'changes[0].doc[1].y.z[1]'),
+      (flow, 'changes[0].def.nodes.a.gain'),
+    ]) {
+      final faults = (draftOf(text) as DraftUnreadable).faults;
+      expect(
+        [for (final f in faults) (f.at, f.change, f.level)],
+        [
+          (at, 0, ViewCheckLevel.bad),
+        ],
+      );
+      expect(faults.single.text, contains('finite'));
+      // a kept text with one does not read, and nothing is thrown
+      expect(
+        keptDraftOf(
+          'd-1',
+          jsonEncode({
+            'draft': text,
+            'source': {'link': 'agent', 'task': 't'},
+            'received': 1,
+            'state': 'waiting',
+          }),
+        ),
+        isNull,
+      );
+    }
+    expect(keptDraftOf('d-1', '{"draft": 7, "received": 1e999}'), isNull);
   });
 
   test('a text over its bound is refused', () {

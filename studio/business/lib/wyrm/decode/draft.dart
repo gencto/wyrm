@@ -68,11 +68,51 @@ DraftRead draftOf(String text) {
 /// Reads a draft already decoded (the arguments of a tool).
 DraftRead draftOfJson(JsonValue json) {
   final faults = <DraftFault>[];
+  _finite(json, '', faults);
+  if (faults.isNotEmpty) {
+    // such a number has no JSON: nothing of the draft is written again
+    return DraftUnreadable(faults.lock);
+  }
   final r = _Fields.of(json, '', null, faults);
   final draft = r == null ? null : _draft(r, faults);
   return draft == null || faults.isNotEmpty
       ? DraftUnreadable(faults.lock)
       : DraftReadable(draft);
+}
+
+/// The most numbers that are not finite one answer names.
+const _maxNotFinite = 8;
+
+final _inChange = RegExp(r'^changes\[(\d+)\]');
+
+/// Notes every number of [v] (at [at]) that is not finite: `1e999` reads as
+/// infinity, which JSON cannot write, so the draft could be neither checked
+/// nor kept.
+void _finite(JsonValue v, String at, List<DraftFault> faults) {
+  if (faults.length >= _maxNotFinite) {
+    return;
+  }
+  switch (v) {
+    case JsonNumber(:final value) when !value.isFinite:
+      final change = _inChange.firstMatch(at)?[1];
+      faults.add(
+        _fault(
+          at,
+          'no finite number',
+          change == null ? null : int.tryParse(change),
+        ),
+      );
+    case JsonMap(:final fields):
+      for (final MapEntry(:key, :value) in fields.entries) {
+        _finite(value, at.isEmpty ? key : '$at.$key', faults);
+      }
+    case JsonList(:final items):
+      for (final (i, item) in items.indexed) {
+        _finite(item, '$at[$i]', faults);
+      }
+    case JsonNull() || JsonBool() || JsonText() || JsonNumber():
+      break;
+  }
 }
 
 /// [d] as the JSON [draftOf] reads.
