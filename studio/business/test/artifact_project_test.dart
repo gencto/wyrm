@@ -384,6 +384,26 @@ void main() {
       expect(store.state.views.source, isNot(contains('allowWrites')));
     });
 
+    // An HTML file is kept byte for byte, permissions and all, so no page
+    // that Studio draws from its parts may have the name of one.
+    test('in a page drawn from parts that is named as an HTML file', () {
+      final text = _manifest([
+        {'id': 'parts', 'doc': 'parts.html'},
+        {'id': 'home', 'doc': 'home.jsonl'},
+      ]);
+      final read = viewProjectOf(text);
+      expect(read.page('parts'), isNull);
+      expect(read.page('home'), isNotNull);
+      expect(
+        readsAsViewProject(
+          _manifest([
+            {'id': 'parts', 'doc': 'parts.html'},
+          ]),
+        ),
+        isFalse,
+      );
+    });
+
     test('in the draft of an assistant', () {
       final read = draftOf(
         jsonEncode({
