@@ -4,6 +4,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/drafts/actions/accept_draft_action.dart';
+import 'package:business/redux/drafts/actions/close_drafts_action.dart';
 import 'package:business/redux/drafts/actions/decline_draft_action.dart';
 import 'package:business/redux/drafts/actions/select_draft_action.dart';
 import 'package:business/redux/drafts/actions/undo_draft_action.dart';
@@ -24,13 +25,15 @@ import 'package:business/wyrm/drafts/draft_shown.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/draft_change.dart';
 import 'package:models/draft_hold.dart';
 import 'package:models/draft_state.dart';
 import 'package:models/draft_undo.dart';
 import 'package:models/draft_use_kind.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:storage/storage.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Value;
+import 'package:wyrm_client/wyrm_client.dart'
+    show NodeMeta, Sample, ValSample, Value;
 
 import 'support/drafts.dart';
 import 'support/fake_wyrm.dart';
@@ -278,8 +281,9 @@ void main() {
     expect(said, contains('publish'));
     expect(store.state.drafts.inbox, isEmpty);
 
-    final writes = await take(
-      store,
+    // A hash of the file is no permission: the page loses it when it is
+    // read (amendment 3), so no draft can bring it.
+    final asked = draftOf(
       draftJson([
         {
           ...pageChange('x', base: await hashOf(file)),
@@ -294,11 +298,10 @@ void main() {
         },
       ]),
     );
-    expect(writes, isA<DraftRefused>());
-    expect(
-      [for (final f in writes.faults) f.text].join(),
-      contains('allowWrites'),
-    );
+    final page =
+        (asked as DraftReadable).draft.changes.single as PageDraftChange;
+    expect(page.doc, contains('a.html'));
+    expect(page.doc, isNot(contains('allowWrites')));
   });
 
   test('without a catalog nothing is taken', () async {
@@ -392,6 +395,37 @@ void main() {
     final again = (await AppPersistor(settings).readState())!;
     expect(again.drafts.next, 9);
     expect(again.drafts.inbox.single.id, 'd-8');
+  });
+
+  test('the page of a draft reads live values into the inbox and nowhere '
+      'else; closed, it reads nothing', () async {
+    final login = FakeLogin();
+    final api = login.session.api;
+    final local = store = fakeStore(
+      settings: settings,
+      login: login,
+      clock: () => DateTime.utc(2026, 12, 5, 10),
+      viewCatalog: smallCatalog,
+    );
+    await logIn(local);
+    await local.dispatchAndWait(OpenViewEditorAction(id));
+    await local.dispatchAndWait(CloseViewEditorAction());
+    const key = 'wy/central/downstream/m/tank/level';
+    api.metas[key] = NodeMeta();
+    final d = await taken([
+      pageChange({'path': '/$key'}, base: await hashOf(file)),
+    ]);
+    final views = local.state.views;
+    await select(d);
+    expect(api.subs.keys, contains(key));
+    api.subs[key]!.add(ValSample(key, Sample(Value.from(7), t: 1)));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(local.state.drafts.data.values, isNotEmpty);
+    expect(local.state.views, same(views));
+
+    local.dispatchSync(CloseDraftsAction());
+    expect(api.subs[key]!.hasListener, isFalse);
+    expect(local.state.drafts.data, isEmpty);
   });
 
   group('a flow', () {

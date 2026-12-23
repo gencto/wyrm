@@ -18,7 +18,9 @@ const Map<String, Object> smallCatalog = {
   'Text': {
     'type': 'object',
     'properties': {
-      'text': <String, Object?>{},
+      'text': <String, Object?>{
+        'properties': {'path': <String, Object?>{}},
+      },
     },
   },
   'Column': {
