@@ -1636,7 +1636,10 @@ fn reads_flow(def: &FlowDef, who: &Caller, site: &str) -> Result<(), LinkError> 
                  `auth` (spec 04)",
             ));
         };
-        if !auth_holds(auth, node, Perm::Read, site) {
+        // at the level a source there asks (`config` on `sys` of a site below), and a site
+        // below only for a caller of this site, as its sources
+        from_this_site(who, node, site)?;
+        if !reads_at(auth, node, site) {
             return Err(LinkError::new(
                 Status::PermissionDenied,
                 format!("{node}: the caller may not read it"),
@@ -3415,6 +3418,39 @@ mod tests {
         ] {
             check_sources(&flow(ty, field, key), "s", &below).unwrap();
         }
+        // a scope in `sys` of a site below passes the node's own check too (the compiler),
+        // and one in the flow's own `sys` is still refused for the site it runs on
+        let scoped = |scope: &str| {
+            m(&[
+                ("id", Value::from("f")),
+                (
+                    "nodes",
+                    m(&[(
+                        "a",
+                        m(&[
+                            ("type", Value::from("subscribe")),
+                            ("key_scope", Value::from(scope)),
+                        ]),
+                    )]),
+                ),
+            ])
+        };
+        let (def, _) = def::compile(&scoped("wy/d/sys/links/*")).unwrap();
+        check_sources(&def, "s", &below).unwrap();
+        let own = match def::compile(&scoped("wy/s/sys/links/*")) {
+            Ok((def, _)) => check_sources(&def, "s", &below).unwrap_err().to_string(),
+            Err(e) => e.to_string(),
+        };
+        assert!(own.contains("wy/s/sys/links/*"), "{own}");
+        // a watcher of a flow that commands `sys` below reads it as a source there: config
+        let cmd = def::parse(&below_def(&[("wy/d/sys", "get_permissions")], "config")).unwrap();
+        let g = |k: &str, p: Perm| Grant { k: k.into(), p };
+        let e = reads_flow(&cmd, &caller(Some(vec![g("wy/**", Perm::Read)])), "s").unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        let mut admin = caller(Some(vec![g("wy/**", Perm::Config)]));
+        reads_flow(&cmd, &admin, "s").unwrap();
+        admin.signer = Some(vec![("wy/s".into(), Perm::Config)].into());
+        assert!(reads_flow(&cmd, &admin, "s").is_err());
         let said = |ty: &str, field: &str, key: &str| {
             check_sources(&flow(ty, field, key), "s", &below)
                 .unwrap_err()

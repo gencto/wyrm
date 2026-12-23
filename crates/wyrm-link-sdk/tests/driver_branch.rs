@@ -756,6 +756,31 @@ async fn an_import_starts_its_device_when_asked() {
     // it is kept: the device's toggle is `stop` now
     let offered = actions(&h, "c1/d4").await;
     assert!(offered.contains(&"stop".to_owned()), "{offered:?}");
+    // over a device that runs: the new one starts from `New` and comes up again
+    let Value::Map(mut over) = import_args(&d1, Some("d4"), true) else {
+        panic!()
+    };
+    over.insert("start".into(), Value::Bool(true));
+    ok(&h, "c1", "import", Value::Map(over)).await;
+    wait("d4 connected again", || {
+        state(&h, "c1/d4") == is_state(NodeState::Connected)
+    })
+    .await;
+    wait("d4 polled again", || {
+        h.ctx()
+            .last("c1/d4/p0")
+            .is_some_and(|s| s.q == Quality::Good)
+    })
+    .await;
+    // into a stopped connection: it waits for its parent, and says so
+    ok(&h, "c1", "stop", map(&[])).await;
+    ok(&h, "c1", "import", with_start("d5", true)).await;
+    assert_eq!(state(&h, "c1/d5"), is_state(NodeState::StoppedByParent));
+    ok(&h, "c1", "start", map(&[])).await;
+    wait("d5 connected with its parent", || {
+        state(&h, "c1/d5") == is_state(NodeState::Connected)
+    })
+    .await;
     // a folder does not start
     let f = export(&h, "c1/d1/f1").await;
     let Value::Map(mut m) = import_args(&f, Some("f9"), false) else {

@@ -734,18 +734,36 @@ impl Core {
                     if let Some(run) = self.conns.get(conn.as_str()).and_then(|c| c.run.as_ref()) {
                         diag::remove_dev(&run.book, &name);
                     }
-                    // The old device's plan ends before its nodes go.
+                    // The old device's plan ends before its nodes go: the new device stays
+                    // out of that plan, or the owner would poll it into nodes on their way out
+                    // and its `Connected` would come before the `New` below.
+                    self.dev_mut(conn, &name)?.enabled = false;
                     self.replan(conn).await;
                     self.ctx.remove_node(&path).await?;
+                    let d = self.dev_mut(conn, &name)?;
+                    d.enabled = start;
+                    if start {
+                        d.token = run_token();
+                    }
                 }
                 self.declare_branch(conn, &name).await?;
-                // as the device's `start`: `New`, and the owner takes it from the new plan
-                let state = if start {
-                    NodeState::New
-                } else {
-                    NodeState::Stopped
+                // as the device's `start`: `New`, and the owner takes it from the new plan;
+                // a device that cannot run says why, as a connection brought up does
+                let (state, error) = {
+                    let c = self.conn_mut(conn)?;
+                    let running = c.run.is_some();
+                    let slot = &self.dev_mut(conn, &name)?.slot;
+                    if !start {
+                        (NodeState::Stopped, None)
+                    } else if slot.cfg.is_none() {
+                        (NodeState::Failed, slot.error.clone())
+                    } else if !running {
+                        (NodeState::StoppedByParent, None)
+                    } else {
+                        (NodeState::New, None)
+                    }
                 };
-                set_status(&self.ctx, &path, state, None).await;
+                set_status(&self.ctx, &path, state, error.as_deref()).await;
                 self.reset_diag(conn, &name);
                 self.replan(conn).await;
             }

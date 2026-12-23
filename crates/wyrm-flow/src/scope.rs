@@ -162,7 +162,15 @@ impl Scope {
             .strip_prefix("wy/")
             .and_then(|r| r.split('/').next())
             .unwrap_or("<site>");
-        Self::new(site, written).map(|_| ())
+        // the site it names may be the flow's own or one below it; `sys` is a scope only of
+        // a site below, and the compiler refuses it on the flow's own site
+        match Self::new(site, written) {
+            Ok(_) => Ok(()),
+            Err(e) => match Self::new("<site>", written) {
+                Ok(_) => Ok(()),
+                Err(_) => Err(e),
+            },
+        }
     }
 
     /// The scope as a full key expression: what the deployer must read.
