@@ -425,6 +425,29 @@ void main() {
       app.result = const .refused(.denied);
       expect((await set())!['error'], 'denied');
     });
+
+    test('a value JSON has no form for is refused with an answer', () async {
+      for (final (n, body) in [
+        (101, '"op":"set","key":"$key","value":1e999'),
+        (102, '"op":"set","key":"$key","value":[-1e999]'),
+        (
+          103,
+          '"op":"invoke","key":"wy/s/downstream/plc/pump",'
+              '"action":"start","args":{"a":1e999}',
+        ),
+      ]) {
+        host.receive('{"id":$n,$body}');
+        await pumpEventQueue();
+        expect(
+          frame.got.where((g) => g['id'] == n).single['error'],
+          'bad_request',
+        );
+      }
+      expect(frame.asked, isEmpty);
+      expect(app.ran, isEmpty);
+      // The place for a write is free again.
+      expect(await set(), containsPair('ok', null));
+    });
   });
 
   group('reads', () {

@@ -506,7 +506,10 @@ final class ArtifactHost {
   // Writes
 
   Future<void> _write(ArtifactWrite r) async {
-    final error = _mayWrite(r);
+    // What the person is shown, written once. A request with a value JSON
+    // has no form for (1e999) did not read (`artifactMessageOf`).
+    final payload = jsonEncode(r.payload);
+    final error = _mayWrite(r, payload);
     if (error != null) {
       _refuse(r.id, error);
       return;
@@ -528,7 +531,7 @@ final class ArtifactHost {
             ArtifactInvoke(:final action) => action,
             ArtifactSet() => null,
           },
-          payload: shownPlain(jsonEncode(r.payload)),
+          payload: shownPlain(payload),
         ),
       );
       if (!_open) {
@@ -562,9 +565,10 @@ final class ArtifactHost {
     }
   }
 
-  /// Why [r] is refused before anybody is asked; null when it goes on, and
-  /// then it holds the one place for a write.
-  ArtifactError? _mayWrite(ArtifactWrite r) {
+  /// Why [r], whose value or arguments are [payload] as JSON, is refused
+  /// before anybody is asked; null when it goes on, and then it holds the
+  /// one place for a write.
+  ArtifactError? _mayWrite(ArtifactWrite r, String payload) {
     if (!_mayAsk || !_app.projectWrites) {
       return .writesOff;
     }
@@ -578,7 +582,7 @@ final class ArtifactHost {
     if (!allowed) {
       return .notAllowed;
     }
-    if (jsonEncode(r.payload).length > ArtifactLimits.written) {
+    if (payload.length > ArtifactLimits.written) {
       return .tooLarge;
     }
     if (_declined >= ArtifactLimits.declines) {

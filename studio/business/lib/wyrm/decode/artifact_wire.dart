@@ -256,7 +256,7 @@ ArtifactMessage artifactMessageOf(String text) {
       _ => null,
     },
     _Op.set => switch (json['value']) {
-      final Object v when key != null => ArtifactSet(id, key, v),
+      final Object v when key != null && _finite(v) => ArtifactSet(id, key, v),
       _ => null,
     },
     _Op.invoke => switch ((json['action'], json['args'])) {
@@ -266,13 +266,24 @@ ArtifactMessage artifactMessageOf(String text) {
         a,
         const {},
       ),
-      (final String a, final Map<String, Object?> args) when key != null =>
+      (final String a, final Map<String, Object?> args)
+          when key != null && _finite(args) =>
         ArtifactInvoke(id, key, a, args),
       _ => null,
     },
   };
   return read ?? ArtifactUnread(id);
 }
+
+/// Whether JSON has a form for [v], which was read from JSON: no number
+/// in it is past the largest one (`1e999` reads as infinity). What is
+/// written has to be written again: for the person, and for the broker.
+bool _finite(Object? v) => switch (v) {
+  final double d => d.isFinite,
+  final List<Object?> l => l.every(_finite),
+  final Map<Object?, Object?> m => m.values.every(_finite),
+  _ => true,
+};
 
 final _span = RegExp(r'^([1-9][0-9]{0,4})([smhdw])$');
 
