@@ -2761,7 +2761,9 @@ mod whole_tests {
     #[test]
     fn past_2_pow_53_a_count_is_its_bound() {
         let e53 = wyrm_core::value::MAX_EXACT_FLOAT;
-        assert_eq!(up_to(e53, usize::MAX), 1 << 53);
+        // a 32-bit `usize` ends before 2^53
+        let two_pow_53 = usize::try_from(1u64 << 53).unwrap_or(usize::MAX);
+        assert_eq!(up_to(e53, usize::MAX), two_pow_53);
         assert_eq!(up_to(e53 + 2.0, usize::MAX), usize::MAX);
         assert_eq!(whole(&Value::Float(-0.5), 9), None);
         assert_eq!(whole(&Value::Float(-0.0), 9), Some(0));
