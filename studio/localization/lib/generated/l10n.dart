@@ -28145,6 +28145,366 @@ class S {
       args: [name, setting],
     );
   }
+
+  /// `The page {page} does not take this parameter: it must be a node under the one the page names.`
+  String viewsResultBadParam(String page) {
+    return Intl.message(
+      'The page $page does not take this parameter: it must be a node under the one the page names.',
+      name: 'viewsResultBadParam',
+      desc: '',
+      args: [page],
+    );
+  }
+
+  /// `The page {file} asks to set {key} to {value}.`
+  String artifactAskSet(String file, String key, String value) {
+    return Intl.message(
+      'The page $file asks to set $key to $value.',
+      name: 'artifactAskSet',
+      desc: '',
+      args: [file, key, value],
+    );
+  }
+
+  /// `The page {file} asks to run {action} on {key} with {args}.`
+  String artifactAskRun(String file, String action, String key, String args) {
+    return Intl.message(
+      'The page $file asks to run $action on $key with $args.',
+      name: 'artifactAskRun',
+      desc: '',
+      args: [file, action, key, args],
+    );
+  }
+
+  /// `HTML page {file}`
+  String artifactLabel(String file) {
+    return Intl.message(
+      'HTML page $file',
+      name: 'artifactLabel',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `An HTML page. It runs in the preview, not in the builder.`
+  String get artifactInBuilder {
+    return Intl.message(
+      'An HTML page. It runs in the preview, not in the builder.',
+      name: 'artifactInBuilder',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The project has no such file.`
+  String get artifactNoFile {
+    return Intl.message(
+      'The project has no such file.',
+      name: 'artifactNoFile',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This file is not drawn: the Checks tab says why.`
+  String get artifactRefused {
+    return Intl.message(
+      'This file is not drawn: the Checks tab says why.',
+      name: 'artifactRefused',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This page opens in Studio on a computer.`
+  String get artifactStudioOnly {
+    return Intl.message(
+      'This page opens in Studio on a computer.',
+      name: 'artifactStudioOnly',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `HTML pages are not available here yet.`
+  String get artifactUnavailable {
+    return Intl.message(
+      'HTML pages are not available here yet.',
+      name: 'artifactUnavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `HTML pages need macOS 13 or newer.`
+  String get artifactNotLocked {
+    return Intl.message(
+      'HTML pages need macOS 13 or newer.',
+      name: 'artifactNotLocked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not started: at most six HTML pages run at a time.`
+  String get artifactNoRoom {
+    return Intl.message(
+      'Not started: at most six HTML pages run at a time.',
+      name: 'artifactNoRoom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stopped: the page sent too many requests.`
+  String get artifactFlood {
+    return Intl.message(
+      'Stopped: the page sent too many requests.',
+      name: 'artifactFlood',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stopped: the page tried to leave its place.`
+  String get artifactLeft {
+    return Intl.message(
+      'Stopped: the page tried to leave its place.',
+      name: 'artifactLeft',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stopped: the session ended.`
+  String get artifactEnded {
+    return Intl.message(
+      'Stopped: the session ended.',
+      name: 'artifactEnded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Start again`
+  String get artifactReload {
+    return Intl.message(
+      'Start again',
+      name: 'artifactReload',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `HTML pages in a browser too`
+  String get viewsArtifactsInBrowser {
+    return Intl.message(
+      'HTML pages in a browser too',
+      name: 'viewsArtifactsInBrowser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off: the view's HTML pages open only in Studio on a computer. On: they open in the viewer too. In a browser, code in such a page could send what it reads to another computer. Switch it on only for pages you trust.`
+  String get viewsArtifactsInBrowserNote {
+    return Intl.message(
+      'Off: the view\'s HTML pages open only in Studio on a computer. On: they open in the viewer too. In a browser, code in such a page could send what it reads to another computer. Switch it on only for pages you trust.',
+      name: 'viewsArtifactsInBrowserNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `+ HTML file…`
+  String get viewEdImportPage {
+    return Intl.message(
+      '+ HTML file…',
+      name: 'viewEdImportPage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An HTML file of the project, in a frame of its own`
+  String get viewPartTipArtifact {
+    return Intl.message(
+      'An HTML file of the project, in a frame of its own',
+      name: 'viewPartTipArtifact',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `May read`
+  String get viewEdArtifactReads {
+    return Intl.message(
+      'May read',
+      name: 'viewEdArtifactReads',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `May ask to set`
+  String get viewEdArtifactWrites {
+    return Intl.message(
+      'May ask to set',
+      name: 'viewEdArtifactWrites',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stored queries`
+  String get viewEdArtifactQueries {
+    return Intl.message(
+      'Stored queries',
+      name: 'viewEdArtifactQueries',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `nothing`
+  String get viewEdArtifactNone {
+    return Intl.message(
+      'nothing',
+      name: 'viewEdArtifactNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Allow setting values`
+  String get viewEdArtifactAllow {
+    return Intl.message(
+      'Allow setting values',
+      name: 'viewEdArtifactAllow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Each write asks the person first. It is given for this file as it is now: a changed file has to be allowed again.`
+  String get viewEdArtifactAllowNote {
+    return Intl.message(
+      'Each write asks the person first. It is given for this file as it is now: a changed file has to be allowed again.',
+      name: 'viewEdArtifactAllowNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The file changed since you allowed it. Allow it again.`
+  String get viewEdArtifactChanged {
+    return Intl.message(
+      'The file changed since you allowed it. Allow it again.',
+      name: 'viewEdArtifactChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This site forbids HTML pages to set values.`
+  String get viewEdArtifactForbidden {
+    return Intl.message(
+      'This site forbids HTML pages to set values.',
+      name: 'viewEdArtifactForbidden',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The project has no file {file}.`
+  String viewEdArtifactNoFile(String file) {
+    return Intl.message(
+      'The project has no file $file.',
+      name: 'viewEdArtifactNoFile',
+      desc: '',
+      args: [file],
+    );
+  }
+
+  /// `The page asks for no key to set.`
+  String get viewEdArtifactNoWrites {
+    return Intl.message(
+      'The page asks for no key to set.',
+      name: 'viewEdArtifactNoWrites',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An HTML page`
+  String get viewEdArtifactStage {
+    return Intl.message(
+      'An HTML page',
+      name: 'viewEdArtifactStage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Take in the HTML file`
+  String get errDeedImportPage {
+    return Intl.message(
+      'Take in the HTML file',
+      name: 'errDeedImportPage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The file is empty.`
+  String get errPageEmpty {
+    return Intl.message(
+      'The file is empty.',
+      name: 'errPageEmpty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `An HTML page of a view may be 1 MiB at most.`
+  String get errPageTooLarge {
+    return Intl.message(
+      'An HTML page of a view may be 1 MiB at most.',
+      name: 'errPageTooLarge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The file is not UTF-8 text.`
+  String get errPageNoText {
+    return Intl.message(
+      'The file is not UTF-8 text.',
+      name: 'errPageNoText',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The file names RTCPeerConnection or holds a frame. Such a page is not drawn.`
+  String get errPageForbidden {
+    return Intl.message(
+      'The file names RTCPeerConnection or holds a frame. Such a page is not drawn.',
+      name: 'errPageForbidden',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `With this file the project would be larger than 8 MiB.`
+  String get errProjectFull {
+    return Intl.message(
+      'With this file the project would be larger than 8 MiB.',
+      name: 'errProjectFull',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

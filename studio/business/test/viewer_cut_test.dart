@@ -104,6 +104,7 @@ void main() {
     test('a value and the target of an action are their nodes, a list and a '
         'parameter are what is below theirs', () {
       final cut = viewerCutOf(
+        artifacts: true,
         _project(
           [
             _value('t', '/wy/s/downstream/plc/d1/temp'),
@@ -135,7 +136,10 @@ void main() {
     });
 
     test('a page that only shows has no command', () {
-      final cut = viewerCutOf(_project([_value('t', '/wy/s/storage/a')]));
+      final cut = viewerCutOf(
+        artifacts: true,
+        _project([_value('t', '/wy/s/storage/a')]),
+      );
       expect(cut.commands, isFalse);
       expect(cut.keys, ['wy/s/storage/a']);
     });
@@ -143,7 +147,7 @@ void main() {
     test('a key the gateway takes in no such session is named', () {
       for (final key in ['wy/s', 'wy/s/downstream/a/*', r'wy/s/storage/$a']) {
         expect(
-          viewerCutOf(_project([_button('b', key)])).tooWide,
+          viewerCutOf(artifacts: true, _project([_button('b', key)])).tooWide,
           key,
           reason: key,
         );
@@ -152,12 +156,16 @@ void main() {
 
     test('a key is measured in bytes', () {
       final key = 'wy/s/storage/${'ї' * 300}';
-      expect(viewerCutOf(_project([_button('b', key)])).tooWide, key);
+      expect(
+        viewerCutOf(artifacts: true, _project([_button('b', key)])).tooWide,
+        key,
+      );
     });
 
     test('the actions that need the rights of a full log-in are named, also '
         'in a list and on a page with a parameter', () {
       final cut = viewerCutOf(
+        artifacts: true,
         _project(
           [
             _button('a', 'wy/s/downstream/alarm', invoke: 'ack_all'),
@@ -183,6 +191,7 @@ void main() {
       ]);
       expect(
         viewerCutOf(
+          artifacts: true,
           _project(
             [
               _button('b', {'path': r'$key'}, invoke: 'rename'),

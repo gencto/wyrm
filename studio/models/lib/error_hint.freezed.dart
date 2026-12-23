@@ -1641,4 +1641,164 @@ String toString() {
 
 
 
+/// @nodoc
+
+
+class ErrorHintPageEmpty implements ErrorHint {
+  const ErrorHintPageEmpty();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintPageEmpty);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.pageEmpty()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintPageTooLarge implements ErrorHint {
+  const ErrorHintPageTooLarge();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintPageTooLarge);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.pageTooLarge()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintPageNoText implements ErrorHint {
+  const ErrorHintPageNoText();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintPageNoText);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.pageNoText()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintPageForbidden implements ErrorHint {
+  const ErrorHintPageForbidden();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintPageForbidden);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.pageForbidden()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ErrorHintProjectFull implements ErrorHint {
+  const ErrorHintProjectFull();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ErrorHintProjectFull);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ErrorHint.projectFull()';
+}
+
+
+}
+
+
+
+
 // dart format on

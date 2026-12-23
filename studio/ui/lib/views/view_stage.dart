@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 
+import '../artifacts/artifact_port.dart';
 import '../charts/trend.dart';
 import 'view_project_shell.dart';
 
@@ -15,6 +16,7 @@ final class ViewStageVm extends Equatable {
     this.shell,
     this.busy = false,
     this.opening = false,
+    this.artifact,
   });
 
   final String surfaceId;
@@ -38,6 +40,9 @@ final class ViewStageVm extends Equatable {
   /// page.
   final bool opening;
 
+  /// The page is an HTML file (ADR 0058), drawn in place of a surface.
+  final ArtifactVm? artifact;
+
   @override
   List<Object?> get props => [
     surfaceId,
@@ -47,5 +52,6 @@ final class ViewStageVm extends Equatable {
     shell,
     busy,
     opening,
+    artifact,
   ];
 }

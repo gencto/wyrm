@@ -9,13 +9,15 @@ import '../../../wyrm/views/view_now.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'pick_view_sample_action.dart';
+import 'site_writes.dart';
 import 'sync_view_action.dart';
 
 /// Opens the views lab: reads the sample documents (assets of `app`),
 /// keeps [catalog] (part name → the JSON schema of its properties, from
 /// the catalog in `ui`) and the viewer's grants for the checks, and shows
 /// the sample chosen last, in one state.
-class OpenViewsLabAction extends Action with WaitingAction, SyncsView {
+class OpenViewsLabAction extends Action
+    with WaitingAction, SyncsView, ReadsSiteWrites {
   OpenViewsLabAction({required this.catalog, this.bundle});
 
   final Map<String, Object> catalog;
@@ -38,6 +40,7 @@ class OpenViewsLabAction extends Action with WaitingAction, SyncsView {
     // *Edit* handed a kept project over; else the lab shows its samples.
     final edited =
         state.views.editing != null && views.sample is ViewOriginKept;
+    final site = edited ? await siteWritesFor(views.docs) : null;
     // The project's frame shows the time from the first frame on.
     final opened = state
         .copyWith(clock: state.clock.copyWith(now: deps.clock()))
@@ -55,6 +58,8 @@ class OpenViewsLabAction extends Action with WaitingAction, SyncsView {
           editing: null,
           running: false,
           readOnly: false,
+          artifactWrites: site,
+          artifactsShown: true,
           catalog: viewCatalogOf(catalog),
           grants: grants.lock,
           open: true,

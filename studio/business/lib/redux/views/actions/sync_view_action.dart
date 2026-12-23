@@ -1,6 +1,9 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_check.dart';
 
+import '../../../wyrm/artifacts/artifact_check.dart';
+import '../../../wyrm/decode/artifact_decl.dart';
 import '../../../wyrm/views/view_check.dart';
 import '../../../wyrm/views/view_now.dart';
 import '../../app_state.dart';
@@ -46,11 +49,21 @@ mixin SyncsView on Action {
 /// The checks of the document [v] shows, with what is known of its keys
 /// now; the list held when nothing changed, so the state compares equal.
 IList<ViewCheck> viewChecksOf(ViewsState v) {
-  final checks = checkView(
-    viewNow(v).doc,
-    v.catalog.unlock,
-    v.keys.unlock,
-    v.grants.unlock,
-  ).lock;
+  final now = viewNow(v);
+  final grants = v.grants.unlock;
+  List<ViewCheck> html(ViewArtifact a, [String? part]) => checkArtifact(
+    a,
+    v.docs[a.file],
+    grants,
+    part: part,
+    siteWrites: v.artifactWrites,
+  );
+  final checks = switch (now.artifact) {
+    final a? => html(a),
+    null => [
+      ...checkView(now.doc, v.catalog.unlock, v.keys.unlock, grants),
+      for (final e in artifactsOf(now.doc).entries) ...html(e.value, e.key),
+    ],
+  }.lock;
   return checks == v.checks ? v.checks : checks;
 }

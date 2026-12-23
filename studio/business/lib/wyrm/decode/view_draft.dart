@@ -190,6 +190,7 @@ Map<String, Object?> _fresh(String type) => switch (type) {
   'Image' => {'src': ''},
   'Shape' => {'kind': 'rect'},
   'Pipe' => {'route': 'h'},
+  'Artifact' => {'file': '', 'height': 360},
   'Canvas' => {
     'width': canvasWidth ~/ 2,
     'height': canvasHeight ~/ 2,
@@ -202,7 +203,7 @@ Map<String, Object?> _fresh(String type) => switch (type) {
 
 /// The width a new part of [type] takes on a grid, in columns.
 int _freshWidth(String type) => switch (type) {
-  'Trend' || 'AlarmList' || 'Grid' => 8,
+  'Trend' || 'AlarmList' || 'Grid' || 'Artifact' => 8,
   'Card' || 'Column' || 'Row' || 'Stack' => 6,
   'Image' => 4,
   'Text' => 12,
@@ -220,7 +221,7 @@ final class _Size {
 /// The size a new part of [type] takes on a canvas.
 _Size _freshSize(String type) => switch (type) {
   'Trend' || 'AlarmList' || 'Grid' || 'Canvas' => const _Size(480, 240),
-  'Stack' => const _Size(480, 270),
+  'Stack' || 'Artifact' => const _Size(480, 270),
   'Image' => const _Size(320, 180),
   'Shape' => const _Size(160, 96),
   'Pipe' => const _Size(200, 24),

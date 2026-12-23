@@ -178,7 +178,12 @@ final class ViewerServer {
     request.response.headers
       ..set('x-content-type-options', 'nosniff')
       ..set('x-frame-options', 'DENY')
-      ..set('content-security-policy', "frame-ancestors 'none'")
+      // `frame-src`: an HTML page of a view (ADR 0058) runs in a frame
+      // made from text; that frame goes nowhere else.
+      ..set(
+        'content-security-policy',
+        "frame-ancestors 'none'; frame-src 'none'",
+      )
       ..set('referrer-policy', 'no-referrer');
     if (_busy >= maxRequests) {
       return _plain(request, HttpStatus.serviceUnavailable);

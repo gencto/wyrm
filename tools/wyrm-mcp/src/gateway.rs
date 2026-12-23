@@ -869,7 +869,7 @@ impl GatewayMcp {
 
     #[tool(
         title = "Read the WYRM spec",
-        description = "The normative WYRM spec: 01 keyspace, 02 meta, 03 val, 04 attachment, 05 methods, 06 flow-def, readme, tables, changelog. Without a section: the list.",
+        description = "The normative WYRM spec: 01 keyspace, 02 meta, 03 val, 04 attachment, 05 methods, 06 flow-def, readme, tables, changelog; bridge and example: how to write an HTML page for a view of WYRM Studio (read both before you write one). Without a section: the list.",
         annotations(read_only_hint = true)
     )]
     async fn spec(&self, Parameters(p): Parameters<SpecParams>) -> CallToolResult {

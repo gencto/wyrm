@@ -25,7 +25,11 @@ class SetViewSourceAction extends Action with SyncsView {
     final manifest = views.manifest ?? views.sample.sample?.project;
     if (views.project && page != null && manifest != null) {
       final file = isViewManifestText(text) ? manifest : page.doc;
-      if (views.docs[file] == text) {
+      // Only HTML takes the place of an HTML page.
+      if (views.docs[file] == text ||
+          (page.artifact != null &&
+              file == page.doc &&
+              !text.trimLeft().startsWith('<'))) {
         return null;
       }
       final docs = views.docs.add(file, text);

@@ -22,6 +22,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'common/preview_menu.dart';
 import 'common/window.dart';
+import 'connectors/artifact_scope_connector.dart';
 import 'connectors/step_up_dialog_connector.dart';
 import 'connectors/view_preview_connector.dart';
 import 'run_env.dart';
@@ -113,7 +114,15 @@ Future<void> runPreview(Environment env, String projectId) async {
     return null;
   });
 
-  runApp(StoreProvider(store: store, child: const PreviewApp()));
+  runApp(
+    StoreProvider(
+      store: store,
+      child: ArtifactScopeConnector(
+        bridge: deps.artifactBridge,
+        child: const PreviewApp(),
+      ),
+    ),
+  );
 }
 
 /// The preview window's app: the theme and language it was handed, the

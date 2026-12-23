@@ -129,6 +129,7 @@ import 'package:models/unlock_stage.dart';
 import 'package:models/update_view.dart';
 import 'package:models/user_info.dart';
 import 'package:models/view_alarm_level.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_check.dart';
 import 'package:models/view_key_state.dart';
 import 'package:models/view_origin.dart';
@@ -3906,6 +3907,15 @@ extension type SelectViews(AppState _state) {
   /// pasted text alone.
   ViewDoc get doc => viewNow(_state.views).doc;
 
+  /// The HTML file the page on screen is (ADR 0058); null: a document.
+  ViewArtifact? get artifact => viewNow(_state.views).artifact;
+
+  /// Returns artifactsShown
+  bool get artifactsShown => _state.views.artifactsShown;
+
+  /// Returns artifactWrites
+  bool? get artifactWrites => _state.views.artifactWrites;
+
   /// The filter of the Views workspace.
   ViewProjectsFilter get projectsFilter => _state.views.projectsFilter;
 
@@ -3986,6 +3996,16 @@ extension type SelectViewEditor(AppState _state) {
   /// The page on the stage as a draft; null when its document does not
   /// read.
   ViewPageDraft? get draft => stageDraftOf(_e);
+
+  /// The HTML file the page on the stage is (ADR 0058); null: a document.
+  ViewArtifact? get stageArtifact => stageArtifactOf(_e);
+
+  /// The HTML page whose declaration is shown: the stage's, or the picked
+  /// part's.
+  ViewArtifact? get artifact => pickedArtifactOf(_e);
+
+  /// The file [name] of the draft.
+  String? file(String name) => _e.docs[name];
 
   /// The id of the part picked.
   String? get selected => _e.selected;

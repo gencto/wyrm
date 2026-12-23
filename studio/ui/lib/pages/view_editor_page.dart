@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../artifacts/artifact_declaration.dart';
 import '../buttons/button.dart';
 import '../buttons/pill_tabs.dart';
 import '../charts/trend.dart';
@@ -91,6 +92,7 @@ enum PalettePart {
   symbol('Symbol', 'P', .show),
   alarmList('AlarmList', '!', .show),
   image('Image', '▣', .show),
+  artifact('Artifact', '⌘', .show),
   shape('Shape', '◇', .show),
   pipe('Pipe', '━', .show),
   button('Button', '▶', .control),
@@ -121,6 +123,7 @@ enum PalettePart {
     trend => S.current.viewPartTipTrend,
     symbol => S.current.viewPartTipSymbol,
     alarmList => S.current.viewPartTipAlarmList,
+    artifact => S.current.viewPartTipArtifact,
     button => S.current.viewPartTipButton,
     toggle => S.current.viewPartTipSwitch,
     slider => S.current.viewPartTipSlider,
@@ -161,12 +164,16 @@ final class EditorPageVm extends Equatable {
     this.elements = 0,
     this.grid = false,
     this.home = false,
+    this.html = false,
     this.params = const [],
   });
 
   final String id;
   final String title;
   final int elements;
+
+  /// It is an HTML file (ADR 0058).
+  final bool html;
 
   /// Its root is a grid (a dashboard page).
   final bool grid;
@@ -178,7 +185,7 @@ final class EditorPageVm extends Equatable {
   final List<EditorParamVm> params;
 
   @override
-  List<Object?> get props => [id, title, elements, grid, home, params];
+  List<Object?> get props => [id, title, elements, grid, home, html, params];
 }
 
 /// A variable of a page.
@@ -314,11 +321,15 @@ enum EditorPageKind {
   grid,
 
   /// A mimic: a sheet of a fixed size, its parts placed freely.
-  canvas;
+  canvas,
+
+  /// An HTML file taken from the disk (ADR 0058).
+  html;
 
   String get add => switch (this) {
     grid => S.current.viewEdAddPage,
     canvas => S.current.viewEdAddMimic,
+    html => S.current.viewEdImportPage,
   };
 }
 
@@ -613,7 +624,15 @@ final class ViewEditorVm extends Equatable {
     this.menu = const [],
     this.menuPicked,
     this.stageParam,
+    this.artifact,
+    this.stageFile,
   });
+
+  /// The declaration of the HTML page on the stage or of the picked part.
+  final ArtifactDeclarationVm? artifact;
+
+  /// The page on the stage is this HTML file: it has no parts to edit.
+  final String? stageFile;
 
   final String name;
 
@@ -643,6 +662,8 @@ final class ViewEditorVm extends Equatable {
 
   @override
   List<Object?> get props => [
+    artifact,
+    stageFile,
     menu,
     menuPicked,
     stageParam,
@@ -673,9 +694,9 @@ class ViewEditorPage extends StatefulWidget {
     required this.onBack,
     required this.onPage,
     required this.onAddPage,
+    required this.onAllowWrites,
     required this.onWidth,
     required this.onUndo,
-    required this.onRedo,
     required this.onPreview,
     required this.onPublish,
     required this.onAdd,
@@ -699,9 +720,13 @@ class ViewEditorPage extends StatefulWidget {
   final VoidCallback onBack;
   final ValueChanged<String> onPage;
   final ValueChanged<EditorPageKind> onAddPage;
+
+  /// *Allow setting values* of the HTML page shown.
+  final ValueChanged<bool> onAllowWrites;
   final ValueChanged<EditorWidth> onWidth;
-  final VoidCallback onUndo;
-  final VoidCallback onRedo;
+
+  /// One edit back, or (true) forward again.
+  final ValueChanged<bool> onUndo;
   final VoidCallback onPreview;
   final VoidCallback onPublish;
 
@@ -795,8 +820,11 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
               selected: vm.width.name,
               onSelect: (id) => widget.onWidth(EditorWidth.values.byName(id)),
             ),
-            _small(s.viewEdUndo, vm.canUndo ? widget.onUndo : null),
-            _small(s.viewEdRedo, vm.canRedo ? widget.onRedo : null),
+            _small(
+              s.viewEdUndo,
+              vm.canUndo ? () => widget.onUndo(false) : null,
+            ),
+            _small(s.viewEdRedo, vm.canRedo ? () => widget.onUndo(true) : null),
             _small(s.viewEdPreview, widget.onPreview),
             _small(s.viewEdPublish, widget.onPublish, main: true),
           ],
@@ -980,7 +1008,11 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                     ),
                   ),
                   Text(
-                    p.grid ? s.viewEdPageGrid : s.viewEdPageFree,
+                    p.html
+                        ? 'HTML'
+                        : p.grid
+                        ? s.viewEdPageGrid
+                        : s.viewEdPageFree,
                     style: mono(size: FontSizes.sm, color: c.text3),
                   ),
                 ],
@@ -988,7 +1020,7 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
               _note(
                 context,
                 [
-                  s.viewEdPageElements(p.elements),
+                  if (!p.html) s.viewEdPageElements(p.elements),
                   if (p.home) s.viewEdPageHome,
                 ].join(' · '),
               ),
@@ -1245,6 +1277,18 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
 
   Widget _stage(BuildContext context) {
     final c = context.colors;
+    if (vm.stageFile case final file?) {
+      return Center(
+        child: Column(
+          mainAxisSize: .min,
+          spacing: AppSpacing.sm,
+          children: [
+            Text(file, style: Theme.of(context).textTheme.titleMedium),
+            _note(context, S.current.artifactInBuilder),
+          ],
+        ),
+      );
+    }
     if (!vm.reads) {
       return Center(child: _note(context, S.current.viewEdNoDraft));
     }
@@ -1533,6 +1577,12 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
     ];
   }
 
+  List<Widget> _declaration(BuildContext context, ArtifactDeclarationVm a) => [
+    _label(context, S.current.viewEdArtifactStage),
+    Gaps.sm,
+    ArtifactDeclaration(vm: a, onAllow: widget.onAllowWrites),
+  ];
+
   Widget _right(BuildContext context) {
     final c = context.colors;
     final s = S.current;
@@ -1546,7 +1596,12 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
       child: ListView(
         padding: Insets.viewEditorPanel,
         children: p == null
-            ? [_note(context, s.viewEdNothingPicked)]
+            ? [
+                if (vm.artifact case final a?)
+                  ..._declaration(context, a)
+                else
+                  _note(context, s.viewEdNothingPicked),
+              ]
             : [
                 _label(context, p.type),
                 Row(
@@ -1669,6 +1724,10 @@ class _ViewEditorPageState extends State<ViewEditorPage> {
                     Gaps.sm,
                   ],
                   _note(context, s.viewEdBindHint),
+                  Gaps.md,
+                ],
+                if (vm.artifact case final a?) ...[
+                  ..._declaration(context, a),
                   Gaps.md,
                 ],
                 if (p.action case final a?) ..._onPress(context, p.id, a),

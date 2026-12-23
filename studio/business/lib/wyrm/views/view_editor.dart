@@ -1,12 +1,17 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/json_value.dart';
 import 'package:models/view_action_kind.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_compare.dart';
 import 'package:models/view_part_state.dart';
 
 import '../../common/memo.dart';
 import '../../redux/view_editor/models/view_editor_state.dart';
+import '../artifacts/artifact_import.dart';
+import '../artifacts/artifact_page.dart';
+import '../decode/artifact_decl.dart';
 import '../decode/view_action_form.dart';
+
 import '../decode/view_doc.dart';
 import '../decode/view_draft.dart';
 import '../decode/view_project.dart';
@@ -154,6 +159,23 @@ final class ViewEditAddPage extends ViewEdit {
   final bool canvas;
 }
 
+/// The HTML file [html] taken into the project as a page of its own
+/// (ADR 0058), shown on the stage. [name] is the name it had on disk.
+final class ViewEditImportPage extends ViewEdit {
+  const ViewEditImportPage({required this.name, required this.html});
+
+  final String name;
+  final String html;
+}
+
+/// *Allow setting values* of the HTML page on the stage, or of the picked
+/// part that holds one.
+final class ViewEditAllowWrites extends ViewEdit {
+  const ViewEditAllowWrites({required this.on});
+
+  final bool on;
+}
+
 /// An edit of the project's menu (the manifest's `nav`), on the entry
 /// picked in *Menu*.
 sealed class ViewMenuEdit extends ViewEdit {
@@ -226,16 +248,42 @@ List<ViewPageDef> editorPagesOf(IMap<String, String> docs, String? manifest) {
   }
 }
 
+/// *Allow setting values* of [a] as it is written down: for the bytes of
+/// its file now. Null: off, or the project has no such file to allow.
+String? _permission(ViewEditorState e, ViewArtifact a, {required bool on}) {
+  final html = e.docs[a.file];
+  return on && html != null && artifactFileFault(html) == null
+      ? artifactHash(html)
+      : null;
+}
+
+ViewPageDef? _stagePage(ViewEditorState e) => editorPagesOf(
+  e.docs,
+  e.manifest,
+).where((p) => p.id == e.page).firstOrNull;
+
+/// The HTML page the builder shows the declaration of: the page on the
+/// stage, or the one in the picked part; null when it is neither.
+ViewArtifact? pickedArtifactOf(ViewEditorState e) {
+  if (_stagePage(e)?.artifact case final a?) {
+    return a;
+  }
+  final part = stageDraftOf(e)?.parts[e.selected ?? ''];
+  return part == null || partTypeOf(part) != artifactPart
+      ? null
+      : viewArtifactOf(part.entries);
+}
+
+/// The page on the stage when it is an HTML file.
+ViewArtifact? stageArtifactOf(ViewEditorState e) => _stagePage(e)?.artifact;
+
 final _draft = Memo<ViewPageDraft?>();
 
 /// The draft of the page on the stage of [e]; null when there is none or
 /// its document does not read. Kept while the document is the same text.
 ViewPageDraft? stageDraftOf(ViewEditorState e) {
-  final doc = editorPagesOf(
-    e.docs,
-    e.manifest,
-  ).where((p) => p.id == e.page).firstOrNull?.doc;
-  final text = e.docs[doc ?? ''];
+  final page = _stagePage(e);
+  final text = page?.artifact == null ? e.docs[page?.doc ?? ''] : null;
   return _draft.of([text], () => text == null ? null : pageDraftOf(text));
 }
 
@@ -246,6 +294,27 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
   }
   if (edit case final ViewMenuEdit menu) {
     return _editMenu(e, menu);
+  }
+  if (edit case ViewEditImportPage(:final name, :final html)) {
+    return importedPage(e, name, html);
+  }
+  if ((edit, _stagePage(e)) case (
+    ViewEditAllowWrites(:final on),
+    ViewPageDef(:final id, :final artifact?),
+  )) {
+    final manifest = e.manifest ?? '';
+    final given = _permission(e, artifact, on: on);
+    if (on && given == null) {
+      return null;
+    }
+    final text = manifestWithArtifact(
+      e.docs[manifest] ?? '',
+      id,
+      artifact.copyWith(allowWrites: given),
+    );
+    return text == null || artifact.allowWrites == given
+        ? null
+        : ViewEdited(e.docs.add(manifest, text));
   }
   final pageDef = editorPagesOf(
     e.docs,
@@ -296,7 +365,24 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
       if (picked == null) {
         return null;
       }
-      now = setProp(was, picked, name, value);
+      now = claimedPart(
+        e.docs,
+        setProp(was, picked, name, value),
+        picked,
+        name,
+      );
+    case ViewEditAllowWrites(:final on):
+      final artifact = pickedArtifactOf(e);
+      final given = artifact == null ? null : _permission(e, artifact, on: on);
+      if (picked == null || artifact == null || (on && given == null)) {
+        return null;
+      }
+      now = setProp(
+        was,
+        picked,
+        'allowWrites',
+        given == null ? null : JsonText(given),
+      );
     case ViewEditActionKind() || ViewEditActionField():
       final form = picked == null ? null : actionFormOf(was, picked);
       if (picked == null || form == null) {
@@ -328,7 +414,7 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
         return null;
       }
       now = withRulesForm(was, picked, next);
-    case ViewEditAddPage() || ViewMenuEdit():
+    case ViewEditAddPage() || ViewEditImportPage() || ViewMenuEdit():
       return null;
   }
   if (now == was) {
@@ -556,6 +642,7 @@ final class EditorPageInfo {
     required this.root,
     required this.params,
     required this.home,
+    this.html = false,
   });
 
   final String id;
@@ -573,6 +660,9 @@ final class EditorPageInfo {
 
   /// The project opens on it.
   final bool home;
+
+  /// It is an HTML file (ADR 0058).
+  final bool html;
 }
 
 final _infos = Memo<List<EditorPageInfo>>();
@@ -587,7 +677,7 @@ List<EditorPageInfo> pageInfosOf(ViewEditorState e) => _infos.of([e.docs], () {
   return [
     for (final p in project.pages)
       () {
-        final text = e.docs[p.doc];
+        final text = p.artifact == null ? e.docs[p.doc] : null;
         final draft = text == null ? null : pageDraftOf(text);
         final layers = draft == null ? const <ViewLayer>[] : layersOf(draft);
         return EditorPageInfo(
@@ -595,6 +685,7 @@ List<EditorPageInfo> pageInfosOf(ViewEditorState e) => _infos.of([e.docs], () {
           title: p.title,
           elements: layers.isEmpty ? 0 : layers.length - 1,
           root: layers.firstOrNull?.type ?? '',
+          html: p.artifact != null,
           params: p.params,
           home: p.id == project.home,
         );

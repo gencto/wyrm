@@ -79,6 +79,7 @@ extension ViewProjectRow on ViewProjectEntry {
     legacyRoles: legacyRoles.unlockView,
     style: style,
     writes: writes,
+    artifactsInBrowser: artifactsInBrowser,
     versions: [
       for (final v in versions.reversed)
         ViewVersionVm(number: v.number, who: v.who, when: v.published),

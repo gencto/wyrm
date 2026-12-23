@@ -33,6 +33,7 @@ const _formProps = <String, List<String>>{
   'Image': ['src', 'fit', 'refresh'],
   'Shape': ['kind'],
   'Pipe': ['route', 'flow'],
+  'Artifact': ['file', 'height'],
 };
 
 /// The properties that are words: `42` typed there is the text "42".
@@ -51,6 +52,7 @@ const _words = {
   'src',
   'fit',
   'route',
+  'file',
 };
 
 /// The form of the part [id] of [d]: one field per property the builder

@@ -883,6 +883,10 @@ void main() {
           if (part == 'Canvas' && (name == 'width' || name == 'height')) {
             continue;
           }
+          // An HTML page in a column has no height of its own (ADR 0058).
+          if (part == 'Artifact' && name == 'height') {
+            continue;
+          }
           expect(
             RegExp(
               'colou?r|font|width|height|padding|margin|style|url|html',

@@ -253,4 +253,72 @@ as String,
 
 }
 
+/// @nodoc
+
+
+class ViewResultBadParam implements ViewResult {
+  const ViewResultBadParam({required this.page});
+  
+
+ final  String page;
+
+/// Create a copy of ViewResult
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ViewResultBadParamCopyWith<ViewResultBadParam> get copyWith => _$ViewResultBadParamCopyWithImpl<ViewResultBadParam>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewResultBadParam&&(identical(other.page, page) || other.page == page));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,page);
+}
+
+@override
+String toString() {
+    return 'ViewResult.badParam(page: $page)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ViewResultBadParamCopyWith<$Res> implements $ViewResultCopyWith<$Res> {
+  factory $ViewResultBadParamCopyWith(ViewResultBadParam value, $Res Function(ViewResultBadParam) _then) = _$ViewResultBadParamCopyWithImpl;
+@useResult
+$Res call({
+ String page
+});
+
+
+
+
+}
+/// @nodoc
+class _$ViewResultBadParamCopyWithImpl<$Res>
+    implements $ViewResultBadParamCopyWith<$Res> {
+  _$ViewResultBadParamCopyWithImpl(this._self, this._then);
+
+  final ViewResultBadParam _self;
+  final $Res Function(ViewResultBadParam) _then;
+
+/// Create a copy of ViewResult
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? page = null,}) {
+  return _then(ViewResultBadParam(
+page: null == page ? _self.page : page // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
 // dart format on

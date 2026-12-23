@@ -148,8 +148,12 @@ JsonMap _json(Map<String, Object?> m) => switch (JsonValue.of(m)) {
   _ => throw StateError('a map is a JSON object'),
 };
 
-/// [v] with `{name}` filled in: in every `path`, and in the texts of an
-/// action's `context`.
+/// The properties whose texts are filled in: an action's context, the key
+/// patterns of an HTML page.
+const _filledIn = {'context', 'reads', 'writes'};
+
+/// [v] with `{name}` filled in: in every `path`, and in the texts of
+/// [_filledIn].
 Object? _fill(Object? v, Map<String, String> params, bool inContext) {
   if (params.isEmpty) {
     return v;
@@ -160,18 +164,19 @@ Object? _fill(Object? v, Map<String, String> params, bool inContext) {
         for (final e in m.entries)
           e.key: e.key == 'path' && e.value is String
               ? _fillPath(e.value! as String, params)
-              : _fill(e.value, params, inContext || e.key == 'context'),
+              : _fill(e.value, params, inContext || _filledIn.contains(e.key)),
       };
     case final List<Object?> l:
       return [for (final e in l) _fill(e, params, inContext)];
     case final String s when inContext:
-      return _replace(s, params);
+      return filledText(s, params);
     default:
       return v;
   }
 }
 
-String _replace(String s, Map<String, String> params) {
+/// [s] with each `{name}` replaced by `params[name]`.
+String filledText(String s, Map<String, String> params) {
   var out = s;
   for (final e in params.entries) {
     out = out.replaceAll('{${e.key}}', e.value);
@@ -180,7 +185,7 @@ String _replace(String s, Map<String, String> params) {
 }
 
 String _fillPath(String path, Map<String, String> params) {
-  final out = _replace(path, params);
+  final out = filledText(path, params);
   return out != path && !out.startsWith('/') ? '/$out' : out;
 }
 
