@@ -87,7 +87,7 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 |---|---|
 | Main window and preview engine | works in both (the plugins are registered in `setOnWindowCreatedCallback`, as Studio does already) |
 | An HTML string, origin | `loadHtmlString` without a base URL: origin `"null"`, `about:blank`; cookies empty, `localStorage` and IndexedDB throw |
-| Messages both ways | a JavaScript channel and `runJavaScript`; six pages at 50 messages/s each lost none |
+| Messages both ways | a JavaScript channel and `runJavaScript`; six pages at 50 messages/s each: 299 of 300 answered when the count was taken |
 | Placement | scrolls, resizes (the page gets `resize`), clipped by a rounded `ClipRRect`; Flutter widgets and dialogs draw above it |
 | Navigation, popups, forms, `meta refresh` | all refused by the navigation delegate, which lets only the first `about:blank` through |
 | `fetch`, XHR, WebSocket, beacon, images, scripts, preload, frames by URL | none reached the server under the CSP |
@@ -95,7 +95,7 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 | Transparent background | not there: `setBackgroundColor` throws on macOS (`opaque is not implemented`). The host gives the page the theme's colours |
 | Cost | about 40 MB for each page's WebKit process |
 
-**WebRTC.** A script that deletes `RTCPeerConnection` before the page's own is no fence: an empty or `srcdoc` frame has a fresh one, and packets left again. `WKWebpagePreferences.isLockdownModeEnabled = true`, set from Swift on the created view (`FWFWebViewFlutterWKWebViewExternalAPI`, public API, macOS 13), removes it in the page and in every frame in it; nothing left. It also takes away WebAssembly and the JIT, so pages are slower and must not need either.
+**WebRTC.** A script that deletes `RTCPeerConnection` before the page's own is no fence: an empty or `srcdoc` frame has a fresh one, and packets left again. `WKWebpagePreferences.isLockdownModeEnabled = true`, set from Swift on the created view (`FWFWebViewFlutterWKWebViewExternalAPI`, public API, macOS 13), removes it in the page, in an empty frame and in a `srcdoc` frame, and no packet left. This was run with one view in the main window; part B repeats it in a preview window, where the Swift channel has to be registered for each engine. It also takes away WebAssembly and the JIT, so pages are slower and must not need either.
 
 **Rules from this**
 1. macOS: the two official packages, Lockdown Mode set **before** the document is loaded, and read back; if it is not on (macOS 12), the artifact is not drawn and its place says why. The channel is one name, `wyrm`.
@@ -103,7 +103,7 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 3. At most 6 artifacts live on one page; one scrolled away keeps its last state and gets no values.
 4. An artifact cannot be in a screenshot made by Flutter (a platform view); the bridge offers none.
 
-**A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 ignores `webrtc 'block'`: packets left the frame. Nothing in a page can close that. Accepted, and said where the person accepts an artifact: *in a browser, code in this page could send what it reads to another computer*. The host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
+**A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 (headless) ignores `webrtc 'block'`: STUN packets left the frame. The other network rules were not measured in a browser. Nothing in a page can close that. Accepted, and said where the person accepts an artifact: *in a browser, code in this page could send what it reads to another computer*. The host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
 
 **Windows and Linux: from sources only, nothing was run.**
 
@@ -170,7 +170,7 @@ Replaces "Steps" 2–5. A part touches only the files it names, so parts of one 
 | 0 | **Contract.** `Draft` types with decoder and hashes; empty slice `drafts`, rail counts, words, the packages in `pubspec`; the catalog file and the test that it is `wyrmCatalogSchemas()`; `wyrm-bridge/1` text | `models/`, `business/lib/wyrm/drafts/`, `redux/drafts/`, `spec/views/` | one draft file reads in Dart and in Rust |
 | 1 | **A. Inbox.** Check, difference, store, Accept / Decline / Undo, the *Draft* screen | `redux/drafts/`, `storage/lib/src/drafts.dart`, `ui/lib/drafts/`, its page and connector | a draft from a test is accepted into a project; a stale `base` waits |
 | 1 | **B. Artifact on the desktop.** `ArtifactFrame`, Lockdown Mode in Swift, the bridge's host side with the key checks, `wyrm.js`, the card on Windows and Linux | `ui/lib/artifacts/`, `business/lib/wyrm/artifacts/`, `app/macos/Runner/` | the canary page of amendment 1 stays silent in a `test_driver` run, in the lab and in a preview |
-| 1 | **C. Agent link.** `studio` in `ask`, the calls and their two actions, the tools, `deploy` step; new default model | `links/agent/`, `docs/agent.md` | tests with a fake model and a fake Studio |
+| 1 | **C. Agent link.** `studio` in `ask`, the calls and their two actions, the tools, `deploy` step | `links/agent/`, `docs/agent.md` | tests with a fake model and a fake Studio |
 | 1 | **D. Gateway.** Proofs and token of a `deploy` step in `approve` | `crates/wyrm-gateway/src/approve.rs` and its tests | refused beyond the person's rights; e2e deploys |
 | 1 | **E. Studio's MCP server** (ADR 0079) without the draft tools, and the proxy | `business/lib/wyrm/mcp/`, its settings dialog, `tools/wyrm-mcp/src/studio.rs` | Claude Code lists projects and changes the theme |
 | 2 | **F. Artifact in documents.** Catalog part `Artifact`, page `kind: "html"`, the lab's *Import page*, `allowWrites` | `ui/lib/views/catalog/artifact.dart`, `decode/view_project.dart`, the lab | needs A, B |
