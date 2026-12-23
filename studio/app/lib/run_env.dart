@@ -6,6 +6,7 @@ import 'package:business/dependencies.dart';
 import 'package:business/environment.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/store.dart';
+import 'package:business/redux/studio_mcp/actions/start_studio_mcp_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +17,7 @@ import 'package:ui/models/unlock_prompts.dart';
 import 'app.dart';
 import 'common/app_store.dart';
 import 'common/blocking_actions.dart';
+import 'common/desktop_host.dart';
 import 'common/preview_windows.dart';
 import 'common/tray.dart';
 import 'common/viewer_root.dart';
@@ -124,6 +126,12 @@ Future<void> runEnv(
     await previews.install();
     final tray = await StudioTray.install(store, previews);
     setUpWindow(store, inTray: tray != null);
+    // Studio's own MCP server (ADR 0079): off until the person turns it on
+    await store.dispatchAndWait(
+      StartStudioMcpAction(
+        DesktopHost(store, previews, inTray: tray != null),
+      ),
+    );
   }
 
   runApp(
