@@ -14,6 +14,7 @@ final class KeptMcpClient {
     this.maySee = false,
   });
 
+  /// Of the form Studio makes ([_idForm]): it names the client's key file.
   final String id;
   final String name;
 
@@ -45,13 +46,17 @@ final class KeptMcpClient {
     'see': maySee,
   };
 
+  /// Nine random bytes in base64url.
+  static final _idForm = RegExp(r'^[A-Za-z0-9_-]{12}$');
+
   static KeptMcpClient? _of(Object? v) => switch (v) {
     {
       'id': final String id,
       'name': final String name,
       'token': final String token,
       'added': final int added,
-    } =>
+    }
+        when _idForm.hasMatch(id) =>
       KeptMcpClient(
         id: id,
         name: name,
