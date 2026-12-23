@@ -576,6 +576,73 @@ void main() {
       expect(cut.commands, isTrue);
       expect(cut.unserved, ['wy/s/downstream/dql run']);
     });
+
+    ViewerCut cutOf(Map<String, Object?> page) => viewerCutOf(
+      ViewProjectContent(
+        id: 'p',
+        title: 'P',
+        manifest: 'p.project.json',
+        docs: {
+          'p.project.json': _manifest([
+            {'id': 'plan', 'kind': 'html', 'file': 'plan.html', ...page},
+          ]),
+          'plan.html': _html,
+        }.lock,
+      ),
+      artifacts: true,
+    );
+
+    test('a pattern with a wildcard before `wy/<site>/<section>/<name>` '
+        'is not widened into the session: the project gets none', () {
+      for (final wide in [
+        'wy/*/downstream/plc/t',
+        'wy/s/*/plc/t',
+        'wy/s/**',
+        'wy/s/downstream/*/t',
+        'wy/s/downstream/**',
+        'wy/s/downstream/**/t',
+      ]) {
+        final cut = cutOf({
+          'reads': ['$_under/boiler/t', wide],
+        });
+        expect(cut.tooWide, wide, reason: wide);
+        expect(cut.keys, ['$_under/boiler/t'], reason: wide);
+        expect(artifactCutFault(wide), isNotNull, reason: wide);
+      }
+      // In `writes` too, with the permission.
+      final cut = cutOf({
+        'writes': ['wy/s/downstream/*/~act/start'],
+        'allowWrites': artifactHash(_html),
+      });
+      expect(cut.tooWide, 'wy/s/downstream/*/~act/start');
+      expect(cut.keys, isEmpty);
+      for (final fine in [
+        '$_under/*/t',
+        '$_under/**',
+        '$_under/boiler',
+        '$_under/*/~act/start',
+      ]) {
+        expect(artifactCutFault(fine), isNull, reason: fine);
+      }
+    });
+
+    test('a pattern of `reads` is read as one: it names no action', () {
+      final cut = cutOf({
+        'reads': ['$_under/boiler/t', 'wy/s/storage/secret/~act/x'],
+      });
+      expect(cut.keys, ['$_under/boiler/t']);
+      expect(cut.tooWide, isNull);
+    });
+
+    test('the checks name a pattern no session for a browser takes', () {
+      String lines(String p) => checkArtifact(
+        ViewArtifact(file: 'plan.html', reads: [p].lock),
+        _html,
+        const [],
+      ).map((c) => c.text).join('\n');
+      expect(lines('wy/s/downstream/*/t'), contains('in a browser'));
+      expect(lines('$_under/*/t'), isNot(contains('in a browser')));
+    });
   });
 
   test('the document puts the policy and the script before the file', () {

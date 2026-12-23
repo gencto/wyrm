@@ -29,6 +29,7 @@ guard: the page can send any text to the host.
 |---|---|
 | a key outside its declaration, `..`, a wildcard where a key belongs, `~val`, `@` | the host checks every key itself, against the declaration of the project and never against the block in the file |
 | an action through a pattern for values | an action is matched by its node, or by the pattern that names it |
+| a session for a browser (ADR 0078) wider than its pages: such a session takes nodes and trees, so a pattern is widened to what is before its first wildcard | a pattern goes into the session only when it spells `wy/<site>/<section>/<name>` before its first wildcard (`artifactCutFault`); with an earlier one *Open in browser* hands no session over and the checks name the pattern. A pattern of `reads` is read there as the host reads it: `…/~act/<a>` in it allows nothing |
 | a wider declaration through a page parameter | a value of a parameter must lie under the node the manifest declares for it |
 | to set a value | off for the page until a person allows it for this very file (SHA-256); off for the project when it only shows; off for the site (`gateway.artifacts.writes`); then one confirmation per write, one at a time; then the rights of the person |
 | to keep the permission in a changed file | another hash, no permission; *Import page* clears it too |

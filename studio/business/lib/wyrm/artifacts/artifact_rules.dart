@@ -305,6 +305,24 @@ String widenedPattern(String pattern) {
   return wild < 0 ? node.join('/') : '${node.sublist(0, wild).join('/')}/**';
 }
 
+/// The segments a pattern must spell before its first wildcard to go into a
+/// session for one project: `wy/<site>/<section>/<name>`.
+const _cutDepth = 4;
+
+/// Why the pattern [pattern] of a declaration goes into no session for one
+/// project (ADR 0078); null when it does. Such a session takes nodes and
+/// trees, so a pattern is widened to what is before its first wildcard
+/// ([widenedPattern]): with a wildcard for the site, the section or the
+/// name below it that would be every site, a whole site or a whole
+/// section, and the session would bound nothing.
+String? artifactCutFault(String pattern) {
+  final node = _nodeOf(pattern).split('/');
+  final wild = node.indexWhere((s) => s.contains('*'));
+  return wild >= 0 && wild < _cutDepth
+      ? 'it has a wildcard before `wy/<site>/<section>/<name>`'
+      : null;
+}
+
 /// [key] matches [pattern] of a declaration, as `keyMatches` reads one, but
 /// a wildcard never stands for a segment that begins with `~` or `@` (an
 /// action, a value, a verbatim chunk): the pattern has to spell that one.
