@@ -269,11 +269,17 @@ impl Layout {
         let sha = wyrm_core::hex::sha256_hex(&bytes);
         self.verify_hash(&version, &sha, keys)?;
         let guard = self.guard();
-        if sha256_file(&guard).is_ok_and(|(g, _)| g == sha) {
-            // wyrmd up to 0.4.3 wrote it 0700 under the unit's umask
-            let f = std::fs::File::open(&guard).map_err(|e| io(&guard, e))?;
-            set_mode(&f, 0o755).map_err(|e| io(&guard, e))?;
-            return Ok(false);
+        // The guard as it is: one handle, through no link, for the hash and for the mode. Root
+        // must not give a mode to what a link in this directory points at.
+        if let Ok(f) = crate::nofollow::open_nofollow(&guard, false) {
+            let same = f.metadata().is_ok_and(|m| m.is_file())
+                && wyrm_core::hex::sha256_reader(&f)
+                    .is_ok_and(|(sum, _)| wyrm_core::hex::encode(sum) == sha);
+            if same {
+                // wyrmd up to 0.4.3 wrote it 0700 under the unit's umask
+                set_mode(&f, 0o755).map_err(|e| io(&guard, e))?;
+                return Ok(false);
+            }
         }
         let dir = guard.parent().unwrap_or(&self.prefix).to_owned();
         let tmp = dir.join(format!(".{GUARD}.new"));
