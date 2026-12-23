@@ -4,7 +4,7 @@ import 'package:models/workspace.dart';
 
 import '../../../redux/app_state.dart';
 import '../../decode/mcp_args.dart';
-import '../project_texts.dart';
+import '../places.dart';
 import '../studio_host.dart';
 import '../studio_tool.dart';
 
@@ -47,39 +47,8 @@ final class OpenTool extends StudioTool {
 
   @override
   Future<ToolAnswer> run(ToolCall call) async {
-    final place = _place(call.args);
-    switch (place) {
-      case WorkspacePlace(:final workspace):
-        _reach(call, workspace);
-      case NodePlace(:final key):
-        _reach(call, .explorer);
-        final root = call.site.root;
-        if (root == null || (key != root && !key.startsWith('$root/'))) {
-          throw const ToolRefused(
-            McpRefusal.notAllowed,
-            'The node is of another site than the one on screen. The person '
-            'picks the site.',
-          );
-        }
-        if (!call.site.mayRead(key)) {
-          throw const ToolRefused(
-            McpRefusal.notAllowed,
-            'The person has no right to read it.',
-          );
-        }
-      case ProjectPlace(:final project, :final page):
-        _reach(call, .views);
-        final texts = await projectTexts(call.state, call.deps, project);
-        final manifest = texts == null ? null : manifestOf(texts);
-        if (manifest == null || (page != null && manifest.page(page) == null)) {
-          throw const ToolRefused(
-            McpRefusal.notFound,
-            'There is no such project or page.',
-          );
-        }
-      case FlowPlace():
-        _reach(call, .flows);
-    }
+    final place = placeOf(call.args);
+    await checkPlace(call, call.deps, place);
     if (call.host.dialogOpen || holdsUnsaved(call.state)) {
       throw const ToolRefused(
         McpRefusal.busy,
@@ -88,37 +57,6 @@ final class OpenTool extends StudioTool {
     }
     await call.host.open(place);
     return const ToolJson({'ok': true});
-  }
-
-  static StudioPlace _place(McpArgs args) {
-    final page = args.textOr('page', like: idPattern);
-    final places = <StudioPlace>[
-      if (args.choice('workspace', Workspace.values, (w) => w.name)
-          case final w?)
-        WorkspacePlace(w),
-      if (args.textOr('node') case final key?) NodePlace(key),
-      if (args.textOr('project', like: idPattern) case final id?)
-        ProjectPlace(id, page: page),
-      if (args.textOr('flow', like: idPattern) case final id?) FlowPlace(id),
-    ];
-    if (places.length != 1 ||
-        (page != null && places.single is! ProjectPlace)) {
-      throw const ToolRefused(
-        McpRefusal.invalid,
-        'Give one of `workspace`, `node`, `project` (with or without `page`) '
-        'and `flow`.',
-      );
-    }
-    return places.single;
-  }
-
-  static void _reach(ToolCall call, Workspace w) {
-    if (!call.site.showsWorkspace(w)) {
-      throw const ToolRefused(
-        McpRefusal.notAllowed,
-        "The person's rights do not reach that workspace.",
-      );
-    }
   }
 }
 

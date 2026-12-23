@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:equatable/equatable.dart';
 import 'package:models/json_value.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
@@ -90,7 +91,7 @@ enum StudioScreen {
 }
 
 /// Something to show in the main window.
-sealed class StudioPlace {
+sealed class StudioPlace extends Equatable {
   const StudioPlace();
 }
 
@@ -98,6 +99,9 @@ final class WorkspacePlace extends StudioPlace {
   const WorkspacePlace(this.workspace);
 
   final Workspace workspace;
+
+  @override
+  List<Object?> get props => [workspace];
 }
 
 /// A node in Explorer, by its full key.
@@ -105,6 +109,9 @@ final class NodePlace extends StudioPlace {
   const NodePlace(this.key);
 
   final String key;
+
+  @override
+  List<Object?> get props => [key];
 }
 
 /// A project running in Studio, at [page] (null: its home).
@@ -113,6 +120,9 @@ final class ProjectPlace extends StudioPlace {
 
   final String project;
   final String? page;
+
+  @override
+  List<Object?> get props => [project, page];
 }
 
 /// A dataflow in its editor.
@@ -120,4 +130,7 @@ final class FlowPlace extends StudioPlace {
   const FlowPlace(this.id);
 
   final String id;
+
+  @override
+  List<Object?> get props => [id];
 }
