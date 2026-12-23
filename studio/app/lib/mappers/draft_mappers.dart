@@ -64,9 +64,15 @@ DraftOpenVm _openOf(Selectors r, DraftShown shown, TrendFormat format) {
       DraftSide.proposed => .proposed,
     },
     picture: _pictureOf(shown, change, r.drafts.page, r, format),
-    effects: _effectsOf(shown, change),
+    // The difference of a page or a flow is two parses of up to 256 KiB:
+    // made once for the draft as it is shown and the change picked, not on
+    // every dispatch while the screen is open.
+    effects: _effects.of([shown, change], () => _effectsOf(shown, change)),
   );
 }
+
+final _effects = Memo<DraftEffectsVm>();
+final _fields = Memo<List<DraftFieldVm>>();
 
 String _lines(String text) => text.split('\n').map(shownPlain).join('\n');
 
@@ -218,7 +224,10 @@ DraftPictureVm _pictureOf(
   TrendFormat format,
 ) => switch (change) {
   FlowDraftChange() => const DraftPictureVm(hasPicture: false),
-  final ProjectDraftChange c => switch (_fieldsOf(shown, c)) {
+  final ProjectDraftChange c => switch (_fields.of(
+    [shown, c],
+    () => _fieldsOf(shown, c),
+  )) {
     [] => const DraftPictureVm(hasPicture: false),
     final fields => DraftPictureVm(fields: fields),
   },
@@ -352,6 +361,7 @@ extension DraftUseLine on DraftUse {
     key: shownPlain(action == null ? key : '$key/~act/$action'),
     page: flow ? null : place,
     block: flow ? place : null,
+    placed: placed == null ? null : shownPlain(placed!),
     file: file,
     off: off,
   );

@@ -28692,6 +28692,16 @@ class S {
     );
   }
 
+  /// `by the flow it places as {flow}`
+  String draftByPlacedFlow(String flow) {
+    return Intl.message(
+      'by the flow it places as $flow',
+      name: 'draftByPlacedFlow',
+      desc: '',
+      args: [flow],
+    );
+  }
+
   /// `in the block {block}`
   String draftInBlock(String block) {
     return Intl.message(

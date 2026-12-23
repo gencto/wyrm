@@ -186,6 +186,55 @@ Widget draftOfFlowStale() => _frame(
   ),
 );
 
+/// A flow that places a flow on a site below: what that one does there.
+Widget draftOfFlowPlaced() => _frame(
+  DraftOpenVm(
+    head: DraftHeadVm(
+      row: _flow,
+      flow: 'night_fill',
+      site: 'plant',
+      why: 'Puts the night filling on the pump station itself.',
+      acceptable: true,
+    ),
+    changes: const [
+      DraftChangeVm(kind: .flow, name: 'night_fill', isNew: true),
+    ],
+    picked: 0,
+    side: .proposed,
+    picture: const DraftPictureVm(hasPicture: false),
+    effects: const DraftEffectsVm(
+      partly: true,
+      added: ['place'],
+      maxperm: 'config',
+      uses: [
+        DraftUseVm(
+          kind: .read,
+          key: 'wy/pumps/downstream/plc/tank/level',
+          block: 'place/level',
+          placed: 'wy/pumps/dataflows/tank_fill',
+        ),
+        DraftUseVm(
+          kind: .set,
+          key: 'wy/pumps/downstream/plc/valve',
+          block: 'place/valve',
+          placed: 'wy/pumps/dataflows/tank_fill',
+        ),
+        DraftUseVm(
+          kind: .act,
+          key: 'wy/pumps/dataflows/~act/deploy',
+          block: 'place',
+        ),
+        DraftUseVm(
+          kind: .act,
+          key: 'wy/pumps/storage/~act/clear',
+          block: 'place/reset',
+          placed: 'wy/pumps/dataflows/tank_fill',
+        ),
+      ],
+    ),
+  ),
+);
+
 /// The project's own fields, and an HTML page as text.
 Widget draftOfFields() => _frame(
   DraftOpenVm(

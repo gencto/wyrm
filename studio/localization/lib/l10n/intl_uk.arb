@@ -3513,6 +3513,7 @@
     "draftCommandsNew": "Записуватиме значення й виконуватиме будь-які дії тут",
     "draftOff": "вимкнено, доки людина не дозволить це в редакторі",
     "draftOnPage": "на сторінці {page}",
+    "draftByPlacedFlow": "потоком, який він розміщує як {flow}",
     "draftInBlock": "у блоці {block}",
     "draftMaxperm": "Найбільше, що може потік: {level}",
     "draftMaxpermWas": "Найбільше, що може потік: {level} (зараз: {was})",

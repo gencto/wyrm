@@ -39,6 +39,37 @@ void main() {
     expect((await Drafts(store).read()).drafts, isEmpty);
   });
 
+  test('an index that broke loses no number and no draft: an id is not '
+      'given twice, and no text stays behind', () async {
+    for (final broken in ['no', '{"next": "4"}', null]) {
+      final store = InMemoryKeyValueStorage();
+      final drafts = Drafts(store);
+      await drafts.write(
+        next: 4,
+        ids: ['d-3', 'd-2', 'd-1'],
+        changed: {'d-1': 'one', 'd-2': 'two', 'd-3': 'three'},
+      );
+      await drafts.write(next: 4, ids: ['d-3', 'd-1']);
+      if (broken == null) {
+        await store.delete(Drafts.key);
+      } else {
+        await store.put(Drafts.key, broken);
+      }
+      final kept = await Drafts(store).read();
+      expect(kept.next, 4, reason: '$broken');
+      expect(kept.drafts.entries.map((e) => '${e.key} ${e.value}'), [
+        'd-3 three',
+        'd-1 one',
+      ]);
+      // the next write drops what it does not name
+      await Drafts(store).write(next: 5, ids: ['d-4'], changed: {'d-4': '4'});
+      for (final gone in ['d-1', 'd-2', 'd-3']) {
+        expect(await store.get<String>(Drafts.draftKey(gone)), isNull);
+      }
+      expect((await Drafts(store).read()).drafts.keys, ['d-4']);
+    }
+  });
+
   test(
     'a save with labels keeps who may open the project and its writes',
     () async {

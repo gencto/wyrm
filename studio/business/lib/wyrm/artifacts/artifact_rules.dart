@@ -65,12 +65,23 @@ abstract final class ArtifactLimits {
   static const doubleWildcards = 2;
 }
 
-/// Marks that change how a text is read (controls, bidirectional marks,
-/// zero-width characters, line separators): in a key they would show the
-/// person another key than the one written.
+/// Characters that change how a text is read without being seen: in a key
+/// or a title they would show the person another text than the one
+/// written. Controls and the soft hyphen; every space but the plain one
+/// (the no-break, the typographic and the ideographic ones: a key has
+/// none, and in a title they pass for another); zero-width and
+/// bidirectional marks, line separators and invisible operators; blanks
+/// that are letters to Unicode (the Hangul fillers, the braille blank, the
+/// Khmer inherent vowels); joiners and variation selectors but U+FE0F,
+/// which makes a sign an emoji and is part of what is seen; interlinear
+/// and musical format marks; and the tag characters U+E0000–U+E007F,
+/// which spell a second text nobody sees.
 final _unseen = RegExp(
-  '[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e'
-  '\u2060-\u206f\ufeff\ufff9-\ufffb]',
+  r'[\u0000-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5'
+  r'\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164'
+  r'\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb'
+  r'\u{1d173}-\u{1d17a}\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]',
+  unicode: true,
 );
 
 /// The name a project gives an HTML file (ADR 0058 amendment 2).
@@ -82,11 +93,13 @@ bool isArtifactFile(String name) => _fileName.hasMatch(name);
 /// Whether [text] has a character a person cannot see.
 bool hasUnseen(String text) => _unseen.hasMatch(text);
 
-/// [text] with every such character written as its code.
-String shownPlain(String text) => text.replaceAllMapped(
-  _unseen,
-  (m) => '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
-);
+/// [text] with every such character written as its code (`\u00a0`,
+/// `\u{e0041}` beyond the basic plane).
+String shownPlain(String text) => text.replaceAllMapped(_unseen, (m) {
+  final code = m[0]!.runes.first;
+  final hex = code.toRadixString(16);
+  return code > 0xffff ? '\\u{$hex}' : '\\u${hex.padLeft(4, '0')}';
+});
 
 /// What a key expression, a selector or a page's parameter (`{name}`) gives
 /// a meaning to.

@@ -36,6 +36,16 @@ class OpenFlowDraftAction extends Action {
   bool get isNew => _isNew;
   var _isNew = false;
 
+  /// The draft on screen is one of this flow.
+  bool get _onScreen {
+    final d = state.drafts;
+    final shown = d.inbox.where((x) => x.id == d.selected).firstOrNull;
+    return switch (shown?.draft.changes.firstOrNull) {
+      FlowDraftChange(:final id) => id == change.id,
+      _ => false,
+    };
+  }
+
   @override
   Future<AppState?> reduce() async {
     final root = site.root;
@@ -54,7 +64,9 @@ class OpenFlowDraftAction extends Action {
     final def = newestDefOf(history);
     final base = DraftBaseFlow(version: flowVersionOf(def), def: def);
     if (base.version != version) {
-      return state.copyWith.drafts(base: base);
+      // The draft on screen learns of it, when it is still one of this
+      // flow: another draft picked meanwhile keeps what it changes.
+      return _onScreen ? state.copyWith.drafts(base: base) : null;
     }
     FlowDraft placed(FlowRead read) => placeFlow(read.draft, {
       for (final t in typesWithBlocks(types, read.draft)) t.type: t,

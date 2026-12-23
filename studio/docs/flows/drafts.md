@@ -30,9 +30,13 @@ sequenceDiagram
     User->>UI: onRow
     UI->>VM: onRow()
     VM->>A2: dispatch
-    Note over A2: ReadsDraftBase · SyncsDraft · async
+    Note over A2: ReadsDraftBase · SyncsDraft · ExpiresDrafts · async
     A2->>ST: copyWith(drafts.base)
+    A2->>ST: dispatchAndWait(KeepDraftsAction)
     A2->>ST: dispatchSync(_Selected)
+    A2->>ST: dispatchAndWait(KeepDraftsAction)
+    A2->>ST: dispatchSync(PutDraftAction)
+    A2->>ST: dispatchAndWait(KeepDraftsAction)
 
     User->>UI: onChange
     UI->>VM: onChange()
@@ -49,8 +53,9 @@ sequenceDiagram
     User->>UI: onAccept
     UI->>VM: onAccept()
     VM->>A4: dispatch
-    Note over A4: WaitingAction · NonReentrant · ReadsDraftBase · async
+    Note over A4: WaitingAction · NonReentrant · ReadsDraftBase · ExpiresDrafts · async
     A4->>ST: copyWith(draft.state)
+    A4->>ST: dispatchAndWait(KeepDraftsAction)
     A4->>ST: dispatchAndWait(open)
     A4->>ST: dispatchAndWait(then(open.isNew ? null : c.id)())
     A4->>ST: dispatchAndWait(save)
@@ -63,8 +68,9 @@ sequenceDiagram
     User->>UI: onReplace
     UI->>VM: onReplace()
     VM->>A4: dispatch
-    Note over A4: WaitingAction · NonReentrant · ReadsDraftBase · async
+    Note over A4: WaitingAction · NonReentrant · ReadsDraftBase · ExpiresDrafts · async
     A4->>ST: copyWith(draft.state)
+    A4->>ST: dispatchAndWait(KeepDraftsAction)
     A4->>ST: dispatchAndWait(open)
     A4->>ST: dispatchAndWait(then(open.isNew ? null : c.id)())
     A4->>ST: dispatchAndWait(save)
@@ -77,7 +83,8 @@ sequenceDiagram
     User->>UI: onUndo
     UI->>VM: onUndo()
     VM->>A5: dispatch
-    Note over A5: WaitingAction · NonReentrant · ReadsDraftBase · async
+    Note over A5: WaitingAction · NonReentrant · ReadsDraftBase · ExpiresDrafts · async
+    A5->>ST: dispatchAndWait(KeepDraftsAction)
     A5->>ST: dispatchAndWait(undo)
     A5->>ST: dispatchSync(PutViewTextsAction)
     A5->>ST: dispatchAndWait(SaveViewDraftAction)

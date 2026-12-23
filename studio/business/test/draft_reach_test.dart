@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:business/wyrm/artifacts/artifact_page.dart';
 import 'package:business/wyrm/decode/draft_texts.dart';
+import 'package:business/wyrm/decode/draft_uses.dart';
 import 'package:business/wyrm/drafts/apply_draft.dart';
 import 'package:business/wyrm/drafts/check_draft.dart';
 import 'package:business/wyrm/drafts/draft_reach.dart';
@@ -206,6 +207,33 @@ void main() {
       reads('wy/p/downstream/m/t', 'other'),
       reads('wy/p/downstream/m/*', 'other'),
     });
+  });
+
+  test('a draft with more keys than Studio looks up is refused: none is left '
+      'unchecked behind the others', () {
+    String reading(int n) => page([
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': [for (var i = 0; i < n; i++) 't$i'],
+      },
+      for (var i = 0; i < n; i++)
+        {
+          'id': 't$i',
+          'component': 'Text',
+          'text': {'path': '/wy/p/downstream/m/k$i'},
+        },
+    ]);
+    Iterable<String> said(int n) => faults(
+      draft([pageOf('other', reading(n))]),
+      project(),
+    ).where((f) => f.contains('keys'));
+    expect(said(maxDraftKeys), isEmpty);
+    expect(
+      said(maxDraftKeys + 1).single,
+      'bad The draft reads ${maxDraftKeys + 1} keys; Studio looks up at most '
+      '$maxDraftKeys of one draft. Send fewer pages at a time.',
+    );
   });
 
   test('an action is named apart from a write', () {
@@ -626,6 +654,165 @@ void main() {
         clear('all/0/in/x'),
         clear('all/1/in/x'),
         clear('rows/x'),
+      });
+    });
+
+    group('that places a flow on a site below', () {
+      Map<String, Object?> deploy(Object? def, {String on = 'wy/q'}) => {
+        'type': 'invoke',
+        'path': '$on/dataflows/',
+        'action': 'deploy',
+        'args': {'def': ?def},
+      };
+      const inner = {
+        'id': 'night',
+        'nodes': {
+          't': {'type': 'subscribe', 'key': 'downstream/m/t'},
+          'v': {'type': 'set', 'path': 'downstream/m/valve'},
+          'r': {'type': 'invoke', 'path': 'storage', 'action': 'clear'},
+        },
+      };
+
+      test('what the placed flow reads, sets and runs there is shown', () {
+        final reach = DraftReach.ofFlow(
+          null,
+          def({'e': deploy(inner)}),
+          root,
+        );
+        const there = 'wy/q/dataflows/night';
+        expect(reach.uses.toSet(), {
+          const DraftUse(
+            kind: .act,
+            key: 'wy/q/dataflows',
+            action: 'deploy',
+            place: 'e',
+          ),
+          const DraftUse(
+            kind: .read,
+            key: 'wy/q/downstream/m/t',
+            place: 'e/t',
+            placed: there,
+          ),
+          const DraftUse(
+            kind: .set,
+            key: 'wy/q/downstream/m/valve',
+            place: 'e/v',
+            placed: there,
+          ),
+          const DraftUse(
+            kind: .act,
+            key: 'wy/q/storage',
+            action: 'clear',
+            place: 'e/r',
+            placed: there,
+          ),
+        });
+      });
+
+      test('a placed flow that changes is a new reach', () {
+        Map<String, Object?> with_(String path) => {
+          'id': 'night',
+          'nodes': {
+            'v': {'type': 'set', 'path': path},
+          },
+        };
+        final reach = DraftReach.ofFlow(
+          def({'e': deploy(with_('downstream/m/valve'))}),
+          def({'e': deploy(with_('downstream/m/pump'))}),
+          root,
+        );
+        expect([for (final u in reach.uses) u.key], ['wy/q/downstream/m/pump']);
+      });
+
+      test('a flow it places in turn is followed, to a bound', () {
+        Map<String, Object?> nested(int levels) => {
+          'id': 'f$levels',
+          'nodes': {
+            's': {'type': 'set', 'path': 'storage/x$levels'},
+            if (levels > 0) 'd': deploy(nested(levels - 1), on: 'wy/r'),
+          },
+        };
+        final two = flowUsesOf(def({'e': deploy(nested(1))}), root);
+        expect(two.faults, isEmpty);
+        expect(
+          {
+            for (final u in two.uses)
+              if (u.kind == DraftUseKind.set) (u.key, u.place, u.placed),
+          },
+          {
+            ('wy/q/storage/x1', 'e/s', 'wy/q/dataflows/f1'),
+            ('wy/r/storage/x0', 'e/d/s', 'wy/r/dataflows/f0'),
+          },
+        );
+        final deep = flowReachFaultsOf(
+          0,
+          def({'e': deploy(nested(maxPlacedFlows))}),
+          root,
+          const [Grant(key: 'wy/**', level: Perm.config)],
+        );
+        expect(
+          [for (final f in deep) '${f.level.name} ${f.text}'],
+          ['bad The flows it places on other sites nest too deep.'],
+        );
+      });
+
+      test('a flow to place that is no constant map is a fault', () {
+        final edges = {
+          'edges': [
+            ['a.out', 'wired.arg.def'],
+          ],
+        };
+        final bad = def({
+          'none': deploy(null),
+          'text': deploy('{"nodes": {}}'),
+          'wired': deploy(inner),
+          'own': deploy(inner, on: 'wy/p'),
+          'short': {
+            'type': 'invoke',
+            'path': 'dataflows',
+            'action': 'deploy',
+            'args': {'def': 7},
+          },
+        }, more: edges);
+        expect(
+          {
+            for (final f in flowReachFaultsOf(0, bad, root, const []))
+              if (f.level.name == 'bad') f.part: f.text,
+          },
+          {
+            'none': 'The flow it places is not written out in the block.',
+            'text': 'The flow it places is not written out in the block.',
+            'wired':
+                'The flow it places comes from a wire, so it is not known.',
+            'short': 'The flow it places is not written out in the block.',
+          },
+        );
+        // on its own site the engine takes no such block; its reach is
+        // shown all the same
+        expect(
+          flowUsesOf(bad, root).uses.where((u) => u.place == 'own/v'),
+          hasLength(1),
+        );
+      });
+
+      test('the person needs write on what a placed flow commands', () {
+        const grants = [
+          Grant(key: 'wy/p/**', level: Perm.config),
+          Grant(key: 'wy/q/dataflows/**', level: Perm.config),
+          Grant(key: 'wy/q/downstream/**', level: Perm.write),
+        ];
+        expect(
+          [
+            for (final f in flowReachFaultsOf(
+              0,
+              def({'e': deploy(inner)}),
+              root,
+              grants,
+            ))
+              f.text,
+          ],
+          ['You may not run `clear` of `wy/q/storage`.'],
+        );
       });
     });
 

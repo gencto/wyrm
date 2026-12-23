@@ -61,7 +61,7 @@ InboxDraft? keptDraftOf(String id, String text) {
     return null;
   }
   final draft = switch (json['draft']) {
-    final String t => draftOf(t),
+    final String t => draftOf(t, kept: true),
     _ => null,
   };
   final source = switch (json['source']) {
