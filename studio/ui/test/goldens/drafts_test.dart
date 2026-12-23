@@ -21,6 +21,7 @@ void main() {
   for (final (name, make) in [
     ('drafts_page', draftOfPage),
     ('drafts_flow', draftOfFlowStale),
+    ('drafts_flow_placed', draftOfFlowPlaced),
     ('drafts_fields', draftOfFields),
     ('drafts_html', draftOfHtml),
     ('drafts_empty', draftsEmpty),

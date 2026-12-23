@@ -3613,6 +3613,8 @@
     "draftOff": "off until a person allows it in the builder",
     "draftOnPage": "on the page {page}",
     "@draftOnPage": {"placeholders": {"page": {"type": "String"}}},
+    "draftByPlacedFlow": "by the flow it places as {flow}",
+    "@draftByPlacedFlow": {"placeholders": {"flow": {"type": "String"}}},
     "draftInBlock": "in the block {block}",
     "@draftInBlock": {"placeholders": {"block": {"type": "String"}}},
     "draftMaxperm": "The most the dataflow may do: {level}",

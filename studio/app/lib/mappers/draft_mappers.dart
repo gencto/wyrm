@@ -284,6 +284,7 @@ extension DraftUseLine on DraftUse {
     key: shownPlain(action == null ? key : '$key/~act/$action'),
     page: flow ? null : place,
     block: flow ? place : null,
+    placed: placed == null ? null : shownPlain(placed!),
     file: file,
     off: off,
   );

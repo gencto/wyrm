@@ -38,6 +38,7 @@ final class DraftUseVm extends Equatable {
     required this.key,
     this.page,
     this.block,
+    this.placed,
     this.file,
     this.off = false,
   });
@@ -53,6 +54,11 @@ final class DraftUseVm extends Equatable {
   /// The block of the flow that does it.
   final String? block;
 
+  /// The flow that does it, when a block of the draft's flow places it on
+  /// a site (`wy/<site>/dataflows/<id>`): [block] is then the placing
+  /// block and the block of that flow.
+  final String? placed;
+
   /// The HTML file that does it; null for Studio's own parts.
   final String? file;
 
@@ -60,7 +66,7 @@ final class DraftUseVm extends Equatable {
   final bool off;
 
   @override
-  List<Object?> get props => [kind, key, page, block, file, off];
+  List<Object?> get props => [kind, key, page, block, placed, file, off];
 }
 
 /// Names added, removed and changed.
@@ -240,6 +246,7 @@ class _Use extends StatelessWidget {
     final c = context.colors;
     final note = [
       if (use.page case final page?) s.draftOnPage(page),
+      if (use.placed case final placed?) s.draftByPlacedFlow(placed),
       if (use.block case final block?) s.draftInBlock(block),
       ?use.file,
       if (use.off) s.draftOff,
