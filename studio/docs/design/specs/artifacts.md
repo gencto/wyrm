@@ -55,6 +55,16 @@ tell what it reads to somebody outside. Therefore:
 - the declaration is what a page can give away: ask for little, read it before
   allowing it.
 
+Two more things the host does not prove (ADR 0058, *Open*):
+
+- On macOS the answer of `lock` says that Lockdown Mode, the proxy and the rule
+  list were set. Only Lockdown Mode is then proven, by `typeof
+  RTCPeerConnection` in an empty document. The proxy and the rule list are
+  proven by the measured run alone (`test_driver/artifacts_app_test.dart`):
+  repeat it for a new macOS or a new version of the web view packages.
+- `gateway.artifacts.writes` is advice: Studio's host obeys it, the gateway
+  does not tell the write of a page from another write of the session.
+
 A project a preview window gets from Studio carries no switch, so such a window
 would draw no page in a browser (there is none there today).
 
