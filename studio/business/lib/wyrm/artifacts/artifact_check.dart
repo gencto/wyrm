@@ -85,6 +85,12 @@ List<ViewCheck> checkArtifact(
         .warn,
         'This site forbids HTML pages to set values: every write is refused.',
       );
+    } else if (html != null && !isWellFormedText(html)) {
+      line(
+        .warn,
+        '`${a.file}` is not well-formed text (half of a surrogate pair): it '
+        'cannot be allowed to set values, every write is refused.',
+      );
     } else if (!artifactMayWrite(a, html)) {
       line(
         .warn,

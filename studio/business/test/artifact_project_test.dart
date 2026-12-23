@@ -274,6 +274,29 @@ void main() {
       expect(pickedArtifactOf(e)!.reads, ['$_under/**']);
     });
 
+    test('a text that is not well-formed has none: two of them have the '
+        'same hash', () {
+      // A surrogate alone is written as U+FFFD when the text is hashed, so
+      // the hash does not tell these apart.
+      const allowedText = '<script>go("\ud800")</script>';
+      const otherText = '<script>go("\ud801")</script>';
+      expect(artifactHash(otherText), artifactHash(allowedText));
+      expect(isWellFormedText(allowedText), isFalse);
+      expect(isWellFormedText('<p>\u{1f600} ok \ufffd</p>'), isTrue);
+      expect(isWellFormedText('a\udc00\ud800b'), isFalse);
+      final a = ViewArtifact(
+        file: 'plan.html',
+        writes: const ['$_under/sp'].lock,
+        allowWrites: artifactHash(allowedText),
+      );
+      expect(artifactMayWrite(a, allowedText), isFalse);
+      expect(artifactMayWrite(a, otherText), isFalse);
+      expect(
+        checkArtifact(a, otherText, const []).map((c) => c.text).join('\n'),
+        contains('not well-formed'),
+      );
+    });
+
     test('the checks say that the file changed', () {
       final a = ViewArtifact(
         file: 'plan.html',
