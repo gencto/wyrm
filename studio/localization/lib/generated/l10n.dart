@@ -27771,10 +27771,10 @@ class S {
     );
   }
 
-  /// `This file is not drawn: the Checks tab says why.`
+  /// `This file is not drawn: it uses what a page may not.`
   String get artifactRefused {
     return Intl.message(
-      'This file is not drawn: the Checks tab says why.',
+      'This file is not drawn: it uses what a page may not.',
       name: 'artifactRefused',
       desc: '',
       args: [],

@@ -1,5 +1,7 @@
 import 'package:models/view_origin.dart';
 
+import '../../../wyrm/artifacts/artifact_rules.dart';
+import '../../../wyrm/decode/artifact_decl.dart';
 import '../../../wyrm/decode/view_project.dart';
 import '../../../wyrm/views/view_now.dart';
 import '../../app_state.dart';
@@ -12,7 +14,9 @@ import 'sync_view_action.dart';
 /// project's manifest, any other text the document of the page on screen;
 /// the page and the back stack stay when the page is still there. The
 /// edit is the lab's until *Save to Studio*; a preview of the project
-/// follows it.
+/// follows it. A pasted text brings no permission to write for an HTML
+/// page (ADR 0058), and a pasted manifest, which says what a page's
+/// parameters may be, takes back those of every page.
 class SetViewSourceAction extends Action with SyncsView {
   SetViewSourceAction(this.text);
 
@@ -32,7 +36,19 @@ class SetViewSourceAction extends Action with SyncsView {
               !text.trimLeft().startsWith('<'))) {
         return null;
       }
-      final docs = views.docs.add(file, text);
+      final docs = switch (file) {
+        _ when file == manifest =>
+          views.docs
+              .add(file, text)
+              .map(
+                (name, doc) => MapEntry(
+                  name,
+                  isArtifactFile(name) ? doc : withoutPermissions(doc),
+                ),
+              ),
+        _ when isArtifactFile(file) => views.docs.add(file, text),
+        _ => views.docs.add(file, withoutPermissions(text)),
+      };
       final stays = file == page.doc || _keeps(text, now.place?.page);
       return synced(
         state.copyWith.views(
@@ -46,7 +62,7 @@ class SetViewSourceAction extends Action with SyncsView {
     return synced(
       state.copyWith.views(
         sample: const ViewOrigin.pasted(),
-        source: text,
+        source: withoutPermissions(text),
         refine: '',
         project: false,
         stack: const .empty(),

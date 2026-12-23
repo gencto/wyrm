@@ -27,9 +27,10 @@
   section { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
   svg { display: block; width: 100%; height: 140px; }
   polyline { fill: none; stroke: var(--mark); stroke-width: 2; vector-effect: non-scaling-stroke; }
-  form { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  #write { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
   input { width: 110px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
-  form button { padding: 6px 14px; border: 0; border-radius: 6px; background: var(--mark); color: var(--ground); cursor: pointer; }
+  #write[hidden] { display: none; }
+  #write button { padding: 6px 14px; border: 0; border-radius: 6px; background: var(--mark); color: var(--ground); cursor: pointer; }
 </style>
 </head>
 <body>
@@ -38,11 +39,11 @@
 <section>
   <div class="name" id="picked">Pick a point</div>
   <svg id="trend" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline id="line"></polyline></svg>
-  <form id="write">
+  <div id="write">
     <input id="next" inputmode="decimal" aria-label="New value" placeholder="New value">
-    <button>Set</button>
+    <button id="send">Set</button>
     <span class="name" id="said" role="status"></span>
-  </form>
+  </div>
 </section>
 <script>
 const root = 'wy/demo/downstream/mock';
@@ -126,8 +127,7 @@ wyrm.list(root, (children, error) => {
   pick(points[0]);
 });
 
-at('write').onsubmit = async (e) => {
-  e.preventDefault();
+async function send() {
   const value = Number(at('next').value.replace(',', '.'));
   if (!picked || at('next').value.trim() === '' || Number.isNaN(value)) return;
   at('said').textContent = 'Waiting for your answer…';
@@ -137,7 +137,9 @@ at('write').onsubmit = async (e) => {
   } catch (err) {
     at('said').textContent = {writes_off: 'This page may not set values', declined: 'Not set'}[err.code] ?? `Not set: ${err.code}`;
   }
-};
+}
+at('send').onclick = send;
+at('next').onkeydown = (e) => { if (e.key === 'Enter') send(); };
 </script>
 </body>
 </html>

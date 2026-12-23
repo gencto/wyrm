@@ -7,7 +7,8 @@ This text is what the MCP tool `spec` returns as `bridge`; `example` is a whole 
 ## The file
 
 - One self-contained HTML document in UTF-8, at most 1 MiB; the name matches `[A-Za-z0-9_-]{1,59}\.html`.
-- Scripts and styles are inline. Images are `data:` or `blob:`. Fonts are those of the system. Nothing is loaded from an address: no CDN, no `fetch`, no `XMLHttpRequest`, no `WebSocket`, no form, no popup, no worker, no nested frame.
+- Scripts and styles are inline. Images are `data:` or `blob:`. Fonts are those of the system. Nothing is loaded from an address: no CDN, no `fetch`, no `XMLHttpRequest`, no `WebSocket`, no popup, no worker, no nested frame.
+- A form is never submitted, and its `submit` event does not come: use a button's `click` and the `Enter` key of the field.
 - `localStorage`, `sessionStorage`, `indexedDB` and cookies throw or are empty. Keep the state in variables; it is gone when the page is.
 - A file that names `RTCPeerConnection` or holds a frame element (`iframe`, `frame`, `object`, `embed`, …) is not drawn.
 - Do not navigate (`location`, a link without `#`): the host stops the page.
