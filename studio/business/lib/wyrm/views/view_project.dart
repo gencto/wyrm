@@ -2,6 +2,7 @@ import 'package:models/grant.dart';
 import 'package:models/view_artifact.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
+import '../artifacts/artifact_rules.dart';
 import '../keys.dart';
 
 /// One page of a view project (docs/design/specs/genui-views.md §3.3).
@@ -28,6 +29,19 @@ final class ViewPageDef {
 
   /// Parameter name → the node its value is a child of.
   final Map<String, String> params;
+
+  /// Those of [given] that this page takes: a value of a parameter it
+  /// declares, and a plain key under the node declared for it. A link or a
+  /// document chooses a value, and it is written into keys and into the
+  /// patterns of an HTML page: `**` or `a/..` there would widen them.
+  Map<String, String> safeParams(Map<String, String> given) => {
+    for (final MapEntry(key: name, :value) in given.entries)
+      if (params[name] case final under?
+          when isArtifactKey(under) &&
+              isArtifactKey(value) &&
+              value.startsWith('$under/'))
+        name: value,
+  };
 
   /// The title with each parameter replaced by the last segment of its
   /// value.

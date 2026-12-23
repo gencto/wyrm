@@ -1,27 +1,32 @@
 /// [key] matches [pattern], whose segments may be `*` (one segment) or `**`
-/// (any number, none included), as in Zenoh key expressions and grants.
+/// (any number, none included), as in Zenoh key expressions and grants. A
+/// wildcard never stands for a segment that begins with `~` or `@` (an
+/// action, a value, a verbatim chunk): the pattern has to spell that one.
 bool keyMatches(String pattern, String key) {
   if (!pattern.contains('*')) {
     return pattern == key;
   }
   final p = pattern.split('/');
   final k = key.split('/');
+  bool plain(int j) => !k[j].startsWith('~') && !k[j].startsWith('@');
   bool at(int i, int j) {
     if (i == p.length) {
       return j == k.length;
     }
     if (p[i] == '**') {
-      for (var n = j; n <= k.length; n++) {
+      for (var n = j; ; n++) {
         if (at(i + 1, n)) {
           return true;
         }
+        if (n == k.length || !plain(n)) {
+          return false;
+        }
       }
-      return false;
     }
     if (j == k.length) {
       return false;
     }
-    return (p[i] == '*' || p[i] == k[j]) && at(i + 1, j + 1);
+    return (p[i] == '*' ? plain(j) : p[i] == k[j]) && at(i + 1, j + 1);
   }
 
   return at(0, 0);

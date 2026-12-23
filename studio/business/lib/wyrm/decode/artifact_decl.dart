@@ -30,7 +30,10 @@ ViewArtifact? viewArtifactOf(Map<String, Object?> json) =>
         reads: _texts(json['reads']),
         writes: _texts(json['writes']),
         queries: _texts(json['queries']),
-        allowWrites: json['allowWrites'] == true,
+        allowWrites: switch (json['allowWrites']) {
+          final String hash => hash,
+          _ => null,
+        },
       ),
       _ => null,
     };
@@ -41,7 +44,7 @@ Map<String, Object> viewArtifactJson(ViewArtifact a) => {
   if (a.reads.isNotEmpty) 'reads': a.reads.unlock,
   if (a.writes.isNotEmpty) 'writes': a.writes.unlock,
   if (a.queries.isNotEmpty) 'queries': a.queries.unlock,
-  if (a.allowWrites) 'allowWrites': true,
+  'allowWrites': ?a.allowWrites,
 };
 
 /// [a] with `{name}` in its patterns replaced by `params[name]`.
@@ -67,6 +70,12 @@ Map<String, ViewArtifact> artifactsOf(ViewDoc doc) {
         e.key: ?viewArtifactOf(e.value.entries),
   };
 }
+
+/// Every file the parts of [doc] name, a part nothing shows too.
+Iterable<String> artifactFilesOf(ViewDoc doc) => [
+  for (final c in doc.components.values)
+    if (partTypeOf(c) == artifactPart) ?viewArtifactOf(c.entries)?.file,
+];
 
 /// What an HTML file says it wants.
 final class ArtifactClaim {

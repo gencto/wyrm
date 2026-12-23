@@ -19,9 +19,10 @@ mixin _$ViewArtifact {
  String get file;/// The key patterns it may read (Zenoh wildcards).
  IList<String> get reads;/// The key patterns it may set, or run actions of.
  IList<String> get writes;/// The stored DQL queries it may read, as `dql:<name>`.
- IList<String> get queries;/// *Allow setting values* is on: without it every write of the page is
-/// refused and nobody is asked.
- bool get allowWrites;
+ IList<String> get queries;/// *Allow setting values* was given for the file whose SHA-256 this is
+/// (hex); null: to nobody. It holds for those bytes only: under other
+/// bytes every write is refused and nobody is asked.
+ String? get allowWrites;
 /// Create a copy of ViewArtifact
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -57,7 +58,7 @@ abstract mixin class $ViewArtifactCopyWith<$Res>  {
   factory $ViewArtifactCopyWith(ViewArtifact value, $Res Function(ViewArtifact) _then) = _$ViewArtifactCopyWithImpl;
 @useResult
 $Res call({
- String file, IList<String> reads, IList<String> writes, IList<String> queries, bool allowWrites
+ String file, IList<String> reads, IList<String> writes, IList<String> queries, String? allowWrites
 });
 
 
@@ -74,14 +75,14 @@ class _$ViewArtifactCopyWithImpl<$Res>
 
 /// Create a copy of ViewArtifact
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? file = null,Object? reads = null,Object? writes = null,Object? queries = null,Object? allowWrites = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? file = null,Object? reads = null,Object? writes = null,Object? queries = null,Object? allowWrites = freezed,}) {
   return _then(ViewArtifact(
 file: null == file ? _self.file : file // ignore: cast_nullable_to_non_nullable
 as String,reads: null == reads ? _self.reads : reads // ignore: cast_nullable_to_non_nullable
 as IList<String>,writes: null == writes ? _self.writes : writes // ignore: cast_nullable_to_non_nullable
 as IList<String>,queries: null == queries ? _self.queries : queries // ignore: cast_nullable_to_non_nullable
-as IList<String>,allowWrites: null == allowWrites ? _self.allowWrites : allowWrites // ignore: cast_nullable_to_non_nullable
-as bool,
+as IList<String>,allowWrites: freezed == allowWrites ? _self.allowWrites : allowWrites // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -93,7 +94,7 @@ as bool,
 
 
 class _ViewArtifact implements ViewArtifact {
-  const _ViewArtifact({required this.file, this.reads = const IListConst([]), this.writes = const IListConst([]), this.queries = const IListConst([]), this.allowWrites = false});
+  const _ViewArtifact({required this.file, this.reads = const IListConst([]), this.writes = const IListConst([]), this.queries = const IListConst([]), this.allowWrites});
   
 
 /// The name of its file among the project's files.
@@ -104,9 +105,10 @@ class _ViewArtifact implements ViewArtifact {
 @override@JsonKey() final  IList<String> writes;
 /// The stored DQL queries it may read, as `dql:<name>`.
 @override@JsonKey() final  IList<String> queries;
-/// *Allow setting values* is on: without it every write of the page is
-/// refused and nobody is asked.
-@override@JsonKey() final  bool allowWrites;
+/// *Allow setting values* was given for the file whose SHA-256 this is
+/// (hex); null: to nobody. It holds for those bytes only: under other
+/// bytes every write is refused and nobody is asked.
+@override final  String? allowWrites;
 
 /// Create a copy of ViewArtifact
 /// with the given fields replaced by the non-null parameter values.
@@ -140,7 +142,7 @@ abstract mixin class _$ViewArtifactCopyWith<$Res> implements $ViewArtifactCopyWi
   factory _$ViewArtifactCopyWith(_ViewArtifact value, $Res Function(_ViewArtifact) _then) = __$ViewArtifactCopyWithImpl;
 @override @useResult
 $Res call({
- String file, IList<String> reads, IList<String> writes, IList<String> queries, bool allowWrites
+ String file, IList<String> reads, IList<String> writes, IList<String> queries, String? allowWrites
 });
 
 
@@ -157,14 +159,14 @@ class __$ViewArtifactCopyWithImpl<$Res>
 
 /// Create a copy of ViewArtifact
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? file = null,Object? reads = null,Object? writes = null,Object? queries = null,Object? allowWrites = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? file = null,Object? reads = null,Object? writes = null,Object? queries = null,Object? allowWrites = freezed,}) {
   return _then(_ViewArtifact(
 file: null == file ? _self.file : file // ignore: cast_nullable_to_non_nullable
 as String,reads: null == reads ? _self.reads : reads // ignore: cast_nullable_to_non_nullable
 as IList<String>,writes: null == writes ? _self.writes : writes // ignore: cast_nullable_to_non_nullable
 as IList<String>,queries: null == queries ? _self.queries : queries // ignore: cast_nullable_to_non_nullable
-as IList<String>,allowWrites: null == allowWrites ? _self.allowWrites : allowWrites // ignore: cast_nullable_to_non_nullable
-as bool,
+as IList<String>,allowWrites: freezed == allowWrites ? _self.allowWrites : allowWrites // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

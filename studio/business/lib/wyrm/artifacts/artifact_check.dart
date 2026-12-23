@@ -59,7 +59,8 @@ List<ViewCheck> checkArtifact(
     for (final p in all.take(ArtifactLimits.patterns)) {
       if (artifactPatternFault(p, writes: writes) case final fault?) {
         line(.bad, '`${shownPlain(p)}` allows nothing: $fault.', p);
-      } else if (levelOn(p, grants) < (writes ? Perm.write : Perm.read)) {
+      } else if (levelOn(nodesOf(p), grants) <
+          (writes ? Perm.write : Perm.read)) {
         line(.warn, 'You may not $verb all of `$p`.', p);
       } else {
         usable++;
@@ -84,10 +85,13 @@ List<ViewCheck> checkArtifact(
         .warn,
         'This site forbids HTML pages to set values: every write is refused.',
       );
-    } else if (!a.allowWrites) {
+    } else if (!artifactMayWrite(a, html)) {
       line(
         .warn,
-        'Setting values is off for it: every write is refused.',
+        a.allowWrites == null
+            ? 'Setting values is off for it: every write is refused.'
+            : 'The file changed since it was allowed to set values: every '
+                  'write is refused until you allow it again.',
       );
     }
   }

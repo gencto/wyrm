@@ -4,6 +4,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/view_artifact.dart';
 import 'package:models/view_project_content.dart';
 
+import '../artifacts/artifact_page.dart';
 import '../artifacts/artifact_rules.dart';
 import '../decode/artifact_decl.dart';
 import '../decode/view_doc.dart';
@@ -63,17 +64,21 @@ ViewerCut viewerCutOf(
       if (!artifacts) {
         return;
       }
-      for (final p in [...a.reads, if (a.allowWrites) ...a.writes]) {
-        if (artifactPatternFault(p, writes: true) != null) {
+      final writes = artifactMayWrite(a, project.docs[a.file])
+          ? a.writes
+          : const IListConst<String>([]);
+      for (final p in [...a.reads, ...writes]) {
+        final filled = _filled(p, page.params);
+        if (artifactPatternFault(filled, writes: true) != null) {
           continue;
         }
-        final wide = widenedPattern(_filled(p, page.params));
+        final wide = widenedPattern(filled);
         wide.endsWith('/**')
             ? below.add(wide.substring(0, wide.length - '/**'.length))
             : nodes.add(wide);
       }
-      commands |= a.allowWrites && a.writes.isNotEmpty;
-      for (final p in a.allowWrites ? a.writes : const <String>[]) {
+      commands |= writes.isNotEmpty;
+      for (final p in writes) {
         if (_actionPattern.firstMatch(p) case final m?
             when !servedByCut(m[1]!, m[2]!)) {
           unserved.add('${m[1]} ${m[2]}');

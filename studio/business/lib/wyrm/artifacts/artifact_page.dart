@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+import 'package:models/view_artifact.dart';
+
 import 'artifact_rules.dart';
 
 // An artifact's file as the frame is given it (ADR 0058 decision 2): the
@@ -61,6 +64,18 @@ ArtifactFileFault? artifactFileFault(String file) => file.trim().isEmpty
     : _frame.hasMatch(file)
     ? ArtifactFileFault.frame
     : null;
+
+/// The SHA-256 of [file], in hex: what *Allow setting values* is given for.
+String artifactHash(String file) =>
+    sha256.convert(utf8.encode(file)).toString();
+
+/// Whether [a] may ask to set values with [file] as its page: a person
+/// allowed it for exactly these bytes. New bytes under an old name have no
+/// permission, however they came: an import, a draft, a hand-edited store.
+bool artifactMayWrite(ViewArtifact a, String? file) =>
+    file != null &&
+    a.allowWrites != null &&
+    a.allowWrites == artifactHash(file);
 
 /// The script that hands [message] to a page that is the top document of a
 /// web view.

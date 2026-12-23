@@ -28,9 +28,10 @@ class ArtifactBridgeService extends DisposableServiceInterface {
     _api = api;
   }
 
-  /// A host for the page [artifact] shown in [frame]; null when nobody is
-  /// logged in, or as many pages run as may ([ArtifactLimits.frames]).
-  ArtifactHost? host(ViewArtifact artifact, ArtifactPage frame) {
+  /// A host for the page [artifact], whose file is [html], shown in
+  /// [frame]; null when nobody is logged in, or as many
+  /// pages run as may ([ArtifactLimits.frames]).
+  ArtifactHost? host(ViewArtifact artifact, String html, ArtifactPage frame) {
     final api = _api;
     if (api == null || _hosts.length >= ArtifactLimits.frames) {
       return null;
@@ -38,6 +39,7 @@ class ArtifactBridgeService extends DisposableServiceInterface {
     late final ArtifactHost host;
     host = ArtifactHost(
       artifact: artifact,
+      html: html,
       page: frame,
       api: api,
       app: _listener,

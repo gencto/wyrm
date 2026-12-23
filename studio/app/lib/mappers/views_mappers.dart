@@ -157,5 +157,6 @@ ViewResultVm? viewResultVmOf(ViewResult? r) => switch (r) {
     answer: answer,
   ),
   ViewResultNoPage(:final page) => ViewNoPageVm(page: page),
+  ViewResultBadParam(:final page) => ViewBadParamVm(page: page),
   null => null,
 };

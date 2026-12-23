@@ -21,8 +21,9 @@ abstract class ViewArtifact with _$ViewArtifact {
     /// The stored DQL queries it may read, as `dql:<name>`.
     @Default(IListConst([])) IList<String> queries,
 
-    /// *Allow setting values* is on: without it every write of the page is
-    /// refused and nobody is asked.
-    @Default(false) bool allowWrites,
+    /// *Allow setting values* was given for the file whose SHA-256 this is
+    /// (hex); null: to nobody. It holds for those bytes only: under other
+    /// bytes every write is refused and nobody is asked.
+    String? allowWrites,
   }) = _ViewArtifact;
 }

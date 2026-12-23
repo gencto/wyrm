@@ -7,6 +7,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import '../decode/artifact_wire.dart';
 import '../decode/view_data.dart';
+import 'artifact_page.dart';
 import 'artifact_rules.dart';
 
 final _log = Logger('studio.artifact');
@@ -93,13 +94,15 @@ abstract interface class ArtifactApp {
 final class ArtifactHost {
   ArtifactHost({
     required this.artifact,
+    required String html,
     required this._page,
     required this._api,
     required this._app,
     this._onClosed,
     this.flushEvery = const Duration(milliseconds: 100),
     Duration Function()? elapsed,
-  }) : _elapsed = elapsed ?? _stopwatch();
+  }) : _mayAsk = artifactMayWrite(artifact, html),
+       _elapsed = elapsed ?? _stopwatch();
 
   static Duration Function() _stopwatch() {
     final watch = Stopwatch()..start();
@@ -107,6 +110,9 @@ final class ArtifactHost {
   }
 
   final ViewArtifact artifact;
+
+  /// A person allowed the bytes in the frame to set values.
+  final bool _mayAsk;
   final ArtifactPage _page;
   final WyrmApi _api;
   final ArtifactApp _app;
@@ -562,7 +568,7 @@ final class ArtifactHost {
   /// Why [r] is refused before anybody is asked; null when it goes on, and
   /// then it holds the one place for a write.
   ArtifactError? _mayWrite(ArtifactWrite r) {
-    if (!artifact.allowWrites || !_app.projectWrites) {
+    if (!_mayAsk || !_app.projectWrites) {
       return .writesOff;
     }
     if (!isArtifactKey(r.key)) {

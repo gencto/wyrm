@@ -143,6 +143,7 @@ ViewNow _viewNow(ViewsState v) {
   if (page == null) {
     return plain('The project has no page `${place.page}`.');
   }
+  final params = page.safeParams(place.params.unlockView);
   if (page.artifact case final a?) {
     return ViewNow(
       doc: _html,
@@ -150,12 +151,12 @@ ViewNow _viewNow(ViewsState v) {
       project: project,
       page: page,
       place: place,
-      artifact: filledArtifact(a, place.params.unlock),
+      artifact: filledArtifact(a, params),
     );
   }
   final doc = parseViewDoc(
     v.docs[page.doc] ?? '',
-    params: place.params.unlock,
+    params: params,
   );
   return ViewNow(
     doc: doc,
@@ -166,18 +167,20 @@ ViewNow _viewNow(ViewsState v) {
   );
 }
 
-/// The keys the page [id] of [project] reads with [params] (for its badge
+/// The keys the page [id] of [project] reads with the parameters [given]
+/// (for its badge
 /// and for whether it is in a viewer's menu).
 Set<String> pageKeys(
   ViewProject project,
   String id,
   Map<String, String> docs, [
-  Map<String, String> params = const {},
+  Map<String, String> given = const {},
 ]) {
   final page = project.page(id);
   if (page == null) {
     return const {};
   }
+  final params = page.safeParams(given);
   if (page.artifact case final a?) {
     return filledArtifact(a, params).reads.toSet();
   }

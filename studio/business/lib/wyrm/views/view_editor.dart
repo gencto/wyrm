@@ -8,6 +8,7 @@ import 'package:models/view_part_state.dart';
 import '../../common/memo.dart';
 import '../../redux/view_editor/models/view_editor_state.dart';
 import '../artifacts/artifact_import.dart';
+import '../artifacts/artifact_page.dart';
 import '../decode/artifact_decl.dart';
 import '../decode/view_action_form.dart';
 
@@ -247,6 +248,15 @@ List<ViewPageDef> editorPagesOf(IMap<String, String> docs, String? manifest) {
   }
 }
 
+/// *Allow setting values* of [a] as it is written down: for the bytes of
+/// its file now. Null: off, or the project has no such file to allow.
+String? _permission(ViewEditorState e, ViewArtifact a, {required bool on}) {
+  final html = e.docs[a.file];
+  return on && html != null && artifactFileFault(html) == null
+      ? artifactHash(html)
+      : null;
+}
+
 ViewPageDef? _stagePage(ViewEditorState e) => editorPagesOf(
   e.docs,
   e.manifest,
@@ -293,12 +303,16 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
     ViewPageDef(:final id, :final artifact?),
   )) {
     final manifest = e.manifest ?? '';
+    final given = _permission(e, artifact, on: on);
+    if (on && given == null) {
+      return null;
+    }
     final text = manifestWithArtifact(
       e.docs[manifest] ?? '',
       id,
-      artifact.copyWith(allowWrites: on),
+      artifact.copyWith(allowWrites: given),
     );
-    return text == null || artifact.allowWrites == on
+    return text == null || artifact.allowWrites == given
         ? null
         : ViewEdited(e.docs.add(manifest, text));
   }
@@ -358,14 +372,16 @@ ViewEdited? applyViewEdit(ViewEditorState e, ViewEdit edit) {
         name,
       );
     case ViewEditAllowWrites(:final on):
-      if (picked == null || pickedArtifactOf(e) == null) {
+      final artifact = pickedArtifactOf(e);
+      final given = artifact == null ? null : _permission(e, artifact, on: on);
+      if (picked == null || artifact == null || (on && given == null)) {
         return null;
       }
       now = setProp(
         was,
         picked,
         'allowWrites',
-        on ? const JsonBool(true) : null,
+        given == null ? null : JsonText(given),
       );
     case ViewEditActionKind() || ViewEditActionField():
       final form = picked == null ? null : actionFormOf(was, picked);

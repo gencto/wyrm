@@ -185,9 +185,36 @@ enum _Op {
 /// The largest number JavaScript counts exactly.
 const _maxId = 9007199254740991;
 
+/// How deep a message may nest: what reads and writes JSON here calls
+/// itself once for each level.
+const _depth = 32;
+
+bool _tooDeep(String text) {
+  var depth = 0;
+  var quoted = false;
+  for (var i = 0; i < text.length; i++) {
+    switch (text[i]) {
+      case r'\' when quoted:
+        i++;
+      case '"':
+        quoted = !quoted;
+      case '[' || '{' when !quoted:
+        if (++depth > _depth) {
+          return true;
+        }
+      case ']' || '}' when !quoted:
+        depth--;
+    }
+  }
+  return false;
+}
+
 /// [text], a message of a page, as a request, or as one that does not
 /// read.
 ArtifactMessage artifactMessageOf(String text) {
+  if (_tooDeep(text)) {
+    return const ArtifactUnread(null);
+  }
   final Object? json;
   try {
     json = jsonDecode(text);

@@ -65,11 +65,16 @@ ViewEdited? importedPage(ViewEditorState e, String name, String html) {
   final pages = editorPagesOf(e.docs, manifest);
   final claim = artifactClaimOf(html);
   final wanted = artifactFileName(name);
+  // A name something still refers to is taken, its file there or not.
   final inParts = {
     for (final p in pages)
       if (p.artifact == null)
-        for (final a in artifactsOf(parseViewDoc(e.docs[p.doc] ?? '')).values)
-          a.file,
+        ...artifactFilesOf(parseViewDoc(e.docs[p.doc] ?? '')),
+  };
+  final taken = {
+    ...inParts,
+    for (final p in pages) ?p.artifact?.file,
+    ...e.docs.keys,
   };
   final old = pages.where((p) => p.artifact?.file == wanted).toList();
   if (old.length == 1 && !inParts.contains(wanted)) {
@@ -80,7 +85,7 @@ ViewEdited? importedPage(ViewEditorState e, String name, String html) {
         : ViewEdited(e.docs.add(manifest, next).add(wanted, html), page: id);
   }
   final stem = wanted.substring(0, wanted.length - '.html'.length);
-  final file = _free(stem, (s) => e.docs.containsKey('$s.html'));
+  final file = _free(stem, (s) => taken.contains('$s.html'));
   final id = _free(stem, (s) => pages.any((p) => p.id == s));
   final next = manifestWithPage(
     text,

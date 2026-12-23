@@ -78,6 +78,10 @@ String shownPlain(String text) => text.replaceAllMapped(
   (m) => '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
 );
 
+/// What a key expression, a selector or a page's parameter (`{name}`) gives
+/// a meaning to.
+final _special = RegExp(r'[*$?#/\\{}]');
+
 /// One segment of a key, plain: no wildcard, no `~`/`@` name, no step up.
 bool isPlainSegment(String s) =>
     s.isNotEmpty &&
@@ -85,7 +89,7 @@ bool isPlainSegment(String s) =>
     s != '..' &&
     !s.startsWith('~') &&
     !s.startsWith('@') &&
-    !s.contains(RegExp(r'[*$?#/\\]')) &&
+    !s.contains(_special) &&
     !hasUnseen(s);
 
 /// A node an artifact may name: `wy/<site>/<section>…`, every segment
@@ -168,6 +172,19 @@ bool leadsTo(String pattern, String key) {
   return true;
 }
 
+/// The action the pattern [p] of `writes` ends in (`~act/<action>`); null:
+/// it names nodes.
+String? _actionOf(String p) => switch (p.split('/')) {
+  [..., _act, final action] => action,
+  _ => null,
+};
+
+/// The nodes the pattern [p] names, without its action.
+String _nodeOf(String p) => switch (p.split('/')) {
+  [...final node, _act, _] => node.join('/'),
+  _ => p,
+};
+
 /// What the declaration of an artifact lets it do.
 extension ArtifactAllows on ViewArtifact {
   /// It may read the value of [key] and its history.
@@ -189,7 +206,10 @@ extension ArtifactAllows on ViewArtifact {
       isArtifactKey(key) &&
       isPlainSegment(action) &&
       _usable(writes, writes: true).any(
-        (p) => keyMatches(p, key) || keyMatches(p, '$key/$_act/$action'),
+        (p) => switch (_actionOf(p)) {
+          null => keyMatches(p, key),
+          final only => only == action && keyMatches(_nodeOf(p), key),
+        },
       );
 
   /// It may read the stored query [query] (`dql:<name>`).
@@ -197,12 +217,14 @@ extension ArtifactAllows on ViewArtifact {
       artifactQueryName(query) != null && queries.contains(query);
 }
 
+/// The nodes the pattern [p] of a declaration names, for the viewer's own
+/// rights on them.
+String nodesOf(String p) => _nodeOf(p);
+
 /// [pattern] as a node a session for one project takes (ADR 0078): what is
 /// before its first wildcard, and everything below when it has one.
 String widenedPattern(String pattern) {
-  final parts = pattern.split('/');
-  final act = parts.indexOf(_act);
-  final node = act < 0 ? parts : parts.sublist(0, act);
+  final node = _nodeOf(pattern).split('/');
   final wild = node.indexWhere((s) => s.contains('*'));
   return wild < 0 ? node.join('/') : '${node.sublist(0, wild).join('/')}/**';
 }
