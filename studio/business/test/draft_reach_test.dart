@@ -229,10 +229,11 @@ void main() {
       project(),
     ).where((f) => f.contains('keys'));
     expect(said(maxDraftKeys), isEmpty);
-    expect(said(maxDraftKeys + 1), [
+    expect(
+      said(maxDraftKeys + 1).single,
       'bad The draft reads ${maxDraftKeys + 1} keys; Studio looks up at most '
-          '$maxDraftKeys of one draft. Send fewer pages at a time.',
-    ]);
+      '$maxDraftKeys of one draft. Send fewer pages at a time.',
+    );
   });
 
   test('an action is named apart from a write', () {

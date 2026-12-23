@@ -58,7 +58,7 @@ class AcceptDraftAction extends Action
         shown.draft.id == id &&
         (shown.acceptable || replace && shown.replaceable);
     if (dropped) {
-      await keepExpiry();
+      await dispatchAndWait(KeepDraftsAction(const {}), notify: false);
     }
     if (shown == null || !accepts) {
       return null;

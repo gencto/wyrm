@@ -76,8 +76,8 @@ void main() {
     },
   );
 
-  test('a pick of a draft that is gone picks no other by the person\'s '
-      'hand: Accept of what is shown instead waits a moment', () async {
+  test('a pick of a draft that is gone picks no other by the hand of the '
+      'person: Accept of what is shown instead waits a moment', () async {
     final old = await proposed();
     now = now.add(const Duration(days: 6));
     final fresh = await taken(pageChange('P', page: 'p', title: 'P'));

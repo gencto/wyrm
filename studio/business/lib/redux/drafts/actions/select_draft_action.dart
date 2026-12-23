@@ -41,7 +41,7 @@ class SelectDraftAction extends Action
     final draft = drafts.pick(id);
     if (draft == null) {
       if (dropped) {
-        await keepExpiry();
+        await dispatchAndWait(KeepDraftsAction(const {}), notify: false);
       }
       return null;
     }
@@ -49,7 +49,7 @@ class SelectDraftAction extends Action
     // and another is shown instead, Accept waits as after any other show.
     dispatchSync(_Selected(draft.id, byHand: _byHand && draft.id == id));
     if (dropped) {
-      await keepExpiry();
+      await dispatchAndWait(KeepDraftsAction(const {}), notify: false);
     }
     await _settleHalfAccepted();
     final base = await baseOf(draft.draft);

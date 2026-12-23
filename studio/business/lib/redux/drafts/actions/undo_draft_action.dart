@@ -34,7 +34,7 @@ class UndoDraftAction extends Action
   Future<AppState?> reduce() async {
     final dropped = dropExpired();
     if (dropped) {
-      await keepExpiry();
+      await dispatchAndWait(KeepDraftsAction(const {}), notify: false);
     }
     final d = drafts.byId(id, DraftState.accepted);
     final applied = d?.applied;
