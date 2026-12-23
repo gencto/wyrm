@@ -57,6 +57,7 @@ class RunViewInStudioAction extends Action {
         catalog: wyrmCatalogSchemas(),
         writes: views.projects.any((p) => p.id == id && p.writes),
         inStudio: true,
+        still: still,
       ),
       notify: false,
     );

@@ -81,6 +81,23 @@ void main() {
   ViewProjectContent overWire(ViewProjectContent p) =>
       viewProjectContentOf(projectWireOf(p)).orNull!;
 
+  test('a project nobody waits for any more is not shown', () async {
+    final s = await store();
+    final before = s.state;
+    final project = SelectViews((await lab()).state).labProject!;
+    var waited = true;
+    final done = s.dispatchAndWait(
+      ShowViewProjectAction(
+        project,
+        catalog: const {},
+        still: () => waited,
+      ),
+    );
+    waited = false;
+    await done;
+    expect(s.state.views, before.views);
+  });
+
   group('the lab edits its project', () {
     test('Show with Project on puts the draft into the page', () async {
       final s = await lab();

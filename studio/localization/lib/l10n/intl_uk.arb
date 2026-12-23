@@ -3572,7 +3572,7 @@
     "mcpRefusedTooBig": "відмова: завеликий",
     "mcpRefusedStale": "відмова: документ змінився",
     "mcpRefusedInvalid": "відмова: аргументи не читаються",
-    "mcpRefusedBusy": "відмова: був відкритий діалог або незбережені зміни",
+    "mcpRefusedBusy": "відмова: був відкритий діалог, незбережені зміни чи сторінка «Чернетки», або забагато змін за хвилину",
     "mcpRefusedFailed": "не вдалося",
     "mcpSettingTheme": "тема",
     "mcpSettingLanguage": "мова",

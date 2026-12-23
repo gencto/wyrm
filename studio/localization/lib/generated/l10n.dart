@@ -29217,10 +29217,10 @@ class S {
     );
   }
 
-  /// `refused: a dialog or unsaved changes were open`
+  /// `refused: a dialog, unsaved changes or the page Drafts were open, or it was too much in a minute`
   String get mcpRefusedBusy {
     return Intl.message(
-      'refused: a dialog or unsaved changes were open',
+      'refused: a dialog, unsaved changes or the page Drafts were open, or it was too much in a minute',
       name: 'mcpRefusedBusy',
       desc: '',
       args: [],

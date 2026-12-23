@@ -4245,7 +4245,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "mcpPortTaken": m317,
     "mcpRefusedBusy": MessageLookupByLibrary.simpleMessage(
-      "refused: a dialog or unsaved changes were open",
+      "refused: a dialog, unsaved changes or the page Drafts were open, or it was too much in a minute",
     ),
     "mcpRefusedFailed": MessageLookupByLibrary.simpleMessage("did not work"),
     "mcpRefusedInvalid": MessageLookupByLibrary.simpleMessage(

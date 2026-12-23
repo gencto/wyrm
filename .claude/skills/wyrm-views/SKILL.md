@@ -24,7 +24,7 @@ You propose; the person accepts in Studio (*Views ▸ Drafts*). No tool saves, p
 5. Write the change:
    - `base` is that hash; `null` for a page or a file that is not there yet. For a project that is not there yet, name its `project` id and put a change `{"kind": "project", "base": null, "title": …}` before its pages;
    - `doc` is the whole page as a list of messages, not the difference;
-   - a flow's `base` is the `version` of the last definition of its action `history` (`action_invoke` on `wy/<site>/dataflows/<id>`, level read); `null` for a new flow.
+   - a flow's `base` is the `version` of the last definition of its action `history` (`action_invoke` on `wy/<site>/dataflows/<id>` with `dry_run: false`; it only reads); `null` for a new flow.
 6. `studio_draft_check` until `ok` is true. A fault names its change, its part or its key. `bad` stops the draft; read each `warn` too: "made from an older text" means read the page again, for *Accept* waits.
 7. `studio_draft` with the same arguments, once. Keep the `id`. Give a `title` that says what changes and a `why` of one sentence. Each call that is taken is one more draft: do not send a second to correct the first without saying so.
 8. `studio_screenshot` with `draft`: look at the layout. `not_allowed` means that the person has not given *May see pages*: go on without it. Only values that the kept pages of the project read already are shown; a part with another key says "Value not shown", and that is no fault of the page. `density` (`phone`, `panel`, `kiosk`) shows other screens.
