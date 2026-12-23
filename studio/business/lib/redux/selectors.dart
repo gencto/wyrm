@@ -71,6 +71,8 @@ import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
 import 'package:models/log_read_error.dart';
 import 'package:models/login_failure.dart';
+import 'package:models/mcp_call.dart';
+import 'package:models/mcp_client_info.dart';
 import 'package:models/node_detail.dart';
 import 'package:models/node_info.dart';
 import 'package:models/node_type.dart';
@@ -4106,4 +4108,19 @@ extension type SelectStudioMcp(AppState _state) {
 
   /// Returns port
   int? get port => _state.studioMcp.port;
+
+  /// Returns offered
+  bool get offered => _state.studioMcp.offered;
+
+  /// Returns moved
+  bool get moved => _state.studioMcp.moved;
+
+  /// Returns fault
+  bool get fault => _state.studioMcp.fault;
+
+  /// Returns clients
+  IList<McpClientInfo> get clients => _state.studioMcp.clients;
+
+  /// Returns calls
+  IMap<String, IList<McpCall>> get calls => _state.studioMcp.calls;
 }

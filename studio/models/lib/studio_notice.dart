@@ -3,6 +3,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'file_write_fault.dart';
 import 'notice_kind.dart';
+import 'setting_change.dart';
 import 'system_notice.dart';
 import 'withheld_args.dart';
 
@@ -35,5 +36,8 @@ abstract class StudioNotice with _$StudioNotice {
 
     /// A notice of System, worded by `ui`.
     SystemNotice? system,
+
+    /// A setting an assistant set (ADR 0079); the toast offers *Undo*.
+    SettingChange? setting,
   }) = _StudioNotice;
 }

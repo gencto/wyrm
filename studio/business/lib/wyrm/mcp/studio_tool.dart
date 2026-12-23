@@ -1,0 +1,123 @@
+import 'dart:typed_data';
+
+import 'package:async_redux/async_redux.dart';
+import 'package:models/mcp_client_info.dart';
+import 'package:models/mcp_refusal.dart';
+import 'package:models/mcp_tool_id.dart';
+
+import '../../dependencies.dart';
+import '../../redux/app_state.dart';
+import '../../redux/common/action.dart';
+import '../decode/mcp_args.dart';
+import 'studio_host.dart';
+
+/// One tool of Studio's MCP server (ADR 0079). It knows Studio and nothing
+/// of the protocol: [run] is handed a call whose client, session and right
+/// to it were checked, and answers with JSON or a picture, or throws a
+/// [ToolRefused].
+///
+/// A new tool: a value of [McpToolId], a class in `tools/`, a line in
+/// `studioTools` (`tools/studio_tools.dart`).
+abstract class StudioTool {
+  const StudioTool();
+
+  McpToolId get id;
+
+  /// What a client shows the person as its name.
+  String get title;
+
+  /// What the model is told it does.
+  String get description;
+
+  /// The JSON schema of its arguments. A field the schema does not name
+  /// is refused before [run].
+  Map<String, Object?> input(StudioContract contract);
+
+  /// It changes nothing, on screen or kept.
+  bool get readOnly => true;
+
+  /// It removes or replaces something that is not put back by itself.
+  bool get destructive => false;
+
+  /// The same call twice does no more than once.
+  bool get idempotent => true;
+
+  /// It answers while Studio is locked or logged out.
+  bool get whileClosed => false;
+
+  /// It needs the client's switch *May see pages*.
+  bool get seesPages => false;
+
+  Future<ToolAnswer> run(ToolCall call);
+}
+
+/// A call as a tool gets it.
+final class ToolCall with Selectors {
+  const ToolCall({
+    required this._store,
+    required this.host,
+    required this.contract,
+    required this.client,
+    required this.args,
+  });
+
+  final Store<AppState> _store;
+
+  /// What only the program with the window can do.
+  final StudioHost host;
+  final StudioContract contract;
+
+  /// Who asks.
+  final McpClientInfo client;
+  final McpArgs args;
+
+  /// The state as it is now: read it again after an `await`.
+  @override
+  AppState get state => _store.state;
+
+  @override
+  bool isWaiting(Object actionOrTypeOrList, {Object? statusKey}) =>
+      _store.isWaiting(actionOrTypeOrList, statusKey: statusKey);
+
+  AppDependencies get deps => _store.dependencies! as AppDependencies;
+
+  /// Runs [action]; one that fails refuses the call (the person sees the
+  /// failure in Studio, the client only that there was one).
+  Future<void> dispatch(Action action) async {
+    final status = await _store.dispatchAndWait(action);
+    if (!status.isCompletedOk) {
+      throw const ToolRefused(McpRefusal.failed, 'Studio could not do it.');
+    }
+  }
+}
+
+/// What a tool answers.
+sealed class ToolAnswer {
+  const ToolAnswer();
+}
+
+/// A JSON object.
+final class ToolJson extends ToolAnswer {
+  const ToolJson(this.json);
+
+  final Map<String, Object?> json;
+}
+
+/// A PNG.
+final class ToolPicture extends ToolAnswer {
+  const ToolPicture(this.png);
+
+  final Uint8List png;
+}
+
+/// A call that is not answered, and why: [text] is for the model, in
+/// English, and never holds a text of a document or of the gateway.
+final class ToolRefused extends ToolAnswer implements Exception {
+  const ToolRefused(this.why, this.text);
+
+  final McpRefusal why;
+  final String text;
+
+  @override
+  String toString() => 'ToolRefused(${why.wire})';
+}
