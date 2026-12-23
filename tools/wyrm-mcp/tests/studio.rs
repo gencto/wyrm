@@ -38,7 +38,7 @@ struct Desk {
 }
 
 fn mac(text: &str) -> String {
-    let key = hex::sha256(TOKEN);
+    let key = hmac_sha256_of(TOKEN.as_bytes(), b"wyrm-studio/1 key");
     hex::encode(hmac_sha256_of(
         &key,
         format!("wyrm-studio/1 {text}").as_bytes(),

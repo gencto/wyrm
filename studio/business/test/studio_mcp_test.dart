@@ -148,7 +148,7 @@ void main() {
       },
     };
 
-    List<int> key() => sha256.convert(utf8.encode(desk.token)).bytes;
+    List<int> key() => ClientProof.keyOf(desk.token);
 
     Future<McpReply> prove(String name, {String? of, String? host}) =>
         desk.send(
@@ -166,16 +166,18 @@ void main() {
       int? port,
       Object? body = whole,
       Object? over = whole,
+      List<int>? by,
+      List<int>? as,
       String path = '/mcp',
     }) {
       String header(String mac) => [
-        'Wyrm id=${ClientProof.nameOf(key())}',
+        'Wyrm id=${ClientProof.nameOf(as ?? by ?? key())}',
         'at=${at ?? DateTime.now().millisecondsSinceEpoch}',
         'nonce=$nonce',
         'mac=$mac',
       ].join(',');
       final blank = header('0' * 64);
-      final mac = ClientProof(key(), port ?? desk.port).ofRequest(
+      final mac = ClientProof(by ?? key(), port ?? desk.port).ofRequest(
         SignedRequest.of(blank)!,
         utf8.encode(jsonEncode(over)),
       );
@@ -193,7 +195,7 @@ void main() {
 
     test('the texts are those of wyrm-mcp', () {
       // the same vector is in tools/wyrm-mcp/src/studio/proof.rs
-      final key = sha256.convert(utf8.encode('0123456789abcdef')).bytes;
+      final key = ClientProof.keyOf('0123456789abcdef');
       final proof = ClientProof(key, 8481);
       final r = SignedRequest.of(
         'Wyrm id=${'0' * 32},at=1700000000000,nonce=$nonce,mac=${'0' * 64}',
@@ -205,9 +207,9 @@ void main() {
           proof.ofRequest(r, utf8.encode('{}')),
         ],
         const [
-          '67108fb9751ed09cf3e7d688bcbcd655',
-          '00e446d8394a94bcaa085f57cbc9b8ecd6b070bca8cb7df2d7c94066f3425180',
-          '393369700bb1a85b2c7d0c9290722217b5065bb8720b0c9424382ae2002c5444',
+          'dd27c5633909cf998906713d8eb2387a',
+          '1883fe39c1672a670d312fa5dabdacb89f6aab934ef54d77340875e65dad8b2b',
+          '536bbebaacd078114d199e3ae7195d890efb5965f3bef8374a0233b35f414b40',
         ],
       );
     });
@@ -222,6 +224,30 @@ void main() {
       refusedSilently(
         await prove(ClientProof.nameOf(key()), host: 'evil.example'),
       );
+    });
+
+    test('nothing in the settings signs a request', () async {
+      final kept = (await McpClients(desk.settings).read()).single;
+      final bytes = sha256.convert(utf8.encode(desk.token)).bytes;
+      expect(kept.tokenSha256, '${Digest(bytes)}');
+      final text = (await desk.settings.get<String>(McpClients.key))!;
+      expect(text, isNot(contains(base64.encode(key()))));
+      expect(text, isNot(contains('${Digest(key())}')));
+      var n = 100;
+      for (final k in [
+        bytes,
+        utf8.encode(kept.tokenSha256),
+        ClientProof.keyOf(kept.tokenSha256),
+        utf8.encode(kept.id),
+        ClientProof.keyOf(kept.id),
+      ]) {
+        final nonce = '${n++}'.padLeft(64, '0');
+        // under its own name, and under the client's
+        refusedSilently(await signed(nonce, by: k));
+        refusedSilently(await signed(nonce, by: k, as: key()));
+        refusedSilently(await prove(ClientProof.nameOf(k)));
+      }
+      expect((await signed('9'.padLeft(64, '0'))).status, 200);
     });
 
     test('a signed request is taken once, as it was signed', () async {

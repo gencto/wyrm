@@ -11,6 +11,7 @@ import 'package:storage/storage.dart';
 
 import '../../../common/services/interface.dart';
 import '../../../wyrm/mcp/client_proof.dart';
+import '../../../wyrm/mcp/mcp_keys.dart';
 import '../../../wyrm/mcp/studio_host.dart';
 import '../../../wyrm/mcp/studio_mcp.dart';
 import '../../../wyrm/mcp/studio_tool.dart';
@@ -41,12 +42,14 @@ class StudioMcpService extends DisposableServiceInterface
   StudioMcpService({
     required this._listener,
     required this._kept,
+    required this._keys,
     required this.tools,
     this.clock = DateTime.now,
   });
 
   final StudioMcpServiceListener _listener;
   final McpClients _kept;
+  final McpKeys _keys;
   final DateTime Function() clock;
 
   int _port = StudioMcp.usualPort;
@@ -133,10 +136,13 @@ class StudioMcpService extends DisposableServiceInterface
         for (var i = 0; i < n; i++) random.nextInt(256),
       ];
       final secret = base64Url.encode(bits(32)).replaceAll('=', '');
+      final id = base64Url.encode(bits(9));
+      // first: a client whose key cannot be kept private is not made
+      _keys.write(id, ClientProof.keyOf(secret));
       await _put([
         ..._clients,
         KeptMcpClient(
-          id: base64Url.encode(bits(9)),
+          id: id,
           name: name,
           tokenSha256: sha256.convert(utf8.encode(secret)).toString(),
           addedUs: clock().toUtc().microsecondsSinceEpoch,
@@ -159,6 +165,7 @@ class StudioMcpService extends DisposableServiceInterface
     _savedUse.remove(id);
     await _server?.end(id);
     await _put(left);
+    _keys.delete(id);
   });
 
   /// Gives the client [id] the pictures of pages, or takes them back.
@@ -187,20 +194,24 @@ class StudioMcpService extends DisposableServiceInterface
   }
 
   @override
-  List<int>? keyOf(String name) {
+  ({String client, List<int> key})? signerOf(String name) {
     for (final c in _clients) {
-      final key = _bytes(c.tokenSha256);
-      if (ClientProof.nameOf(key) == name) {
-        return key;
+      final key = _keys.read(c.id);
+      if (key != null && ClientProof.nameOf(key) == name) {
+        return (client: c.id, key: key);
       }
     }
     return null;
   }
 
-  static List<int> _bytes(String hex) => [
-    for (var i = 0; i + 1 < hex.length; i += 2)
-      int.parse(hex.substring(i, i + 2), radix: 16),
-  ];
+  @override
+  bool signed(String client) {
+    final there = _clients.any((c) => c.id == client);
+    if (there) {
+      _used(client);
+    }
+    return there;
+  }
 
   @override
   Future<ToolAnswer?> call(String client, String tool, JsonMap args) async {

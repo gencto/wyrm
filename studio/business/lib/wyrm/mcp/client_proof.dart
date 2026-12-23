@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 /// another program while Studio is closed, so Studio proves itself first
 /// and every request is signed.
 ///
-/// [key] is the SHA-256 of the client's token, which both sides have. The
+/// [key] is made of the client's token by [keyOf]; both sides have it. The
 /// port is part of what is signed: a program on Studio's usual port cannot
 /// pass a proof on from Studio on another one. The same texts are in
 /// `tools/wyrm-mcp/src/studio/proof.rs`; one vector is tested in both.
@@ -15,6 +15,13 @@ final class ClientProof {
   const ClientProof(this.key, this.port);
 
   final List<int> key;
+
+  /// The bytes of a key.
+  static const keyBytes = 32;
+
+  /// The key of a client with [token]. It does not follow from the
+  /// SHA-256 of the token, which the settings keep.
+  static List<int> keyOf(String token) => _hmac(utf8.encode(token), 'key');
 
   /// The port Studio listens on.
   final int port;
@@ -39,7 +46,10 @@ final class ClientProof {
   );
 
   static String _mac(List<int> key, String text) =>
-      Hmac(sha256, key).convert(utf8.encode('$_lead $text')).toString();
+      '${Digest(_hmac(key, text))}';
+
+  static List<int> _hmac(List<int> key, String text) =>
+      Hmac(sha256, key).convert(utf8.encode('$_lead $text')).bytes;
 
   /// Whether [a] and [b] are the same; the time it takes says nothing.
   static bool same(String a, String b) {

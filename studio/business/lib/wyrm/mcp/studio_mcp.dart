@@ -24,9 +24,13 @@ abstract interface class StudioMcpBackend {
   /// null. It takes the same time for any token.
   String? clientOf(List<int> tokenHash);
 
-  /// The SHA-256 of the token of the client called [name] on the wire
-  /// ([ClientProof.nameOf]), or null.
-  List<int>? keyOf(String name);
+  /// The client called [name] on the wire ([ClientProof.nameOf]) and the
+  /// key it signs with; null: there is none, or others may read its key.
+  ({String client, List<int> key})? signerOf(String name);
+
+  /// [client] sent a request that was signed right. False: it is no
+  /// client any more.
+  bool signed(String client);
 
   List<StudioTool> get tools;
   StudioContract get contract;
@@ -218,8 +222,8 @@ final class StudioMcp {
         when port != null &&
             request.method == 'GET' &&
             ClientProof.isNonce(nonce)) {
-      if (_backend.keyOf(name) case final key?) {
-        request.response.write(ClientProof(key, port).ofStudio(nonce));
+      if (_backend.signerOf(name) case final signer?) {
+        request.response.write(ClientProof(signer.key, port).ofStudio(nonce));
         return request.response.close();
       }
     }
@@ -231,9 +235,9 @@ final class StudioMcp {
   /// secret.
   Future<void> _signed(HttpRequest request, SignedRequest signed) async {
     int now() => DateTime.now().millisecondsSinceEpoch;
-    final key = _backend.keyOf(signed.client);
+    final signer = _backend.signerOf(signed.client);
     final port = _server?.port;
-    if (key == null ||
+    if (signer == null ||
         port == null ||
         request.method != 'POST' ||
         request.uri.toString() != path ||
@@ -244,17 +248,16 @@ final class StudioMcp {
     if (body == null) {
       return _tooLarge(request);
     }
-    final mac = ClientProof(key, port).ofRequest(signed, body);
+    final mac = ClientProof(signer.key, port).ofRequest(signed, body);
     // asked again: it may have been removed while the body came
-    final client =
+    final good =
         ClientProof.same(signed.mac, mac) &&
-            _seen.take(signed.at, signed.nonce, now())
-        ? _backend.clientOf(key)
-        : null;
-    if (client == null) {
+        _seen.take(signed.at, signed.nonce, now()) &&
+        _backend.signed(signer.client);
+    if (!good) {
       return _plain(request, HttpStatus.forbidden);
     }
-    await _route(request, client, body: body);
+    await _route(request, signer.client, body: body);
   }
 
   Future<void> _tooLarge(HttpRequest request) {

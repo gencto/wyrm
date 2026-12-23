@@ -6,6 +6,10 @@ import 'package:basic_utils/basic_utils.dart';
 import 'package:crypto/crypto.dart';
 import 'package:pointycastle/asn1.dart';
 
+import '../private_file.dart';
+
+export '../private_file.dart' show ownerOnly;
+
 /// Studio's own certificate for sharing views off this computer
 /// (ADR 0057 decision 4): a P-256 key pair and a certificate it signs
 /// itself. A browser cannot check it against an authority, so it warns;
@@ -418,7 +422,7 @@ ViewerCertificate keptViewerCertificate(
   if (_keptAndGood(folder, names, addresses, now) case final kept?) {
     return kept;
   }
-  _privateFolder(folder);
+  privateFolder(folder);
   final cert = File('${folder.path}/viewer.crt');
   final key = File('${folder.path}/viewer.key');
   final before = cert.existsSync()
@@ -430,48 +434,9 @@ ViewerCertificate keptViewerCertificate(
       if (InternetAddress.tryParse(n) != null) n,
   }.take(viewerCertificateAddresses).toList();
   final made = makeViewerCertificate(names, now: now, addresses: all);
-  _writePrivate(key, made.keyPem);
+  writePrivate(key, made.keyPem);
   cert.writeAsStringSync(made.certPem, flush: true);
   return made;
-}
-
-/// Makes [folder] the owner's alone before a key is in it: no other user
-/// can open a file there at any moment, whatever mode a new file gets.
-/// Throws when it cannot.
-void _privateFolder(Directory folder) {
-  folder.createSync(recursive: true);
-  if (!Platform.isWindows) {
-    final done = Process.runSync('chmod', ['700', folder.path]);
-    if (done.exitCode != 0 || folder.statSync().mode & 0x3F != 0) {
-      throw FileSystemException('the key folder is not private', folder.path);
-    }
-  }
-}
-
-/// Writes [text] to [file] so that only its owner ever reads it: a new
-/// file is made private while it is empty, and takes [file]'s place.
-void _writePrivate(File file, String text) {
-  final fresh = File('${file.path}.new');
-  if (fresh.existsSync()) {
-    fresh.deleteSync();
-  }
-  fresh.writeAsStringSync('');
-  try {
-    if (!Platform.isWindows) {
-      final done = Process.runSync('chmod', ['600', fresh.path]);
-      if (done.exitCode != 0 || !ownerOnly(fresh)) {
-        throw FileSystemException('the key file is not private', file.path);
-      }
-    }
-    fresh
-      ..writeAsStringSync(text, flush: true)
-      ..renameSync(file.path);
-  } on Object {
-    if (fresh.existsSync()) {
-      fresh.deleteSync();
-    }
-    rethrow;
-  }
 }
 
 /// Where the private keys of this Studio's records are (ADR 0078), each
@@ -507,8 +472,8 @@ final class FileViewerKeys implements ViewerKeys {
 
   @override
   void write(String name, ViewerKey key) {
-    _privateFolder(_folder);
-    _writePrivate(_file(name), key.pem);
+    privateFolder(_folder);
+    writePrivate(_file(name), key.pem);
   }
 
   @override
@@ -532,15 +497,4 @@ final class MemoryViewerKeys implements ViewerKeys {
 
   @override
   void delete(String name) => _all.remove(name);
-}
-
-/// Whether [file] is a plain file only its owner may read or write (no
-/// mode on Windows: any plain file).
-bool ownerOnly(File file) {
-  // a file itself, not a link to one somewhere else
-  if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
-      FileSystemEntityType.file) {
-    return false;
-  }
-  return Platform.isWindows || file.statSync().mode & 0x3F == 0;
 }

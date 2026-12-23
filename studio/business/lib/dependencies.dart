@@ -59,6 +59,7 @@ import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
 import 'wyrm/failures.dart';
+import 'wyrm/mcp/mcp_keys.dart';
 import 'wyrm/mcp/tools/studio_tools.dart';
 import 'wyrm/session.dart';
 import 'wyrm/sso.dart';
@@ -504,6 +505,11 @@ class AppDependencies {
   late final studioMcp = StudioMcpService(
     listener: StudioMcpDispatcher(store: _store),
     kept: McpClients(settings),
+    // beside Studio's settings and never in them
+    keys: switch (settings) {
+      KeyValueStorage(:final path?) => FileMcpKeys(File(path).parent.path),
+      _ => MemoryMcpKeys(),
+    },
     tools: studioTools(),
     clock: clock,
   );
