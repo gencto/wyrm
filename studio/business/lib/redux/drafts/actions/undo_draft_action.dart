@@ -25,14 +25,17 @@ import 'put_draft_action.dart';
 /// is removed. Nothing happens when somebody changed since what the draft
 /// had changed ([DraftUndo]).
 class UndoDraftAction extends Action
-    with WaitingAction, NonReentrant, ReadsDraftBase {
+    with WaitingAction, NonReentrant, ReadsDraftBase, ExpiresDrafts {
   UndoDraftAction(this.id);
 
   final String id;
 
   @override
   Future<AppState?> reduce() async {
-    await dispatchAndWait(ExpireDraftsAction());
+    final dropped = dropExpired();
+    if (dropped) {
+      await keepExpiry();
+    }
     final d = drafts.byId(id, DraftState.accepted);
     final applied = d?.applied;
     if (d == null || applied == null) {

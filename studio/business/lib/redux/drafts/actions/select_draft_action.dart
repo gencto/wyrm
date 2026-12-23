@@ -18,7 +18,8 @@ import 'syncs_draft.dart';
 ///
 /// Only a pick of [id] by the person's hand leaves Accept as it is; after
 /// any other it waits a moment ([GuardsDrafts]).
-class SelectDraftAction extends Action with ReadsDraftBase, SyncsDraft {
+class SelectDraftAction extends Action
+    with ReadsDraftBase, SyncsDraft, ExpiresDrafts {
   /// The person picked [id]; null: the page opened.
   SelectDraftAction([this.id]) : _byHand = id != null;
 
@@ -36,12 +37,20 @@ class SelectDraftAction extends Action with ReadsDraftBase, SyncsDraft {
 
   @override
   Future<AppState?> reduce() async {
-    await dispatchAndWait(ExpireDraftsAction());
+    final dropped = dropExpired();
     final draft = drafts.pick(id);
     if (draft == null) {
+      if (dropped) {
+        await keepExpiry();
+      }
       return null;
     }
-    dispatchSync(_Selected(draft.id, byHand: _byHand));
+    // The person's hand picked [id] and no other: when that one is gone
+    // and another is shown instead, Accept waits as after any other show.
+    dispatchSync(_Selected(draft.id, byHand: _byHand && draft.id == id));
+    if (dropped) {
+      await keepExpiry();
+    }
     await _settleHalfAccepted();
     final base = await baseOf(draft.draft);
     // another draft was picked while this one was read

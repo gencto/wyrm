@@ -36,7 +36,7 @@ import 'put_draft_action.dart';
 /// With [replace] a draft made from an older text is accepted all the same
 /// (*Replace anyway*).
 class AcceptDraftAction extends Action
-    with WaitingAction, NonReentrant, ReadsDraftBase {
+    with WaitingAction, NonReentrant, ReadsDraftBase, ExpiresDrafts {
   AcceptDraftAction(this.id, {this.replace = false, this.openedFlow});
 
   final String id;
@@ -47,13 +47,24 @@ class AcceptDraftAction extends Action
 
   @override
   Future<AppState?> reduce() async {
-    // a draft the inbox keeps no longer is not accepted
-    await dispatchAndWait(ExpireDraftsAction());
+    // Everything is decided here, with no wait before it: on what is on
+    // screen as the person pressed. A draft the inbox keeps no longer is
+    // dropped first, so it is not accepted.
+    final dropped = dropExpired();
     final shown = drafts.shown;
-    if (shown == null ||
-        state.drafts.guard != null ||
-        shown.draft.id != id ||
-        !(shown.acceptable || replace && shown.replaceable)) {
+    final accepts =
+        shown != null &&
+        state.drafts.guard == null &&
+        shown.draft.id == id &&
+        (shown.acceptable || replace && shown.replaceable);
+    if (dropped) {
+      await keepExpiry();
+    }
+    if (shown == null || !accepts) {
+      return null;
+    }
+    // after that wait, only when the screen still shows the same
+    if (dropped && !_still(shown)) {
       return null;
     }
     if (shown.draft.draft.changes.first case final FlowDraftChange c) {
@@ -88,6 +99,23 @@ class AcceptDraftAction extends Action
       await dispatchAndWait(KeepDraftsAction({d.id}), notify: false);
     }
     return null;
+  }
+
+  /// The draft [shown] still waits on screen with the same outcome, and
+  /// nothing holds the buttons.
+  bool _still(DraftShown shown) {
+    final now = drafts.shown;
+    if (now == null ||
+        now.draft.id != id ||
+        !now.waiting ||
+        state.drafts.guard != null ||
+        now.hold != shown.hold) {
+      return false;
+    }
+    return shown.draft.draft.changes.first is FlowDraftChange
+        ? now.flow?.version == shown.flow?.version &&
+              now.reach.uses == shown.reach.uses
+        : sameOutcome(shown, now);
   }
 
   Future<void> _intoBuilder(DraftShown shown, DraftProject now) async {

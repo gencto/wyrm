@@ -3,33 +3,30 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 import 'keep_drafts_action.dart';
 
-/// Drops the drafts the inbox keeps no longer (older than [draftKept], or
-/// settled ones past [maxSettledDrafts]), from the state and from Studio's
-/// store. It runs when the inbox is shown and before a draft is accepted or
-/// undone, not only at start: Studio may stay open for weeks.
+/// Drops from the state the drafts the inbox keeps no longer (older than
+/// [draftKept], or settled ones past [maxSettledDrafts]). It runs when the
+/// inbox is shown and before a draft is accepted or undone, not only at
+/// start: Studio may stay open for weeks.
+///
+/// It is one step with no wait, so whoever dispatches it decides on the
+/// state as it is when the person pressed. [dropped] says that Studio's
+/// store must follow ([ExpiresDrafts.keepExpiry]).
 class ExpireDraftsAction extends Action {
-  @override
-  Future<AppState?> reduce() async {
-    final nowUs = deps.clock().toUtc().microsecondsSinceEpoch;
-    final d = state.drafts;
-    if (keptDrafts(d.inbox, nowUs).length == d.inbox.length) {
-      return null;
-    }
-    dispatchSync(_Expired(nowUs));
-    await dispatchAndWait(KeepDraftsAction(const {}), notify: false);
-    return null;
-  }
-}
-
-class _Expired extends Action {
-  _Expired(this.nowUs);
-
-  final int nowUs;
+  /// Some draft was dropped.
+  bool get dropped => _dropped;
+  var _dropped = false;
 
   @override
   AppState? reduce() {
     final d = state.drafts;
-    final kept = keptDrafts(d.inbox, nowUs);
+    final kept = keptDrafts(
+      d.inbox,
+      deps.clock().toUtc().microsecondsSinceEpoch,
+    );
+    if (kept.length == d.inbox.length) {
+      return null;
+    }
+    _dropped = true;
     final shown = kept.any((x) => x.id == d.selected);
     return state.copyWith.drafts(
       inbox: kept,
@@ -37,4 +34,21 @@ class _Expired extends Action {
       base: shown ? d.base : null,
     );
   }
+}
+
+/// An action that acts on the inbox as it is kept now.
+mixin ExpiresDrafts on Action {
+  /// Drops the drafts kept no longer, at once. True: the store must be
+  /// told, with [keepExpiry], once this action has decided what it does.
+  bool dropExpired() {
+    final expire = ExpireDraftsAction();
+    dispatchSync(expire);
+    return expire.dropped;
+  }
+
+  /// Writes to Studio's store which drafts are left: after [dropExpired]
+  /// said true. It is a wait, so what was decided before it is looked at
+  /// again after it.
+  Future<void> keepExpiry() =>
+      dispatchAndWait(KeepDraftsAction(const {}), notify: false);
 }

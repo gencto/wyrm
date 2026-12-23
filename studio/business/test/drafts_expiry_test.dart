@@ -3,6 +3,7 @@
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/drafts/actions/accept_draft_action.dart';
+import 'package:business/redux/drafts/actions/guards_drafts.dart';
 import 'package:business/redux/drafts/actions/select_draft_action.dart';
 import 'package:business/redux/drafts/actions/undo_draft_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
@@ -74,6 +75,31 @@ void main() {
       expect((await Drafts(settings).read()).drafts, isEmpty);
     },
   );
+
+  test('a pick of a draft that is gone picks no other by the person\'s '
+      'hand: Accept of what is shown instead waits a moment', () async {
+    final old = await proposed();
+    now = now.add(const Duration(days: 6));
+    final fresh = await taken(pageChange('P', page: 'p', title: 'P'));
+    now = now.add(const Duration(days: 2));
+    await store.dispatchAndWait(SelectDraftAction(old));
+    expect(store.state.drafts.inbox.map((d) => d.id), [fresh]);
+    expect(store.state.drafts.selected, fresh);
+    expect(store.state.drafts.guard, isNotNull);
+    await store.dispatchAndWait(AcceptDraftAction(fresh));
+    expect(store.state.drafts.inbox.single.state, DraftState.waiting);
+  });
+
+  test('Accept decides on what is on screen when it is pressed, not on what '
+      'comes a moment later', () async {
+    final d = await proposed();
+    await store.dispatchAndWait(SelectDraftAction(d));
+    final accepting = store.dispatchAndWait(AcceptDraftAction(d));
+    // the page comes to the front by no hand right after the press
+    store.dispatchSync(GuardDraftsAction());
+    await accepting;
+    expect(store.state.drafts.inbox.single.state, DraftState.accepted);
+  });
 
   test('Undo while $maxWaitingDrafts drafts wait gives the project back and '
       'leaves no more waiting: the draft is declined', () async {
