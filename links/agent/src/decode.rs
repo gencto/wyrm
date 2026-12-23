@@ -591,6 +591,14 @@ impl Reply {
             .collect()
     }
 
+    /// The last call was cut off: its input may be no object, which the API does not take back.
+    pub(crate) fn close_cut(&mut self) {
+        let last = self.content.last_mut().and_then(Json::as_object_mut);
+        if let Some(b) = last.filter(|b| !b.get("input").is_some_and(Json::is_object)) {
+            b.insert("input".to_owned(), Json::Object(serde_json::Map::new()));
+        }
+    }
+
     /// Why the model stopped.
     pub(crate) fn stop(&self) -> Result<StopReason, UnknownStop> {
         let name = self.stop_reason.as_deref().unwrap_or_default();
