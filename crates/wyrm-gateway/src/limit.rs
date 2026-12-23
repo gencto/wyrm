@@ -106,16 +106,19 @@ impl LoginLimiter {
 
     /// `true` for the first refusal of `(user, ip)` in a window: the one to
     /// audit. With the table full, nothing more is audited until records
-    /// expire (the refusal itself still holds). A viewer server at its own bound is one
-    /// refusal, whatever addresses it names.
+    /// expire (the refusal itself still holds). An address at its own bound is one refusal,
+    /// whatever user names it tries, and so is a viewer server, whatever addresses it names.
     pub fn note_refusal(&self, user: &str, from: ClientAddr) -> bool {
         let now = Instant::now();
-        let bound = self.max * VIEWER_FACTOR as usize;
-        let k = from
-            .viewer()
-            .map(Key::Viewer)
-            .filter(|k| self.recent(&mut self.lock(), k, now) >= bound)
-            .unwrap_or_else(|| Key::User(user.to_owned(), bucket(from.ip())));
+        // the widest record at its bound: the last of them
+        let k = {
+            let mut f = self.lock();
+            self.keys(user, from)
+                .into_iter()
+                .rev()
+                .find(|(k, max)| self.recent(&mut f, k, now) >= *max)
+                .map_or_else(|| Key::User(user.to_owned(), bucket(from.ip())), |(k, _)| k)
+        };
         let mut n = self.noted.lock().unwrap_or_else(|p| p.into_inner());
         if n.get(&k)
             .is_some_and(|t| now.duration_since(*t) < self.window)
@@ -357,6 +360,8 @@ mod tests {
             l.failed(&format!("user{i}"), a);
         }
         assert!(!l.allowed("someone-else", a), "address-wide limit");
+        assert!(l.note_refusal("someone-else", a));
+        assert!(!l.note_refusal("another", a), "one refusal for the address");
         assert!(l.allowed("someone-else", addr("10.0.0.9")));
     }
 }

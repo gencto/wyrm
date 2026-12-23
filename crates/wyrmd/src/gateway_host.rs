@@ -390,7 +390,8 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             AuditOp::DeviceAdded,
             &device,
             Status::Ok,
-            &ip.detail(&format!("{platform} {name}")),
+            // the user chose the name
+            &ip.detail(&format!("{platform} name={name:?}")),
         ),
         AuditEvent::DeviceLogin { user, device, ip } => ctl.record(
             &format!("user:{user}"),
