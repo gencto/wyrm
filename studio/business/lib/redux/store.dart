@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:async_redux/async_redux.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:storage/storage.dart';
@@ -139,7 +140,7 @@ Future<Store<AppState>> createStore(
 
   return newStore(
     environment: environment,
-    initialState: initialState,
+    initialState: kIsWeb ? atPage(initialState, Uri.base) : initialState,
     settings: settings,
     persistor: persistor,
     prompts: prompts,
@@ -147,6 +148,12 @@ Future<Store<AppState>> createStore(
     viewerRoot: viewerRoot,
   );
 }
+
+/// [state] with the gateway behind [page]: Studio in a browser reaches only
+/// the origin that serves it (`gateway_net_web.dart`), so that is the
+/// gateway of the log-in field whatever was typed there last.
+AppState atPage(AppState state, Uri page) =>
+    state.copyWith.login(gateway: page.origin);
 
 /// Logs every failure and makes sure it leaves as a [StudioException].
 ///

@@ -1,0 +1,181 @@
+# The release of WYRM Studio (packaging/studio/README.md): one archive per desktop platform, each
+# with the viewer of published views packed in (ADR 0057), and Studio as a web page (WebAssembly)
+# to serve beside a gateway. Assets of release studio-v<version>:
+#
+#   wyrm-studio-<version>-macos-universal.zip   wyrm-studio-<version>-windows-x64.zip
+#   wyrm-studio-<version>-linux-x64.tar.gz      wyrm-studio-<version>-linux-arm64.tar.gz
+#   wyrm-studio-<version>-web.tar.gz            SHA256SUMS
+#
+# The tag must name the version of studio/app/pubspec.yaml: Studio compares that version with the
+# one a gateway asks for (`min_studio`). Every archive is started before it is kept: the page in a
+# headless Chrome up to its log-in page, the programs for 15 s.
+#
+# Not signed: macOS gets an ad-hoc signature, Windows none, so both warn at the first start.
+# Android and iOS are not built: each needs a signing key of its own.
+#
+#   git tag -a studio-v1.0.0 -m "Studio 1.0.0" && git push origin studio-v1.0.0
+#   Actions ▸ studio-release ▸ Run workflow      # build only: the archives as artifacts
+#   a pull request that changes the packaging    # the same
+#
+# No `${{ }}` expression stands in a `run:` line: values reach the scripts through `env:`.
+name: studio-release
+on:
+  push:
+    tags: ["studio-v*"]
+  pull_request:
+    paths:
+      - "packaging/studio/**"
+      - "studio/tool/build_*.sh"
+      - ".github/workflows/studio-release.yml"
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: studio-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  web:
+    # The two web pages, built once: Studio itself and the viewer every desktop archive carries.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The version, and the tag that names it
+        id: version
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          v="$(sed -n 's/^version: *//p' studio/app/pubspec.yaml)"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "studio/app/pubspec.yaml: version '$v'"; exit 1; }
+          case "$REF" in
+            refs/tags/*) [ "$REF" = "refs/tags/studio-v$v" ] || { echo "$REF is not studio-v$v"; exit 1; } ;;
+          esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version-file: studio/pubspec.yaml
+      - run: flutter pub get --enforce-lockfile
+        working-directory: studio
+      - name: The viewer
+        run: |
+          studio/tool/build_viewer.sh
+          mkdir -p out
+          mv studio/app/build/web out/viewer
+      - name: Studio as a page
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          studio/tool/build_web.sh
+          node packaging/studio/smoke_web.mjs studio/app/build/web
+          dir="wyrm-studio-$VERSION-web"
+          mkdir "$dir"
+          mv studio/app/build/web "$dir/web"
+          cp packaging/studio/Caddyfile packaging/studio/README.md LICENSE "$dir/"
+          tar -czf "out/$dir.tar.gz" "$dir"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viewer
+          path: out/viewer
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-web
+          path: out/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  desktop:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-universal, os: macos-latest }
+          - { platform: windows-x64, os: windows-latest }
+          # the oldest Ubuntu of GitHub: the program runs on its glibc and newer ones
+          - { platform: linux-x64, os: ubuntu-22.04 }
+          - { platform: linux-arm64, os: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      NAME: wyrm-studio-${{ needs.web.outputs.version }}-${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        if: matrix.platform != 'linux-arm64'
+        with:
+          flutter-version-file: studio/pubspec.yaml
+      - name: Flutter from its repository
+        # Flutter publishes no archive for Linux on ARM64; the tool of the tag fetches the engine
+        if: matrix.platform == 'linux-arm64'
+        run: |
+          v="$(sed -n 's/^  flutter: *//p' studio/pubspec.yaml)"
+          git clone -q --depth 1 -b "$v" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Libraries of the Linux build
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libx11-dev libxi-dev xvfb
+      - run: flutter pub get --enforce-lockfile
+        working-directory: studio
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: viewer, path: viewer }
+      - name: Build, pack, start
+        run: |
+          export WYRM_VIEWER_BUILT="$PWD/viewer"
+          packaging/studio/build_desktop.sh "$PLATFORM" "$NAME" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-${{ matrix.platform }}
+          path: out/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    # The only job that writes.
+    needs: [web, desktop]
+    if: startsWith(github.ref, 'refs/tags/studio-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      # Build provenance (SLSA): `gh attestation verify <archive> -R <repo>`.
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.web.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "studio-*", path: dist, merge-multiple: true }
+      - name: Every archive or nothing
+        run: |
+          cd dist
+          for a in macos-universal.zip windows-x64.zip linux-x64.tar.gz linux-arm64.tar.gz web.tar.gz; do
+            test -s "wyrm-studio-$VERSION-$a" || { echo "no $a"; exit 1; }
+          done
+          sha256sum wyrm-studio-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/wyrm-studio-*
+      - run: |
+          gh release create "$TAG" dist/* --verify-tag --latest=false \
+            --title "WYRM Studio $VERSION" --notes-file packaging/studio/RELEASE.md

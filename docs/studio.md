@@ -55,6 +55,8 @@ frx watch                       # leave running
 cd app && flutter run -d macos  # or linux, windows, ios, android
 ```
 
+The release (macOS, Windows, Linux, and the web page) is built by `.github/workflows/studio-release.yml` from a tag `studio-v<version>`: [packaging/studio/README.md](../packaging/studio/README.md). `studio/tool/build_web.sh` builds the page alone.
+
 The demo (`examples/demo/run.sh`) gives three gateways: central `http://127.0.0.1:8445`, edge `:8444`, plant `:8446`, user `admin`, password `$WYRM_GATEWAY_ADMIN_PASSWORD` (`wyrm-demo-1`).
 
 ## 4. Phases
@@ -526,7 +528,7 @@ Each item is a change on the Rust side with its own ADR or spec line; Studio sho
 7. **A dry run of a package.** `sys/links` ▸ `check_package {zip | url | git | repo}` → the checks of docs/links.md §4 and the manifest, installing nothing, so Studio does not keep a second copy of the rules.
 8. ~~**Own blocks (sub-flows)** in the flow engine: a block whose fields are the inputs and outputs of an inner graph.~~ **Done** (ADR 0040 §3, spec 06 0.2.24; Studio: §7.6 "Custom blocks", `flow-editor.md` §20). Still open on the engine side, each small: a row of its own for an instance in `watch`; a `trigger` (Run) for the readers `load_value` and `list_children`; command targets from a port (ADR 0040 §1a).
 9. **Repeat**: one instance of a block per row of a table input, keyed by a column.
-10. **A web transport** for `wyrm_client` (`package:web` WebSocket and fetch) if Studio should run in a browser.
+10. ~~**A web transport** for `wyrm_client` (`package:web` WebSocket and fetch) if Studio should run in a browser.~~ **Done** (2026-12-23: Studio runs in a browser behind the gateway's own address, with the password log-in only: [packaging/studio](../packaging/studio/README.md)).
 11. ~~**Documents through the gateway.** A task's full record is the `~state` document of `tasks/<id>` (the public `~val` is `{state}` only); the gateway has no op that reads `~state`/`~def` documents (`ws.rs`: `meta`, `children`, `list`, `subscribe`, `history`, `set`, `invoke`, `check`), so the Assistant cannot show a plan until it has one (`doc {key, suffix}`, rights as `list` on the node, as the agent's `restricted` folder asks).~~ **Done** (ADR 0049: gateway op `doc {key, suffix: ~state | ~def}`).
 12. ~~**Which secrets a link has.** `sys/links/<id>` has `set_secret`/`delete_secret` but no read of the secret names, so Studio cannot say whether the agent's API key is set; it shows the `api_key_ref` name. A `secrets` value (names only, level `config`) would let it say "not set" and offer Set secret.~~ **Done** (ADR 0049: `sys/links/<id>` ▸ `secrets` (names, `config`)).
 13. **Gateway info before login.** Done (ADR 0050, 2026-11-14): the public `GET /api/info` tells the site, the wyrmd version, TLS, the CA and its code, the standby and the device policy before a login.

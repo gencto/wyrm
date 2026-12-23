@@ -53,6 +53,24 @@ void main() {
     expect(validated, 'http://127.0.0.1:8446');
   });
 
+  testWidgets('a click anywhere in the box takes the focus', (tester) async {
+    await tester.pumpWidget(
+      frame(
+        BoxedFormField(
+          vm: FieldVm<String?>(value: null, onChanged: (_) {}),
+          label: 'Password',
+          obscure: true,
+        ),
+      ),
+    );
+    final text = tester.getRect(find.byType(TextField));
+    final focus = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    // 10 under the line of the text: still in the box of 46
+    await tester.tapAt(Offset(text.center.dx, text.bottom + 10));
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+  });
+
   testWidgets('an error is judged again when a value comes from outside', (
     tester,
   ) async {

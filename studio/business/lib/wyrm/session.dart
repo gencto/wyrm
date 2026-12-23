@@ -389,6 +389,29 @@ abstract interface class WyrmLogin {
   Future<GatewayProbe> probe(GatewayAddress gateway, {Duration timeout});
 }
 
+/// The probe over [net], the browser's `fetch`: a browser tells a page only
+/// that nothing came, never why (a refused connection, a certificate it does
+/// not trust and a wrong name are one error).
+Future<GatewayProbe> probeOver(
+  GatewayNet net,
+  GatewayAddress gateway, {
+  required Duration timeout,
+}) async {
+  final watch = Stopwatch()..start();
+  try {
+    final res = await net
+        .send('GET', gateway.uri.resolve('/api/me'))
+        .timeout(timeout);
+    return res.status == HttpStatus.unauthorized || res.status == HttpStatus.ok
+        ? GatewayProbe.answered(watch.elapsedMilliseconds)
+        : GatewayProbe.noAnswer(AnswerFault.http(res.status));
+  } on TimeoutException {
+    return const GatewayProbe.noAnswer(AnswerFault.timedOut());
+  } on Object {
+    return const GatewayProbe.noAnswer(AnswerFault.noRoute());
+  }
+}
+
 /// The real login: `WyrmGateway.loginAny` and a reconnecting client.
 ///
 /// Every connection goes through [trust]: an origin with a pinned CA
@@ -568,8 +591,7 @@ final class GatewayLogin implements WyrmLogin {
   }) async {
     final http = _client(timeout: timeout);
     if (http == null) {
-      // the viewer asks for no probe
-      return const GatewayProbe.noAnswer(AnswerFault.failed('web'));
+      return probeOver(platformNet(null), gateway, timeout: timeout);
     }
     final watch = Stopwatch()..start();
     try {

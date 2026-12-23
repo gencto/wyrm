@@ -1,8 +1,10 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/sign_in_method_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../wyrm/session.dart';
 import '../../../wyrm/sign_in.dart';
+import '../../../wyrm/sso.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -52,7 +54,9 @@ class ProbeGatewayAction extends Action with WaitingAction {
       session: state.session.copyWith(
         signInMethods: [
           for (final o in info?.signIn ?? const <SignInOption>[])
-            signInMethodOf(o),
+            if (signInMethodOf(o) case final m
+                when ssoComesBack || m.kind != SignInMethodKind.oidc)
+              m,
         ].lock,
         localMode: info?.local ?? LocalAccess.on,
       ),

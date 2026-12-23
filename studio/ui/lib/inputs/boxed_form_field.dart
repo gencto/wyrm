@@ -151,6 +151,19 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
     super.dispose();
   }
 
+  /// The whole box takes a click, not only the line of the text in it.
+  Widget _clickable(Widget box) => TextFieldTapRegion(
+    child: GestureDetector(
+      behavior: .opaque,
+      excludeFromSemantics: true,
+      onTap: widget.vm.enabled ? _focus.requestFocus : null,
+      child: MouseRegion(
+        cursor: widget.vm.enabled ? SystemMouseCursors.text : .defer,
+        child: box,
+      ),
+    ),
+  );
+
   Widget _beside(Widget box) => switch (widget.beside) {
     null => box,
     final b => Row(
@@ -210,97 +223,99 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
               style: TextStyle(fontSize: FontSizes.md, color: c.text2),
             ),
             _beside(
-              Container(
-                height: 46,
-                padding: EdgeInsets.only(
-                  left: widget.leading == null ? 14 : 12,
-                  right: widget.obscure
-                      ? 6
-                      : (widget.leading == null ? 14 : 12),
-                ),
-                decoration: BoxDecoration(
-                  color: c.ground2,
-                  borderRadius: const BorderRadius.all(
-                    Radius.circular(AppRadii.card),
+              _clickable(
+                Container(
+                  height: 46,
+                  padding: EdgeInsets.only(
+                    left: widget.leading == null ? 14 : 12,
+                    right: widget.obscure
+                        ? 6
+                        : (widget.leading == null ? 14 : 12),
                   ),
-                  border: .all(
-                    color: widget.alert || error != null
-                        ? c.badLine
-                        : widget.border ?? c.line2,
-                  ),
-                ),
-                child: Row(
-                  spacing: 10,
-                  children: [
-                    ?widget.leading,
-                    Expanded(
-                      child: TextField(
-                        controller: _text,
-                        focusNode: _focus,
-                        enabled: widget.vm.enabled,
-                        obscureText: hidden,
-                        keyboardType: widget.keyboardType,
-                        autofillHints: widget.autofillHints,
-                        textInputAction: widget.textInputAction,
-                        style: style,
-                        cursorColor: c.ember,
-                        cursorHeight: widget.mono ? 16 : 18,
-                        inputFormatters: widget.mono
-                            ? [FilteringTextInputFormatter.deny('\n')]
-                            : null,
-                        // The box is drawn above: nothing of the theme's
-                        // input decoration inside it.
-                        decoration: InputDecoration(
-                          isCollapsed: true,
-                          hintText: widget.hint,
-                          hintStyle: style.copyWith(color: c.text4),
-                          filled: false,
-                          // The board's inputs without their own padding keep
-                          // the browser's 2 px on each side.
-                          contentPadding:
-                              widget.leading != null || widget.obscure
-                              ? const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                )
-                              : .zero,
-                          border: .none,
-                          enabledBorder: .none,
-                          focusedBorder: .none,
-                          disabledBorder: .none,
-                          errorBorder: .none,
-                          focusedErrorBorder: .none,
-                        ),
-                        onChanged: (v) {
-                          state.didChange(v.isEmpty ? null : v);
-                          widget.vm.onChanged(v.isEmpty ? null : v);
-                        },
-                        onSubmitted: widget.onSubmitted,
-                      ),
+                  decoration: BoxDecoration(
+                    color: c.ground2,
+                    borderRadius: const BorderRadius.all(
+                      Radius.circular(AppRadii.card),
                     ),
-                    ?widget.trailing,
-                    if (widget.obscure)
-                      SizedBox.square(
-                        dimension: AppSizes.fieldEye,
-                        child: IconButton(
-                          padding: .zero,
-                          tooltip: _hidden
-                              ? S.current.showPassword
-                              : S.current.hidePassword,
-                          style: IconButton.styleFrom(
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(AppRadii.control),
+                    border: .all(
+                      color: widget.alert || error != null
+                          ? c.badLine
+                          : widget.border ?? c.line2,
+                    ),
+                  ),
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      ?widget.leading,
+                      Expanded(
+                        child: TextField(
+                          controller: _text,
+                          focusNode: _focus,
+                          enabled: widget.vm.enabled,
+                          obscureText: hidden,
+                          keyboardType: widget.keyboardType,
+                          autofillHints: widget.autofillHints,
+                          textInputAction: widget.textInputAction,
+                          style: style,
+                          cursorColor: c.ember,
+                          cursorHeight: widget.mono ? 16 : 18,
+                          inputFormatters: widget.mono
+                              ? [FilteringTextInputFormatter.deny('\n')]
+                              : null,
+                          // The box is drawn above: nothing of the theme's
+                          // input decoration inside it.
+                          decoration: InputDecoration(
+                            isCollapsed: true,
+                            hintText: widget.hint,
+                            hintStyle: style.copyWith(color: c.text4),
+                            filled: false,
+                            // The board's inputs without their own padding keep
+                            // the browser's 2 px on each side.
+                            contentPadding:
+                                widget.leading != null || widget.obscure
+                                ? const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  )
+                                : .zero,
+                            border: .none,
+                            enabledBorder: .none,
+                            focusedBorder: .none,
+                            disabledBorder: .none,
+                            errorBorder: .none,
+                            focusedErrorBorder: .none,
+                          ),
+                          onChanged: (v) {
+                            state.didChange(v.isEmpty ? null : v);
+                            widget.vm.onChanged(v.isEmpty ? null : v);
+                          },
+                          onSubmitted: widget.onSubmitted,
+                        ),
+                      ),
+                      ?widget.trailing,
+                      if (widget.obscure)
+                        SizedBox.square(
+                          dimension: AppSizes.fieldEye,
+                          child: IconButton(
+                            padding: .zero,
+                            tooltip: _hidden
+                                ? S.current.showPassword
+                                : S.current.hidePassword,
+                            style: IconButton.styleFrom(
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(AppRadii.control),
+                                ),
                               ),
                             ),
-                          ),
-                          onPressed: () => setState(() => _hidden = !_hidden),
-                          icon: CustomPaint(
-                            size: const Size.square(18),
-                            painter: _Eye(c.text4, slashed: !_hidden),
+                            onPressed: () => setState(() => _hidden = !_hidden),
+                            icon: CustomPaint(
+                              size: const Size.square(18),
+                              painter: _Eye(c.text4, slashed: !_hidden),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

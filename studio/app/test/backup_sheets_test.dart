@@ -1166,6 +1166,26 @@ void main() {
       expect(names(), ['backup.wyrm-backup']);
     });
 
+    test('a browser download is given whole, and only by commit', () async {
+      final saved = <String, List<int>>{};
+      DownloadedFile make(String name) => DownloadedFile(
+        name,
+        save: (n, bytes) async => saved[n] = bytes,
+      );
+      final f = make('a.wyrm-backup');
+      await f.write(Uint8List.fromList([1, 2]));
+      await f.write(Uint8List.fromList([3]));
+      expect(saved, isEmpty);
+      await f.commit();
+      expect(saved, {
+        'a.wyrm-backup': [1, 2, 3],
+      });
+      final gone = make('b.wyrm-backup');
+      await gone.write(Uint8List.fromList([9]));
+      await gone.discard();
+      expect(saved.keys, ['a.wyrm-backup']);
+    });
+
     test('a picked file is read in whole parts', () async {
       final path = '${dir.path}/in.wyrm-link';
       File(path).writeAsBytesSync([for (var i = 0; i < 1000; i++) i % 251]);

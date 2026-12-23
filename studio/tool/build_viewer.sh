@@ -6,21 +6,25 @@
 #   tool/build_viewer.sh <Studio.app>         macOS bundle: Contents/Resources/viewer
 #   tool/build_viewer.sh <bundle directory>   Linux, Windows: data/viewer
 #
+# With WYRM_VIEWER_BUILT=<directory> it packs that build instead of making one
+# (the release workflow builds the viewer once for every platform).
+#
 # A development run needs no packing:
 #   WYRM_VIEWER_ROOT=$PWD/app/build/web flutter run -t lib/dev.dart
 set -eu
 
 studio=$(cd "$(dirname "$0")/.." && pwd)
-cd "$studio/app"
 
-# Flutter's web build rewrites the ignore file of a project without a web
-# platform; keep the one in git.
-ignore=$(mktemp)
-cp .gitignore "$ignore"
-trap 'cp "$ignore" .gitignore; rm -f "$ignore"' EXIT
-
-flutter build web --wasm --release -t lib/viewer_main.dart --base-href /viewer/ \
-  --no-web-resources-cdn
+built=${WYRM_VIEWER_BUILT:-}
+if [ -n "$built" ]; then
+  [ -f "$built/index.html" ] || {
+    echo "build_viewer: no viewer in $built" >&2
+    exit 1
+  }
+else
+  "$studio/tool/build_web.sh" lib/viewer_main.dart /viewer/
+  built="$studio/app/build/web"
+fi
 
 [ $# -eq 0 ] && exit 0
 
@@ -34,7 +38,5 @@ esac
 }
 rm -rf "$into"
 mkdir -p "$into"
-cp -R build/web/. "$into/"
-# The service worker would keep an old viewer in a browser.
-rm -f "$into/flutter_service_worker.js"
+cp -R "$built/." "$into/"
 echo "viewer packed into $into ($(du -sh "$into" | cut -f1))"

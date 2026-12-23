@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:business/redux/store.dart';
 import 'package:business/wyrm/failures.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart' show AsyncCallback;
+import 'package:flutter/foundation.dart' show AsyncCallback, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -53,14 +53,17 @@ class _StartFaultAppState extends State<StartFaultApp> {
   String? _failed;
 
   String get _file => switch (widget.fault.path) {
-    final p? => p.split(Platform.pathSeparator).last,
-    null => settingsFile,
+    final p? when !kIsWeb => p.split(Platform.pathSeparator).last,
+    _ => settingsFile,
   };
 
   /// The path with the home directory as `~`: a report must not carry the
   /// user's name.
   String get _shownPath {
     final p = widget.fault.path ?? settingsFile;
+    if (kIsWeb) {
+      return settingsFile;
+    }
     final home = Platform.environment['HOME'] ?? '';
     return home.isNotEmpty && p.startsWith(home)
         ? '~${p.substring(home.length)}'

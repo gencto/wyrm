@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// A local file the user picked, read in parts: one part is in memory at a
 /// time, whatever the file's size.
@@ -77,25 +78,68 @@ Future<PickedFile?> pickFile({List<String> extensions = const []}) async {
   return PickedFile._(f.name, bytes.length, null, bytes);
 }
 
-/// A file being written in parts into a folder the user chose. The parts
-/// go into `<path>.part`; the file gets its name only by [commit], so a
-/// download that stops half way (an error, a crash) never leaves a file
-/// that looks whole.
-final class SavingFile {
-  SavingFile._(this.path, this._part, this._sink);
-
+/// A file being written in parts, which gets its name only by [commit].
+abstract interface class SavingFile {
   /// The name the file gets when it is whole.
+  String get path;
+
+  Future<void> write(Uint8List part);
+
+  /// Closes the file and gives it its name. Called once what arrived was
+  /// checked.
+  Future<void> commit();
+
+  /// Closes it and removes what was written. It never throws.
+  Future<void> discard();
+}
+
+/// Gives the person a whole file under a name.
+typedef GiveDownload = Future<void> Function(String name, Uint8List bytes);
+
+/// In a browser: there is no folder to write into, so the parts are kept in
+/// memory and [commit] hands the browser the whole file as a download.
+final class DownloadedFile implements SavingFile {
+  DownloadedFile(this.path, {this._save = _browserDownload});
+
+  @override
+  final String path;
+  final GiveDownload _save;
+  final _parts = BytesBuilder(copy: false);
+
+  static Future<void> _browserDownload(String name, Uint8List bytes) =>
+      FilePicker.saveFile(
+        fileName: name,
+        bytes: bytes,
+      );
+
+  @override
+  Future<void> write(Uint8List part) async => _parts.add(part);
+
+  @override
+  Future<void> commit() => _save(path, _parts.takeBytes());
+
+  @override
+  Future<void> discard() async => _parts.clear();
+}
+
+/// A [SavingFile] in a folder the user chose. The parts go into
+/// `<path>.part`, so a download that stops half way (an error, a crash)
+/// never leaves a file that looks whole.
+final class _FolderFile implements SavingFile {
+  _FolderFile(this.path, this._part, this._sink);
+
+  @override
   final String path;
   final File _part;
   final IOSink _sink;
 
+  @override
   Future<void> write(Uint8List part) async {
     _sink.add(part);
     await _sink.flush();
   }
 
-  /// Closes the file and gives it its name. Called once what arrived was
-  /// checked.
+  @override
   Future<void> commit() async {
     await _sink.close();
     await _part.rename(path);
@@ -104,6 +148,7 @@ final class SavingFile {
   /// Closes it and removes what was written. It never throws: after a
   /// write error the close fails again, and the partial file must still
   /// go.
+  @override
   Future<void> discard() async {
     try {
       await _sink.close();
@@ -177,12 +222,16 @@ Future<String?> _pickedDirectory(String? dialogTitle) async {
 /// goes through [safeFileName]; one that is refused becomes [fallback]. A
 /// file of that name is never replaced: the new one gets ` (2)`, ` (3)`, …
 /// before its extension. A `.part` file left by an earlier download of the
-/// name is removed. Null when the user chose nothing.
+/// name is removed. Null when the user chose nothing. In a browser nothing
+/// is asked: the file is a download ([DownloadedFile]).
 Future<SavingFile?> saveInto(
   String name, {
   required String fallback,
   String? dialogTitle,
 }) async {
+  if (kIsWeb) {
+    return DownloadedFile(safeFileName(name) ?? fallback);
+  }
   final dir = await switch (directoryPicker) {
     final pick? => pick(dialogTitle),
     null => _pickedDirectory(dialogTitle),
@@ -199,7 +248,7 @@ Future<SavingFile?> saveInto(
   if (part.existsSync()) {
     await part.delete();
   }
-  return SavingFile._(path, part, part.openWrite());
+  return _FolderFile(path, part, part.openWrite());
 }
 
 /// `<dir>/<name>`, or the first `<dir>/<stem> (n)<ext>` that is not

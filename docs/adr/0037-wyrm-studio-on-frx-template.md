@@ -19,7 +19,7 @@ The owner designed WYRM Studio (a design canvas of every screen and its states: 
 The plan, phase by phase with the commands, is [`docs/studio.md`](../studio.md).
 
 ## Consequences
-- Studio targets desktop and mobile first. `wyrm_client` uses `dart:io` (HTTP, WebSocket), so the web build needs a second transport before it works.
+- Studio targets desktop and mobile first. `wyrm_client` uses `dart:io` (HTTP, WebSocket), so the web build needs a second transport before it works. (Built since: `gateway_net_web.dart`; from 2026-12-23 Studio is released for the browser too, `packaging/studio/README.md`.)
 - What the design needs from the broker and the agent link that does not exist yet is listed in `docs/studio.md` §10; each item becomes its own change on the Rust side.
 - The template's machinery (the `frx` sources, its CI) is not in this repository; `frx` is installed as a binary (`frx upgrade`).
 

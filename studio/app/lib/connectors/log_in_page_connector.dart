@@ -119,7 +119,7 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           value: field.main,
           validator: gatewayValidator,
           onChanged: (v) => dispatchSync(SetMainGatewayAction(v)),
-          enabled: !busy,
+          enabled: !busy && !onWeb,
         ),
         standby: FieldVm(
           value: field.standby,
@@ -184,7 +184,7 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onUseStandby: standby == null
           ? null
           : () => dispatch(EnterStudioAction(UseStandbyAction())),
-      onFind: busy ? null : () => dispatch(ToggleDiscoveryAction()),
+      onFind: busy || onWeb ? null : () => dispatch(ToggleDiscoveryAction()),
       onLookAgain: () => dispatch(FindGatewaysAction()),
       onPick: (site) => dispatch(ChooseFoundGatewayAction(site)),
       onProbe: () => dispatch(ProbeTypedRangeAction()),

@@ -484,9 +484,12 @@ class AppDependencies {
       final path? => Directory(path),
       null => null,
     },
-    // beside Studio's settings; a store in memory keeps none
+    // beside Studio's settings; a store in memory keeps none, and so does
+    // a Studio with no viewer to share (a browser has no files at all)
     tlsDirectory: switch (settings) {
-      KeyValueStorage(:final path?) => File(path).parent.path,
+      KeyValueStorage(:final path?) when viewerRoot != null => File(
+        path,
+      ).parent.path,
       _ => null,
     },
     records: viewerRoot == null ? null : ViewerServers(settings),

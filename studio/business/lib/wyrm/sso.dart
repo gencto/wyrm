@@ -7,8 +7,10 @@ import 'dart:typed_data';
 import 'package:app_links/app_links.dart';
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
+import 'package:models/host_platform.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'device_keys.dart';
 import 'session.dart';
 
 /// The id of the gateway's own accounts among the sign-in methods
@@ -115,11 +117,32 @@ abstract interface class SsoReturnChannel {
   Future<void> close();
 }
 
+/// Whether a browser sign-in can come back to this Studio. Not to one that
+/// runs in a browser: the gateway sends a return only to the
+/// `wyrm-studio://` link, to loopback or to a viewer server it knows.
+bool get ssoComesBack => !onWeb;
+
 /// The channel of this platform: the loopback server on Windows and Linux,
-/// the `wyrm-studio://` link elsewhere.
-SsoReturnChannel platformSsoReturn() => Platform.isWindows || Platform.isLinux
-    ? LoopbackSsoReturn()
-    : DeepLinkSsoReturn();
+/// the `wyrm-studio://` link elsewhere; in a browser one that refuses.
+SsoReturnChannel platformSsoReturn() => switch (hostPlatform()) {
+  HostPlatform.web => const NoSsoReturn(),
+  HostPlatform.windows || HostPlatform.linux => LoopbackSsoReturn(),
+  HostPlatform.macos ||
+  HostPlatform.ios ||
+  HostPlatform.android => DeepLinkSsoReturn(),
+};
+
+/// The channel where nothing can come back ([ssoComesBack]).
+final class NoSsoReturn implements SsoReturnChannel {
+  const NoSsoReturn();
+
+  @override
+  Future<Uri> open(void Function(SsoReturned returned) onReturn) async =>
+      throw UnsupportedError('a browser sign-in cannot return to this page');
+
+  @override
+  Future<void> close() async {}
+}
 
 /// `wyrm-studio://sso` through the OS's link handling (`app_links`):
 /// macOS, iOS, Android.

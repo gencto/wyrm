@@ -1,0 +1,37 @@
+# Studio in a browser: the page and the gateway behind it on one address.
+#
+#   WYRM_STUDIO_SITE=studio.plant.example \
+#   WYRM_GATEWAY=wyrm-plant.local:8445 \
+#   WYRM_CA=/etc/caddy/wyrm-ca.pem \
+#   caddy run --config Caddyfile
+#
+# WYRM_CA is a copy of the broker's data_dir/pki/ca.pem. For a name that no
+# public CA can check, add `tls internal` to the site: Caddy then signs with a
+# CA of its own, which the browsers have to trust.
+
+{$WYRM_STUDIO_SITE:localhost} {
+	# the gateway: HTTP and the WebSocket
+	handle /api/* {
+		reverse_proxy https://{$WYRM_GATEWAY:127.0.0.1:8445} {
+			transport http {
+				tls_trust_pool file {$WYRM_CA:wyrm-ca.pem}
+			}
+		}
+	}
+
+	# the page
+	handle {
+		root * {$WYRM_STUDIO_WEB:web}
+		encode zstd gzip
+		header {
+			# the names of the files do not change with a version
+			Cache-Control no-cache
+			# the engine draws in threads of its own with these two
+			Cross-Origin-Opener-Policy same-origin
+			Cross-Origin-Embedder-Policy require-corp
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+		}
+		file_server
+	}
+}

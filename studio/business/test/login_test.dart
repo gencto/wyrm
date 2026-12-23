@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:business/persistor.dart';
@@ -469,4 +470,58 @@ void main() {
       expect(back?.login.password, isNull);
     });
   });
+
+  group('the probe of a browser', () {
+    final gateway = gatewayOf('https://studio.plant.local')!;
+    Future<GatewayProbe> probe(Future<NetReply> Function() answer) => probeOver(
+      _Net(answer),
+      gateway,
+      timeout: const Duration(milliseconds: 50),
+    );
+
+    test('401 is a gateway, another status is not', () async {
+      expect(
+        (await probe(() async => NetReply(401, Uint8List(0)))).answered,
+        isTrue,
+      );
+      expect(
+        (await probe(() async => NetReply(502, Uint8List(0)))).why,
+        const AnswerFault.http(502),
+      );
+    });
+
+    test(
+      'nothing that came is no route, and nothing in time is late',
+      () async {
+        expect(
+          (await probe(() async => throw StateError('fetch'))).why,
+          const AnswerFault.noRoute(),
+        );
+        expect(
+          (await probe(() => Completer<NetReply>().future)).why,
+          const AnswerFault.timedOut(),
+        );
+      },
+    );
+  });
+}
+
+class _Net implements GatewayNet {
+  _Net(this._answer);
+
+  final Future<NetReply> Function() _answer;
+
+  @override
+  Future<NetReply> send(
+    String method,
+    Uri url, {
+    String? bearer,
+    Uint8List? body,
+  }) => _answer();
+
+  @override
+  Future<FrameTransport> socket(Uri url) => throw UnimplementedError();
+
+  @override
+  void close() {}
 }

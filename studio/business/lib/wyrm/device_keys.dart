@@ -38,6 +38,10 @@ HostPlatform hostPlatform() {
   };
 }
 
+/// Studio runs in a browser: it sees no local network, and no gateway but
+/// the one behind the page's own address.
+bool get onWeb => hostPlatform() == HostPlatform.web;
+
 extension HostPlatformOnWire on HostPlatform {
   /// The gateway's name for this platform; null where Studio keeps no
   /// device key (`linux`, `web`).

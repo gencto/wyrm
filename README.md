@@ -99,6 +99,8 @@ cd studio && flutter pub get
 cd app && flutter run -d macos     # or linux, windows
 ```
 
+Releases (`studio-v*`) hold Studio for macOS, Windows and Linux, and as a web page to serve beside a gateway: [packaging/studio](packaging/studio/README.md).
+
 Log in to one of the demo gateways. Each screen and its broker calls are in [docs/studio.md](docs/studio.md).
 
 ### One broker

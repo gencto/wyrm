@@ -1,5 +1,6 @@
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/redux/store.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -253,5 +254,15 @@ void main() {
         isEmpty,
       );
     });
+  });
+
+  test('in a browser the gateway is the one behind the page', () {
+    final typed = AppState.initial().copyWith.login(
+      gateway: 'https://other:8445',
+      user: 'ann',
+    );
+    final at = atPage(typed, Uri.parse('https://studio.plant.local/#/log-in'));
+    expect(at.login.gateway, 'https://studio.plant.local');
+    expect(at.login.user, 'ann');
   });
 }
