@@ -85,7 +85,7 @@ A call that fails throws an error whose `code` is one of:
 | `bad_key` | not a plain full key |
 | `not_allowed` | outside `reads`, `writes` or `queries` |
 | `writes_off` | writes are off for this page, or the site forbids them. Nobody was asked |
-| `busy` | a write already waits for the person, or too many reads run |
+| `busy` | a write already waits for the person, too many reads run, or the page asked for more keys than the limit below |
 | `declined` | the person said no |
 | `too_large`, `too_many` | past a limit below |
 | `denied` | the person has no right to it |
@@ -99,6 +99,7 @@ A call that fails throws an error whose `code` is one of:
 | Messages of the page | 200 at once, then 100 per second; past that the page is stopped |
 | One message | 64 Ki characters |
 | Keys followed at once | 500 |
+| Keys asked to follow and nodes asked to list | 1000 at once, then 50 per second, however few messages carry them; past that the request is refused with `busy` |
 | Nodes listed at once, children of each | 20, 1000 |
 | History reads and queries at once | 8 (`wyrm.js` queues the rest) |
 | Rows of an answer | 5000 |

@@ -200,6 +200,8 @@ class _ArtifactPaneState extends State<ArtifactPane> implements ArtifactPlace {
           : s.artifactAskRun(ask.file, action, ask.key, ask.payload),
       confirm: action == null ? s.viewsWrite : s.viewsRun,
       cancel: s.viewsCancel,
+      // The page chose the moment and the text.
+      unasked: true,
     );
   }
 

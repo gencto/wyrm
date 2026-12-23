@@ -66,15 +66,38 @@ ArtifactFileFault? artifactFileFault(String file) => file.trim().isEmpty
     : null;
 
 /// The SHA-256 of [file], in hex: what *Allow setting values* is given for.
+/// It names one text only among those that are well-formed
+/// ([isWellFormedText]): a surrogate alone is hashed as U+FFFD, whichever
+/// it is.
 String artifactHash(String file) =>
     sha256.convert(utf8.encode(file)).toString();
+
+/// Whether [text] is well-formed UTF-16: every surrogate is half of a pair.
+/// A file read from a disk is; a text out of JSON (`"\ud800"`) need not be.
+bool isWellFormedText(String text) {
+  for (var i = 0; i < text.length; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit & 0xf800 != 0xd800) {
+      continue;
+    }
+    final low = i + 1 < text.length ? text.codeUnitAt(i + 1) : 0;
+    if (unit & 0xfc00 != 0xd800 || low & 0xfc00 != 0xdc00) {
+      return false;
+    }
+    i++;
+  }
+  return true;
+}
 
 /// Whether [a] may ask to set values with [file] as its page: a person
 /// allowed it for exactly these bytes. New bytes under an old name have no
 /// permission, however they came: an import, a draft, a hand-edited store.
+/// A text that is not well-formed has none at all: its hash is also that
+/// of other texts.
 bool artifactMayWrite(ViewArtifact a, String? file) =>
     file != null &&
     a.allowWrites != null &&
+    isWellFormedText(file) &&
     a.allowWrites == artifactHash(file);
 
 /// The script that hands [message] to a page that is the top document of a

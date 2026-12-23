@@ -5,6 +5,7 @@ import 'package:business/wyrm/artifacts/artifact_host.dart';
 import 'package:business/wyrm/artifacts/artifact_page.dart';
 import 'package:business/wyrm/artifacts/artifact_rules.dart';
 import 'package:business/wyrm/decode/artifact_wire.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/view_artifact.dart';
@@ -259,6 +260,32 @@ void main() {
       },
     );
 
+    test('the unit of a key let go meanwhile is not kept', () async {
+      const key = 'wy/s/downstream/plc/boiler/t';
+      api
+        ..metas[key] = NodeMeta(unit: const TText('bar'))
+        ..metaDelay = const Duration(milliseconds: 20);
+      await ask('subscribe', {
+        'keys': [key],
+      });
+      await ask('unsubscribe', {
+        'keys': [key],
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      // The answer came for a key nobody follows: it is forgotten, so the
+      // key is asked about again when it is followed again.
+      api
+        ..metas[key] = NodeMeta(unit: const TText('kPa'))
+        ..initial[key] = [_sample(2)];
+      await ask('subscribe', {
+        'keys': [key],
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await pumpEventQueue();
+      expect(api.calls.where((c) => c.op == 'meta'), hasLength(2));
+      expect(values()[key], containsPair('unit', 'kPa'));
+    });
+
     test('a page off the screen gets no values until it is back', () async {
       const key = 'wy/s/downstream/plc/boiler/t';
       await ask('subscribe', {
@@ -424,6 +451,159 @@ void main() {
     test('a refusal of the broker is told', () async {
       app.result = const .refused(.denied);
       expect((await set())!['error'], 'denied');
+    });
+
+    test('a value JSON has no form for is refused with an answer', () async {
+      for (final (n, body) in [
+        (101, '"op":"set","key":"$key","value":1e999'),
+        (102, '"op":"set","key":"$key","value":[-1e999]'),
+        (
+          103,
+          '"op":"invoke","key":"wy/s/downstream/plc/pump",'
+              '"action":"start","args":{"a":1e999}',
+        ),
+      ]) {
+        host.receive('{"id":$n,$body}');
+        await pumpEventQueue();
+        expect(
+          frame.got.where((g) => g['id'] == n).single['error'],
+          'bad_request',
+        );
+      }
+      expect(frame.asked, isEmpty);
+      expect(app.ran, isEmpty);
+      // The place for a write is free again.
+      expect(await set(), containsPair('ok', null));
+    });
+  });
+
+  group('work', () {
+    List<String> keys(int n, [String tag = 'p']) => [
+      for (var i = 0; i < n; i++) 'wy/s/downstream/plc/boiler/$tag$i',
+    ];
+
+    test('keys are counted, not messages: following and letting go in turn '
+        'is refused past the budget', () async {
+      var refused = 0;
+      for (var round = 0; round < 20; round++) {
+        final r = await ask('subscribe', {'keys': keys(ArtifactLimits.keys)});
+        if (r!['error'] == 'busy') {
+          refused++;
+        }
+        await ask('unsubscribe', {'keys': keys(ArtifactLimits.keys)});
+      }
+      expect(host.isOpen, isTrue);
+      expect(refused, greaterThan(0));
+      expect(subscribed().length, lessThanOrEqualTo(ArtifactLimits.asked));
+      // A refused request did nothing, and is no reason to stop the page.
+      expect(host.following, isEmpty);
+      // It fills again with time.
+      now += const Duration(seconds: 2);
+      final later = await ask('subscribe', {
+        'keys': keys(ArtifactLimits.askedPerSecond * 2),
+      });
+      expect(later, containsPair('ok', null));
+    });
+
+    test('a node to list is counted too', () async {
+      await ask('subscribe', {'keys': keys(ArtifactLimits.keys)});
+      await ask('unsubscribe', {'keys': keys(ArtifactLimits.keys)});
+      await ask('subscribe', {'keys': keys(ArtifactLimits.keys)});
+      final r = await ask('list', {'key': 'wy/s/downstream/plc/boiler'});
+      expect(r!['error'], 'busy');
+      expect(api.calls.where((c) => c.op == 'list'), isEmpty);
+      // To let go costs nothing.
+      expect(
+        await ask('unlist', {'key': 'wy/s/downstream/plc/boiler'}),
+        containsPair('ok', null),
+      );
+    });
+
+    test('at most ${ArtifactLimits.metas} reads of a unit run at once, and '
+        'every key gets its turn', () async {
+      api.metaDelay = const Duration(milliseconds: 5);
+      await ask('subscribe', {'keys': keys(40)});
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(api.metaMaxInFlight, ArtifactLimits.metas);
+      expect(api.calls.where((c) => c.op == 'meta'), hasLength(40));
+    });
+
+    test('a key let go before its turn is not asked about', () async {
+      api.metaDelay = const Duration(milliseconds: 80);
+      await ask('subscribe', {'keys': keys(40)});
+      await ask('unsubscribe', {'keys': keys(40)});
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(
+        api.calls.where((c) => c.op == 'meta'),
+        hasLength(ArtifactLimits.metas),
+      );
+    });
+
+    test('a read nobody answers gives its place up', () {
+      fakeAsync((time) {
+        api.metaDelay = const Duration(days: 1);
+        host.receive(
+          jsonEncode({'id': 1, 'op': 'subscribe', 'keys': keys(20)}),
+        );
+        time.elapse(const Duration(seconds: 1));
+        expect(
+          api.calls.where((c) => c.op == 'meta'),
+          hasLength(ArtifactLimits.metas),
+        );
+        time.elapse(ArtifactLimits.metaWait * 3);
+        expect(api.calls.where((c) => c.op == 'meta'), hasLength(20));
+        host.end(.closed);
+        time.elapse(const Duration(days: 2));
+      });
+    });
+
+    test('a stopped page asks about no more keys', () async {
+      api.metaDelay = const Duration(milliseconds: 80);
+      await ask('subscribe', {'keys': keys(40)});
+      host.end(.closed);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(
+        api.calls.where((c) => c.op == 'meta'),
+        hasLength(ArtifactLimits.metas),
+      );
+    });
+
+    test('the patterns read once allow what they allowed one by one', () {
+      final a = ViewArtifact(
+        file: 'plan.html',
+        reads: [
+          'wy/s/downstream/plc/boiler/**',
+          'wy/s/downstream/*/status',
+          'wy/**',
+          'wy/s/downstream/plc/x/~act/go',
+        ].lock,
+        writes: [
+          'wy/s/downstream/plc/boiler/setpoint',
+          'wy/s/downstream/plc/pump/~act/start',
+          'wy/s/downstream/plc/**/~act/*',
+        ].lock,
+        queries: ['dql:pumps', 'dql:a/b'].lock,
+      );
+      final gate = ArtifactGate(a);
+      expect(gate.mayRead('wy/s/downstream/plc/boiler/a/b'), isTrue);
+      expect(gate.mayRead('wy/s/downstream/knx/status'), isTrue);
+      expect(gate.mayRead('wy/s/downstream/plc/x'), isFalse);
+      expect(gate.mayRead('wy/s/storage/a'), isFalse);
+      expect(gate.mayRead('wy/s/downstream/plc/boiler/~val'), isFalse);
+      expect(gate.maySee('wy/s/downstream/plc'), isTrue);
+      expect(gate.maySee('wy/s/storage'), isFalse);
+      expect(gate.maySet('wy/s/downstream/plc/boiler/setpoint'), isTrue);
+      expect(gate.maySet('wy/s/downstream/plc/pump'), isFalse);
+      expect(gate.mayInvoke('wy/s/downstream/plc/pump', 'start'), isTrue);
+      expect(gate.mayInvoke('wy/s/downstream/plc/pump', 'stop'), isFalse);
+      expect(
+        gate.mayInvoke('wy/s/downstream/plc/boiler/setpoint', 'any'),
+        isTrue,
+      );
+      expect(gate.mayInvoke('wy/s/downstream/plc/pump', '~x'), isFalse);
+      expect(gate.mayQuery('dql:pumps'), isTrue);
+      expect(gate.mayQuery('dql:a/b'), isFalse);
+      expect(gate.mayQuery('dql:other'), isFalse);
     });
   });
 

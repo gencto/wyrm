@@ -56,6 +56,10 @@ abstract final class AppSizes {
   /// The height of a log or a table shown inside a card or a dialog.
   static const double logPane = 260;
 
+  /// The box of the message of a question the person did not start (an
+  /// HTML page asks to set a value): one height, whatever the text is.
+  static const double unaskedMessage = 132;
+
   /// The width of a dialog that shows a log or a history.
   static const double logDialog = 480;
 

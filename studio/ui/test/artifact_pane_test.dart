@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import 'package:ui/artifacts/artifact_frame.dart';
 import 'package:ui/artifacts/artifact_pane.dart';
 import 'package:ui/artifacts/artifact_port.dart';
 import 'package:ui/buttons/button.dart';
+import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/view_style.dart';
 
@@ -261,11 +263,136 @@ void main() {
       findsOneWidget,
     );
     expect(frames.single.pointer, isFalse);
+    await tester.pump(ConfirmDialog.settle);
     await tester.tap(find.text(S.current.viewsWrite));
     await tester.pumpAndSettle();
     expect(await answer, isTrue);
     expect(frames, hasLength(1));
     expect(frames.single.pointer, isTrue);
+  });
+
+  // The page chooses when the question appears: a press meant for the page
+  // must not land on *Write*.
+  group('the question of a page', () {
+    const ask = ArtifactAskVm(
+      file: 'plan.html',
+      key: 'wy/s/downstream/a/sp',
+      payload: '42',
+    );
+
+    Future<bool?> asked(WidgetTester tester, [ArtifactAskVm vm = ask]) async {
+      await tester.pumpWidget(app());
+      bool? said;
+      unawaited(port.place.ask(vm).then((yes) => said = yes));
+      // The dialog is there; no time has passed.
+      await tester.pump();
+      await tester.pump();
+      expect(said, isNull);
+      return said;
+    }
+
+    testWidgets('takes no press on Write at first, and shows it', (
+      tester,
+    ) async {
+      bool? said;
+      await tester.pumpWidget(app());
+      unawaited(port.place.ask(ask).then((yes) => said = yes));
+      await tester.pump();
+      await tester.pump();
+      final write = find.widgetWithText(Button, S.current.viewsWrite);
+      expect(tester.widget<Button>(write).onPressed, isNull);
+      await tester.tap(write);
+      await tester.pump(
+        ConfirmDialog.settle - const Duration(milliseconds: 50),
+      );
+      await tester.tap(write);
+      await tester.pump();
+      expect(said, isNull);
+      expect(write, findsOneWidget);
+      // Cancel is never held back.
+      expect(
+        tester
+            .widget<Button>(find.widgetWithText(Button, S.current.viewsCancel))
+            .onPressed,
+        isNotNull,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.widget<Button>(write).onPressed, isNotNull);
+      await tester.tap(write);
+      await tester.pumpAndSettle();
+      expect(said, isTrue);
+    });
+
+    testWidgets('a press that began before Write took one is none', (
+      tester,
+    ) async {
+      bool? said;
+      await tester.pumpWidget(app());
+      unawaited(port.place.ask(ask).then((yes) => said = yes));
+      await tester.pump();
+      await tester.pump();
+      final write = find.widgetWithText(Button, S.current.viewsWrite);
+      final press = await tester.startGesture(tester.getCenter(write));
+      await tester.pump(ConfirmDialog.settle * 2);
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(said, isNull);
+      expect(write, findsOneWidget);
+    });
+
+    testWidgets('a key held down presses nothing; a new press does', (
+      tester,
+    ) async {
+      bool? said;
+      await tester.pumpWidget(app());
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      unawaited(port.place.ask(ask).then((yes) => said = yes));
+      await tester.pump();
+      await tester.pump(ConfirmDialog.settle * 2);
+      // Cancel, then Write.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+      }
+      expect(said, isNull);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(said, isTrue);
+    });
+
+    testWidgets('Write stands in one place, whatever the page writes', (
+      tester,
+    ) async {
+      final at = <Rect>[];
+      for (final vm in [
+        ask,
+        ArtifactAskVm(
+          file: 'plan.html',
+          key: 'wy/s/downstream/${'a/' * 200}sp',
+          payload: '"${'x' * 1020}"',
+        ),
+        ArtifactAskVm(
+          file: 'plan.html',
+          key: 'wy/s/downstream/a',
+          action: 'start',
+          payload: '{"a":"${r'y\n' * 300}"}',
+        ),
+      ]) {
+        await asked(tester, vm);
+        at.add(tester.getRect(find.byType(Button).last));
+        await tester.pumpWidget(const SizedBox());
+      }
+      // *Write* and *Run* are words of the host, of two widths: the
+      // button ends where it ended.
+      expect({for (final r in at) (r.top, r.bottom, r.right)}, hasLength(1));
+      expect(at.first.left, at[1].left);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('a barrier press is a no, and so is a place that is gone', (

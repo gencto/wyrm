@@ -39,7 +39,8 @@ final class ViewerCut {
   /// `<key> <action>` ([servedByCut]).
   final IList<String> unserved;
 
-  /// A key a page binds that no such session takes; null: none.
+  /// A key a page binds, or a pattern an HTML page declares, that no such
+  /// session takes; null: none.
   final String? tooWide;
 }
 
@@ -60,6 +61,9 @@ ViewerCut viewerCutOf(
     below.addAll(page.params.values);
     // An HTML page declares patterns: a session takes nodes and trees, so
     // each is widened to one; the page's host still holds it to the pattern.
+    // One that would be widened past `wy/<site>/<section>/<name>` is taken
+    // into no session ([ViewerCut.tooWide]): *Open in browser* says so and
+    // hands nothing over.
     void artifact(ViewArtifact a) {
       if (!artifacts) {
         return;
@@ -67,15 +71,24 @@ ViewerCut viewerCutOf(
       final writes = artifactMayWrite(a, project.docs[a.file])
           ? a.writes
           : const IListConst<String>([]);
-      for (final p in [...a.reads, ...writes]) {
-        final filled = _filled(p, page.params);
-        if (artifactPatternFault(filled, writes: true) != null) {
-          continue;
+      for (final (all, writing) in [(a.reads, false), (writes, true)]) {
+        for (final p in all.take(ArtifactLimits.patterns)) {
+          final filled = _filled(p, page.params);
+          // As the host reads it: what allows nothing there reaches nothing
+          // here, and a pattern of `reads` names no action.
+          if (artifactPatternFault(filled, writes: writing) != null) {
+            continue;
+          }
+          // Widened, it would be a section, a site or every site.
+          if (artifactCutFault(filled) != null) {
+            tooWide ??= p;
+            continue;
+          }
+          final wide = widenedPattern(filled);
+          wide.endsWith('/**')
+              ? below.add(wide.substring(0, wide.length - '/**'.length))
+              : nodes.add(wide);
         }
-        final wide = widenedPattern(filled);
-        wide.endsWith('/**')
-            ? below.add(wide.substring(0, wide.length - '/**'.length))
-            : nodes.add(wide);
       }
       commands |= writes.isNotEmpty;
       for (final p in writes) {
