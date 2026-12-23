@@ -169,7 +169,7 @@ impl Conn {
     /// [`crate::approve`]): the plan is read from the link with the user's own token, the
     /// user's grants are checked for every step the client named, and only then is one
     /// token signed per step. The arguments the link gets: `{approvals: {"<n>": token},
-    /// plan}`. A token made here goes to the link alone, never to the client or a log.
+    /// plan}`, and for a deploy `proofs: {"<n>": {<target>: token}}`. A token made here goes to the link alone, never to the client or a log.
     async fn approval_args(
         &self,
         p: &Principal,
@@ -235,14 +235,25 @@ impl Conn {
         }
         let tokens = self.gw.tokens_for(p);
         let mut approvals = BTreeMap::new();
+        let mut proofs = BTreeMap::new();
         for (n, r) in &sign {
-            let tok = tokens.approval(&r.key, r.level, r.body).ok_or_else(|| {
-                refused(Refusal::new(
-                    Status::PermissionDenied,
-                    format!("step {n}: you have no right on {}", r.key),
-                ))
-            })?;
-            approvals.insert(n.to_string(), Value::Bytes(tok));
+            let signed = r
+                .sign(|key, level, body| tokens.approval(key, level, body))
+                .map_err(|e| {
+                    refused(Refusal::new(
+                        Status::PermissionDenied,
+                        format!("step {n}: {e}"),
+                    ))
+                })?;
+            approvals.insert(n.to_string(), Value::Bytes(signed.token));
+            if !signed.proofs.is_empty() {
+                let of_step = signed
+                    .proofs
+                    .into_iter()
+                    .map(|(k, t)| (k, Value::Bytes(t)))
+                    .collect();
+                proofs.insert(n.to_string(), Value::Map(of_step));
+            }
         }
         self.gw.audit(AuditEvent::Approved {
             user: p.name.clone(),
@@ -250,10 +261,15 @@ impl Conn {
             steps: sign.iter().map(|(_, r)| r.key.clone()).collect(),
             skipped: plan.left_out(&ask.steps),
         });
-        Ok(map([
-            ("approvals", Value::Map(approvals)),
-            ("plan", Value::Str(plan.hash)),
-        ]))
+        let mut args = BTreeMap::from([
+            ("approvals".to_owned(), Value::Map(approvals)),
+            ("plan".to_owned(), Value::Str(plan.hash)),
+        ]);
+        // left out without a deploy: a link older than the field knows no other form
+        if !proofs.is_empty() {
+            args.insert("proofs".to_owned(), Value::Map(proofs));
+        }
+        Ok(Value::Map(args))
     }
 }
 

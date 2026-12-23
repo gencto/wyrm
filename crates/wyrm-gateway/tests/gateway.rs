@@ -25,7 +25,7 @@ use wyrm_core::{NodeMeta, Perm, Status, Value};
 use wyrm_gateway::{AuditEvent, Gateway, GatewayConfig, RoleTable};
 use wyrm_link_mock::{Mock, MockConfig};
 use wyrm_link_sdk::harness::{isolated_config, SITE};
-use wyrm_link_sdk::{LinkConfig, LinkHandle};
+use wyrm_link_sdk::{LinkConfig, LinkHandle, Secret, SecretStore};
 
 const ROOT: &str = "wy/test/downstream/mock";
 const ADMIN_PW: &str = "admin password";
@@ -101,6 +101,16 @@ impl Env {
                 ("wy/{site}/downstream/mock/g1/**".into(), Perm::Read),
                 ("wy/{site}/downstream/mock/**".into(), Perm::Write),
                 ("wy/{site}/dataflows/**".into(), Perm::Write),
+            ],
+        );
+        // deploys flows and approves; reads one branch of the devices, writes the other
+        roles.insert(
+            "deployer",
+            vec![
+                ("wy/{site}/downstream/agent/**".into(), Perm::Write),
+                ("wy/{site}/downstream/mock/g1/**".into(), Perm::Read),
+                ("wy/{site}/downstream/mock/**".into(), Perm::Write),
+                ("wy/{site}/dataflows/**".into(), Perm::Config),
             ],
         );
         let mut cfg = GatewayConfig::new(SITE, temp_dir(name), "127.0.0.1:0".parse().unwrap());
@@ -1949,6 +1959,34 @@ impl wyrm_link_agent::llm::LlmClient for ScriptedLlm {
 
 const AGENT: &str = "wy/test/downstream/agent";
 
+const AGENT_SEED: [u8; 32] = [9; 32];
+
+/// The flow engine as the broker starts it: the gateway's key whole, the agent's at `read`.
+async fn spawn_engine(env: &Env, dir: &str) -> LinkHandle<wyrm_flow::Engine> {
+    let host = wyrm_flow::FlowHost::open(&temp_dir(dir), b"flow-test-hmac-key", SITE).unwrap();
+    let root = format!("wy/{SITE}/dataflows");
+    let mut lc = LinkConfig::new(SITE, "dataflows");
+    lc.admin_keys = vec![env.gw.verifying_key()];
+    lc.limited_keys = vec![wyrm_link_sdk::LimitedKey {
+        key: ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED).verifying_key(),
+        cap: Perm::Read,
+        scopes: vec![root.clone()],
+        subject: wyrm_link_sdk::Subject::Is("ai:agent".into()),
+    }];
+    lc.root = Some(root);
+    wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
+        env.session.clone(),
+        lc,
+        wyrm_flow::EngineStart {
+            host,
+            admin_keys: vec![env.gw.verifying_key()],
+            proof_keys: Vec::new(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
 /// An agent link whose model proposes: `g0/p0 := 42` (write), `g1/p1 := 7` (write) and a
 /// flow deploy (config), then a proof of each point.
 async fn spawn_agent(env: &Env) -> LinkHandle<wyrm_link_agent::Agent> {
@@ -1959,7 +1997,7 @@ async fn spawn_agent(env: &Env) -> LinkHandle<wyrm_link_agent::Agent> {
         json!({"content": [
             propose("t1", json!({"op": "set", "path": "downstream/mock/g0/p0", "value": 42.5, "reason": "asked"})),
             propose("t2", json!({"op": "set", "path": "downstream/mock/g1/p1", "value": 7, "reason": "asked"})),
-            propose("t3", json!({"op": "invoke", "path": "dataflows", "action": "deploy", "args": {"def": def}, "reason": "asked"})),
+            propose("t3", json!({"op": "deploy", "def": def, "reason": "asked"})),
             propose("t4", json!({"op": "expect", "path": "downstream/mock/g0/p0", "equals": 42.5, "timeout_s": 5})),
             propose("t5", json!({"op": "expect", "path": "downstream/mock/g1/p1", "equals": 7, "timeout_s": 5})),
         ], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 10}}),
@@ -1977,6 +2015,7 @@ async fn spawn_agent_with(
     let mut lc = LinkConfig::new(SITE, "agent");
     lc.admin_keys = vec![env.gw.verifying_key()];
     lc.answer_val = true;
+    lc.secrets = SecretStore::from_iter([("agent_key", Secret::new(AGENT_SEED.to_vec()))]);
     let params = wyrm_link_agent::AgentParams {
         allowed_prefixes: vec!["downstream/mock".into(), "dataflows".into()],
         ..Default::default()
@@ -2026,22 +2065,7 @@ fn approve_args(steps: &[u64], plan: &str) -> Vec<(&'static str, Value)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_user_reads_a_plan_and_approves_the_ticked_steps() {
     let env = Env::start("approve", wyrm_gateway::SESSION_TTL).await;
-    let dir = temp_dir("approve-flows");
-    let host = wyrm_flow::FlowHost::open(&dir, b"flow-test-hmac-key", SITE).unwrap();
-    let mut lc = LinkConfig::new(SITE, "dataflows");
-    lc.root = Some(format!("wy/{SITE}/dataflows"));
-    lc.admin_keys = vec![env.gw.verifying_key()];
-    let engine = wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
-        env.session.clone(),
-        lc,
-        wyrm_flow::EngineStart {
-            host,
-            admin_keys: vec![env.gw.verifying_key()],
-            proof_keys: Vec::new(),
-        },
-    )
-    .await
-    .unwrap();
+    let engine = spawn_engine(&env, "approve-flows").await;
     let agent = spawn_agent(&env).await;
     let admin = env.session("root", ADMIN_PW).await;
     let mut root = env.ws(&admin).await;
@@ -2082,8 +2106,7 @@ async fn a_user_reads_a_plan_and_approves_the_ticked_steps() {
     assert_eq!(get(&plan[0], "value"), &Value::Float(42.5));
     assert_eq!(text(&plan[0], "level"), "write");
     assert_eq!(get(&plan[0], "approval"), &Value::Bool(true));
-    assert_eq!(text(&plan[2], "invoke"), format!("wy/{SITE}/dataflows"));
-    assert_eq!(text(&plan[2], "action"), "deploy");
+    assert_eq!(text(&plan[2], "deploy"), format!("wy/{SITE}/dataflows"));
     assert_eq!(text(&plan[2], "level"), "config");
     assert_eq!(text(&plan[3], "expect"), format!("{ROOT}/g0/p0"));
 
@@ -2238,6 +2261,81 @@ async fn a_user_reads_a_plan_and_approves_the_ticked_steps() {
     let r = ap.call("invoke", &task, approve_args(&[1], &hash)).await;
     assert_eq!(err_status(&r), Some(Status::InvalidParameter), "{r:?}");
 
+    agent.stop().await;
+    engine.stop().await;
+    env.stop().await;
+}
+
+/// ADR 0049, amendment 2026-12-23: a user approves a flow the agent proposed; the gateway
+/// signs the deploy and a proof for each command target with the user's rights, and the
+/// engine takes them. A user who may deploy but not command a target approves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_approves_a_flow_with_the_proofs_the_gateway_signs() {
+    use serde_json::json;
+    let env = Env::start("approve-deploy", wyrm_gateway::SESSION_TTL).await;
+    let engine = spawn_engine(&env, "deploy-flows").await;
+    let def = json!({
+        "id": "copy",
+        "permissions": {"maxperm": "write"},
+        "nodes": {
+            "src": {"type": "subscribe", "key": "downstream/mock/g0/p0"},
+            "a": {"type": "set", "path": "downstream/mock/g1/p1"},
+            "b": {"type": "set", "path": "downstream/mock/g0/p1"},
+        },
+        "edges": [["src.out", "a.in"], ["src.out", "b.in"]],
+    });
+    let usage = json!({"input_tokens": 10, "output_tokens": 10});
+    let script = vec![
+        json!({"content": [{"type": "tool_use", "id": "d", "name": "propose", "input": {"op": "deploy", "def": def}}], "stop_reason": "tool_use", "usage": usage}),
+        json!({"content": [{"type": "text", "text": "Plan."}], "stop_reason": "end_turn", "usage": usage}),
+    ];
+    let agent = spawn_agent_with(&env, script).await;
+    let admin = env.session("root", ADMIN_PW).await;
+    let mut root = env.ws(&admin).await;
+    let ask = vec![
+        ("action", Value::from("ask")),
+        ("args", map([("task", Value::from("copy p0"))])),
+    ];
+    let r = root.call("invoke", AGENT, ask).await;
+    assert!(is_ok(&r), "{r:?}");
+    let task = format!("{AGENT}/tasks/{}", text(get(&r, "result"), "task"));
+    let state = vec![("suffix", Value::from("~state"))];
+    let r = root.call("doc", &task, state.clone()).await;
+    let rec = get(&r, "result").clone();
+    let Value::Array(plan) = get(&rec, "plan") else {
+        panic!("plan: {rec:?}")
+    };
+    let hash = wyrm_gateway::approve::plan_hash(plan).unwrap();
+
+    // config on flows, read on one branch of the devices
+    let de = env.add_user(&admin, "de", &["deployer"]).await;
+    let mut de = env.ws(&de).await;
+    let r = de.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert_eq!(err_status(&r), Some(Status::PermissionDenied), "{r:?}");
+    assert_eq!(
+        err_message(&r),
+        format!("step 1 needs write on {ROOT}/g1/p1/~set; you have read")
+    );
+
+    let r = root.call("invoke", &task, approve_args(&[1], &hash)).await;
+    assert!(is_ok(&r), "{r:?}");
+    let mut rec = Value::Null;
+    for _ in 0..400 {
+        let r = root.call("doc", &task, state.clone()).await;
+        rec = get(&r, "result").clone();
+        if text(&rec, "state") != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(text(&rec, "state"), "done", "{rec:?}");
+    // no token of the user stays in the record
+    assert!(!format!("{rec:?}").contains("proofs"), "{rec:?}");
+    let flow = format!("wy/{SITE}/dataflows/copy");
+    let r = root
+        .call("doc", &flow, vec![("suffix", Value::from("~def"))])
+        .await;
+    assert_eq!(get(get(&r, "result"), "version"), &Value::UInt(1), "{r:?}");
     agent.stop().await;
     engine.stop().await;
     env.stop().await;
@@ -2457,22 +2555,7 @@ async fn approving_a_config_step_needs_the_step_up() {
         ..Default::default()
     };
     let env = Env::start_with("approve-stepup", wyrm_gateway::SESSION_TTL, policy).await;
-    let dir = temp_dir("approve-stepup-flows");
-    let host = wyrm_flow::FlowHost::open(&dir, b"flow-test-hmac-key", SITE).unwrap();
-    let mut lc = LinkConfig::new(SITE, "dataflows");
-    lc.root = Some(format!("wy/{SITE}/dataflows"));
-    lc.admin_keys = vec![env.gw.verifying_key()];
-    let engine = wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
-        env.session.clone(),
-        lc,
-        wyrm_flow::EngineStart {
-            host,
-            admin_keys: vec![env.gw.verifying_key()],
-            proof_keys: Vec::new(),
-        },
-    )
-    .await
-    .unwrap();
+    let engine = spawn_engine(&env, "approve-stepup-flows").await;
     let agent = spawn_agent(&env).await;
     let admin = env.session("root", ADMIN_PW).await;
     let mut root = env.ws(&admin).await;

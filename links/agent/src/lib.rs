@@ -44,6 +44,7 @@
 pub mod cli;
 mod decode;
 pub mod error;
+pub mod flow;
 pub mod llm;
 pub mod store;
 pub mod tools;
@@ -96,6 +97,9 @@ const MAX_ANSWER: usize = 2000;
 const MAX_REVIEW: usize = 600;
 /// Tool result text sent back to the model.
 const MAX_TOOL_RESULT: usize = 16_000;
+/// The bound of a tool that answers in parts ([`flow::MAX_FLOW_PART`] and its first lines). A
+/// longer answer is an error, never a cut: the model would send the rest back as the whole.
+const MAX_PART_RESULT: usize = 50_000;
 /// Most results kept from a streaming action during execution.
 const MAX_INVOKE_RESULTS: usize = 100;
 /// `ask` stream: longest gap between progress items (one LLM call).
@@ -108,13 +112,17 @@ IOT-DSA semantics. Node keys are `wy/<site>/downstream/<link>/<path>`; paths may
 to the site (`downstream/<link>/<path>`). Explore with tree_list, tree_resolve, node_meta and \
 value_get; device models are profiles named `<vendor>:<model>` (profiles tool) whose attr holds \
 the model data. You cannot change anything yourself: call `propose` once per step. A step that \
-changes something is op=set or op=invoke; it is checked and then shown to a human, who approves \
+changes something is op=set, op=invoke or op=deploy; it is checked and then shown to a human, who approves \
 the steps they want. A step left out is skipped, and so is every step that needs it (`after`). \
 Prove the plan with steps that only read: op=wait (a node exists), op=expect (a value), \
 op=sleep. When the task leaves a real choice open, ask the person with `ask_user` before you \
 plan; offer only options you have read in the tree. Propose only what the task needs; read a \
 node's ~meta before you propose a change to it. When a step carries a risk you read in the \
 tree, say it in the step's `warn` and offer its fixes with `suggest` (`step` = its number). \
+A dataflow (`dataflows/<id>`) calculates and acts by itself: \
+to make or change one, read it with flow_get when it exists, read the blocks you use with \
+node_types, check the definition with flow_validate, then propose op=deploy with the whole \
+definition. Say in the summary what the flow reads and what it commands. \
 When the same change fits more nodes you read, offer them with `suggest` and `rows`. When \
 the person asks what is wrong or how something stands, note each node you read that matters \
 with `found` (one per node). A suggestion runs nothing: the person who picks it asks you again. When you are done, answer \
@@ -677,6 +685,22 @@ impl Task {
     }
 }
 
+/// A tool's answer as the model gets it, and whether it is an error.
+fn tool_text(name: &str, r: std::result::Result<Json, String>) -> (String, bool) {
+    let (text, is_error) = match r {
+        Ok(Json::String(s)) => (s, false),
+        Ok(j) => (j.to_string(), false),
+        Err(e) => (e, true),
+    };
+    if is_error || Tool::from_name(name) != Some(Tool::FlowGet) {
+        return (truncate(&text, MAX_TOOL_RESULT), is_error);
+    }
+    match text.len() > MAX_PART_RESULT {
+        true => ("the part is longer than an answer may be".to_owned(), true),
+        false => (text, false),
+    }
+}
+
 fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_owned();
@@ -1163,6 +1187,12 @@ pub fn service_tokens(
         g(format!("wy/{site}/sys/**"), Perm::None),
     ];
     grants.extend(allowed.iter().map(|a| g(format!("{a}/**"), Perm::Write)));
+    let flows = format!("wy/{site}/dataflows");
+    if allowed.iter().any(|a| tools::under(a, &flows)) {
+        // an agent of one flow still reads the block catalog and has its definition checked
+        grants.push(g(format!("{flows}/~act/validate"), Perm::Read));
+        grants.push(g(format!("{flows}/~act/node_types"), Perm::Read));
+    }
     grants.push(g(format!("wy/{site}/pub/**"), Perm::Read));
     SigningTokens::new(key, site)
         .subject(format!("ai:{link}"))
@@ -1412,6 +1442,9 @@ struct Ask {
 #[derive(Args)]
 struct Approve {
     approvals: Option<BTreeMap<String, Value>>,
+    /// For a deploy step, by its number: a token for each command target of the flow
+    /// (`{"<n>": {<target>: <ptok>}}`, ADR 0049, amendment 2026-12-23).
+    proofs: Option<BTreeMap<String, Value>>,
     steps: Option<Steps>,
     plan: Option<String>,
 }
@@ -1726,17 +1759,19 @@ impl Agent {
         };
         let mut toks: Vec<(String, Vec<u8>)> = Vec::new();
         for (k, v) in given {
-            let tok = match v {
-                Value::Bytes(b) => b,
-                Value::Str(s) => wyrm_mcp::check::decode_token(&s)
-                    .map_err(|e| LinkError::invalid_parameter(format!("approvals[{k}]: {e}")))?,
-                _ => {
-                    return Err(LinkError::invalid_parameter(format!(
-                        "approvals[{k}]: base64 text or bytes required"
-                    )))
-                }
-            };
+            let tok = token_of(&format!("approvals[{k}]"), v)?;
             toks.push((k, tok));
+        }
+        let mut proofs: Vec<(String, flow::Proofs)> = Vec::new();
+        for (k, v) in a.proofs.unwrap_or_default() {
+            let by_target = decode::proofs_of_step(&k, v)
+                .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+            let of_step = by_target
+                .into_iter()
+                .map(|(t, v)| Ok((token_of(&format!("proofs[{k}][{t}]"), v)?, t)))
+                .map(|r| r.map(|(tok, t)| (t, tok)))
+                .collect::<Result<flow::Proofs>>()?;
+            proofs.push((k, of_step));
         }
         if toks.is_empty() {
             return Err(LinkError::invalid_parameter(
@@ -1747,6 +1782,23 @@ impl Agent {
         let seen = a.plan;
         let site = sh.ctx.site().to_owned();
         let policy = sh.policy();
+        // A deploy is approved only on the flow the person was shown the change of. The rest
+        // is checked under the lock below; these are read before it.
+        let deploys: Vec<PlanOp> = match sh.lock().tasks.get(id) {
+            Some(t) if t.state == TaskState::AwaitingApproval => toks
+                .iter()
+                .filter_map(|(k, _)| step_named(&t.plan, k).ok())
+                .filter_map(|n| t.plan.get(n - 1))
+                .filter(|op| op.op == tools::OpKind::Deploy)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        for op in &deploys {
+            flow::still_good(&sh.reader, &policy, op)
+                .await
+                .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+        }
         // Check everything before anything changes; a failure keeps the task
         // in awaiting_approval and sends nothing.
         let per_op = {
@@ -1800,6 +1852,20 @@ impl Agent {
                     )));
                 }
             }
+            let mut proofs_of: BTreeMap<usize, flow::Proofs> = BTreeMap::new();
+            for (k, p) in proofs {
+                let n = step_named(&t.plan, &k).map_err(LinkError::invalid_parameter)?;
+                if !by_step.contains_key(&n) {
+                    return Err(LinkError::invalid_parameter(format!(
+                        "proofs[{k}]: step {n} is not approved"
+                    )));
+                }
+                if proofs_of.insert(n, p).is_some() {
+                    return Err(LinkError::invalid_parameter(format!(
+                        "step {n} has proofs twice"
+                    )));
+                }
+            }
             // The steps left out, and those that need one of them, do not run.
             let unapproved: Vec<usize> = (1..=t.plan.len())
                 .filter(|n| needs_token(&t.plan[n - 1]) && !by_step.contains_key(n))
@@ -1826,11 +1892,15 @@ impl Agent {
                     per_op.push(Approval::NotNeeded);
                     continue;
                 };
+                let proofs = proofs_of.remove(&n).unwrap_or_default();
+                let proofs_live = flow::check_proofs(op, &proofs, &site, &sub).map_err(|e| {
+                    LinkError::new(Status::PermissionDenied, format!("step {n}: {e}"))
+                })?;
                 // The plan's arguments were stored at `propose` and run from there. An
                 // approval bound to arguments (claim `args`) must be bound to these: found
                 // here, before anything runs, not at the step.
                 let payload = match token_binds_args(&tok) {
-                    true => Some(op.request_payload().map_err(LinkError::internal)?),
+                    true => Some(op.request_payload(&proofs).map_err(LinkError::internal)?),
                     false => None,
                 };
                 let info = wyrm_mcp::check::precheck_approval(
@@ -1859,15 +1929,15 @@ impl Agent {
                 // one that cannot live that long is refused here, while the person can
                 // still leave the step for a follow-up.
                 let waits = tools::waits_before(&t.plan, n, |k| skip.contains_key(&k));
-                if waits > 0.0 && waits + tools::APPROVAL_MARGIN_S > info.expires_in_s as f64 {
+                let lives = proofs_live.map_or(info.expires_in_s, |s| s.min(info.expires_in_s));
+                if waits > 0.0 && waits + tools::APPROVAL_MARGIN_S > lives as f64 {
                     return Err(LinkError::invalid_parameter(format!(
                         "step {n} may be sent {waits} s after this approval (the waits before \
-                         it), and its approval is good for {} s: leave it out and ask for it \
-                         as a follow-up when this plan is done",
-                        info.expires_in_s
+                         it), and its approval is good for {lives} s: leave it out and ask for it \
+                         as a follow-up when this plan is done"
                     )));
                 }
-                per_op.push(Approval::Token(tok));
+                per_op.push(Approval::Token(Signed { tok, proofs }));
             }
             per_op
         };
@@ -2378,15 +2448,11 @@ async fn plan_loop(
                 &format!("{name}{}", if r.is_err() { " (error)" } else { "" }),
             )
             .await;
-            let (text, is_error) = match r {
-                Ok(Json::String(s)) => (s, false),
-                Ok(j) => (j.to_string(), false),
-                Err(e) => (e, true),
-            };
+            let (text, is_error) = tool_text(name, r);
             results.push(json!({
                 "type": "tool_result",
                 "tool_use_id": tool_id,
-                "content": truncate(&text, MAX_TOOL_RESULT),
+                "content": text,
                 "is_error": is_error,
             }));
         }
@@ -2737,15 +2803,11 @@ async fn review_loop(
                 },
                 None => Err(format!("unknown tool {name:?}")),
             };
-            let (text, is_error) = match r {
-                Ok(Json::String(s)) => (s, false),
-                Ok(j) => (j.to_string(), false),
-                Err(e) => (e, true),
-            };
+            let (text, is_error) = tool_text(name, r);
             results.push(json!({
                 "type": "tool_result",
                 "tool_use_id": tool_id,
-                "content": truncate(&text, MAX_TOOL_RESULT),
+                "content": text,
                 "is_error": is_error,
             }));
         }
@@ -2796,11 +2858,32 @@ async fn decide(sh: &Shared, id: &str, sink: &mut Option<ReplySink>) {
 enum Approval {
     /// The step runs without a human token: with the agent's own key, or it only reads.
     NotNeeded,
-    /// The human token for exactly this step.
-    Token(Vec<u8>),
+    /// What the person signed for exactly this step.
+    Token(Signed),
     /// The step is never sent, and why: the approver left it out, or it needs a step that
     /// was left out.
     Skip(String),
+}
+
+/// A person's approval of one step. Held in memory for the run alone, never in the task
+/// record or a log.
+struct Signed {
+    /// The token of the step's request.
+    tok: Vec<u8>,
+    /// Of a deploy: the person's token for each command target.
+    proofs: flow::Proofs,
+}
+
+/// A token in `approve`: bytes, or base64 text.
+fn token_of(at: &str, v: Value) -> Result<Vec<u8>> {
+    match v {
+        Value::Bytes(b) => Ok(b),
+        Value::Str(s) => wyrm_mcp::check::decode_token(&s)
+            .map_err(|e| LinkError::invalid_parameter(format!("{at}: {e}"))),
+        _ => Err(LinkError::invalid_parameter(format!(
+            "{at}: base64 text or bytes required"
+        ))),
+    }
 }
 
 /// Does an approval carry the `args` claim (spec 04: good for one request body only)?
@@ -2853,7 +2936,7 @@ async fn execute(sh: Arc<Shared>, id: String, approvals: Vec<Approval>) {
                 .await;
                 continue;
             }
-            Approval::Token(tok) => Some(tok),
+            Approval::Token(signed) => Some(signed),
             Approval::NotNeeded => None,
         };
         sh.with_task(&id, |t| t.step = n).await;
@@ -3026,7 +3109,7 @@ async fn run_op(
     policy: &Policy,
     id: &str,
     op: &PlanOp,
-    approval: Option<Vec<u8>>,
+    approval: Option<Signed>,
 ) -> std::result::Result<String, String> {
     if !op.op.changes() {
         return run_proof(sh, policy, id, op).await;
@@ -3035,8 +3118,14 @@ async fn run_op(
     if op.check == tools::Check::AtRun {
         check_at_run(sh, policy, op).await?;
     }
+    if op.op == tools::OpKind::Deploy {
+        flow::still_good(&sh.reader, policy, op).await?;
+    }
+    let mut proofs = flow::Proofs::new();
     let (client, by) = match approval {
-        Some(tok) => {
+        Some(signed) => {
+            let tok = signed.tok;
+            proofs = signed.proofs;
             // Audited as `<human>/ai:<link>`: approved by a person, sent by
             // the agent.
             let origin = wyrm_mcp::check::token_subject(&tok)
@@ -3063,6 +3152,18 @@ async fn run_op(
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(format!("set {} ok ({by})", op.key))
+        }
+        tools::OpKind::Deploy => {
+            let args = wyrm_client::deploy_args(op.payload.clone(), &proofs);
+            client
+                .invoke_one(&policy.flows(), "deploy", args)
+                .await
+                .map_err(|e| e.to_string())?;
+            let version = decode::def_head(&op.payload)
+                .map_err(|e| e.to_string())?
+                .version
+                .unwrap_or_default();
+            Ok(format!("deployed {} version {version} ({by})", op.node))
         }
         _ => {
             let action = op.action.as_deref().unwrap_or_default();
