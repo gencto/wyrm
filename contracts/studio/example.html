@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Line temperatures</title>
+<script type="application/json" id="wyrm-artifact">
+{
+  "title": "Line temperatures",
+  "reads": ["wy/demo/downstream/mock", "wy/demo/downstream/mock/**"],
+  "writes": ["wy/demo/downstream/mock/**"]
+}
+</script>
+<style>
+  :root { --ground: #f6f4f1; --card: #fff; --text: #211d1a; --quiet: #6d655e; --line: #dcd6d0; --mark: #b4501e; --bad: #b3261e; }
+  :root[data-theme=dark] { --ground: #161412; --card: #1f1c19; --text: #ece7e2; --quiet: #a2988f; --line: #37322d; --mark: #f08a4b; --bad: #ff8a80; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--ground); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  h1 { margin: 0 0 12px; font-size: 18px; }
+  main { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  button, input { font: inherit; color: inherit; }
+  .card { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: left; cursor: pointer; }
+  .card[aria-pressed=true] { border-color: var(--mark); }
+  .name { color: var(--quiet); }
+  .value { font-size: 26px; font-variant-numeric: tabular-nums; }
+  .value small { font-size: 14px; color: var(--quiet); }
+  .off .value { color: var(--bad); }
+  section { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  svg { display: block; width: 100%; height: 140px; }
+  polyline { fill: none; stroke: var(--mark); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  #write { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  input { width: 110px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+  #write[hidden] { display: none; }
+  #write button { padding: 6px 14px; border: 0; border-radius: 6px; background: var(--mark); color: var(--ground); cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Line temperatures</h1>
+<main id="cards"></main>
+<section>
+  <div class="name" id="picked">Pick a point</div>
+  <svg id="trend" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline id="line"></polyline></svg>
+  <div id="write">
+    <input id="next" inputmode="decimal" aria-label="New value" placeholder="New value">
+    <button id="send">Set</button>
+    <span class="name" id="said" role="status"></span>
+  </div>
+</section>
+<script>
+const root = 'wy/demo/downstream/mock';
+const at = (id) => document.getElementById(id);
+const cards = new Map();
+const samples = new Map();
+let picked = null;
+let follow = () => {};
+
+const shown = ({v, unit, decimals, error}) =>
+  error ? [error, ''] : typeof v === 'number' ? [v.toFixed(decimals ?? 1), unit ?? ''] : [v ?? '–', ''];
+
+function card(child) {
+  const el = document.createElement('button');
+  const name = document.createElement('div');
+  const value = document.createElement('div');
+  el.className = 'card';
+  name.className = 'name';
+  value.className = 'value';
+  name.textContent = child.display ?? child.name;   // names come from devices: never innerHTML
+  el.append(name, value);
+  el.onclick = () => pick(child);
+  return {el, value};
+}
+
+function draw() {
+  const rows = samples.get(picked?.key) ?? [];
+  const vs = rows.map((r) => r.v);
+  const lo = Math.min(...vs), hi = Math.max(...vs);
+  const t0 = rows[0]?.t, t1 = rows.at(-1)?.t;
+  at('line').setAttribute('points', rows.length < 2 ? '' : rows.map((r) =>
+    `${(100 * (r.t - t0)) / (t1 - t0 || 1)},${95 - (90 * (r.v - lo)) / (hi - lo || 1)}`).join(' '));
+}
+
+function keep(key, t, v) {
+  if (typeof v !== 'number') return;
+  const rows = samples.get(key) ?? [];
+  samples.set(key, rows);
+  if (rows.at(-1)?.t >= t) return;
+  rows.push({t, v});
+  if (rows.length > 600) rows.shift();
+  if (key === picked?.key) draw();
+}
+
+async function pick(child) {
+  picked = child;
+  cards.forEach((c, key) => c.el.setAttribute('aria-pressed', key === child.key));
+  at('picked').textContent = child.display ?? child.name;
+  at('write').hidden = !child.writable;
+  at('said').textContent = '';
+  draw();
+  try {
+    const past = await wyrm.history(child.key, {range: '1h', rollup: 'avg', interval: '10s'});
+    const live = samples.get(child.key) ?? [];
+    const old = past.filter((r) => typeof r.v === 'number' && !(r.t >= live[0]?.t));
+    samples.set(child.key, [...old, ...live].slice(-600));
+    draw();
+  } catch (_) { /* no history of this point: the line grows from now on */ }
+}
+
+wyrm.list(root, (children, error) => {
+  const points = children.filter((c) => !c.node && c.type === 'number');
+  if (points.length === cards.size && points.every((c) => cards.has(c.key))) return;
+  follow();
+  cards.clear();
+  points.forEach((c) => cards.set(c.key, card(c)));
+  at('cards').replaceChildren(...[...cards.values()].map((c) => c.el));
+  at('picked').textContent = error ? `The link does not answer: ${error}` : 'Pick a point';
+  if (!points.length) return;
+  follow = wyrm.subscribe([...cards.keys()], (key, value) => {
+    const c = cards.get(key);
+    if (!c) return;
+    const [text, unit] = shown(value);
+    const small = document.createElement('small');
+    small.textContent = ` ${unit}`;
+    c.value.replaceChildren(text, small);
+    c.el.classList.toggle('off', value.q !== 'good');
+    c.el.title = value.q;
+    keep(key, value.t, value.v);
+  });
+  pick(points[0]);
+});
+
+async function send() {
+  const value = Number(at('next').value.replace(',', '.'));
+  if (!picked || at('next').value.trim() === '' || Number.isNaN(value)) return;
+  at('said').textContent = 'Waiting for your answer…';
+  try {
+    await wyrm.set(picked.key, value);
+    at('said').textContent = 'Set';
+  } catch (err) {
+    at('said').textContent = {writes_off: 'This page may not set values', declined: 'Not set'}[err.code] ?? `Not set: ${err.code}`;
+  }
+}
+at('send').onclick = send;
+at('next').onkeydown = (e) => { if (e.key === 'Enter') send(); };
+</script>
+</body>
+</html>

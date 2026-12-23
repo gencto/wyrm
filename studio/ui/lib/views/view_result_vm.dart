@@ -54,3 +54,16 @@ final class ViewNoPageVm extends ViewResultVm {
   @override
   List<Object?> get props => [page];
 }
+
+/// `wyrm.open` gave [page] a parameter it does not take.
+final class ViewBadParamVm extends ViewResultVm {
+  const ViewBadParamVm({required this.page});
+
+  final String page;
+
+  @override
+  String get text => S.current.viewsResultBadParam(page);
+
+  @override
+  List<Object?> get props => [page];
+}

@@ -2,6 +2,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/view_action_kind.dart';
 import 'package:models/view_result.dart';
+import 'package:wyrm_client/wyrm_client.dart' show Value;
 
 import '../../../wyrm/calls.dart';
 import '../../../wyrm/decode/view_command.dart';
@@ -23,6 +24,9 @@ class RunViewAction extends Action with WaitingAction, NonReentrant {
   /// The event's context as genui hands it over, read once in [reduce]
   /// ([viewCommandOf]).
   final Map<String, Object?> context;
+
+  /// The rows a `wyrm.invoke` answered, once it is done.
+  List<Value> answer = const [];
 
   @override
   Action again() => RunViewAction(name, context);
@@ -68,6 +72,7 @@ class RunViewAction extends Action with WaitingAction, NonReentrant {
         for (final r in rows) {
           requireSuccess(r, key, action);
         }
+        answer = rows;
         return state.copyWith.views(
           result: ViewResult.ran(
             key: key,

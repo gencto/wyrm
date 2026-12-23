@@ -69,6 +69,8 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 4. The viewer of ADR 0057: the same page in a sandboxed iframe.
 5. *Import page*; the loopback page endpoint of Studio's server with its token and the draft to accept; the bridge in `wyrm-mcp`'s `spec`; the skill.
 
+Built (2026-12-23): 2, 4 and the parts of 3 and 5 that need no web view (kind `html`, the part `Artifact`, Checks, *Import page*, `spec` sections `bridge` and `example`, the skill `wyrm-page`); design `studio/docs/design/specs/artifacts.md`. On a computer the place says that it is not available there until the web view is built.
+
 ## Consequences
 
 - Claude can give a project a page the catalog cannot draw, in minutes, without a release of Studio.
@@ -274,6 +276,20 @@ Replaces "Steps" 2–5. A part touches only the files it names, so parts of one 
 | 2 | **H. Draft tools of the MCP server**, the skill `wyrm-views` | `business/lib/wyrm/mcp/tools/`, `.claude/skills/` | needs A, E |
 | 3 | **I. The viewer in a browser** (iframe, the switch `artifactsInBrowser` and the card without it), `gateway.artifacts.writes` in `/api/info` | the web side of `ui/lib/artifacts/`, `app/lib/viewer_main.dart`, `crates/wyrmd` config, `http.rs` | needs B, F |
 | 3 | **J. Live run**: chat and Claude Code make a page, an artifact and a flow on the stand | none | the owner sees it |
+
+## Amendment 4 (2026-12-23): the permission to write is of the bytes
+
+`allowWrites` of an artifact (a page of kind `html`, a part `Artifact`) is not `true` but the SHA-256 (hex) of the file it was given for. The host compares it with the file it puts into the frame; so do the checks and the session made for a browser (ADR 0078).
+
+- Other bytes under the same name have no permission, however they came: an import, an accepted draft, a replaced or hand-edited project. A person switches it on again. The bytes a person allowed have it, also when *Undo* brings them back with their manifest.
+- `true`, a hash of other bytes, or a file that is not there: every write is refused, nobody is asked.
+- *Import page* and a part that names another file clear it. A draft (amendment 2) that changes an artifact, its `writes` included, must clear it too: the hash is of the file, not of the patterns beside it.
+- The hash says for which file, not who gave it: the author of a file knows its hash. So a text from outside brings none. The pasted document or manifest of the lab and the page of a draft lose `allowWrites` when they are read; a pasted manifest takes it back from every part, for it also says what a page's parameters may be.
+- A name that a page or a part still refers to is taken, whether its file is there or not.
+
+**Parameters.** `{name}` in `reads` and `writes` is filled only with a plain key (no wildcard, no `~`/`@` segment, no `.`, `..` or empty one) under the node the page declares for that parameter. With any other value the pattern stays as written and allows nothing, and the page does not open (`wyrm.open`, a menu link).
+
+**Wildcards.** `*` and `**` never stand for a segment that begins with `~` or `@`. A pattern of `writes` allows an action either by naming its node, or by ending in `~act/<action>`, that action only.
 
 ## Open
 

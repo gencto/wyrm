@@ -109,6 +109,7 @@ pub(super) fn open_gateway(
         gc.devices = d.policy()?;
     }
     gc.sign_in = g.sign_in_config()?;
+    gc.artifact_writes = g.artifacts.writes;
     gc.info = wyrm_gateway::InfoConfig {
         ca: gateway_ca(cfg),
         pair: announce::pair_of(cfg),

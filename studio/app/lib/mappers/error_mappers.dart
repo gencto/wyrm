@@ -184,6 +184,7 @@ extension StudioDeedUi on StudioDeed {
     StudioDeed.registerViewer => ErrorDeed.registerViewer,
     StudioDeed.changeViewer => ErrorDeed.changeViewer,
     StudioDeed.openInBrowser => ErrorDeed.openInBrowser,
+    StudioDeed.importPage => ErrorDeed.importPage,
   };
 }
 
@@ -236,6 +237,11 @@ extension ErrorHintVmOf on ErrorHint {
     ErrorHintViewerTooMany() => const .tag(.viewerTooMany),
     ErrorHintViewReadsNothing() => const .tag(.viewReadsNothing),
     ErrorHintViewSessionOnly() => const .tag(.viewSessionOnly),
+    ErrorHintPageEmpty() => const .tag(.pageEmpty),
+    ErrorHintPageTooLarge() => const .tag(.pageTooLarge),
+    ErrorHintPageNoText() => const .tag(.pageNoText),
+    ErrorHintPageForbidden() => const .tag(.pageForbidden),
+    ErrorHintProjectFull() => const .tag(.projectFull),
     ErrorHintViewTooManyKeys(:final count, :final most) => .viewTooManyKeys(
       count,
       most,

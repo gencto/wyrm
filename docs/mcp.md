@@ -5,7 +5,7 @@ For Claude Desktop, use the gateway mode instead: one extension file, a gateway 
 `tools/wyrm-mcp` is an MCP server over `wyrm-client` (stdio; streamable HTTP on loopback with `--http`). It signs requests as `ai:<agent-name>` with at most `write`; without `--key` it is read-only.
 
 ## Tools
-`tree_list`, `tree_resolve`, `node_meta` (`expand` applies profiles), `value_get`, `node_set`, `action_invoke`, `profiles`, `flow_get`, `flow_validate`, `flow_apply`, `link_status`, `spec`; resources `wy://spec/<file>`.
+`tree_list`, `tree_resolve`, `node_meta` (`expand` applies profiles), `value_get`, `node_set`, `action_invoke`, `profiles`, `flow_get`, `flow_validate`, `flow_apply`, `link_status`, `spec` (the normative spec, and as `bridge` and `example` how to write an HTML page for a view of Studio, ADR 0058); resources `wy://spec/<file>`.
 
 - `node_set`, `action_invoke` and `flow_apply` default to `dry_run: true`: they validate against `~meta` (type, enum, bounds, action schema, level) and return what would be sent.
 - Config-level operations (`writable = config`, action level `config`, anything under `sys/**`, flow deploys) need `approval`: a base64 `ptok` minted by a human for exactly that key **and exactly those arguments** (≤ 15 min, subject not `ai:`). It is sent instead of the service token, so the link checks the human's rights. `flow_apply` also needs one proof per command target from the same human (ADR 0008).

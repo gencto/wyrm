@@ -6,6 +6,7 @@ import 'package:business/redux/link_install/actions/choose_install_source_action
 import 'package:business/redux/link_install/actions/continue_install_action.dart';
 import 'package:business/redux/link_install/actions/set_source_action.dart';
 import 'package:business/redux/link_install/actions/set_step_action.dart';
+import 'package:business/redux/view_editor/actions/import_view_page_action.dart';
 import 'package:models/install_path.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
@@ -163,6 +164,26 @@ class PickLinkBackupAction extends Action {
     dispatchSync(
       SetSourceAction(InstallSource.backup(fileName: f.name, size: f.size)),
     );
+    return null;
+  }
+}
+
+/// *+ HTML file…* of the views builder (ADR 0058): an HTML file is picked
+/// and taken into the draft. Nothing when the user leaves the dialog.
+class PickViewPageFileAction extends Action {
+  @override
+  Future<AppState?> reduce() async {
+    final f = await pickFile(extensions: const ['html', 'htm']);
+    if (f == null) {
+      return null;
+    }
+    try {
+      await dispatchAndWait(
+        ImportViewPageAction(name: f.name, size: f.size, read: f.read),
+      );
+    } finally {
+      await f.close();
+    }
     return null;
   }
 }

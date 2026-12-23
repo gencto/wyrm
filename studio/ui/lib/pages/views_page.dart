@@ -184,6 +184,7 @@ final class ViewProjectRowVm extends Equatable {
     this.style,
     this.versions = const [],
     this.writes = false,
+    this.artifactsInBrowser = false,
     this.link,
   });
 
@@ -221,6 +222,9 @@ final class ViewProjectRowVm extends Equatable {
   /// The view may set values and run actions; off: it only shows.
   final bool writes;
 
+  /// Its HTML pages are drawn in a browser too.
+  final bool artifactsInBrowser;
+
   @override
   List<Object?> get props => [
     id,
@@ -237,6 +241,7 @@ final class ViewProjectRowVm extends Equatable {
     style,
     versions,
     writes,
+    artifactsInBrowser,
     link,
   ];
 }

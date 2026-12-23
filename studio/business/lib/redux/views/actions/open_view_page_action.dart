@@ -9,7 +9,8 @@ import '../../common/action.dart';
 import 'sync_view_action.dart';
 
 /// `wyrm.open {page, params}` and a tap in the menu: opens [page] of the
-/// project with [params] (full keys). From the menu ([root]) the back
+/// project with [params]: full keys, each under the node the page declares
+/// for it, else nothing opens. From the menu ([root]) the back
 /// stack starts again; from a page it grows by one.
 class OpenViewPageAction extends Action with SyncsView {
   OpenViewPageAction(this.page, {this.params = const {}, this.root = false});
@@ -31,8 +32,12 @@ class OpenViewPageAction extends Action with SyncsView {
   @override
   AppState? reduce() {
     final project = viewNow(state.views).project;
-    if (project == null || project.page(page) == null) {
+    final def = project?.page(page);
+    if (project == null || def == null) {
       return state.copyWith.views(result: ViewResult.noPage(page: page));
+    }
+    if (def.safeParams(params).length != params.length) {
+      return state.copyWith.views(result: ViewResult.badParam(page: page));
     }
     final place = ViewPlace(page: page, params: params.lock);
     final home = ViewPlace(page: project.home);

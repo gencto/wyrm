@@ -168,4 +168,19 @@ sealed class ErrorHint with _$ErrorHint {
   /// A session for one view asked for what only a log-in opens (ADR 0078,
   /// `viewer_session`).
   const factory ErrorHint.viewSessionOnly() = ErrorHintViewSessionOnly;
+
+  /// An HTML file for a view that holds nothing.
+  const factory ErrorHint.pageEmpty() = ErrorHintPageEmpty;
+
+  /// An HTML file larger than a view's page may be.
+  const factory ErrorHint.pageTooLarge() = ErrorHintPageTooLarge;
+
+  /// An HTML file that is not UTF-8 text.
+  const factory ErrorHint.pageNoText() = ErrorHintPageNoText;
+
+  /// An HTML file that names WebRTC or holds a frame (ADR 0058).
+  const factory ErrorHint.pageForbidden() = ErrorHintPageForbidden;
+
+  /// The files of a view's project would be larger than they may.
+  const factory ErrorHint.projectFull() = ErrorHintProjectFull;
 }

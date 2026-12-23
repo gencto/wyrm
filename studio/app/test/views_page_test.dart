@@ -165,12 +165,15 @@ void main() {
       find.byKey(const ValueKey('new-view-groups')),
       'OT-Engineers, Operators',
     );
-    await tapShown(tester, find.byType(AppSwitch));
+    // the second one lets a browser draw its HTML pages
+    expect(find.byType(AppSwitch), findsNWidgets(2));
+    await tapShown(tester, find.byType(AppSwitch).first);
     await tester.pump();
     await tapShown(tester, find.text('Save'));
     await tester.pumpAndSettle();
 
     final p = store.state.views.projects.single;
+    expect(p.artifactsInBrowser, isFalse);
     expect(p.description, 'North\nstation');
     expect(p.groups, ['OT-Engineers', 'Operators']);
     expect(p.writes, isTrue);

@@ -595,7 +595,7 @@ void main() {
         expect(headers.value('x-frame-options'), 'DENY', reason: path);
         expect(
           headers.value('content-security-policy'),
-          "frame-ancestors 'none'",
+          "frame-ancestors 'none'; frame-src 'none'",
           reason: path,
         );
       }

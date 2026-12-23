@@ -6,6 +6,7 @@ import 'package:models/view_project_content.dart';
 import '../../../wyrm/decode/view_schema.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import 'site_writes.dart';
 import 'sync_view_action.dart';
 
 /// Shows a kept project in a preview window (docs/studio.md §7.9): its
@@ -13,12 +14,13 @@ import 'sync_view_action.dart';
 /// read, and the bridge follows its home page. [catalog] is the catalog's
 /// schemas, as the catalog in `ui` writes them; the viewer's grants decide
 /// which pages the menu shows.
-class ShowViewProjectAction extends Action with SyncsView {
+class ShowViewProjectAction extends Action with SyncsView, ReadsSiteWrites {
   ShowViewProjectAction(
     this.project, {
     required this.catalog,
     this.writes = false,
     this.inStudio = false,
+    this.servedInBrowser = false,
   });
 
   final ViewProjectContent project;
@@ -30,9 +32,14 @@ class ShowViewProjectAction extends Action with SyncsView {
   /// It runs inside Studio (*Open* in Views), not in a preview window.
   final bool inStudio;
 
+  /// The server that sent it says its HTML pages may be drawn in a browser.
+  /// Of a project Studio keeps, its own switch decides.
+  final bool servedInBrowser;
+
   @override
   Future<AppState?> reduce() async {
     final me = await deps.session?.identity();
+    final site = await siteWritesFor(project.docs);
     // The project's frame shows the time from the first frame on.
     final shown = state
         .copyWith(clock: state.clock.copyWith(now: deps.clock()))
@@ -50,6 +57,8 @@ class ShowViewProjectAction extends Action with SyncsView {
           ].lock,
           project: true,
           readOnly: !writes,
+          artifactWrites: site,
+          servedInBrowser: servedInBrowser,
           running: inStudio,
           editing: null,
           open: true,

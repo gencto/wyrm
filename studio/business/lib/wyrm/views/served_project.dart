@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:models/view_project_content.dart';
 import 'package:wyrm_client/wyrm_client.dart' show platformNet;
 
+import '../artifacts/artifact_rules.dart';
 import '../decode/preview_handoff.dart';
 
 /// The path Studio's viewer server serves the published project [id] at
@@ -11,18 +12,40 @@ String servedProjectPath(String id) =>
     '/viewer/api/projects/${Uri.encodeComponent(id)}';
 
 /// What the viewer server answers for a project: [projectWireOf] as JSON,
-/// with whether the project may set values and run actions.
-String servedProjectText(ViewProjectContent project, {required bool writes}) =>
-    jsonEncode({...projectWireOf(project), 'writes': writes});
+/// with whether the project may set values and run actions, and whether its
+/// HTML pages (ADR 0058) are drawn in a browser: when they are not, their
+/// files are not sent.
+String servedProjectText(
+  ViewProjectContent project, {
+  required bool writes,
+  required bool artifacts,
+}) => jsonEncode({
+  ...projectWireOf(
+    artifacts
+        ? project
+        : project.copyWith(
+            docs: project.docs.removeWhere((file, _) => isArtifactFile(file)),
+          ),
+  ),
+  'writes': writes,
+  'artifacts': artifacts,
+});
 
 /// A published project as the viewer got it.
 final class ServedView {
-  const ServedView({required this.project, required this.writes});
+  const ServedView({
+    required this.project,
+    required this.writes,
+    this.artifacts = false,
+  });
 
   final ViewProjectContent project;
 
   /// The project may set values and run actions; off: it only shows.
   final bool writes;
+
+  /// Its HTML pages are drawn in a browser.
+  final bool artifacts;
 }
 
 /// The published project [id] from Studio's viewer server at [base], for
@@ -61,5 +84,9 @@ ServedView? servedViewOf(String text) {
   if (project == null || wire is! Map<String, Object?>) {
     return null;
   }
-  return ServedView(project: project, writes: wire['writes'] == true);
+  return ServedView(
+    project: project,
+    writes: wire['writes'] == true,
+    artifacts: wire['artifacts'] == true,
+  );
 }

@@ -1,12 +1,15 @@
 import 'package:business/redux/app_state.dart';
+import 'package:business/wyrm/artifacts/artifact_page.dart';
 import 'package:business/wyrm/decode/view_action_form.dart';
 import 'package:business/wyrm/decode/view_draft.dart';
 import 'package:business/wyrm/decode/view_props.dart';
 import 'package:business/wyrm/decode/view_rules_form.dart';
 import 'package:business/wyrm/views/view_editor.dart';
 import 'package:models/view_action_kind.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_compare.dart';
 import 'package:models/view_part_state.dart';
+import 'package:ui/artifacts/artifact_declaration.dart';
 import 'package:ui/charts/trend.dart';
 import 'package:ui/pages/view_editor_page.dart';
 
@@ -53,6 +56,7 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
           elements: p.elements,
           grid: p.root == 'Grid',
           home: p.home,
+          html: p.html,
           params: [
             for (final MapEntry(:key, :value) in p.params.entries)
               EditorParamVm(key, value),
@@ -138,8 +142,34 @@ ViewEditorVm viewEditorVmOf(Selectors r, {required TrendFormat format}) {
     canUndo: e.canUndo,
     canRedo: e.canRedo,
     reads: draft != null,
+    stageFile: e.stageArtifact?.file,
+    artifact: switch (e.artifact) {
+      null => null,
+      final a => ArtifactDeclarationVm(
+        file: a.file,
+        reads: a.reads.unlockView,
+        writes: a.writes.unlockView,
+        queries: a.queries.unlockView,
+        allow: _allowOf(a, e.file(a.file), site: r.views.artifactWrites),
+      ),
+    },
   );
 }
+
+/// Where the permission of [a], whose file is [html], stands on a site
+/// whose switch is [site].
+ArtifactAllow _allowOf(ViewArtifact a, String? html, {bool? site}) =>
+    site == false
+    ? .forbidden
+    : html == null
+    ? .noFile
+    : a.writes.isEmpty
+    ? .noWrites
+    : a.allowWrites == null
+    ? .off
+    : artifactMayWrite(a, html)
+    ? .on
+    : .changed;
 
 /// What an act of *Menu* does to the draft.
 extension EditorMenuEdit on EditorMenuAct {
