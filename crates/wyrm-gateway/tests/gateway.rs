@@ -1967,12 +1967,13 @@ async fn spawn_engine(env: &Env, dir: &str) -> LinkHandle<wyrm_flow::Engine> {
     let root = format!("wy/{SITE}/dataflows");
     let mut lc = LinkConfig::new(SITE, "dataflows");
     lc.admin_keys = vec![env.gw.verifying_key()];
-    lc.limited_keys = vec![wyrm_link_sdk::LimitedKey {
-        key: ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED).verifying_key(),
-        cap: Perm::Read,
-        scopes: vec![root.clone()],
-        subject: wyrm_link_sdk::Subject::Is("ai:agent".into()),
-    }];
+    let agent = ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED).verifying_key();
+    lc.limited_keys = Vec::from_iter(wyrm_link_sdk::agent::flow_key(
+        agent,
+        SITE,
+        "agent",
+        &["dataflows".into()],
+    ));
     lc.root = Some(root);
     wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
         env.session.clone(),

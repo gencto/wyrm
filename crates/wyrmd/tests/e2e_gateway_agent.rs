@@ -949,10 +949,10 @@ async fn a_restored_agent_link_with_another_base_drops_the_key() {
     env.stop().await;
 }
 
-/// ADR 0049, amendment 2026-12-23: the flow engine trusts the key of an agent whose prefixes
-/// reach a flow at `read` alone: the agent reads the block catalog and has a definition
-/// checked, and changes no flow with its own key. The key of an agent without such a prefix
-/// reads nothing there.
+/// ADR 0049, amendment 3: the flow engine trusts the key of an agent at `read` on the flows
+/// of its own prefixes, with the block catalog and the check of a definition. It reads no
+/// other flow and no library block, and changes no flow. The key of an agent without such a
+/// prefix reads nothing there.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_key_reads_flows_and_changes_none() {
     use wyrm_core::{Perm, Status};
@@ -982,16 +982,18 @@ async fn an_agent_key_reads_flows_and_changes_none() {
             ))
             .with_timeout(Duration::from_secs(10))
     };
-    let demo = Value::Map(BTreeMap::from([
-        ("id".to_owned(), Value::from("demo")),
-        ("version".to_owned(), Value::UInt(1)),
-        (
-            "nodes".to_owned(),
-            args_map(&[("n", args_map(&[("type", "now".into())]))]),
-        ),
-        ("edges".to_owned(), Value::Array(Vec::new())),
-    ]));
-    let def = args_map(&[("def", demo)]);
+    let flow_of = |id: &str| {
+        Value::Map(BTreeMap::from([
+            ("id".to_owned(), Value::from(id)),
+            ("version".to_owned(), Value::UInt(1)),
+            (
+                "nodes".to_owned(),
+                args_map(&[("n", args_map(&[("type", "now".into())]))]),
+            ),
+            ("edges".to_owned(), Value::Array(Vec::new())),
+        ]))
+    };
+    let def = args_map(&[("def", flow_of("demo"))]);
     let ai = as_agent("ai");
     eventually("the engine answers the agent", 20, || async {
         ai.invoke_one(&flows, "node_types", args_map(&[]))
@@ -1021,7 +1023,10 @@ async fn an_agent_key_reads_flows_and_changes_none() {
     ));
     // an administrator deploys it; the agent stops nothing
     let admin = env.client().await;
-    admin.invoke_one(&flows, "deploy", def).await.unwrap();
+    admin
+        .invoke_one(&flows, "deploy", def.clone())
+        .await
+        .unwrap();
     let flow = format!("{flows}/demo");
     assert!(refused(
         ai.invoke_one(&flow, "stop", args_map(&[]))
@@ -1031,6 +1036,36 @@ async fn an_agent_key_reads_flows_and_changes_none() {
     ai.invoke_one(&flow, "history", args_map(&[]))
         .await
         .unwrap();
+    // of another flow, and of the engine beyond the catalog and the check: nothing
+    let other = args_map(&[("def", flow_of("other"))]);
+    admin
+        .invoke_one(&flows, "deploy", other.clone())
+        .await
+        .unwrap();
+    let ro = as_agent("ro");
+    let beyond = [
+        (format!("{flows}/other"), "history", args_map(&[])),
+        (format!("{flows}/other"), "watch", args_map(&[])),
+        (format!("{flows}/other"), "ports", args_map(&[])),
+        (flows.clone(), "preview", other),
+        (flows.clone(), "list_blocks", args_map(&[])),
+        (
+            flows.clone(),
+            "get_block",
+            args_map(&[("name", "b".into())]),
+        ),
+    ];
+    for (node, action, args) in beyond {
+        for who in [&ai, &ro] {
+            let e = who.invoke_one(&node, action, args.clone()).await;
+            assert!(refused(e.unwrap_err()), "{node} {action}");
+        }
+    }
+    // the agent without a flow prefix has nothing here
+    for (node, action) in [(&flow, "history"), (&flows, "validate")] {
+        let e = ro.invoke_one(node, action, def.clone()).await;
+        assert!(refused(e.unwrap_err()), "{node} {action}");
+    }
     env.stop().await;
 }
 

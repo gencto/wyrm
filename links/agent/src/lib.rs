@@ -1157,6 +1157,8 @@ fn task_meta() -> NodeMeta {
 fn full_prefixes(site: &str, prefixes: &[String]) -> Vec<String> {
     prefixes
         .iter()
+        // a blank entry is no prefix, never the whole site
+        .filter(|a| !a.trim().trim_matches('/').is_empty())
         .filter_map(|a| match tools::node_key(site, a) {
             Ok(k) => Some(k),
             Err(e) => {
@@ -1171,6 +1173,8 @@ fn full_prefixes(site: &str, prefixes: &[String]) -> Vec<String> {
 /// grants scoped to what the agent may touch. First matching grant wins at
 /// the responder, so the denials come first:
 /// - its own subtree and `sys/**`: `none`;
+/// - the flows of the allowed prefixes, with the engine's catalog and check: `read`
+///   ([`wyrm_link_sdk::agent::flow_scopes`], as the flow engine trusts the key);
 /// - each allowed prefix (`<prefix>/**`): `write`;
 /// - `pub/**` (profiles, device-model catalog): `read`.
 ///
@@ -1187,13 +1191,10 @@ pub fn service_tokens(
         g(format!("wy/{site}/downstream/{link}/**"), Perm::None),
         g(format!("wy/{site}/sys/**"), Perm::None),
     ];
+    // the flows: what the engine trusts the key with, from the same function
+    let flows = wyrm_link_sdk::agent::flow_scopes(site, allowed);
+    grants.extend(flows.iter().map(|s| g(format!("{s}/**"), Perm::Read)));
     grants.extend(allowed.iter().map(|a| g(format!("{a}/**"), Perm::Write)));
-    let flows = format!("wy/{site}/dataflows");
-    if allowed.iter().any(|a| tools::under(a, &flows)) {
-        // an agent of one flow still reads the block catalog and has its definition checked
-        grants.push(g(format!("{flows}/~act/validate"), Perm::Read));
-        grants.push(g(format!("{flows}/~act/node_types"), Perm::Read));
-    }
     grants.push(g(format!("wy/{site}/pub/**"), Perm::Read));
     SigningTokens::new(key, site)
         .subject(format!("ai:{link}"))
@@ -3206,6 +3207,34 @@ mod tests {
     /// What `approve` says of itself is what its callers send: a client that checks
     /// arguments against `~meta` takes the form of a gateway user and the form of a caller
     /// with its own key (review of ADR 0049: `approvals` was required, `steps` unknown).
+    /// The broker reads `allowed_prefixes` as they are written, the link as full keys: the
+    /// same flows come of both.
+    #[test]
+    fn the_flows_of_a_prefix_are_the_same_for_the_broker_and_the_link() {
+        for p in [
+            "dataflows",
+            "/dataflows/a/",
+            " wy/s/dataflows/a",
+            "wy/s",
+            "",
+            "/",
+            "wy",
+            "wy/t/dataflows/a",
+            "dataflows/*",
+            "dataflows/a/~act",
+            "dataflows//a",
+            "downstream/m",
+            "dataflowsx",
+        ] {
+            let raw = [p.to_owned()];
+            assert_eq!(
+                wyrm_link_sdk::agent::flow_scopes("s", &raw),
+                wyrm_link_sdk::agent::flow_scopes("s", &full_prefixes("s", &raw)),
+                "{p:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_meta_of_approve_takes_both_forms() {
         let meta = task_meta();

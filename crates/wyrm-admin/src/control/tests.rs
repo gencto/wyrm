@@ -342,28 +342,6 @@ fn agent_api_key_ref_is_not_the_signing_key() {
     assert!(super::agent_keys_to_drop(&p("k", "a"), &p("k", "b")).is_empty());
 }
 
-/// ADR 0049, amendment 2026-12-23: the flow engine trusts an agent's key only where its
-/// prefixes reach a flow of this site.
-#[test]
-fn an_agent_reaches_flows_by_its_prefixes() {
-    for (prefix, reaches) in [
-        ("dataflows", true),
-        ("wy/s/dataflows/", true),
-        ("dataflows/shed", true),
-        ("wy/s", true),
-        ("wy/s/downstream/mock", false),
-        ("dataflowsx", false),
-        ("wy/t/dataflows", false),
-        ("", false),
-    ] {
-        assert_eq!(
-            super::agent::reaches_flows("s", prefix),
-            reaches,
-            "{prefix}"
-        );
-    }
-}
-
 /// The token check of `hello` is not run on the worker of its caller: on a runtime of
 /// one thread another task goes on while a token is checked. And what changed during
 /// the check counts: a link removed meanwhile is refused.

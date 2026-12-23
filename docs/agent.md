@@ -128,8 +128,10 @@ The model can make a dataflow or change one. Add `dataflows/<id>` (or `dataflows
    you have no right to a target, the whole call is refused and names it.
 5. The link deploys the flow as the next version.
 
-- A `deploy` step needs a person in every approval mode. The agent's key reads flows; it
-  changes none.
+- A `deploy` step needs a person in every approval mode. The agent's key reads the flows of
+  `allowed_prefixes` and no other; it changes none.
+- With `dataflows/<id>` the agent can make that flow and read it afterwards. To let it make
+  flows under any name, allow `dataflows`: then it reads all of them.
 - A flow that changed since the model read it is not replaced. The step is refused, and you ask
   for a new plan.
 - A flow that commands another site is refused. Deploy it in the flow editor.

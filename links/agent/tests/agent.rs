@@ -132,19 +132,22 @@ async fn spawn_agent(
     .unwrap()
 }
 
-/// The flow engine as the broker starts it: the human's key is trusted whole, the agent's at
-/// `read` on `dataflows` and as no proof key (`Control::agent_flow_keys`).
-async fn spawn_engine(session: &zenoh::Session, dir: &str) -> LinkHandle<wyrm_flow::Engine> {
+/// The flow engine as the broker starts it: the human's key is trusted whole, the agent's as
+/// its `prefixes` say and as no proof key (`Control::agent_flow_keys`).
+async fn spawn_engine(
+    session: &zenoh::Session,
+    dir: &str,
+    prefixes: &[&str],
+) -> LinkHandle<wyrm_flow::Engine> {
     let host = wyrm_flow::FlowHost::open(&temp_dir(dir), b"flow-test-hmac-key", SITE).unwrap();
     let root = format!("wy/{SITE}/dataflows");
     let mut lc = LinkConfig::new(SITE, "dataflows");
     lc.admin_keys = vec![test_key().verifying_key()];
-    lc.limited_keys = vec![wyrm_link_sdk::LimitedKey {
-        key: ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED).verifying_key(),
-        cap: Perm::Read,
-        scopes: vec![root.clone()],
-        subject: wyrm_link_sdk::Subject::Is("ai:agent".into()),
-    }];
+    let agent = ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED).verifying_key();
+    let prefixes: Vec<String> = prefixes.iter().map(|&p| p.to_owned()).collect();
+    lc.limited_keys = Vec::from_iter(wyrm_link_sdk::agent::flow_key(
+        agent, SITE, "agent", &prefixes,
+    ));
     lc.root = Some(root);
     wyrm_link_sdk::spawn::<wyrm_flow::Engine>(
         session.clone(),
@@ -1590,7 +1593,7 @@ async fn a_stranger_approves_only_what_they_sign() {
     all.extend(script());
     all.extend(script());
     let env = Env::start(p, all).await;
-    let engine = spawn_engine(&env.session, "who-flows").await;
+    let engine = spawn_engine(&env.session, "who-flows", &["dataflows"]).await;
     let p1 = || {
         let v = env.mock.as_ref().unwrap().ctx().last("p1").unwrap().v;
         v.as_f64().unwrap()
@@ -2784,7 +2787,7 @@ async fn a_flow_is_proposed_approved_and_deployed_on_its_version() {
         ..params(&["downstream/mock", "dataflows/copy"])
     };
     let env = Env::start(p, script).await;
-    let engine = spawn_engine(&env.session, "deploy-flows").await;
+    let engine = spawn_engine(&env.session, "deploy-flows", &["dataflows/copy"]).await;
     let human = env.human(Perm::Config);
 
     // 1. a new flow
@@ -3011,7 +3014,7 @@ async fn a_flow_outside_the_prefixes_or_past_the_step_is_not_proposed() {
         end("Plan."),
     ];
     let env = Env::start(params(&["downstream/mock", "dataflows/copy"]), script).await;
-    let engine = spawn_engine(&env.session, "refused-flows").await;
+    let engine = spawn_engine(&env.session, "refused-flows", &["dataflows/copy"]).await;
     let (id, _) = env.ask("copy p0 to p1").await.unwrap();
     let doc = env.wait_state(&id, "awaiting_approval").await;
     let seen = env.llm.seen();
@@ -3038,6 +3041,95 @@ async fn a_flow_outside_the_prefixes_or_past_the_step_is_not_proposed() {
     let stop = plan_step(&doc, 1);
     assert_eq!(field(&stop, "level").as_deref(), Some("config"));
     assert_eq!(items(&stop, "after"), [Value::UInt(1)]);
+    engine.stop().await;
+    env.stop().await;
+}
+
+/// Review 2026-12-23: an agent of one flow reads that flow alone, by its tools and by its key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_of_one_flow_reads_no_other() {
+    let of_other = [
+        ("def", "flow_get", json!({"id": "other"})),
+        ("meta", "node_meta", json!({"path": "dataflows/other"})),
+        ("list", "tree_list", json!({"path": "dataflows"})),
+        ("keys", "tree_resolve", json!({"path": "dataflows"})),
+        (
+            "value",
+            "value_get",
+            json!({"paths": ["dataflows/other", "dataflows/other/x"]}),
+        ),
+        (
+            "expect",
+            "propose",
+            json!({"op": "expect", "path": "dataflows/other"}),
+        ),
+    ];
+    let mut calls = of_other.to_vec();
+    calls.push((
+        "check",
+        "flow_validate",
+        json!({"def": copy_flow("downstream/mock/p1")}),
+    ));
+    calls.push(("names", "node_types", json!({})));
+    let script = vec![tool_use(&calls), end("Read.")];
+    let prefixes = ["downstream/mock", "dataflows/copy"];
+    let env = Env::start(params(&prefixes), script).await;
+    let engine = spawn_engine(&env.session, "one-flow", &prefixes).await;
+    let flows = format!("wy/{SITE}/dataflows");
+    let human = env.human(Perm::Config);
+    let mut secret = copy_flow("downstream/mock/p1");
+    secret["id"] = json!("other");
+    secret["description"] = json!("the secret recipe");
+    secret["nodes"] = json!({"src": {"type": "number", "value": 4711}});
+    secret["edges"] = json!([]);
+    human
+        .invoke_one(
+            &flows,
+            "deploy",
+            wyrm_client::deploy_args(
+                wyrm_mcp::json::json_to_value(&secret).unwrap(),
+                &BTreeMap::new(),
+            ),
+        )
+        .await
+        .unwrap();
+
+    let (id, _) = env.ask("what do the flows do?").await.unwrap();
+    env.wait_state(&id, "done").await;
+    let seen = env.llm.seen();
+    for (id, ..) in &of_other {
+        let said = result_for(&seen, id).to_string();
+        assert!(said.contains("outside allowed_prefixes"), "{id}: {said}");
+        assert!(!said.contains("4711") && !said.contains("recipe"), "{said}");
+    }
+    for (id, want) in [("check", "targets"), ("names", "subscribe")] {
+        let said = result_for(&seen, id).to_string();
+        assert!(said.contains(want), "{id}: {said}");
+        assert!(!said.contains("other"), "no stored flow in it: {said}");
+    }
+
+    // its own tokens reach no more than the engine trusts them with
+    let allowed: Vec<String> = prefixes.iter().map(|p| format!("wy/{SITE}/{p}")).collect();
+    let key = ed25519_dalek::SigningKey::from_bytes(&AGENT_SEED);
+    let own = wyrm_link_agent::service_tokens(key, SITE, "agent", &allowed);
+    for (key, signs) in [
+        ("~act/validate", true),
+        ("~act/node_types", true),
+        ("copy/~act/history", true),
+        ("other/~act/history", false),
+        ("other/~act/watch", false),
+        ("other/~def", false),
+        ("~act/deploy", false),
+        ("~act/preview", false),
+        ("~act/get_block", false),
+        ("~act/list_blocks", false),
+    ] {
+        assert_eq!(
+            own.token(&format!("{flows}/{key}")).is_some(),
+            signs,
+            "{key}"
+        );
+    }
     engine.stop().await;
     env.stop().await;
 }
@@ -3109,7 +3201,7 @@ async fn a_flow_reads_nothing_of_the_agents_own_subtree() {
         .collect();
     let script = vec![tool_use(&calls), end("Nothing.")];
     let env = Env::start(params(&["downstream", "dataflows"]), script).await;
-    let engine = spawn_engine(&env.session, "own-flows").await;
+    let engine = spawn_engine(&env.session, "own-flows", &["dataflows"]).await;
     let (id, _) = env.ask("look at the agent").await.unwrap();
     let seen = env.llm.seen();
     for call in ids {
