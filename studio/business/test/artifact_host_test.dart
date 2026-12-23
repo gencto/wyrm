@@ -210,6 +210,32 @@ void main() {
       final children = (told['children']! as List).cast<Map<String, Object?>>();
       expect(children.map((c) => c['name']), ['boiler']);
     });
+
+    test('a child tells its type by its name in the protocol, and whether it '
+        'may be set', () async {
+      await ask('list', {'key': 'wy/s/downstream/plc/boiler'});
+      api.lists['wy/s/downstream/plc/boiler']!.add(
+        ListRefreshed([
+          Child(
+            'sp',
+            NodeMeta()
+              ..ty = TypeCode.number
+              ..writable = Writable.write,
+          ),
+          Child(
+            'run',
+            NodeMeta()
+              ..ty = TypeCode.bool_
+              ..writable = Writable.never,
+          ),
+        ]),
+      );
+      await pumpEventQueue();
+      final told = frame.got.lastWhere((g) => g['ev'] == 'list');
+      final children = (told['children']! as List).cast<Map<String, Object?>>();
+      expect(children.map((c) => c['type']), ['number', 'bool']);
+      expect(children.map((c) => c['writable']), [true, null]);
+    });
   });
 
   group('values', () {

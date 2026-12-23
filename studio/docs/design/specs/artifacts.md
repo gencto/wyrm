@@ -1,0 +1,65 @@
+# HTML pages in views: how they are built and what they are kept from
+
+Decision: ADR 0058 with its amendments. What a page may call:
+`contracts/studio/bridge.md`. This text is for those who change the host.
+
+## The parts
+
+| Where | What |
+|---|---|
+| `business/lib/wyrm/artifacts/artifact_rules.dart` | keys, patterns and the limits; `artifactMatches` is stricter than `keyMatches` of the grants and serves declarations only |
+| `business/lib/wyrm/artifacts/artifact_page.dart` | the policy and `wyrm.js` put before the page, the guards on the file, the hash of the permission |
+| `business/lib/wyrm/artifacts/artifact_host.dart` | the host's side of `wyrm-bridge/1`: one host per page on screen |
+| `business/lib/wyrm/decode/artifact_wire.dart`, `artifact_decl.dart` | the only places the JSON of a page and of a declaration is read |
+| `ui/lib/artifacts/artifact_frame*.dart` | the frame of the platform: `artifactFrame()` and `artifactFrameInBrowser` |
+| `ui/lib/artifacts/artifact_pane.dart` | the only place a frame is made |
+| `app/lib/connectors/artifact_scope_connector.dart` | gives the panes below it the host, the project's files and its switch |
+
+A web view for another platform is a new file behind the conditional export of
+`artifact_frame.dart`. It exports the same two names, blocks every navigation
+of the page, and answers `ArtifactFrameFault` when it cannot run a page safely.
+
+## The page is hostile code
+
+It may come from an assistant, from a colleague or from a site on the internet.
+Nothing it says is believed, and its own `wyrm.js` is a convenience, not a
+guard: the page can send any text to the host.
+
+| It tries | What stops it |
+|---|---|
+| a key outside its declaration, `..`, a wildcard where a key belongs, `~val`, `@` | the host checks every key itself, against the declaration of the project and never against the block in the file |
+| an action through a pattern for values | an action is matched by its node, or by the pattern that names it |
+| a wider declaration through a page parameter | a value of a parameter must lie under the node the manifest declares for it |
+| to set a value | off for the page until a person allows it for this very file (SHA-256); off for the project when it only shows; off for the site (`gateway.artifacts.writes`); then one confirmation per write, one at a time; then the rights of the person |
+| to keep the permission in a changed file | another hash, no permission; *Import page* clears it too |
+| a flood of messages, a huge message, thousands of keys | limits per message, per second and per page; a page past them is stopped |
+| the session, the storage, the document around it | a frame of an opaque origin (`sandbox="allow-scripts"`), without the session in it |
+| to load from or send to an address | the policy before its first byte; a frame that loads a second document is stopped |
+| to ask for clicks meant for Studio | while a dialog is open the frame takes no pointer |
+
+**What is left.** In a browser the policy is not a wall: WebRTC, for one, is not
+covered by it. The names are deleted before the page's code and a file that
+holds them is refused, which stops accidents and not an attacker. So a page can
+tell what it reads to somebody outside. Therefore:
+
+- a browser draws HTML pages only for a project whose person switched on
+  *In a browser too* (`artifactsInBrowser`, default off). This is decided in
+  `ArtifactPane`, where the frame is made, from the platform and the switch;
+  no caller passes it, so no way to open a project can forget it;
+- the server of published views does not send the files when it is off;
+- the declaration is what a page can give away: ask for little, read it before
+  allowing it.
+
+A project a preview window gets from Studio carries no switch, so such a window
+would draw no page in a browser (there is none there today).
+
+## Tests
+
+- `business/test/artifact_host_test.dart`: what a hostile page may try.
+- `business/test/artifact_project_test.dart`: files, declarations, permission.
+- `ui/test/artifact_pane_test.dart`: the frame's life, the halts, the switch.
+- `app/test/artifact_gate_test.dart`: the viewer, *Open* in Studio, the lab and
+  a preview window, in a browser and on a computer.
+
+Run a changed host against a real broker too: the list of children once told
+`TypeCode.number` for `number`, which every test with a fake page passed.

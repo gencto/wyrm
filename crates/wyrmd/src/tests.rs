@@ -594,6 +594,7 @@ const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("DqlSection", "dql"),
     ("SchedulerSection", "scheduler"),
     ("GatewaySection", "gateway"),
+    ("GatewayArtifactsSection", "gateway.artifacts"),
     ("GatewayMcpSection", "gateway.mcp"),
     ("GatewayDevicesSection", "gateway.devices"),
     ("GatewayAnnounceSection", "gateway.announce"),

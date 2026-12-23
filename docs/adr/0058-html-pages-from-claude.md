@@ -69,6 +69,8 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 4. The viewer of ADR 0057: the same page in a sandboxed iframe.
 5. *Import page*; the loopback page endpoint of Studio's server with its token and the draft to accept; the bridge in `wyrm-mcp`'s `spec`; the skill.
 
+Built (2026-12-23): 2, 4 and the parts of 3 and 5 that need no web view (kind `html`, the part `Artifact`, Checks, *Import page*, `spec` sections `bridge` and `example`, the skill `wyrm-page`); design `studio/docs/design/specs/artifacts.md`. On a computer the place says that it is not available there until the web view is built.
+
 ## Consequences
 
 - Claude can give a project a page the catalog cannot draw, in minutes, without a release of Studio.
