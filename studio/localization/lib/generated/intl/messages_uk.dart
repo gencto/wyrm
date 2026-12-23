@@ -7096,13 +7096,6 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewsEveryone": MessageLookupByLibrary.simpleMessage("усі, хто увійшов"),
     "viewsEyebrow": MessageLookupByLibrary.simpleMessage("Екран"),
-    "viewsFactArtifacts": MessageLookupByLibrary.simpleMessage("HTML-сторінки"),
-    "viewsFactArtifactsBrowser": MessageLookupByLibrary.simpleMessage(
-      "також у браузері",
-    ),
-    "viewsFactArtifactsStudio": MessageLookupByLibrary.simpleMessage(
-      "тільки в Studio",
-    ),
     "viewsFactChanged": MessageLookupByLibrary.simpleMessage("Змінено"),
     "viewsFactLink": MessageLookupByLibrary.simpleMessage("Посилання"),
     "viewsFactOpens": MessageLookupByLibrary.simpleMessage("Хто може відкрити"),

@@ -1487,3 +1487,17 @@ fn endpoint_hosts() {
     }
     assert_eq!(endpoint_host("tcp/:7447"), None);
 }
+
+/// ADR 0058, decision 7: `gateway.artifacts.writes` is on unless the file says `false`, and
+/// a key it does not know is refused (a misspelt switch would leave the writes on).
+#[test]
+fn the_site_switch_of_artifact_writes() {
+    let section = |s: &str| json5::from_str::<GatewaySection>(s);
+    let on = |s: &str| section(s).unwrap().artifacts.writes;
+    assert!(on(r#"{ listen: "127.0.0.1:0" }"#));
+    assert!(on(r#"{ listen: "127.0.0.1:0", artifacts: {} }"#));
+    assert!(!on(
+        r#"{ listen: "127.0.0.1:0", artifacts: { writes: false } }"#
+    ));
+    assert!(section(r#"{ listen: "127.0.0.1:0", artifacts: { write: false } }"#).is_err());
+}

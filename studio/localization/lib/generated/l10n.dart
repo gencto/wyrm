@@ -27881,36 +27881,6 @@ class S {
     );
   }
 
-  /// `HTML pages`
-  String get viewsFactArtifacts {
-    return Intl.message(
-      'HTML pages',
-      name: 'viewsFactArtifacts',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `in Studio only`
-  String get viewsFactArtifactsStudio {
-    return Intl.message(
-      'in Studio only',
-      name: 'viewsFactArtifactsStudio',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `in a browser too`
-  String get viewsFactArtifactsBrowser {
-    return Intl.message(
-      'in a browser too',
-      name: 'viewsFactArtifactsBrowser',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `+ HTML file…`
   String get viewEdImportPage {
     return Intl.message(

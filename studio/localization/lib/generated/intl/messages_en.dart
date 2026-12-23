@@ -6991,13 +6991,6 @@ class MessageLookup extends MessageLookupByLibrary {
       "everyone who logs in",
     ),
     "viewsEyebrow": MessageLookupByLibrary.simpleMessage("View"),
-    "viewsFactArtifacts": MessageLookupByLibrary.simpleMessage("HTML pages"),
-    "viewsFactArtifactsBrowser": MessageLookupByLibrary.simpleMessage(
-      "in a browser too",
-    ),
-    "viewsFactArtifactsStudio": MessageLookupByLibrary.simpleMessage(
-      "in Studio only",
-    ),
     "viewsFactChanged": MessageLookupByLibrary.simpleMessage("Changed"),
     "viewsFactLink": MessageLookupByLibrary.simpleMessage("Link"),
     "viewsFactOpens": MessageLookupByLibrary.simpleMessage("Who may open"),

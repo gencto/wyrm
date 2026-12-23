@@ -1,7 +1,5 @@
 import 'package:models/view_artifact.dart';
 
-import '../keys.dart';
-
 // What an artifact (ADR 0058) may name. Its page is code nobody checked, so
 // a key it sends is taken only in its one plain spelling, and only inside
 // the patterns the project declares for it.
@@ -189,7 +187,7 @@ String _nodeOf(String p) => switch (p.split('/')) {
 extension ArtifactAllows on ViewArtifact {
   /// It may read the value of [key] and its history.
   bool mayRead(String key) =>
-      isArtifactKey(key) && _usable(reads).any((p) => keyMatches(p, key));
+      isArtifactKey(key) && _usable(reads).any((p) => artifactMatches(p, key));
 
   /// It may be told that [key] is there: it may read it or something
   /// below it.
@@ -199,7 +197,7 @@ extension ArtifactAllows on ViewArtifact {
   /// It may set [key].
   bool maySet(String key) =>
       isArtifactKey(key) &&
-      _usable(writes, writes: true).any((p) => keyMatches(p, key));
+      _usable(writes, writes: true).any((p) => artifactMatches(p, key));
 
   /// It may run [action] of [key].
   bool mayInvoke(String key, String action) =>
@@ -207,8 +205,8 @@ extension ArtifactAllows on ViewArtifact {
       isPlainSegment(action) &&
       _usable(writes, writes: true).any(
         (p) => switch (_actionOf(p)) {
-          null => keyMatches(p, key),
-          final only => only == action && keyMatches(_nodeOf(p), key),
+          null => artifactMatches(p, key),
+          final only => only == action && artifactMatches(_nodeOf(p), key),
         },
       );
 
@@ -227,4 +225,37 @@ String widenedPattern(String pattern) {
   final node = _nodeOf(pattern).split('/');
   final wild = node.indexWhere((s) => s.contains('*'));
   return wild < 0 ? node.join('/') : '${node.sublist(0, wild).join('/')}/**';
+}
+
+/// [key] matches [pattern] of a declaration, as `keyMatches` reads one, but
+/// a wildcard never stands for a segment that begins with `~` or `@` (an
+/// action, a value, a verbatim chunk): the pattern has to spell that one.
+bool artifactMatches(String pattern, String key) {
+  if (!pattern.contains('*')) {
+    return pattern == key;
+  }
+  final p = pattern.split('/');
+  final k = key.split('/');
+  bool plain(int j) => !k[j].startsWith('~') && !k[j].startsWith('@');
+  bool at(int i, int j) {
+    if (i == p.length) {
+      return j == k.length;
+    }
+    if (p[i] == '**') {
+      for (var n = j; ; n++) {
+        if (at(i + 1, n)) {
+          return true;
+        }
+        if (n == k.length || !plain(n)) {
+          return false;
+        }
+      }
+    }
+    if (j == k.length) {
+      return false;
+    }
+    return (p[i] == '*' ? plain(j) : p[i] == k[j]) && at(i + 1, j + 1);
+  }
+
+  return at(0, 0);
 }
