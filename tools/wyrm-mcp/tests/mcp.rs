@@ -274,6 +274,22 @@ async fn browse_and_read() {
     let env = Env::start("browse").await;
     let tools = env.mcp.list_all_tools().await.unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+    for t in &tools {
+        assert!(
+            t.title.as_ref().is_some_and(|s| !s.is_empty()),
+            "{}: no title",
+            t.name
+        );
+        let a = t
+            .annotations
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: no annotations", t.name));
+        assert!(
+            a.read_only_hint == Some(true) || a.destructive_hint == Some(true),
+            "{}: neither read-only nor destructive",
+            t.name
+        );
+    }
     for n in [
         "tree_list",
         "tree_resolve",

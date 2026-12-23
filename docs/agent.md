@@ -48,7 +48,8 @@ A plan is `{"steps": [...]}`, run in order. A step is one of:
   again;
 - `{"set": <key>, "value": …}`;
 - `{"deploy": "wy/<site>/dataflows", "def": {…}}`: deploys a flow one version above the one
-  that runs (the gateway signs the proofs of its targets with your rights);
+  that runs (the gateway signs the proofs of its targets with your rights). The key is the
+  flow engine of one site, exactly; any other key is refused when the plan is read;
 - `{"wait": <key>, "timeout_s": N}`: waits until the node exists;
 - `{"expect": <key>, "equals": …}` or `"min"`/`"max"` or `"changes": true`, with
   `timeout_s`: waits until the value passes;
@@ -234,7 +235,7 @@ The gateway op `doc {key, suffix: "~state"}` reads the record.
 
 | Param | Default | Meaning |
 |---|---|---|
-| `model` | `claude-sonnet-5-5` | The model. |
+| `model` | `claude-sonnet-5-6` | The model. |
 | `budget_tokens_day` | 1 000 000 | LLM tokens per UTC day; Ask is refused at the limit. |
 | `allowed_prefixes` | none | Keys under which the agent may propose changes. Empty: nothing. |
 | `require_approval` | `write` | Which steps need a human (below). |

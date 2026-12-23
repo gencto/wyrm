@@ -12,7 +12,7 @@
 //! The session is opened lazily and opened again when the gateway closes it (expiry, a role
 //! change that revokes it, a broker rebuild); the password stays in memory only.
 
-use crate::gw::{self, LinkCheck, Step, Verdict};
+use crate::gw::{self, FlowEngine, LinkCheck, Step, Verdict};
 use crate::json::{json_to_value, value_to_json};
 use crate::spec;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -52,10 +52,10 @@ user gateway as one gateway user: that user's role decides what may be read and 
 are `wy/<site>/downstream/<link>/<path>`, `wy/<site>/dataflows/<id>`, `wy/<site>/storage/<path>`; a \
 path without `wy/` is taken relative to the gateway's own site, and sites below it (downstream \
 brokers) are reached by their full keys. Start with whoami, then tree_list / node_meta / value_get. \
-Before a change, read the node's ~meta (node_meta), call node_set / action_invoke / flow_deploy with \
+Before a change, read the node's ~meta (node_meta), call node_set / action_invoke with \
 dry_run=true (the default), show the person what would be sent, and only then repeat with \
-dry_run=false. Several steps that build on each other (add a device, wait for it, set a value, \
-expect a reading) go in one plan_run: check it (apply=false), then apply. The `spec` tool holds the \
+dry_run=false; a flow is checked by flow_check, then deployed by flow_deploy with dry_run=false. Several steps that build on each other (add a device, wait for it, set a value, \
+expect a reading) go in one plan: plan_check first, then plan_run with apply=true. The `spec` tool holds the \
 normative protocol.";
 
 /// How the server reaches its gateway and what it lets through.
@@ -304,11 +304,25 @@ pub struct InvokeParams {
 pub struct FlowParams {
     /// The flow definition (spec 06): `{id, nodes, edges, …}`.
     pub def: Json,
-    /// The site's flow engine, default `wy/<this site>/dataflows`.
+    /// The site's flow engine, exactly `wy/<site>/dataflows`; default this site's.
     pub dataflows: Option<String>,
     /// Only validate (default true); a deploy sets the version one above the running one.
     #[serde(default = "yes")]
     pub dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FlowCheckParams {
+    /// The flow definition (spec 06): `{id, nodes, edges, …}`.
+    pub def: Json,
+    /// The site's flow engine, exactly `wy/<site>/dataflows`; default this site's.
+    pub dataflows: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PlanCheckParams {
+    /// `{"steps": [...]}` or a list of steps, as `plan_run` takes them.
+    pub plan: Json,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -585,23 +599,23 @@ impl GatewayMcp {
     async fn do_flow(&self, ext: &Extensions, p: FlowParams) -> Out {
         let sess = self.live(ext).await?;
         let (c, me) = (sess.conn.clone(), sess.me.clone());
-        let dataflows = full_key(
+        let engine = FlowEngine::parse(&full_key(
             &me.site,
             p.dataflows.as_deref().unwrap_or("dataflows"),
             false,
-        )?;
+        )?)?;
         let step = Step::Deploy {
-            dataflows: dataflows.clone(),
+            engine: engine.clone(),
             def: p.def,
         };
         let check = gw::checked_step(&c, &step).await;
         if p.dry_run || check.verdict == Verdict::Error {
-            let gate = self.gate(&sess, &dataflows, Perm::Config).err();
+            let gate = self.gate(&sess, engine.key(), Perm::Config).err();
             return Ok(
                 json!({ "dry_run": true, "check": check.into_json(), "refused_by_connector": gate }),
             );
         }
-        self.gate(&sess, &dataflows, Perm::Config)?;
+        self.gate(&sess, engine.key(), Perm::Config)?;
         Ok(gw::run_step(&c, &step).await?)
     }
 
@@ -625,7 +639,7 @@ impl GatewayMcp {
                 let (k, m) = meta(key.clone()).await?;
                 Some((k, crate::check::set_level(&m).unwrap_or(Perm::Config)))
             }
-            Step::Deploy { dataflows, .. } => Some((dataflows.clone(), Perm::Config)),
+            Step::Deploy { engine, .. } => Some((engine.key().to_owned(), Perm::Config)),
             Step::Wait { .. } | Step::Expect { .. } | Step::Sleep(_) => None,
         })
     }
@@ -685,6 +699,7 @@ impl GatewayMcp {
 #[tool_router]
 impl GatewayMcp {
     #[tool(
+        title = "Who am I",
         description = "Who this connector is on the gateway: user, roles, grants (key patterns and levels), the gateway's own site, the session's expiry, and the connector's read_only / allow_config settings. Call it first.",
         annotations(read_only_hint = true)
     )]
@@ -697,6 +712,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "List nodes",
         description = "The nodes below a key, `depth` levels (1–4): key, type, unit, writable. `downstream` lists this site's links, `dataflows` its flows, `storage` the broker storage, `upstream`/`downstream` peer brokers; `wy/<site>/…` reaches other sites.",
         annotations(read_only_hint = true)
     )]
@@ -709,6 +725,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Describe a node",
         description = "Full ~meta of a node: type, unit, enum, writable level, cfg (min/max…), attributes, history mark, actions with parameter schemas and levels. For a link, `sys/links/<id>` (administrators) has attr `grants` ({path, level}: what it may read and write) and `net` (the hosts a portable link may reach): read it when a link is refused a key or a host.",
         annotations(read_only_hint = true)
     )]
@@ -721,6 +738,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Read values",
         description = "Current values of up to 50 points: {path: {v, q, t}} with quality q (good|uncertain|bad) and t in microseconds since the Unix epoch, or {error}.",
         annotations(read_only_hint = true)
     )]
@@ -733,6 +751,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Watch values",
         description = "Samples of a key or a pattern (`downstream/mock/**`) over a few seconds (≤ 60): how values move.",
         annotations(read_only_hint = true)
     )]
@@ -745,6 +764,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Read history",
         description = "Recorded values of a point from the broker's historian (spec 01 `~val?history=`): raw rows [t, v, q] or rollups [t_start, v] with `agg` and `window`.",
         annotations(read_only_hint = true)
     )]
@@ -757,6 +777,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Write a value",
         description = "Write a value to a point (~set). ALWAYS call with dry_run=true first (the default): it checks the value against ~meta (type, enum, min/max, writable level) and shows what would be sent; show it to the person, then call again with dry_run=false. The gateway user's role decides; the connector's read_only / allow_config settings can refuse first.",
         annotations(
             read_only_hint = false,
@@ -773,6 +794,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Run an action",
         description = "Run an action (~act/<action>) of a node: add a connection or device, edit, remove, restart, set up history, … ALWAYS call with dry_run=true first (the default): it checks the arguments against the action's schema and level and shows what would be sent; show it to the person, then call again with dry_run=false.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
@@ -785,7 +807,26 @@ impl GatewayMcp {
     }
 
     #[tool(
-        description = "Validate (dry_run=true, the default) or deploy a flow definition (spec 06) on a site's flow engine; a deploy sets the version one above the running one. A deploy is config-level: the flow then acts on its targets within this user's rights (ADR 0008).",
+        title = "Check a dataflow",
+        description = "Validate a flow definition (spec 06) on a site's flow engine without deploying it: the engine's verdict, and whether this connector would let the deploy through. Changes nothing.",
+        annotations(read_only_hint = true)
+    )]
+    async fn flow_check(
+        &self,
+        Parameters(p): Parameters<FlowCheckParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let p = FlowParams {
+            def: p.def,
+            dataflows: p.dataflows,
+            dry_run: true,
+        };
+        done(self.do_flow(&ctx.extensions, p).await)
+    }
+
+    #[tool(
+        title = "Deploy a dataflow",
+        description = "Deploy a flow definition (spec 06) on a site's flow engine with dry_run=false; dry_run=true (the default) only validates it, as flow_check does. A deploy sets the version one above the running one. A deploy is config-level: the flow then acts on its targets within this user's rights (ADR 0008).",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn flow_deploy(
@@ -797,7 +838,25 @@ impl GatewayMcp {
     }
 
     #[tool(
-        description = "A plan of steps that build on each other (invoke, set, deploy, wait for a node, expect a value, sleep). apply=false (the default) checks every step against the live tree; apply=true runs them in order and stops at the first that fails. Check first, show the person, then apply.",
+        title = "Check a plan",
+        description = "Check every step of a plan (invoke, set, deploy, wait, expect, sleep) against the live tree without running any: one line per step, and whether all pass. Changes nothing.",
+        annotations(read_only_hint = true)
+    )]
+    async fn plan_check(
+        &self,
+        Parameters(p): Parameters<PlanCheckParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let p = PlanParams {
+            plan: p.plan,
+            apply: false,
+        };
+        done(self.do_plan(&ctx.extensions, p).await)
+    }
+
+    #[tool(
+        title = "Run a plan",
+        description = "Run a plan of steps that build on each other (invoke, set, deploy, wait for a node, expect a value, sleep): apply=true runs them in order and stops at the first that fails; apply=false (the default) only checks them, as plan_check does. Check first, show the person, then apply.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn plan_run(
@@ -809,6 +868,7 @@ impl GatewayMcp {
     }
 
     #[tool(
+        title = "Read the WYRM spec",
         description = "The normative WYRM spec: 01 keyspace, 02 meta, 03 val, 04 attachment, 05 methods, 06 flow-def, readme, tables, changelog. Without a section: the list.",
         annotations(read_only_hint = true)
     )]

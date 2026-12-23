@@ -270,6 +270,36 @@ pub async fn link_check(c: &Conn, key: &str, action: &str, args: Value) -> LinkC
 
 // ---------- plans ----------
 
+/// A site's flow engine: exactly `wy/<site>/dataflows`. Its actions `validate` and `deploy` are
+/// invoked by name, `validate` by the read-only tools too, so no other node can be one: the
+/// field is private and [`FlowEngine::parse`] is the only way in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowEngine(String);
+
+/// A key that is no site's flow engine.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}: not a flow engine; give wy/<site>/dataflows of one site")]
+pub struct NotFlowEngine(pub String);
+
+as_text!(NotFlowEngine);
+
+impl FlowEngine {
+    /// `key` is a full key; a short form is made full first ([`crate::gateway::full_key`]).
+    pub fn parse(key: &str) -> std::result::Result<Self, NotFlowEngine> {
+        match key.split('/').collect::<Vec<_>>().as_slice() {
+            ["wy", site, "dataflows"] if wyrm_core::keyspace::validate_segment(site).is_ok() => {
+                Ok(Self(key.to_owned()))
+            }
+            _ => Err(NotFlowEngine(key.to_owned())),
+        }
+    }
+
+    /// The engine's node key.
+    pub fn key(&self) -> &str {
+        &self.0
+    }
+}
+
 /// One step of a plan (`run`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -286,9 +316,9 @@ pub enum Step {
         key: String,
         value: Json,
     },
-    /// Deploy a flow on `<site>/dataflows`; the version goes one above the current one.
+    /// Deploy a flow on a site's engine; the version goes one above the current one.
     Deploy {
-        dataflows: String,
+        engine: FlowEngine,
         def: Json,
     },
     /// Wait until the node exists.
@@ -441,7 +471,7 @@ pub async fn checked_step(c: &Conn, step: &Step) -> Checked {
                 },
             }
         }
-        Step::Deploy { dataflows, def } => {
+        Step::Deploy { engine, def } => {
             let s = ("step", json!("deploy"));
             let id = match crate::decode::flow_id(def) {
                 Ok(id) => id,
@@ -450,7 +480,7 @@ pub async fn checked_step(c: &Conn, step: &Step) -> Checked {
             let f = ("flow", json!(id));
             match json_to_value(def) {
                 Err(e) => Checked::new(Verdict::Error, [s, f, ("error", json!(e.to_string()))]),
-                Ok(v) => match c.invoke(dataflows, "validate", map([("def", v)])).await {
+                Ok(v) => match c.invoke(engine.key(), "validate", map([("def", v)])).await {
                     Ok(Some(r)) => {
                         let r = value_to_json(&r);
                         let verdict = match crate::decode::validated(&r) {
@@ -553,19 +583,20 @@ pub async fn run_step(c: &Conn, step: &Step) -> Result<Json> {
                 .ok_or_else(|| GwError::NoNode(key.clone()))?;
             set(c, key, set_value(&m, value)?).await
         }
-        Step::Deploy { dataflows, def } => {
+        Step::Deploy { engine, def } => {
             let id = crate::decode::flow_id(def)?;
             // one above what runs (none yet: 0), so the same plan deploys again
-            let current = match get(c, &format!("{dataflows}/{id}"), Duration::from_secs(2)).await {
-                Ok(j) => crate::decode::deployed_version(&j)?,
-                Err(_none) => 0,
-            };
+            let current =
+                match get(c, &format!("{}/{id}", engine.key()), Duration::from_secs(2)).await {
+                    Ok(j) => crate::decode::deployed_version(&j)?,
+                    Err(_none) => 0,
+                };
             let mut def = def.clone();
             if let Some(o) = def.as_object_mut() {
                 o.insert("version".into(), json!(current + 1));
             }
             let v = json_to_value(&def)?;
-            c.invoke(dataflows, "deploy", map([("def", v)])).await?;
+            c.invoke(engine.key(), "deploy", map([("def", v)])).await?;
             Ok(json!({ "step": "deploy", "flow": id, "version": current + 1, "done": "ok" }))
         }
         Step::Wait { key, timeout_s } => {
@@ -767,6 +798,38 @@ mod tests {
             json!(3),
         ] {
             assert!(parse_plan(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The keys a flow engine is not; `tests/gateway.rs` sends some of them through the tools.
+    #[test]
+    fn a_flow_engine_is_one_site_s_dataflows() {
+        for ok in ["wy/s/dataflows", "wy/a_site-below/dataflows"] {
+            assert_eq!(FlowEngine::parse(ok).unwrap().key(), ok);
+        }
+        for bad in [
+            "wy/s/downstream/plant",
+            "wy/s/downstream/dataflows",
+            "wy/*/dataflows",
+            "wy/**/dataflows",
+            "wy/s$*/dataflows",
+            "wy/~s/dataflows",
+            "wy//dataflows",
+            "wy/s/storage",
+            "wy/s/sys",
+            "wy/s/dataflows/f",
+            "wy/s/dataflows/",
+            "/wy/s/dataflows",
+            "wy/s/dataflows?check",
+            "wy/dataflows",
+            "wy/s",
+            "dataflows",
+            "",
+        ] {
+            assert_eq!(FlowEngine::parse(bad), Err(NotFlowEngine(bad.to_owned())));
+            let plan = json!([{ "deploy": bad, "def": { "id": "f" } }]);
+            let e = parse_plan(&plan).unwrap_err().to_string();
+            assert!(e.contains("not a flow engine"), "{bad}: {e}");
         }
     }
 }
