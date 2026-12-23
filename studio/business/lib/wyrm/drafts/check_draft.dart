@@ -18,8 +18,9 @@ import '../views/view_project.dart';
 import 'apply_draft.dart';
 import 'draft_reach.dart';
 
-/// The most keys of one draft Studio asks the broker about; the rest are
-/// not checked, and the draft says so.
+/// The most keys of one draft Studio asks the broker about. A draft with
+/// more is refused: a key that is not looked up is not checked against the
+/// tree or the person's rights.
 const maxDraftKeys = 200;
 
 /// The pages of [made] the draft has a hand in: a page whose document,
@@ -134,11 +135,16 @@ IList<DraftFault> draftFaultsOf(
       }
     }
   }
-  if (draftKeysOf(now, made, root).length > maxDraftKeys) {
+  final keys = draftKeysOf(now, made, root).length;
+  if (keys > maxDraftKeys) {
+    // The keys past the bound would go unchecked, and their author picks
+    // which ones those are.
     out.add(
-      const DraftFault(
-        level: .warn,
-        text: 'Only the first $maxDraftKeys keys were looked up in the tree.',
+      DraftFault(
+        level: .bad,
+        text:
+            'The draft reads $keys keys; Studio looks up at most '
+            '$maxDraftKeys of one draft. Send fewer pages at a time.',
       ),
     );
   }

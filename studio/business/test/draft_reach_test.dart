@@ -209,6 +209,32 @@ void main() {
     });
   });
 
+  test('a draft with more keys than Studio looks up is refused: none is left '
+      'unchecked behind the others', () {
+    String reading(int n) => page([
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': [for (var i = 0; i < n; i++) 't$i'],
+      },
+      for (var i = 0; i < n; i++)
+        {
+          'id': 't$i',
+          'component': 'Text',
+          'text': {'path': '/wy/p/downstream/m/k$i'},
+        },
+    ]);
+    Iterable<String> said(int n) => faults(
+      draft([pageOf('other', reading(n))]),
+      project(),
+    ).where((f) => f.contains('keys'));
+    expect(said(maxDraftKeys), isEmpty);
+    expect(said(maxDraftKeys + 1), [
+      'bad The draft reads ${maxDraftKeys + 1} keys; Studio looks up at most '
+          '$maxDraftKeys of one draft. Send fewer pages at a time.',
+    ]);
+  });
+
   test('an action is named apart from a write', () {
     String button(Map<String, Object?> context, String name) => holds({
       'component': 'Button',
