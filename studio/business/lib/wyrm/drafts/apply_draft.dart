@@ -270,11 +270,11 @@ DraftResult applyDraft(Draft d, DraftProject? now) {
 }
 
 /// The project [now] as it was before [a] was applied; null when somebody
-/// changed since what the draft had changed. When the builder's own Undo
-/// already took the texts back, the labels follow.
+/// changed since what the draft had changed. The builder's own Undo may have
+/// taken the texts or the labels back already.
 DraftProject? undoDraft(DraftApplied a, DraftProject now) {
   final was = a.was;
-  if (was == null || now.labels != a.labels) {
+  if (was == null || (now.labels != a.labels && now.labels != was)) {
     return null;
   }
   bool all(bool Function(String name) f) => a.after.keys.every(f);
@@ -294,6 +294,43 @@ DraftProject? undoDraft(DraftApplied a, DraftProject now) {
         .addAll(a.before),
     labels: was,
   );
+}
+
+/// The labels that go with the texts [to] when the builder's Undo or Redo
+/// leaves [from] for them: those of the accepted draft the step crosses, so
+/// a name and tags go back with their page. Null when it crosses none, or
+/// the labels are [now] others than the draft left.
+DraftLabels? labelsAcross(
+  Iterable<DraftApplied> accepted,
+  DraftLabels now,
+  IMap<String, String> from,
+  IMap<String, String> to,
+) {
+  for (final a in accepted) {
+    final was = a.was;
+    if (was == null || was == a.labels) {
+      continue;
+    }
+    bool after(IMap<String, String> docs) => a.after.entries.every(
+      (e) => switch (docs[e.key]) {
+        final text? => documentHash(text) == e.value,
+        null => false,
+      },
+    );
+    bool before(IMap<String, String> docs) =>
+        a.after.keys.every((n) => docs[n] == a.before[n]);
+    // labels alone: the step the draft took changed no text
+    if (a.after.isEmpty && from != to) {
+      continue;
+    }
+    if (now == a.labels && after(from) && before(to)) {
+      return was;
+    }
+    if (now == was && before(from) && after(to)) {
+      return a.labels;
+    }
+  }
+  return null;
 }
 
 /// Whether [now] is still what [a] made of nothing: Undo may remove it.

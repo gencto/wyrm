@@ -14,6 +14,7 @@ import 'redux/session/models/session_state.dart';
 import 'redux/theme/models/theme_state.dart';
 import 'redux/views/models/views_state.dart';
 import 'redux/window/models/window_state.dart';
+import 'wyrm/drafts/inbox.dart';
 import 'wyrm/session.dart';
 import 'wyrm/views/view_projects.dart';
 
@@ -94,6 +95,8 @@ class AppPersistor extends Persistor<AppState> {
     // The projects are written where they are saved (`SaveViewProjectAction`),
     // never by the persistor; it only reads their list at the start.
     final projects = await ViewProjects(_storage).list();
+    // The inbox too: `KeepDraftsAction` writes it.
+    final inbox = await Drafts(_storage).read();
     await _storage.delete(_legacyTokenKey);
     final widths = <PanelSlot, double>{};
     for (final MapEntry(key: slot, value: key) in _panelKeys.entries) {
@@ -117,6 +120,8 @@ class AppPersistor extends Persistor<AppState> {
         lastKind.isEmpty &&
         pins.isEmpty &&
         projects.isEmpty &&
+        inbox.next == 1 &&
+        inbox.drafts.isEmpty &&
         widths.isEmpty &&
         !framed) {
       return null;
@@ -147,6 +152,10 @@ class AppPersistor extends Persistor<AppState> {
         }.lock,
       ),
       panels: PanelsState(widths: widths.lock),
+      drafts: draftsStateOf(
+        inbox,
+        DateTime.now().toUtc().microsecondsSinceEpoch,
+      ),
       views: ViewsState(projects: projectEntriesOf(projects)),
       window: framed
           ? WindowState(

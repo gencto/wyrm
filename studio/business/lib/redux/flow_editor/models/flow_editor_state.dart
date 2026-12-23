@@ -63,5 +63,9 @@ abstract class FlowEditorState with _$FlowEditorState {
     /// The repeated step the popup shows open, by its name.
     String? pipelineRow,
     @Default(IMapConst({})) IMap<String, int> shownCopies,
+
+    /// [draft] is a draft of the inbox (ADR 0058) for a flow that is not on
+    /// the broker: the editor's next open of a new flow keeps it.
+    @Default(false) bool proposed,
   }) = _FlowEditorState;
 }

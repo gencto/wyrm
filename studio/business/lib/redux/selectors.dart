@@ -185,6 +185,7 @@ import '../wyrm/decode/view_doc.dart';
 import '../wyrm/decode/view_draft.dart';
 import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
+import '../wyrm/drafts/draft_shown.dart';
 import '../wyrm/explorer.dart';
 import '../wyrm/features.dart';
 import '../wyrm/flow_run.dart';
@@ -229,6 +230,9 @@ import 'device/actions/set_device_unlock_action.dart';
 import 'device/actions/unlock_with_device_action.dart';
 import 'device/actions/unlock_with_password_action.dart';
 import 'discovery/actions/trust_gateway_action.dart';
+import 'drafts/actions/accept_draft_action.dart';
+import 'drafts/actions/decline_draft_action.dart';
+import 'drafts/actions/undo_draft_action.dart';
 import 'flow_editor/actions/deploy_flow_action.dart';
 import 'flows/actions/retrieve_flows_action.dart';
 import 'historian/actions/find_readable_points_action.dart';
@@ -382,6 +386,13 @@ mixin NothingInFlight on Selectors {
 extension WaitingFor on Waiting {
   /// The views lab reads its catalog and samples.
   bool get viewsLab => on<OpenViewsLabAction>();
+
+  /// A draft of the inbox is being accepted, declined or undone.
+  bool get settleDraft => any(const [
+    AcceptDraftAction,
+    DeclineDraftAction,
+    UndoDraftAction,
+  ]);
 
   /// An action of a view runs (`wyrm.set`, `wyrm.invoke`).
   bool get runView => on<RunViewAction>();
@@ -4103,6 +4114,27 @@ extension type SelectDrafts(AppState _state) {
   /// The draft on screen; null: none, or it is no longer kept.
   InboxDraft? get selected =>
       inbox.where((d) => d.id == _state.drafts.selected).firstOrNull;
+
+  /// The draft [id] when it stands at [state].
+  InboxDraft? byId(String id, DraftState state) =>
+      inbox.where((d) => d.id == id && d.state == state).firstOrNull;
+
+  /// The draft to show: [id], else the one on screen, else the first that
+  /// waits, else the newest.
+  InboxDraft? pick([String? id]) =>
+      inbox.where((d) => d.id == id).firstOrNull ??
+      selected ??
+      inbox.where((d) => d.state == DraftState.waiting).firstOrNull ??
+      inbox.firstOrNull;
+
+  /// How many wait for the person.
+  int get waiting => inbox.where((d) => d.state == DraftState.waiting).length;
+
+  /// The draft on screen beside what it changes.
+  DraftShown? get shown => draftShownOf(_state);
+
+  /// The page or the file of the change on screen.
+  DraftPageShown? get page => draftPageOf(_state);
 
   /// How many drafts wait for the person, by the workspace whose rail item
   /// says so: a view's at Views, a flow's at Dataflows, and those the

@@ -183,12 +183,15 @@ class LoadFlowAction extends Action {
           ? null
           : state.copyWith.flowEditor(route: route);
     }
+    // A new flow somebody proposed (ADR 0058) was put here for this open.
+    final proposed = isNew && state.flowEditor.proposed && held.draft != null;
     final keep =
+        proposed ||
         !isNew &&
-        held.flowId == id &&
-        held.dirty &&
-        held.draft != null &&
-        held.version == draft.version;
+            held.flowId == id &&
+            held.dirty &&
+            held.draft != null &&
+            held.version == draft.version;
     // A draft kept while the canvas showed the inside of a block: the
     // flow with that inside folded back.
     final shown = keep ? rootDraft(held.frames, held.draft)! : draft;
@@ -200,7 +203,7 @@ class LoadFlowAction extends Action {
     return state.copyWith(
       flows: state.flows.copyWith(blockTypes: types),
       flowEditor: FlowEditorState(
-        flowId: id,
+        flowId: proposed ? held.flowId : id,
         route: route ?? held.route,
         draft: shown,
         dirty: keep,

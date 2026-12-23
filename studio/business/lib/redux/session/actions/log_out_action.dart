@@ -3,6 +3,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../discovery/models/discovery_state.dart';
+import '../../drafts/models/drafts_state.dart';
 import '../models/session_state.dart';
 
 /// Ends the session (docs/studio.md §5.1): closes every subscription and the
@@ -27,9 +28,12 @@ class LogOutAction extends Action with WaitingAction {
 /// stay, so the log-in page shows the same unlock again (ADR 0050). The
 /// CAs pinned per gateway stay too (ADR 0050 §2.3): a pin is the person's
 /// trust decision, not the session's, and the log-in page reaches a
-/// gateway of a site CA only through it.
+/// gateway of a site CA only through it. The inbox of drafts stays (ADR
+/// 0058): it is this computer's, and the next draft would otherwise write
+/// an empty one over it; what is on its screen goes.
 AppState loggedOut(AppState s) => AppState.initial().copyWith(
   theme: s.theme,
+  drafts: DraftsState(inbox: s.drafts.inbox, next: s.drafts.next),
   discovery: DiscoveryState(pins: s.discovery.pins),
   language: s.language,
   connectivity: s.connectivity,

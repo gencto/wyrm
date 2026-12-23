@@ -1228,6 +1228,7 @@ Store<AppState> fakeStore({
   SsoPkce Function()? newPkce,
   Duration accessRetry = Duration.zero,
   String? viewerRoot,
+  Map<String, Object> viewCatalog = const {},
 }) => Store<AppState>(
   initialState: initial ?? AppState.initial(),
   dependencies: (s) => AppDependencies(
@@ -1245,6 +1246,7 @@ Store<AppState> fakeStore({
     newPkce: newPkce ?? SsoPkce.random,
     accessRetry: accessRetry,
     viewerRoot: viewerRoot,
+    viewCatalog: viewCatalog,
   ),
 );
 

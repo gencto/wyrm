@@ -42,14 +42,17 @@ DraftProject? builderProjectOf(
           id: id,
           manifest: manifest,
           docs: e.docs,
-          labels: DraftLabels(
-            title: entry.title,
-            description: entry.description,
-            tags: entry.tags,
-            style: entry.style,
-          ),
+          labels: labelsOf(entry),
         );
 }
+
+/// The name and labels of the project the list names [entry].
+DraftLabels labelsOf(ViewProjectEntry entry) => DraftLabels(
+  title: entry.title,
+  description: entry.description,
+  tags: entry.tags,
+  style: entry.style,
+);
 
 /// The project [p] of the store, listed as [entry].
 DraftProject storedProjectOf(StoredProject p, StoredProjectEntry entry) =>
@@ -64,3 +67,20 @@ DraftProject storedProjectOf(StoredProject p, StoredProjectEntry entry) =>
         style: entry.style,
       ),
     );
+
+/// [l] as the store takes it; null for none.
+StoredLabels? storedLabelsOf(DraftLabels? l) => l == null
+    ? null
+    : StoredLabels(
+        tags: l.tags.unlock,
+        description: l.description,
+        style: l.style,
+      );
+
+/// [p] as the store keeps it.
+StoredProject storedDraftOf(DraftProject p) => StoredProject(
+  id: p.id,
+  title: p.labels.title,
+  manifest: p.manifest,
+  docs: p.docs.unlock,
+);

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pro_pretty_logging/pro_pretty_logging.dart';
 import 'package:ui/models/unlock_prompts.dart';
+import 'package:ui/views/catalog/wyrm_catalog.dart';
 
 import 'app.dart';
 import 'common/app_store.dart';
@@ -78,6 +79,8 @@ Future<void> runEnv(
       actionObservers: [BlockingActionCheck()],
       // the viewer Studio shares (ADR 0057), when this build has one
       viewerRoot: viewerRoot(),
+      // what a draft of the inbox is checked against (ADR 0058)
+      viewCatalog: wyrmCatalogSchemas(),
     );
   } on StorageFault catch (fault) {
     debugPrint('settings did not open: $fault');

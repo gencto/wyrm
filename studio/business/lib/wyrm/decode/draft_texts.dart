@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/draft_change.dart';
 import 'package:models/json_value.dart';
+import 'package:wyrm_client/wyrm_client.dart' show VArray, Value;
 
+import '../mappers/values.dart';
 import '../views/view_project.dart';
 import 'artifact_decl.dart';
 import 'view_doc.dart';
@@ -360,3 +362,26 @@ IMap<String, JsonValue> flowNodesOf(JsonMap def) =>
       JsonMap(:final fields) => fields,
       _ => const IMapConst({}),
     };
+
+/// The newest definition among the versions a flow's `history` answered;
+/// null when there is none, or it is no JSON map.
+JsonMap? newestDefOf(Value history) => switch (history) {
+  VArray(v: [..., final last]) => switch (JsonValue.tryOf(toDart(last))) {
+    final JsonMap def => def,
+    _ => null,
+  },
+  _ => null,
+};
+
+/// Where the blocks of [def] stand, as its `layout` says it.
+Map<String, Object?> flowLayoutOf(JsonMap? def) =>
+    switch (def?.fields['layout']) {
+      final JsonMap layout => layout.entries,
+      _ => const {},
+    };
+
+/// The version [def] says it is; 0 when there is none.
+int flowVersionOf(JsonMap? def) => switch (def?.fields['version']) {
+  JsonNumber(:final value) => value.toInt(),
+  _ => 0,
+};
