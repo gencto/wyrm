@@ -93,7 +93,7 @@ Each release is also entered in the [MCP Registry](https://registry.modelcontext
 Without `--gateway` and `--studio`, `wyrm-mcp` is the Zenoh-side server with approval tokens ([mcp.md](mcp.md)).
 
 ## Claude and WYRM Studio on this computer
-WYRM Studio has a server of its own for Claude (ADR 0079): Claude reads its view projects, checks a page, opens a screen and changes the look. It writes no value, runs no action and deploys nothing; that stays with the gateway user above. It is off by default and listens on this computer only.
+WYRM Studio has a server of its own for Claude (ADR 0079): Claude reads its view projects, proposes pages and dataflows as drafts that you accept, opens a screen and changes the look. It writes no value, runs no action and deploys nothing; that stays with the gateway user above. It is off by default and listens on this computer only.
 
 1. In Studio, open **System → Studio for Claude** and turn it on. The dialog shows the address, usually `http://127.0.0.1:8481/mcp`.
 2. Give the client a name and choose **Add client**. The token is shown once.
@@ -107,8 +107,24 @@ WYRM Studio has a server of its own for Claude (ADR 0079): Claude reads its view
 
 `wyrm-mcp` asks Studio to prove itself and never sends the token. A client that connects directly sends the token to whatever listens on the port. CAUTION: on a computer with other users, connect through `wyrm-mcp`, or keep Studio open while the client runs.
 
-- `--read-only` (**Read-only** in the extension) holds for Studio too: Claude cannot open a screen or change a setting.
-- Pictures of pages show live values. They are off until you turn on **May see pages** for the client.
+### From a question to an accepted page
+1. Ask for the page: "Make a page with the temperatures of the boilers and their trend." Say in which project, or that it is a new one.
+2. Claude reads the rules of a page, your project and the keys in the tree. It checks its draft with Studio until no fault is left.
+3. Claude puts the draft into the inbox of Studio. Nothing else changes: no page, no project, no dataflow.
+4. In Studio, open **Views → Drafts**. The page shows the picture of the draft, what it would read or set that is new, and what changes.
+5. Choose **Accept** or **Decline**. With Decline you can say what should be different; Claude reads your words with `studio_draft_status`.
+6. After Accept, the page is in the project of this Studio. It is not published. **Undo** takes it back while nobody changed the project since.
+
+- An accepted dataflow opens in the flow editor. You deploy it there.
+- An accepted HTML page sets no values until you allow it.
+- A draft waits for 7 days, and at most 20 wait at a time. A client sees only its own drafts.
+- If the page changed after Claude read it, **Accept** waits. Ask Claude to read the page again, or choose **Replace anyway**.
+- In this repository, the skill `wyrm-views` holds these steps for Claude Code.
+
+### What to know
+- `--read-only` (**Read-only** in the extension) holds for Studio too: Claude cannot propose a draft, open a screen or change a setting. It can still check a draft.
+- Pictures of pages show live values. They are off until you turn on **May see pages** for the client. A picture of a draft shows only the values that your pages of that project show already; the other parts say "Value not shown".
+- While the inbox is on screen, Claude cannot show another draft or screen and cannot change a setting: the tool answers `busy`.
 - While Studio is locked or logged out, only `studio_status` answers.
 - **Remove** in the dialog ends a client at once.
 
