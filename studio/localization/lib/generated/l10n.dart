@@ -28236,10 +28236,10 @@ class S {
     );
   }
 
-  /// `HTML pages need macOS 13 or newer.`
+  /// `HTML pages need macOS 14 or newer.`
   String get artifactNotLocked {
     return Intl.message(
-      'HTML pages need macOS 13 or newer.',
+      'HTML pages need macOS 14 or newer.',
       name: 'artifactNotLocked',
       desc: '',
       args: [],

@@ -1,14 +1,15 @@
 import 'package:flutter/widgets.dart';
 
 export 'artifact_frame_none.dart'
-    if (dart.library.js_interop) 'artifact_frame_web.dart';
+    if (dart.library.js_interop) 'artifact_frame_web.dart'
+    if (dart.library.io) 'artifact_frame_desktop.dart';
 
 /// Why a frame does not draw its page here.
 enum ArtifactFrameFault {
   /// This platform has no web view that may hold such a page.
   unavailable,
 
-  /// The web view cannot be locked down (macOS before 13), so the page is
+  /// The web view cannot be locked down (macOS before 14), so the page is
   /// not given to it.
   notLocked,
 }

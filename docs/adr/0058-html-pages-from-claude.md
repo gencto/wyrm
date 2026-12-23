@@ -100,11 +100,23 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 **WebRTC.** A script that deletes `RTCPeerConnection` before the page's own is no fence: an empty or `srcdoc` frame has a fresh one, and packets left again. `WKWebpagePreferences.isLockdownModeEnabled = true`, set from Swift on the created view (`FWFWebViewFlutterWKWebViewExternalAPI`, public API, macOS 13), removes it in the page, in an empty frame and in a `srcdoc` frame, and no packet left. The Swift channel is registered for each engine, in the same callback as the plugins. A page must need nothing of the row "not there"; the text `bridge` of `ui_catalog` says so to the model.
 
 **Rules from this**
-1. macOS: the two official packages, Lockdown Mode set **before** the document is loaded, and read back; if it is not on (macOS 12), the artifact is not drawn and its place says why. The channel is one name, `wyrm`.
+1. macOS 14 or later: the two official packages, the three locks above set **before** the document is loaded, and read back; if one is not on (macOS 13 and before), the artifact is not drawn and its place says why. The channel is one name, `wyrm`.
 2. The CSP of decision 2 gains `form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'` (`form-action` and `base-uri` do not fall back to `default-src`).
 3. At most 6 artifacts live on one page; one scrolled away keeps its last state and gets no values.
 4. A font comes from the system: the CSP has no `font-src`, so a `data:` font is refused.
 5. An artifact cannot be in a screenshot made by Flutter (a platform view); the bridge offers none.
+
+**Names and connections (measured when the frame was built, the same day).** The first run counted HTTP and STUN only. With multicast DNS and dials to an outside address counted too, a page under the CSP **and** Lockdown Mode still looked names up: by `dns-prefetch`, by `preconnect`, by a popup (the plugin loads it into the same view), and by a click on any link, which a script can make itself on a link that is not in the document. A name can carry what the page read, and refusing the navigation comes too late. So the lock (`Runner/ArtifactWebViews.swift`) is three things, set before the first load and read back:
+
+| Lock | Stops |
+|---|---|
+| Lockdown Mode | WebRTC |
+| a proxy on the view's data store that leads nowhere (`proxyConfigurations`, macOS 14) | every name lookup by a click, and every dial to another computer |
+| a content rule list that blocks every address | what is loaded or connected ahead: `preconnect`, `dns-prefetch`, a popup's address |
+
+**What is left:** a click made by the page on a link to *this computer's own* address (`127.0.0.1`, its address in the network) opens a TCP connection and closes it without a byte: WebKit does not ask the proxy about those. Nothing leaves the computer and the page learns nothing from it; a program that listens there sees a bare connect to a port the page chose. No public switch of WebKit stops it.
+
+The run is `studio/app/test_driver/artifacts_app.dart` (how to start it is at the top of `artifacts_app_test.dart`). It first shows the page in a web view nobody locked, where HTTP, STUN, a name and an outside dial must all be seen, and then in the views lab and in a preview window, where none may be. Studio may stay under other windows meanwhile; the run is slower then.
 
 **A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 (headless) ignores `webrtc 'block'`: STUN packets left the frame. The other network rules were not measured in a browser. Nothing in a page can close that. So **an artifact is not drawn in a browser by default** (decided 2026-12-23, until the owner rules): the viewer shows a card in its place, *opens in Studio on a computer*. A project has a switch `artifactsInBrowser`, kept with the project's settings beside *May set values*, false in a new and in an imported project. Only a person sets it, in Studio; a draft has no field for it and the MCP server no tool. At the switch: *In a browser, code in an HTML page could send what the page reads to another computer. Turn this on only for pages you trust.* The switch goes to the viewer with the published project, and Studio's server does not hand out the text of an artifact at all while it is off. With it on, the host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
 

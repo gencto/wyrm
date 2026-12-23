@@ -37,6 +37,7 @@ dev_dependencies:
     sdk: flutter
   pro_lints: ^6.2.0
   theme_extensions_builder: ^7.5.2
+  webview_flutter_platform_interface: ^2.15.1
 
 flutter_gen:
   output: lib/generated/

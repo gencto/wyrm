@@ -50,10 +50,12 @@ final class _UiPrompts implements DevicePrompts {
 }
 
 /// Starts Studio on [env]. [onStore] is handed the store once it is made:
-/// the live driver of the preview windows (test_driver/) steps through it.
+/// the live drivers (test_driver/) step through it. [settings] is where they
+/// keep Studio's settings, away from the person's own.
 Future<void> runEnv(
   Environment env, {
   @visibleForTesting void Function(Store<AppState> store)? onStore,
+  @visibleForTesting String? settings,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -74,6 +76,7 @@ Future<void> runEnv(
     store = await createStore(
       env,
       prompts: devicePrompts,
+      directory: settings,
       // the barrier's list keeps up with the mixin (debug builds)
       actionObservers: [BlockingActionCheck()],
       // the viewer Studio shares (ADR 0057), when this build has one
