@@ -99,6 +99,7 @@ after a human approves it (ADR 0005). It runs embedded in `wyrmd`
    in `awaiting_answer` until ▸ **Answer** `{answers}`.
 3. The model proposes a plan. `set` and `invoke` steps change the site. `wait`, `expect` and
    `sleep` steps only read: they prove the plan and need no approval.
+   A `deploy` step puts a new or changed dataflow in place (below).
 4. The link checks every step against `~meta`, `allowed_prefixes` and the level the step needs.
 5. With approval needed, the task waits in `awaiting_approval`. The record is the task's
    `~state` document (restricted: the reader needs `list`): `plan[]` holds every step in the
@@ -110,6 +111,38 @@ after a human approves it (ADR 0005). It runs embedded in `wyrmd`
    (`after`). The run stops at the first step that fails.
 
 The agent never runs a `config` step without a human token.
+
+### A dataflow in a plan
+
+The model can make a dataflow or change one. Add `dataflows/<id>` (or `dataflows`) to
+`allowed_prefixes`, and the nodes the flow commands and reads.
+
+1. The model reads the block catalog (`node_types`) and the flow (`flow_get`; a long
+   definition comes in parts and is never cut).
+2. It proposes a step `deploy` with the complete definition and the version it read. The flow
+   engine checks the definition and deploys nothing.
+3. The step shows what the flow is: its name, new or changed, how many blocks, every target it
+   commands with the level, and every key it reads. Read them before you approve.
+4. You approve. The gateway counts the same from the definition itself, and refuses a step that
+   shows anything else. It signs the deploy and one proof for each target with your rights. If
+   you have no right to a target, the whole call is refused and names it.
+5. The link deploys the flow as the next version.
+
+- A `deploy` step needs a person in every approval mode. The agent's key reads flows; it
+  changes none.
+- A flow that changed since the model read it is not replaced. The step is refused, and you ask
+  for a new plan.
+- A flow that commands another site is refused. Deploy it in the flow editor.
+- A definition is at most 256 KiB, and a plan has at most two `deploy` steps.
+- To bring an earlier version back, the model proposes `deploy` with `path` and `version`. It
+  becomes a new version.
+- `start`, `stop` and `remove` of a flow are `invoke` steps.
+
+With your own keys, `approve` takes the proofs beside the tokens:
+`{approvals: {"<n>": <token>}, proofs: {"<n>": {"<target>": <token>}}, plan}`.
+
+CAUTION: a deployed flow acts on its own after the plan ends. Nobody approves its commands
+one by one.
 
 ### What the model offers next
 
