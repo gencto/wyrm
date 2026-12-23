@@ -234,7 +234,7 @@ The gateway op `doc {key, suffix: "~state"}` reads the record.
 
 | Param | Default | Meaning |
 |---|---|---|
-| `model` | `claude-sonnet-5-5` | The model. |
+| `model` | `claude-sonnet-5-6` | The model. |
 | `budget_tokens_day` | 1 000 000 | LLM tokens per UTC day; Ask is refused at the limit. |
 | `allowed_prefixes` | none | Keys under which the agent may propose changes. Empty: nothing. |
 | `require_approval` | `write` | Which steps need a human (below). |

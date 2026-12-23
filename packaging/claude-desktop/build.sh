@@ -4,29 +4,40 @@
 #   packaging/claude-desktop/build.sh              # this OS and CPU
 #   packaging/claude-desktop/build.sh --universal  # macOS: one arm64 + x86_64 binary
 #
-# Output: dist/claude-desktop/wyrm-<version>-<platform>.mcpb. Open it with Claude Desktop
-# (double-click, or Settings → Extensions → Install Extension…).
+# Output: dist/claude-desktop/wyrm-mcp-<version>-<system>.mcpb, where <system> is `macos-universal`,
+# `macos-arm64`, `macos-x64`, `windows-x64`, `linux-x64` or `linux-arm64`. Open it with Claude
+# Desktop (double-click, or Settings → Extensions → Install Extension…).
+#
+# The Linux binary is static glibc (ADR 0055) and the Windows one carries its C runtime, so neither
+# asks anything of the computer. WYRM_LICENSES: a directory of licence texts to pack (the release
+# gives the notice of the linked glibc there, packaging/licenses/glibc-notice.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 universal=0
 [[ "${1:-}" == "--universal" ]] && universal=1
 
+case "$(uname -m)" in
+  arm64 | aarch64) cpu=aarch64 arch=arm64 ;;
+  x86_64 | AMD64) cpu=x86_64 arch=x64 ;;
+  *) echo "unknown CPU $(uname -m)" >&2; exit 1 ;;
+esac
 case "$(uname -s)" in
-  Darwin) platform=darwin ;;
-  MINGW* | MSYS* | CYGWIN* | Windows_NT) platform=win32 ;;
-  Linux) platform=linux ;;
+  Darwin) platform=darwin system=macos target="$cpu-apple-darwin" ;;
+  MINGW* | MSYS* | CYGWIN* | Windows_NT) platform=win32 system=windows target="$cpu-pc-windows-msvc" ;;
+  Linux) platform=linux system=linux target="$cpu-unknown-linux-gnu" ;;
   *) echo "unknown OS $(uname -s)" >&2; exit 1 ;;
 esac
 
 # Only what the connector needs: stdio and the gateway client (no HTTP transport).
-features=(--no-default-features --features gateway)
+build=(cargo build --locked --release -p wyrm-mcp --no-default-features --features gateway)
 
 if [[ $universal == 1 ]]; then
   [[ $platform == darwin ]] || { echo "--universal is for macOS" >&2; exit 1; }
+  arch=universal
   for t in aarch64-apple-darwin x86_64-apple-darwin; do
     rustup target add "$t" >/dev/null
-    cargo build --release -p wyrm-mcp "${features[@]}" --target "$t"
+    "${build[@]}" --target "$t"
   done
   mkdir -p target/universal-apple-darwin/release
   bin=target/universal-apple-darwin/release/wyrm-mcp
@@ -34,9 +45,15 @@ if [[ $universal == 1 ]]; then
     target/aarch64-apple-darwin/release/wyrm-mcp \
     target/x86_64-apple-darwin/release/wyrm-mcp
 else
-  cargo build --release -p wyrm-mcp "${features[@]}"
-  bin=target/release/wyrm-mcp
-  [[ $platform == win32 ]] && bin=target/release/wyrm-mcp.exe
+  # the C library goes into the binary; only the target gets the flag (proc-macros stay dynamic)
+  if [[ $platform != darwin ]]; then
+    var="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+    export "$var=-C target-feature=+crt-static"
+  fi
+  "${build[@]}" --target "$target"
+  bin="target/$target/release/wyrm-mcp"
+  [[ $platform == win32 ]] && bin="$bin.exe"
 fi
 
-"${PYTHON:-python3}" packaging/claude-desktop/pack.py --binary "$bin" --platform "$platform"
+"${PYTHON:-python3}" packaging/claude-desktop/pack.py --binary "$bin" --platform "$platform" \
+  --system "$system-$arch" ${WYRM_LICENSES:+--licenses "$WYRM_LICENSES"}

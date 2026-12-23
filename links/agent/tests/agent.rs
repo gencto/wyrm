@@ -399,7 +399,7 @@ async fn ask_plan_approve_done() {
     // The read-only tool ran in-process: the real ~meta went back to the model.
     let seen = env.llm.seen();
     assert_eq!(seen.len(), 2);
-    assert_eq!(seen[0]["model"], "claude-sonnet-5-5");
+    assert_eq!(seen[0]["model"], "claude-sonnet-5-6");
     let results = seen[1]["messages"][2]["content"].as_array().unwrap();
     assert!(results[0]["content"].as_str().unwrap().contains("°C"));
     assert_eq!(results[1]["is_error"], false);
@@ -589,7 +589,7 @@ async fn root_cfg_has_the_defaults() {
     let m = env.agent.as_ref().unwrap().ctx().meta("").unwrap();
     assert_eq!(
         m.cfg_value("model"),
-        Some(&Value::from("claude-sonnet-5-5"))
+        Some(&Value::from("claude-sonnet-5-6"))
     );
     assert_eq!(m.cfg_value("require_approval"), Some(&Value::from("write")));
     assert_eq!(

@@ -851,34 +851,43 @@ impl WyrmMcp {
 #[tool_router]
 impl WyrmMcp {
     #[tool(
-        description = "Children of a node with their ~meta summary (type, unit, writable, display, has_children). `wy/<site>/downstream` lists links. Paged with from/limit; `next` is the next `from`."
+        title = "List nodes",
+        description = "Children of a node with their ~meta summary (type, unit, writable, display, has_children). `wy/<site>/downstream` lists links. Paged with from/limit; `next` is the next `from`.",
+        annotations(read_only_hint = true)
     )]
     async fn tree_list(&self, Parameters(p): Parameters<TreeListParams>) -> CallToolResult {
         done(self.do_tree_list(p).await)
     }
 
     #[tool(
-        description = "Descendant keys of a node (relative), optionally filtered by ~meta fields (`match`, e.g. `type:1;unit:°C`) and depth. Cheap: keys only."
+        title = "Find nodes",
+        description = "Descendant keys of a node (relative), optionally filtered by ~meta fields (`match`, e.g. `type:1;unit:°C`) and depth. Cheap: keys only.",
+        annotations(read_only_hint = true)
     )]
     async fn tree_resolve(&self, Parameters(p): Parameters<TreeResolveParams>) -> CallToolResult {
         done(self.do_tree_resolve(p).await)
     }
 
     #[tool(
-        description = "Full ~meta of a node: type, unit, enum, writable level, cfg (min/max…), attr, actions with parameter schemas and levels, children. expand=true folds in the profile chain."
+        title = "Describe a node",
+        description = "Full ~meta of a node: type, unit, enum, writable level, cfg (min/max…), attr, actions with parameter schemas and levels, children. expand=true folds in the profile chain.",
+        annotations(read_only_hint = true)
     )]
     async fn node_meta(&self, Parameters(p): Parameters<NodeMetaParams>) -> CallToolResult {
         done(self.do_node_meta(p).await)
     }
 
     #[tool(
-        description = "Current values (~val) of up to 200 nodes: {path: {v, q, t}} with quality good|uncertain|bad and t in microseconds since the Unix epoch, or {error}."
+        title = "Read values",
+        description = "Current values (~val) of up to 200 nodes: {path: {v, q, t}} with quality good|uncertain|bad and t in microseconds since the Unix epoch, or {error}.",
+        annotations(read_only_hint = true)
     )]
     async fn value_get(&self, Parameters(p): Parameters<ValueGetParams>) -> CallToolResult {
         done(self.do_value_get(p).await)
     }
 
     #[tool(
+        title = "Write a value",
         description = concat!(
             "Write a value to a point (~set). ALWAYS call with dry_run=true first (the default): ",
             "it checks the value against ~meta (type, enum, min/max, writable level) and returns what ",
@@ -889,13 +898,15 @@ impl WyrmMcp {
             "The server sends it as the request's ptok instead of its own token (ai:<agent>, max write), ",
             "so the responder verifies the human's rights and the audit records the human. ",
             "Tokens are single-use: dry_run never sends or spends an approval."
-        )
+        ),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true)
     )]
     async fn node_set(&self, Parameters(p): Parameters<NodeSetParams>) -> CallToolResult {
         done(self.do_node_set(p).await)
     }
 
     #[tool(
+        title = "Run an action",
         description = concat!(
             "Run an action (~act/<action>) of a node. ALWAYS call with dry_run=true first (the default): ",
             "it checks the arguments against the action's parameter schema (names, required, type, enum) ",
@@ -907,32 +918,42 @@ impl WyrmMcp {
             "The server sends it as the request's ptok instead of its own token (ai:<agent>, max write), ",
             "so the responder verifies the human's rights and the audit records the human. ",
             "Tokens are single-use: dry_run never sends or spends an approval."
-        )
+        ),
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn action_invoke(&self, Parameters(p): Parameters<ActionInvokeParams>) -> CallToolResult {
         done(self.do_action_invoke(p).await)
     }
 
     #[tool(
-        description = "Node profiles published under wy/<site>/pub/<name>/~meta (shared ~meta for many nodes), optionally filtered by name."
+        title = "List profiles",
+        description = "Node profiles published under wy/<site>/pub/<name>/~meta (shared ~meta for many nodes), optionally filtered by name.",
+        annotations(read_only_hint = true)
     )]
     async fn profiles(&self, Parameters(p): Parameters<ProfilesParams>) -> CallToolResult {
         done(self.do_profiles(p).await)
     }
 
-    #[tool(description = "Definition (~def) and state (running|stopped|error, version) of a flow.")]
+    #[tool(
+        title = "Read a dataflow",
+        description = "Definition (~def) and state (running|stopped|error, version) of a flow.",
+        annotations(read_only_hint = true)
+    )]
     async fn flow_get(&self, Parameters(p): Parameters<FlowIdParams>) -> CallToolResult {
         done(self.do_flow_get(p).await)
     }
 
     #[tool(
-        description = "Compile a flow definition (spec 06) on the flow engine without deploying it. Returns {ok: true} or {ok: false, error}."
+        title = "Check a dataflow",
+        description = "Compile a flow definition (spec 06) on the flow engine without deploying it. Returns {ok: true} or {ok: false, error}.",
+        annotations(read_only_hint = true)
     )]
     async fn flow_validate(&self, Parameters(p): Parameters<FlowDefParams>) -> CallToolResult {
         done(self.do_flow_validate(p).await)
     }
 
     #[tool(
+        title = "Deploy a dataflow",
         description = concat!(
             "Deploy a flow definition (wy/<site>/dataflows/~act/deploy). dry_run=true (the default) validates ",
             "it and lists its command targets (the ~set/~act keys its sinks write to). A deploy is ",
@@ -941,21 +962,26 @@ impl WyrmMcp {
             "with one token per command target, minted by the SAME operator for exactly that key (level >= ",
             "write). The flow then acts on devices only within that operator's rights (ADR 0008). ",
             "dry_run never sends or spends the tokens."
-        )
+        ),
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn flow_apply(&self, Parameters(p): Parameters<FlowApplyParams>) -> CallToolResult {
         done(self.do_flow_apply(p).await)
     }
 
     #[tool(
-        description = "Status of a link: liveliness of wy/<site>/downstream/<link>, its root ~meta (driver, version) and, from the admin (wy/<site>/sys/links/<link>), driver, mode and state."
+        title = "Link status",
+        description = "Status of a link: liveliness of wy/<site>/downstream/<link>, its root ~meta (driver, version) and, from the admin (wy/<site>/sys/links/<link>), driver, mode and state.",
+        annotations(read_only_hint = true)
     )]
     async fn link_status(&self, Parameters(p): Parameters<LinkStatusParams>) -> CallToolResult {
         done(self.do_link_status(p).await)
     }
 
     #[tool(
-        description = "The normative WYRM spec: 01 keyspace, 02 meta, 03 val, 04 attachment (ptok), 05 methods, 06 flow-def, readme, tables, changelog. Without a section: the list."
+        title = "Read the WYRM spec",
+        description = "The normative WYRM spec: 01 keyspace, 02 meta, 03 val, 04 attachment (ptok), 05 methods, 06 flow-def, readme, tables, changelog. Without a section: the list.",
+        annotations(read_only_hint = true)
     )]
     async fn spec(&self, Parameters(p): Parameters<SpecParams>) -> CallToolResult {
         let Some(section) = p.section.0 else {

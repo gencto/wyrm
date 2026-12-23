@@ -78,8 +78,10 @@
     { "name": "history", "description": "Recorded values and rollups of a point" },
     { "name": "node_set", "description": "Write a value (dry run first)" },
     { "name": "action_invoke", "description": "Run an action (dry run first)" },
-    { "name": "flow_deploy", "description": "Validate or deploy a dataflow" },
-    { "name": "plan_run", "description": "Check or apply a plan of steps" },
+    { "name": "flow_check", "description": "Validate a dataflow without deploying it" },
+    { "name": "flow_deploy", "description": "Deploy a dataflow (dry run first)" },
+    { "name": "plan_check", "description": "Check a plan of steps without running it" },
+    { "name": "plan_run", "description": "Run a plan of steps" },
     { "name": "spec", "description": "The normative WYRM spec" }
   ],
   "compatibility": {

@@ -1,0 +1,134 @@
+# The release of the Claude connector (`wyrm-mcp`, ADR 0041; guide docs/claude.md): one Claude Desktop
+# extension per system and its entry in the MCP Registry. Assets of release mcp-v<version>:
+#
+#   wyrm-mcp-<version>-macos-universal.mcpb   wyrm-mcp-<version>-windows-x64.mcpb
+#   wyrm-mcp-<version>-linux-x64.mcpb         wyrm-mcp-<version>-linux-arm64.mcpb
+#   server.json (the registry's entry)        SHA256SUMS
+#
+# The tag must name the workspace version, the version the binary says it is. Every package is
+# unpacked and its server started before it is kept (check.py). Linux is static glibc (ADR 0055);
+# its package holds the notice of that glibc under `licenses/`.
+#
+# Not signed: macOS gets the linker's ad-hoc signature, Windows none.
+#
+#   git tag mcp-v0.4.3 && git push origin mcp-v0.4.3   # build, release, publish to the registry
+#   Actions ▸ claude-desktop ▸ Run workflow              # build only: the packages as artifacts
+#   a pull request that changes the packaging            # the same
+#
+# The registry takes a version once and never again: a mistake there needs the next version. The
+# name `io.github.gencto/wyrm` is proven by this repository's OIDC token; there is no secret.
+# No `${{ }}` expression stands in a `run:` line: values reach the scripts through `env:`.
+name: claude-desktop
+on:
+  push:
+    tags: ["mcp-v*"]
+  pull_request:
+    paths:
+      - "packaging/claude-desktop/**"
+      - ".github/workflows/claude-desktop.yml"
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: claude-desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    # From scratch: a release build takes nothing from a cache another run could have written.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, system: macos-universal, args: "--universal" }
+          - { os: windows-latest, system: windows-x64, args: "" }
+          - { os: ubuntu-latest, system: linux-x64, args: "" }
+          - { os: ubuntu-24.04-arm, system: linux-arm64, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: The tag names the version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="$(cd packaging/claude-desktop && python -c 'import pack; print(pack.workspace_version())')"
+          [ "$TAG" = "mcp-v$v" ] || { echo "$TAG is not mcp-v$v"; exit 1; }
+      - name: The notice of the glibc this runner links in
+        if: runner.os == 'Linux'
+        run: |
+          packaging/licenses/glibc-notice.sh "$(uname -m)-unknown-linux-gnu" "$RUNNER_TEMP/licenses"
+          echo "WYRM_LICENSES=$RUNNER_TEMP/licenses" >> "$GITHUB_ENV"
+      - name: Build and pack
+        env:
+          PYTHON: python
+          ARGS: ${{ matrix.args }}
+        run: packaging/claude-desktop/build.sh $ARGS
+      - name: Start what was packed
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: python packaging/claude-desktop/check.py dist/claude-desktop/wyrm-mcp-*-"$SYSTEM".mcpb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wyrm-mcp-${{ matrix.system }}
+          path: dist/claude-desktop/*.mcpb
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mcp-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: out, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 packaging/claude-desktop/server_json.py --files out \
+            --base-url "https://github.com/$REPO/releases/download/$TAG" > server.json
+          (cd out && sha256sum -- *.mcpb) > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$TAG" out/*.mcpb server.json SHA256SUMS --repo "$REPO" --latest=false \
+            --title "Claude connector ${TAG#mcp-v}" \
+            --notes "The WYRM connector for Claude Desktop, Claude Code and other MCP clients. Installation: https://github.com/$REPO/blob/$TAG/docs/claude.md. Not signed. The Linux packages are linked statically with the GNU C Library (LGPL 2.1 or later); its notice and licence are in each package under licenses/."
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: server-json, path: server.json, if-no-files-found: error }
+
+  registry:
+    # After the release: the entry names files that must be there.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mcp-v')
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    env:
+      PUBLISHER: https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz
+      PUBLISHER_SHA256: 19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: server-json }
+      - run: |
+          curl -fsSL -o publisher.tar.gz "$PUBLISHER"
+          echo "$PUBLISHER_SHA256  publisher.tar.gz" | sha256sum -c
+          tar xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher login github-oidc
+          # a second run of the job finds its own entry
+          ./mcp-publisher publish --skip-existing server.json

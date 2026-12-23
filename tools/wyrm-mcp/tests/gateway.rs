@@ -239,6 +239,37 @@ async fn claude_works_through_the_gateway_as_its_user() {
 
     let tools = mcp.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    for t in &tools {
+        assert!(
+            t.title.as_ref().is_some_and(|s| !s.is_empty()),
+            "{}: no title",
+            t.name
+        );
+        let a = t
+            .annotations
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: no annotations", t.name));
+        assert!(
+            a.read_only_hint == Some(true) || a.destructive_hint == Some(true),
+            "{}: neither read-only nor destructive",
+            t.name
+        );
+    }
+    // the extension's manifest lists the same tools
+    let manifest: Json = serde_json::from_str(include_str!(
+        "../../../packaging/claude-desktop/manifest.json"
+    ))
+    .unwrap();
+    let mut listed: Vec<_> = manifest["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    let mut served = names.clone();
+    listed.sort();
+    served.sort();
+    assert_eq!(listed, served);
     for t in [
         "whoami",
         "tree_list",
@@ -259,6 +290,8 @@ async fn claude_works_through_the_gateway_as_its_user() {
     };
     assert_eq!(ro("tree_list"), Some(true));
     assert_eq!(ro("node_set"), Some(false));
+    assert_eq!(ro("flow_check"), Some(true));
+    assert_eq!(ro("plan_check"), Some(true));
 
     let (e, me) = call(&mcp, "whoami", json!({})).await;
     assert!(!e, "{me}");
