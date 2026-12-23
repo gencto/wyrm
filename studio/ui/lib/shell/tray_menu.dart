@@ -77,25 +77,50 @@ final class TraySeparator extends TrayLine {
 
 /// A project the tray's menu names.
 final class TrayProjectVm extends Equatable {
-  const TrayProjectVm({required this.id, required this.title});
+  const TrayProjectVm({
+    required this.id,
+    required this.title,
+    this.shared = false,
+  });
 
   final String id;
   final String title;
 
+  /// A browser can open it now.
+  final bool shared;
+
   @override
-  List<Object?> get props => [id, title];
+  List<Object?> get props => [id, title, shared];
 }
 
-/// The lines of the tray's menu: *Open WYRM Studio*, the workspaces of the
+/// Whose browsers can open Studio's views now (ADR 0057).
+enum TraySharing {
+  /// Nobody's: nothing is shared.
+  off,
+
+  /// Those of this computer.
+  here,
+
+  /// Those of other computers too.
+  network,
+}
+
+/// The lines of the tray's menu: that views are shared, while they are
+/// ([sharing]), *Open WYRM Studio*, the workspaces of the
 /// rail, the [projects] (the first ones kept, as the state gives them), and
 /// *Quit*. Without a session ([signedIn] false) a workspace and a project
 /// cannot be picked: the log-in page is the only one there is.
 List<TrayLine> trayMenu({
   required bool signedIn,
   required List<TrayProjectVm> projects,
+  TraySharing sharing = .off,
 }) {
   final s = S.current;
   return [
+    if (_sharingWords(sharing) case final words?) ...[
+      TrayItem(label: words, enabled: false),
+      const TraySeparator(),
+    ],
     TrayItem(label: s.trayOpenStudio, pick: const TrayOpenStudio()),
     const TraySeparator(),
     for (final t in WorkspaceTab.values)
@@ -107,7 +132,7 @@ List<TrayLine> trayMenu({
     else
       for (final p in projects)
         TrayItem(
-          label: p.title,
+          label: p.shared ? s.trayProjectShared(p.title) : p.title,
           pick: TrayOpenProject(p.id, p.title),
           enabled: signedIn,
         ),
@@ -122,7 +147,16 @@ List<TrayLine> trayMenu({
 Future<void> loadTrayWords(String locale) => S.load(Locale(locale));
 
 /// The words over the tray's icon.
-String trayTooltip() => S.current.trayTooltip;
+String trayTooltip([TraySharing sharing = .off]) => [
+  S.current.trayTooltip,
+  ?_sharingWords(sharing),
+].join('\n');
+
+String? _sharingWords(TraySharing sharing) => switch (sharing) {
+  .off => null,
+  .here => S.current.traySharingHere,
+  .network => S.current.traySharingNetwork,
+};
 
 /// The one item of a preview window's own menu (a right click on its
 /// header): the window stays over the others and comes to the front

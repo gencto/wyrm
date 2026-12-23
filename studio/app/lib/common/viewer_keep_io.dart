@@ -1,13 +1,18 @@
-/// Where the viewer keeps its session over a reload of the page. Off the
-/// web there is no page: the text lives as long as the program.
-String? _kept;
+import 'viewer_keep_slot.dart';
 
-/// The text kept, or null.
-String? readViewerKeep() => _kept;
+/// Where the viewer keeps its session and a sign-in in flight. Off the web
+/// there is no page: the texts live as long as the program.
+final _kept = <ViewerKeepSlot, String>{};
 
-/// Keeps [text]; null forgets it.
-void writeViewerKeep(String? text) => _kept = text;
+/// The text kept in [slot], or null.
+String? readViewerKeep(ViewerKeepSlot slot) => _kept[slot];
 
-/// Takes the fragment out of the address the browser shows. Off the web
-/// there is no address bar.
-void dropViewerFragment() {}
+/// Keeps [text] in [slot]; null forgets it.
+void writeViewerKeep(ViewerKeepSlot slot, String? text) =>
+    text == null ? _kept.remove(slot) : _kept[slot] = text;
+
+/// Shows [path] as the page's address. Off the web there is no address bar.
+void showViewerPath(String path) {}
+
+/// Leaves the page for [url]. Off the web there is no page to leave.
+void leaveViewerFor(Uri url) {}

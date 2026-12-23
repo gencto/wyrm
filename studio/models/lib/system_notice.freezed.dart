@@ -486,6 +486,142 @@ as FileWriteFault,
 /// @nodoc
 
 
+class CaSavedNotice implements SystemNotice {
+  const CaSavedNotice(this.path);
+  
+
+ final  String path;
+
+/// Create a copy of SystemNotice
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CaSavedNoticeCopyWith<CaSavedNotice> get copyWith => _$CaSavedNoticeCopyWithImpl<CaSavedNotice>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CaSavedNotice&&(identical(other.path, path) || other.path == path));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,path);
+}
+
+@override
+String toString() {
+    return 'SystemNotice.caSaved(path: $path)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CaSavedNoticeCopyWith<$Res> implements $SystemNoticeCopyWith<$Res> {
+  factory $CaSavedNoticeCopyWith(CaSavedNotice value, $Res Function(CaSavedNotice) _then) = _$CaSavedNoticeCopyWithImpl;
+@useResult
+$Res call({
+ String path
+});
+
+
+
+
+}
+/// @nodoc
+class _$CaSavedNoticeCopyWithImpl<$Res>
+    implements $CaSavedNoticeCopyWith<$Res> {
+  _$CaSavedNoticeCopyWithImpl(this._self, this._then);
+
+  final CaSavedNotice _self;
+  final $Res Function(CaSavedNotice) _then;
+
+/// Create a copy of SystemNotice
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? path = null,}) {
+  return _then(CaSavedNotice(
+null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CaNotSavedNotice implements SystemNotice {
+  const CaNotSavedNotice(this.fault);
+  
+
+ final  FileWriteFault fault;
+
+/// Create a copy of SystemNotice
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CaNotSavedNoticeCopyWith<CaNotSavedNotice> get copyWith => _$CaNotSavedNoticeCopyWithImpl<CaNotSavedNotice>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CaNotSavedNotice&&(identical(other.fault, fault) || other.fault == fault));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,fault);
+}
+
+@override
+String toString() {
+    return 'SystemNotice.caNotSaved(fault: $fault)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CaNotSavedNoticeCopyWith<$Res> implements $SystemNoticeCopyWith<$Res> {
+  factory $CaNotSavedNoticeCopyWith(CaNotSavedNotice value, $Res Function(CaNotSavedNotice) _then) = _$CaNotSavedNoticeCopyWithImpl;
+@useResult
+$Res call({
+ FileWriteFault fault
+});
+
+
+
+
+}
+/// @nodoc
+class _$CaNotSavedNoticeCopyWithImpl<$Res>
+    implements $CaNotSavedNoticeCopyWith<$Res> {
+  _$CaNotSavedNoticeCopyWithImpl(this._self, this._then);
+
+  final CaNotSavedNotice _self;
+  final $Res Function(CaNotSavedNotice) _then;
+
+/// Create a copy of SystemNotice
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? fault = null,}) {
+  return _then(CaNotSavedNotice(
+null == fault ? _self.fault : fault // ignore: cast_nullable_to_non_nullable
+as FileWriteFault,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class ClearedNotice implements SystemNotice {
   const ClearedNotice(this.ids);
   

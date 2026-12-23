@@ -10,6 +10,8 @@ enum SysToast {
   logCopied,
   logSaved,
   logNotSaved,
+  caSaved,
+  caNotSaved,
   cleared,
   clearedNone,
 }
@@ -54,19 +56,22 @@ final class SysToastVm extends Equatable {
     SysToast.logCopied => S.current.sysLogCopied(count),
     SysToast.logSaved => S.current.sysLogSaved(subject),
     SysToast.logNotSaved => S.current.sysLogNotSaved,
+    SysToast.caSaved => S.current.sysCaSaved(subject),
+    SysToast.caNotSaved => S.current.sysCaNotSaved,
     SysToast.cleared => S.current.sysCleared(items.join(', ')),
     SysToast.clearedNone => S.current.sysClearedNone,
   };
 
-  /// The line under the title: why a log was not saved.
+  /// The line under the title: why a file was not saved.
   String get line => switch (kind) {
-    SysToast.logNotSaved => fault?.text ?? '',
+    SysToast.logNotSaved || SysToast.caNotSaved => fault?.text ?? '',
     SysToast.profilePut ||
     SysToast.profileRemoved ||
     SysToast.commandCopied ||
     SysToast.guideCopied ||
     SysToast.logCopied ||
     SysToast.logSaved ||
+    SysToast.caSaved ||
     SysToast.cleared ||
     SysToast.clearedNone => '',
   };

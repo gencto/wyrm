@@ -337,6 +337,11 @@ extension SystemNoticeToast on SystemNotice {
       SysToast.logNotSaved,
       fault: fault.ui,
     ),
+    CaSavedNotice(:final path) => SysToastVm(SysToast.caSaved, subject: path),
+    CaNotSavedNotice(:final fault) => SysToastVm(
+      SysToast.caNotSaved,
+      fault: fault.ui,
+    ),
     ClearedNotice(:final ids) when ids.isEmpty => const SysToastVm(
       SysToast.clearedNone,
     ),

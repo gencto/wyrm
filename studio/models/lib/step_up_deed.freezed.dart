@@ -700,4 +700,276 @@ String toString() {
 
 
 
+/// @nodoc
+
+
+class StepUpDeedAddViewer implements StepUpDeed {
+  const StepUpDeedAddViewer(this.name);
+  
+
+ final  String name;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$StepUpDeedAddViewerCopyWith<StepUpDeedAddViewer> get copyWith => _$StepUpDeedAddViewerCopyWithImpl<StepUpDeedAddViewer>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is StepUpDeedAddViewer&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'StepUpDeed.addViewer(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $StepUpDeedAddViewerCopyWith<$Res> implements $StepUpDeedCopyWith<$Res> {
+  factory $StepUpDeedAddViewerCopyWith(StepUpDeedAddViewer value, $Res Function(StepUpDeedAddViewer) _then) = _$StepUpDeedAddViewerCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$StepUpDeedAddViewerCopyWithImpl<$Res>
+    implements $StepUpDeedAddViewerCopyWith<$Res> {
+  _$StepUpDeedAddViewerCopyWithImpl(this._self, this._then);
+
+  final StepUpDeedAddViewer _self;
+  final $Res Function(StepUpDeedAddViewer) _then;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(StepUpDeedAddViewer(
+null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class StepUpDeedEnableViewer implements StepUpDeed {
+  const StepUpDeedEnableViewer(this.name);
+  
+
+ final  String name;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$StepUpDeedEnableViewerCopyWith<StepUpDeedEnableViewer> get copyWith => _$StepUpDeedEnableViewerCopyWithImpl<StepUpDeedEnableViewer>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is StepUpDeedEnableViewer&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'StepUpDeed.enableViewer(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $StepUpDeedEnableViewerCopyWith<$Res> implements $StepUpDeedCopyWith<$Res> {
+  factory $StepUpDeedEnableViewerCopyWith(StepUpDeedEnableViewer value, $Res Function(StepUpDeedEnableViewer) _then) = _$StepUpDeedEnableViewerCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$StepUpDeedEnableViewerCopyWithImpl<$Res>
+    implements $StepUpDeedEnableViewerCopyWith<$Res> {
+  _$StepUpDeedEnableViewerCopyWithImpl(this._self, this._then);
+
+  final StepUpDeedEnableViewer _self;
+  final $Res Function(StepUpDeedEnableViewer) _then;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(StepUpDeedEnableViewer(
+null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class StepUpDeedDisableViewer implements StepUpDeed {
+  const StepUpDeedDisableViewer(this.name);
+  
+
+ final  String name;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$StepUpDeedDisableViewerCopyWith<StepUpDeedDisableViewer> get copyWith => _$StepUpDeedDisableViewerCopyWithImpl<StepUpDeedDisableViewer>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is StepUpDeedDisableViewer&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'StepUpDeed.disableViewer(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $StepUpDeedDisableViewerCopyWith<$Res> implements $StepUpDeedCopyWith<$Res> {
+  factory $StepUpDeedDisableViewerCopyWith(StepUpDeedDisableViewer value, $Res Function(StepUpDeedDisableViewer) _then) = _$StepUpDeedDisableViewerCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$StepUpDeedDisableViewerCopyWithImpl<$Res>
+    implements $StepUpDeedDisableViewerCopyWith<$Res> {
+  _$StepUpDeedDisableViewerCopyWithImpl(this._self, this._then);
+
+  final StepUpDeedDisableViewer _self;
+  final $Res Function(StepUpDeedDisableViewer) _then;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(StepUpDeedDisableViewer(
+null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class StepUpDeedRemoveViewer implements StepUpDeed {
+  const StepUpDeedRemoveViewer(this.name);
+  
+
+ final  String name;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$StepUpDeedRemoveViewerCopyWith<StepUpDeedRemoveViewer> get copyWith => _$StepUpDeedRemoveViewerCopyWithImpl<StepUpDeedRemoveViewer>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is StepUpDeedRemoveViewer&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'StepUpDeed.removeViewer(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $StepUpDeedRemoveViewerCopyWith<$Res> implements $StepUpDeedCopyWith<$Res> {
+  factory $StepUpDeedRemoveViewerCopyWith(StepUpDeedRemoveViewer value, $Res Function(StepUpDeedRemoveViewer) _then) = _$StepUpDeedRemoveViewerCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$StepUpDeedRemoveViewerCopyWithImpl<$Res>
+    implements $StepUpDeedRemoveViewerCopyWith<$Res> {
+  _$StepUpDeedRemoveViewerCopyWithImpl(this._self, this._then);
+
+  final StepUpDeedRemoveViewer _self;
+  final $Res Function(StepUpDeedRemoveViewer) _then;
+
+/// Create a copy of StepUpDeed
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(StepUpDeedRemoveViewer(
+null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
 // dart format on

@@ -1,6 +1,8 @@
+import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'view_share_fault.dart';
+import 'viewer_record.dart';
 
 part 'view_share.freezed.dart';
 
@@ -33,6 +35,20 @@ abstract class ViewShare with _$ViewShare {
     /// SHA-256 of the certificate the server presents to other computers
     /// (`AB:CD:…`); null while it serves this computer only.
     String? fingerprint,
+
+    /// The server presents the certificate of the site's CA (ADR 0078),
+    /// not Studio's own; [fingerprint] is null then.
+    @Default(false) bool certified,
+
+    /// The gateway in use registers viewer servers (`/api/info`).
+    @Default(false) bool offered,
+
+    /// This Studio's record at that gateway.
+    ViewerRecord? record,
+
+    /// The names a registration proposes: this computer's addresses, then
+    /// its name.
+    @Default(IListConst([])) IList<String> proposed,
   }) = _ViewShare;
 
   const ViewShare._();

@@ -65,5 +65,10 @@ abstract class ViewsState with _$ViewsState {
     /// Which projects the Views workspace lists.
     @Default(ViewProjectsFilter.all) ViewProjectsFilter projectsFilter,
     @Default(ViewShare()) ViewShare share,
+
+    /// The actions (`<key> <action>`) of the project asked for in the
+    /// browser that a session for one project does not serve (ADR 0078):
+    /// the person is asked before it opens. Empty: nothing to ask.
+    @Default(IListConst([])) IList<String> unservedActions,
   }) = _ViewsState;
 }

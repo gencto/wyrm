@@ -219,6 +219,10 @@ enum StepUpAccount {
   disableUser,
   enableUser,
   removeDevice,
+  addViewer,
+  enableViewer,
+  disableViewer,
+  removeViewer,
 }
 
 final class StepUpAccountVm extends StepUpDeedVm {
@@ -226,7 +230,7 @@ final class StepUpAccountVm extends StepUpDeedVm {
 
   final StepUpAccount what;
 
-  /// The user it is about; empty for a device.
+  /// The user or viewer server it is about; empty for a device.
   final String name;
 
   @override
@@ -238,6 +242,10 @@ final class StepUpAccountVm extends StepUpDeedVm {
     StepUpAccount.disableUser => S.current.stepUpDisableUser(name),
     StepUpAccount.enableUser => S.current.stepUpEnableUser(name),
     StepUpAccount.removeDevice => S.current.stepUpRemoveDevice,
+    StepUpAccount.addViewer => S.current.stepUpAddViewer(name),
+    StepUpAccount.enableViewer => S.current.stepUpEnableViewer(name),
+    StepUpAccount.disableViewer => S.current.stepUpDisableViewer(name),
+    StepUpAccount.removeViewer => S.current.stepUpRemoveViewer(name),
   };
 
   @override

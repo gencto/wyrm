@@ -10,7 +10,15 @@ enum StudioDeed {
   readDevices(CallVerb.run),
   signOut(CallVerb.run),
   enableDevice(CallVerb.run),
-  probeRange(CallVerb.run);
+  probeRange(CallVerb.run),
+
+  /// Registers this Studio as a viewer server of the gateway (ADR 0078),
+  /// or changes that record.
+  registerViewer(CallVerb.run),
+  changeViewer(CallVerb.run),
+
+  /// *Open in browser* on a published view (ADR 0057).
+  openInBrowser(CallVerb.run);
 
   const StudioDeed(this.verb);
 

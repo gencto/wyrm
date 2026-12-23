@@ -181,6 +181,9 @@ extension StudioDeedUi on StudioDeed {
     StudioDeed.signOut => ErrorDeed.signOut,
     StudioDeed.enableDevice => ErrorDeed.enableDevice,
     StudioDeed.probeRange => ErrorDeed.probeRange,
+    StudioDeed.registerViewer => ErrorDeed.registerViewer,
+    StudioDeed.changeViewer => ErrorDeed.changeViewer,
+    StudioDeed.openInBrowser => ErrorDeed.openInBrowser,
   };
 }
 
@@ -228,6 +231,16 @@ extension ErrorHintVmOf on ErrorHint {
     ErrorHintSignFailed() => const .tag(.signFailed),
     ErrorHintPackageHasNoLink(:final name) => .packageHasNoLink(name),
     ErrorHintEmptyPart() => const .tag(.emptyPart),
+    ErrorHintGatewaySilent() => const .tag(.gatewaySilent),
+    ErrorHintViewerNameRefused(:final name) => .viewerNameRefused(name),
+    ErrorHintViewerTooMany() => const .tag(.viewerTooMany),
+    ErrorHintViewReadsNothing() => const .tag(.viewReadsNothing),
+    ErrorHintViewSessionOnly() => const .tag(.viewSessionOnly),
+    ErrorHintViewTooManyKeys(:final count, :final most) => .viewTooManyKeys(
+      count,
+      most,
+    ),
+    ErrorHintViewKeyTooWide(:final key) => .viewKeyTooWide(key),
     ErrorHintSettingsUnreadable() => const .tag(.settingsUnreadable),
   };
 }

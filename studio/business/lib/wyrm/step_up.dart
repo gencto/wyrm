@@ -164,6 +164,9 @@ final class StepUpSession implements WyrmSession {
   Stream<bool> get connection => inner.connection;
 
   @override
+  Future<void> get ended => inner.ended;
+
+  @override
   GatewayAddress get base => inner.base;
 
   @override
@@ -273,6 +276,9 @@ final class StepUpSession implements WyrmSession {
 
   @override
   late final SignInCalls signIn = _StepUpSignIn(inner.signIn, _guard);
+
+  @override
+  late final ViewerCalls viewers = _StepUpViewers(inner.viewers, _guard);
 
   @override
   Future<void> close() => inner.close();
@@ -398,4 +404,58 @@ final class _StepUpSignIn implements SignInCalls {
 
   /// What the step-up names for the local accounts' mode.
   static const _localKey = 'local';
+}
+
+/// The viewer servers behind the step-up: whom the site's CA vouches for
+/// is config level (ADR 0078). The list and the cut session go straight
+/// through.
+final class _StepUpViewers implements ViewerCalls {
+  const _StepUpViewers(this._inner, this._guard);
+
+  final ViewerCalls _inner;
+  final Future<T> Function<T>(
+    StepUpDeed deed,
+    String key,
+    Future<T> Function() call,
+  )
+  _guard;
+
+  @override
+  Future<List<GatewayViewer>> list() => _inner.list();
+
+  @override
+  Future<ViewerRegistered> add({
+    required String name,
+    required List<String> names,
+    required int port,
+    required String csr,
+  }) => _guard(
+    StepUpDeed.addViewer(name),
+    'viewer:$name',
+    () => _inner.add(name: name, names: names, port: port, csr: csr),
+  );
+
+  @override
+  Future<void> setEnabled(String id, String name, {required bool enabled}) =>
+      _guard(
+        enabled
+            ? StepUpDeed.enableViewer(name)
+            : StepUpDeed.disableViewer(name),
+        'viewer:$id',
+        () => _inner.setEnabled(id, name, enabled: enabled),
+      );
+
+  @override
+  Future<void> remove(String id, String name) => _guard(
+    StepUpDeed.removeViewer(name),
+    'viewer:$id',
+    () => _inner.remove(id, name),
+  );
+
+  @override
+  Future<GatewaySession> cut({
+    required String project,
+    required Iterable<String> keys,
+    required bool write,
+  }) => _inner.cut(project: project, keys: keys, write: write);
 }

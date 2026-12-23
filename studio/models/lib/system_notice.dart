@@ -33,6 +33,13 @@ sealed class SystemNotice with _$SystemNotice {
   const factory SystemNotice.logNotSaved(FileWriteFault fault) =
       LogNotSavedNotice;
 
+  /// The site CA was saved to [path] (*Viewer server…*, ADR 0078).
+  const factory SystemNotice.caSaved(String path) = CaSavedNotice;
+
+  /// It could not be saved: why, typed.
+  const factory SystemNotice.caNotSaved(FileWriteFault fault) =
+      CaNotSavedNotice;
+
   /// `clear_conns` removed the links [ids] (none: nothing to remove).
   const factory SystemNotice.cleared(IList<String> ids) = ClearedNotice;
 }

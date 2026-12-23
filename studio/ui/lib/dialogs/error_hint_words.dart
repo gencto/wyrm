@@ -33,7 +33,11 @@ enum HintTag {
   signKeyGone,
   signUnavailable,
   signFailed,
-  settingsUnreadable;
+  settingsUnreadable,
+  gatewaySilent,
+  viewerTooMany,
+  viewReadsNothing,
+  viewSessionOnly;
 
   String get text {
     final s = S.current;
@@ -64,6 +68,10 @@ enum HintTag {
       signUnavailable => s.errSignUnavailable,
       signFailed => s.errSignFailed,
       settingsUnreadable => s.fatalBody,
+      gatewaySilent => s.errGatewaySilent,
+      viewerTooMany => s.errViewerTooMany,
+      viewReadsNothing => s.errViewReadsNothing,
+      viewSessionOnly => s.errViewSessionOnly,
     };
   }
 }
@@ -103,6 +111,17 @@ sealed class ErrorHintVm extends Equatable {
   /// A package that no link runs.
   const factory ErrorHintVm.packageHasNoLink(String name) =
       HintPackageHasNoLinkVm;
+
+  /// A name the gateway vouches for no viewer server at.
+  const factory ErrorHintVm.viewerNameRefused(String name) =
+      HintViewerNameRefusedVm;
+
+  /// A view that reads more keys than a session of its own takes.
+  const factory ErrorHintVm.viewTooManyKeys(int count, int most) =
+      HintViewTooManyKeysVm;
+
+  /// A key no session of one view reaches.
+  const factory ErrorHintVm.viewKeyTooWide(String key) = HintViewKeyTooWideVm;
 
   /// The sentence.
   String get text;
@@ -226,4 +245,41 @@ final class HintPackageHasNoLinkVm extends ErrorHintVm {
 
   @override
   List<Object?> get props => [name];
+}
+
+final class HintViewerNameRefusedVm extends ErrorHintVm {
+  const HintViewerNameRefusedVm(this.name);
+
+  final String name;
+
+  @override
+  String get text => S.current.errViewerNameRefused(name);
+
+  @override
+  List<Object?> get props => [name];
+}
+
+final class HintViewTooManyKeysVm extends ErrorHintVm {
+  const HintViewTooManyKeysVm(this.count, this.most);
+
+  final int count;
+  final int most;
+
+  @override
+  String get text => S.current.errViewTooManyKeys(count, most);
+
+  @override
+  List<Object?> get props => [count, most];
+}
+
+final class HintViewKeyTooWideVm extends ErrorHintVm {
+  const HintViewKeyTooWideVm(this.viewKey);
+
+  final String viewKey;
+
+  @override
+  String get text => S.current.errViewKeyTooWide(viewKey);
+
+  @override
+  List<Object?> get props => [viewKey];
 }

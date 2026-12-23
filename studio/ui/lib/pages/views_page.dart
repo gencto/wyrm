@@ -71,8 +71,29 @@ enum ViewsAction {
   /// Pick the port the views are served on.
   sharePort,
 
-  /// Open the project in this computer's browser with Studio's session.
+  /// Open the project in this computer's browser with a session of its own.
   openBrowser,
+
+  /// *Viewer server…*: this computer's record at the gateway (ADR 0078).
+  server,
+}
+
+/// This computer's record at the gateway, as the row *Viewer server…*
+/// says it.
+enum ViewsServerState {
+  unregistered,
+  registered,
+  disabled,
+
+  /// Something stands in its way; the dialog says what.
+  trouble;
+
+  String get note => switch (this) {
+    unregistered => S.current.viewsActServerNone,
+    registered => S.current.viewsActServerGood,
+    disabled => S.current.viewsActServerOff,
+    trouble => S.current.viewsActServerTrouble,
+  };
 }
 
 /// Why Studio does not serve its views though *Share views* is on.
@@ -87,6 +108,8 @@ final class ViewsShareVm extends Equatable {
     this.port = 0,
     this.network = false,
     this.fingerprint,
+    this.certified = false,
+    this.server,
   });
 
   /// The setting.
@@ -107,8 +130,25 @@ final class ViewsShareVm extends Equatable {
   /// are served to this computer only.
   final String? fingerprint;
 
+  /// Other computers see a certificate of the site's CA (ADR 0078), not
+  /// Studio's own.
+  final bool certified;
+
+  /// This computer's record at the gateway; null: the gateway registers no
+  /// viewer servers.
+  final ViewsServerState? server;
+
   @override
-  List<Object?> get props => [on, address, fault, port, network, fingerprint];
+  List<Object?> get props => [
+    on,
+    address,
+    fault,
+    port,
+    network,
+    fingerprint,
+    certified,
+    server,
+  ];
 }
 
 /// One published version, as the inspector lists it.
@@ -407,6 +447,7 @@ class ViewsPage extends StatelessWidget {
                   : s.viewsActShareNetwork,
               description: switch (vm.share) {
                 ViewsShareVm(network: false) => s.viewsActShareNetworkNote,
+                ViewsShareVm(certified: true) => s.viewsActShareNetworkSite,
                 ViewsShareVm(:final fingerprint?) => s.viewsActShareNetworkOn(
                   fingerprint,
                 ),
@@ -419,6 +460,14 @@ class ViewsPage extends StatelessWidget {
               title: s.viewsActSharePort,
               description: s.viewsActSharePortNote(vm.share.port),
             ),
+            if (vm.share.server case final server?)
+              ActionRowVm(
+                id: ViewsAction.server,
+                icon: AppIcon.actionLock,
+                title: s.viewsActServer,
+                description: server.note,
+                tone: server == .trouble ? Tone.warn : Tone.neutral,
+              ),
             ActionRowVm(
               id: ViewsAction.openBrowser,
               icon: AppIcon.actionPlay,

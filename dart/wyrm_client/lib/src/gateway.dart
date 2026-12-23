@@ -22,6 +22,7 @@ import 'gateway_net_io.dart'
 import 'gateway_types.dart';
 import 'reconnect.dart';
 import 'sign_in_types.dart';
+import 'viewer_types.dart';
 
 /// A logged-in gateway session. [connect] opens a WebSocket with a fresh
 /// ticket each time (also for a reconnect).
@@ -594,8 +595,9 @@ class WyrmGateway {
 
   /// `POST /api/sso/<id>/start` without a session: the IdP's address for
   /// the system browser and the attempt's name. [returnTo] is
-  /// `wyrm-studio://sso` or `http://127.0.0.1:<port>/sso`; [challenge] is
-  /// the S256 challenge of a verifier the caller keeps for [ssoExchange].
+  /// `wyrm-studio://sso`, `http://127.0.0.1:<port>/sso`, or on a page of a
+  /// viewer server `viewer:<id>` ([viewerReturn]) with [viewerName], the
+  /// host the browser is on (ADR 0078); [challenge] is the S256 challenge of a verifier the caller keeps for [ssoExchange].
   /// [device] names this computer's device key (as a password login does).
   static Future<SsoStarted> ssoStart(
     Uri base,
@@ -603,6 +605,7 @@ class WyrmGateway {
     required String returnTo,
     required String challenge,
     String? device,
+    String? viewerName,
     HttpClient? http,
   }) async {
     final c = platformNet(http);
@@ -615,6 +618,7 @@ class WyrmGateway {
             'return': VStr(returnTo),
             'challenge': VStr(challenge),
             'device': ?(device == null ? null : VStr(device)),
+            'viewer_name': ?(viewerName == null ? null : VStr(viewerName)),
           },
         ),
         SsoStarted.fromValue,
@@ -847,6 +851,95 @@ class WyrmGateway {
   /// ends.
   Future<void> signOutUser(String name) =>
       _post(_net, _userUrl(name, 'sign-out'), bearer: _session, body: const {});
+
+  // ---- ADR 0078: viewer servers ----
+
+  /// `GET /api/viewers` (admin): the viewer servers the gateway knows, the
+  /// oldest first.
+  Future<List<GatewayViewer>> viewers() async => decodeReply(
+    await _get(_net, base.resolve('/api/viewers'), bearer: _session),
+    GatewayViewer.listFromValue,
+  );
+
+  /// `POST /api/viewers` (admin, step-up): registers a viewer server by the
+  /// certificate request [csr] (PEM, a P-256 key). A refusal throws a
+  /// [WyrmException] with its [WyrmException.viewerRefusal].
+  Future<ViewerRegistered> addViewer({
+    required String name,
+    required List<String> names,
+    required int port,
+    required String csr,
+  }) async => decodeReply(
+    await _post(
+      _net,
+      base.resolve('/api/viewers'),
+      bearer: _session,
+      body: {
+        'name': VStr(name),
+        'names': VArray([for (final n in names) VStr(n)]),
+        'port': VInt(port),
+        'csr': VStr(csr),
+      },
+    ),
+    ViewerRegistered.fromValue,
+  );
+
+  /// `POST /api/viewers/<id>/enabled {enabled}` (admin, step-up).
+  Future<void> setViewerEnabled(String id, bool enabled) => _post(
+    _net,
+    _viewerUrl(base, id, 'enabled'),
+    bearer: _session,
+    body: {'enabled': VBool(enabled)},
+  );
+
+  /// `DELETE /api/viewers/<id>` (admin, step-up).
+  Future<void> removeViewer(String id) => _send('DELETE', _viewerUrl(base, id));
+
+  /// `POST /api/viewers/<id>/certificate {csr}` without a session: a new
+  /// certificate for the record's key, which signed [csr].
+  static Future<ViewerIssue> viewerCertificate(
+    Uri base,
+    String id,
+    String csr, {
+    HttpClient? http,
+  }) async {
+    final c = platformNet(http);
+    try {
+      return decodeReply<ViewerIssue>(
+        await _post(
+          c,
+          _viewerUrl(base, id, 'certificate'),
+          body: {'csr': VStr(csr)},
+        ),
+        ViewerIssue.fromValue,
+      );
+    } finally {
+      if (http == null) c.close();
+    }
+  }
+
+  static Uri _viewerUrl(Uri base, String id, [String? what]) =>
+      base.replace(pathSegments: ['api', 'viewers', id, ?what]);
+
+  /// `POST /api/viewer-session`: a session of this person cut to the nodes
+  /// [keys] of [project], up to `write` with [write], else `read`.
+  Future<GatewaySession> viewerSession({
+    required String project,
+    required Iterable<String> keys,
+    required bool write,
+  }) async => decodeReply(
+    await _post(
+      _net,
+      base.resolve('/api/viewer-session'),
+      bearer: _session,
+      body: {
+        'project': VStr(project),
+        'keys': VArray([for (final k in keys) VStr(k)]),
+        'write': VBool(write),
+      },
+    ),
+    GatewaySession.fromValue,
+  );
 
   Uri _methodUrl(String id, [String? what]) =>
       base.replace(pathSegments: ['api', 'sign-in', 'methods', id, ?what]);

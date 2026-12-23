@@ -4,6 +4,7 @@ import 'package:app/connectors/views_page_connector.dart';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/views/actions/show_view_share_action.dart';
+import 'package:business/redux/views/actions/show_viewer_record_action.dart';
 import 'package:business/wyrm/views/view_projects.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,8 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_project_status.dart';
 import 'package:models/view_share_fault.dart';
+import 'package:models/viewer_record.dart';
+import 'package:models/viewer_record_problem.dart';
 import 'package:storage/storage.dart';
 import 'package:ui/inputs/switch_row.dart';
 import 'package:ui/pages/views_page.dart';
@@ -367,6 +370,50 @@ void main() {
     expect(field, findsNothing);
     expect(store.state.views.share.portSetting, 9090);
     expect(find.text('Shared views use the port 9090.'), findsOneWidget);
+
+    // A certificate of the site's CA (ADR 0078): no fingerprint to compare.
+    expect(find.text('Viewer server…'), findsNothing);
+    store
+      ..dispatchSync(
+        ShowViewShareAction(port: 9090, host: 'desk.example', certified: true),
+      )
+      ..dispatchSync(
+        ShowViewerRecordAction(offered: true, proposed: ['10.0.0.7'].lock),
+      );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('a certificate of the site.'), findsWidgets);
+
+    // Nobody is an administrator here: the dialog says who can register.
+    await tapShown(tester, find.text('Viewer server…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('An administrator of'), findsOneWidget);
+    expect(find.text('Register'), findsNothing);
+    store.dispatchSync(
+      ShowViewerRecordAction(
+        offered: true,
+        proposed: const IListConst([]),
+        record: ViewerRecord(
+          id: 'aa',
+          name: 'desk',
+          names: ['desk.example'].lock,
+          port: 8480,
+          notAfter: 1800000000,
+          caFingerprint: 'AA:BB',
+          problem: ViewerRecordProblem.port,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('AA:BB'), findsOneWidget);
+    expect(
+      find.textContaining('use the port 9090, the record names 8480'),
+      findsOneWidget,
+    );
+    expect(find.text('Save the CA certificate…'), findsOneWidget);
+    expect(find.text('Disable'), findsNothing);
+    Navigator.of(tester.element(find.text('AA:BB'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('needs attention'), findsOneWidget);
 
     await tapShown(tester, find.text('Stop sharing views'));
     await tester.pumpAndSettle();

@@ -51,6 +51,12 @@ class ReconnectingClient implements WyrmApi {
 
   bool get isConnected => _c != null;
 
+  final _ended = Completer<WyrmException>();
+
+  /// The refusal that ended this client: the gateway no longer knows its
+  /// session. It never completes for a client that is closed.
+  Future<WyrmException> get ended => _ended.future;
+
   /// `false` when the connection is lost, `true` when a new one is up.
   Stream<bool> get connection => _state.stream;
 
@@ -85,6 +91,7 @@ class ReconnectingClient implements WyrmApi {
       } on WyrmException catch (e) {
         if (e.status == StatusCode.of(Status.permissionDenied)) {
           _end(e);
+          if (!_ended.isCompleted) _ended.complete(e);
           return;
         }
       } catch (_) {

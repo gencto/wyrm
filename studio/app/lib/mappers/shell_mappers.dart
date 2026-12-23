@@ -127,6 +127,10 @@ extension StepUpDeedVmOf on StepUpDeed {
     StepUpDeedDisableUser(:final name) => .account(.disableUser, name),
     StepUpDeedEnableUser(:final name) => .account(.enableUser, name),
     StepUpDeedRemoveDevice() => const .account(.removeDevice),
+    StepUpDeedAddViewer(:final name) => .account(.addViewer, name),
+    StepUpDeedEnableViewer(:final name) => .account(.enableViewer, name),
+    StepUpDeedDisableViewer(:final name) => .account(.disableViewer, name),
+    StepUpDeedRemoveViewer(:final name) => .account(.removeViewer, name),
   };
 }
 
