@@ -3506,7 +3506,7 @@
     "@artifactLabel": {"placeholders": {"file": {"type": "String"}}},
     "artifactInBuilder": "An HTML page. It runs in the preview, not in the builder.",
     "artifactNoFile": "The project has no such file.",
-    "artifactRefused": "This file is not drawn: the Checks tab says why.",
+    "artifactRefused": "This file is not drawn: it uses what a page may not.",
     "artifactStudioOnly": "This page opens in Studio on a computer.",
     "artifactUnavailable": "HTML pages are not available here yet.",
     "artifactNotLocked": "HTML pages need macOS 13 or newer.",

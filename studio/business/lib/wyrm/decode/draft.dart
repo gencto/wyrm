@@ -7,6 +7,7 @@ import 'package:models/draft_change.dart';
 import 'package:models/draft_fault.dart';
 import 'package:models/json_value.dart';
 
+import 'artifact_decl.dart';
 import 'view_project.dart';
 
 // A draft (ADR 0058, amendment 2) as its author sends it: JSON of the
@@ -248,7 +249,13 @@ DraftChange? _page(_Fields f) {
   f.fits('doc', text, maxDraftPage);
   return page == null || title == null
       ? null
-      : DraftChange.page(page: page, base: base, title: title, doc: text);
+      : DraftChange.page(
+          page: page,
+          base: base,
+          title: title,
+          // no draft gives an HTML page the permission to write
+          doc: withoutPermissions(text),
+        );
 }
 
 DraftChange? _artifact(_Fields f) {

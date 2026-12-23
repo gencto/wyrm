@@ -283,6 +283,7 @@ Replaces "Steps" 2–5. A part touches only the files it names, so parts of one 
 - Other bytes under the same name have no permission, however they came: an import, an accepted draft, a replaced or hand-edited project. A person switches it on again. The bytes a person allowed have it, also when *Undo* brings them back with their manifest.
 - `true`, a hash of other bytes, or a file that is not there: every write is refused, nobody is asked.
 - *Import page* and a part that names another file clear it. A draft (amendment 2) that changes an artifact, its `writes` included, must clear it too: the hash is of the file, not of the patterns beside it.
+- The hash says for which file, not who gave it: the author of a file knows its hash. So a text from outside brings none. The pasted document or manifest of the lab and the page of a draft lose `allowWrites` when they are read; a pasted manifest takes it back from every part, for it also says what a page's parameters may be.
 - A name that a page or a part still refers to is taken, whether its file is there or not.
 
 **Parameters.** `{name}` in `reads` and `writes` is filled only with a plain key (no wildcard, no `~`/`@` segment, no `.`, `..` or empty one) under the node the page declares for that parameter. With any other value the pattern stays as written and allows nothing, and the page does not open (`wyrm.open`, a menu link).

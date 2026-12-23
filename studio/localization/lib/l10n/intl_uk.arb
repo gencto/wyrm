@@ -3417,7 +3417,7 @@
     "artifactLabel": "HTML-сторінка {file}",
     "artifactInBuilder": "HTML-сторінка. Вона працює в перегляді, а не в редакторі.",
     "artifactNoFile": "У проєкті немає такого файлу.",
-    "artifactRefused": "Цей файл не показано: причина на вкладці Перевірки.",
+    "artifactRefused": "Файл не показано: у ньому є те, що сторінці заборонено.",
     "artifactStudioOnly": "Ця сторінка відкривається в Studio на комп'ютері.",
     "artifactUnavailable": "HTML-сторінки тут ще недоступні.",
     "artifactNotLocked": "Для HTML-сторінок потрібна macOS 13 або новіша.",

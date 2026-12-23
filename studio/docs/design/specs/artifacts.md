@@ -32,6 +32,7 @@ guard: the page can send any text to the host.
 | a wider declaration through a page parameter | a value of a parameter must lie under the node the manifest declares for it |
 | to set a value | off for the page until a person allows it for this very file (SHA-256); off for the project when it only shows; off for the site (`gateway.artifacts.writes`); then one confirmation per write, one at a time; then the rights of the person |
 | to keep the permission in a changed file | another hash, no permission; *Import page* clears it too |
+| to bring the permission along: whoever writes the file can write its hash | `withoutPermissions` drops it from a pasted document or manifest and from the page of a draft; only the switch of the builder gives it |
 | a flood of messages, a huge message, thousands of keys | limits per message, per second and per page; a page past them is stopped |
 | the session, the storage, the document around it | a frame of an opaque origin (`sandbox="allow-scripts"`), without the session in it |
 | to load from or send to an address | the policy before its first byte; a frame that loads a second document is stopped |

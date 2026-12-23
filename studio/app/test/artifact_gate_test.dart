@@ -254,13 +254,14 @@ void main() {
     testWidgets('${way.name}: in a browser only with the switch', (t) async {
       expect(await frames(t, way, browser: true, allowed: false), 0);
     });
-    if (way != .previewWindow) {
-      testWidgets('${way.name}: in a browser with the switch', (t) async {
-        expect(await frames(t, way, browser: true, allowed: true), 1);
-      });
-    }
+    // Studio tells a preview window no switch, so such a window stays shut.
+    final opened = way == .previewWindow ? 0 : 1;
+    testWidgets('${way.name}: in a browser with the switch', (t) async {
+      expect(await frames(t, way, browser: true, allowed: true), opened);
+    });
     testWidgets('${way.name}: on a computer, either way', (t) async {
       expect(await frames(t, way, browser: false, allowed: false), 1);
+      expect(await frames(t, way, browser: false, allowed: true), 1);
     });
   }
 }
