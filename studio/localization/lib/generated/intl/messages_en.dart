@@ -2073,7 +2073,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Not started: at most six HTML pages run at a time.",
     ),
     "artifactNotLocked": MessageLookupByLibrary.simpleMessage(
-      "HTML pages need macOS 13 or newer.",
+      "HTML pages need macOS 14 or newer.",
     ),
     "artifactRefused": MessageLookupByLibrary.simpleMessage(
       "This file is not drawn: it uses what a page may not.",

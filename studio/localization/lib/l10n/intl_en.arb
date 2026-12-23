@@ -3522,7 +3522,7 @@
     "artifactRefused": "This file is not drawn: it uses what a page may not.",
     "artifactStudioOnly": "This page opens in Studio on a computer.",
     "artifactUnavailable": "HTML pages are not available here yet.",
-    "artifactNotLocked": "HTML pages need macOS 13 or newer.",
+    "artifactNotLocked": "HTML pages need macOS 14 or newer.",
     "artifactNoRoom": "Not started: at most six HTML pages run at a time.",
     "artifactFlood": "Stopped: the page sent too many requests.",
     "artifactLeft": "Stopped: the page tried to leave its place.",

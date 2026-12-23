@@ -2083,7 +2083,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Не запущено: одночасно працює не більше шести HTML-сторінок.",
     ),
     "artifactNotLocked": MessageLookupByLibrary.simpleMessage(
-      "Для HTML-сторінок потрібна macOS 13 або новіша.",
+      "Для HTML-сторінок потрібна macOS 14 або новіша.",
     ),
     "artifactRefused": MessageLookupByLibrary.simpleMessage(
       "Файл не показано: у ньому є те, що сторінці заборонено.",
