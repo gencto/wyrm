@@ -124,12 +124,14 @@ jobs:
           git clone -q --depth 1 -b "$v" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Libraries of the Linux build
+        # libunwind-dev by name: GStreamer needs it, and the runner's libunwind-14-dev
+        # stands in its way until apt is told which one
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev libx11-dev libxi-dev xvfb \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - run: flutter pub get --enforce-lockfile
         working-directory: studio
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
