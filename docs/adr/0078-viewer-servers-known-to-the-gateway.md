@@ -1,6 +1,6 @@
 # ADR 0078 — Viewer servers the gateway knows
 
-**Status:** proposed · 2026-12-22, gateway built 2026-12-23 (amendment 1 is the contract; Studio's side is not built). Touches ADR 0057 (published views), ADR 0009 (gateway trust), ADR 0050 (public `/api/info`, device keys), ADR 0051 (site CA for the gateway), ADR 0060 (company sign-in).
+**Status:** proposed · 2026-12-22, gateway and Studio built 2026-12-23 (amendment 1 is the contract; tested against each other's fakes only, not yet with a real gateway, browser and identity provider together). Touches ADR 0057 (published views), ADR 0009 (gateway trust), ADR 0050 (public `/api/info`, device keys), ADR 0051 (site CA for the gateway), ADR 0060 (company sign-in).
 
 ## Context
 
