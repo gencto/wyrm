@@ -158,7 +158,7 @@ pub struct AgentParams {
 impl Default for AgentParams {
     fn default() -> Self {
         Self {
-            model: "claude-sonnet-5-5".into(),
+            model: "claude-sonnet-5-6".into(),
             budget_tokens_day: 1_000_000,
             allowed_prefixes: Vec::new(),
             require_approval: ApprovalMode::Write,

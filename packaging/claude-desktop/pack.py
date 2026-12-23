@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Pack `wyrm-mcp` into a Claude Desktop extension (`.mcpb`, ADR 0041).
 
-    python3 packaging/claude-desktop/pack.py --binary target/release/wyrm-mcp --platform darwin
-    python3 packaging/claude-desktop/pack.py --binary target/release/wyrm-mcp.exe --platform win32
+    python3 packaging/claude-desktop/pack.py --binary target/release/wyrm-mcp \\
+        --platform darwin --system macos-arm64
 
-An `.mcpb` is a zip: `manifest.json` at the root, the server under `server/`. The manifest is
-this directory's `manifest.json` with the workspace version and the platform filled in.
+An `.mcpb` is a zip: `manifest.json` at the root, the server under `server/`, licence texts
+under `licenses/`. The manifest is this directory's `manifest.json` with the workspace version and the platform filled in.
 `build.sh` builds the binary and calls this.
 """
 
@@ -33,6 +33,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--binary", required=True, type=pathlib.Path, help="the built wyrm-mcp")
     ap.add_argument("--platform", required=True, choices=PLATFORMS)
+    ap.add_argument("--system", required=True, help="OS and CPU in the file name, e.g. linux-arm64")
+    ap.add_argument("--licenses", type=pathlib.Path, help="a directory of texts to pack")
     ap.add_argument("--out", type=pathlib.Path, default=ROOT / "dist" / "claude-desktop")
     a = ap.parse_args()
     if not a.binary.is_file():
@@ -45,7 +47,7 @@ def main() -> None:
 
     exe = "wyrm-mcp.exe" if a.platform == "win32" else "wyrm-mcp"
     a.out.mkdir(parents=True, exist_ok=True)
-    target = a.out / f"wyrm-{version}-{a.platform}.mcpb"
+    target = a.out / f"wyrm-mcp-{version}-{a.system}.mcpb"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", manifest)
         icon = HERE / "icon.png"
@@ -55,6 +57,8 @@ def main() -> None:
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = (0o100755 << 16)  # a regular file, rwxr-xr-x on unpack
         z.writestr(info, a.binary.read_bytes())
+        for text in sorted(a.licenses.iterdir()) if a.licenses else []:
+            z.write(text, f"licenses/{text.name}")
     print(target)
 
 
