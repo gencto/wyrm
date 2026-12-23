@@ -30,6 +30,7 @@ pub use streams::{
 };
 pub use tokens::{SigningTokens, TokenSource};
 
+use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -193,6 +194,30 @@ pub fn set_payload(v: Value) -> Result<Vec<u8>> {
 /// it.
 pub fn invoke_payload(args: &Value) -> Result<Vec<u8>> {
     to_vec(args).map_err(|e| ClientError::new(Status::InternalError, e.to_string()))
+}
+
+/// The arguments of `dataflows/~act/deploy`: the definition and, for each command target of
+/// it, the deployer's token (`proofs`, ADR 0008; left out when there is none). One form for
+/// everyone who makes them: an approval of a deploy is bound to these bytes (ADR 0049).
+pub fn deploy_args(def: Value, proofs: &BTreeMap<String, Vec<u8>>) -> Value {
+    let mut m = BTreeMap::from([("def".to_owned(), def)]);
+    if !proofs.is_empty() {
+        let proofs = proofs
+            .iter()
+            .map(|(k, t)| (k.clone(), Value::Bytes(t.clone())))
+            .collect();
+        m.insert("proofs".to_owned(), Value::Map(proofs));
+    }
+    Value::Map(m)
+}
+
+/// The SHA-256 a proof of a deploy may be bound to (claim `args`, spec 06 0.2.52): the
+/// arguments of a deploy of `def` without its proofs. A proof bound so is good for this
+/// definition only, and the target refuses it as a command: the body of a command hashes to
+/// something else.
+pub fn proof_binding(def: &Value) -> [u8; 32] {
+    let body = deploy_args(def.clone(), &BTreeMap::new());
+    wyrm_core::hex::sha256(wyrm_core::codec::value_to_vec(&body))
 }
 
 fn suffixed(node: &str, suffix: &str) -> String {

@@ -128,6 +128,10 @@ impl Embed<'_> {
             ctl.upstream_trust("downstream"),
             ctl.upstream_trust("storage"),
             ctl.upstream_flow_trust("dataflows"),
+            // an agent whose prefixes reach a flow reads here (the block catalog, a flow's
+            // history, a definition checked), nothing above `read` (ADR 0049, amendment
+            // 2026-12-23); it is no proof key
+            ctl.agent_flow_keys(),
         ]
         .concat();
         wyrm_link_sdk::spawn::<Engine>(

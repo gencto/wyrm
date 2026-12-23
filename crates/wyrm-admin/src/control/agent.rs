@@ -46,6 +46,21 @@ impl AgentRefs {
     }
 }
 
+/// Does a prefix of `allowed_prefixes` (a full key or one relative to the site) hold the flows
+/// of `site`, or one of them?
+pub(super) fn reaches_flows(site: &str, prefix: &str) -> bool {
+    let p = prefix.trim().trim_matches('/');
+    let p = match p.strip_prefix("wy/") {
+        Some(full) => match full.split_once('/') {
+            Some((s, rest)) if s == site => rest,
+            None if full == site => return true,
+            _ => return false,
+        },
+        None => p,
+    };
+    p == "dataflows" || p.starts_with("dataflows/")
+}
+
 fn agent_base(params: &Value) -> String {
     AgentRefs::read(params).map_or_else(|e| format!("({e})"), |r| r.api_base)
 }
@@ -139,6 +154,37 @@ impl Control {
     /// Agent keys at `write`, each only under its link's `allowed_prefixes` and only for
     /// its subject `ai:<link>`.
     pub(super) fn agent_limited_keys(&self) -> Vec<wyrm_link_sdk::LimitedKey> {
+        self.agent_keys_for(Perm::Write, |prefixes| {
+            prefixes
+                .iter()
+                .map(|s| s.trim_end_matches('/').to_owned())
+                .collect()
+        })
+    }
+
+    /// Agent keys as the flow engine trusts them (ADR 0049, amendment 2026-12-23): at `read`
+    /// on this site's `dataflows`, and only of an agent whose `allowed_prefixes` reach a flow.
+    /// With it the agent reads the block catalog and a flow's history and has a definition
+    /// checked; every change of a flow needs a person's token.
+    pub fn agent_flow_keys(&self) -> Vec<wyrm_link_sdk::LimitedKey> {
+        let site = &self.cfg.site;
+        let mut keys = self.agent_keys_for(Perm::Read, |prefixes| {
+            match prefixes.iter().any(|p| reaches_flows(site, p)) {
+                true => vec![format!("wy/{site}/dataflows")],
+                false => Vec::new(),
+            }
+        });
+        keys.retain(|k| !k.scopes.is_empty());
+        keys
+    }
+
+    /// The key of every agent link that has one, capped at `cap`, with the scopes `scopes`
+    /// makes of its `allowed_prefixes`, for its subject `ai:<link>` alone.
+    fn agent_keys_for(
+        &self,
+        cap: Perm,
+        scopes: impl Fn(&[String]) -> Vec<String>,
+    ) -> Vec<wyrm_link_sdk::LimitedKey> {
         let reg = self.registry();
         reg.links
             .values()
@@ -147,11 +193,7 @@ impl Control {
                 let key = self.agent_key_of(d)?;
                 // params that do not read give the key no scope: it reaches nothing
                 let scopes = match AgentRefs::read(&decode_params(&d.params)) {
-                    Ok(r) => r
-                        .allowed_prefixes
-                        .iter()
-                        .map(|s| s.trim_end_matches('/').to_owned())
-                        .collect(),
+                    Ok(r) => scopes(&r.allowed_prefixes),
                     Err(e) => {
                         warn!(link = %d.id, "agent params: {e}; its key reaches nothing");
                         Vec::new()
@@ -159,7 +201,7 @@ impl Control {
                 };
                 Some(wyrm_link_sdk::LimitedKey {
                     key,
-                    cap: Perm::Write,
+                    cap,
                     scopes,
                     // the one subject the agent link signs its own requests with
                     subject: wyrm_link_sdk::Subject::Is(format!("ai:{}", d.id)),
