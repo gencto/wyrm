@@ -1,5 +1,6 @@
 // The tools of Studio's MCP server (ADR 0079): what they answer and what
 // they refuse, over the server as a client meets it.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,7 +19,7 @@ import 'package:models/mcp_refusal.dart';
 import 'package:models/mcp_tool_id.dart';
 import 'package:models/panel_slot.dart';
 import 'package:storage/storage.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
+import 'package:wyrm_client/wyrm_client.dart' show Perm, Value;
 
 import 'support/fake_wyrm.dart';
 import 'support/mcp_desk.dart';
@@ -201,6 +202,53 @@ void main() {
       expect(
         [for (final p in desk.host.opened) p.runtimeType],
         [WorkspacePlace, NodePlace, ProjectPlace],
+      );
+    });
+
+    test('nothing after the client was told it took too long', () async {
+      depsOf(desk.store).studioMcp.patience = const Duration(
+        milliseconds: 200,
+      );
+      final session = FakeSession();
+      await depsOf(desk.store).attach(session);
+      desk.put(
+        (s) => s.copyWith.site(
+          grants: s.site.grants.add(
+            const Grant(key: 'wy/plant/dataflows/**', level: Perm.read),
+          ),
+        ),
+      );
+      const flow = 'wy/plant/dataflows/f ▸ history';
+      session.api.invokes[flow] = [
+        Value.from([
+          {'version': 1},
+        ]),
+      ];
+      final gate = session.api.hold(flow);
+      expect(
+        await desk.call('studio_open', {'flow': 'f'}),
+        {
+          'error': {
+            'code': 'failed',
+            'message': 'Studio did not answer in time and changed nothing.',
+          },
+        },
+      );
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(desk.host.opened, isEmpty);
+
+      // begun already: it says so, and goes no step further
+      final slow = Completer<void>();
+      desk.host.whileOpening = () => slow.future;
+      final said = await desk.call('studio_open', {'flow': 'f'});
+      expect('$said', contains('Studio began it'));
+      slow.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(desk.host.mayGoOn, isFalse);
+      expect(
+        desk.store.state.studioMcp.calls.values.first.map((c) => c.refusal),
+        everyElement(McpRefusal.failed),
       );
     });
 

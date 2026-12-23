@@ -11,7 +11,13 @@ import '../../common/action.dart';
 /// Puts [setting] (of the panel or project [of]) at [value]. Set by a
 /// [client] of Studio's MCP server, the person gets a notice with *Undo*.
 class SetStudioSettingAction extends Action {
-  SetStudioSettingAction(this.setting, this.value, {this.of, this.client});
+  SetStudioSettingAction(
+    this.setting,
+    this.value, {
+    this.of,
+    this.client,
+    this.still,
+  });
 
   final StudioSetting setting;
   final JsonValue value;
@@ -19,6 +25,9 @@ class SetStudioSettingAction extends Action {
 
   /// The name of the client; null: the person undid it.
   final String? client;
+
+  /// Asked right before the setting changes; null: it may.
+  final bool Function()? still;
 
   @override
   Future<AppState?> reduce() async {
@@ -28,7 +37,7 @@ class SetStudioSettingAction extends Action {
       of: of,
       inFront: await deps.viewProjects.focused(),
     );
-    if (before == value) {
+    if (before == value || !(still?.call() ?? true)) {
       return null;
     }
     if (setting == StudioSetting.previewInFront) {

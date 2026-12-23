@@ -82,6 +82,7 @@ final class SettingsSetTool extends StudioTool {
         value,
         of: of,
         client: call.client.name,
+        still: call.mayAct,
       ),
     );
     return ToolJson({

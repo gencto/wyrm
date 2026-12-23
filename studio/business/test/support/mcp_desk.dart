@@ -65,7 +65,18 @@ final class FakeStudioHost implements StudioHost {
   }
 
   @override
-  Future<void> open(StudioPlace place) async => opened.add(place);
+  Future<void> open(
+    StudioPlace place, {
+    required bool Function() still,
+  }) async {
+    opened.add(place);
+    await whileOpening?.call();
+    mayGoOn = still();
+  }
+
+  /// Runs inside [open]; [mayGoOn] is what it was told after that.
+  Future<void> Function()? whileOpening;
+  bool? mayGoOn;
 
   @override
   Future<void> keepInFront(String project, {required bool on}) async =>

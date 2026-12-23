@@ -30,8 +30,9 @@ abstract interface class StudioHost {
   /// Studio stays in the system's tray when its window closes.
   bool get inTray;
 
-  /// Shows [place] in the main window, in front.
-  Future<void> open(StudioPlace place);
+  /// Shows [place] in the main window, in front. It takes no further step
+  /// once [still] says no.
+  Future<void> open(StudioPlace place, {required bool Function() still});
 
   /// Keeps the preview window of [project] in front, or lets it go.
   Future<void> keepInFront(String project, {required bool on});

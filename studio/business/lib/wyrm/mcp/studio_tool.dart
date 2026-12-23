@@ -51,6 +51,31 @@ abstract class StudioTool {
   Future<ToolAnswer> run(ToolCall call);
 }
 
+/// How long the answer to one call is waited for. A tool asks [act] right
+/// before it changes something: past the time it changes nothing, for the
+/// client was told so.
+final class McpTurn {
+  var _over = false;
+  var _acted = false;
+
+  /// Nobody waits for the answer any more.
+  bool get over => _over;
+
+  /// Whether the tool may change something now; from then on it did.
+  bool act() {
+    if (_over) {
+      return false;
+    }
+    return _acted = true;
+  }
+
+  /// The time is up. True: the tool had begun to change something.
+  bool end() {
+    _over = true;
+    return _acted;
+  }
+}
+
 /// A call as a tool gets it.
 final class ToolCall with Selectors {
   const ToolCall({
@@ -59,6 +84,7 @@ final class ToolCall with Selectors {
     required this.contract,
     required this.client,
     required this.args,
+    required this.turn,
   });
 
   final Store<AppState> _store;
@@ -70,6 +96,7 @@ final class ToolCall with Selectors {
   /// Who asks.
   final McpClientInfo client;
   final McpArgs args;
+  final McpTurn turn;
 
   /// The state as it is now: read it again after an `await`.
   @override
@@ -78,6 +105,15 @@ final class ToolCall with Selectors {
   @override
   bool isWaiting(Object actionOrTypeOrList, {Object? statusKey}) =>
       _store.isWaiting(actionOrTypeOrList, statusKey: statusKey);
+
+  /// Asked right before the tool changes something, after its last `await`:
+  /// the answer is still waited for, the person is there, the client was not
+  /// removed.
+  bool mayAct() =>
+      session.isAvailable &&
+      !device.locked &&
+      studioMcp.clients.any((c) => c.id == client.id) &&
+      turn.act();
 
   AppDependencies get deps => _store.dependencies! as AppDependencies;
 

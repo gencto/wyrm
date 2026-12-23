@@ -28,6 +28,7 @@ final class _Quiet implements StudioMcpServiceListener {
     McpClientInfo client,
     StudioTool tool,
     JsonMap args,
+    McpTurn turn,
   ) => throw UnimplementedError();
 }
 

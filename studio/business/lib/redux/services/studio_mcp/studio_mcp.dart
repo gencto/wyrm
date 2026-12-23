@@ -25,11 +25,13 @@ abstract interface class StudioMcpServiceListener {
   /// The clients, the first one added first.
   void onClients(List<McpClientInfo> clients);
 
-  /// Runs [tool] for [client] on Studio, or refuses it.
+  /// Runs [tool] for [client] on Studio, or refuses it; it changes nothing
+  /// once [turn] is over.
   Future<ToolAnswer> onCall(
     McpClientInfo client,
     StudioTool tool,
     JsonMap args,
+    McpTurn turn,
   );
 }
 
@@ -65,7 +67,7 @@ class StudioMcpService extends DisposableServiceInterface
 
   /// How long a tool may take; past it the call is refused and the
   /// client's place is free again.
-  static const patience = Duration(seconds: 60);
+  var patience = const Duration(seconds: 60);
 
   StudioHost? _host;
   StudioContract? _contract;
@@ -227,13 +229,17 @@ class StudioMcpService extends DisposableServiceInterface
     if (who == null) {
       return removed;
     }
+    final turn = McpTurn();
     final answer = await _listener
-        .onCall(who, it, args)
+        .onCall(who, it, args, turn)
         .timeout(
           patience,
-          onTimeout: () => const ToolRefused(
+          onTimeout: () => ToolRefused(
             McpRefusal.failed,
-            'Studio did not answer in time.',
+            turn.end()
+                ? 'Studio began it and did not end in time. Look what '
+                      'changed before you ask again.'
+                : 'Studio did not answer in time and changed nothing.',
           ),
         );
     // removed while it ran: it gets nothing any more

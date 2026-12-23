@@ -89,7 +89,10 @@ final class DesktopHost implements StudioHost {
   ];
 
   @override
-  Future<void> open(StudioPlace place) async {
+  Future<void> open(
+    StudioPlace place, {
+    required bool Function() still,
+  }) async {
     showStudioWindow();
     if (place case InboxPlace(:final id)
         when appRouter.current.name == DraftsRoute.name) {
@@ -110,8 +113,10 @@ final class DesktopHost implements StudioHost {
         await _store.dispatchAndWait(ExploreAction(key));
       case ProjectPlace(:final project, :final page):
         _store.dispatchSync(GoAction.workspace(.views));
-        await _store.dispatchAndWait(RunViewInStudioAction(project));
-        if (page != null) {
+        await _store.dispatchAndWait(
+          RunViewInStudioAction(project, still: still),
+        );
+        if (page != null && still()) {
           _store.dispatchSync(OpenViewPageAction(page, root: true));
         }
       case FlowPlace(:final id):
@@ -119,8 +124,8 @@ final class DesktopHost implements StudioHost {
         await _store.dispatchAndWait(GoAction.push(FlowEditorRoute(id: id)));
       case InboxPlace(:final id):
         await _store.dispatchAndWait(SelectDraftAction.shown(id));
-        if (appRouter.current.name == DraftsRoute.name) {
-          return; // the person opened it meanwhile
+        if (!still() || appRouter.current.name == DraftsRoute.name) {
+          return; // too late, or the person opened it meanwhile
         }
         await _store.dispatchAndWait(GoAction.push(const DraftsRoute()));
     }

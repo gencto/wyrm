@@ -3,6 +3,8 @@ import 'package:models/mcp_tool_id.dart';
 import 'package:models/workspace.dart';
 
 import '../../../redux/app_state.dart';
+import '../../calls.dart';
+import '../../decode/draft_texts.dart' show newestDefOf;
 import '../../decode/mcp_args.dart';
 import '../own_drafts.dart';
 import '../project_texts.dart';
@@ -81,8 +83,14 @@ final class OpenTool extends StudioTool {
             'There is no such project or page.',
           );
         }
-      case FlowPlace():
+      case FlowPlace(:final id):
         _reach(call, .flows);
+        if (!await _hasFlow(call, id)) {
+          throw const ToolRefused(
+            McpRefusal.notFound,
+            'There is no such dataflow on the site on screen.',
+          );
+        }
       case InboxPlace(:final id):
         call.ownDraft(id);
     }
@@ -99,8 +107,27 @@ final class OpenTool extends StudioTool {
         _ => null,
       },
     );
-    await call.host.open(place);
+    if (!call.mayAct()) {
+      throw const ToolRefused(McpRefusal.failed, 'It took too long.');
+    }
+    await call.host.open(place, still: () => !call.turn.over);
     return const ToolJson({'ok': true});
+  }
+
+  /// The site on screen has the flow [id], or the editor holds it: an
+  /// accepted draft of a new one.
+  static Future<bool> _hasFlow(ToolCall call, String id) async {
+    if (SelectFlowEditor(call.state).draft?.id == id) {
+      return true;
+    }
+    final root = call.site.root;
+    // a flow that is not there has an empty history
+    return root != null &&
+        call.deps.session != null &&
+        newestDefOf(
+              await askOne(call.deps.wyrm, '$root/dataflows/$id', 'history'),
+            ) !=
+            null;
   }
 
   static StudioPlace _place(McpArgs args) {

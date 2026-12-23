@@ -35,14 +35,19 @@ class EditViewAction extends Action {
 /// runs inside Studio on live values, under Studio's bar. Nothing happens
 /// when the project is not kept.
 class RunViewInStudioAction extends Action {
-  RunViewInStudioAction(this.id);
+  RunViewInStudioAction(this.id, {this.still});
 
   final String id;
+
+  /// Whether it is still wanted, asked after each wait; null: it is.
+  final bool Function()? still;
+
+  bool get _wanted => still?.call() ?? true;
 
   @override
   Future<AppState?> reduce() async {
     final kept = await deps.viewProjects.read(id);
-    if (kept == null) {
+    if (kept == null || !_wanted) {
       return null;
     }
     await dispatchAndWait(
@@ -54,7 +59,9 @@ class RunViewInStudioAction extends Action {
       ),
       notify: false,
     );
-    dispatchSync(GoAction.push(const ViewRunRoute()), notify: false);
+    if (_wanted) {
+      dispatchSync(GoAction.push(const ViewRunRoute()), notify: false);
+    }
     return null;
   }
 }

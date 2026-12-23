@@ -52,10 +52,7 @@ final class DraftTool extends StudioTool {
       source: call.asSource,
       // the check takes seconds: a client that hears `locked`, or is gone,
       // must have left no draft behind
-      still: () =>
-          call.session.isAvailable &&
-          !call.device.locked &&
-          call.studioMcp.clients.any((c) => c.id == call.client.id),
+      still: call.mayAct,
     );
     await call.dispatch(take);
     final answer = take.answer;
