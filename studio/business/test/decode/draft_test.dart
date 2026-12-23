@@ -9,6 +9,8 @@ import 'package:business/wyrm/decode/view_doc.dart';
 import 'package:business/wyrm/decode/view_schema.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/draft_change.dart';
+import 'package:models/draft_source.dart';
+import 'package:models/inbox_draft.dart';
 import 'package:models/studio_call_error.dart';
 import 'package:models/studio_call_op.dart';
 import 'package:models/view_check_level.dart';
@@ -118,6 +120,56 @@ void main() {
       );
     }
     expect(keptDraftOf('d-1', '{"draft": 7, "received": 1e999}'), isNull);
+  });
+
+  test('a draft as large as one may be reads again as Studio keeps it', () {
+    Map<String, Object?> file(String name, String html) => {
+      'kind': 'artifact',
+      'file': name,
+      'base': null,
+      'title': 'T',
+      'html': html,
+      'reads': <String>[],
+    };
+    String text(int second) => jsonEncode({
+      'title': 't',
+      'project': 'p',
+      'changes': [
+        file('a.html', 'x' * maxDraftArtifact),
+        file('b.html', 'y' * second),
+        // written as the author likes: Studio writes it longer
+        {
+          'kind': 'page',
+          'page': 'm',
+          'base': null,
+          'title': 'M',
+          'doc': [
+            {'n': 100},
+          ],
+        },
+      ],
+    }).replaceFirst('"n":100', '"n":1e2');
+    final room = maxDraftBytes - utf8.encode(text(0)).length;
+    final largest = text(room);
+    expect(utf8.encode(largest).length, maxDraftBytes);
+    final draft = (draftOf(largest) as DraftReadable).draft;
+    final kept = keptDraftText(
+      InboxDraft(
+        id: 'd-1',
+        draft: draft,
+        source: const DraftSource.chat(link: 'agent', task: 't'),
+        receivedUs: 1,
+      ),
+    );
+    expect(keptDraftOf('d-1', kept)?.draft, draft);
+    // the bound of what an author sends stands
+    expect(draftOf(text(room + 1)), isA<DraftUnreadable>());
+    // nothing is written that the author did not write
+    final written = jsonDecode(draftText(draft)) as Map<String, Object?>;
+    final first =
+        (written['changes']! as List<Object?>).first! as Map<String, Object?>;
+    expect(first.keys, isNot(contains('writes')));
+    expect(first.keys, isNot(contains('queries')));
   });
 
   test('a text over its bound is refused', () {

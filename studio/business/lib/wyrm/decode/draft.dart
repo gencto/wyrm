@@ -50,8 +50,14 @@ final class DraftUnreadable extends DraftRead {
 }
 
 /// Reads the JSON [text] of a draft.
-DraftRead draftOf(String text) {
-  if (utf8.encode(text).length > maxDraftBytes) {
+///
+/// [kept]: the text is Studio's own ([draftText]) of a draft it took. The
+/// bound of the whole is of what an author sends; Studio writes the same
+/// draft in its own words (a number, a field left out), which may be a few
+/// bytes longer, and a draft that was taken must read again. Every part
+/// keeps its own bound.
+DraftRead draftOf(String text, {bool kept = false}) {
+  if (!kept && utf8.encode(text).length > maxDraftBytes) {
     return _none('', 'over ${maxDraftBytes >> 20} MiB in all');
   }
   final JsonValue json;
@@ -150,8 +156,9 @@ Map<String, Object?> _changeJson(DraftChange c) => switch (c) {
     'title': c.title,
     'html': c.html,
     'reads': c.reads.unlock,
-    'writes': c.writes.unlock,
-    'queries': c.queries.unlock,
+    // as an author leaves them out: nothing is written that was not sent
+    if (c.writes.isNotEmpty) 'writes': c.writes.unlock,
+    if (c.queries.isNotEmpty) 'queries': c.queries.unlock,
   },
   final FlowDraftChange c => {
     'kind': 'flow',

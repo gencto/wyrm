@@ -6,6 +6,7 @@ import 'package:models/draft_source.dart';
 import 'package:models/draft_state.dart';
 import 'package:models/inbox_draft.dart';
 import 'package:models/view_check_level.dart';
+import 'package:storage/storage.dart';
 
 import '../../../wyrm/drafts/draft_answer.dart';
 import '../../../wyrm/drafts/inbox.dart';
@@ -97,7 +98,7 @@ class _PutTaken extends Action with GuardsDrafts {
     if (waiting.length >= maxWaitingDrafts) {
       return null;
     }
-    final given = id = 'd-${state.drafts.next}';
+    final given = id = Drafts.idOf(state.drafts.next);
     return state.copyWith.drafts(
       next: state.drafts.next + 1,
       guard: state.drafts.selected == null ? null : guard(),
