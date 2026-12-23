@@ -13,7 +13,6 @@ import '../../common/memo.dart';
 import '../../redux/app_state.dart';
 import '../../redux/drafts/models/drafts_state.dart';
 import '../decode/decoded.dart';
-import '../decode/draft_texts.dart';
 import '../decode/flow_proposal.dart';
 import '../decode/view_doc.dart';
 import '../views/view_project.dart';
@@ -298,37 +297,116 @@ DraftPageShown _pageOf(DraftProject? project, String id, DraftsState d) {
   );
 }
 
-/// What changed in a flow, block by block.
-final class FlowDiff {
-  const FlowDiff({
+/// Names added, removed and changed.
+final class NamesDiff {
+  const NamesDiff({
     this.added = const {},
     this.removed = const {},
     this.changed = const {},
-    this.wires = false,
   });
 
-  /// From the definition [was] (null: there was none) to [now].
-  factory FlowDiff.of(DraftBaseFlow? was, FlowDraftChange now) {
-    final before = was?.def;
-    final a = before == null
-        ? const IMapConst<String, JsonValue>({})
-        : flowNodesOf(before);
-    final b = flowNodesOf(now.def);
-    return FlowDiff(
-      added: {...b.keys.where((k) => !a.containsKey(k))},
-      removed: {...a.keys.where((k) => !b.containsKey(k))},
-      changed: {
-        for (final e in b.entries)
-          if (a[e.key] case final old? when old != e.value) e.key,
-      },
-      wires: before?.fields['edges'] != now.def.fields['edges'],
-    );
-  }
+  /// From the entries [a] to the entries [b].
+  factory NamesDiff.of(
+    IMap<String, JsonValue> a,
+    IMap<String, JsonValue> b,
+  ) => NamesDiff(
+    added: {...b.keys.where((k) => !a.containsKey(k))},
+    removed: {...a.keys.where((k) => !b.containsKey(k))},
+    changed: {
+      for (final e in b.entries)
+        if (a[e.key] case final old? when old != e.value) e.key,
+    },
+  );
 
   final Set<String> added;
   final Set<String> removed;
   final Set<String> changed;
+}
+
+/// What changes in a flow: its whole definition as Deploy would write it,
+/// but the version. Every field of it is compared, also one Studio does
+/// not know: what differs has its name in one of these.
+final class FlowDiff {
+  const FlowDiff({
+    this.nodes = const NamesDiff(),
+    this.blocks = const NamesDiff(),
+    this.wires = false,
+    this.fields = const {},
+  });
+
+  /// From the definition of [was] (null or none: the flow is new) to
+  /// [now].
+  factory FlowDiff.of(DraftBaseFlow? was, FlowDraftChange now) {
+    final base = was ?? const DraftBaseFlow();
+    // Both as the editor writes them, so a default written out is no
+    // change; as they are when one of them does not read.
+    JsonMap? written(JsonMap def) => switch (flowProposalOf(
+      FlowDraftChange(id: now.id, def: def),
+      base,
+    )) {
+      Valid(:final value) => value.def,
+      Invalid() => null,
+    };
+    final old = base.def;
+    final (a, b) = switch ((
+      old == null ? null : written(old),
+      written(now.def),
+    )) {
+      (final a?, final b?) => (a, b),
+      (null, final b?) when old == null => (null, b),
+      _ => (old, now.def),
+    };
+    final before = a?.fields ?? const IMapConst<String, JsonValue>({});
+    final after = b.fields;
+    final nodes = NamesDiff.of(_map(before['nodes']), _map(after['nodes']));
+    bool same(String field) {
+      if (_listed.contains(field)) {
+        return _isMap(before[field]) && _isMap(after[field]);
+      }
+      if (field == _layout) {
+        return _placed(before[field], nodes.removed) ==
+            _placed(after[field], nodes.added);
+      }
+      return before[field] == after[field];
+    }
+
+    return FlowDiff(
+      nodes: nodes,
+      blocks: NamesDiff.of(_map(before['blocks']), _map(after['blocks'])),
+      wires: !same('edges'),
+      fields: {
+        for (final f in {...before.keys, ...after.keys})
+          if (!_apart.contains(f) && !same(f)) f,
+      },
+    );
+  }
+
+  /// The fields whose entries are compared by name.
+  static const _listed = {'nodes', 'blocks'};
+  static const _layout = 'layout';
+
+  /// The fields that are no line of their own: the wires have theirs, the
+  /// version is counted, the id is the flow's.
+  static const _apart = {'edges', 'version', 'id'};
+
+  static bool _isMap(JsonValue? v) => v == null || v is JsonMap;
+
+  static IMap<String, JsonValue> _map(JsonValue? v) =>
+      v is JsonMap ? v.fields : const IMapConst({});
+
+  /// The places of the blocks but [others]: one that comes or goes takes
+  /// its place with it.
+  static IMap<String, JsonValue> _placed(JsonValue? v, Set<String> others) =>
+      _map(v).removeWhere((k, _) => others.contains(k.split('~').first));
+
+  final NamesDiff nodes;
+
+  /// The custom blocks the definition brings with it.
+  final NamesDiff blocks;
 
   /// The wires between the blocks are others.
   final bool wires;
+
+  /// The other fields of the definition that differ, by their names.
+  final Set<String> fields;
 }

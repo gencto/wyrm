@@ -205,7 +205,9 @@ class DraftChangeView extends StatelessWidget {
   Widget _picture(BuildContext context) {
     final s = S.current;
     if (!picture.hasPicture) {
-      return _Empty(s.draftNoPicture);
+      return _Empty(
+        changes[picked].kind == .flow ? s.draftNoPicture : s.draftSame,
+      );
     }
     if (picture.fields.isNotEmpty) {
       return _Fields(picture.fields);
@@ -288,7 +290,8 @@ class _Frame extends StatelessWidget {
 }
 
 /// The page as the builder draws it: every part shown, also one whose
-/// condition does not hold now, and no part acts.
+/// condition does not hold now, and no part acts. Nothing is read from an
+/// address the page names: nobody accepted it yet.
 class _Page extends StatelessWidget {
   const _Page(this.page);
 
@@ -303,6 +306,7 @@ class _Page extends StatelessWidget {
       data: page.data.unlockView,
       density: ViewDensity.forWidth(box.maxWidth),
       format: page.format,
+      network: false,
       onPick: (_) {},
       onAction: (_) {},
     ),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:models/draft_use.dart';
 import 'package:models/json_value.dart';
 import 'package:models/view_action_kind.dart';
@@ -75,7 +77,26 @@ UsesRead viewUsesOf(ViewDoc doc, String place, Iterable<String> roots) {
       faults['root'] = '`${m[0]}` in `${u.key}` is no parameter of the page.';
     }
   }
+  uses.addAll([
+    for (final address in _addresses(doc))
+      DraftUse(kind: .load, key: address, place: place),
+  ]);
   return UsesRead(uses, faults);
+}
+
+/// What [doc] loads from outside the tree: the `src` of each `Image`, the
+/// one part that reads an address. A `src` that is not plain text stands
+/// as it is written: the key whose value it takes, or the function.
+Iterable<String> _addresses(ViewDoc doc) sync* {
+  for (final c in doc.components.values) {
+    if (c.raw case {'component': 'Image', 'src': final Object src}) {
+      yield switch (src) {
+        String() => src,
+        {'path': final String path} when src.length == 1 => path,
+        _ => jsonEncode(src),
+      };
+    }
+  }
 }
 
 final _unfilled = RegExp(r'\{[^{}/]*\}');

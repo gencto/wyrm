@@ -6,6 +6,9 @@ enum DraftUseKind {
   /// It reads a stored query (`dql:<name>`).
   query,
 
+  /// It loads a picture from an address outside the tree.
+  load,
+
   /// It sets the value.
   set,
 

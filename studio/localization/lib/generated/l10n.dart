@@ -28418,6 +28418,66 @@ class S {
     );
   }
 
+  /// `Would load from these addresses`
+  String get draftLoadsNew {
+    return Intl.message(
+      'Would load from these addresses',
+      name: 'draftLoadsNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom blocks added`
+  String get draftBlocksAdded {
+    return Intl.message(
+      'Custom blocks added',
+      name: 'draftBlocksAdded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom blocks removed`
+  String get draftBlocksRemoved {
+    return Intl.message(
+      'Custom blocks removed',
+      name: 'draftBlocksRemoved',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom blocks changed`
+  String get draftBlocksChanged {
+    return Intl.message(
+      'Custom blocks changed',
+      name: 'draftBlocksChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Other fields change`
+  String get draftFieldsChanged {
+    return Intl.message(
+      'Other fields change',
+      name: 'draftFieldsChanged',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Other parts change too.`
+  String get draftRest {
+    return Intl.message(
+      'Other parts change too.',
+      name: 'draftRest',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `New access`
   String get draftReach {
     return Intl.message('New access', name: 'draftReach', desc: '', args: []);

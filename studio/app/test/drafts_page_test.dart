@@ -19,6 +19,7 @@ import 'package:ui/artifacts/artifact_pane.dart';
 import 'package:ui/pages/drafts_page.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
+import 'package:ui/views/view_image.dart';
 import 'package:ui/views/view_surface.dart';
 import 'package:wyrm_client/wyrm_client.dart' show NodeMeta, Value;
 
@@ -228,6 +229,52 @@ void main() {
     await leave(t);
   });
 
+  testWidgets('a picture from an address: no request before Accept, and the '
+      'address is listed', (t) async {
+    await start(t);
+    final base = await t.runAsync(() async {
+      final p = await ViewProjects(settings).read('pump-station');
+      return documentHash(p!.docs['overview.a2ui.jsonl']!);
+    });
+    const beacon = 'http://10.0.0.5/beacon?id=1';
+    await taken(
+      t,
+      draftJson([
+        {
+          ...pageChange('x', base: base),
+          'doc': pageDoc([
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['a', 'b'],
+            },
+            {'id': 'a', 'component': 'Image', 'src': beacon, 'refresh': 1},
+            {
+              'id': 'b',
+              'component': 'Image',
+              'src': {'path': '/$_tank/level'},
+            },
+          ]),
+        },
+      ]),
+    );
+    await open(t);
+    expect(find.text('Would load from these addresses'), findsOneWidget);
+    expect(
+      [
+        for (final u in shown(t).effects.uses)
+          if (u.kind == .load) u.key,
+      ],
+      ['/$_tank/level', beacon],
+    );
+    // on the stage in place of the picture, and in the list
+    expect(find.text(beacon), findsNWidgets(2));
+    expect(find.byType(ViewImage), findsNWidgets(2));
+    expect(t.widget<ViewSurface>(find.byType(ViewSurface)).network, isFalse);
+    expect(find.byType(RawImage), findsNothing);
+    await leave(t);
+  });
+
   testWidgets('a flow: its commands and its level are shown', (t) async {
     await start(t);
     const flows = 'wy/central/dataflows';
@@ -252,6 +299,7 @@ void main() {
             'edges': [
               ['level.out', 'valve.in'],
             ],
+            'policy': {'x': 1},
           },
         },
       ]),
@@ -263,6 +311,8 @@ void main() {
     expect(find.text('Would write'), findsOneWidget);
     expect(find.text('The most the dataflow may do: write'), findsOneWidget);
     expect(find.text('2 parts added'), findsOneWidget);
+    expect(find.text('Other fields change'), findsOneWidget);
+    expect(shown(t).effects.fields, contains('policy'));
     expect(find.textContaining('only after you press Deploy'), findsOneWidget);
     expect(shown(t).head.acceptable, isTrue);
     await leave(t);

@@ -13,16 +13,18 @@ import '../views/view_checks.dart';
 enum DraftUseTag {
   read,
   query,
+  load,
   set,
   act,
   command;
 
-  /// Reading shows; the others do something.
-  bool get does => index > query.index;
+  /// Reading shows; the others do something: a request to an address too.
+  bool get does => index >= load.index;
 
   String get label => switch (this) {
     read => S.current.draftReadsNew,
     query => S.current.draftQueriesNew,
+    load => S.current.draftLoadsNew,
     set => S.current.draftWritesNew,
     act => S.current.draftActsNew,
     command => S.current.draftCommandsNew,
@@ -61,6 +63,22 @@ final class DraftUseVm extends Equatable {
   List<Object?> get props => [kind, key, page, block, file, off];
 }
 
+/// Names added, removed and changed.
+final class DraftNamesVm extends Equatable {
+  const DraftNamesVm({
+    this.added = const [],
+    this.removed = const [],
+    this.changed = const [],
+  });
+
+  final List<String> added;
+  final List<String> removed;
+  final List<String> changed;
+
+  @override
+  List<Object?> get props => [added, removed, changed];
+}
+
 /// The difference and the access of the draft on screen.
 final class DraftEffectsVm extends Equatable {
   const DraftEffectsVm({
@@ -68,6 +86,9 @@ final class DraftEffectsVm extends Equatable {
     this.removed = const [],
     this.changed = const [],
     this.wires = false,
+    this.blocks = const DraftNamesVm(),
+    this.fields = const [],
+    this.rest = false,
     this.uses = const [],
     this.maxperm,
     this.maxpermWas,
@@ -83,6 +104,15 @@ final class DraftEffectsVm extends Equatable {
 
   /// The wires between a flow's blocks change.
   final bool wires;
+
+  /// The custom blocks a flow brings with it, by their names.
+  final DraftNamesVm blocks;
+
+  /// The other fields of a flow that change, by their names.
+  final List<String> fields;
+
+  /// Something changes that none of the lines above says.
+  final bool rest;
 
   /// The new access, whole: Accept allows nothing that is not here.
   final List<DraftUseVm> uses;
@@ -107,6 +137,9 @@ final class DraftEffectsVm extends Equatable {
     removed,
     changed,
     wires,
+    blocks,
+    fields,
+    rest,
     uses,
     maxperm,
     maxpermWas,
@@ -298,6 +331,17 @@ class _Parts extends StatelessWidget {
         line(s.draftPartsRemoved(vm.removed.length), vm.removed),
       if (vm.changed.isNotEmpty)
         line(s.draftPartsChanged(vm.changed.length), vm.changed),
+      if (vm.blocks.added.isNotEmpty) line(s.draftBlocksAdded, vm.blocks.added),
+      if (vm.blocks.removed.isNotEmpty)
+        line(s.draftBlocksRemoved, vm.blocks.removed),
+      if (vm.blocks.changed.isNotEmpty)
+        line(s.draftBlocksChanged, vm.blocks.changed),
+      if (vm.fields.isNotEmpty) line(s.draftFieldsChanged, vm.fields),
+      if (vm.rest)
+        Text(
+          s.draftRest,
+          style: boardText(size: FontSizes.md, color: c.text1),
+        ),
       if (vm.wires)
         Text(
           s.draftWires,

@@ -219,41 +219,33 @@ String _menuItem(ViewNavDef n) {
 
 DraftEffectsVm _effectsOf(DraftShown shown, DraftChange change) {
   final reach = shown.reach;
-  final (added, removed, changed, wires) = switch (change) {
+  final parts = switch (change) {
     PageDraftChange(:final page) => switch (shown.made?.next.page(page)) {
-      final now? => switch (PartsDiff.of(shown.now?.page(page), now)) {
-        PartsDiff(:final added, :final removed, :final changed) => (
-          added,
-          removed,
-          changed,
-          false,
-        ),
-      },
-      null => _noParts,
+      final now? => PartsDiff.of(shown.now?.page(page), now),
+      null => null,
     },
-    final FlowDraftChange c when shown.read => switch (FlowDiff.of(
-      shown.flow,
-      c,
-    )) {
-      FlowDiff(:final added, :final removed, :final changed, :final wires) => (
-        added,
-        removed,
-        changed,
-        wires,
-      ),
-    },
-    _ => _noParts,
+    _ => null,
   };
-  List<String> ids(Set<String> all) => [...all.map(shownPlain)]..sort();
+  final flow = change is FlowDraftChange && shown.read
+      ? FlowDiff.of(shown.flow, change)
+      : null;
+  List<String> ids(Set<String>? all) => [...?all?.map(shownPlain)]..sort();
   return DraftEffectsVm(
     known:
         shown.read &&
         shown.undo != DraftUndo.changed &&
         (change is FlowDraftChange || shown.made != null),
-    added: ids(added),
-    removed: ids(removed),
-    changed: ids(changed),
-    wires: wires,
+    added: ids(parts?.added ?? flow?.nodes.added),
+    removed: ids(parts?.removed ?? flow?.nodes.removed),
+    changed: ids(parts?.changed ?? flow?.nodes.changed),
+    wires: flow?.wires ?? false,
+    blocks: DraftNamesVm(
+      added: ids(flow?.blocks.added),
+      removed: ids(flow?.blocks.removed),
+      changed: ids(flow?.blocks.changed),
+    ),
+    fields: ids(flow?.fields ?? _pageFields(shown, change)),
+    rest: parts?.rest ?? false,
     partly:
         shown.read && (change is PageDraftChange || change is FlowDraftChange),
     uses: [
@@ -267,7 +259,16 @@ DraftEffectsVm _effectsOf(DraftShown shown, DraftChange change) {
   );
 }
 
-const _noParts = (<String>{}, <String>{}, <String>{}, false);
+/// The fields of a page beside its document that change.
+Set<String> _pageFields(DraftShown shown, DraftChange change) {
+  if (change is! PageDraftChange) {
+    return const {};
+  }
+  String? title(DraftProject? p) =>
+      p == null ? null : viewProjectIn(p)?.page(change.page)?.title;
+  final (was, now) = (title(shown.now), title(shown.made?.next));
+  return {if (was != null && now != null && was != now) 'title'};
+}
 
 /// One thing a draft allows.
 extension DraftUseLine on DraftUse {
@@ -275,6 +276,7 @@ extension DraftUseLine on DraftUse {
     kind: switch (kind) {
       DraftUseKind.read => .read,
       DraftUseKind.query => .query,
+      DraftUseKind.load => .load,
       DraftUseKind.set => .set,
       DraftUseKind.act => .act,
       DraftUseKind.command => .command,

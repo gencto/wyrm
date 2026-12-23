@@ -2988,6 +2988,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "draftAccepted": MessageLookupByLibrary.simpleMessage("Прийнято"),
     "draftActsNew": MessageLookupByLibrary.simpleMessage("Виконуватиме дії"),
     "draftAuthorSays": MessageLookupByLibrary.simpleMessage("Що каже автор"),
+    "draftBlocksAdded": MessageLookupByLibrary.simpleMessage(
+      "Додано власні блоки",
+    ),
+    "draftBlocksChanged": MessageLookupByLibrary.simpleMessage(
+      "Змінено власні блоки",
+    ),
+    "draftBlocksRemoved": MessageLookupByLibrary.simpleMessage(
+      "Прибрано власні блоки",
+    ),
     "draftChangedArtifact": MessageLookupByLibrary.simpleMessage(
       "Змінена HTML-сторінка",
     ),
@@ -3021,6 +3030,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "draftFieldStyle": MessageLookupByLibrary.simpleMessage("Стиль"),
     "draftFieldTags": MessageLookupByLibrary.simpleMessage("Мітки"),
     "draftFieldTitle": MessageLookupByLibrary.simpleMessage("Назва"),
+    "draftFieldsChanged": MessageLookupByLibrary.simpleMessage(
+      "Змінюються інші поля",
+    ),
     "draftFlowBusy": MessageLookupByLibrary.simpleMessage(
       "Редактор потоків має нерозгорнуті зміни. Спершу розгорни або відкинь їх.",
     ),
@@ -3034,6 +3046,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "draftHtmlNote": m161,
     "draftInBlock": m162,
+    "draftLoadsNew": MessageLookupByLibrary.simpleMessage(
+      "Завантажуватиме з цих адрес",
+    ),
     "draftMaxperm": m163,
     "draftMaxpermWas": m164,
     "draftNewArtifact": MessageLookupByLibrary.simpleMessage(
@@ -3087,6 +3102,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "draftReadsNew": MessageLookupByLibrary.simpleMessage("Читатиме"),
     "draftReplace": MessageLookupByLibrary.simpleMessage("Усе одно замінити"),
+    "draftRest": MessageLookupByLibrary.simpleMessage(
+      "Змінюються також інші частини.",
+    ),
     "draftSaid": m171,
     "draftSame": MessageLookupByLibrary.simpleMessage(
       "Тут нічого не змінюється.",

@@ -208,6 +208,7 @@ IList<DraftFault> flowReachFaultsOf(
 
 String _verb(DraftUse u) => switch (u.kind) {
   .read || .query => 'read',
+  .load => 'load',
   .set || .command => 'set',
   .act => 'run `${u.action}` of',
 };
@@ -221,6 +222,8 @@ Perm _need(DraftUse u, String root) {
       own || !RegExp(r'^wy/[^/]+/sys(/|$)').hasMatch(u.key)
           ? Perm.read
           : Perm.config,
+    // no key of the tree
+    .load => Perm.none,
     .set || .act || .command => own ? Perm.write : Perm.config,
   };
 }

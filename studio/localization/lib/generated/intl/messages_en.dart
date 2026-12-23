@@ -2966,6 +2966,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "draftAuthorSays": MessageLookupByLibrary.simpleMessage(
       "What the author says",
     ),
+    "draftBlocksAdded": MessageLookupByLibrary.simpleMessage(
+      "Custom blocks added",
+    ),
+    "draftBlocksChanged": MessageLookupByLibrary.simpleMessage(
+      "Custom blocks changed",
+    ),
+    "draftBlocksRemoved": MessageLookupByLibrary.simpleMessage(
+      "Custom blocks removed",
+    ),
     "draftChangedArtifact": MessageLookupByLibrary.simpleMessage(
       "Changed HTML page",
     ),
@@ -2999,6 +3008,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "draftFieldStyle": MessageLookupByLibrary.simpleMessage("Style guide"),
     "draftFieldTags": MessageLookupByLibrary.simpleMessage("Tags"),
     "draftFieldTitle": MessageLookupByLibrary.simpleMessage("Name"),
+    "draftFieldsChanged": MessageLookupByLibrary.simpleMessage(
+      "Other fields change",
+    ),
     "draftFlowBusy": MessageLookupByLibrary.simpleMessage(
       "The dataflow editor holds changes that are not deployed. Deploy or drop them first.",
     ),
@@ -3012,6 +3024,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "draftHtmlNote": m161,
     "draftInBlock": m162,
+    "draftLoadsNew": MessageLookupByLibrary.simpleMessage(
+      "Would load from these addresses",
+    ),
     "draftMaxperm": m163,
     "draftMaxpermWas": m164,
     "draftNewArtifact": MessageLookupByLibrary.simpleMessage("New HTML page"),
@@ -3063,6 +3078,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "draftReadsNew": MessageLookupByLibrary.simpleMessage("Would read"),
     "draftReplace": MessageLookupByLibrary.simpleMessage("Replace anyway"),
+    "draftRest": MessageLookupByLibrary.simpleMessage(
+      "Other parts change too.",
+    ),
     "draftSaid": m171,
     "draftSame": MessageLookupByLibrary.simpleMessage("Nothing changes here."),
     "draftSaved": MessageLookupByLibrary.simpleMessage("Draft saved"),

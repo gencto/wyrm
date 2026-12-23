@@ -300,14 +300,15 @@ final class PartsDiff {
     this.added = const {},
     this.removed = const {},
     this.changed = const {},
+    this.rest = false,
   });
 
   /// From the document [was] (null: there was none) to [now].
   factory PartsDiff.of(String? was, String now) {
-    final a = was == null
-        ? const <String, JsonMap>{}
-        : parseViewDoc(was).components;
-    final b = parseViewDoc(now).components;
+    final before = was == null ? null : parseViewDoc(was);
+    final after = parseViewDoc(now);
+    final a = before?.components ?? const <String, JsonMap>{};
+    final b = after.components;
     return PartsDiff(
       added: {...b.keys.where((k) => !a.containsKey(k))},
       removed: {...a.keys.where((k) => !b.containsKey(k))},
@@ -315,12 +316,22 @@ final class PartsDiff {
         for (final e in b.entries)
           if (a[e.key] case final old? when old != e.value) e.key,
       },
+      rest: before != null && _rest(before) != _rest(after),
     );
   }
+
+  /// The messages that are not components: the surface and its settings.
+  static IList<JsonMap> _rest(ViewDoc doc) => [
+    for (final m in doc.messages)
+      if (!m.fields.containsKey('updateComponents')) m,
+  ].lock;
 
   final Set<String> added;
   final Set<String> removed;
   final Set<String> changed;
+
+  /// The document differs in more than its parts.
+  final bool rest;
 }
 
 /// The definition of a flow's draft as the engine takes it: [def] under the

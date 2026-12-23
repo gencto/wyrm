@@ -234,9 +234,10 @@ void main() {
       picture = await createTestImage(width: 4, height: 2);
     });
     final asked = <(Uri, Duration)>[];
-    Widget app(ViewImageVm vm) => MaterialApp(
+    Widget app(ViewImageVm vm, {bool network = true}) => MaterialApp(
       theme: darkTheme(),
       home: ViewScope(
+        network: network,
         density: ViewDensity.desktop,
         format: FixedTrendFormat(
           locale: 'test',
@@ -274,6 +275,23 @@ void main() {
     expect(raw.fit, BoxFit.cover);
     // Without `refresh` it is read once and kept a day.
     expect(asked.single.$2, ViewImage.kept);
+
+    // A surface that may not use the network: the address, no request.
+    asked.clear();
+    await tester.pumpWidget(const SizedBox());
+    const beacon = ViewImageVm(
+      src: 'http://10.0.0.5/beacon?id=1',
+      refresh: Duration(seconds: 1),
+    );
+    await tester.pumpWidget(app(beacon, network: false));
+    await tester.pump(const Duration(seconds: 5));
+    expect(asked, isEmpty);
+    expect(find.text('http://10.0.0.5/beacon?id=1'), findsOneWidget);
+    await tester.pumpWidget(app(beacon));
+    expect(asked, hasLength(1));
+    await tester.pumpWidget(app(beacon, network: false));
+    await tester.pump(const Duration(seconds: 5));
+    expect(asked, hasLength(1));
 
     // With `refresh` it is read again on its period, never faster than
     // the quickest.

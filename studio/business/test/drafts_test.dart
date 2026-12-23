@@ -21,6 +21,7 @@ import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/wyrm/decode/draft.dart';
 import 'package:business/wyrm/decode/kept_draft.dart';
 import 'package:business/wyrm/drafts/draft_answer.dart';
+import 'package:business/wyrm/drafts/draft_base.dart';
 import 'package:business/wyrm/drafts/draft_shown.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/views/view_editor.dart';
@@ -30,6 +31,7 @@ import 'package:models/draft_hold.dart';
 import 'package:models/draft_state.dart';
 import 'package:models/draft_undo.dart';
 import 'package:models/draft_use_kind.dart';
+import 'package:models/json_value.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart'
@@ -571,6 +573,59 @@ void main() {
       expect(same.faults.single.text, contains('changes nothing'));
       final other = await take(store, flow({...def(9), 'id': 'x'}, base: 3));
       expect(other, isA<DraftRefused>());
+    });
+
+    test('every field of the definition is compared: a block inside a custom '
+        'block, the policy, a field Studio does not know', () {
+      Map<String, Object?> whole({
+        int low = 1,
+        String restart = 'always',
+        Object? novel,
+      }) => {
+        ...def(1),
+        'policy': {'restart': restart},
+        'novel': ?novel,
+        'blocks': {
+          'limit': {
+            'inputs': [
+              {'name': 'in', 'to': 's.in'},
+            ],
+            'outputs': [
+              {'name': 'out', 'from': 's.out'},
+            ],
+            'nodes': {
+              's': {'type': 'scale', 'input_min': low},
+            },
+            'edges': <Object>[],
+          },
+        },
+      };
+      final was = DraftBaseFlow(
+        version: 3,
+        def: JsonValue.of(whole()) as JsonMap,
+      );
+      FlowDiff diff(Map<String, Object?> now) => FlowDiff.of(
+        was,
+        FlowDraftChange(id: 'tank', base: 3, def: JsonValue.of(now) as JsonMap),
+      );
+      void expectOnly(
+        FlowDiff d, {
+        Set<String> blocks = const {},
+        Set<String> fields = const {},
+      }) {
+        expect(d.nodes.changed, isEmpty);
+        expect(d.nodes.added, isEmpty);
+        expect(d.nodes.removed, isEmpty);
+        expect(d.wires, isFalse);
+        expect(d.blocks.changed, blocks);
+        expect(d.fields, fields);
+      }
+
+      expectOnly(diff(whole()));
+      expectOnly(diff(whole(low: 2)), blocks: {'limit'});
+      expectOnly(diff(whole(restart: 'never')), fields: {'policy'});
+      expectOnly(diff(whole(novel: [1])), fields: {'novel'});
+      expect(diff({...whole()}..remove('blocks')).blocks.removed, {'limit'});
     });
   });
 }

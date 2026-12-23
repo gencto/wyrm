@@ -50,12 +50,14 @@ const _components =
     '{"surfaceId":"s","components":[$_parts]}}';
 
 const _parts =
-    '{"id":"root","component":"Column","children":["title","level","temp"]},'
+    '{"id":"root","component":"Column",'
+    '"children":["title","level","temp","cam"]},'
     '{"id":"title","component":"Text","text":"Tanks","variant":"h2"},'
     '{"id":"level","component":"Value","label":"Level",'
     '"value":{"path":"/$_plc/tank/level"},"unit":"%"},'
     '{"id":"temp","component":"Value","label":"Temperature",'
-    '"value":{"path":"/$_plc/tank/temp"},"unit":"°C"}';
+    '"value":{"path":"/$_plc/tank/temp"},"unit":"°C"},'
+    '{"id":"cam","component":"Image","src":"http://cam.plant/tank.jpg"}';
 
 const List<String> _doc = [
   _surface,
@@ -119,6 +121,11 @@ Widget draftOfPage() => _frame(
           file: 'plan.html',
         ),
         DraftUseVm(
+          kind: .load,
+          key: 'http://cam.plant/tank.jpg',
+          page: 'overview',
+        ),
+        DraftUseVm(
           kind: .act,
           key: '$_plc/pump/~act/start',
           page: 'overview',
@@ -167,6 +174,8 @@ Widget draftOfFlowStale() => _frame(
       added: ['night', 'valve'],
       changed: ['scale'],
       wires: true,
+      blocks: DraftNamesVm(changed: ['night_window']),
+      fields: ['policy'],
       maxperm: 'config',
       maxpermWas: 'write',
       uses: [
