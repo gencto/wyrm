@@ -273,7 +273,7 @@ final class StudioFrameVm extends Equatable {
     this.problemsBad = false,
     this.problemsOpen = false,
     this.problems = const [],
-    this.quarantined = 0,
+    this.waiting = const IMapConst({}),
     this.reviewOpen = false,
     this.reviewError,
     this.applying = false,
@@ -318,7 +318,10 @@ final class StudioFrameVm extends Equatable {
 
   /// Every failure of this session, newest first.
   final List<ProblemVm> problems;
-  final int quarantined;
+
+  /// What waits for the person, by the tab whose rail item counts it: links
+  /// in quarantine, drafts of an assistant.
+  final IMap<WorkspaceTab, int> waiting;
   final bool reviewOpen;
   final ReviewRefusalVm? reviewError;
   final bool applying;
@@ -364,7 +367,7 @@ final class StudioFrameVm extends Equatable {
     problemsBad,
     problemsOpen,
     problems,
-    quarantined,
+    waiting,
     reviewOpen,
     reviewError,
     applying,
@@ -598,9 +601,10 @@ class StudioFrame extends StatelessWidget {
           RailItemVm(
             icon: t.icon,
             label: t.label,
-            badge: t == WorkspaceTab.links && vm.quarantined > 0
-                ? '${vm.quarantined}'
-                : null,
+            badge: switch (vm.waiting[t]) {
+              null || 0 => null,
+              final n => '$n',
+            },
           ),
       ],
       topBar: (context, compact, _) => TopBar(

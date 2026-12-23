@@ -47,6 +47,7 @@ pub mod error;
 pub mod flow;
 pub mod llm;
 pub mod store;
+pub mod studio;
 pub mod tools;
 
 use crate::llm::{AnthropicClient, LlmClient};

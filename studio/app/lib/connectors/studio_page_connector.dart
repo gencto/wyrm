@@ -101,7 +101,7 @@ class _Factory extends VmFactory<AppState, StudioPageConnector, _Vm>
         problemsBad: pill?.bad ?? false,
         problemsOpen: problems.open,
         problems: [for (final e in problems.items) e.problem],
-        quarantined: quarantine.view.length,
+        waiting: waitingAt.map((w, n) => MapEntry(w.tab, n)),
         reviewOpen: changes.open,
         reviewError: changes.message?.shown(changes.actionTitle),
         applying: waiting.applyChanges,

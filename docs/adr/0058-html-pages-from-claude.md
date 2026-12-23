@@ -106,7 +106,7 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 4. A font comes from the system: the CSP has no `font-src`, so a `data:` font is refused.
 5. An artifact cannot be in a screenshot made by Flutter (a platform view); the bridge offers none.
 
-**A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 (headless) ignores `webrtc 'block'`: STUN packets left the frame. The other network rules were not measured in a browser. Nothing in a page can close that. Accepted by the author of this ADR, not yet by the owner, who can refuse it (then an artifact is not drawn in a browser); and said where the person accepts an artifact: *in a browser, code in this page could send what it reads to another computer*. The host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
+**A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 (headless) ignores `webrtc 'block'`: STUN packets left the frame. The other network rules were not measured in a browser. Nothing in a page can close that. So **an artifact is not drawn in a browser by default** (decided 2026-12-23, until the owner rules): the viewer shows a card in its place, *opens in Studio on a computer*. A project has a switch `artifactsInBrowser`, kept with the project's settings beside *May set values*, false in a new and in an imported project. Only a person sets it, in Studio; a draft has no field for it and the MCP server no tool. At the switch: *In a browser, code in an HTML page could send what the page reads to another computer. Turn this on only for pages you trust.* The switch goes to the viewer with the published project, and Studio's server does not hand out the text of an artifact at all while it is off. With it on, the host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
 
 **Windows and Linux: from sources only, nothing was run.**
 
@@ -118,7 +118,7 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 | `flutter_inappwebview` 6.1.5 | Windows from 2024; Linux is a beta |
 | `webview_cef` 0.7.0 | a whole Chromium in the installer. Refused |
 
-So on Windows and Linux Studio draws a card in the artifact's place: its name, what it reads, and *Open in browser* (the viewer, which draws it). `webview_all` for Windows is the next to try, on a Windows machine, behind the same `ArtifactFrame` widget.
+So on Windows and Linux Studio draws a card in the artifact's place: its name, what it reads, and *Open in browser* when the project's `artifactsInBrowser` is on (the viewer then draws it). `webview_all` for Windows is the next to try, on a Windows machine, behind the same `ArtifactFrame` widget.
 
 ## Amendment 2 (2026-12-23): one inbox for what an assistant proposes
 
@@ -151,7 +151,7 @@ Replaces decision 4's page endpoint. The chat and Claude outside Studio (ADR 007
        "title": {"type": "string", "maxLength": 80},
        "description": {"type": "string", "maxLength": 500},
        "tags": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 32}},
-       "style": {"type": ["string", "null"], "maxLength": 64},
+       "style": {"type": "string", "maxLength": 64},
        "home": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
        "nav": {"type": "array", "maxItems": 64, "items": {"type": "object"}}
       }
@@ -204,7 +204,7 @@ Replaces decision 4's page endpoint. The chat and Claude outside Studio (ADR 007
 - `base` is the SHA-256 (hex) of the text the author read, for a flow its version; null for something new. When it changed since, the draft says so and *Accept* waits: ask again, or *Replace anyway*. **The hash is given only with the last part of a document** (`studio_read`), so nobody can replace a document they have not read to its end. For the kind `project` it is the hash of the manifest, given by `studio_read` without `page` and `file`.
 - `nav` is the menu of the manifest as it is today (`{page, each?}` or `{label, children}`). `doc` is the page's A2UI messages; Studio writes the file and its name. `title` of a page or an artifact is the page's title in the manifest. `project` that does not exist is a new one and needs a `project` change with a `title`.
 - An artifact that no page of the draft or the project places gets a page of its own.
-- Never in a draft: publishing, who may open a project, *May set values* (`writes` of the project), `allowWrites` of an artifact, removing a project, a page or a flow. There is no field for them. The person sets those.
+- Never in a draft: publishing, who may open a project, *May set values* (`writes` of the project), `allowWrites` of an artifact, `artifactsInBrowser`, removing a project, a page or a flow. There is no field for them. The person sets those.
 - Bounds in bytes: 256 KiB for a page or a flow, 1 MiB for an artifact, 2 MiB in all; 20 drafts wait at a time, the 21st is refused.
 
 **2. What Studio does with it.** Parse (a typed `Draft`; an unknown field is an error with its path) → check → show → accept.
@@ -263,16 +263,16 @@ Replaces "Steps" 2–5. A part touches only the files it names, so parts of one 
 
 | Round | Part | Files | Done when |
 |---|---|---|---|
-| 0 | **Contract.** The schema and shapes of amendment 2 as files with examples, good and bad; the catalog written from `wyrmCatalogSchemas()` with a test that it is current; the text of `wyrm-bridge/1`; `Draft` types and decoder in Dart; empty slice `drafts`, rail counts, words, the packages in `pubspec` | `contracts/studio/` (new; not `spec/`: nothing here is on the broker's wire format), `studio/models/`, `business/lib/wyrm/drafts/`, `redux/drafts/`, `links/agent/src/studio/contract.rs` | the same examples are read, and the bad ones refused, by a Dart test and a Rust test |
+| 0 | **Contract.** The schema and shapes of amendment 2 as files with examples, good and bad; the catalog written from `wyrmCatalogSchemas()` with a test that it is current; `Draft` types and decoder in Dart; the slice `drafts` (state and selectors, no actions), rail counts, words, the packages in `pubspec` | `contracts/studio/` (new; not `spec/`: nothing here is on the broker's wire format), `studio/models/`, `business/lib/wyrm/drafts/`, `redux/drafts/`, `links/agent/src/studio/contract.rs` | the same examples are read, and the bad ones refused, by a Dart test and a Rust test |
 | 1 | **A. Inbox.** Check, difference, store, Accept / Decline / Undo with the builder open and closed, the *Draft* screen | `redux/drafts/`, one action in `redux/view_editor/actions/` (put texts as one edit) and one in `redux/flow_editor/actions/` (open a def as unsaved), `storage/lib/src/drafts.dart`, `ui/lib/drafts/`, its page and connector | accepted while the builder is open, the person's next edit keeps it; a stale `base` waits |
-| 1 | **B. Artifact on the desktop.** `ArtifactFrame`, Lockdown Mode in Swift for each engine, the bridge's host side with the key checks, `wyrm.js`, the card on Windows and Linux | `ui/lib/artifacts/`, `business/lib/wyrm/artifacts/`, `app/macos/Runner/` | the canary page of amendment 1 stays silent in a `test_driver` run, in the lab and in a preview |
+| 1 | **B. Artifact on the desktop.** The desktop side of `ArtifactFrame`, Lockdown Mode in Swift for each engine, the bridge's host side with the key checks, `wyrm.js` and `contracts/studio/bridge.md`, the card on Windows and Linux | `ui/lib/artifacts/`, `business/lib/wyrm/artifacts/`, `app/macos/Runner/` | the canary page of amendment 1 stays silent in a `test_driver` run, in the lab and in a preview |
 | 1 | **C. Agent link.** `studio` in `ask`, the calls and their two actions, the tools, the bounds, the `deploy` step | `links/agent/` (but `contract.rs`), `docs/agent.md` | tests with a fake model and a fake Studio: a document of 200 KB read in parts and sent back whole |
 | 1 | **D. Gateway.** Proofs and token of a `deploy` step | `crates/wyrm-gateway/src/approve.rs`, `approve/decode.rs`, `ws.rs` (`approval_args`, `add_flow_proofs`), tests | refused beyond the person's rights; the token holds for that body only |
 | 1 | **E. Studio's MCP server** (ADR 0079) without the draft tools, and the proxy | `business/lib/wyrm/mcp/`, `redux/studio_mcp/`, its dialog in `ui/lib/system/`, `tools/wyrm-mcp/src/studio.rs` | Claude Code lists projects and changes the theme |
 | 2 | **F. Artifact in documents.** Catalog part `Artifact`, page `kind: "html"`, the lab's *Import page*, `allowWrites` | `ui/lib/views/catalog/artifact.dart`, `decode/view_project.dart`, the lab, the catalog file | needs A, B |
 | 2 | **G. The chat's side.** Answers the calls, the card *Draft*, the `deploy` step's card, chips, the switch | `redux/tasks/`, `ui/lib/assistant/` | needs A, C, D; e2e with a fake model deploys a flow |
 | 2 | **H. Draft tools of the MCP server**, the skill `wyrm-views` | `business/lib/wyrm/mcp/tools/`, `.claude/skills/` | needs A, E |
-| 3 | **I. The viewer in a browser** (iframe, the notice), `gateway.artifacts.writes` in `/api/info` | the web side of `ui/lib/artifacts/`, `app/lib/viewer_main.dart`, `crates/wyrmd` config, `http.rs` | needs B, F |
+| 3 | **I. The viewer in a browser** (iframe, the switch `artifactsInBrowser` and the card without it), `gateway.artifacts.writes` in `/api/info` | the web side of `ui/lib/artifacts/`, `app/lib/viewer_main.dart`, `crates/wyrmd` config, `http.rs` | needs B, F |
 | 3 | **J. Live run**: chat and Claude Code make a page, an artifact and a flow on the stand | none | the owner sees it |
 
 ## Open
