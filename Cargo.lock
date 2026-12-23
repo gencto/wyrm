@@ -6700,7 +6700,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wyr"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -6735,7 +6735,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-admin"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -6778,14 +6778,14 @@ dependencies = [
 
 [[package]]
 name = "wyrm-bench"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "nix 0.29.0",
 ]
 
 [[package]]
 name = "wyrm-client"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ed25519-dalek",
  "futures-core",
@@ -6804,7 +6804,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "data-encoding",
  "getrandom 0.3.4",
@@ -6826,7 +6826,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-dql"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "cel",
  "regex",
@@ -6880,7 +6880,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-ffi"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ed25519-dalek",
  "tokio",
@@ -6895,7 +6895,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-filestore"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -6917,7 +6917,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-flow"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "crc32c",
@@ -6949,7 +6949,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-gateway"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "argon2",
  "axum 0.8.9",
@@ -7001,7 +7001,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-gateway-client"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "futures-util",
  "rustls",
@@ -7016,7 +7016,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-history"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "minicbor",
  "redb",
@@ -7033,7 +7033,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-history-sync"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -7044,7 +7044,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-image"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -7054,7 +7054,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-image-web"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "qrcode",
  "serde_json",
@@ -7067,7 +7067,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-agent"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7103,7 +7103,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-alarm"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "jiff",
  "minicbor",
@@ -7119,7 +7119,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-api"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "minicbor",
  "thiserror 2.0.21",
@@ -7129,7 +7129,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-bacnet"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "tokio",
@@ -7141,7 +7141,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-can"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "socketcan",
@@ -7155,7 +7155,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-dlms"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aes-gcm",
  "clap",
@@ -7170,7 +7170,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-dnp3"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aes 0.8.4",
  "clap",
@@ -7194,7 +7194,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-dql"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "jiff",
  "serde",
@@ -7222,7 +7222,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-email"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -7237,7 +7237,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-enip"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "thiserror 2.0.21",
@@ -7250,7 +7250,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-gdrive"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7274,7 +7274,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-guest"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "minicbor",
  "wasmparser 0.263.0",
@@ -7285,7 +7285,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7309,7 +7309,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-iec104"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "rcgen",
@@ -7339,7 +7339,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-knx"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "socket2 0.6.5",
@@ -7353,7 +7353,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-localfs"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "tokio",
@@ -7365,7 +7365,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-lorawan"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7393,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-mbus"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "thiserror 2.0.21",
@@ -7407,7 +7407,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-mikrotik"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "rcgen",
@@ -7424,7 +7424,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-mock"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "hex",
@@ -7438,7 +7438,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-modbus"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "libc",
@@ -7471,7 +7471,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-mqtt"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "prost",
  "rcgen",
@@ -7505,7 +7505,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-opcua"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-opcua",
  "async-trait",
@@ -7527,7 +7527,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-portable"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -7562,7 +7562,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-probe"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -7576,7 +7576,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-prometheus"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7600,7 +7600,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-s3"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "clap",
@@ -7618,7 +7618,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-s7"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "thiserror 2.0.21",
@@ -7631,7 +7631,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-scheduler"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "jiff",
  "serde_json",
@@ -7646,7 +7646,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-sdk"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -7674,7 +7674,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-sdk-derive"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7683,7 +7683,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-slack"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7696,7 +7696,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-snmp"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aes 0.8.4",
  "cfb-mode",
@@ -7715,7 +7715,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-teams"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7728,7 +7728,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-telegram"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -7742,7 +7742,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-uplink-aws"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7756,7 +7756,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-uplink-azure"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -7771,7 +7771,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-uplink-homeassistant"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7784,7 +7784,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-uplink-mqtt"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7797,7 +7797,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-uplink-sparkplug"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7810,7 +7810,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-uplink-thingsboard"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
@@ -7823,7 +7823,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-wasm"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ed25519-dalek",
  "minicbor",
@@ -7844,7 +7844,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-webdav"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7862,7 +7862,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-webhook"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -7876,7 +7876,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-link-wmbus"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aes 0.8.4",
  "clap",
@@ -7894,7 +7894,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-mcp"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "axum 0.8.9",
  "base64 0.22.1",
@@ -7924,7 +7924,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-messenger"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -7935,7 +7935,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-schedule"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "jiff",
  "serde_json",
@@ -7944,7 +7944,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-state"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "crc32c",
  "hmac 0.12.1",
@@ -7960,7 +7960,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-storage"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "hex",
  "redb",
@@ -7975,7 +7975,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-uplink"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -7987,7 +7987,7 @@ dependencies = [
 
 [[package]]
 name = "wyrm-wasm-host"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "minicbor",
  "thiserror 2.0.21",
@@ -8003,7 +8003,7 @@ dependencies = [
 
 [[package]]
 name = "wyrmd"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clap",
  "ed25519-dalek",

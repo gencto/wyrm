@@ -16,7 +16,7 @@ Flutter app, is the desktop window onto one broker or a chain of them.
 *Wyrm*: a wingless serpent-dragon. Its long body of segments is like a tree of
 nodes, and it is kin to the dragon on Zenoh's logo.
 
-> **Status: before 1.0 (version 0.4.2).** The protocol (`spec/` 0.2.50) and the
+> **Status: before 1.0 (version 0.4.3).** The protocol (`spec/` 0.2.51) and the
 > broker are tested on every commit (unit, fixture and end-to-end tests). Protocol links
 > are tested against simulators; so far only the MikroTik link has also run
 > against a real device ([ADR 0029](docs/adr/0029-delegated-decisions.md),
@@ -140,7 +140,7 @@ The `wyrmd` release workflow ([`packaging/wyrmd`](packaging/wyrmd/README.md)) bu
 [`deploy/docker`](deploy/docker/README.md) builds minimal `scratch` images for linux/amd64, linux/arm64, linux/arm/v7 and linux/arm/v6: static binaries (glibc linked in, ADR 0055), no shell, a non-root user. A `docker-v<version>` tag publishes them on [Docker Hub](https://hub.docker.com/u/genctouk) as `genctouk/wyrmd`, `genctouk/wyrm-link-<name>`, `genctouk/wyrm-sim-<name>` and `genctouk/wyrm-tools`.
 
 ```sh
-docker pull genctouk/wyrmd:0.4.2
+docker pull genctouk/wyrmd:0.4.3
 ```
 
 To build them from the source instead:
