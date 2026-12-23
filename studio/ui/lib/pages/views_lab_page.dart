@@ -18,6 +18,7 @@ import '../views/view_checks.dart';
 import '../views/view_project_shell.dart';
 import '../views/view_result_vm.dart';
 import '../views/view_stage.dart';
+import '../views/view_stage_page.dart';
 import '../views/view_surface.dart';
 import 'views_lab_data.dart';
 
@@ -310,17 +311,10 @@ class ViewsLabPage extends StatelessWidget {
                 null => room,
               };
               final d = density.value.at(frame);
-              final surface = ViewSurface(
-                // Another surface, another state: its controller starts
-                // again.
-                key: ValueKey(stage.surfaceId),
-                surfaceId: stage.surfaceId,
-                messages: stage.messages.unlockView,
-                data: stage.data.unlockView,
+              final surface = ViewStagePage(
+                stage: stage,
                 density: d,
-                format: stage.format,
                 onAction: onAction,
-                busy: stage.busy,
               );
               return Align(
                 alignment: .topCenter,

@@ -602,6 +602,9 @@ abstract final class AppSizes {
 
   /// The views lab's right side: checks, messages, data.
   static const double viewsLabFindings = 340;
+
+  /// An HTML page in a column of a view, when it names no height.
+  static const double viewArtifact = 360;
 }
 
 /// The sizes an icon is drawn at (board *Icons*: the set is drawn on 24 and

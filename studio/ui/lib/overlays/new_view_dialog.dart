@@ -35,6 +35,7 @@ final class NewViewVm extends Equatable {
     this.groups = const [],
     this.legacyRoles = const [],
     this.writes = false,
+    this.artifactsInBrowser = false,
   });
 
   final String name;
@@ -53,6 +54,9 @@ final class NewViewVm extends Equatable {
   /// The view may set values and run actions; off: it only shows.
   final bool writes;
 
+  /// Its HTML pages are drawn in a browser too; off: only in Studio.
+  final bool artifactsInBrowser;
+
   @override
   List<Object?> get props => [
     name,
@@ -62,6 +66,7 @@ final class NewViewVm extends Equatable {
     groups,
     legacyRoles,
     writes,
+    artifactsInBrowser,
   ];
 }
 
@@ -118,6 +123,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
     text: widget.editing?.groups.join(', '),
   );
   late bool _writes = widget.editing?.writes ?? false;
+  late bool _artifacts = widget.editing?.artifactsInBrowser ?? false;
   ViewTemplateChoice _template = .empty;
 
   bool get _new => widget.editing == null;
@@ -171,6 +177,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
         template: _template,
         groups: _list(_groups.text),
         writes: _writes,
+        artifactsInBrowser: _artifacts,
       ),
     );
   }
@@ -270,6 +277,16 @@ class _NewViewDialogState extends State<NewViewDialog> {
                   onChanged: (on) => setState(() => _writes = on),
                 ),
               ),
+              if (!_new)
+                SwitchRow(
+                  key: const ValueKey('view-artifacts-in-browser'),
+                  title: s.viewsArtifactsInBrowser,
+                  description: s.viewsArtifactsInBrowserNote,
+                  vm: FieldVm(
+                    value: _artifacts,
+                    onChanged: (on) => setState(() => _artifacts = on),
+                  ),
+                ),
               if (_new)
                 PillTabs(
                   label: s.viewsNewStart,

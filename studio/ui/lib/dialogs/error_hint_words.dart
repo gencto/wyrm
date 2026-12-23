@@ -37,7 +37,12 @@ enum HintTag {
   gatewaySilent,
   viewerTooMany,
   viewReadsNothing,
-  viewSessionOnly;
+  viewSessionOnly,
+  pageEmpty,
+  pageTooLarge,
+  pageNoText,
+  pageForbidden,
+  projectFull;
 
   String get text {
     final s = S.current;
@@ -72,6 +77,11 @@ enum HintTag {
       viewerTooMany => s.errViewerTooMany,
       viewReadsNothing => s.errViewReadsNothing,
       viewSessionOnly => s.errViewSessionOnly,
+      pageEmpty => s.errPageEmpty,
+      pageTooLarge => s.errPageTooLarge,
+      pageNoText => s.errPageNoText,
+      pageForbidden => s.errPageForbidden,
+      projectFull => s.errProjectFull,
     };
   }
 }

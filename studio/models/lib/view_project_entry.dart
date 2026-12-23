@@ -55,6 +55,10 @@ abstract class ViewProjectEntry with _$ViewProjectEntry {
     /// The project may set values and run actions; off: it only shows.
     @Default(false) bool writes,
 
+    /// Its HTML pages (ADR 0058) are drawn in a browser too; off: only in
+    /// Studio, where nothing a page holds can leave it.
+    @Default(false) bool artifactsInBrowser,
+
     /// The publication was taken back: the versions stay, no viewer opens
     /// them until it is published again.
     @Default(false) bool withdrawn,

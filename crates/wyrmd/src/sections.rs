@@ -266,6 +266,25 @@ pub struct GatewaySection {
     /// store; one named here is applied when the file adds or changes it.
     #[serde(default)]
     pub sign_in: Option<GatewaySignInSection>,
+    /// The HTML pages of Studio's views (ADR 0058). Absent: the defaults.
+    #[serde(default)]
+    pub artifacts: GatewayArtifactsSection,
+}
+
+/// `gateway.artifacts` (ADR 0058, decision 7).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GatewayArtifactsSection {
+    /// `false`: Studio lets no HTML page of a view set a value or run an action on this
+    /// site, whatever the page's project allows (default true). Announced as
+    /// `artifact_writes` of `GET /api/info`; the rights of the person hold either way.
+    pub writes: bool,
+}
+
+impl Default for GatewayArtifactsSection {
+    fn default() -> Self {
+        Self { writes: true }
+    }
 }
 
 /// `gateway.sign_in` (ADR 0060 §6).

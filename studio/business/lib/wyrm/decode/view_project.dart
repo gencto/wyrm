@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:models/view_artifact.dart';
+
 import '../views/view_project.dart';
+import 'artifact_decl.dart';
 
 /// Whether [text] is meant as a project manifest (a JSON object with
 /// `wyrm_views`), whether it reads or not: the views lab puts such a text
@@ -68,6 +71,7 @@ String? manifestWithPage(
   required String id,
   required String title,
   required String doc,
+  ViewArtifact? artifact,
 }) {
   final Object? json;
   try {
@@ -87,11 +91,50 @@ String? manifestWithPage(
     ...manifest,
     'pages': [
       ...list('pages'),
-      {'id': id, 'title': title, 'doc': doc},
+      if (artifact == null)
+        {'id': id, 'title': title, 'doc': doc}
+      else
+        {
+          'id': id,
+          'title': title,
+          'kind': htmlPageKind,
+          ...viewArtifactJson(artifact),
+        },
     ],
     'nav': [
       ...list('nav'),
       {'page': id},
+    ],
+  });
+}
+
+/// The manifest [text] with the HTML page [id] as [artifact]; null when
+/// [text] is no manifest.
+String? manifestWithArtifact(String text, String id, ViewArtifact artifact) {
+  final Object? json;
+  try {
+    json = jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+  if (json is! Map<String, Object?>) {
+    return null;
+  }
+  const declared = {'file', 'reads', 'writes', 'queries', 'allowWrites'};
+  return jsonEncode({
+    ...json,
+    'pages': [
+      for (final p in _list(json['pages']))
+        if (p is Map<String, Object?> &&
+            p['id'] == id &&
+            p['kind'] == htmlPageKind)
+          {
+            for (final e in p.entries)
+              if (!declared.contains(e.key)) e.key: e.value,
+            ...viewArtifactJson(artifact),
+          }
+        else
+          p,
     ],
   });
 }
@@ -123,20 +166,19 @@ ViewProject viewProjectOf(String text) {
   }
   final pages = [
     for (final p in _list(j['pages']))
-      if (p case {
-        'id': final String id,
-        'doc': final String doc,
-      })
-        ViewPageDef(
-          id: id,
-          title: _str(p['title']) ?? id,
-          doc: doc,
-          params: {
-            if (p['params'] case final Map<String, Object?> ps)
-              for (final e in ps.entries)
-                if (e.value case {'under': final String under}) e.key: under,
-          },
-        ),
+      if (p case {'id': final String id} && final Map<String, Object?> p)
+        if (_fileOf(p) case final file?)
+          ViewPageDef(
+            id: id,
+            title: _str(p['title']) ?? id,
+            doc: file.name,
+            artifact: file.artifact,
+            params: {
+              if (p['params'] case final Map<String, Object?> ps)
+                for (final e in ps.entries)
+                  if (e.value case {'under': final String under}) e.key: under,
+            },
+          ),
   ];
   if (pages.isEmpty) {
     throw const FormatException('The manifest has no pages.');
@@ -159,6 +201,25 @@ ViewProject viewProjectOf(String text) {
     },
   );
 }
+
+/// The file of a page of the manifest, and what it is.
+final class _PageFile {
+  const _PageFile(this.name, [this.artifact]);
+
+  final String name;
+  final ViewArtifact? artifact;
+}
+
+/// Null for a page of a kind this Studio does not draw, or without a file.
+_PageFile? _fileOf(Map<String, Object?> page) =>
+    switch ((page['kind'], page['doc'])) {
+      (null, final String doc) => _PageFile(doc),
+      (htmlPageKind, _) => switch (viewArtifactOf(page)) {
+        final a? => _PageFile(a.file, a),
+        null => null,
+      },
+      _ => null,
+    };
 
 /// Whether [nav] is the menu of a manifest (its `nav`).
 bool readsAsViewNav(List<Object?> nav) {
