@@ -26,6 +26,18 @@ abstract final class ArtifactLimits {
   static const keys = 500;
   static const lists = 20;
 
+  /// The keys a page may ask to follow and the nodes it may ask to list,
+  /// at once and per second after that: each is a subscription and a read
+  /// with the person's session, whatever one message holds. A request past
+  /// it is refused (`busy`) and does nothing.
+  static const asked = 1000;
+  static const askedPerSecond = 50;
+
+  /// The `~meta` reads of one page that run at once, and how long one may
+  /// take before its place is given to the next.
+  static const metas = 8;
+  static const metaWait = Duration(seconds: 10);
+
   /// The children of one node a page is told.
   static const children = 1000;
 
@@ -153,9 +165,10 @@ Iterable<String> _usable(Iterable<String> declared, {bool writes = false}) =>
         .where((p) => artifactPatternFault(p, writes: writes) == null);
 
 /// Whether a key [pattern] matches is at [key] or below it.
-bool leadsTo(String pattern, String key) {
-  final p = pattern.split('/');
-  final k = key.split('/');
+bool leadsTo(String pattern, String key) =>
+    _leads(pattern.split('/'), key.split('/'));
+
+bool _leads(List<String> p, List<String> k) {
   for (var i = 0; i < k.length; i++) {
     if (i == p.length) {
       return false;
@@ -183,36 +196,97 @@ String _nodeOf(String p) => switch (p.split('/')) {
   _ => p,
 };
 
-/// What the declaration of an artifact lets it do.
-extension ArtifactAllows on ViewArtifact {
+/// The segments of [key] when it is a node an artifact may name
+/// ([isArtifactKey]); null when it is none.
+List<String>? _keyParts(String key) {
+  if (key.length > ArtifactLimits.keyLength) {
+    return null;
+  }
+  final parts = key.split('/');
+  return parts.length >= 3 &&
+          parts.length <= ArtifactLimits.segments &&
+          parts.first == 'wy' &&
+          parts.every(isPlainSegment)
+      ? parts
+      : null;
+}
+
+/// A pattern of `writes`, read: the nodes it names, and the one action it
+/// allows (null: to set them and to run any action of them).
+final class _Write {
+  _Write(String pattern)
+    : node = _nodeOf(pattern).split('/'),
+      action = _actionOf(pattern);
+
+  final List<String> node;
+  final String? action;
+}
+
+/// What the declaration of an artifact lets it do, with its patterns read
+/// once. A host keeps one: a page names keys by the hundred in a message,
+/// and reading up to [ArtifactLimits.patterns] patterns again for each key
+/// is work the page would choose the amount of.
+final class ArtifactGate {
+  ArtifactGate(ViewArtifact a)
+    : _reads = [for (final p in _usable(a.reads)) p.split('/')],
+      _writes = [for (final p in _usable(a.writes, writes: true)) _Write(p)],
+      _queries = a.queries.toSet();
+
+  final List<List<String>> _reads;
+  final List<_Write> _writes;
+  final Set<String> _queries;
+
   /// It may read the value of [key] and its history.
-  bool mayRead(String key) =>
-      isArtifactKey(key) && _usable(reads).any((p) => artifactMatches(p, key));
+  bool mayRead(String key) => switch (_keyParts(key)) {
+    null => false,
+    final k => _reads.any((p) => _matches(p, k)),
+  };
 
   /// It may be told that [key] is there: it may read it or something
   /// below it.
-  bool maySee(String key) =>
-      isArtifactKey(key) && _usable(reads).any((p) => leadsTo(p, key));
+  bool maySee(String key) => switch (_keyParts(key)) {
+    null => false,
+    final k => _reads.any((p) => _leads(p, k)),
+  };
 
   /// It may set [key].
-  bool maySet(String key) =>
-      isArtifactKey(key) &&
-      _usable(writes, writes: true).any((p) => artifactMatches(p, key));
+  bool maySet(String key) => switch (_keyParts(key)) {
+    null => false,
+    final k => _writes.any((w) => w.action == null && _matches(w.node, k)),
+  };
 
   /// It may run [action] of [key].
-  bool mayInvoke(String key, String action) =>
-      isArtifactKey(key) &&
-      isPlainSegment(action) &&
-      _usable(writes, writes: true).any(
-        (p) => switch (_actionOf(p)) {
-          null => artifactMatches(p, key),
-          final only => only == action && artifactMatches(_nodeOf(p), key),
-        },
-      );
+  bool mayInvoke(String key, String action) => switch (_keyParts(key)) {
+    final k? when isPlainSegment(action) => _writes.any(
+      (w) => (w.action == null || w.action == action) && _matches(w.node, k),
+    ),
+    _ => false,
+  };
 
   /// It may read the stored query [query] (`dql:<name>`).
   bool mayQuery(String query) =>
-      artifactQueryName(query) != null && queries.contains(query);
+      artifactQueryName(query) != null && _queries.contains(query);
+}
+
+/// What the declaration of an artifact lets it do, asked once; a host asks
+/// its [ArtifactGate].
+extension ArtifactAllows on ViewArtifact {
+  /// It may read the value of [key] and its history.
+  bool mayRead(String key) => ArtifactGate(this).mayRead(key);
+
+  /// It may be told that [key] is there: it may read it or something
+  /// below it.
+  bool maySee(String key) => ArtifactGate(this).maySee(key);
+
+  /// It may set [key].
+  bool maySet(String key) => ArtifactGate(this).maySet(key);
+
+  /// It may run [action] of [key].
+  bool mayInvoke(String key, String action) =>
+      ArtifactGate(this).mayInvoke(key, action);
+
+  /// It may read the stored query [query] (`dql:<name>`).
+  bool mayQuery(String query) => ArtifactGate(this).mayQuery(query);
 }
 
 /// The nodes the pattern [p] of a declaration names, for the viewer's own
@@ -238,8 +312,11 @@ bool artifactMatches(String pattern, String key) {
   if (!pattern.contains('*')) {
     return pattern == key;
   }
-  final p = pattern.split('/');
-  final k = key.split('/');
+  return _matches(pattern.split('/'), key.split('/'));
+}
+
+/// The same, of a pattern and a key in segments.
+bool _matches(List<String> p, List<String> k) {
   bool plain(int j) => !k[j].startsWith('~') && !k[j].startsWith('@');
   bool at(int i, int j) {
     if (i == p.length) {

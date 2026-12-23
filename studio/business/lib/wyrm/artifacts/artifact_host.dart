@@ -102,6 +102,7 @@ final class ArtifactHost {
     this.flushEvery = const Duration(milliseconds: 100),
     Duration Function()? elapsed,
   }) : _mayAsk = artifactMayWrite(artifact, html),
+       _gate = ArtifactGate(artifact),
        _elapsed = elapsed ?? _stopwatch();
 
   static Duration Function() _stopwatch() {
@@ -113,6 +114,9 @@ final class ArtifactHost {
 
   /// A person allowed the bytes in the frame to set values.
   final bool _mayAsk;
+
+  /// What the project declares for the page, read once.
+  final ArtifactGate _gate;
   final ArtifactPage _page;
   final WyrmApi _api;
   final ArtifactApp _app;
@@ -141,9 +145,17 @@ final class ArtifactHost {
   var _open = true;
   var _shown = true;
 
-  /// The messages the page may send now, and when that was counted.
-  double _credit = ArtifactLimits.burst.toDouble();
-  Duration _counted = Duration.zero;
+  /// The keys whose `~meta` waits for its turn, in the order they were
+  /// asked for, and those whose read runs.
+  final _wanted = <String>{};
+  final _asking = <String>{};
+
+  /// The messages the page may send now.
+  final _messages = _Budget(ArtifactLimits.burst, ArtifactLimits.perSecond);
+
+  /// The keys it may ask to follow and the nodes it may ask to list now:
+  /// what a message costs is in it, not that it is one.
+  final _asked = _Budget(ArtifactLimits.asked, ArtifactLimits.askedPerSecond);
 
   bool get isOpen => _open;
 
@@ -179,26 +191,12 @@ final class ArtifactHost {
     }
     _subs.clear();
     _lists.clear();
+    _wanted.clear();
     _onClosed?.call();
     if (why != ArtifactEnd.closed) {
       _log.info('the page ${artifact.file} was stopped: ${why.name}');
       _page.stopped(why);
     }
-  }
-
-  bool _withinRate() {
-    final now = _elapsed();
-    final passed = (now - _counted).inMicroseconds / 1e6;
-    _counted = now;
-    _credit = (_credit + passed * ArtifactLimits.perSecond).clamp(
-      0,
-      ArtifactLimits.burst.toDouble(),
-    );
-    if (_credit < 1) {
-      return false;
-    }
-    _credit--;
-    return true;
   }
 
   /// A message of the page, as it came.
@@ -207,7 +205,8 @@ final class ArtifactHost {
       return;
     }
     // The page's own script sends neither: code that went round it does.
-    if (!_withinRate() || message.length > ArtifactLimits.messageLength) {
+    if (!_messages.take(1, _elapsed()) ||
+        message.length > ArtifactLimits.messageLength) {
       end(.flood);
       return;
     }
@@ -251,15 +250,21 @@ final class ArtifactHost {
         _values.remove(k);
         _changed.remove(k);
         _metas.remove(k);
+        _wanted.remove(k);
       }
       _post(artifactAnswer(r.id));
+      return;
+    }
+    // Every key is work, whether it is followed in the end or not.
+    if (!_asked.take(r.keys.length, _elapsed())) {
+      _refuse(r.id, .busy);
       return;
     }
     final refused = <String, ArtifactValue>{};
     for (final k in r.keys.toSet()) {
       final why = !isArtifactKey(k)
           ? ArtifactError.badKey
-          : !artifact.mayRead(k)
+          : !_gate.mayRead(k)
           ? ArtifactError.notAllowed
           : !_subs.containsKey(k) && _subs.length >= ArtifactLimits.keys
           ? ArtifactError.tooMany
@@ -281,7 +286,7 @@ final class ArtifactHost {
               _set(k, ArtifactValue(error: artifactErrorOf(e)));
             },
           );
-      unawaited(_ask(k));
+      _want(k);
     }
     _post(artifactAnswer(r.id));
     if (refused.isNotEmpty) {
@@ -289,14 +294,41 @@ final class ArtifactHost {
     }
   }
 
-  /// The unit and the decimals of [key], from its `~meta`, once.
-  Future<void> _ask(String key) async {
-    if (_metas.containsKey(key)) {
-      return;
+  /// Asks for the unit and the decimals of [key], once, when its turn
+  /// comes.
+  void _want(String key) {
+    if (!_metas.containsKey(key) && !_asking.contains(key)) {
+      _wanted.add(key);
+      _next();
     }
+  }
+
+  /// Starts the reads that have room: a page gets no more of them at once
+  /// than [ArtifactLimits.metas], however many keys it names.
+  void _next() {
+    while (_open &&
+        _asking.length < ArtifactLimits.metas &&
+        _wanted.isNotEmpty) {
+      final key = _wanted.first;
+      _wanted.remove(key);
+      _asking.add(key);
+      unawaited(
+        _ask(key).whenComplete(() {
+          _asking.remove(key);
+          _next();
+        }),
+      );
+    }
+  }
+
+  /// The unit and the decimals of [key], from its `~meta`. A read nobody
+  /// answers is given up, so it holds no place for good.
+  Future<void> _ask(String key) async {
     final ViewMeta meta;
     try {
-      meta = viewMetaOf(await _api.meta(key));
+      meta = viewMetaOf(
+        await _api.meta(key).timeout(ArtifactLimits.metaWait),
+      );
     } on Object catch (e) {
       // The value says what is wrong with the key.
       _log.fine('meta $key: ${e.runtimeType}');
@@ -381,10 +413,10 @@ final class ArtifactHost {
   /// nothing.
   ArtifactChild? _told(String parent, Child child) {
     final key = '$parent/${child.name}';
-    if (artifact.mayRead(key)) {
+    if (_gate.mayRead(key)) {
       return ArtifactChild.of(parent, child);
     }
-    return artifact.maySee(key)
+    return _gate.maySee(key)
         ? ArtifactChild.of(parent, child, named: true)
         : null;
   }
@@ -402,12 +434,16 @@ final class ArtifactHost {
       _refuse(r.id, .badKey);
       return;
     }
-    if (!artifact.maySee(k)) {
+    if (!_gate.maySee(k)) {
       _refuse(r.id, .notAllowed);
       return;
     }
     if (!_lists.containsKey(k) && _lists.length >= ArtifactLimits.lists) {
       _refuse(r.id, .tooMany);
+      return;
+    }
+    if (!_lists.containsKey(k) && !_asked.take(1, _elapsed())) {
+      _refuse(r.id, .busy);
       return;
     }
     _post(artifactAnswer(r.id));
@@ -477,7 +513,7 @@ final class ArtifactHost {
     if (!isArtifactKey(r.key)) {
       return artifactRefusal(r.id, .badKey);
     }
-    if (!artifact.mayRead(r.key)) {
+    if (!_gate.mayRead(r.key)) {
       return artifactRefusal(r.id, .notAllowed);
     }
     final rows = await _api.historyOf(
@@ -495,7 +531,7 @@ final class ArtifactHost {
     if (name == null) {
       return artifactRefusal(r.id, .badKey);
     }
-    if (!artifact.mayQuery(r.query)) {
+    if (!_gate.mayQuery(r.query)) {
       return artifactRefusal(r.id, .notAllowed);
     }
     final site = _site ??= await _app.site();
@@ -582,8 +618,8 @@ final class ArtifactHost {
       return .badKey;
     }
     final allowed = switch (r) {
-      ArtifactSet() => artifact.maySet(r.key),
-      ArtifactInvoke(:final action) => artifact.mayInvoke(r.key, action),
+      ArtifactSet() => _gate.maySet(r.key),
+      ArtifactInvoke(:final action) => _gate.mayInvoke(r.key, action),
     };
     if (!allowed) {
       return .notAllowed;
@@ -599,5 +635,28 @@ final class ArtifactHost {
     }
     _writing = true;
     return null;
+  }
+}
+
+/// So much at once, and so much per second after that.
+final class _Budget {
+  _Budget(this._most, this._perSecond) : _left = _most.toDouble();
+
+  final int _most;
+  final int _perSecond;
+  double _left;
+  Duration _counted = Duration.zero;
+
+  /// Takes [n] of it at the time [now]; false, and nothing is taken, when
+  /// so much is not there.
+  bool take(int n, Duration now) {
+    final passed = (now - _counted).inMicroseconds / 1e6;
+    _counted = now;
+    _left = (_left + passed * _perSecond).clamp(0, _most.toDouble());
+    if (_left < n) {
+      return false;
+    }
+    _left -= n;
+    return true;
   }
 }

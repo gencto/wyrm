@@ -34,6 +34,7 @@ guard: the page can send any text to the host.
 | to keep the permission in a changed file | another hash, no permission; *Import page* clears it too |
 | to bring the permission along: whoever writes the file can write its hash | `withoutPermissions` drops it from a pasted document or manifest and from the page of a draft; only the switch of the builder gives it |
 | a flood of messages, a huge message, thousands of keys | limits per message, per second and per page; a page past them is stopped |
+| much work in few messages: 500 keys in one `subscribe`, followed and let go in turn, keys made up under a `**` | the keys asked for are counted, not the messages (`ArtifactLimits.asked`): past the budget a request is refused and does nothing. The `~meta` reads of a page run 8 at once and one nobody answers gives its place up after 10 s. The patterns of a declaration are read once per page (`ArtifactGate`), not once per key |
 | the session, the storage, the document around it | a frame of an opaque origin (`sandbox="allow-scripts"`), without the session in it |
 | to load from or send to an address | the policy before its first byte; a frame that loads a second document is stopped |
 | to ask for clicks meant for Studio | while a dialog is open the frame takes no pointer |
