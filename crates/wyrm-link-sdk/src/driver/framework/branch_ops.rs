@@ -48,12 +48,15 @@ fn stand_in(s: &ParamSpec) -> Value {
     }
 }
 
-/// The arguments of `import`: `{json, name?, overwrite?}`.
+/// The arguments of `import`: `{json, name?, overwrite?, start?}`.
 struct Import {
     json: String,
     /// `None` when absent or empty: the exported name.
     name: Option<String>,
     overwrite: bool,
+    /// Start the imported connection or device at once (default: it starts stopped). So one
+    /// call brings a device up, with no `start` on a node that is not there before the import.
+    start: bool,
 }
 
 impl Import {
@@ -64,6 +67,7 @@ impl Import {
             json: r.req("json")?,
             name: r.opt::<String>("name")?.filter(|n| !n.is_empty()),
             overwrite: r.or("overwrite", false)?,
+            start: r.or("start", false)?,
         };
         match r.rest().into_keys().next() {
             Some(k) => Err(LinkError::invalid_parameter(format!("{k}: unknown field"))),
@@ -445,14 +449,21 @@ impl Core {
         Ok(Value::Map(reply))
     }
 
-    /// `import {json, name?, overwrite?}`: a connection at the root, a
-    /// device into a connection, a folder into a device or folder.
+    /// `import {json, name?, overwrite?, start?}`: a connection at the root, a
+    /// device into a connection, a folder into a device or folder. `start` is for a
+    /// connection or a device; a folder has no run of its own.
     pub(super) async fn import(&mut self, at: &At<'_>, args: &Value) -> Result<Value> {
         let Import {
             json: text,
             name,
             overwrite,
+            start,
         } = Import::read(args)?;
+        if start && !matches!(at, At::Root | At::Conn(_)) {
+            return Err(LinkError::invalid_parameter(
+                "start: only a connection or a device starts",
+            ));
+        }
         let top = match at {
             At::Root => branch::Level::Connection,
             At::Conn(_) => branch::Level::Device,
@@ -460,7 +471,7 @@ impl Core {
             _ => return Err(LinkError::not_supported("import here")),
         };
         let node = branch::parse(&text, self.drv.name(), self.drv.folders(), &[top])?;
-        self.import_node(at, node, name, overwrite).await
+        self.import_node(at, node, name, overwrite, start).await
     }
 
     /// A root import ([`Driver::convert`]): every connection is checked
@@ -505,7 +516,7 @@ impl Core {
         let (mut created, mut reenter) = (Vec::new(), Vec::new());
         for n in nodes {
             node_keys(&n, "", &mut created);
-            let reply = self.import_node(&At::Root, n, None, false).await?;
+            let reply = self.import_node(&At::Root, n, None, false, false).await?;
             // the reply of `import_node`: `{name, reenter}`
             reenter.extend(Record::new(reply)?.list(ReportKey::Reenter.name(), |_, v| Ok(v))?);
         }
@@ -561,7 +572,7 @@ impl Core {
             }
         }
         node_keys(&node, &parts.join("/"), &mut created);
-        self.import_node(&at, node, None, overwrite).await?;
+        self.import_node(&at, node, None, overwrite, false).await?;
         report.insert("name".into(), Value::Str(name));
         report.insert("created".into(), Value::Array(created));
         Ok(Value::Map(report))
@@ -643,14 +654,15 @@ impl Core {
 
     /// Import `node` (its kind already fits `at`) under `name` (default:
     /// its own). Everything is checked before anything changes; an
-    /// imported connection or device starts stopped, like a copy. Replies
-    /// `{name, reenter: ["<node>.<secret>"]}`.
+    /// imported connection or device starts stopped, like a copy, unless
+    /// `start` asks for its run. Replies `{name, reenter: ["<node>.<secret>"]}`.
     async fn import_node(
         &mut self,
         at: &At<'_>,
         mut node: Node,
         name: Option<String>,
         overwrite: bool,
+        start: bool,
     ) -> Result<Value> {
         if let Some(n) = name {
             node.name = n;
@@ -667,7 +679,7 @@ impl Core {
                     }
                     keep_conn_secrets(&old.slot, &mut entry.slot, &name, &mut reenter);
                 }
-                entry.enabled = false;
+                entry.enabled = start;
                 entry.slot.note_reenter(&name, &reenter);
                 for (dn, d) in entry.devices.iter_mut() {
                     d.note_reenter(&format!("{name}/{dn}"), &reenter);
@@ -703,7 +715,10 @@ impl Core {
                 if old && !overwrite {
                     return Err(exists_err(&name));
                 }
-                entry.enabled = false;
+                entry.enabled = start;
+                if start {
+                    entry.token = run_token();
+                }
                 entry.note_reenter(&path, &reenter);
                 // The tree changes in one step and is saved; the nodes follow.
                 let mut prev = self.conn_mut(conn)?.devices.insert(name.clone(), entry);
@@ -724,7 +739,13 @@ impl Core {
                     self.ctx.remove_node(&path).await?;
                 }
                 self.declare_branch(conn, &name).await?;
-                set_status(&self.ctx, &path, NodeState::Stopped, None).await;
+                // as the device's `start`: `New`, and the owner takes it from the new plan
+                let state = if start {
+                    NodeState::New
+                } else {
+                    NodeState::Stopped
+                };
+                set_status(&self.ctx, &path, state, None).await;
                 self.reset_diag(conn, &name);
                 self.replan(conn).await;
             }

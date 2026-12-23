@@ -2062,7 +2062,8 @@ async fn flow_commands(c: &WyrmClient, id: &str, what: &str) -> u64 {
 /// allows it. `central → edge → plant` with both switches on every hop; `central → side →
 /// farm` where `side` allows `config` but not its flows (and `farm` allows everything). A
 /// target refused below shows on central as `commands.error`; only the deployer's re-check
-/// counts in `commands.refused`.
+/// counts in `commands.refused`. Amendment 2026-12-23: a flow also reads a site below, sets a
+/// value there and deploys a flow there.
 #[tokio::test(flavor = "multi_thread")]
 async fn flows_configure_brokers_below() {
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
@@ -2470,34 +2471,189 @@ async fn flows_configure_brokers_below() {
     }
     assert_eq!(last_val(&c, "wy/side/storage/fleet/limit").await, None);
     assert_eq!(flow_state("side").await, Some(Value::UInt(0)));
-    // never a deploy below, nor another section of it; and still no config on the own site,
-    // in the storage and the flows too
+    // amendment 2026-12-23: a flow of central reads a site below and sets a value there.
+    // `rw` copies edge's `fleet/src` into edge's `fleet/copy`; side lets central read, and
+    // refuses the set of central's flow.
+    let stored = |path: &'static str, v: u64| {
+        Value::Map(BTreeMap::from([
+            ("path".to_owned(), Value::from(path)),
+            ("value".to_owned(), Value::UInt(v)),
+        ]))
+    };
+    let m = |kv: Vec<(&str, Value)>| {
+        Value::Map(
+            kv.into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect::<BTreeMap<_, _>>(),
+        )
+    };
+    for site in ["edge", "side"] {
+        for path in ["fleet/src", "fleet/copy"] {
+            root.invoke(&format!("wy/{site}/storage"), "publish", stored(path, 0))
+                .await
+                .unwrap_or_else(|e| panic!("{site} {path}: {e}"));
+        }
+    }
+    for (id, site) in [("rw", "edge"), ("rws", "side")] {
+        let def = m(vec![
+            ("id", Value::from(id)),
+            ("version", Value::UInt(1)),
+            (
+                "nodes",
+                m(vec![
+                    (
+                        "src",
+                        m(vec![
+                            ("type", Value::from("subscribe")),
+                            ("key", Value::from(format!("wy/{site}/storage/fleet/src"))),
+                        ]),
+                    ),
+                    (
+                        "copy",
+                        m(vec![
+                            ("type", Value::from("set")),
+                            ("path", Value::from(format!("wy/{site}/storage/fleet/copy"))),
+                        ]),
+                    ),
+                ]),
+            ),
+            (
+                "edges",
+                Value::Array(vec![Value::Array(vec![
+                    Value::from("src.out"),
+                    Value::from("copy.in"),
+                ])]),
+            ),
+            ("permissions", m(vec![("maxperm", Value::from("config"))])),
+        ]);
+        deploy(&root, def)
+            .await
+            .unwrap_or_else(|e| panic!("deploy {id}: {e}"));
+    }
+    // a new value each round: the flow writes the one it read last
+    let round = std::cell::Cell::new(1u64);
+    eventually("central's flow copies a value on edge", 40, || async {
+        let n = round.get();
+        round.set(n + 1);
+        for site in ["edge", "side"] {
+            let _ = root
+                .invoke(
+                    &format!("wy/{site}/storage"),
+                    "publish",
+                    stored("fleet/src", n),
+                )
+                .await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        matches!(
+            last_val(&c, "wy/edge/storage/fleet/copy").await,
+            Some(Value::UInt(v)) if v > 0
+        )
+        .then_some(())
+    })
+    .await;
+    eventually("side refuses the set of central's flow", 20, || async {
+        (flow_commands(&c, "rws", "error").await > 0).then_some(())
+    })
+    .await;
+    assert_eq!(flow_commands(&c, "rws", "ok").await, 0);
+    assert_eq!(
+        last_val(&c, "wy/side/storage/fleet/copy").await,
+        Some(Value::UInt(0))
+    );
+    // a source on a site that is not below, and `sys` below for an administrator
+    let reads = |id: &str, key: &str| {
+        m(vec![
+            ("id", Value::from(id)),
+            ("version", Value::UInt(1)),
+            (
+                "nodes",
+                m(vec![(
+                    "src",
+                    m(vec![
+                        ("type", Value::from("subscribe")),
+                        ("key", Value::from(key)),
+                    ]),
+                )]),
+            ),
+        ])
+    };
+    let e = deploy(&root, reads("rx", "wy/nowhere/storage/a"))
+        .await
+        .expect_err("a source on a site that is not below");
+    assert!(e.to_string().contains("a site below this broker"), "{e}");
+    deploy(&root, reads("rsys", "wy/edge/sys/links_total"))
+        .await
+        .expect("an administrator's flow reads sys below");
+
+    // amendment 2026-12-23: a flow of central deploys a flow on a site below. The flow it
+    // places stays at write on that site: here it publishes in edge's storage.
+    let mut placed = action_flow("placed", "storage", "publish", stored("fleet/placed", 11));
+    if let Value::Map(d) = &mut placed {
+        d.insert(
+            "permissions".into(),
+            m(vec![("maxperm", Value::from("write"))]),
+        );
+    }
+    for (id, site) in [("dp", "edge"), ("dps", "side")] {
+        let args = m(vec![("def", placed.clone())]);
+        let def = action_flow(id, &format!("wy/{site}/dataflows"), "deploy", args);
+        deploy(&root, def)
+            .await
+            .unwrap_or_else(|e| panic!("deploy {id}: {e}"));
+    }
+    eventually("the flow placed on edge publishes there", 40, || async {
+        (last_val(&c, "wy/edge/storage/fleet/placed").await == Some(Value::UInt(11))).then_some(())
+    })
+    .await;
+    let Some(Value::Map(v)) = last_val(&c, "wy/edge/dataflows/placed").await else {
+        panic!("placed's ~val");
+    };
+    assert_eq!(
+        v.get("deployed_by"),
+        Some(&Value::from("flow:dp@central")),
+        "{v:?}"
+    );
+    eventually("side refuses the deploy of central's flow", 20, || async {
+        (flow_commands(&c, "dps", "error").await > 0).then_some(())
+    })
+    .await;
+    assert_eq!(flow_commands(&c, "dps", "ok").await, 0);
+    assert_eq!(last_val(&c, "wy/side/dataflows/placed").await, None);
+
+    // never a trigger, a rollback or the library below, nor another section of it; and still
+    // no config on the own site, in the storage and the flows too
     for (id, target, action, why) in [
         (
             "x1",
             "wy/edge/dataflows",
-            "deploy",
-            "only starts, stops, reloads",
+            "put_block",
+            "only deploys a flow",
         ),
         (
             "x2",
             "wy/edge/dataflows/local",
             "trigger",
-            "only starts, stops, reloads",
+            "only deploys a flow",
         ),
         (
             "x3",
             "wy/edge/dataflows/local",
             "rollback",
-            "only starts, stops, reloads",
+            "only deploys a flow",
         ),
         (
             "x4",
             "wy/edge/upstream/central",
             "remove",
-            "only an action of sys",
+            "only an action or a set of sys",
         ),
-        ("x5", "wy/edge/pub/m", "edit", "only an action of sys"),
+        (
+            "x5",
+            "wy/edge/pub/m",
+            "edit",
+            "only an action or a set of sys",
+        ),
         ("x6", "wy/central/storage", "publish", "sites below"),
         ("x7", "wy/central/dataflows/fe", "stop", "sites below"),
     ] {
@@ -2544,7 +2700,10 @@ async fn flows_configure_brokers_below() {
     .await;
     // the key leaves `flow_config` with the last such flow: the others removed, `fe`
     // redeployed without config targets
-    for id in ["fp", "fs", "ff", "le", "ls", "fr", "se", "ss", "dse", "dss"] {
+    for id in [
+        "fp", "fs", "ff", "le", "ls", "fr", "se", "ss", "dse", "dss", "rw", "rws", "rsys", "dp",
+        "dps",
+    ] {
         root.invoke(
             &format!("wy/central/dataflows/{id}"),
             "remove",

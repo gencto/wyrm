@@ -380,10 +380,11 @@ beside the source.
 ```
 
 - Secrets are never exported: a secret with a value is `"<not exported>"`.
-- `import {json, name?, overwrite?}`: a connection branch at the root, a
+- `import {json, name?, overwrite?, start?}`: a connection branch at the root, a
   device branch on a connection, a folder branch on a device or folder.
   `name` renames the top node; `overwrite: true` replaces a node of that
-  name. It replies `{name, reenter}`: `reenter` lists the secrets to enter
+  name. `start: true` starts the imported connection or device at once
+  (without it the node starts stopped); a folder import refuses it. It replies `{name, reenter}`: `reenter` lists the secrets to enter
   again with `edit` (an import never takes secrets from the text).
   Overwrite keeps a stored secret while the node's destination fields stay
   the same.

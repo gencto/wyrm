@@ -253,6 +253,10 @@ pub enum DefError {
     /// A command target on another site that the rules of ADR 0075 refuse.
     #[error("{target}: {error}")]
     Below { target: String, error: BelowError },
+    /// A block that deploys a flow on a site below, with a `def` the rules refuse; `why` is
+    /// written out.
+    #[error("nodes.{node}.args.def: {why}")]
+    Placed { node: String, why: String },
 
     // ----- the checks of the expanded definition (steps 2–8) -----
     #[error("nodes.{node}: a node and a custom block share the id")]
@@ -344,15 +348,23 @@ pub enum DefError {
         param: &'static str,
         error: ScopeError,
     },
-    /// A source names a key outside this site's sections (security review FLOW-1).
+    /// A source names a key outside this site's sections (security review FLOW-1) and outside
+    /// those and `sys` of another site (ADR 0075, amendment 2026-12-23).
     #[error(
-        "nodes.{node}.{param}: a source reads this site's downstream, dataflows or storage only \
-         (wy/{site}/downstream/…), not {full}"
+        "nodes.{node}.{param}: a source reads this site's downstream, dataflows or storage \
+         (wy/{site}/downstream/…), or those or sys of a site below, not {full}"
     )]
     SourceOutside {
         node: String,
         param: &'static str,
         site: String,
+        full: String,
+    },
+    /// A source names a site that is not below this broker; holds the full key.
+    #[error("nodes.{node}.{param}: {full} is not on this site or a site below this broker")]
+    SourceNotBelow {
+        node: String,
+        param: &'static str,
         full: String,
     },
 
@@ -413,18 +425,19 @@ pub enum BelowError {
     /// The site is not one this broker reaches below it (or it is no site at all).
     #[error("not a site below this broker")]
     NotBelow,
-    /// Not an exact `wy/<site>/{sys,downstream,storage}/…/~act/<a>` or
-    /// `wy/<site>/dataflows/<id>/~act/<a>`.
+    /// Not an exact `wy/<site>/{sys,downstream,storage}/…/~act/<a>` or `…/~set`, and not an
+    /// action in `dataflows`.
     #[error(
-        "on a site below, only an action of sys, downstream, storage or one flow \
-         (wy/<site>/<section>/…/~act/<a>), as an exact key"
+        "on a site below, only an action or a set of sys, downstream or storage \
+         (wy/<site>/<section>/…/~act/<a>, …/~set) or an action of dataflows, as an exact key"
     )]
     NotAnAction,
-    /// A target in `dataflows` of a site below that is not `start`, `stop`, `reload` or
-    /// `remove` of one flow (amendment 2026-12-21): a flow never deploys a flow below.
+    /// A target in `dataflows` of a site below that is not `deploy` (amendment 2026-12-23) or
+    /// `start`, `stop`, `reload` or `remove` of one flow (amendment 2026-12-21).
     #[error(
-        "on a site below, a flow only starts, stops, reloads or removes a flow \
-         (wy/<site>/dataflows/<id>/~act/<a>); it never deploys, rolls back or triggers one"
+        "on a site below, a flow only deploys a flow (wy/<site>/dataflows/~act/deploy) or \
+         starts, stops, reloads or removes one (wy/<site>/dataflows/<id>/~act/<a>); it never \
+         rolls back or triggers one"
     )]
     NotAFlowAction,
 }

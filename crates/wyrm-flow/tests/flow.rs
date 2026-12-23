@@ -615,9 +615,14 @@ async fn a_flow_key_from_above_signs_only_for_flows() {
             assert!(e.is(Status::PermissionDenied), "{sub:?} one/{action}: {e}");
         }
     }
-    // under a flow's subject: the root actions are still refused, a flow is stopped and started
+    // under a flow's subject: a flow is deployed (ADR 0075, amendment 2026-12-23), the other
+    // root actions are still refused, a flow is stopped and started
     let flow = client(&flow_above, "flow:fleet@top");
     for (action, args) in &root_actions {
+        if *action == "deploy" {
+            flow.invoke_one(&root, action, args.clone()).await.unwrap();
+            continue;
+        }
         let e = flow
             .invoke_one(&root, action, args.clone())
             .await
@@ -702,7 +707,8 @@ async fn deploy_needs_proofs_for_targets() {
         .unwrap_err();
     // (the same flow deploys below with the p0 grant gone; the denial carries no detail)
     assert!(e.is(wyrm_core::Status::PermissionDenied), "{e}");
-    // review FLOW-1: sources read this site's downstream, dataflows or storage only
+    // review FLOW-1: sources read this site's downstream, dataflows or storage, and a site
+    // below this broker (ADR 0075); this broker has none below
     for key in [
         "sys/audit/mock".to_owned(),
         "pub/x".to_owned(),
@@ -722,7 +728,11 @@ async fn deploy_needs_proofs_for_targets() {
         }
         let e = env.deploy(d).await.unwrap_err();
         assert!(e.is(wyrm_core::Status::InvalidParameter), "{key}: {e}");
-        assert!(e.to_string().contains("a source reads"), "{key}: {e}");
+        let said = e.to_string();
+        assert!(
+            said.contains("a source reads") || said.contains("a site below this broker"),
+            "{key}: {e}"
+        );
     }
     assert!(env.deploy(peak(1, "a.v + b.v")).await.is_ok());
     env.stop().await;

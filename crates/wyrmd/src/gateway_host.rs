@@ -519,14 +519,20 @@ impl wyrm_flow::Below for BrokerBelow {
             .unwrap_or_default()
     }
 
-    fn holds_config(&self, subject: &str, signer: &wyrm_link_sdk::VerifyingKey, key: &str) -> bool {
+    fn holds(
+        &self,
+        subject: &str,
+        signer: &wyrm_link_sdk::VerifyingKey,
+        key: &str,
+        level: wyrm_core::Perm,
+    ) -> bool {
         // proofs the gateway signed: the user of this site, as the gateway knows them now
         if let Some(gw) = self.gateway.as_ref().and_then(std::sync::Weak::upgrade) {
             if gw.verifying_key() == *signer {
                 return subject
                     .strip_prefix("user:")
                     .filter(|n| !n.contains('@'))
-                    .is_some_and(|n| gw.level_now(n, key) >= wyrm_core::Perm::Config);
+                    .is_some_and(|n| gw.level_now(n, key) >= level);
             }
         }
         // proofs an admin key signed: as long as this broker still has that key

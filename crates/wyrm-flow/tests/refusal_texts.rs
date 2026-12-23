@@ -487,7 +487,7 @@ fn builds(l: &mut Lines) {
 fn scopes(l: &mut Lines) {
     for written in [
         "sys/**",
-        "wy/other/downstream/**",
+        "wy/other/upstream/**",
         "upstream/x",
         "downstreams/x",
         "downstream//x",

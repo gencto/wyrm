@@ -317,13 +317,18 @@ pub(super) fn export_form() -> ActionMeta {
     plain("Export").result(ActionResult::Type(TypeCode::Map))
 }
 
-/// `import {json, name?, overwrite?}`: `{name, reenter}`.
+/// `import {json, name?, overwrite?, start?}`: `{name, reenter}`.
 pub(super) fn import_form() -> ActionMeta {
     let mut overwrite = ParamMeta::of(TypeCode::Bool)
         .required(false)
         .display("Overwrite")
         .description("Replace a node of that name");
     overwrite.default = Some(Value::Bool(false));
+    let mut start = ParamMeta::of(TypeCode::Bool)
+        .required(false)
+        .display("Start")
+        .description("Start the imported connection or device at once");
+    start.default = Some(Value::Bool(false));
     plain("Import")
         .param(
             "json",
@@ -341,6 +346,7 @@ pub(super) fn import_form() -> ActionMeta {
                 .description("Default: the exported name"),
         )
         .param("overwrite", overwrite)
+        .param("start", start)
         .timeout_ms(branch::ACTION_MS)
         .result(ActionResult::Type(TypeCode::Map))
 }

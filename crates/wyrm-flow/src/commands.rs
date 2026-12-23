@@ -113,6 +113,13 @@ fn args_of(cfg: &Map) -> Result<Map, ConfigError> {
     }
 }
 
+/// The constant argument `name` of an `invoke` when its config gives a map there; `None` for
+/// any other value (`"$in"`, a null to fill from the port) or none.
+pub(crate) fn arg_map(cfg: &Map, name: &str) -> Option<Map> {
+    let v = Record::of(args_of(cfg).ok()?).present(name)?;
+    item::<Map>(name, v).ok()
+}
+
 /// The ports of `invoke` and `set` that no config changes ([`crate::nodes::fixed_ports`]): the
 /// arguments of an `invoke` (`arg.<name>`) come after them.
 pub(crate) fn fixed(ty: Core) -> Ports {

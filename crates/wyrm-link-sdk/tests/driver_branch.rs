@@ -722,6 +722,51 @@ async fn export_leaves_secrets_out() {
     h.stop().await;
 }
 
+/// `import {start: true}` (owner 2026-12-23): the imported device runs at once, so a caller
+/// needs no `start` on a node that is not there before the import. Without it the device
+/// starts stopped, as before; a folder has no run to start.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_starts_its_device_when_asked() {
+    let h = H::start(tree(65)).await;
+    let d1 = export(&h, "c1/d1").await;
+    let with_start = |name: &str, start: bool| {
+        let Value::Map(mut m) = import_args(&d1, Some(name), false) else {
+            panic!()
+        };
+        m.insert("start".into(), Value::Bool(start));
+        Value::Map(m)
+    };
+    ok(&h, "c1", "import", import_args(&d1, Some("d2"), false)).await;
+    assert_eq!(state(&h, "c1/d2"), is_state(NodeState::Stopped));
+    ok(&h, "c1", "import", with_start("d3", false)).await;
+    assert_eq!(state(&h, "c1/d3"), is_state(NodeState::Stopped));
+    ok(&h, "c1", "import", with_start("d4", true)).await;
+    wait("d4 connected", || {
+        state(&h, "c1/d4") == is_state(NodeState::Connected)
+    })
+    .await;
+    wait("d4 polled", || {
+        h.ctx()
+            .last("c1/d4/p0")
+            .is_some_and(|s| s.q == Quality::Good)
+    })
+    .await;
+    // the stopped ones did not start beside it
+    assert_eq!(state(&h, "c1/d2"), is_state(NodeState::Stopped));
+    // it is kept: the device's toggle is `stop` now
+    let offered = actions(&h, "c1/d4").await;
+    assert!(offered.contains(&"stop".to_owned()), "{offered:?}");
+    // a folder does not start
+    let f = export(&h, "c1/d1/f1").await;
+    let Value::Map(mut m) = import_args(&f, Some("f9"), false) else {
+        panic!()
+    };
+    m.insert("start".into(), Value::Bool(true));
+    let o = run(&h, "c1/d1", "import", Value::Map(m)).await;
+    assert_eq!(o.status, Some(Status::InvalidParameter), "{}", o.err);
+    assert!(!exists(&h, "c1/d1/f9").await);
+}
+
 /// Export a connection, import it under a new name: the same params and
 /// children; the secrets are not carried and the import names them; the
 /// node loads (Failed, with the reason) and `edit` brings it up.

@@ -20,7 +20,7 @@
 //! token for such a target carries that site and `config`; the deployer's proof is a token of
 //! that site at `config`, signed by a key of this site (admin or gateway), with the subject
 //! `<sub>` or `<sub>@<this site>`. Before each such command the deployer must still hold
-//! `config` there ([`Below::holds_config`]); a refusal is `permission_denied`, counted in
+//! `config` there ([`Below::holds`]); a refusal is `permission_denied`, counted in
 //! `~val.stats.commands.refused`, and the flow runs on. The broker below decides whether it
 //! trusts the flow key at all (`allow_flow_config`).
 //!
@@ -112,9 +112,11 @@ pub trait Below: Send + Sync {
     /// The sites below this broker (its downstream sites and those they relay).
     fn sites(&self) -> Vec<String>;
     /// Whether `subject`, who deployed a flow with proofs that `signer` (a key of this site:
-    /// an admin key or the gateway's) signed, still exists and still holds `config` on `key`
-    /// (a full key of a site below). Asked before each config command the flow sends.
-    fn holds_config(&self, subject: &str, signer: &VerifyingKey, key: &str) -> bool;
+    /// an admin key or the gateway's) signed, still exists and still holds `level` on `key`
+    /// (a full key of a site below). Asked before each config command the flow sends: at
+    /// `config` on its target, and for a deploy there on what the placed flow reads and
+    /// commands ([`placed`]).
+    fn holds(&self, subject: &str, signer: &VerifyingKey, key: &str, level: Perm) -> bool;
 }
 
 /// What survives broker reloads: the store and the flow signing key.
@@ -392,7 +394,7 @@ impl State {
     /// The [`CommandGuard`](crate::nodes::CommandGuard) of a flow with config targets on sites
     /// below (ADR 0075 §5): before each command there, its deployer (subject and the key that
     /// signed its proofs, as kept with the definition) must still exist and hold `config` on
-    /// the target, by the broker's answer ([`Below::holds_config`]), and the site must still be
+    /// the target, by the broker's answer ([`Below::holds`]), and the site must still be
     /// below this broker. A refusal is counted in `stats.commands.refused`; the flow runs on.
     /// Commands on the flow's own site pass (the 2026-10-21 rule: no re-check for `write`).
     fn guard_for(
@@ -415,6 +417,15 @@ impl State {
             .and_then(|h| wyrm_core::hex::decode_array::<32>(&h))
             .and_then(|b| VerifyingKey::from_bytes(&b).ok());
         let (host, site, stats) = (self.host.clone(), self.host.site.clone(), stats.clone());
+        // what the flows it places below read and command, by the deploy target: its deployer
+        // must still hold that as well
+        let mut inside: BTreeMap<String, Vec<(String, Perm)>> = BTreeMap::new();
+        for p in placed(def, &site).unwrap_or_default() {
+            inside
+                .entry(p.target.clone())
+                .or_default()
+                .extend(p.needs());
+        }
         Some(Arc::new(move |target: &str| {
             let Some(d) = site_of(target) else {
                 return true;
@@ -424,7 +435,13 @@ impl State {
             }
             let ok = match (host.below(), &by, &key) {
                 (Some(below), Some(by), Some(key)) => {
-                    below.sites().iter().any(|s| s == d) && below.holds_config(by, key, target)
+                    below.sites().iter().any(|s| s == d)
+                        && below.holds(by, key, target, Perm::Config)
+                        && inside.get(target).is_none_or(|needs| {
+                            needs
+                                .iter()
+                                .all(|(k, level)| below.holds(by, key, k, *level))
+                        })
                 }
                 _ => false,
             };
@@ -903,8 +920,8 @@ impl State {
 
 /// [`def::compile`] plus the checks that need the host: every `wasm` node's
 /// artifact loads and its `init` succeeds, every source reads this site's
-/// `downstream`, `dataflows` or `storage` only, and every target on another site is an action
-/// on a site `below` this broker (ADR 0075).
+/// `downstream`, `dataflows` or `storage`, or those or `sys` of a site `below` this broker, and
+/// every target on another site is an action or a set on a site `below` (ADR 0075).
 fn compile(
     raw: &Value,
     artifacts: &Artifacts,
@@ -912,7 +929,7 @@ fn compile(
     below: &[String],
 ) -> def::Result<(FlowDef, BTreeMap<String, Ports>)> {
     let (d, p) = def::compile(raw)?;
-    check_sources(&d, site)?;
+    check_sources(&d, site, below)?;
     check_below(&d, site, below)?;
     for (id, n) in d.nodes.iter().filter(|(_, n)| n.ty == "wasm") {
         crate::nodes::WasmCfg::parse(&n.cfg)
@@ -1027,10 +1044,22 @@ pub fn command_targets(raw: &Value, site: &str) -> Result<Vec<String>, def::DefE
 /// The engine reads through the broker's own session, which no ACL sees: a `subscribe` or
 /// `liveliness` source may name only keys under this site's `downstream/`, `dataflows/` or
 /// `storage/`, never `sys/`, `pub/`, `upstream/` or another site (security review FLOW-1: a
-/// `config` user on `dataflows/**` read the audit stream and `sys/**` through a flow). Checked
-/// at deploy, at validate and when a stored flow starts again.
-fn check_sources(def: &FlowDef, site: &str) -> def::Result<()> {
+/// `config` user on `dataflows/**` read the audit stream and `sys/**` through a flow). On a
+/// site in `below` it may name those three sections and `sys` (ADR 0075, amendment 2026-12-23:
+/// the broker reads them by its peer rules, and the deployer proves that it may,
+/// [`reads_sources_of`]). Checked at deploy, at validate and when a stored flow starts again.
+fn check_sources(def: &FlowDef, site: &str, below: &[String]) -> def::Result<()> {
     for r in crate::scope::reads(def) {
+        let full = crate::scope::full_key(site, &r.key);
+        if let Some((d, _)) = crate::scope::place(&full) {
+            if d != site && crate::scope::readable(site, &full) && !below.iter().any(|b| b == d) {
+                return Err(def::DefError::SourceNotBelow {
+                    node: r.node,
+                    param: r.param,
+                    full,
+                });
+            }
+        }
         if r.scope {
             // a scope is a key expression inside the same sections (ADR 0040 §1)
             if let Err(error) = crate::scope::Scope::new(site, &r.key) {
@@ -1042,8 +1071,7 @@ fn check_sources(def: &FlowDef, site: &str) -> def::Result<()> {
             }
             continue;
         }
-        let full = crate::scope::full_key(site, &r.key);
-        if !crate::scope::in_sections(site, &full) {
+        if !crate::scope::readable(site, &full) {
             return Err(def::DefError::SourceOutside {
                 node: r.node,
                 param: r.param,
@@ -1061,7 +1089,7 @@ fn site_of(full: &str) -> Option<&str> {
 }
 
 /// The level a flow's token carries for a command target, and so the level its deployer
-/// proves and a trigger's caller holds (ADR 0075): `config` for an action on a site below,
+/// proves and a trigger's caller holds (ADR 0075): `config` for a command on a site below,
 /// `write` on the flow's own site, whatever the flow's `maxperm`.
 fn target_level(full: &str, site: &str) -> Perm {
     if site_of(full) == Some(site) {
@@ -1096,9 +1124,9 @@ wyrm_core::name_enum! {
 
 wyrm_core::name_enum! {
     /// The actions of a flow of a site below that a flow from above may run (ADR 0075,
-    /// amendment 2026-12-21): never `deploy`, `rollback`, `trigger` or the library's. A deploy
-    /// needs fresh proofs of the deployer and a trigger the caller's own `auth`, which a flow
-    /// has neither of; so a flow from above runs a flow below only as its own deployer made it.
+    /// amendment 2026-12-21): never `rollback`, `trigger` or the library's. A trigger needs
+    /// the caller's own `auth`, which a flow has not. The one root action is `deploy`
+    /// ([`DEPLOY`], amendment 2026-12-23).
     enum FlowActionBelow as "flow action below" without codec {
         Start => "start",
         Stop => "stop",
@@ -1107,9 +1135,14 @@ wyrm_core::name_enum! {
     }
 }
 
-/// `t` is an exact action of the site below `d` that a config flow may run (ADR 0075, amendment
-/// 2026-12-21): `wy/<d>/{sys,downstream,storage}/…/~act/<a>`, or `wy/<d>/dataflows/<id>/~act/<a>`
-/// with `<a>` one of [`FlowActionBelow`]. No `~set`, no pattern.
+/// The root action of `dataflows` that a flow from above may run on a site below (ADR 0075,
+/// amendment 2026-12-23).
+const DEPLOY: &str = "deploy";
+
+/// `t` is an exact command of the site below `d` that a config flow may run (ADR 0075,
+/// amendments 2026-12-21 and 2026-12-23): `wy/<d>/{sys,downstream,storage}/…/~act/<a>` or
+/// `wy/<d>/{sys,downstream,storage}/<node>/~set`, `wy/<d>/dataflows/~act/deploy`, or
+/// `wy/<d>/dataflows/<id>/~act/<a>` with `<a>` one of [`FlowActionBelow`]. No pattern.
 fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
     use def::BelowError::{NotAFlowAction, NotAnAction};
     if t.contains(['*', '$']) || zenoh::key_expr::keyexpr::new(t).is_err() {
@@ -1120,6 +1153,15 @@ fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
         .and_then(|r| r.strip_prefix(d))
         .and_then(|r| r.strip_prefix('/'))
         .ok_or(NotAnAction)?;
+    // a set of one node inside a section; `dataflows` has no value to set
+    if let Some(node) = rest.strip_suffix("/~set") {
+        let (section, inside) = node.split_once('/').ok_or(NotAnAction)?;
+        return match SectionBelow::from_name(section).ok_or(NotAnAction)? {
+            _ if node.contains('~') || inside.is_empty() => Err(NotAnAction),
+            SectionBelow::Dataflows => Err(NotAFlowAction),
+            _ => Ok(()),
+        };
+    }
     let (node, action) = rest.rsplit_once("/~act/").ok_or(NotAnAction)?;
     let (section, inside) = node.split_once('/').unwrap_or((node, ""));
     let section = SectionBelow::from_name(section).ok_or(NotAnAction)?;
@@ -1127,6 +1169,7 @@ fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
         return Err(NotAnAction);
     }
     match section {
+        SectionBelow::Dataflows if inside.is_empty() && action == DEPLOY => Ok(()),
         SectionBelow::Dataflows
             if inside.is_empty()
                 || inside.contains('/')
@@ -1138,43 +1181,230 @@ fn action_below(t: &str, d: &str) -> Result<(), def::BelowError> {
     }
 }
 
-/// Whether a caller of this engine may run `action` on `path` (ADR 0075, amendment
-/// 2026-12-21): a flow of an upstream site only starts, stops, reloads or removes a flow; every
-/// other caller as its level says. A flow token never carries a person's `auth` and its signer
-/// is never a proof key, so a deploy, a rollback or a trigger from it would be refused further
-/// on all the same; this says so first, and keeps it from the library and the artifacts as
-/// well.
-///
-/// The caller is such a flow by the key that signed its token, not by what the token says: a
-/// key this engine trusts only within its limits and only for the subjects of flows
-/// ([`wyrm_link_sdk::Subject::flows`], as `Control::upstream_flow_trust` gives the flow keys
-/// from above; the SDK refuses a token of such a key with another `sub` before this runs).
-/// And a limited signer that names a flow is taken at its word: the name only ever narrows.
-fn flow_from_above_may(path: &str, action: &str, who: &Caller) -> Result<(), LinkError> {
+/// Whether the caller is a flow of an upstream site (ADR 0075): by the key that signed its
+/// token, not by what the token says. That is a key this engine trusts only within its limits
+/// and only for the subjects of flows ([`wyrm_link_sdk::Subject::flows`], as
+/// `Control::upstream_flow_trust` gives the flow keys from above; the SDK refuses a token of
+/// such a key with another `sub` before this runs). And a limited signer that names a flow is
+/// taken at its word: the name only ever narrows.
+fn flow_from_above(who: &Caller) -> bool {
     use wyrm_link_sdk::auth::FLOW_PREFIX;
-    let from_flow = who.signer.as_ref().is_some_and(|signer| {
+    who.signer.as_ref().is_some_and(|signer| {
         signer.bound_to(FLOW_PREFIX)
             || who
                 .claims
                 .as_ref()
                 .is_some_and(|c| c.sub.starts_with(FLOW_PREFIX))
-    });
-    if !from_flow || (!path.is_empty() && FlowActionBelow::from_name(action).is_some()) {
+    })
+}
+
+/// Whether a caller of this engine may run `action` on `path` (ADR 0075, amendments
+/// 2026-12-21 and 2026-12-23): a flow of an upstream site deploys a flow
+/// ([`deploys_from_above`] says which) and starts, stops, reloads or removes one; every other
+/// caller as its level says. A flow token never carries a person's `auth`, so a rollback or a
+/// trigger from it would be refused further on all the same; this says so first, and keeps it
+/// from the library and the artifacts as well.
+fn flow_from_above_may(path: &str, action: &str, who: &Caller) -> Result<(), LinkError> {
+    let may = if path.is_empty() {
+        action == DEPLOY
+    } else {
+        FlowActionBelow::from_name(action).is_some()
+    };
+    if !flow_from_above(who) || may {
         return Ok(());
     }
     Err(LinkError::new(
         Status::PermissionDenied,
         format!(
-            "{path}/~act/{action}: a flow of an upstream site only starts, stops, reloads or \
-             removes a flow here (ADR 0075)"
+            "{path}/~act/{action}: a flow of an upstream site only deploys, starts, stops, \
+             reloads or removes a flow here (ADR 0075)"
         ),
     ))
 }
 
+/// The deploy of a flow by a flow of an upstream site (ADR 0075, amendment 2026-12-23). Such a
+/// caller has no `auth` and no proofs: what it may deploy is bounded by what its key is trusted
+/// for here, `config` on this site's `sys`, `downstream`, `storage` and `dataflows`, and only
+/// while this broker allows that upstream (`allow_flow_config`). So the flow it deploys
+///
+/// - stays at `write` (`maxperm` never `config`: it reaches no site below this one),
+/// - reads this site's `downstream`, `dataflows` and `storage` only,
+/// - commands exact keys of this site's `downstream` and `storage` only.
+///
+/// The flow above could run each of those commands itself, so the deployed flow gives it
+/// nothing more; it runs on after the switch goes off, as every flow outlives its deployer's
+/// rights (ADR 0008), with `deployed_by` naming the flow above.
+fn deploys_from_above(raw: &Value, site: &str) -> Result<(), LinkError> {
+    let Ok(def) = def::parse(raw) else {
+        return Ok(()); // the compiler reports it
+    };
+    stays_on_its_site(&def, site).map_err(|m| LinkError::new(Status::PermissionDenied, m))
+}
+
+/// The bounds of [`deploys_from_above`] on a parsed definition of `site`; the refusal's text.
+fn stays_on_its_site(def: &FlowDef, site: &str) -> Result<(), String> {
+    let refused = |m: String| m;
+    if def.maxperm > Perm::Write {
+        return Err(refused(
+            "permissions.maxperm: a flow deployed by a flow of an upstream site stays at write \
+             (ADR 0075)"
+                .into(),
+        ));
+    }
+    for r in crate::scope::reads(def) {
+        let full = crate::scope::full_key(site, &r.key);
+        if !crate::scope::in_sections(site, &full) {
+            return Err(refused(format!(
+                "{full}: a flow deployed by a flow of an upstream site reads this site's \
+                 downstream, dataflows and storage only (ADR 0075)"
+            )));
+        }
+    }
+    let sections = [
+        format!("wy/{site}/downstream/"),
+        format!("wy/{site}/storage/"),
+    ];
+    for t in targets(def, site) {
+        if !sections.iter().any(|s| t.starts_with(s)) || t.contains(['*', '$']) {
+            return Err(refused(format!(
+                "{t}: a flow deployed by a flow of an upstream site commands exact keys under \
+                 {} or {} only (ADR 0075)",
+                sections[0], sections[1]
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A flow that a block of a flow places on a site below (`wy/<d>/dataflows/~act/deploy`, ADR
+/// 0075, amendment 2026-12-23).
+struct Placed {
+    /// The deploy target, a full key.
+    target: String,
+    /// The site below.
+    on: String,
+    def: FlowDef,
+}
+
+impl Placed {
+    /// What the placed flow reads and commands on its site, with the level each asks: who
+    /// places it holds all of it, or the flow would do there what they may not do themselves.
+    fn needs(&self) -> Vec<(String, Perm)> {
+        let mut out = Vec::new();
+        for r in crate::scope::reads(&self.def) {
+            let full = crate::scope::full_key(&self.on, &r.key);
+            if r.children {
+                if let Some(below) = crate::scope::children_of(&full) {
+                    out.push((below, Perm::Read));
+                }
+            }
+            out.push((full, Perm::Read));
+        }
+        out.extend(
+            targets(&self.def, &self.on)
+                .into_iter()
+                .map(|t| (t, Perm::Write)),
+        );
+        out
+    }
+}
+
+/// The flows that the blocks of `def` place on sites below. The `def` argument of such a
+/// block is a constant map of its config: no edge goes into `arg.def` and it is not `"$in"`,
+/// so what is placed is known when the flow above is deployed, and it is checked then. It
+/// parses, and it keeps the bounds the engine below asks ([`stays_on_its_site`]).
+fn placed(def: &FlowDef, site: &str) -> def::Result<Vec<Placed>> {
+    let mut out = Vec::new();
+    for (id, n) in &def.nodes {
+        let refused = |why: String| def::DefError::Placed {
+            node: id.clone(),
+            why,
+        };
+        let wired = def
+            .edges
+            .iter()
+            .any(|e| e.to.node == *id && e.to.port == "arg.def");
+        match placed_by(n, site) {
+            None => {}
+            Some(_) if wired => {
+                return Err(refused(
+                    "the flow to deploy below is a constant of the block: no edge goes into \
+                     arg.def"
+                        .into(),
+                ));
+            }
+            Some(p) => out.push(p.map_err(refused)?),
+        }
+    }
+    Ok(out)
+}
+
+/// The flow that the block `n` places on a site below, when its target is a deploy there;
+/// the text of a refusal of its `def`.
+fn placed_by(n: &def::NodeDef, site: &str) -> Option<Result<Placed, String>> {
+    let t = crate::nodes::command_target(&n.ty, &n.cfg)?;
+    let target = crate::scope::full_key(site, &t);
+    let d = site_of(&target).filter(|d| *d != site)?.to_owned();
+    if target != format!("wy/{d}/dataflows/~act/{DEPLOY}") {
+        return None;
+    }
+    let Some(inner) = crate::commands::arg_map(&n.cfg, "def") else {
+        return Some(Err(
+            "the flow to deploy below is a constant map of the block (not a value from a port)"
+                .into(),
+        ));
+    };
+    let inner = match def::parse(&Value::Map(inner)) {
+        Ok(inner) => inner,
+        Err(e) => return Some(Err(e.to_string())),
+    };
+    if let Err(why) = stays_on_its_site(&inner, &d) {
+        return Some(Err(why));
+    }
+    Some(Ok(Placed {
+        on: d,
+        target,
+        def: inner,
+    }))
+}
+
+/// Whoever deploys or triggers a flow that places flows below (`role`) holds what each placed
+/// flow reads and commands there ([`Placed::needs`]), by its `auth` read for that site
+/// ([`auth_holds`]). Without it a right to deploy flows below would become a right to write
+/// every device there: the engine below asks no proofs of a flow from above.
+fn holds_placed(def: &FlowDef, who: &Caller, site: &str, role: &str) -> Result<(), LinkError> {
+    let all = placed(def, site).map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+    all.iter().try_for_each(|p| holds_one(p, who, site, role))
+}
+
+/// [`holds_placed`] for one placed flow.
+fn holds_one(p: &Placed, who: &Caller, site: &str, role: &str) -> Result<(), LinkError> {
+    let denied = |m: String| LinkError::new(Status::PermissionDenied, m);
+    let Some(auth) = who.claims.as_ref().and_then(|c| c.auth.as_ref()) else {
+        return Err(denied(format!(
+            "a flow that deploys a flow below needs the rights of {role}: a token with `auth` \
+             (spec 04)"
+        )));
+    };
+    for (key, level) in p.needs() {
+        if zenoh::key_expr::keyexpr::new(&key).is_err() {
+            continue; // the compiler of the placed flow reports it
+        }
+        if !auth_holds(auth, &key, level, site) {
+            return Err(denied(format!(
+                "{key}: {role} does not hold {} on it, and the flow placed on {} would",
+                level.name(),
+                p.on
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Spec 06 step 7 with the sites this broker reaches (ADR 0075): a command target on another
-/// site needs `maxperm` `config`, a site in `below` and an exact action of its `sys`,
-/// `downstream` or `storage`, or a start, stop, reload or remove of one of its flows
-/// ([`action_below`]); a flow at `config` has at least one such target (on its own site a flow
+/// site needs `maxperm` `config`, a site in `below` and an exact action or set of its `sys`,
+/// `downstream` or `storage`, a deploy there, or a start, stop, reload or remove of one of its
+/// flows ([`action_below`]); a flow at `config` has at least one such target (on its own site a flow
 /// never does config). Checked at deploy, at validate and when a stored flow starts again.
 fn check_below(def: &FlowDef, site: &str, below: &[String]) -> def::Result<()> {
     let mut reaches = false;
@@ -1198,7 +1428,7 @@ fn check_below(def: &FlowDef, site: &str, below: &[String]) -> def::Result<()> {
     if def.maxperm >= Perm::Config && !reaches {
         return Err(def::DefError::MaxPermConfig);
     }
-    Ok(())
+    placed(def, site).map(|_| ())
 }
 
 /// A flow's tokens, one source per site its targets are on ([`State::client_for`]): a key of
@@ -1267,8 +1497,8 @@ fn reads_sources_of(def: &FlowDef, who: &Caller, site: &str, role: &str) -> Resu
     for r in crate::scope::reads(def) {
         // a scope is read as a whole: a key from the port may be any key inside it
         let full = crate::scope::full_key(site, &r.key);
-        // a key outside the site's sections is refused by the compiler, with its reason
-        if !crate::scope::in_sections(site, &full) {
+        // a key outside what a flow reads is refused by the compiler, with its reason
+        if !crate::scope::readable(site, &full) {
             continue;
         }
         let Some(auth) = who.claims.as_ref().and_then(|c| c.auth.as_ref()) else {
@@ -1279,7 +1509,7 @@ fn reads_sources_of(def: &FlowDef, who: &Caller, site: &str, role: &str) -> Resu
         if keyexpr::new(&full).is_err() {
             continue; // the compiler reports it
         }
-        if !reads_key(auth, &full) {
+        if !reads_at(auth, &full, site) {
             return Err(denied(format!("{full}: {role} may not read it")));
         }
         // `list_children` shows a row for every child (its name, type, unit, …): the children
@@ -1287,7 +1517,7 @@ fn reads_sources_of(def: &FlowDef, who: &Caller, site: &str, role: &str) -> Resu
         // 2026-11-10). A reader of the node alone learns nothing about what is below it.
         if r.children {
             let below = crate::scope::children_of(&full);
-            if !below.as_deref().is_some_and(|b| reads_key(auth, b)) {
+            if !below.as_deref().is_some_and(|b| reads_at(auth, b, site)) {
                 return Err(denied(format!(
                     "{full}/*: {role} may not read the children it lists"
                 )));
@@ -1304,8 +1534,16 @@ fn reads_sources_of(def: &FlowDef, who: &Caller, site: &str, role: &str) -> Resu
 /// grants after it. So a deny grant on a part is never skipped (security review FLOW-1), and
 /// every key inside `full` is one the caller reads. For one concrete key this is the first
 /// grant that matches it.
+#[cfg(test)]
 fn reads_key(auth: &[Grant], full: &str) -> bool {
     holds_key(auth, full, Perm::Read)
+}
+
+/// Whether `auth` lets its holder read all of `full`, a key or a scope of this site or of a
+/// site below ([`auth_holds`]): at `read`, and at `config` on `sys` of a site below
+/// ([`crate::scope::read_level`]).
+fn reads_at(auth: &[Grant], full: &str, site: &str) -> bool {
+    auth_holds(auth, full, crate::scope::read_level(full), site)
 }
 
 /// [`holds_key`] for a key of this site or of a site below: a caller's `auth` names this
@@ -1402,12 +1640,12 @@ fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError>
                     continue;
                 };
                 let full = crate::scope::full_key(site, &k);
-                if !reads_key(auth, &full) {
+                if !reads_at(auth, &full, site) {
                     return Err(denied(format!("{full}: the caller may not read it")));
                 }
                 if n.ty == "list_children" {
                     let below = crate::scope::children_of(&full);
-                    if !below.as_deref().is_some_and(|b| reads_key(auth, b)) {
+                    if !below.as_deref().is_some_and(|b| reads_at(auth, b, site)) {
                         return Err(denied(format!(
                             "{full}/*: the caller may not read the children it lists"
                         )));
@@ -1432,6 +1670,10 @@ fn triggers(n: &def::NodeDef, who: &Caller, site: &str) -> Result<(), LinkError>
             "{full}: the caller does not hold {} on it",
             needed.name()
         )));
+    }
+    // a deploy below: the caller holds what the placed flow does there, as its deployer did
+    if let Some(Ok(p)) = placed_by(n, site) {
+        holds_one(&p, who, site, "the caller")?;
     }
     Ok(())
 }
@@ -1559,7 +1801,7 @@ fn deployer(who: &Caller) -> Option<String> {
 /// the gateway's), whose subject is the deployer's (`sub`) or the one this site's gateway gives
 /// the deployer there (`<sub>@<this site>`); a deployer whose own token came from above (a
 /// limited key) proves nothing below. Returns the key that signed the proofs below, which the
-/// re-check of each config command names ([`Below::holds_config`]); all of them must be signed
+/// re-check of each config command names ([`Below::holds`]); all of them must be signed
 /// by one key.
 fn proves_targets(
     raw: &Value,
@@ -2171,8 +2413,20 @@ impl Link for Engine {
                 let a = actions::Deploy::decode(args)?;
                 let raw = Value::Map(a.def);
                 caller_covers(&raw, who)?;
-                reads_sources(&raw, who, &self.site)?;
-                let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
+                let by = if flow_from_above(who) {
+                    deploys_from_above(&raw, &self.site)?;
+                    Deployer {
+                        by: deployer(who),
+                        key: None,
+                    }
+                } else {
+                    reads_sources(&raw, who, &self.site)?;
+                    let by = self.deployer_of(&st.host, &raw, a.proofs.as_ref(), who)?;
+                    if let Ok(def) = def::parse(&raw) {
+                        holds_placed(&def, who, &self.site, "the deployer")?;
+                    }
+                    by
+                };
                 st.deploy(raw, Some(by), &shared).await?
             }
             ("", "put_artifact") => {
@@ -2414,11 +2668,23 @@ mod tests {
             .contains("config only for actions on sites below"));
         assert!(said(&[("downstream/mock/p0", "")], "config")
             .contains("config only for actions on sites below"));
-        // only an exact action of sys, downstream, storage or one flow: no ~set, no other
-        // section, no pattern
+        // amendment 2026-12-23: a set of one node of sys, downstream or storage below
+        for path in [
+            "wy/d/downstream/mock/p0",
+            "wy/d/storage/x",
+            "wy/p/sys/allow_all_links",
+        ] {
+            check(&[(path, "")], "config").unwrap();
+        }
+        assert!(said(&[("wy/d/downstream/mock/p0", "")], "write")
+            .contains("needs permissions.maxperm config"));
+        assert!(said(&[("wy/d/dataflows/f", "")], "config").contains("only deploys a flow"));
+        // only an exact action or set of sys, downstream or storage: no other section, no
+        // pattern, no set of a section itself
         for t in [
-            ("wy/d/downstream/mock/p0", ""),
-            ("wy/d/storage/x", ""),
+            ("wy/d/downstream", ""),
+            ("wy/d/upstream/s", ""),
+            ("wy/d/downstream/*", ""),
             ("wy/d/upstream/s", "remove"),
             ("wy/d/pub/m", "edit"),
             ("wy/d/sys/*", "install"),
@@ -2426,7 +2692,7 @@ mod tests {
             ("wy/d/storage/**", "publish"),
         ] {
             assert!(
-                said(&[t], "config").contains("only an action of sys, downstream, storage"),
+                said(&[t], "config").contains("only an action or a set of sys, downstream"),
                 "{t:?}"
             );
         }
@@ -2437,9 +2703,12 @@ mod tests {
         for a in ["start", "stop", "reload", "remove"] {
             check(&[("wy/d/dataflows/f", a)], "config").unwrap();
         }
-        // never a deploy below, nor anything that deploys, triggers or writes the library
+        // amendment 2026-12-23: a deploy below; nothing else of the root, no rollback, no
+        // trigger, no library
+        // (the flow it carries is checked by `who_places_a_flow_below_holds_what_it_does`)
+        action_below("wy/d/dataflows/~act/deploy", "d").unwrap();
         for (path, action) in [
-            ("wy/d/dataflows", "deploy"),
+            ("wy/d/dataflows/f", "deploy"),
             ("wy/d/dataflows", "put_artifact"),
             ("wy/d/dataflows", "put_block"),
             ("wy/d/dataflows", "remove_block"),
@@ -2450,7 +2719,7 @@ mod tests {
             ("wy/d/dataflows/f/nodes/n", "start"),
         ] {
             assert!(
-                said(&[(path, action)], "config").contains("only starts, stops, reloads"),
+                said(&[(path, action)], "config").contains("only deploys a flow"),
                 "{path} {action}"
             );
         }
@@ -2465,17 +2734,20 @@ mod tests {
         assert!(said(&[("wy/x/dataflows/f", "stop")], "config").contains("not a site below"));
     }
 
-    /// ADR 0075, amendment 2026-12-21: a flow of an upstream site (a `flow:` subject whose
-    /// token a limited key signed) runs only `start`, `stop`, `reload` and `remove` of a flow
-    /// here; a person, the gateway or an admin key as their level says.
+    /// ADR 0075, amendments 2026-12-21 and 2026-12-23: a flow of an upstream site (a `flow:`
+    /// subject whose token a limited key signed) runs only `deploy` and `start`, `stop`,
+    /// `reload` and `remove` of a flow here; a person, the gateway or an admin key as their
+    /// level says.
     #[test]
     fn flows_from_above_only_start_stop_reload_remove() {
         let flow = deployer_caller("flow:fleet@top", true);
         for a in ["start", "stop", "reload", "remove"] {
             flow_from_above_may("f", a, &flow).unwrap();
         }
+        flow_from_above_may("", "deploy", &flow).unwrap();
+        assert!(flow_from_above(&flow));
         for (path, a) in [
-            ("", "deploy"),
+            ("f", "deploy"),
             ("", "put_artifact"),
             ("", "put_block"),
             ("", "remove_block"),
@@ -2504,7 +2776,8 @@ mod tests {
         if let Some(signer) = named.signer.as_mut() {
             signer.subjects = vec![wyrm_link_sdk::Subject::flows()];
         }
-        for (path, a) in [("", "deploy"), ("", "put_block"), ("f", "trigger")] {
+        assert!(flow_from_above(&named));
+        for (path, a) in [("", "rollback"), ("", "put_block"), ("f", "trigger")] {
             let e = flow_from_above_may(path, a, &named).unwrap_err();
             assert_eq!(e.status, Status::PermissionDenied, "{path} {a}");
         }
@@ -2513,7 +2786,8 @@ mod tests {
         if let Some(signer) = named.signer.as_mut() {
             signer.subjects = vec![wyrm_link_sdk::Subject::users()];
         }
-        flow_from_above_may("", "deploy", &named).unwrap();
+        assert!(!flow_from_above(&named));
+        flow_from_above_may("", "put_block", &named).unwrap();
     }
 
     /// ADR 0075, amendment 2026-12-21: what keeps a flow from above from giving a flow here
@@ -3071,8 +3345,311 @@ mod tests {
             ),
         ]))
         .unwrap();
-        let e = check_sources(&bad, "s").unwrap_err();
+        let e = check_sources(&bad, "s", &[]).unwrap_err();
         assert!(e.to_string().contains("nodes.a.key_scope"), "{e}");
+    }
+
+    /// ADR 0075, amendment 2026-12-23: a flow reads `downstream`, `dataflows`, `storage` and
+    /// `sys` of a site below its broker, by a key or a scope; its deployer and every watcher
+    /// hold read there as the gateway writes their grants for that site, and `config` on `sys`.
+    #[test]
+    fn sources_below_follow_adr_0075() {
+        let m = |e: &[(&str, Value)]| {
+            Value::Map(
+                e.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        let flow = |ty: &str, field: &str, key: &str| {
+            def::parse(&m(&[
+                ("id", Value::from("f")),
+                (
+                    "nodes",
+                    m(&[(
+                        "a",
+                        m(&[("type", Value::from(ty)), (field, Value::from(key))]),
+                    )]),
+                ),
+            ]))
+            .unwrap()
+        };
+        let below = ["d".to_owned()];
+        for (ty, field, key) in [
+            ("subscribe", "key", "wy/d/downstream/mock/p0"),
+            ("subscribe", "key_scope", "wy/d/downstream/mock/**"),
+            ("load_value", "key", "wy/d/storage/limits/high"),
+            ("get_node", "key", "wy/d/sys/links/mock"),
+            ("list_children", "path", "wy/d/sys/links"),
+            ("load_history", "key", "wy/d/dataflows/f/nodes/n"),
+        ] {
+            check_sources(&flow(ty, field, key), "s", &below).unwrap();
+        }
+        let said = |ty: &str, field: &str, key: &str| {
+            check_sources(&flow(ty, field, key), "s", &below)
+                .unwrap_err()
+                .to_string()
+        };
+        // a site that is not below, and what no flow reads on any site
+        assert!(said("subscribe", "key", "wy/x/downstream/mock/p0").contains("a site below"));
+        assert!(said("subscribe", "key_scope", "wy/x/sys/**").contains("a site below"));
+        for key in [
+            "wy/d/upstream/s",
+            "wy/d/pub/m",
+            "wy/s/sys/links",
+            "sys/audit/x",
+        ] {
+            assert!(said("subscribe", "key", key).contains(", not wy/"), "{key}");
+        }
+        assert!(said("subscribe", "key_scope", "wy/*/downstream/**").contains("key_scope"));
+
+        // the deployer's rights: its grants name this site, and read there as for `d`
+        let g = |k: &str, p: Perm| Grant { k: k.into(), p };
+        let low = flow("subscribe", "key_scope", "wy/d/downstream/mock/**");
+        let reads = caller(Some(vec![g("wy/s/downstream/**", Perm::Read)]));
+        reads_sources_of(&low, &reads, "s", "the deployer").unwrap();
+        reads_flow(&low, &reads, "s").unwrap();
+        let other = caller(Some(vec![g("wy/s/storage/**", Perm::Read)]));
+        assert!(reads_sources_of(&low, &other, "s", "the deployer").is_err());
+        assert!(reads_sources_of(&low, &caller(None), "s", "the deployer").is_err());
+        // `sys` below: `config`, not read
+        let sys = flow("list_children", "path", "wy/d/sys/links");
+        let reader = caller(Some(vec![g("wy/**", Perm::Read)]));
+        let e = reads_sources_of(&sys, &reader, "s", "the deployer").unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        let admin = caller(Some(vec![g("wy/**", Perm::Config)]));
+        reads_sources_of(&sys, &admin, "s", "the deployer").unwrap();
+        // a trigger of a reader asks the same of its caller
+        let n = &sys.nodes["a"];
+        assert!(triggers(n, &reader, "s").is_err());
+        triggers(n, &admin, "s").unwrap();
+    }
+
+    /// ADR 0075, amendment 2026-12-23: a block that deploys a flow below carries that flow as
+    /// a constant, and whoever deploys or triggers it holds what the placed flow reads and
+    /// commands there. A right to deploy flows below is not a right to write its devices.
+    #[test]
+    fn who_places_a_flow_below_holds_what_it_does() {
+        let m = |e: &[(&str, Value)]| {
+            Value::Map(
+                e.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        let inner = |maxperm: &str| {
+            m(&[
+                ("id", Value::from("placed")),
+                ("permissions", m(&[("maxperm", Value::from(maxperm))])),
+                (
+                    "nodes",
+                    m(&[
+                        (
+                            "a",
+                            m(&[
+                                ("type", Value::from("subscribe")),
+                                ("key", Value::from("storage/src")),
+                            ]),
+                        ),
+                        (
+                            "b",
+                            m(&[
+                                ("type", Value::from("set")),
+                                ("path", Value::from("downstream/mock/p1")),
+                            ]),
+                        ),
+                    ]),
+                ),
+                (
+                    "edges",
+                    Value::Array(vec![Value::Array(vec![
+                        Value::from("a.out"),
+                        Value::from("b.in"),
+                    ])]),
+                ),
+            ])
+        };
+        let outer = |args: Value, wired: bool| {
+            let mut nodes = vec![(
+                "dep",
+                m(&[
+                    ("type", Value::from("invoke")),
+                    ("path", Value::from("wy/d/dataflows")),
+                    ("action", Value::from("deploy")),
+                    ("args", args),
+                ]),
+            )];
+            let mut edges = Vec::new();
+            if wired {
+                nodes.push((
+                    "c",
+                    m(&[
+                        ("type", Value::from("subscribe")),
+                        ("key", Value::from("storage/def")),
+                    ]),
+                ));
+                edges.push(Value::Array(vec![
+                    Value::from("c.out"),
+                    Value::from("dep.arg.def"),
+                ]));
+            }
+            m(&[
+                ("id", Value::from("fleet")),
+                ("permissions", m(&[("maxperm", Value::from("config"))])),
+                ("nodes", m(&nodes)),
+                ("edges", Value::Array(edges)),
+            ])
+        };
+        let g = |k: &str, p: Perm| Grant { k: k.into(), p };
+        let below = ["d".to_owned()];
+        let good = def::parse(&outer(m(&[("def", inner("write"))]), false)).unwrap();
+        check_below(&good, "s", &below).unwrap();
+        // the placed flow is a constant of the block, it parses, it keeps the bounds below
+        for (args, wired, why) in [
+            (m(&[("def", inner("write"))]), true, "no edge goes into"),
+            (m(&[("def", Value::from("$in"))]), false, "constant map"),
+            (m(&[]), false, "constant map"),
+            (m(&[("def", m(&[("nodes", Value::UInt(1))]))]), false, ""),
+            (m(&[("def", inner("config"))]), false, "stays at write"),
+        ] {
+            let def = def::parse(&outer(args, wired)).unwrap();
+            let e = match check_below(&def, "s", &below) {
+                Err(e) => e.to_string(),
+                Ok(()) => panic!("accepted: {why}"),
+            };
+            assert!(e.starts_with("nodes.dep.args.def: "), "{e}");
+            assert!(e.contains(why), "{why}: {e}");
+        }
+        // config on the flows of every site, read elsewhere: places nothing that writes
+        let flows_only = caller(Some(vec![
+            g("wy/s/dataflows/**", Perm::Config),
+            g("wy/s/**", Perm::Read),
+        ]));
+        let e = holds_placed(&good, &flows_only, "s", "the deployer").unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        assert!(
+            e.message
+                .contains("wy/d/downstream/mock/p1/~set: the deployer does not hold write"),
+            "{e}"
+        );
+        // write on the device, no read of the source
+        let blind = caller(Some(vec![
+            g("wy/s/storage/**", Perm::None),
+            g("wy/s/**", Perm::Write),
+        ]));
+        let e = holds_placed(&good, &blind, "s", "the deployer").unwrap_err();
+        assert!(
+            e.message
+                .contains("wy/d/storage/src: the deployer does not hold read"),
+            "{e}"
+        );
+        // no `auth`: nothing is known of the deployer
+        let e = holds_placed(&good, &caller(None), "s", "the deployer").unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        let writer = caller(Some(vec![g("wy/s/**", Perm::Write)]));
+        holds_placed(&good, &writer, "s", "the deployer").unwrap();
+        // a trigger of the block asks its caller the same, beside config on the deploy
+        let n = &good.nodes["dep"];
+        let e = triggers(n, &flows_only, "s").unwrap_err();
+        assert!(e.message.contains("the caller does not hold write"), "{e}");
+        triggers(n, &caller(Some(vec![g("wy/s/**", Perm::Config)])), "s").unwrap();
+        // the re-check before each deploy command names the same keys
+        let needs = placed(&good, "s").unwrap().remove(0).needs();
+        assert_eq!(
+            needs,
+            [
+                ("wy/d/storage/src".to_owned(), Perm::Read),
+                ("wy/d/downstream/mock/p1/~set".to_owned(), Perm::Write),
+            ]
+        );
+    }
+
+    /// ADR 0075, amendment 2026-12-23: what a flow of an upstream site may deploy here.
+    #[test]
+    fn a_flow_from_above_deploys_a_flow_of_this_site_only() {
+        let m = |e: &[(&str, Value)]| {
+            Value::Map(
+                e.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        let with = |source: &str, target: &str, maxperm: &str| {
+            m(&[
+                ("id", Value::from("f")),
+                ("permissions", m(&[("maxperm", Value::from(maxperm))])),
+                (
+                    "nodes",
+                    m(&[
+                        (
+                            "a",
+                            m(&[
+                                ("type", Value::from("subscribe")),
+                                ("key", Value::from(source)),
+                            ]),
+                        ),
+                        (
+                            "b",
+                            m(&[("type", Value::from("set")), ("path", Value::from(target))]),
+                        ),
+                    ]),
+                ),
+            ])
+        };
+        deploys_from_above(
+            &with("downstream/mock/p0", "downstream/mock/p1", "write"),
+            "s",
+        )
+        .unwrap();
+        deploys_from_above(&with("wy/s/storage/a", "wy/s/storage/b", "write"), "s").unwrap();
+        for (source, target, maxperm, why) in [
+            (
+                "downstream/mock/p0",
+                "wy/d/downstream/mock/p1",
+                "config",
+                "stays at write",
+            ),
+            (
+                "downstream/mock/p0",
+                "wy/d/downstream/mock/p1",
+                "write",
+                "commands exact keys",
+            ),
+            (
+                "downstream/mock/p0",
+                "sys/links/mock",
+                "write",
+                "commands exact keys",
+            ),
+            (
+                "downstream/mock/p0",
+                "dataflows/g",
+                "write",
+                "commands exact keys",
+            ),
+            (
+                "downstream/mock/p0",
+                "downstream/mock/*",
+                "write",
+                "commands exact keys",
+            ),
+            (
+                "wy/d/downstream/mock/p0",
+                "downstream/mock/p1",
+                "write",
+                "reads this site",
+            ),
+            (
+                "sys/audit/x",
+                "downstream/mock/p1",
+                "write",
+                "reads this site",
+            ),
+        ] {
+            let e = deploys_from_above(&with(source, target, maxperm), "s").unwrap_err();
+            assert_eq!(e.status, Status::PermissionDenied, "{source} {target}");
+            assert!(e.message.contains(why), "{source} {target}: {}", e.message);
+        }
     }
 
     /// ADR 0040 §2 (security review): `trigger` asks of the caller what the deploy asked of
@@ -3409,13 +3986,12 @@ mod tests {
         };
         assert_eq!(
             said(&one(sub(&[("key", s("sys/audit"))]))),
-            "nodes.a.key: a source reads this site's downstream, dataflows or storage only \
-             (wy/s/downstream/…), not wy/s/sys/audit"
+            "nodes.a.key: a source reads this site's downstream, dataflows or storage \
+             (wy/s/downstream/…), or those or sys of a site below, not wy/s/sys/audit"
         );
         assert_eq!(
             said(&one(sub(&[("key", s("wy/other/downstream/l/p"))]))),
-            "nodes.a.key: a source reads this site's downstream, dataflows or storage only \
-             (wy/s/downstream/…), not wy/other/downstream/l/p"
+            "nodes.a.key: wy/other/downstream/l/p is not on this site or a site below this broker"
         );
         let wired = |scope: &str| {
             flow(
@@ -3429,13 +4005,14 @@ mod tests {
         assert_eq!(
             said(&wired("sys/**")),
             "nodes.a: key_scope: a scope lies in this site's downstream, dataflows or storage \
-             (wy/<site>/downstream/…), not wy/<site>/sys/**"
+             (wy/<site>/downstream/…), or in those or sys of a site below, not \
+             wy/<site>/sys/**"
         );
         // another site: a scope for a node, none for this site's flow
         assert_eq!(
             said(&wired("wy/other/downstream/**")),
-            "nodes.a.key_scope: a scope lies in this site's downstream, dataflows or storage \
-             (wy/s/downstream/…), not wy/other/downstream/**"
+            "nodes.a.key_scope: wy/other/downstream/** is not on this site or a site below this \
+             broker"
         );
         assert_eq!(
             said(&wired("downstream/l//p")),

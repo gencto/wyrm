@@ -7,6 +7,11 @@
 //! `preview` ask the same of their caller. At run time [`Scope::admit`] refuses every value
 //! that is not one concrete key inside the scope and inside this site's `downstream`,
 //! `dataflows` or `storage`.
+//!
+//! A flow also reads the sites below its broker (ADR 0075, amendment 2026-12-23): the same
+//! three sections there and `sys`. The broker already reads them (ADR 0015); the deployer must
+//! hold read on the key there, and `config` on a key of `sys`. The engine refuses a site that
+//! is not below its broker ([`place`] gives the site of a key).
 
 use crate::def::FlowDef;
 use std::time::Duration;
@@ -43,13 +48,45 @@ pub fn in_sections(site: &str, full: &str) -> bool {
     })
 }
 
+/// The section of a site below that a flow reads besides [`Section`].
+pub const SYS: &str = "sys";
+
+/// The site and the section of a full key `wy/<site>/<section>[/…]`, both written out (no
+/// wildcard in either).
+pub fn place(full: &str) -> Option<(&str, &str)> {
+    let mut parts = full.strip_prefix("wy/")?.split('/');
+    let (site, section) = (parts.next()?, parts.next()?);
+    let literal = |s: &str| !s.is_empty() && !s.contains(['*', '$']);
+    (literal(site) && literal(section)).then_some((site, section))
+}
+
+/// Whether `full` is a key a flow of `site` reads by its place: a section of `site`
+/// ([`in_sections`]), or a section or `sys` of another site. Whether that site is below the
+/// broker is the engine's check.
+pub fn readable(site: &str, full: &str) -> bool {
+    match place(full) {
+        Some((d, _)) if d == site => in_sections(site, full),
+        Some((_, section)) => section == SYS || Section::from_name(section).is_some(),
+        None => false,
+    }
+}
+
+/// The level a reader of `full` holds on it: `config` on `sys` of a site below (only an
+/// administrator reads `sys`), `read` on everything else.
+pub fn read_level(full: &str) -> wyrm_core::Perm {
+    match place(full) {
+        Some((_, SYS)) => wyrm_core::Perm::Config,
+        _ => wyrm_core::Perm::Read,
+    }
+}
+
 /// Why a scope of a config is none.
 #[derive(Debug, thiserror::Error)]
 pub enum ScopeError {
     /// It names something outside this site's sections; holds the site and the full key.
     #[error(
         "a scope lies in this site's downstream, dataflows or storage \
-         (wy/{site}/downstream/…), not {full}"
+         (wy/{site}/downstream/…), or in those or sys of a site below, not {full}"
     )]
     Outside { site: String, full: String },
     #[error("not a key expression: {}", reason(.0))]
@@ -77,7 +114,7 @@ pub enum AdmitError {
     Long,
     #[error("not a concrete key: {0}")]
     NotConcrete(#[source] wyrm_core::keyspace::KeyError),
-    #[error("the key is outside this site's downstream, dataflows and storage")]
+    #[error("the key is outside this site's downstream, dataflows and storage, and outside a site below")]
     OutsideSections,
     #[error("not a key: {}", reason(.0))]
     Key(#[source] zenoh::Error),
@@ -99,11 +136,12 @@ pub struct Scope {
 
 impl Scope {
     /// `written`: a key expression as in the config, relative to `wy/<site>/` or absolute. It
-    /// must lie inside one of this site's sections: the section is literal, so no wildcard
-    /// of the scope can reach `sys`, `pub`, `upstream` or another site.
+    /// must lie inside one section of this site, or one section or `sys` of another site
+    /// ([`readable`]): the site and the section are literal, so no wildcard of the scope can
+    /// reach this site's `sys`, `pub` or `upstream`, or a second site.
     pub fn new(site: &str, written: &str) -> Result<Self, ScopeError> {
         let full = full_key(site, written);
-        if !in_sections(site, &full) {
+        if !readable(site, &full) {
             return Err(ScopeError::Outside {
                 site: site.to_owned(),
                 full,
@@ -151,7 +189,7 @@ impl Scope {
         }
         let full = full_key(&self.site, &k);
         wyrm_core::keyspace::validate_path(&full).map_err(AdmitError::NotConcrete)?;
-        if !in_sections(&self.site, &full) {
+        if !readable(&self.site, &full) {
             return Err(AdmitError::OutsideSections);
         }
         let ke = keyexpr::new(full.as_str()).map_err(AdmitError::Key)?;
@@ -218,8 +256,11 @@ mod tests {
         for bad in [
             "sys/**",
             "**",
-            "wy/other/downstream/**",
+            "wy/other/upstream/**",
+            "wy/other/pub/**",
+            "wy/other",
             "wy/*/downstream/**",
+            "wy/other/s*/**",
             "wy/s/down*/**",
             "upstream/x/**",
             "downstreamx/**",
@@ -227,6 +268,23 @@ mod tests {
         ] {
             assert!(Scope::new("s", bad).is_err(), "{bad}");
         }
+        // a site below: the same sections and `sys` (the engine checks that it is below)
+        for ok in [
+            "wy/d/downstream/**",
+            "wy/d/storage/a/*",
+            "wy/d/sys/links/*",
+            "wy/d/dataflows/**",
+        ] {
+            assert!(Scope::new("s", ok).is_ok(), "{ok}");
+        }
+        assert_eq!(place("wy/d/sys/links/x"), Some(("d", "sys")));
+        assert_eq!(read_level("wy/d/sys/links/x"), wyrm_core::Perm::Config);
+        assert_eq!(read_level("wy/d/downstream/x"), wyrm_core::Perm::Read);
+        // a scope of a site below admits that site's keys only
+        let low = Scope::new("s", "wy/d/downstream/m/**").unwrap();
+        assert!(low.admit(&Value::from("wy/d/downstream/m/p")).is_ok());
+        assert!(low.admit(&Value::from("downstream/m/p")).is_err());
+        assert!(low.admit(&Value::from("wy/e/downstream/m/p")).is_err());
         // not a key expression
         assert!(Scope::new("s", "downstream//x").is_err());
         assert!(Scope::new("s", "downstream/a**").is_err());
@@ -254,7 +312,8 @@ mod tests {
             ("downstream/modbus/line1/t 1", "not a concrete key"),
             ("downstream/modbus/line1/t1?x=1", "not a concrete key"),
             ("sys/audit/x", "outside this site"),
-            ("wy/other/downstream/modbus/line1/t1", "outside this site"),
+            ("wy/other/downstream/modbus/line1/t1", "outside the scope"),
+            ("wy/other/upstream/x", "outside this site"),
             ("", "empty"),
         ] {
             let e = ok(bad).unwrap_err().to_string();
