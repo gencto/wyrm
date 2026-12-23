@@ -20,10 +20,10 @@
 |---|---|---|
 | `studio_status` | version, site and user, workspace and page on screen, locked or not | no |
 | `studio_catalog {part?}` | the catalog's schemas, the rules of a document, `wyrm-bridge/1`, examples | no |
-| `studio_projects` | id, title, tags, pages, artifacts, versions, hashes | no |
-| `studio_project_read {project, page? \| file?}` | one document with its hash | no |
-| `studio_draft_check {draft}` | the faults and the differences, nothing kept | no |
-| `studio_draft {draft}` | puts a draft without faults in the inbox | **yes: it waits there** |
+| `studio_projects` | id, title, tags, pages and artifacts with their sizes, versions | no |
+| `studio_project_read {project, page? \| file?, from?}` | one document in parts of ≤ 48 000 bytes; its hash (`base` of a draft) comes with the last part | no |
+| `studio_draft_check` (the schema of `draft`) | the faults and the differences, nothing kept | no |
+| `studio_draft` (the schema of ADR 0058, amendment 2, point 1) | puts a draft without faults in the inbox | **yes: it waits there** |
 | `studio_draft_status {id}` | waiting, accepted, declined and what the person said | no |
 | `studio_screenshot {draft? \| project+page, density}` | a PNG of a page as drawn, ≤ 1600 px on a side | the client's switch *May see pages*, off by default: it shows live values |
 | `studio_open {workspace \| node \| project+page \| flow \| draft}` | shows it in the main window | no, but refused while an editor holds unsaved changes or a dialog is open |

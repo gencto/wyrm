@@ -81,7 +81,7 @@ A genui page can only be what the catalog draws. A chart of a kind the catalog d
 
 ## Amendment 1 (2026-12-23): the web view, step 1 is done
 
-Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with the App Sandbox, in a throwaway app: three artifacts in the main window and three in a `desktop_multi_window` 0.3.1 window with an engine of its own. A local HTTP and STUN server counted what got out; a page without the CSP was the control and did reach it.
+Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with the App Sandbox, in a throwaway app: three artifacts in the main window and three in a `desktop_multi_window` 0.3.1 window with an engine of its own. A local HTTP and STUN server counted what got out; a page without the CSP was the control and did reach it. The table is the run **with Lockdown Mode on in all six**, set before the document was loaded.
 
 | Asked | macOS, `webview_flutter` 4.14.1 + `webview_flutter_wkwebview` 3.27.2 |
 |---|---|
@@ -91,19 +91,22 @@ Run on a Mac (macOS 27, Apple silicon, Flutter 3.50.2) in a release build with t
 | Placement | scrolls, resizes (the page gets `resize`), clipped by a rounded `ClipRRect`; Flutter widgets and dialogs draw above it |
 | Navigation, popups, forms, `meta refresh` | all refused by the navigation delegate, which lets only the first `about:blank` through |
 | `fetch`, XHR, WebSocket, beacon, images, scripts, preload, frames by URL | none reached the server under the CSP |
-| **WebRTC** | **not covered by a CSP: STUN packets left the page**, also with `webrtc 'block'`. See below |
+| **WebRTC** | absent, no packet from any page. Without Lockdown Mode **STUN packets left all six, whatever the CSP said**, see below |
+| Drawing | SVG, canvas 2D, `ResizeObserver`, `IntersectionObserver`, `structuredClone` work |
+| Not there in Lockdown Mode | WebAssembly, WebGL and WebGL 2, `AudioContext`, `FileReader`, IndexedDB. 20 million simple loop steps took 382 ms |
 | Transparent background | not there: `setBackgroundColor` throws on macOS (`opaque is not implemented`). The host gives the page the theme's colours |
-| Cost | about 40 MB for each page's WebKit process |
+| Cost | about 36 MB for each page's WebKit process; the first page was ready in 0.3–0.4 s |
 
-**WebRTC.** A script that deletes `RTCPeerConnection` before the page's own is no fence: an empty or `srcdoc` frame has a fresh one, and packets left again. `WKWebpagePreferences.isLockdownModeEnabled = true`, set from Swift on the created view (`FWFWebViewFlutterWKWebViewExternalAPI`, public API, macOS 13), removes it in the page, in an empty frame and in a `srcdoc` frame, and no packet left. This was run with one view in the main window; part B repeats it in a preview window, where the Swift channel has to be registered for each engine. It also takes away WebAssembly and the JIT, so pages are slower and must not need either.
+**WebRTC.** A script that deletes `RTCPeerConnection` before the page's own is no fence: an empty or `srcdoc` frame has a fresh one, and packets left again. `WKWebpagePreferences.isLockdownModeEnabled = true`, set from Swift on the created view (`FWFWebViewFlutterWKWebViewExternalAPI`, public API, macOS 13), removes it in the page, in an empty frame and in a `srcdoc` frame, and no packet left. The Swift channel is registered for each engine, in the same callback as the plugins. A page must need nothing of the row "not there"; the text `bridge` of `ui_catalog` says so to the model.
 
 **Rules from this**
 1. macOS: the two official packages, Lockdown Mode set **before** the document is loaded, and read back; if it is not on (macOS 12), the artifact is not drawn and its place says why. The channel is one name, `wyrm`.
 2. The CSP of decision 2 gains `form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'` (`form-action` and `base-uri` do not fall back to `default-src`).
 3. At most 6 artifacts live on one page; one scrolled away keeps its last state and gets no values.
-4. An artifact cannot be in a screenshot made by Flutter (a platform view); the bridge offers none.
+4. A font comes from the system: the CSP has no `font-src`, so a `data:` font is refused.
+5. An artifact cannot be in a screenshot made by Flutter (a platform view); the bridge offers none.
 
-**A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 (headless) ignores `webrtc 'block'`: STUN packets left the frame. The other network rules were not measured in a browser. Nothing in a page can close that. Accepted, and said where the person accepts an artifact: *in a browser, code in this page could send what it reads to another computer*. The host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
+**A browser (the viewer of ADR 0057).** The sandboxed `iframe` keeps the origin, storage and network rules, but Chrome 159 (headless) ignores `webrtc 'block'`: STUN packets left the frame. The other network rules were not measured in a browser. Nothing in a page can close that. Accepted by the author of this ADR, not yet by the owner, who can refuse it (then an artifact is not drawn in a browser); and said where the person accepts an artifact: *in a browser, code in this page could send what it reads to another computer*. The host still deletes the WebRTC names first, and the check refuses a document that names `RTCPeerConnection` or holds a frame element. That stops an accident, not an attack. Firefox and Safari: not tried.
 
 **Windows and Linux: from sources only, nothing was run.**
 
@@ -121,62 +124,154 @@ So on Windows and Linux Studio draws a card in the artifact's place: its name, w
 
 Replaces decision 4's page endpoint. The chat and Claude outside Studio (ADR 0079) both hand Studio a **draft**; there is one inbox, one check, one screen to accept it.
 
-**1. A draft is a set of changes** taken or left as a whole, plain JSON:
+**1. A draft** is taken or left as a whole. It is about **one** view project, or it is **one** flow: `project` with changes of the kinds `project`, `page`, `artifact`; or a single `flow` change and no `project`. This is the input schema of the tool `draft` (chat) and `studio_draft` (ADR 0079); what a schema cannot say is under it.
 
 ```json
-{"wyrm_draft": 1, "title": "Boiler room page", "why": "one sentence", "changes": [
-  {"kind": "project", "project": "boilers", "base": null, "title": "…", "nav": [], "home": "main", "description": "…", "tags": [], "style": null},
-  {"kind": "page", "project": "boilers", "page": "main", "title": "…", "base": "<hash>|null", "doc": [ …A2UI messages… ]},
-  {"kind": "artifact", "project": "boilers", "file": "plan.html", "base": null, "html": "…", "reads": [], "writes": [], "queries": []},
-  {"kind": "flow", "id": "fan-control", "base": "<version>|null", "def": { … }}
-]}
+{
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["title", "changes"],
+ "properties": {
+  "title": {"type": "string", "minLength": 1, "maxLength": 80},
+  "why": {"type": "string", "maxLength": 300},
+  "project": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+  "changes": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 16,
+   "items": {
+    "oneOf": [
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "base"],
+      "properties": {
+       "kind": {"const": "project"},
+       "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+       "title": {"type": "string", "maxLength": 80},
+       "description": {"type": "string", "maxLength": 500},
+       "tags": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 32}},
+       "style": {"type": ["string", "null"], "maxLength": 64},
+       "home": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+       "nav": {"type": "array", "maxItems": 64, "items": {"type": "object"}}
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "page", "base", "title", "doc"],
+      "properties": {
+       "kind": {"const": "page"},
+       "page": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+       "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+       "title": {"type": "string", "maxLength": 80},
+       "doc": {"type": "array", "minItems": 1, "items": {"type": "object"}}
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "file", "base", "title", "html", "reads"],
+      "properties": {
+       "kind": {"const": "artifact"},
+       "file": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,59}\\.html$"},
+       "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+       "title": {"type": "string", "maxLength": 80},
+       "html": {"type": "string", "maxLength": 1048576},
+       "reads": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 512}},
+       "writes": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 512}},
+       "queries": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 512}}
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "base", "def"],
+      "properties": {
+       "kind": {"const": "flow"},
+       "id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+       "base": {"type": ["integer", "null"], "minimum": 1},
+       "def": {"type": "object"}
+      }
+     }
+    ]
+   }
+  }
+ }
+}
 ```
 
-- `base` is the SHA-256 (hex) of the document the author saw, null for a new one. When the document changed since, the draft says so and *Accept* waits: ask again, or *Replace anyway*.
-- Never in a draft: publishing, who may open a project, *May set values* (`writes`), `allowWrites` of an artifact, removing a project. A change that names one is refused by name. The person sets those.
-- An artifact without a page that places it is offered as a page of its own.
-- Bounds: 16 changes, 256 KiB for a page or a flow, 1 MiB for an artifact, 2 MiB in all; 20 drafts wait at a time, the 21st is refused.
+- `base` is the SHA-256 (hex) of the text the author read, for a flow its version; null for something new. When it changed since, the draft says so and *Accept* waits: ask again, or *Replace anyway*. **The hash is given only with the last part of a document** (`studio_read`), so nobody can replace a document they have not read to its end. For the kind `project` it is the hash of the manifest, given by `studio_read` without `page` and `file`.
+- `nav` is the menu of the manifest as it is today (`{page, each?}` or `{label, children}`). `doc` is the page's A2UI messages; Studio writes the file and its name. `title` of a page or an artifact is the page's title in the manifest. `project` that does not exist is a new one and needs a `project` change with a `title`.
+- An artifact that no page of the draft or the project places gets a page of its own.
+- Never in a draft: publishing, who may open a project, *May set values* (`writes` of the project), `allowWrites` of an artifact, removing a project, a page or a flow. There is no field for them. The person sets those.
+- Bounds in bytes: 256 KiB for a page or a flow, 1 MiB for an artifact, 2 MiB in all; 20 drafts wait at a time, the 21st is refused.
 
 **2. What Studio does with it.** Parse (a typed `Draft`; an unknown field is an error with its path) → check → show → accept.
-- Checks: `viewProjectOf`, `checkView` with Studio's own catalog, the person's grants and the live tree; for an artifact its size, the CSP rules, `reads`/`writes` against the grants; for a flow `dataflows/~act/validate`. Faults are texts with the change and the part, the same for the person and for the model. A draft with a fault can be seen, not accepted.
+- Checks: `viewProjectOf`, `checkView` with Studio's own catalog, the person's grants and the live tree; for an artifact its size, the CSP rules, `reads`/`writes` against the grants; for a flow `dataflows/~act/validate`. A fault is `{change, part?, key?, level: "bad"|"warn", text}`, the same for the person and for the model. A draft with a `bad` one is not put in the inbox.
 - The screen *Draft*: the changes at the left, the preview at the right (*Now* / *Proposed*; a page drawn by `ViewSurface` with live values and **no writes**, an artifact in its frame with `wyrm.set` refused, a flow in the editor's canvas read-only), under it the differences in words (parts added, removed, changed; keys read and written that were not before) and the faults.
-- *Accept* applies the view changes in one save through `ViewProjects`, as one step that *Undo* takes back; the project stays a draft of its own, never published. A flow opens in the flow editor as an unsaved change: **the person presses Deploy**. *Decline* takes a word for the author. Either way the author is told.
+- *Accept* of a view draft changes the project **where it is being edited**. When it is open in the builder, the new texts go into the builder's state as one edit with its undo entry, and `SaveViewDraftAction` saves them: a save beside the open builder would be overwritten by the person's next edit, since that action writes all the texts it holds. When it is not open, `ViewProjects.save` writes them. `base` is compared with the builder's texts in the first case, with the store's in the second, in the same reducer that applies.
+- *Undo* on the accepted draft: the builder's undo holds the texts (the manifest among them) and not the title, description, tags and style, so the inbox keeps all of it as it was before, and puts it back while nothing was changed after. Accepting never publishes.
+- *Accept* of a flow opens it in the flow editor as an unsaved change: **the person presses Deploy**. When the editor holds unsaved changes of any flow, *Accept* waits until they are deployed or dropped.
+- *Decline* takes a word for the author. Either way the author is told.
 - Waiting drafts are kept in Studio's store (`draftInbox`) for 7 days and survive a restart. The rail's *Views* and *Assistant* show their number.
 
-**3. The chat: Studio answers the agent while it plans.** The broker holds no screens, and the agent link cannot read what is only on the person's computer. So `ask` takes `studio: {v: 1, catalog, project?, page?, flow?, selection?}`: names and hashes, no documents. With it the model gets five more tools; without it (`wyr`, an older Studio) it does not see them.
+**3. The chat: Studio answers the agent while it plans.** The broker holds no screens, and the agent link cannot read what is only on the person's computer. So `ask` takes `studio` (level as `ask`):
 
-| Tool | Arguments | Answered by |
-|---|---|---|
-| `ui_catalog` | `{part?}` | the link: the catalog's schemas are a file generated from `ui` (18 parts, 17.5 KB of JSON), built into the link and into `wyrm-mcp`; `bridge` gives `wyrm-bridge/1` and an example |
-| `studio_projects` | `{}` | Studio: id, title, pages with their hashes |
-| `studio_read` | `{project, page? \| file?}` | Studio: one document and its hash |
-| `draft` | the draft of point 1 | Studio: `{ok, id, faults[]}`. With faults nothing waits in the inbox: the model mends it and sends it again, at most 5 times in a task |
-| `studio_open` | `{workspace \| node \| project+page \| flow}` | Studio shows *Open …* as a chip the person presses; it never moves the screen by itself in the chat |
+```json
+{"v": 1, "instance": "<32 hex>", "catalog": "wyrm:views/0.1", "read": true, "project": "boilers", "page": "main", "flow": null, "selection": "<part id>"}
+```
 
-How a call travels: the link keeps `studio_calls[] = {id, op, args \| bytes}` in the task's record and raises `studio: <last id>` in `tasks/<id>/~val`; the Studio that asked runs it and sends `tasks/<id>/~act/studio_result {id, result}` (level `write`, the asker only, once per call, ≤ 256 KiB, larger arguments by `POST /api/invoke`). A draft's body is not in `~state` (the gateway's `doc` op ends at 1 MiB): `tasks/<id>/~act/studio_args {id}` (`write`, the asker only) streams it in parts of 48 KiB. No answer in 60 s is a tool error the model reads (*Studio is closed*). The bodies are dropped when Studio has answered and with the task: the broker passes a draft on, it never serves one.
-- One Studio answers: the ask carries a random `instance` the record repeats; a second Studio of the same person shows the task and leaves its calls alone.
-- What `studio_read` returns goes to the model's provider. The composer shows what is attached as chips, and *Let the assistant read my projects* (on by default, a switch in *What it may do*) turns `studio_projects` and `studio_read` off.
-- `max_tokens` (16 000) cuts a long page: a cut `draft` call is an error that says so, and the model sends the pages one by one. The default goes to 32 000.
-- After *Accept* or *Decline* Studio adds `draft: {id, accepted, said?}` to the follow-up `ask`; the finished task is not woken.
+Names only, no documents; `project`, `page`, `flow` and `selection` are what is on screen, or absent. With `studio` the model gets five more tools; without it (`wyr`, an older Studio) it does not see them.
 
-**4. Flows in the chat have two ways.** A `flow` draft, when the person wants to look and change it. And a plan step `{deploy: <id>, def}` (closes `docs/studio.md` §10 item 4) when the flow is one step of more: it is a `config` step like others. `propose` compiles it by `validate` and lists its command targets on the step's card; on `approve` the gateway makes the deploy proofs of every target with the person's rights (`add_flow_proofs`), refuses when one is beyond them, and signs one token whose `args` is the hash of `{def, proofs}`; the approval becomes `{token, proofs}`, and the link sends exactly those. `allowed_prefixes` must hold `dataflows/<id>` and every target.
+| Tool | Input (`additionalProperties: false`) | Result for the model | Answered by |
+|---|---|---|---|
+| `ui_catalog` | `{part?: string}` | without `part`: the 18 parts with a line each, the rules of a document, and the names `bridge`, `example`; with it: that schema or text | the link, from a file built into it |
+| `studio_projects` | `{}` | `[{id, title, tags, pages: [{id, title, bytes}], artifacts: [{file, title, bytes}]}]`, ≤ 200 projects | Studio |
+| `studio_read` | `{project: string, page?: string, file?: string, from?: integer ≥ 0}` | a line `bytes <from>–<to> of <size>, next <n>` or `end, base <hash>`, then the text as it is | Studio |
+| `draft` | the schema above | `{ok: true, id, faults}` or `{ok: false, faults}` (≤ 40, then how many more) | Studio |
+| `studio_open` | exactly one of `{workspace}`, `{node}`, `{project, page?}`, `{flow}` | `{ok}` | Studio: a chip *Open …* the person presses; in the chat it never moves the screen itself |
+
+**No document is cut silently.** The link cuts a tool result at `MAX_TOOL_RESULT` (16 000 bytes) with an `…`; a page read that way and sent back would lose its end. So a part of `studio_read` is ≤ 48 000 bytes, ends at a character, and has a bound of its own in the link (`MAX_STUDIO_PART`, 50 000); a longer answer is an error, never a cut. The catalog is 17.5 KB as a whole, so it is given by part. The link's `flow_get` is cut at 16 000 bytes today and gets the same parts, with the flow's version only in the last one, since a `flow` draft and a `deploy` step replace the whole definition. In the chat a document over 256 KiB is refused by `studio_read` (`too_big`: it is worked on through ADR 0079).
+
+How a call travels. The link keeps it in the task's record and raises `studio: <id>` in `tasks/<id>/~val`:
+
+```json
+"studio_calls": [{"id": 3, "op": "projects|read|draft|open", "args": {}, "bytes": 0, "done": false}]
+```
+
+- `args` is the tool's input; for `draft` it is absent and `bytes` says how long it is. `tasks/<id>/~act/studio_args {id, instance}` (a stream, `write`, the asker only) gives it in parts of 48 KiB. The body is never in `~state`: the gateway's `doc` op ends at 1 MiB.
+- `tasks/<id>/~act/studio_result {id, instance, result | error: {code, message}}` (`write`, the asker only, once per call) answers it, ≤ 64 KiB. Codes: `closed`, `not_allowed`, `not_found`, `too_big`, `stale`, `invalid`.
+- One Studio answers: the one whose `instance` the ask carried. A second Studio of the same person shows the task and leaves its calls alone.
+- One call at a time. No answer in 60 s is a tool error the model reads (*Studio is closed*). The link goes on sending its `wait` items each second meanwhile, so the ask's stream (300 s between items) does not end.
+- The bodies are dropped when Studio has answered and with the task: the broker passes a draft on, it never serves one.
+
+Bounds of a run change with this: `max_tokens` 16 000 → 32 000, `llm_timeout_s` 240 → 600 (its maximum), `max_turns` 16 → 24; five `draft` calls in a task, the sixth is refused with the faults that stay. A `draft` cut by `max_tokens` is an error that says so, and the model sends the pages one by one. An artifact made in the chat is bounded by the answer, about 100 KB of text; a larger one comes through ADR 0079.
+
+What `studio_read` returns goes to the model's provider. *Let the assistant read my projects* in *What it may do* (on by default) is `read` in the ask; off, `studio_projects` and `studio_read` are not offered, and a draft can only make new things. After *Accept* or *Decline* Studio adds `draft: {id, accepted, said?}` to the follow-up `ask`; the finished task is not woken.
+
+**4. Flows in the chat have two ways.** A `flow` draft, when the person wants to look and change it. And a plan step, when the flow is one step of more (closes `docs/studio.md` §10 item 4):
+
+- The model's `propose` takes `{deploy: "<flow id>", def: {…}, reason?, after?}`. The link compiles it with `dataflows/~act/validate` and keeps the step as `{op: "deploy", node: "wy/<site>/dataflows/<id>", key: "wy/<site>/dataflows/~act/deploy", action: "deploy", payload: {def}, targets: ["<key>"…], level: "config", needs_approval: true, …}`; the card lists `targets`. `def` ≤ 256 KiB, at most two such steps in a plan (`~state` is read whole, ≤ 1 MiB). `allowed_prefixes` must hold `dataflows/<id>` and every target.
+- On `approve` the gateway takes the step from the stored plan as for any other, computes the targets from `def` itself (not from `targets`), makes one proof for each with the person's rights, and refuses the whole call, naming the target, when one is beyond them. The approval of such a step is `{"token": bytes, "proofs": {"<target>": bytes}}` where others are the token's bytes. The token's `args` is the hash of the exact body `{def, proofs}`.
+- The link sends exactly that body with that token, and nothing when `proofs` does not cover the targets.
 
 ## Amendment 3 (2026-12-23): the order of work
 
-Replaces "Steps" 2–5. A part touches only the files it names, so parts of one round run at the same time. Shared files (`app_state.dart`, `selectors.dart`, the `.arb` files, `pubspec.yaml`, `Cargo.toml`) are changed by round 0 alone.
+Replaces "Steps" 2–5. A part touches only the files it names, so parts of one round run at the same time. Shared files (`app_state.dart`, `selectors.dart`, the `.arb` files, `pubspec.yaml`, `Cargo.toml`) are changed by round 0 alone, which also adds the empty slice `studio_mcp`.
 
 | Round | Part | Files | Done when |
 |---|---|---|---|
-| 0 | **Contract.** `Draft` types with decoder and hashes; empty slice `drafts`, rail counts, words, the packages in `pubspec`; the catalog file and the test that it is `wyrmCatalogSchemas()`; `wyrm-bridge/1` text | `models/`, `business/lib/wyrm/drafts/`, `redux/drafts/`, `spec/views/` | one draft file reads in Dart and in Rust |
-| 1 | **A. Inbox.** Check, difference, store, Accept / Decline / Undo, the *Draft* screen | `redux/drafts/`, `storage/lib/src/drafts.dart`, `ui/lib/drafts/`, its page and connector | a draft from a test is accepted into a project; a stale `base` waits |
-| 1 | **B. Artifact on the desktop.** `ArtifactFrame`, Lockdown Mode in Swift, the bridge's host side with the key checks, `wyrm.js`, the card on Windows and Linux | `ui/lib/artifacts/`, `business/lib/wyrm/artifacts/`, `app/macos/Runner/` | the canary page of amendment 1 stays silent in a `test_driver` run, in the lab and in a preview |
-| 1 | **C. Agent link.** `studio` in `ask`, the calls and their two actions, the tools, `deploy` step | `links/agent/`, `docs/agent.md` | tests with a fake model and a fake Studio |
-| 1 | **D. Gateway.** Proofs and token of a `deploy` step in `approve` | `crates/wyrm-gateway/src/approve.rs` and its tests | refused beyond the person's rights; e2e deploys |
-| 1 | **E. Studio's MCP server** (ADR 0079) without the draft tools, and the proxy | `business/lib/wyrm/mcp/`, its settings dialog, `tools/wyrm-mcp/src/studio.rs` | Claude Code lists projects and changes the theme |
-| 2 | **F. Artifact in documents.** Catalog part `Artifact`, page `kind: "html"`, the lab's *Import page*, `allowWrites` | `ui/lib/views/catalog/artifact.dart`, `decode/view_project.dart`, the lab | needs A, B |
-| 2 | **G. The chat's side.** Answers the calls, the card *Draft*, chips, the switch | `redux/tasks/`, `ui/lib/assistant/draft_card.dart` | needs A, C |
+| 0 | **Contract.** The schema and shapes of amendment 2 as files with examples, good and bad; the catalog written from `wyrmCatalogSchemas()` with a test that it is current; the text of `wyrm-bridge/1`; `Draft` types and decoder in Dart; empty slice `drafts`, rail counts, words, the packages in `pubspec` | `contracts/studio/` (new; not `spec/`: nothing here is on the broker's wire format), `studio/models/`, `business/lib/wyrm/drafts/`, `redux/drafts/`, `links/agent/src/studio/contract.rs` | the same examples are read, and the bad ones refused, by a Dart test and a Rust test |
+| 1 | **A. Inbox.** Check, difference, store, Accept / Decline / Undo with the builder open and closed, the *Draft* screen | `redux/drafts/`, one action in `redux/view_editor/actions/` (put texts as one edit) and one in `redux/flow_editor/actions/` (open a def as unsaved), `storage/lib/src/drafts.dart`, `ui/lib/drafts/`, its page and connector | accepted while the builder is open, the person's next edit keeps it; a stale `base` waits |
+| 1 | **B. Artifact on the desktop.** `ArtifactFrame`, Lockdown Mode in Swift for each engine, the bridge's host side with the key checks, `wyrm.js`, the card on Windows and Linux | `ui/lib/artifacts/`, `business/lib/wyrm/artifacts/`, `app/macos/Runner/` | the canary page of amendment 1 stays silent in a `test_driver` run, in the lab and in a preview |
+| 1 | **C. Agent link.** `studio` in `ask`, the calls and their two actions, the tools, the bounds, the `deploy` step | `links/agent/` (but `contract.rs`), `docs/agent.md` | tests with a fake model and a fake Studio: a document of 200 KB read in parts and sent back whole |
+| 1 | **D. Gateway.** Proofs and token of a `deploy` step | `crates/wyrm-gateway/src/approve.rs`, `approve/decode.rs`, `ws.rs` (`approval_args`, `add_flow_proofs`), tests | refused beyond the person's rights; the token holds for that body only |
+| 1 | **E. Studio's MCP server** (ADR 0079) without the draft tools, and the proxy | `business/lib/wyrm/mcp/`, `redux/studio_mcp/`, its dialog in `ui/lib/system/`, `tools/wyrm-mcp/src/studio.rs` | Claude Code lists projects and changes the theme |
+| 2 | **F. Artifact in documents.** Catalog part `Artifact`, page `kind: "html"`, the lab's *Import page*, `allowWrites` | `ui/lib/views/catalog/artifact.dart`, `decode/view_project.dart`, the lab, the catalog file | needs A, B |
+| 2 | **G. The chat's side.** Answers the calls, the card *Draft*, the `deploy` step's card, chips, the switch | `redux/tasks/`, `ui/lib/assistant/` | needs A, C, D; e2e with a fake model deploys a flow |
 | 2 | **H. Draft tools of the MCP server**, the skill `wyrm-views` | `business/lib/wyrm/mcp/tools/`, `.claude/skills/` | needs A, E |
-| 3 | **I. The viewer in a browser** (iframe, the notice), `gateway.artifacts.writes` in `/api/info` | `app/lib/viewer_main.dart` side of `ArtifactFrame`, `crates/wyrmd` config, `http.rs` | needs B, F |
+| 3 | **I. The viewer in a browser** (iframe, the notice), `gateway.artifacts.writes` in `/api/info` | the web side of `ui/lib/artifacts/`, `app/lib/viewer_main.dart`, `crates/wyrmd` config, `http.rs` | needs B, F |
 | 3 | **J. Live run**: chat and Claude Code make a page, an artifact and a flow on the stand | none | the owner sees it |
 
 ## Open
