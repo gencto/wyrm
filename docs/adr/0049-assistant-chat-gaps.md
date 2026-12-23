@@ -118,6 +118,15 @@ Open:
 - A definition the model writes must fit one answer (`max_tokens`, 16 000 by default). The larger bounds come with ADR 0058, amendment 2.
 - A plan saved from Studio holds the deploy as an `invoke` with its version; it is refused once that version is deployed.
 
+**After an independent review (2026-12-23).** The agent link is not trusted with what it stores, so four rules moved from its word to the gateway and the engine:
+
+- A proof is a token whose grant is its target. The gateway signs one only for an exact key `<node>/~set` or `<node>/~act/<action>` under this site's `downstream` or `storage` (`wyrm_flow::own_target`, the rule the engine's `proves_targets` uses). A target with a wildcard, a suffix inside it or another section is refused, also when the card lists it honestly: a token on a pattern would hold on every key the pattern meets.
+- The binding of a proof has a domain of its own: `args` is the SHA-256 of `0xff`, `wyrm-flow-proof/1`, a line feed and the canonical CBOR of `def` (`wyrm_client::proof_bytes`, spec 06). The body of a command never begins with `0xff`, so no proof is a command, whatever arguments the target's action takes.
+- An `invoke` step never puts a definition in place: `deploy`, `put_block`, `remove_block` and `put_artifact` on `dataflows` and `rollback` on a flow are refused by the gateway, not only by the link. Such a step would show no flow and carry no proofs.
+- The key of an agent link runs `validate` and `node_types` on the engine and no other action of it, also when its prefixes hold the whole section (`agent_may`): the library and `preview` stay out, as this amendment said.
+
+Known and left: the gateway does not compile the definition, so the engine can still refuse a deploy the person approved (a source the deployer may not read, a target below); nothing is deployed in part. `restores` and the hash of `base` stay the link's word.
+
 ## Consequences
 
 - One gateway op (`doc`), one gateway rewrite of `approve` (like flow proofs), and agent link changes in `store.rs` (task schema: `questions`, `after`, per-step `result`; old tasks read with defaults) and `lib.rs` (`ask_user`, `answer`, `awaiting_answer`, `wait`/`expect`, `~val` progress).

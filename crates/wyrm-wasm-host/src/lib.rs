@@ -516,6 +516,10 @@ impl World for PointWorld {
 pub struct Host {
     engine: Engine,
     compiled: Arc<Mutex<HashMap<String, Component>>>,
+    /// One load of a component at a time, by its SHA-256.
+    loading: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// How many components this host compiled.
+    compiles: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Host {
@@ -541,6 +545,8 @@ impl Host {
         Ok(Self {
             engine,
             compiled: Arc::new(Mutex::new(HashMap::new())),
+            loading: Arc::default(),
+            compiles: Arc::default(),
         })
     }
 
@@ -554,10 +560,17 @@ impl Host {
             )));
         }
         let sha = sha256_hex(bytes);
+        // Links of one package that start together: the first compiles, the others wait for
+        // it and take its component, where each would else compile its own (seconds of a
+        // core and tens of megabytes each on a small board).
+        let turn = self.turn(&sha);
+        let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
         let cached = self.cache().get(&sha).cloned();
         let component = match &cached {
             Some(c) => c.clone(),
             None => {
+                self.compiles
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 Component::new(&self.engine, bytes).map_err(|e| Error::Invalid(format!("{e:#}")))?
             }
         };
@@ -584,6 +597,19 @@ impl Host {
     /// Drop a compiled component from the cache.
     pub fn forget(&self, sha: &str) {
         self.cache().remove(sha);
+    }
+
+    /// How many components this host compiled, the refused ones too.
+    pub fn compiles(&self) -> usize {
+        self.compiles.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The turn of the component `sha` in [`load`](Self::load). The table keeps only the
+    /// turns somebody holds or waits for.
+    fn turn(&self, sha: &str) -> Arc<Mutex<()>> {
+        let mut all = self.loading.lock().unwrap_or_else(|p| p.into_inner());
+        all.retain(|_, turn| Arc::strong_count(turn) > 1);
+        all.entry(sha.to_owned()).or_default().clone()
     }
 
     fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<String, Component>> {

@@ -400,10 +400,7 @@ pub(crate) fn check_proofs(
     {
         return Err(ProofError::Extra(k.clone()));
     }
-    let body = wyrm_core::codec::value_to_vec(&wyrm_client::deploy_args(
-        op.payload.clone(),
-        &Proofs::new(),
-    ));
+    let body = wyrm_client::proof_bytes(&op.payload);
     let mut shortest = None;
     for t in &f.targets {
         let tok = proofs

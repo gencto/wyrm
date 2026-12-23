@@ -418,6 +418,65 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// The time of an action ends while its link compiles, and the SDK drops the handler:
+    /// the link the operator asked for still starts.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_goes_on_when_who_asked_gives_up() {
+        let n = starts_at_a_time() + 1;
+        let ids: Vec<String> = (0..n).map(|i| format!("l{i}")).collect();
+        let defs = ids.iter().map(|id| def(id, "slow", 1)).collect();
+        let b = attached("slow-given-up", defs).await;
+        let queued = {
+            let s = b.at.embedded.state();
+            ids.into_iter().find(|i| s.queued.contains(i)).unwrap()
+        };
+        let (admin, id) = (b.admin(), queued.clone());
+        let asked = tokio::spawn(async move { admin.start_link(&id, "t").await });
+        b.until("the start is under way", |b| {
+            b.at.embedded.state().starting.contains(&queued)
+        })
+        .await;
+        asked.abort();
+        assert!(asked.await.unwrap_err().is_cancelled());
+        b.gate.go.add_permits(n);
+        b.until("all are up", |b| b.up() == n).await;
+        assert!(b.at.embedded.state().links.contains_key(&queued));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// An edit stops its link and starts it with the new params. Who asked gives up while the
+    /// stop waits for the start under way: the link runs with the new params all the same.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_edit_starts_its_link_again_when_who_asked_gives_up() {
+        let b = attached("slow-edit", vec![def("z", "slow", 1)]).await;
+        let new = def("z", "slow", 2);
+        b.ctl
+            .apply(Op::Update {
+                id: new.id,
+                mode: new.mode,
+                params: new.params,
+            })
+            .unwrap();
+        let admin = b.admin();
+        let asked = tokio::spawn(async move { admin.restart_link("z", "t").await });
+        b.until("the stop is asked", |b| {
+            b.at.embedded.state().unwanted.contains("z")
+        })
+        .await;
+        asked.abort();
+        assert!(asked.await.unwrap_err().is_cancelled());
+        b.gate.go.add_permits(2);
+        b.until("it runs again", |b| {
+            b.up() == 1 && b.at.embedded.state().links.contains_key("z")
+        })
+        .await;
+        let two = Value::Map([("n".to_owned(), Value::UInt(2))].into());
+        assert_eq!(b.asked().last(), Some(&two));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_queued_link_starts_as_the_registry_has_it_then() {
         // more links than start at a time: the last ones wait for their turn

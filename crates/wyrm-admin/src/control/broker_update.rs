@@ -2027,7 +2027,10 @@ async fn healthy(ctl: &Control, session: &Session, u: &UpdateFile) -> Result<(),
     let missing: Vec<&String> = u
         .links
         .iter()
-        .filter(|id| reg.links.contains_key(*id) && !live.contains(*id))
+        // a link an operator stopped during the trial is not expected back
+        .filter(|id| {
+            reg.links.contains_key(*id) && !reg.stopped.contains(*id) && !live.contains(*id)
+        })
         .collect();
     if !missing.is_empty() {
         return Err(Unhealthy::Links {

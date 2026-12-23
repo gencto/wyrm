@@ -50,6 +50,9 @@ const PREFIX: &str = "studio_";
 /// The tool that answers whatever Studio's state is.
 const STATUS: &str = "studio_status";
 const CONNECT: Duration = Duration::from_secs(3);
+/// For Studio's whole proof. It is an answer from memory, so a listener that takes the connection
+/// and says nothing is not Studio, and must not hold the list of every tool for [`ANSWER`].
+const PROVE: Duration = Duration::from_secs(5);
 /// Studio gives a call 60 s.
 const ANSWER: Duration = Duration::from_secs(75);
 /// The largest request Studio takes.
@@ -300,6 +303,13 @@ impl Studio {
     /// A connection to Studio. Whoever listens there gets a nonce and the client's name, which
     /// are no secrets, and has to answer with what only Studio can say.
     async fn proven(&self) -> Result<SendRequest<Full<Bytes>>, StudioError> {
+        let port = self.at.port;
+        tokio::time::timeout(PROVE, self.prove())
+            .await
+            .unwrap_or(Err(StudioError::NotProven { port }))
+    }
+
+    async fn prove(&self) -> Result<SendRequest<Full<Bytes>>, StudioError> {
         let broken = |e: hyper::Error| StudioError::Broken(e.to_string());
         let port = self.at.port;
         let away = |source| StudioError::Away { port, source };

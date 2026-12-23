@@ -4,7 +4,8 @@
     python3 packaging/claude-desktop/check.py dist/claude-desktop/wyrm-mcp-0.4.3-linux-x64.mcpb
 
 The settings name a gateway nobody listens on: the server logs in at the first tool call, so it
-starts and lists its tools without one.
+starts and lists its tools without one. A second start has the Studio settings filled in, with
+no Studio there: the broker's tools stay, and `studio_status` is beside them to say so.
 """
 
 import json
@@ -16,13 +17,17 @@ import tempfile
 import zipfile
 
 
-def ask(server: pathlib.Path) -> list[dict]:
+STUDIO = {"WYRM_STUDIO": "http://127.0.0.1:9/mcp", "WYRM_STUDIO_TOKEN": "unused"}
+
+
+def ask(server: pathlib.Path, more: dict[str, str]) -> list[dict]:
     env = dict(
         os.environ,
         WYR_GATEWAY="http://127.0.0.1:9",
         WYR_GATEWAY_USER="nobody",
         WYR_GATEWAY_PASSWORD="unused",
-        RUST_LOG="warn",
+        RUST_LOG="error",
+        **more,
     )
     info = {"name": "check", "version": "0"}
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": info}
@@ -57,12 +62,16 @@ def main() -> None:
         manifest = json.loads(pathlib.Path(d, "manifest.json").read_text(encoding="utf-8"))
         server = next(pathlib.Path(d, "server").iterdir())
         server.chmod(0o755)
-        tools = ask(server)
+        tools = ask(server, {})
+        with_studio = ask(server, STUDIO)
     served = sorted(t["name"] for t in tools)
     listed = sorted(t["name"] for t in manifest["tools"])
     if served != listed:
         sys.exit(f"the server has {served}, the manifest {listed}")
-    if bare := [t["name"] for t in tools if not t.get("title")]:
+    beside = sorted(t["name"] for t in with_studio)
+    if beside != sorted([*listed, "studio_status"]):
+        sys.exit(f"with the Studio settings filled in the server has {beside}")
+    if bare := [t["name"] for t in [*tools, *with_studio] if not t.get("title")]:
         sys.exit(f"no title: {bare}")
     print(f"{sys.argv[1]}: {len(tools)} tools")
 

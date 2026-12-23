@@ -601,8 +601,7 @@ impl Admin {
                     .record(sub, AuditOp::HotStart, &l.id, Status::Ok, &def.version);
                 continue;
             }
-            let _ = self.stop_link(&l.id, sub).await;
-            if let Err(e) = self.resume_link(&l.id, sub).await {
+            if let Err(e) = self.restart_link(&l.id, sub).await {
                 self.ctl.record(
                     sub,
                     AuditOp::Start,

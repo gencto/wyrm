@@ -291,7 +291,7 @@ The progress map has an additional field (an older reader passes over it; withou
 
 `dataflows/~act/validate {def}` runs these steps and deploys nothing. It answers `{ok: false, error}` or, since 0.2.52, `{ok: true, blocks, targets, sources}`: `blocks` = the nodes at the top level of `def` (an instance of a custom block is one); `targets` = `[{key, level}]`, every command target once with the level its proof needs (`write` | `config`); `sources` = every key expression the flow reads: static keys, the `key_scope` of a key that comes from a port, `<key>/*` where a node lists children. Targets and sources are those of the compiled definition, so custom blocks, the model of a `repeat` and every copy of `each` are in them. A reader takes an answer without these fields as "not known".
 
-A deploy proof (ADR 0008) with the claim `args` (since 0.2.52) proves one definition only: `args` is the SHA-256 of the canonical CBOR of `def`, and the engine refuses the proof (`permission_denied`) for another. A proof without `args` is taken as before.
+A deploy proof (ADR 0008) with the claim `args` (since 0.2.52) proves one definition only: `args` is the SHA-256 of the byte `0xff`, the text `wyrm-flow-proof/1`, a line feed (`0x0a`) and then the canonical CBOR of `def` (no CBOR value begins with `0xff`, so the hash of a command's body is never a proof's binding), and the engine refuses the proof (`permission_denied`) for another. A proof without `args` is taken as before.
 
 An error → `dataflows/<id>/~val = {state: 2 (error), error: "<path>: <msg>"}`; the old version keeps running.
 

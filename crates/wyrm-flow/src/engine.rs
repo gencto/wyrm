@@ -1273,6 +1273,25 @@ fn flow_from_above_may(path: &str, action: &str, who: &Caller) -> Result<(), Lin
     ))
 }
 
+/// The key of an agent link reads the flows of its prefixes (ADR 0049, amendment 3). On the
+/// engine itself it runs the two actions a proposal needs and no other: a prefix that holds
+/// the whole section would else reach the library (`get_block`, `list_blocks`) and `preview`,
+/// which runs a draft in this engine. The signer says who calls, as for a flow from above.
+fn agent_may(path: &str, action: &str, who: &Caller) -> Result<(), LinkError> {
+    use wyrm_link_sdk::agent::{EngineAction, SUBJECT_PREFIX};
+    let agent = who
+        .signer
+        .as_ref()
+        .is_some_and(|signer| signer.bound_to(SUBJECT_PREFIX));
+    if !agent || !path.is_empty() || EngineAction::from_name(action).is_some() {
+        return Ok(());
+    }
+    Err(LinkError::new(
+        Status::PermissionDenied,
+        format!("~act/{action}: an agent link checks a definition and reads the block types here"),
+    ))
+}
+
 /// The deploy of a flow by a flow of an upstream site (ADR 0075, amendment 2026-12-23). Such a
 /// caller has no `auth` and no proofs: what it may deploy is bounded by what its key is trusted
 /// for here, `config` on this site's `sys`, `downstream`, `storage` and `dataflows`, and only
@@ -1316,7 +1335,7 @@ fn stays_on_its_site(def: &FlowDef, site: &str) -> Result<(), String> {
         format!("wy/{site}/storage/"),
     ];
     for t in targets(def, site) {
-        if !sections.iter().any(|s| t.starts_with(s)) || t.contains(['*', '$']) {
+        if !own_target(&t, site) {
             return Err(refused(format!(
                 "{t}: a flow deployed by a flow of an upstream site commands exact keys under \
                  {} or {} only (ADR 0075)",
@@ -1495,6 +1514,26 @@ impl wyrm_client::TokenSource for FlowTokens {
     fn token(&self, key: &str) -> Option<Vec<u8>> {
         self.0.get(site_of(key)?)?.token(key)
     }
+}
+
+/// Whether `t` is a command target a flow may have on its own site: `<node>/~set` or
+/// `<node>/~act/<action>` of an exact node key under `downstream` or `storage`. One rule for
+/// the engine's proofs and for whoever signs them (the gateway, ADR 0049 amendment 3): a proof
+/// is a token whose grant is its target, so a target with a wildcard would be a grant on every
+/// key it matches.
+pub fn own_target(t: &str, site: &str) -> bool {
+    let Some((node, suffix)) = wyrm_core::keyspace::split_suffix(t) else {
+        return false;
+    };
+    let action = match suffix.strip_prefix("~act/") {
+        Some(a) => wyrm_core::keyspace::validate_segment(a).is_ok(),
+        None => suffix == wyrm_core::keyspace::SUFFIX_SET,
+    };
+    let below = |section: &str| {
+        node.strip_prefix(&format!("wy/{site}/{section}/"))
+            .is_some_and(|path| wyrm_core::keyspace::validate_path(path).is_ok())
+    };
+    action && (below("downstream") || below("storage"))
 }
 
 fn targets(def: &FlowDef, site: &str) -> Vec<String> {
@@ -1906,8 +1945,7 @@ fn proves_targets(
     let unique: std::collections::BTreeSet<String> = targets(&def, site).into_iter().collect();
     for t in unique {
         let below = site_of(&t).filter(|d| *d != site);
-        if below.is_none() && (!sections.iter().any(|s| t.starts_with(s)) || t.contains(['*', '$']))
-        {
+        if below.is_none() && !own_target(&t, site) {
             return Err(LinkError::invalid_parameter(format!(
                 "{t}: command targets must be exact keys under {} or {}",
                 sections[0], sections[1]
@@ -2525,6 +2563,7 @@ impl Link for Engine {
         out: ReplySink,
     ) -> wyrm_link_sdk::Result<()> {
         flow_from_above_may(path, action, who)?;
+        agent_may(path, action, who)?;
         let call = Call {
             who,
             site: &self.site,
@@ -2967,6 +3006,39 @@ mod tests {
                 .map(|(k, t)| ((*k).to_owned(), t.clone()))
                 .collect(),
         )
+    }
+
+    /// An agent's key that holds the whole section still reaches no library and no preview.
+    #[test]
+    fn an_agent_key_runs_two_actions_of_the_engine() {
+        let key = SigningKey::from_bytes(&[9; 32]).verifying_key();
+        let trusted = wyrm_link_sdk::agent::flow_key(key, "s", "agent", &["dataflows".to_owned()]);
+        let mut agent = caller(None);
+        agent.perm = Perm::Read;
+        agent.signer = trusted.map(|k| wyrm_link_sdk::auth::Signer {
+            scopes: k.scopes.into_iter().map(|s| (s, k.cap)).collect(),
+            subjects: vec![k.subject],
+        });
+        assert!(agent.signer.is_some());
+        for a in ["validate", "node_types"] {
+            agent_may("", a, &agent).unwrap();
+        }
+        for a in [
+            "preview",
+            "get_block",
+            "list_blocks",
+            "put_block",
+            "deploy",
+            "put_artifact",
+        ] {
+            let e = agent_may("", a, &agent).unwrap_err();
+            assert_eq!(e.status, Status::PermissionDenied, "{a}");
+        }
+        // a flow of its prefixes is read as its level says
+        agent_may("f", "ports", &agent).unwrap();
+        // and nobody else is held back here
+        agent_may("", "preview", &deployer_caller("user:u", false)).unwrap();
+        agent_may("", "preview", &deployer_caller("user:u@top", true)).unwrap();
     }
 
     fn deployer_caller(sub: &str, from_above: bool) -> Caller {

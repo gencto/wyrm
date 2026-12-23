@@ -16,6 +16,9 @@ wyrm_core::name_enum! {
     }
 }
 
+/// What the subject of every agent link begins with (`ai:<link>`).
+pub const SUBJECT_PREFIX: &str = "ai:";
+
 /// A prefix of `allowed_prefixes` (a full key, or one relative to the site) as a full key;
 /// `None` for a blank one, one of another site and one that is no plain node key.
 fn full_prefix(site: &str, prefix: &str) -> Option<String> {
@@ -39,7 +42,9 @@ fn full_prefix(site: &str, prefix: &str) -> Option<String> {
 /// What an agent with `allowed_prefixes` reads of the site's flows: each scope is a key and
 /// all below it. A prefix that holds `dataflows` gives the whole section; else each prefix
 /// inside it, with the two engine actions a proposal needs (`validate`, `node_types`). Empty:
-/// no prefix reaches a flow, and the agent reads nothing there.
+/// no prefix reaches a flow, and the agent reads nothing there. A scope is a key and all below
+/// it, so the whole section holds the engine's other actions too: the engine itself refuses
+/// those to an agent's key (`wyrm_flow`, `agent_may`).
 pub fn flow_scopes(site: &str, allowed_prefixes: &[String]) -> Vec<String> {
     let site_root = format!("wy/{site}");
     let flows = format!("{site_root}/dataflows");
@@ -77,7 +82,7 @@ pub fn flow_key(
         key,
         cap: Perm::Read,
         scopes,
-        subject: Subject::Is(format!("ai:{link}")),
+        subject: Subject::Is(format!("{SUBJECT_PREFIX}{link}")),
     })
 }
 

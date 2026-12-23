@@ -211,13 +211,23 @@ pub fn deploy_args(def: Value, proofs: &BTreeMap<String, Vec<u8>>) -> Value {
     Value::Map(m)
 }
 
-/// The SHA-256 a proof of a deploy may be bound to (claim `args`, spec 06 0.2.52): the
-/// arguments of a deploy of `def` without its proofs. A proof bound so is good for this
-/// definition only, and the target refuses it as a command: the body of a command hashes to
-/// something else.
+/// What the hash of a proof's binding begins with. No body of a command begins so (`0xff` is
+/// no start of a CBOR value), so the SHA-256 of a command's body is never a proof's binding,
+/// whatever arguments the action takes.
+const PROOF_DOMAIN: &[u8] = b"\xffwyrm-flow-proof/1\n";
+
+/// The bytes whose SHA-256 a proof of a deploy may be bound to (claim `args`, spec 06 0.2.52):
+/// [`PROOF_DOMAIN`] and then the canonical CBOR of `def`.
+pub fn proof_bytes(def: &Value) -> Vec<u8> {
+    let mut bytes = PROOF_DOMAIN.to_vec();
+    bytes.extend(wyrm_core::codec::value_to_vec(def));
+    bytes
+}
+
+/// The binding of a proof of a deploy of `def`: the SHA-256 of [`proof_bytes`]. A proof bound
+/// so is good for this definition only, and its target refuses it as a command.
 pub fn proof_binding(def: &Value) -> [u8; 32] {
-    let body = deploy_args(def.clone(), &BTreeMap::new());
-    wyrm_core::hex::sha256(wyrm_core::codec::value_to_vec(&body))
+    wyrm_core::hex::sha256(proof_bytes(def))
 }
 
 fn suffixed(node: &str, suffix: &str) -> String {

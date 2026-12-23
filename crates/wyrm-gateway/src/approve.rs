@@ -35,7 +35,10 @@
 //!    `dataflows` and nothing else, always at `config`. What the flow is, commands and reads
 //!    is counted here from the definition itself, as the engine runs it; a step whose
 //!    `proposal` tells the person anything else (another target, one twice, another source,
-//!    another version) is refused, and so is one with a target on another site. Only
+//!    another version) is refused, and so is one with a target that is not an exact key of
+//!    this site's `downstream` or `storage` (`wyrm_flow::own_target`: a proof is a token for
+//!    its target, and a pattern there would be a grant on every key it matches). An `invoke`
+//!    step never deploys, rolls back or changes the library or the artifacts. Only
 //!    `restores` and the hash of `base` are the link's word. The user must reach every target at the level
 //!    the engine asks for (rule 4 names the target that is missing). The link gets, beside
 //!    the token of the deploy, `proofs {"<n>": {<target>: token}}`: the user's proof for each
@@ -226,6 +229,28 @@ pub fn plan_hash(plan: &[Value]) -> Option<String> {
     Some(wyrm_core::hex::sha256_hex(&bytes))
 }
 
+/// Does `action` on `node` put a definition, a block of the library or an artifact in place
+/// on this site's flows? As an `invoke` step it would show the person no flow and carry no
+/// proofs (rule 7), so only a deploy step does it; the library and the artifacts are not an
+/// assistant's to change.
+fn places_a_flow(node: &str, action: &str, site: &str) -> bool {
+    let root = format!("wy/{site}/dataflows");
+    if node == root {
+        return Places::from_name(action).is_some();
+    }
+    action == "rollback" && node.strip_prefix(&root).is_some_and(|r| r.starts_with('/'))
+}
+
+wyrm_core::name_enum! {
+    /// The actions of the flow engine itself that put something in place.
+    enum Places as "placing action" {
+        Deploy => "deploy",
+        PutBlock => "put_block",
+        RemoveBlock => "remove_block",
+        PutArtifact => "put_artifact",
+    }
+}
+
 impl Request {
     /// The request of a step in the `wyrm-agent run` format: `{set: <node>, value}` or
     /// `{invoke: <node>, action, args}`. The node must be a plain node key of `site` (no
@@ -237,6 +262,9 @@ impl Request {
             Does::Invoke { node, action, args } => {
                 let action = action.ok_or("no action")?;
                 wyrm_core::keyspace::validate_segment(&action).map_err(|_| "a bad action name")?;
+                if places_a_flow(&node, &action, site) {
+                    return Err("a definition is put in place by a deploy step, which shows it");
+                }
                 let body = wyrm_client::invoke_payload(&args);
                 (node, format!("~act/{action}"), body)
             }
@@ -282,12 +310,13 @@ impl Request {
         let Ok(reach) = wyrm_flow::reach(&def, site) else {
             return Err("its definition does not read");
         };
+        // a proof is a token whose grant is the target: an exact key, by the engine's own rule
         if reach
             .targets
             .keys()
-            .any(|k| !k.starts_with(&format!("wy/{site}/")))
+            .any(|k| !wyrm_flow::own_target(k, site))
         {
-            return Err("its flow commands another site");
+            return Err("its flow commands what is no exact key of this site's links or storage");
         }
         if !told(shown, &reach) {
             return Err("its proposal is not what its definition is");
@@ -849,13 +878,63 @@ mod tests {
             (deploy(FLOWS, "config", &shown, A), "proposal is not"),
             (
                 deploy(FLOWS, "config", &shown, "wy/t/sys/links"),
-                "another site",
+                "no exact key",
             ),
         ] {
             let e = Plan::parse(&record("awaiting_approval", vec![step]), "s").unwrap_err();
             assert_eq!(e.status, Status::InternalError);
             assert!(e.message.contains(want), "{want}: {}", e.message);
         }
+    }
+
+    /// A proof is a token for its target. A card that honestly lists a pattern, a key of `sys`
+    /// or a suffix is refused all the same: such a token would reach more than one command.
+    #[test]
+    fn a_proof_is_signed_for_an_exact_key_of_the_links_or_the_storage_only() {
+        let parse = |path: &str| {
+            let target = format!("{path}/~act/go");
+            let step = deploy(FLOWS, "config", &[(target.as_str(), "write")], path);
+            Plan::parse(&record("awaiting_approval", vec![step]), "s")
+        };
+        assert!(parse(B).is_ok());
+        assert!(parse("wy/s/storage/a/b").is_ok());
+        for path in [
+            "wy/s/**",
+            "wy/s/downstream/**",
+            "wy/s/downstream/m/*",
+            "wy/s/downstream/m/$*",
+            "wy/s/downstream/m//b",
+            "wy/s/downstream/m/b/~act/x",
+            "wy/s/downstream",
+            "wy/s/sys/links",
+            "wy/s/dataflows/f",
+            "wy/t/downstream/m/b",
+        ] {
+            let e = parse(path).err().unwrap();
+            assert!(e.message.contains("no exact key"), "{path}: {}", e.message);
+        }
+    }
+
+    /// A definition, a block or an artifact is not put in place by an `invoke` step: it would
+    /// show no flow and carry no proofs.
+    #[test]
+    fn an_invoke_step_puts_no_flow_in_place() {
+        let parse = |node: &str, action: &str| {
+            let step = invoke(1, node, action, "config");
+            Plan::parse(&record("awaiting_approval", vec![step]), "s")
+        };
+        for (node, action) in [
+            (FLOWS, "deploy"),
+            (FLOWS, "put_block"),
+            (FLOWS, "remove_block"),
+            (FLOWS, "put_artifact"),
+            ("wy/s/dataflows/f", "rollback"),
+        ] {
+            let e = parse(node, action).err().unwrap();
+            assert!(e.message.contains("by a deploy step"), "{}", e.message);
+        }
+        assert!(parse("wy/s/dataflows/f", "stop").is_ok());
+        assert!(parse(B, "deploy").is_ok());
     }
 
     /// The card says what the definition is, each part of it, or nothing is signed.

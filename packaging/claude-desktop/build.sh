@@ -29,8 +29,9 @@ case "$(uname -s)" in
   *) echo "unknown OS $(uname -s)" >&2; exit 1 ;;
 esac
 
-# Only what the connector needs: stdio and the gateway client (no HTTP transport).
-build=(cargo build --locked --release -p wyrm-mcp --no-default-features --features gateway)
+# Only what the connector needs: stdio, the gateway client and the way to Studio, which the
+# settings `studio_url` and `studio_token` of the manifest turn on (no HTTP transport).
+build=(cargo build --locked --release -p wyrm-mcp --no-default-features --features "gateway studio")
 
 if [[ $universal == 1 ]]; then
   [[ $platform == darwin ]] || { echo "--universal is for macOS" >&2; exit 1; }

@@ -292,8 +292,7 @@ impl Admin {
             // allowed_prefixes scope its key in every link's trust list
             self.ctl.schedule_reload(Rebuild::AgentKey, id);
         } else if def.mode != Mode::External {
-            self.stop_link(id, sub).await?;
-            self.resume_link(id, sub).await?;
+            self.restart_link(id, sub).await?;
         }
         Ok(Some(Value::UInt(rev.into())))
     }
@@ -381,34 +380,36 @@ impl Admin {
             .ok_or_else(|| LinkError::not_found(id.to_owned()))
     }
 
+    fn lifecycle(&self) -> Lifecycle {
+        Lifecycle {
+            ctl: self.ctl.clone(),
+            embedded: self.embedded.clone(),
+            ctx: self.ctx.clone(),
+        }
+    }
+
     pub(super) async fn start_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
-        let def = self.def(id)?;
-        if let Some(why) = self.ctl.link_hold(id) {
-            return Err(LinkError::invalid_parameter(why));
-        }
-        match def.mode {
-            Mode::Embedded => self.embedded.start(&self.ctl, &self.ctx, &def).await?,
-            Mode::Process => {
-                let spec = self
-                    .ctl
-                    .proc_spec_off(&def)
-                    .await
-                    .ok_or_else(|| LinkError::not_supported("no tls listener"))?;
-                self.ctl.supervisor.start(spec);
-            }
-            Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
-        }
-        self.ctl.record(sub, AuditOp::Start, id, Status::Ok, "");
-        Ok(())
+        let (l, id, sub) = (self.lifecycle(), id.to_owned(), sub.to_owned());
+        to_the_end(async move { l.start(&id, &sub).await }).await
     }
 
     /// Start a link again after a step that stopped it (an edit, an update of its package, a
     /// restore), unless an operator had stopped it: it stays stopped until `start`.
     pub(super) async fn resume_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
-        if self.ctl.registry().stopped.contains(id) {
-            return Ok(());
-        }
-        self.start_link(id, sub).await
+        let (l, id, sub) = (self.lifecycle(), id.to_owned(), sub.to_owned());
+        to_the_end(async move { l.resume(&id, &sub).await }).await
+    }
+
+    /// Stop the link and start it again as [`resume_link`](Self::resume_link) does, as one
+    /// piece of work: who asked for an edit may stop waiting while the link stops, and it
+    /// starts again all the same.
+    pub(super) async fn restart_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        let (l, id, sub) = (self.lifecycle(), id.to_owned(), sub.to_owned());
+        to_the_end(async move {
+            l.stop(&id, &sub).await?;
+            l.resume(&id, &sub).await
+        })
+        .await
     }
 
     /// Keep whether an operator stopped the link (`start` and `stop` only).
@@ -425,14 +426,8 @@ impl Admin {
     }
 
     pub(super) async fn stop_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
-        let def = self.def(id)?;
-        match def.mode {
-            Mode::Embedded => self.embedded.stop(id).await,
-            Mode::Process => self.ctl.supervisor.stop(id).await,
-            Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
-        }
-        self.ctl.record(sub, AuditOp::Stop, id, Status::Ok, "");
-        Ok(())
+        let (l, id, sub) = (self.lifecycle(), id.to_owned(), sub.to_owned());
+        to_the_end(async move { l.stop(&id, &sub).await }).await
     }
 
     pub(super) async fn remove(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
@@ -647,8 +642,8 @@ impl Admin {
         if def.mode != Mode::Process || self.ctl.supervisor.state(id).is_none() {
             return Ok(());
         }
-        self.stop_link(id, sub).await?;
-        if let Err(e) = self.start_link(id, sub).await {
+        // it runs, so no operator stopped it: `restart_link` starts it
+        if let Err(e) = self.restart_link(id, sub).await {
             self.ctl.schedule_reload(Rebuild::Grants, id);
             return Err(e);
         }
@@ -678,8 +673,7 @@ impl Admin {
             }
             Mode::Process => {
                 if self.ctl.supervisor.state(id).is_some() {
-                    self.stop_link(id, sub).await?;
-                    self.start_link(id, sub).await?;
+                    self.restart_link(id, sub).await?;
                 }
             }
             Mode::External => {}
@@ -775,4 +769,77 @@ mod tests {
         assert_eq!(bound, [entry(&keys[1], Some("link:rec"))]);
         assert_eq!(prefixed, [entry(&keys[2], Some("flow:"))]);
     }
+}
+
+/// What starts and stops a link. It holds nothing of the responder, so its work runs in a task
+/// of its own ([`to_the_end`]).
+#[derive(Clone)]
+struct Lifecycle {
+    ctl: Arc<Control>,
+    embedded: Running,
+    ctx: LinkCtx,
+}
+
+impl Lifecycle {
+    fn def(&self, id: &str) -> wyrm_link_sdk::Result<LinkDef> {
+        self.ctl
+            .registry()
+            .links
+            .get(id)
+            .cloned()
+            .ok_or_else(|| LinkError::not_found(id.to_owned()))
+    }
+
+    async fn start(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        let def = self.def(id)?;
+        if let Some(why) = self.ctl.link_hold(id) {
+            return Err(LinkError::invalid_parameter(why));
+        }
+        match def.mode {
+            Mode::Embedded => self.embedded.start(&self.ctl, &self.ctx, &def).await?,
+            Mode::Process => {
+                let spec = self
+                    .ctl
+                    .proc_spec_off(&def)
+                    .await
+                    .ok_or_else(|| LinkError::not_supported("no tls listener"))?;
+                self.ctl.supervisor.start(spec);
+            }
+            Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
+        }
+        self.ctl.record(sub, AuditOp::Start, id, Status::Ok, "");
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        if self.ctl.registry().stopped.contains(id) {
+            return Ok(());
+        }
+        self.start(id, sub).await
+    }
+
+    async fn stop(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        let def = self.def(id)?;
+        match def.mode {
+            Mode::Embedded => self.embedded.stop(id).await,
+            Mode::Process => self.ctl.supervisor.stop(id).await,
+            Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
+        }
+        self.ctl.record(sub, AuditOp::Stop, id, Status::Ok, "");
+        Ok(())
+    }
+}
+
+/// Run `work` to its end in a task of its own, and wait for it. Who asked may stop waiting: the
+/// time of an action ends and the SDK drops its handler. A start cut half way would leave a
+/// link that is wanted neither waiting nor running, a stop cut half way a link half stopped,
+/// and an edit that had stopped its link would not start it again.
+async fn to_the_end<T: Send + 'static>(
+    work: impl std::future::Future<Output = wyrm_link_sdk::Result<T>> + Send + 'static,
+) -> wyrm_link_sdk::Result<T> {
+    tokio::spawn(work).await.unwrap_or_else(|e| {
+        Err(LinkError::internal(format!(
+            "the work on the link ended: {e}"
+        )))
+    })
 }

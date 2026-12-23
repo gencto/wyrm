@@ -331,6 +331,26 @@ async fn a_listener_that_is_not_studio_gets_no_token_and_is_not_believed() {
     }
 }
 
+/// A program that has the port, takes the connection and says nothing: the broker's tools are
+/// listed without the wait of a tool call.
+#[tokio::test]
+async fn a_listener_that_says_nothing_does_not_hold_the_list() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            held.push(listener.accept().await.unwrap());
+        }
+    });
+    let (c, _) = connect(Broker, port, TOKEN).await;
+    let listed = tokio::time::timeout(Duration::from_secs(20), names(&c)).await;
+    assert_eq!(listed.unwrap(), ["node_set", "studio_status"]);
+    let said = tokio::time::timeout(Duration::from_secs(20), call(&c, "studio_status")).await;
+    let (text, failed) = said.unwrap();
+    assert!(failed && text.contains("did not prove"), "{text}");
+}
+
 /// `wyrm-mcp` as a client starts it: the tools it lists and what `studio_open` says.
 async fn program(args: &[&str], env: &[(&str, &str)]) -> (Vec<String>, Json) {
     let mut p = tokio::process::Command::new(env!("CARGO_BIN_EXE_wyrm-mcp"))

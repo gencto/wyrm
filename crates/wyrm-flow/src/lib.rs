@@ -34,6 +34,8 @@ pub mod trigger;
 pub mod watch;
 
 pub use artifacts::ArtifactError;
-pub use engine::{command_targets, reach, Below, Engine, EngineStart, FlowHost, HostError, Reach};
+pub use engine::{
+    command_targets, own_target, reach, Below, Engine, EngineStart, FlowHost, HostError, Reach,
+};
 pub use nodes::ConfigError;
 pub use readers::QueryError;

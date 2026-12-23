@@ -116,6 +116,22 @@ fn memory_limit_traps() {
     );
 }
 
+/// Links of one package start together: the component is compiled once.
+#[test]
+fn loads_of_one_component_at_a_time_compile_it_once() {
+    let host = Host::new().unwrap();
+    let bytes = guests::add(7);
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| host.load::<NodeWorld>(&bytes).map(|_| ()).unwrap());
+        }
+    });
+    assert_eq!(host.compiles(), 1);
+    // another component has a turn of its own
+    host.load::<NodeWorld>(&guests::add(8)).unwrap();
+    assert_eq!(host.compiles(), 2);
+}
+
 #[test]
 fn hot_reload_swaps_behavior_and_keeps_state() {
     let host = Host::new().unwrap();
