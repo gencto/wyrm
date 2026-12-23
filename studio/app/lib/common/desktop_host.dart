@@ -1,15 +1,13 @@
-import 'dart:convert';
-
 import 'package:async_redux/async_redux.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/views/actions/open_view_page_action.dart';
+import 'package:business/wyrm/decode/studio_contract.dart';
 import 'package:business/wyrm/mcp/studio_host.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:localization/localization.dart';
-import 'package:models/json_value.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
@@ -39,22 +37,14 @@ final class DesktopHost implements StudioHost {
   @override
   Future<StudioContract> contract() async {
     Future<String> text(String name) => rootBundle.loadString('$_assets/$name');
-    return StudioContract(
+    return studioContractOf(
       rules: await text('rules.md'),
-      draftSchema: _map(jsonDecode(await text('draft.schema.json'))),
-      parts: {
-        for (final MapEntry(:key, :value) in wyrmCatalogSchemas().entries)
-          key: _map(value),
-      },
+      draftSchema: await text('draft.schema.json'),
+      parts: wyrmCatalogSchemas(),
       // the bridge of artifacts (ADR 0058) joins here as `bridge`
       texts: {'example': await text('example.a2ui.jsonl')},
     );
   }
-
-  static JsonMap _map(Object? json) => switch (JsonValue.of(json)) {
-    final JsonMap m => m,
-    _ => throw const FormatException('a schema is a map'),
-  };
 
   @override
   StudioScreen get screen => switch (appRouter.current.name) {
@@ -105,9 +95,8 @@ final class DesktopHost implements StudioHost {
           _store.dispatchSync(OpenViewPageAction(page, root: true));
         }
       case FlowPlace(:final id):
-        _store
-          ..dispatchSync(GoAction.workspace(.flows))
-          ..dispatchSync(GoAction.push(FlowEditorRoute(id: id)));
+        _store.dispatchSync(GoAction.workspace(.flows));
+        await _store.dispatchAndWait(GoAction.push(FlowEditorRoute(id: id)));
     }
   }
 

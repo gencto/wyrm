@@ -269,6 +269,7 @@ import 'sign_in_admin/actions/test_sign_in_method_action.dart';
 import 'site/actions/retrieve_sites_action.dart';
 import 'sso_attempt/actions/finish_sso_action.dart';
 import 'sso_attempt/actions/start_sso_action.dart';
+import 'studio_mcp/actions/add_mcp_client_action.dart';
 import 'system/actions/clear_conns_action.dart';
 import 'system/actions/put_profile_action.dart';
 import 'system/actions/remove_profile_action.dart';
@@ -383,6 +384,9 @@ mixin NothingInFlight on Selectors {
 extension WaitingFor on Waiting {
   /// The views lab reads its catalog and samples.
   bool get viewsLab => on<OpenViewsLabAction>();
+
+  /// A client of Studio's MCP server is being added.
+  bool get addMcpClient => on<AddMcpClientAction>();
 
   /// An action of a view runs (`wyrm.set`, `wyrm.invoke`).
   bool get runView => on<RunViewAction>();

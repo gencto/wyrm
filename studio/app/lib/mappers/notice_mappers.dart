@@ -4,6 +4,7 @@ import 'package:models/studio_notice.dart';
 import 'package:ui/alerts/toast_stack.dart';
 
 import 'error_mappers.dart';
+import 'studio_mcp_mappers.dart';
 import 'system_mappers.dart';
 
 // A notice as the toast stack draws it (studio-rules §3, §5): one
@@ -12,7 +13,16 @@ import 'system_mappers.dart';
 extension StudioNoticeToast on StudioNotice {
   /// The toast of a notice, in `good`, gone after 3 s: `ui` words what
   /// was copied, a plan that was saved, or a notice of System.
-  ToastVm get toast => switch ((system?.toast, kind)) {
+  ToastVm get toast => switch (setting) {
+    final change? => ToastVm.settingChanged(
+      id,
+      client: change.client,
+      setting: change.setting.ui,
+    ),
+    null => _said,
+  };
+
+  ToastVm get _said => switch ((system?.toast, kind)) {
     (final w?, _) => ToastVm.system(id: id, words: w),
     (null, NoticeKind.keyCopied) => ToastVm.copied(id, .key),
     (null, NoticeKind.keysCopied) => ToastVm.copied(id, .keys, count: count),

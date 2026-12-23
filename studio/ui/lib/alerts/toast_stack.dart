@@ -29,6 +29,7 @@ final class ToastVm extends Equatable {
     this._line = '',
     this.details = false,
     this.retry = false,
+    this.undo = false,
     this.seconds = 8,
     this._stays,
   }) : words = null,
@@ -42,6 +43,7 @@ final class ToastVm extends Equatable {
       tone = failure.kind.tone,
       details = true,
       retry = failure.offersRetry,
+      undo = false,
       seconds = 8,
       _title = '',
       _line = '',
@@ -58,6 +60,7 @@ final class ToastVm extends Equatable {
        tone = Tone.good,
        details = false,
        retry = false,
+       undo = false,
        seconds = 3,
        _stays = null,
        failure = null;
@@ -89,6 +92,19 @@ final class ToastVm extends Equatable {
     seconds: 5,
     title: S.current.rightsChanged,
     line: S.current.rightsChangedLine,
+  );
+
+  /// [client] of Studio's MCP server changed a setting (ADR 0079): a toast
+  /// in `good` for 8 s, with *Undo*.
+  factory ToastVm.settingChanged(
+    int id, {
+    required String client,
+    required SettingSaid setting,
+  }) => ToastVm(
+    id: id,
+    tone: Tone.good,
+    undo: true,
+    title: S.current.mcpSettingChanged(client, setting.text),
   );
 
   /// A task's plan was saved as the file [path], without the arguments in
@@ -154,6 +170,9 @@ final class ToastVm extends Equatable {
   /// It has a *Try again* link.
   final bool retry;
 
+  /// It has an *Undo* link.
+  final bool undo;
+
   /// How long it stays; ignored when [stays] is set.
   final int seconds;
 
@@ -174,6 +193,7 @@ final class ToastVm extends Equatable {
     words,
     details,
     retry,
+    undo,
     seconds,
     _stays,
     failure,
@@ -183,6 +203,23 @@ final class ToastVm extends Equatable {
 /// What a copy toast says was copied: a key, keys, a value, an error's
 /// details or report, the assistant's draft.
 enum Copied { key, keys, value, details, report, draft }
+
+/// A setting of Studio that a client of its MCP server may change.
+enum SettingSaid {
+  theme,
+  language,
+  density,
+  panel,
+  preview;
+
+  String get text => switch (this) {
+    theme => S.current.mcpSettingTheme,
+    language => S.current.mcpSettingLanguage,
+    density => S.current.mcpSettingDensity,
+    panel => S.current.mcpSettingPanel,
+    preview => S.current.mcpSettingPreview,
+  };
+}
 
 /// The arguments of plan step [step] a saved plan left out, by name.
 final class LeftOutVm extends Equatable {
@@ -209,6 +246,7 @@ class ToastStack extends StatelessWidget {
     this.onExpire,
     this.onDetails,
     this.onRetry,
+    this.onUndo,
     super.key,
   });
 
@@ -220,6 +258,7 @@ class ToastStack extends StatelessWidget {
   final ValueChanged<int>? onExpire;
   final ValueChanged<int>? onDetails;
   final ValueChanged<int>? onRetry;
+  final ValueChanged<int>? onUndo;
 
   /// How many are drawn at once.
   static const max = 3;
@@ -254,6 +293,7 @@ class ToastStack extends StatelessWidget {
                 onExpire: () => (onExpire ?? onDismiss)(t.id),
                 onDetails: onDetails == null ? null : () => onDetails!(t.id),
                 onRetry: onRetry == null ? null : () => onRetry!(t.id),
+                onUndo: onUndo == null ? null : () => onUndo!(t.id),
               ),
           ],
         ),
@@ -270,6 +310,7 @@ class _Toast extends StatefulWidget {
     required this.onExpire,
     required this.onDetails,
     required this.onRetry,
+    required this.onUndo,
     super.key,
   });
 
@@ -278,6 +319,7 @@ class _Toast extends StatefulWidget {
   final VoidCallback onExpire;
   final VoidCallback? onDetails;
   final VoidCallback? onRetry;
+  final VoidCallback? onUndo;
 
   @override
   State<_Toast> createState() => _ToastState();
@@ -424,6 +466,12 @@ class _ToastState extends State<_Toast> {
                               S.current.errTryAgain,
                               f,
                               ValueKey('toast-retry-${vm.id}'),
+                            ),
+                          if (widget.onUndo case final f? when vm.undo)
+                            link(
+                              S.current.mcpUndo,
+                              f,
+                              ValueKey('toast-undo-${vm.id}'),
                             ),
                           Expanded(
                             child: Text(

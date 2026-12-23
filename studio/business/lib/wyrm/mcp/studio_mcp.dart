@@ -56,6 +56,9 @@ final class StudioMcp {
   /// Where it listens when the port is free.
   static const usualPort = 8481;
 
+  /// Where a client connects to while it listens on [port].
+  static String addressOf(int port) => 'http://127.0.0.1:$port/mcp';
+
   /// The path of the server.
   static const path = '/mcp';
 

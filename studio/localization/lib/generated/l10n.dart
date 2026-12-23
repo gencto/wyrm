@@ -28145,6 +28145,241 @@ class S {
       args: [name, setting],
     );
   }
+
+  /// `Only programs of this computer reach it, each with a token of its own.`
+  String get mcpOnNote {
+    return Intl.message(
+      'Only programs of this computer reach it, each with a token of its own.',
+      name: 'mcpOnNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No port could be opened on this computer.`
+  String get mcpFault {
+    return Intl.message(
+      'No port could be opened on this computer.',
+      name: 'mcpFault',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `At most {count} clients. Remove one to add another.`
+  String mcpMost(int count) {
+    return Intl.message(
+      'At most $count clients. Remove one to add another.',
+      name: 'mcpMost',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Run it in a terminal. Claude Code keeps the token in its own configuration and sends it in a header.`
+  String get mcpCommandNote {
+    return Intl.message(
+      'Run it in a terminal. Claude Code keeps the token in its own configuration and sends it in a header.',
+      name: 'mcpCommandNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Token for Claude Desktop`
+  String get mcpDesktop {
+    return Intl.message(
+      'Token for Claude Desktop',
+      name: 'mcpDesktop',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `In Claude Desktop open Settings › Extensions › WYRM and put {address} and this token in the two Studio fields.`
+  String mcpDesktopNote(String address) {
+    return Intl.message(
+      'In Claude Desktop open Settings › Extensions › WYRM and put $address and this token in the two Studio fields.',
+      name: 'mcpDesktopNote',
+      desc: '',
+      args: [address],
+    );
+  }
+
+  /// `I have copied it`
+  String get mcpTokenDone {
+    return Intl.message(
+      'I have copied it',
+      name: 'mcpTokenDone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{name} stops working at once, and its token cannot be used again.`
+  String mcpRemoveAsk(String name) {
+    return Intl.message(
+      '$name stops working at once, and its token cannot be used again.',
+      name: 'mcpRemoveAsk',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `No call since Studio started.`
+  String get mcpNoCalls {
+    return Intl.message(
+      'No call since Studio started.',
+      name: 'mcpNoCalls',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `answered`
+  String get mcpAnswered {
+    return Intl.message('answered', name: 'mcpAnswered', desc: '', args: []);
+  }
+
+  /// `refused: Studio was locked`
+  String get mcpRefusedLocked {
+    return Intl.message(
+      'refused: Studio was locked',
+      name: 'mcpRefusedLocked',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: nobody was logged in`
+  String get mcpRefusedLoggedOut {
+    return Intl.message(
+      'refused: nobody was logged in',
+      name: 'mcpRefusedLoggedOut',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: not allowed`
+  String get mcpRefusedNotAllowed {
+    return Intl.message(
+      'refused: not allowed',
+      name: 'mcpRefusedNotAllowed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: not found`
+  String get mcpRefusedNotFound {
+    return Intl.message(
+      'refused: not found',
+      name: 'mcpRefusedNotFound',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: too big`
+  String get mcpRefusedTooBig {
+    return Intl.message(
+      'refused: too big',
+      name: 'mcpRefusedTooBig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: the document had changed`
+  String get mcpRefusedStale {
+    return Intl.message(
+      'refused: the document had changed',
+      name: 'mcpRefusedStale',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: the arguments do not read`
+  String get mcpRefusedInvalid {
+    return Intl.message(
+      'refused: the arguments do not read',
+      name: 'mcpRefusedInvalid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `refused: a dialog or unsaved changes were open`
+  String get mcpRefusedBusy {
+    return Intl.message(
+      'refused: a dialog or unsaved changes were open',
+      name: 'mcpRefusedBusy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `did not work`
+  String get mcpRefusedFailed {
+    return Intl.message(
+      'did not work',
+      name: 'mcpRefusedFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `theme`
+  String get mcpSettingTheme {
+    return Intl.message('theme', name: 'mcpSettingTheme', desc: '', args: []);
+  }
+
+  /// `language`
+  String get mcpSettingLanguage {
+    return Intl.message(
+      'language',
+      name: 'mcpSettingLanguage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `density of the views lab`
+  String get mcpSettingDensity {
+    return Intl.message(
+      'density of the views lab',
+      name: 'mcpSettingDensity',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `width of a panel`
+  String get mcpSettingPanel {
+    return Intl.message(
+      'width of a panel',
+      name: 'mcpSettingPanel',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `preview window in front`
+  String get mcpSettingPreview {
+    return Intl.message(
+      'preview window in front',
+      name: 'mcpSettingPreview',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Undo`
+  String get mcpUndo {
+    return Intl.message('Undo', name: 'mcpUndo', desc: '', args: []);
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {
