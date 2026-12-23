@@ -2,6 +2,55 @@
 
 use super::*;
 
+impl<D: Driver> Framework<D> {
+    /// What is wrong in the bootstrap params of a link, without starting it: one line per
+    /// node, `<connection>[/<device>[/<point>]]: <why>`. The link runs with such a node (it
+    /// loads as `Failed`). A tree that does not load at all is the one line that says so; the
+    /// `Err` is params that are no tree.
+    pub fn check_tree(params: &Value) -> Result<Vec<String>> {
+        let tree = Tree::from_params(params)?;
+        let wrong = check(erased::<D>(), &tree.0);
+        Ok(wrong.unwrap_or_else(|e| vec![format!("the link does not start: {}", e.message)]))
+    }
+}
+
+/// The fields of the tree's root: `poll_unsubscribed` and the connections.
+pub(super) fn root(params: &Value) -> Result<(bool, Map)> {
+    let mut top = map_of(params);
+    // Default: always poll; only an explicit `false` gates on subscribers.
+    let poll_unsubscribed = on_unless_false(&mut top, "poll_unsubscribed");
+    let conns = take(&mut top, "connections")
+        .map(|v| map_of(&v))
+        .unwrap_or_default();
+    match top.keys().next() {
+        Some(k) => Err(LinkError::invalid_parameter(format!(
+            "params.{k}: unknown field"
+        ))),
+        None => Ok((poll_unsubscribed, conns)),
+    }
+}
+
+fn check(drv: Drv, params: &Value) -> Result<Vec<String>> {
+    let mut wrong = Vec::new();
+    for (cn, cv) in root(params)?.1 {
+        let conn = load_conn(drv, &cn, &cv)?;
+        let mut note = |at: String, slot: &Slot| {
+            if let Some(e) = &slot.error {
+                wrong.push(format!("{at}: {e}"));
+            }
+        };
+        note(cn.clone(), &conn.slot);
+        for (dn, d) in &conn.devices {
+            let dev = format!("{cn}/{dn}");
+            note(dev.clone(), &d.slot);
+            for (pn, p) in &d.points {
+                note(format!("{}/{pn}", below(&dev, &p.folder)), &p.slot);
+            }
+        }
+    }
+    Ok(wrong)
+}
+
 /// The node an action or a set names.
 pub(super) enum At<'a> {
     Root,

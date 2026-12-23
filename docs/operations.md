@@ -1690,8 +1690,11 @@ it does for the official one.
 
 ## 4. Checks
 
-- `wyrmd -c … check`: the configuration parses and validates; exit code 1
-  otherwise. Run it before a restart with a changed file. With
+- `wyrmd -c … check`: the configuration parses and validates, with the params
+  of its links as a start checks them (a secret among them, a driver this
+  build lacks); exit code 1 otherwise. A connection, device or point whose
+  params are wrong, or a link that would not start, does not stop the broker:
+  it is a line `warning: links.<id>: <node>: <why>`, exit code 0. Run it before a restart with a changed file. With
   `--state <dir>` it also opens every control-plane store of a copy of a
   `data_dir` with this binary (what a broker does with a newer version
   before it updates to it); it never opens the live `data_dir`.

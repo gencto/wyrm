@@ -64,8 +64,9 @@ abstract class FlowEditorState with _$FlowEditorState {
     String? pipelineRow,
     @Default(IMapConst({})) IMap<String, int> shownCopies,
 
-    /// [draft] is a draft of the inbox (ADR 0058) for a flow that is not on
-    /// the broker: the editor's next open of a new flow keeps it.
-    @Default(false) bool proposed,
+    /// The definition a task of the assistant or an accepted draft of the
+    /// inbox (ADR 0058) proposed, as it came, while
+    /// the draft started from it; null for any other draft.
+    FlowDraft? proposed,
   }) = _FlowEditorState;
 }

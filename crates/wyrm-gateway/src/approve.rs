@@ -19,8 +19,8 @@
 //!    from its steps, not taken from the record) is the hash the client made from the plan
 //!    the user saw (`args.plan`); the link checks the hash against its own plan again when
 //!    it takes the approval;
-//! 3. every named step is a step of that plan that changes something (a `set` or an
-//!    `invoke`), named once; the link decides which of the steps that were not named still
+//! 3. every named step is a step of that plan that changes something (a `set`, an `invoke`
+//!    or a `deploy`), named once; the link decides which of the steps that were not named still
 //!    run: for the asker of the task or a user with `config` on the link, those that need
 //!    no human; for anybody else, none;
 //! 4. the user's grants give every named step at least the level it needs; if one does not,
@@ -30,12 +30,23 @@
 //!    key, `max` the level the step needs (never the user's whole level), `args` the SHA-256 of
 //!    the step's request body, a fresh `jti`, `exp` in [`APPROVAL_TTL`];
 //! 6. the link gets `approvals {"<n>": token}` and `plan`; a step that needs a human and was
-//!    not named gets no token, and the link skips it and the steps that need it.
+//!    not named gets no token, and the link skips it and the steps that need it;
+//! 7. a `deploy` step (ADR 0049, amendment 2026-12-23) puts a flow on this site's
+//!    `dataflows` and nothing else, always at `config`. What the flow is, commands and reads
+//!    is counted here from the definition itself, as the engine runs it; a step whose
+//!    `proposal` tells the person anything else (another target, one twice, another source,
+//!    another version) is refused, and so is one with a target on another site. Only
+//!    `restores` and the hash of `base` are the link's word. The user must reach every target at the level
+//!    the engine asks for (rule 4 names the target that is missing). The link gets, beside
+//!    the token of the deploy, `proofs {"<n>": {<target>: token}}`: the user's proof for each
+//!    target (ADR 0008), bound (claim `args`) to this very definition, so a proof is no
+//!    command and proves no other flow.
 
 mod decode;
 
 use crate::Refusal;
 use decode::Does;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use wyrm_core::{Perm, Status, Value};
 
@@ -79,8 +90,27 @@ pub(crate) struct Request {
     /// `<node>/~set` or `<node>/~act/<action>`.
     pub key: String,
     pub level: Perm,
+    pub body: Body,
+}
+
+/// What a token for a request is bound to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Body {
     /// SHA-256 of the request body the run will send.
-    pub body: [u8; 32],
+    Fixed([u8; 32]),
+    /// A deploy: its body holds the proofs, which are made at the approval.
+    Deploy {
+        def: Value,
+        /// Each command target once, with the level the user proves for it.
+        targets: BTreeMap<String, Perm>,
+    },
+}
+
+/// The tokens of one approved step.
+pub(crate) struct Signed {
+    pub token: Vec<u8>,
+    /// Of a deploy: the user's proof for each command target.
+    pub proofs: BTreeMap<String, Vec<u8>>,
 }
 
 /// The task record, as far as an approval needs it.
@@ -210,8 +240,11 @@ impl Request {
                 let body = wyrm_client::invoke_payload(&args);
                 (node, format!("~act/{action}"), body)
             }
+            Does::Deploy { node, def, shown } => {
+                return Self::deploy(&node, def, shown.as_ref(), s.level.as_deref(), site).map(Some)
+            }
             Does::Nothing => return Ok(None),
-            Does::Other => return Err("not one of set, invoke, wait, expect, sleep_s"),
+            Does::Other => return Err("not one of set, invoke, deploy, wait, expect, sleep_s"),
         };
         if crate::ws::check_key(site, &node, false).is_err() {
             return Err("its key is not a node of this site");
@@ -226,9 +259,122 @@ impl Request {
         Ok(Some(Self {
             key: format!("{node}/{suffix}"),
             level,
-            body: wyrm_core::hex::sha256(&body),
+            body: Body::Fixed(wyrm_core::hex::sha256(&body)),
         }))
     }
+
+    /// Rule 7 of the module: `shown` is what the step tells the person of the definition.
+    fn deploy(
+        node: &str,
+        def: Value,
+        shown: Option<&decode::Shown>,
+        level: Option<&str>,
+        site: &str,
+    ) -> Result<Self, &'static str> {
+        if node != format!("wy/{site}/dataflows") {
+            return Err("a flow is deployed on the dataflows of this site");
+        }
+        // never less: at `write` the step-up would not be asked
+        if level.and_then(level_of) != Some(Perm::Config) {
+            return Err("a deploy is at config");
+        }
+        let shown = shown.ok_or("no proposal")?;
+        let Ok(reach) = wyrm_flow::reach(&def, site) else {
+            return Err("its definition does not read");
+        };
+        if reach
+            .targets
+            .keys()
+            .any(|k| !k.starts_with(&format!("wy/{site}/")))
+        {
+            return Err("its flow commands another site");
+        }
+        if !told(shown, &reach) {
+            return Err("its proposal is not what its definition is");
+        }
+        let targets = reach.targets;
+        Ok(Self {
+            key: format!("{node}/~act/deploy"),
+            level: Perm::Config,
+            body: Body::Deploy { def, targets },
+        })
+    }
+
+    /// Rules 5 and 7: the tokens for this step from `sign(key, level, bound to)`; the key it
+    /// gives none for is the error.
+    pub fn sign(
+        &self,
+        sign: impl Fn(&str, Perm, [u8; 32]) -> Option<Vec<u8>>,
+    ) -> Result<Signed, NoRight> {
+        let one =
+            |key: &str, level, body| sign(key, level, body).ok_or_else(|| NoRight(key.to_owned()));
+        let (def, targets) = match &self.body {
+            Body::Fixed(body) => {
+                return Ok(Signed {
+                    token: one(&self.key, self.level, *body)?,
+                    proofs: BTreeMap::new(),
+                })
+            }
+            Body::Deploy { def, targets } => (def, targets),
+        };
+        let bound = wyrm_client::proof_binding(def);
+        let proofs = targets
+            .iter()
+            .map(|(k, level)| Ok((k.clone(), one(k, *level, bound)?)))
+            .collect::<Result<BTreeMap<_, _>, NoRight>>()?;
+        // the body the run sends: the definition with these very proofs
+        let body = wyrm_core::codec::value_to_vec(&wyrm_client::deploy_args(def.clone(), &proofs));
+        Ok(Signed {
+            token: one(&self.key, self.level, wyrm_core::hex::sha256(&body))?,
+            proofs,
+        })
+    }
+
+    /// The keys the user must reach for this step, each with its level.
+    fn needs(&self) -> impl Iterator<Item = (&str, Perm)> {
+        let targets = match &self.body {
+            Body::Fixed(_) => None,
+            Body::Deploy { targets, .. } => Some(targets),
+        };
+        std::iter::once((self.key.as_str(), self.level)).chain(
+            targets
+                .into_iter()
+                .flatten()
+                .map(|(k, level)| (k.as_str(), *level)),
+        )
+    }
+}
+
+/// The key of a step the user gets no token for.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("you have no right on {0}")]
+pub struct NoRight(String);
+
+/// Does the proposal say what the definition is, no more and no less? A key listed twice is
+/// refused, not merged: it stands where the person would look for another.
+fn told(shown: &decode::Shown, reach: &wyrm_flow::Reach) -> bool {
+    let mut targets = BTreeMap::new();
+    for (key, level) in &shown.targets {
+        let Some(level) = level_of(level) else {
+            return false;
+        };
+        if targets.insert(key.clone(), level).is_some() {
+            return false;
+        }
+    }
+    let mut sources = BTreeSet::new();
+    let once = shown.sources.iter().all(|s| sources.insert(s.clone()));
+    let change = match shown.base {
+        Some(_) => "changed",
+        None => "new",
+    };
+    once && targets == reach.targets
+        && sources == reach.sources
+        && shown.kind == "flow"
+        && shown.id == reach.id
+        && shown.blocks == reach.blocks
+        && shown.change == change
+        && shown.base.unwrap_or(0).checked_add(1) == Some(reach.version)
 }
 
 impl Plan {
@@ -324,13 +470,13 @@ impl Plan {
         }
         let denied: Vec<String> = sign
             .iter()
-            .filter_map(|(n, r)| {
-                let have = may(&r.key);
-                (have < r.level).then(|| {
+            .flat_map(|(n, r)| r.needs().map(move |(key, level)| (n, key, level)))
+            .filter_map(|(n, key, level)| {
+                let have = may(key);
+                (have < level).then(|| {
                     format!(
-                        "step {n} needs {} on {}; you have {}",
-                        r.level.name(),
-                        r.key,
+                        "step {n} needs {} on {key}; you have {}",
+                        level.name(),
                         have.name()
                     )
                 })
@@ -354,7 +500,6 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     fn map<const N: usize>(f: [(&str, Value); N]) -> Value {
         Value::Map(f.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
@@ -597,6 +742,211 @@ mod tests {
         let after = with(reworded, "after", Value::Array(vec![Value::UInt(1)]));
         let q = Plan::parse(&record("done", vec![after]), "s").unwrap();
         assert_ne!(q.hash, p.hash);
+    }
+
+    const FLOWS: &str = "wy/s/dataflows";
+
+    /// A deploy of a flow that commands [`B`]'s `go`; `shown` is what its card lists.
+    fn deploy(node: &str, level: &str, shown: &[(&str, &str)], path: &str) -> Value {
+        let go = map([
+            ("type", Value::from("invoke")),
+            ("path", Value::from(path)),
+            ("action", Value::from("go")),
+        ]);
+        let src = map([("type", Value::from("subscribe")), ("key", Value::from(C))]);
+        let shown = shown
+            .iter()
+            .map(|(k, l)| map([("key", Value::from(*k)), ("level", Value::from(*l))]))
+            .collect();
+        map([
+            ("n", Value::UInt(1)),
+            ("deploy", Value::from(node)),
+            (
+                "def",
+                map([
+                    ("id", Value::from("f")),
+                    ("version", Value::UInt(1)),
+                    ("nodes", map([("go", go), ("src", src)])),
+                    ("edges", Value::Array(Vec::new())),
+                ]),
+            ),
+            (
+                "proposal",
+                map([
+                    ("kind", Value::from("flow")),
+                    ("id", Value::from("f")),
+                    ("change", Value::from("new")),
+                    ("blocks", Value::UInt(2)),
+                    ("targets", Value::Array(shown)),
+                    ("sources", Value::Array(vec![Value::from(C)])),
+                ]),
+            ),
+            ("level", Value::from(level)),
+            ("approval", Value::Bool(true)),
+        ])
+    }
+
+    #[test]
+    fn a_deploy_is_signed_with_a_proof_for_each_target_and_nothing_wider() {
+        let target = format!("{B}/~act/go");
+        let shown = [(target.as_str(), "write")];
+        let doc = record(
+            "awaiting_approval",
+            vec![deploy(FLOWS, "config", &shown, B)],
+        );
+        let p = Plan::parse(&doc, "s").unwrap();
+        let ask = ask(&[1], &p.hash);
+        // a user who may deploy but not command the target: refused, the target named
+        let deployer = |k: &str| match k.starts_with(FLOWS) {
+            true => Perm::Config,
+            false => Perm::Read,
+        };
+        let e = p.select(&ask, deployer).unwrap_err();
+        assert_eq!(e.status, Status::PermissionDenied);
+        assert_eq!(
+            e.message,
+            format!("step 1 needs write on {target}; you have read")
+        );
+        let sign = p.select(&ask, |_| Perm::Config).unwrap();
+        // what each token is asked for: the "token" names it
+        let signed = sign[0]
+            .1
+            .sign(|k, level, body| {
+                Some(format!("{k} {} {}", level.name(), wyrm_core::hex::encode(body)).into())
+            })
+            .ok()
+            .unwrap();
+        let Value::Array(steps) = doc_plan(&doc) else {
+            panic!("the plan is a list")
+        };
+        let def = field(&steps[0], "def");
+        let bound = wyrm_core::hex::encode(wyrm_client::proof_binding(&def));
+        assert_eq!(
+            signed.proofs,
+            BTreeMap::from([(target.clone(), format!("{target} write {bound}").into())])
+        );
+        let body = wyrm_client::invoke_payload(&wyrm_client::deploy_args(def, &signed.proofs));
+        assert_eq!(
+            signed.token,
+            format!(
+                "{FLOWS}/~act/deploy config {}",
+                wyrm_core::hex::sha256_hex(body.unwrap())
+            )
+            .into_bytes()
+        );
+        // no token for the target: no token at all
+        let none = sign[0]
+            .1
+            .sign(|k, _, _| k.starts_with(FLOWS).then(|| vec![1]));
+        assert_eq!(none.err(), Some(NoRight(target.clone())));
+
+        for (step, want) in [
+            (deploy(FLOWS, "write", &shown, B), "at config"),
+            (deploy(A, "config", &shown, B), "dataflows of this site"),
+            (deploy("wy/t/dataflows", "config", &shown, B), "dataflows"),
+            // the card would hide a target, or show another
+            (deploy(FLOWS, "config", &[], B), "proposal is not"),
+            (deploy(FLOWS, "config", &shown, A), "proposal is not"),
+            (
+                deploy(FLOWS, "config", &shown, "wy/t/sys/links"),
+                "another site",
+            ),
+        ] {
+            let e = Plan::parse(&record("awaiting_approval", vec![step]), "s").unwrap_err();
+            assert_eq!(e.status, Status::InternalError);
+            assert!(e.message.contains(want), "{want}: {}", e.message);
+        }
+    }
+
+    /// The card says what the definition is, each part of it, or nothing is signed.
+    #[test]
+    fn a_proposal_that_differs_from_its_definition_is_refused() {
+        let go = |node: &str| format!("{node}/~act/go");
+        let node = |path: &str| {
+            map([
+                ("type", Value::from("invoke")),
+                ("path", Value::from(path)),
+                ("action", Value::from("go")),
+            ])
+        };
+        let target = |key: &str, level: &str| {
+            map([("key", Value::from(key)), ("level", Value::from(level))])
+        };
+        // the flow commands A and B
+        let step = |targets: Vec<Value>| {
+            let base = deploy(FLOWS, "config", &[], B);
+            let nodes = map([
+                ("a", node(A)),
+                ("b", node(B)),
+                ("src", field(&field(&field(&base, "def"), "nodes"), "src")),
+            ]);
+            let def = with(field(&base, "def"), "nodes", nodes);
+            let shown = with(field(&base, "proposal"), "targets", Value::Array(targets));
+            let shown = with(shown, "blocks", Value::UInt(3));
+            with(with(base, "def", def), "proposal", shown)
+        };
+        let parse = |s: Value| Plan::parse(&record("awaiting_approval", vec![s]), "s");
+        let (a, b) = (target(&go(A), "write"), target(&go(B), "write"));
+        assert!(parse(step(vec![a.clone(), b.clone()])).is_ok());
+        assert!(parse(step(vec![b.clone(), a.clone()])).is_ok());
+        for (what, targets) in [
+            ("one twice hides another", vec![a.clone(), a.clone()]),
+            ("one missing", vec![a.clone()]),
+            (
+                "one more",
+                vec![a.clone(), b.clone(), target(&go(C), "write")],
+            ),
+            ("one twice", vec![a.clone(), b.clone(), b.clone()]),
+            ("another level", vec![a.clone(), target(&go(B), "read")]),
+            ("no level", vec![a.clone(), target(&go(B), "writes")]),
+        ] {
+            let e = parse(step(targets)).unwrap_err();
+            assert!(e.message.contains("proposal is not"), "{what}: {e:?}");
+        }
+        let good = step(vec![a, b]);
+        let base = map([("version", Value::UInt(1)), ("sha256", Value::from("00"))]);
+        let list = |keys: &[&str]| Value::Array(keys.iter().map(|k| Value::from(*k)).collect());
+        for (field_name, value) in [
+            ("sources", list(&[])),
+            ("sources", list(&[C, C])),
+            ("sources", list(&[C, A])),
+            ("sources", list(&[A])),
+            ("id", Value::from("g")),
+            ("kind", Value::from("view")),
+            ("blocks", Value::UInt(1)),
+            ("change", Value::from("changed")),
+            // version 1 was not written on version 1
+            ("base", base.clone()),
+        ] {
+            let shown = with(field(&good, "proposal"), field_name, value);
+            let e = parse(with(good.clone(), "proposal", shown)).unwrap_err();
+            assert!(e.message.contains("proposal is not"), "{field_name}: {e:?}");
+        }
+        // version 2 on version 1 is a change
+        let shown = with(field(&good, "proposal"), "base", base);
+        let shown = with(shown, "change", Value::from("changed"));
+        let def = with(field(&good, "def"), "version", Value::UInt(2));
+        let next = with(with(good.clone(), "proposal", shown), "def", def);
+        assert!(parse(next).is_ok());
+        // a step that is two steps: which one a reader shows depends on the reader
+        let two = with(good.clone(), "set", Value::from(A));
+        assert!(parse(two).unwrap_err().message.contains("not one of"));
+        let Value::Map(mut m) = good else {
+            panic!("a map")
+        };
+        m.remove("proposal");
+        assert!(parse(Value::Map(m)).is_err());
+    }
+
+    fn field(v: &Value, k: &str) -> Value {
+        match v {
+            Value::Map(m) => m[k].clone(),
+            other => panic!("not a map: {other:?}"),
+        }
+    }
+
+    fn doc_plan(doc: &Value) -> Value {
+        field(doc, "plan")
     }
 
     #[test]

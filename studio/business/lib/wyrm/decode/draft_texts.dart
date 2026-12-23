@@ -320,11 +320,20 @@ final class PartsDiff {
     );
   }
 
-  /// The messages that are not components: the surface and its settings.
-  static IList<JsonMap> _rest(ViewDoc doc) => [
+  /// Everything of the messages but the components they carry: the surface
+  /// and its settings, and what stands around the lists.
+  static ISet<JsonMap> _rest(ViewDoc doc) => {
     for (final m in doc.messages)
-      if (!m.fields.containsKey('updateComponents')) m,
-  ].lock;
+      switch (m.fields['updateComponents']) {
+        final JsonMap up => JsonMap.fields(
+          m.fields.add(
+            'updateComponents',
+            JsonMap.fields(up.fields.remove('components')),
+          ),
+        ),
+        _ => m,
+      },
+  }.lock;
 
   final Set<String> added;
   final Set<String> removed;

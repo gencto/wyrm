@@ -84,7 +84,7 @@ class OpenFlowDraftAction extends Action {
         clipboard: held.clipboard,
         library: held.library,
         libraryOff: held.libraryOff,
-        proposed: _isNew,
+        proposed: proposal.value.read.draft,
       ),
     );
   }

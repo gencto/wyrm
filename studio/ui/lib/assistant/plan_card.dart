@@ -4,6 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../buttons/button.dart';
 import '../containers/section_label.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
@@ -18,6 +19,7 @@ import '../theme/radii.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'blocked.dart';
 import 'model_words.dart';
 import 'suggestion_tile.dart';
 import 'task_badge.dart';
@@ -140,6 +142,82 @@ final class StepAfter extends StepNoteVm {
   List<Object?> get props => [steps];
 }
 
+/// One command of a proposed flow: the key it writes or invokes, and the
+/// level the person proves for it.
+final class FlowCommandVm extends Equatable {
+  const FlowCommandVm(this.key, this.level);
+
+  final String key;
+  final AccessLevel level;
+
+  @override
+  List<Object?> get props => [key, level];
+}
+
+/// The flow a `deploy` step puts in place, as the person reads it before
+/// approving: new or changed, how many blocks, everything it commands and
+/// everything it reads.
+final class FlowProposalVm extends Equatable {
+  const FlowProposalVm({
+    required this.id,
+    required this.blocks,
+    this.base,
+    this.restores,
+    this.commands = const [],
+    this.sources = const [],
+    this.opens = false,
+    this.blocked,
+  });
+
+  final String id;
+
+  /// The deployed version it was written on; null: a new flow.
+  final int? base;
+
+  /// The earlier version it brings back.
+  final int? restores;
+  final int blocks;
+  final List<FlowCommandVm> commands;
+  final List<String> sources;
+
+  /// It is offered to the flow editor: the plan still waits.
+  final bool opens;
+
+  /// Why the editor cannot open it now.
+  final Blocked? blocked;
+
+  /// `new flow` · `changes version 3` · `changes version 3: brings back
+  /// version 1`.
+  String get change => switch ((base, restores)) {
+    (null, _) => S.current.proposalNew,
+    (final b?, null) => S.current.proposalChanged(b),
+    (final b?, final r?) => S.current.proposalRestores(b, r),
+  };
+
+  String get blocksLabel => S.current.blocksCount(blocks);
+
+  /// The commands' heading, or that there is none.
+  String get commandsLabel => commands.isEmpty
+      ? S.current.proposalNoCommands
+      : S.current.proposalCommands(commands.length);
+
+  String get sourcesLabel => sources.isEmpty
+      ? S.current.proposalNoSources
+      : S.current.proposalSources(sources.length);
+
+  @override
+  List<Object?> get props => [
+    id,
+    base,
+    restores,
+    blocks,
+    commands,
+    sources,
+    opens,
+    blocked,
+  ];
+}
+
 /// One step of a plan, as the person reads it before approving: what is
 /// sent (the verb, the action, the full key, every argument), the level it
 /// needs, how far it was checked, and the model's reason last and in grey.
@@ -152,6 +230,7 @@ final class PlanStepVm extends Equatable {
     this.sleep,
     this.action,
     this.args = const [],
+    this.flow,
     this.check,
     this.argsNote,
     this.revealed,
@@ -184,6 +263,9 @@ final class PlanStepVm extends Equatable {
 
   /// Every argument, as it is sent, or masked.
   final List<StepArgVm> args;
+
+  /// `deploy`: the flow it puts in place.
+  final FlowProposalVm? flow;
 
   /// How far it was checked; null when it changes nothing.
   final StepCheckVm? check;
@@ -276,6 +358,7 @@ final class PlanStepVm extends Equatable {
     sleep,
     level,
     args,
+    flow,
     check,
     argsNote,
     revealed,
@@ -397,6 +480,7 @@ class PlanCard extends StatefulWidget {
     this.onTick,
     this.onFix,
     this.onReveal,
+    this.onOpenFlow,
     super.key,
   });
 
@@ -411,6 +495,10 @@ class PlanCard extends StatefulWidget {
   /// The masked arguments of a step (by its number) are to be shown or
   /// masked again.
   final ValueChanged<int>? onReveal;
+
+  /// The proposed flow of a step (by its number) is to be opened in the
+  /// flow editor.
+  final ValueChanged<int>? onOpenFlow;
 
   @override
   State<PlanCard> createState() => _PlanCardState();
@@ -496,6 +584,7 @@ class _PlanCardState extends State<PlanCard> {
                 onTick: onTick,
                 onFix: widget.onFix,
                 onReveal: widget.onReveal,
+                onOpenFlow: widget.onOpenFlow,
               ),
           if (open)
             Container(
@@ -524,12 +613,14 @@ class _Step extends StatelessWidget {
     required this.onTick,
     required this.onFix,
     required this.onReveal,
+    required this.onOpenFlow,
   });
 
   final PlanStepVm vm;
   final Toggled<int>? onTick;
   final ValueChanged<String>? onFix;
   final ValueChanged<int>? onReveal;
+  final ValueChanged<int>? onOpenFlow;
 
   @override
   Widget build(BuildContext context) {
@@ -596,6 +687,11 @@ class _Step extends StatelessWidget {
                   vm.target,
                   style: mono(size: FontSizes.sm, color: c.text1),
                 ),
+                if (vm.flow case final f?)
+                  _Flow(
+                    vm: f,
+                    onOpen: onOpenFlow == null ? null : () => onOpenFlow!(vm.n),
+                  ),
                 for (final StepArgVm(:name, :text) in vm.args)
                   Row(
                     crossAxisAlignment: .start,
@@ -683,6 +779,63 @@ class _Step extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// What a `deploy` step puts in place. Every command and every key it
+/// reads is listed, none folded: this is what the person signs for.
+class _Flow extends StatelessWidget {
+  const _Flow({required this.vm, required this.onOpen});
+
+  final FlowProposalVm vm;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final small = TextStyle(
+      fontSize: FontSizes.sm,
+      height: LineHeights.row,
+      color: c.text3,
+    );
+    final keys = mono(size: FontSizes.sm, color: c.text1);
+    return Column(
+      crossAxisAlignment: .start,
+      spacing: 6,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: .center,
+          children: [
+            Text(vm.id, style: mono(color: c.text1)),
+            TagChip(vm: TagChipVm(label: vm.change)),
+            Text(vm.blocksLabel, style: small),
+          ],
+        ),
+        Text(vm.commandsLabel, style: small),
+        for (final FlowCommandVm(:key, :level) in vm.commands)
+          Row(
+            spacing: 8,
+            children: [
+              LevelBadge.of(level),
+              Expanded(child: SelectableText(key, style: keys)),
+            ],
+          ),
+        Text(vm.sourcesLabel, style: small),
+        if (vm.sources.isNotEmpty)
+          SelectableText(vm.sources.join('\n'), style: keys),
+        if (vm.opens) ...[
+          Button.secondary(
+            label: S.current.proposalOpen,
+            size: ButtonSize.small,
+            onPressed: vm.blocked == null ? onOpen : null,
+            disabledReason: vm.blocked?.text,
+          ),
+          Text(S.current.proposalOpenNote, style: small),
+        ],
+      ],
     );
   }
 }

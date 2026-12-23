@@ -16,6 +16,7 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../flows/actions/retrieve_block_types_action.dart';
 import '../../flows/actions/retrieve_flows_action.dart';
+import '../../problems/actions/show_notice_action.dart';
 import '../models/flow_editor_state.dart';
 import 'unload_flow_action.dart';
 
@@ -24,7 +25,10 @@ import 'unload_flow_action.dart';
 /// one) and the newest definition (`dataflows/<id>` ▸ `history`); a new flow
 /// starts empty. A draft of the same flow that differs from the deployed
 /// version is kept (closing the editor does not drop it) unless the broker
-/// has a newer version.
+/// has a newer version. So is a draft the assistant proposed
+/// (`ProposeFlowAction`), of a new flow too: once, when no route opened it
+/// yet. One written on a version that is no longer deployed is dropped, and
+/// a notice says so.
 ///
 /// A person may open one flow and then another before the first answered,
 /// and the watch of a redeployed flow reads the flow on screen again
@@ -183,27 +187,28 @@ class LoadFlowAction extends Action {
           ? null
           : state.copyWith.flowEditor(route: route);
     }
-    // A new flow somebody proposed (ADR 0058) was put here for this open.
-    final proposed = isNew && state.flowEditor.proposed && held.draft != null;
+    final offered = held.proposed != null && held.route == null;
     final keep =
-        proposed ||
-        !isNew &&
-            held.flowId == id &&
-            held.dirty &&
-            held.draft != null &&
-            held.version == draft.version;
+        (isNew ? offered : held.flowId == id) &&
+        held.dirty &&
+        held.draft != null &&
+        held.version == draft.version;
+    if (offered && !isNew && !keep && held.flowId == id) {
+      dispatchSync(ShowNoticeAction(.proposalOutdated, path: id));
+    }
     // A draft kept while the canvas showed the inside of a block: the
     // flow with that inside folded back.
     final shown = keep ? rootDraft(held.frames, held.draft)! : draft;
     // The same flow read again (a redeploy) keeps its selection and, with
     // its draft, the draft's history.
-    final selection = held.flowId == id
+    final flowId = isNew && keep ? shown.id : id;
+    final selection = held.flowId == flowId
         ? held.selection.removeWhere((b) => !shown.blocks.containsKey(b))
         : const ISetConst<String>({});
     return state.copyWith(
       flows: state.flows.copyWith(blockTypes: types),
       flowEditor: FlowEditorState(
-        flowId: proposed ? held.flowId : id,
+        flowId: flowId,
         route: route ?? held.route,
         draft: shown,
         dirty: keep,
@@ -215,6 +220,7 @@ class LoadFlowAction extends Action {
         selectedBlock: selection.length == 1 ? selection.single : null,
         undo: keep ? held.undo : const IListConst([]),
         redo: keep ? held.redo : const IListConst([]),
+        proposed: keep ? held.proposed : null,
         // Blocks copied in one flow paste into the next one opened.
         clipboard: held.clipboard,
         treeQuery: held.treeQuery,

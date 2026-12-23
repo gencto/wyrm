@@ -602,7 +602,7 @@ impl Admin {
                 continue;
             }
             let _ = self.stop_link(&l.id, sub).await;
-            if let Err(e) = self.start_link(&l.id, sub).await {
+            if let Err(e) = self.resume_link(&l.id, sub).await {
                 self.ctl.record(
                     sub,
                     AuditOp::Start,

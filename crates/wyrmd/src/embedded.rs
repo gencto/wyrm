@@ -26,10 +26,13 @@ where
     )))
 }
 
-/// How a framework driver's params are checked before a start: only the shape of the tree
-/// (a framework driver keeps an invalid node as `Failed`).
-fn tree(params: &Value) -> Result<(), LinkError> {
-    Tree::from_params(params).map(|_| ())
+/// What a check of a link's params says: `Err` refuses them, and with them the start of the
+/// broker; the lines are nodes that load as `Failed` while the link runs ([`check_links`]).
+type Checked = Result<Vec<String>, LinkError>;
+
+/// The check of a link whose params are right or refused.
+fn whole<T>(r: Result<T, LinkError>) -> Checked {
+    r.map(|_| Vec::new())
 }
 
 /// How a portable app's params are checked before a start: the host's keys (`net`,
@@ -43,8 +46,8 @@ fn tree(params: &Value) -> Result<(), LinkError> {
     feature = "uplink-aws",
     feature = "uplink-homeassistant"
 ))]
-fn portable(params: &Value) -> Result<(), LinkError> {
-    wyrm_link_portable::PortableConfig::from_params(params).map(|_| ())
+fn portable(params: &Value) -> Checked {
+    whole(wyrm_link_portable::PortableConfig::from_params(params))
 }
 
 /// The drivers compiled into this binary, one row each: the cargo feature that brings it,
@@ -58,7 +61,7 @@ macro_rules! builtin {
             names.to_vec()
         }
 
-        fn builtin_check(driver: &str, params: &Value) -> Option<Result<(), LinkError>> {
+        fn builtin_check(driver: &str, params: &Value) -> Option<Checked> {
             match driver {
                 $( #[cfg(feature = $feature)] $name => Some(($check)(params)), )+
                 _ => {
@@ -106,36 +109,36 @@ macro_rules! builtin {
 
 builtin! {
     "mock" "mock" => wyrm_link_mock::Mock,
-        |p| wyrm_link_mock::MockConfig::from_params(p).map(|_| ());
-    "mock" "mockdev" => Framework<wyrm_link_mock::df::MockDev>, tree;
-    "modbus" "modbus" => wyrm_link_modbus::Modbus, tree;
-    "mqtt" "mqtt" => wyrm_link_mqtt::Mqtt, tree;
-    "http" "http" => wyrm_link_http::Http, tree;
-    "snmp" "snmp" => wyrm_link_snmp::Snmp, tree;
-    "mikrotik" "mikrotik" => wyrm_link_mikrotik::Mikrotik, tree;
-    "s7" "s7" => wyrm_link_s7::S7, tree;
-    "enip" "enip" => wyrm_link_enip::Enip, tree;
-    "lorawan" "lorawan" => wyrm_link_lorawan::Lorawan, tree;
-    "bacnet" "bacnet" => wyrm_link_bacnet::Bacnet, tree;
-    "knx" "knx" => wyrm_link_knx::Knx, tree;
-    "dnp3" "dnp3" => wyrm_link_dnp3::Dnp3, tree;
-    "iec104" "iec104" => wyrm_link_iec104::Iec104, tree;
-    "dlms" "dlms" => wyrm_link_dlms::Dlms, tree;
-    "mbus" "mbus" => wyrm_link_mbus::Mbus, tree;
-    "can" "can" => wyrm_link_can::Can, tree;
-    "wmbus" "wmbus" => wyrm_link_wmbus::Wmbus, tree;
-    "opcua" "opcua" => wyrm_link_opcua::Opcua, tree;
-    "prometheus" "prometheus" => wyrm_link_prometheus::Prometheus, tree;
+        |p| whole(wyrm_link_mock::MockConfig::from_params(p));
+    "mock" "mockdev" => Framework<wyrm_link_mock::df::MockDev>, Framework::<wyrm_link_mock::df::MockDev>::check_tree;
+    "modbus" "modbus" => wyrm_link_modbus::Modbus, wyrm_link_modbus::Modbus::check_tree;
+    "mqtt" "mqtt" => wyrm_link_mqtt::Mqtt, wyrm_link_mqtt::Mqtt::check_tree;
+    "http" "http" => wyrm_link_http::Http, wyrm_link_http::Http::check_tree;
+    "snmp" "snmp" => wyrm_link_snmp::Snmp, wyrm_link_snmp::Snmp::check_tree;
+    "mikrotik" "mikrotik" => wyrm_link_mikrotik::Mikrotik, wyrm_link_mikrotik::Mikrotik::check_tree;
+    "s7" "s7" => wyrm_link_s7::S7, wyrm_link_s7::S7::check_tree;
+    "enip" "enip" => wyrm_link_enip::Enip, wyrm_link_enip::Enip::check_tree;
+    "lorawan" "lorawan" => wyrm_link_lorawan::Lorawan, wyrm_link_lorawan::Lorawan::check_tree;
+    "bacnet" "bacnet" => wyrm_link_bacnet::Bacnet, wyrm_link_bacnet::Bacnet::check_tree;
+    "knx" "knx" => wyrm_link_knx::Knx, wyrm_link_knx::Knx::check_tree;
+    "dnp3" "dnp3" => wyrm_link_dnp3::Dnp3, wyrm_link_dnp3::Dnp3::check_tree;
+    "iec104" "iec104" => wyrm_link_iec104::Iec104, wyrm_link_iec104::Iec104::check_tree;
+    "dlms" "dlms" => wyrm_link_dlms::Dlms, wyrm_link_dlms::Dlms::check_tree;
+    "mbus" "mbus" => wyrm_link_mbus::Mbus, wyrm_link_mbus::Mbus::check_tree;
+    "can" "can" => wyrm_link_can::Can, wyrm_link_can::Can::check_tree;
+    "wmbus" "wmbus" => wyrm_link_wmbus::Wmbus, wyrm_link_wmbus::Wmbus::check_tree;
+    "opcua" "opcua" => wyrm_link_opcua::Opcua, wyrm_link_opcua::Opcua::check_tree;
+    "prometheus" "prometheus" => wyrm_link_prometheus::Prometheus, wyrm_link_prometheus::Prometheus::check_tree;
     "s3" "s3" => wyrm_link_s3::S3,
-        wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>;
+        |p| whole(wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>(p));
     "gdrive" "gdrive" => wyrm_link_gdrive::GDrive,
-        wyrm_filestore::store::validate::<wyrm_link_gdrive::GDriveStore>;
+        |p| whole(wyrm_filestore::store::validate::<wyrm_link_gdrive::GDriveStore>(p));
     "webdav" "webdav" => wyrm_link_webdav::WebDav,
-        wyrm_filestore::store::validate::<wyrm_link_webdav::WebDavStore>;
+        |p| whole(wyrm_filestore::store::validate::<wyrm_link_webdav::WebDavStore>(p));
     "localfs" "localfs" => wyrm_link_localfs::LocalFs,
-        wyrm_filestore::store::validate::<wyrm_link_localfs::LocalStore>;
+        |p| whole(wyrm_filestore::store::validate::<wyrm_link_localfs::LocalStore>(p));
     "agent" "agent" => wyrm_link_agent::Agent,
-        |p| wyrm_link_agent::AgentConfig::from_params(p).map(|_| ());
+        |p| whole(wyrm_link_agent::AgentConfig::from_params(p));
     // the portable example on the native adapter (ADR 0023); the app validates its own
     // params in `start`
     "portable-echo" "portable-echo" => wyrm_link_portable::Portable<wyrm_example_portable::Echo>,
@@ -171,10 +174,10 @@ impl EmbeddedHost for Drivers {
 
     fn validate(&self, driver: &str, params: &Value) -> Result<(), LinkError> {
         if let Some(r) = builtin_check(driver, params) {
-            return r;
+            return r.map(|_| ());
         }
         match driver {
-            "wasm" => tree(params),
+            "wasm" => Tree::from_params(params).map(|_| ()),
             "app" => <wyrm_link_wasm::App as Link>::Config::from_params(params).map(|_| ()),
             // a `wasm` package link, through the driver it runs on (as `start` picks it); the
             // admin does not ask for a process package, whose params its own binary parses
@@ -270,6 +273,21 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
     let mut m = r.rest();
     m.insert("component".into(), own);
     Ok(Value::Map(m))
+}
+
+/// The `links` section as `wyrmd check` sees it: an `Err` is what a start of the broker
+/// refuses too, each line a node, or a whole link, that would not run while the broker does.
+/// Links edited at runtime keep their own tree and are not looked at.
+pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
+    let links = cfg.config_links();
+    wyrm_admin::control::check_config_links(&Drivers, &links, cfg.link_endpoint().is_some())?;
+    let mut wrong = Vec::new();
+    for l in links.iter().filter(|l| l.mode != Mode::External) {
+        if let Some(r) = builtin_check(&l.driver, &l.params) {
+            wrong.extend(r?.into_iter().map(|w| format!("links.{}: {w}", l.id)));
+        }
+    }
+    Ok(wrong)
 }
 
 /// `wyrmd link <driver>`: host one driver of this build as a supervised process.

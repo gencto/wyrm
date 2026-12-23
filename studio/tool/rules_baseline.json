@@ -24,7 +24,7 @@
     "app/lib/connectors/assistant_page_connector.dart": 397,
     "app/lib/connectors/drafts_page_connector.dart": 111,
     "app/lib/connectors/explorer_page_connector.dart": 308,
-    "app/lib/connectors/flow_editor_page_connector.dart": 341,
+    "app/lib/connectors/flow_editor_page_connector.dart": 340,
     "app/lib/connectors/flow_pipeline_connector.dart": 70,
     "app/lib/connectors/flow_row_bar_connector.dart": 44,
     "app/lib/connectors/flow_run_clock_connector.dart": 47,

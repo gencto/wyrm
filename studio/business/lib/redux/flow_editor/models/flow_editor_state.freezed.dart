@@ -23,9 +23,10 @@ mixin _$FlowEditorState {
  LibraryOff? get libraryOff;/// The route the editor was opened on (`newFlowId`: a new flow).
  String? get route;/// The pipeline popup shows over the editor (ADR 0076).
  bool get pipelineOpen;/// The repeated step the popup shows open, by its name.
- String? get pipelineRow; IMap<String, int> get shownCopies;/// [draft] is a draft of the inbox (ADR 0058) for a flow that is not on
-/// the broker: the editor's next open of a new flow keeps it.
- bool get proposed;
+ String? get pipelineRow; IMap<String, int> get shownCopies;/// The definition a task of the assistant or an accepted draft of the
+/// inbox (ADR 0058) proposed, as it came, while
+/// the draft started from it; null for any other draft.
+ FlowDraft? get proposed;
 /// Create a copy of FlowEditorState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -61,11 +62,11 @@ abstract mixin class $FlowEditorStateCopyWith<$Res>  {
   factory $FlowEditorStateCopyWith(FlowEditorState value, $Res Function(FlowEditorState) _then) = _$FlowEditorStateCopyWithImpl;
 @useResult
 $Res call({
- String? flowId, FlowDraft? draft, bool dirty, IList<FlowProblem> problems, String? selectedBlock, IList<NodeType> types, int version, PaletteTab palette, IMap<String, LiveValue> ports, FlowDraft? deployed, Status? watchRefused, IMap<String, LiveValue> previewPorts, IMap<String, LiveValue> previewSinks, FlowProblem? previewError, Status? previewOff, FieldAt? viewedField, ISet<String> selection, IList<FlowDraft> undo, IList<FlowDraft> redo, UndoTag? undoTag, String? clipboard, String treeQuery, String? scopePrompt, IList<FlowFrame> frames, IList<BlockInfo> library, LibraryOff? libraryOff, String? route, bool pipelineOpen, String? pipelineRow, IMap<String, int> shownCopies, bool proposed
+ String? flowId, FlowDraft? draft, bool dirty, IList<FlowProblem> problems, String? selectedBlock, IList<NodeType> types, int version, PaletteTab palette, IMap<String, LiveValue> ports, FlowDraft? deployed, Status? watchRefused, IMap<String, LiveValue> previewPorts, IMap<String, LiveValue> previewSinks, FlowProblem? previewError, Status? previewOff, FieldAt? viewedField, ISet<String> selection, IList<FlowDraft> undo, IList<FlowDraft> redo, UndoTag? undoTag, String? clipboard, String treeQuery, String? scopePrompt, IList<FlowFrame> frames, IList<BlockInfo> library, LibraryOff? libraryOff, String? route, bool pipelineOpen, String? pipelineRow, IMap<String, int> shownCopies, FlowDraft? proposed
 });
 
 
-$FlowDraftCopyWith<$Res>? get draft;$FlowDraftCopyWith<$Res>? get deployed;$FlowProblemCopyWith<$Res>? get previewError;$UndoTagCopyWith<$Res>? get undoTag;$LibraryOffCopyWith<$Res>? get libraryOff;
+$FlowDraftCopyWith<$Res>? get draft;$FlowDraftCopyWith<$Res>? get deployed;$FlowProblemCopyWith<$Res>? get previewError;$UndoTagCopyWith<$Res>? get undoTag;$LibraryOffCopyWith<$Res>? get libraryOff;$FlowDraftCopyWith<$Res>? get proposed;
 
 }
 /// @nodoc
@@ -78,7 +79,7 @@ class _$FlowEditorStateCopyWithImpl<$Res>
 
 /// Create a copy of FlowEditorState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? flowId = freezed,Object? draft = freezed,Object? dirty = null,Object? problems = null,Object? selectedBlock = freezed,Object? types = null,Object? version = null,Object? palette = null,Object? ports = null,Object? deployed = freezed,Object? watchRefused = freezed,Object? previewPorts = null,Object? previewSinks = null,Object? previewError = freezed,Object? previewOff = freezed,Object? viewedField = freezed,Object? selection = null,Object? undo = null,Object? redo = null,Object? undoTag = freezed,Object? clipboard = freezed,Object? treeQuery = null,Object? scopePrompt = freezed,Object? frames = null,Object? library = null,Object? libraryOff = freezed,Object? route = freezed,Object? pipelineOpen = null,Object? pipelineRow = freezed,Object? shownCopies = null,Object? proposed = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? flowId = freezed,Object? draft = freezed,Object? dirty = null,Object? problems = null,Object? selectedBlock = freezed,Object? types = null,Object? version = null,Object? palette = null,Object? ports = null,Object? deployed = freezed,Object? watchRefused = freezed,Object? previewPorts = null,Object? previewSinks = null,Object? previewError = freezed,Object? previewOff = freezed,Object? viewedField = freezed,Object? selection = null,Object? undo = null,Object? redo = null,Object? undoTag = freezed,Object? clipboard = freezed,Object? treeQuery = null,Object? scopePrompt = freezed,Object? frames = null,Object? library = null,Object? libraryOff = freezed,Object? route = freezed,Object? pipelineOpen = null,Object? pipelineRow = freezed,Object? shownCopies = null,Object? proposed = freezed,}) {
   return _then(FlowEditorState(
 flowId: freezed == flowId ? _self.flowId : flowId // ignore: cast_nullable_to_non_nullable
 as String?,draft: freezed == draft ? _self.draft : draft // ignore: cast_nullable_to_non_nullable
@@ -110,8 +111,8 @@ as LibraryOff?,route: freezed == route ? _self.route : route // ignore: cast_nul
 as String?,pipelineOpen: null == pipelineOpen ? _self.pipelineOpen : pipelineOpen // ignore: cast_nullable_to_non_nullable
 as bool,pipelineRow: freezed == pipelineRow ? _self.pipelineRow : pipelineRow // ignore: cast_nullable_to_non_nullable
 as String?,shownCopies: null == shownCopies ? _self.shownCopies : shownCopies // ignore: cast_nullable_to_non_nullable
-as IMap<String, int>,proposed: null == proposed ? _self.proposed : proposed // ignore: cast_nullable_to_non_nullable
-as bool,
+as IMap<String, int>,proposed: freezed == proposed ? _self.proposed : proposed // ignore: cast_nullable_to_non_nullable
+as FlowDraft?,
   ));
 }
 /// Create a copy of FlowEditorState
@@ -174,6 +175,18 @@ $LibraryOffCopyWith<$Res>? get libraryOff {
   return $LibraryOffCopyWith<$Res>(_self.libraryOff!, (value) {
     return _then(_self.copyWith(libraryOff: value));
   });
+}/// Create a copy of FlowEditorState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$FlowDraftCopyWith<$Res>? get proposed {
+    if (_self.proposed == null) {
+    return null;
+  }
+
+  return $FlowDraftCopyWith<$Res>(_self.proposed!, (value) {
+    return _then(_self.copyWith(proposed: value));
+  });
 }
 }
 
@@ -183,7 +196,7 @@ $LibraryOffCopyWith<$Res>? get libraryOff {
 
 
 class _FlowEditorState implements FlowEditorState {
-  const _FlowEditorState({this.flowId, this.draft, this.dirty = false, this.problems = const IListConst([]), this.selectedBlock, this.types = const IListConst([]), this.version = 0, this.palette = PaletteTab.blocks, this.ports = const IMapConst({}), this.deployed, this.watchRefused, this.previewPorts = const IMapConst({}), this.previewSinks = const IMapConst({}), this.previewError, this.previewOff, this.viewedField, this.selection = const ISetConst({}), this.undo = const IListConst([]), this.redo = const IListConst([]), this.undoTag, this.clipboard, this.treeQuery = '', this.scopePrompt, this.frames = const IListConst([]), this.library = const IListConst([]), this.libraryOff, this.route, this.pipelineOpen = false, this.pipelineRow, this.shownCopies = const IMapConst({}), this.proposed = false});
+  const _FlowEditorState({this.flowId, this.draft, this.dirty = false, this.problems = const IListConst([]), this.selectedBlock, this.types = const IListConst([]), this.version = 0, this.palette = PaletteTab.blocks, this.ports = const IMapConst({}), this.deployed, this.watchRefused, this.previewPorts = const IMapConst({}), this.previewSinks = const IMapConst({}), this.previewError, this.previewOff, this.viewedField, this.selection = const ISetConst({}), this.undo = const IListConst([]), this.redo = const IListConst([]), this.undoTag, this.clipboard, this.treeQuery = '', this.scopePrompt, this.frames = const IListConst([]), this.library = const IListConst([]), this.libraryOff, this.route, this.pipelineOpen = false, this.pipelineRow, this.shownCopies = const IMapConst({}), this.proposed});
   
 
 @override final  String? flowId;
@@ -224,9 +237,10 @@ class _FlowEditorState implements FlowEditorState {
 /// The repeated step the popup shows open, by its name.
 @override final  String? pipelineRow;
 @override@JsonKey() final  IMap<String, int> shownCopies;
-/// [draft] is a draft of the inbox (ADR 0058) for a flow that is not on
-/// the broker: the editor's next open of a new flow keeps it.
-@override@JsonKey() final  bool proposed;
+/// The definition a task of the assistant or an accepted draft of the
+/// inbox (ADR 0058) proposed, as it came, while
+/// the draft started from it; null for any other draft.
+@override final  FlowDraft? proposed;
 
 /// Create a copy of FlowEditorState
 /// with the given fields replaced by the non-null parameter values.
@@ -260,11 +274,11 @@ abstract mixin class _$FlowEditorStateCopyWith<$Res> implements $FlowEditorState
   factory _$FlowEditorStateCopyWith(_FlowEditorState value, $Res Function(_FlowEditorState) _then) = __$FlowEditorStateCopyWithImpl;
 @override @useResult
 $Res call({
- String? flowId, FlowDraft? draft, bool dirty, IList<FlowProblem> problems, String? selectedBlock, IList<NodeType> types, int version, PaletteTab palette, IMap<String, LiveValue> ports, FlowDraft? deployed, Status? watchRefused, IMap<String, LiveValue> previewPorts, IMap<String, LiveValue> previewSinks, FlowProblem? previewError, Status? previewOff, FieldAt? viewedField, ISet<String> selection, IList<FlowDraft> undo, IList<FlowDraft> redo, UndoTag? undoTag, String? clipboard, String treeQuery, String? scopePrompt, IList<FlowFrame> frames, IList<BlockInfo> library, LibraryOff? libraryOff, String? route, bool pipelineOpen, String? pipelineRow, IMap<String, int> shownCopies, bool proposed
+ String? flowId, FlowDraft? draft, bool dirty, IList<FlowProblem> problems, String? selectedBlock, IList<NodeType> types, int version, PaletteTab palette, IMap<String, LiveValue> ports, FlowDraft? deployed, Status? watchRefused, IMap<String, LiveValue> previewPorts, IMap<String, LiveValue> previewSinks, FlowProblem? previewError, Status? previewOff, FieldAt? viewedField, ISet<String> selection, IList<FlowDraft> undo, IList<FlowDraft> redo, UndoTag? undoTag, String? clipboard, String treeQuery, String? scopePrompt, IList<FlowFrame> frames, IList<BlockInfo> library, LibraryOff? libraryOff, String? route, bool pipelineOpen, String? pipelineRow, IMap<String, int> shownCopies, FlowDraft? proposed
 });
 
 
-@override $FlowDraftCopyWith<$Res>? get draft;@override $FlowDraftCopyWith<$Res>? get deployed;@override $FlowProblemCopyWith<$Res>? get previewError;@override $UndoTagCopyWith<$Res>? get undoTag;@override $LibraryOffCopyWith<$Res>? get libraryOff;
+@override $FlowDraftCopyWith<$Res>? get draft;@override $FlowDraftCopyWith<$Res>? get deployed;@override $FlowProblemCopyWith<$Res>? get previewError;@override $UndoTagCopyWith<$Res>? get undoTag;@override $LibraryOffCopyWith<$Res>? get libraryOff;@override $FlowDraftCopyWith<$Res>? get proposed;
 
 }
 /// @nodoc
@@ -277,7 +291,7 @@ class __$FlowEditorStateCopyWithImpl<$Res>
 
 /// Create a copy of FlowEditorState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? flowId = freezed,Object? draft = freezed,Object? dirty = null,Object? problems = null,Object? selectedBlock = freezed,Object? types = null,Object? version = null,Object? palette = null,Object? ports = null,Object? deployed = freezed,Object? watchRefused = freezed,Object? previewPorts = null,Object? previewSinks = null,Object? previewError = freezed,Object? previewOff = freezed,Object? viewedField = freezed,Object? selection = null,Object? undo = null,Object? redo = null,Object? undoTag = freezed,Object? clipboard = freezed,Object? treeQuery = null,Object? scopePrompt = freezed,Object? frames = null,Object? library = null,Object? libraryOff = freezed,Object? route = freezed,Object? pipelineOpen = null,Object? pipelineRow = freezed,Object? shownCopies = null,Object? proposed = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? flowId = freezed,Object? draft = freezed,Object? dirty = null,Object? problems = null,Object? selectedBlock = freezed,Object? types = null,Object? version = null,Object? palette = null,Object? ports = null,Object? deployed = freezed,Object? watchRefused = freezed,Object? previewPorts = null,Object? previewSinks = null,Object? previewError = freezed,Object? previewOff = freezed,Object? viewedField = freezed,Object? selection = null,Object? undo = null,Object? redo = null,Object? undoTag = freezed,Object? clipboard = freezed,Object? treeQuery = null,Object? scopePrompt = freezed,Object? frames = null,Object? library = null,Object? libraryOff = freezed,Object? route = freezed,Object? pipelineOpen = null,Object? pipelineRow = freezed,Object? shownCopies = null,Object? proposed = freezed,}) {
   return _then(_FlowEditorState(
 flowId: freezed == flowId ? _self.flowId : flowId // ignore: cast_nullable_to_non_nullable
 as String?,draft: freezed == draft ? _self.draft : draft // ignore: cast_nullable_to_non_nullable
@@ -309,8 +323,8 @@ as LibraryOff?,route: freezed == route ? _self.route : route // ignore: cast_nul
 as String?,pipelineOpen: null == pipelineOpen ? _self.pipelineOpen : pipelineOpen // ignore: cast_nullable_to_non_nullable
 as bool,pipelineRow: freezed == pipelineRow ? _self.pipelineRow : pipelineRow // ignore: cast_nullable_to_non_nullable
 as String?,shownCopies: null == shownCopies ? _self.shownCopies : shownCopies // ignore: cast_nullable_to_non_nullable
-as IMap<String, int>,proposed: null == proposed ? _self.proposed : proposed // ignore: cast_nullable_to_non_nullable
-as bool,
+as IMap<String, int>,proposed: freezed == proposed ? _self.proposed : proposed // ignore: cast_nullable_to_non_nullable
+as FlowDraft?,
   ));
 }
 
@@ -373,6 +387,18 @@ $LibraryOffCopyWith<$Res>? get libraryOff {
 
   return $LibraryOffCopyWith<$Res>(_self.libraryOff!, (value) {
     return _then(_self.copyWith(libraryOff: value));
+  });
+}/// Create a copy of FlowEditorState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$FlowDraftCopyWith<$Res>? get proposed {
+    if (_self.proposed == null) {
+    return null;
+  }
+
+  return $FlowDraftCopyWith<$Res>(_self.proposed!, (value) {
+    return _then(_self.copyWith(proposed: value));
   });
 }
 }

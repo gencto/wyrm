@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:business/wyrm/artifacts/artifact_page.dart';
+import 'package:business/wyrm/decode/draft_texts.dart';
 import 'package:business/wyrm/drafts/apply_draft.dart';
 import 'package:business/wyrm/drafts/check_draft.dart';
 import 'package:business/wyrm/drafts/draft_reach.dart';
@@ -13,6 +14,7 @@ import 'package:models/draft.dart';
 import 'package:models/draft_change.dart';
 import 'package:models/draft_labels.dart';
 import 'package:models/draft_use.dart';
+import 'package:models/draft_use_kind.dart';
 import 'package:models/grant.dart';
 import 'package:models/json_value.dart';
 import 'package:models/view_key_state.dart';
@@ -118,6 +120,74 @@ DraftUse reads(String key, String place, [String? file]) =>
     DraftUse(kind: .read, key: key, place: place, file: file);
 
 void main() {
+  group('the page is read as it is drawn', () {
+    String line(String kind, Map<String, Object?> body) =>
+        '${jsonEncode({'version': 'v0.9.1', kind: body})}\n';
+    String image(String surface, String src) => line('updateComponents', {
+      'surfaceId': surface,
+      'components': [
+        {'id': 'root', 'component': 'Image', 'src': src},
+      ],
+    });
+    final create = line('createSurface', {
+      'surfaceId': 's',
+      'catalogId': 'wyrm:views/0.1',
+    });
+    const drawn = 'http://drawn/a';
+    const decoy = 'http://decoy/a';
+    Set<String> loads(String doc) => {
+      for (final u in newUses(draft([pageOf('other', doc)]), project()))
+        if (u.kind == DraftUseKind.load) u.key,
+    };
+    Iterable<String> bad(String doc) => faults(
+      draft([pageOf('other', doc)]),
+      project(),
+    ).where((f) => f.startsWith('bad'));
+
+    test('a message for another surface is a fault and hides nothing', () {
+      for (final doc in [
+        create + image('s', drawn) + image('x', decoy),
+        create + image('x', decoy) + image('s', drawn),
+        image('x', decoy) + image('s', drawn) + create,
+        image('s', drawn) + image('x', decoy) + create,
+      ]) {
+        expect(loads(doc), {drawn}, reason: doc);
+        expect(bad(doc).join('\n'), contains('surface `x`'), reason: doc);
+      }
+      for (final more in [
+        line('deleteSurface', {'surfaceId': 'x'}),
+        line('updateDataModel', {'surfaceId': 'x', 'path': '/a', 'value': 1}),
+        line('updateComponents', {'components': <Object>[]}),
+        line('createSurface', {'surfaceId': 'x', 'catalogId': 'c'}),
+        '${jsonEncode({
+          'version': 'v0.9.1',
+          'deleteSurface': {'surfaceId': 's'},
+          'updateComponents': {'surfaceId': 's', 'components': <Object>[]},
+        })}\n',
+      ]) {
+        final doc = create + image('s', drawn) + more;
+        expect(loads(doc), {drawn}, reason: more);
+        expect(
+          bad(doc).where((f) => f.contains('Line 3')),
+          isNotEmpty,
+          reason: more,
+        );
+      }
+    });
+
+    test('a component sent twice is the last one; its line counts', () {
+      final doc = create + image('s', decoy) + image('s', drawn);
+      expect(loads(doc), {drawn});
+      expect(bad(doc).where((f) => f.contains('Line')), isEmpty);
+      final before = create + image('s', drawn);
+      final diff = PartsDiff.of(before, doc);
+      expect(diff.changed, isEmpty);
+      expect(diff.rest, isFalse);
+      final more = before.replaceFirst('"components"', '"x":1,"components"');
+      expect(PartsDiff.of(before, more).rest, isTrue);
+    });
+  });
+
   test('the values and lists a page binds', () {
     final d = draft([
       pageOf(
@@ -328,6 +398,42 @@ void main() {
       faults(d, now),
       contains('warn You may not read all of `wy/q/x`.'),
     );
+  });
+
+  test('a file or a declaration replaced takes the permission away', () {
+    const writes = ['wy/p/storage/a'];
+    final now = project(
+      htmlPage: {
+        'id': 'plan',
+        'title': 'Plan',
+        'kind': 'html',
+        'file': 'plan.html',
+        'writes': writes,
+        'allowWrites': artifactHash(html),
+      },
+    );
+    expect(now.docs[now.manifest], contains('allowWrites'));
+    for (final (bytes, keys) in [
+      ('$html<p>', writes),
+      (html, ['wy/p/storage/**']),
+    ]) {
+      final next = madeOf(
+        draft([
+          DraftChange.artifact(
+            file: 'plan.html',
+            title: 'Plan',
+            html: bytes,
+            writes: keys.lock,
+          ),
+        ]),
+        now,
+      );
+      expect(next.docs[now.manifest], isNot(contains('allowWrites')));
+      expect(
+        projectUsesOf(next).where((u) => u.kind == DraftUseKind.command),
+        everyElement(isA<DraftUse>().having((u) => u.off, 'off', isTrue)),
+      );
+    }
   });
 
   test('a part moved to another page is new there, its writes off', () {

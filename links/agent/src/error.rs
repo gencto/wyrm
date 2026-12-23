@@ -27,6 +27,13 @@ pub enum PolicyError {
         allowed: Vec<String>,
         public: String,
     },
+    #[error("{source_key}: this pattern takes in {excluded}, which the agent may not read")]
+    TakesIn {
+        source_key: String,
+        excluded: String,
+    },
+    #[error("{0}: not a key expression")]
+    Pattern(String),
 }
 
 /// A param `api_base` that is no base of the API.
@@ -93,9 +100,7 @@ pub enum SuggestError {
 pub enum ProposeError {
     #[error(transparent)]
     Input(#[from] DecodeError),
-    #[error("flow_apply is not supported by this agent yet")]
-    FlowApply,
-    #[error("unknown op {0:?}; use set, invoke, wait, expect or sleep")]
+    #[error("unknown op {0:?}; use set, invoke, deploy, wait, expect or sleep")]
     UnknownOp(String),
     #[error("`path` (string) is required")]
     Path,
@@ -132,6 +137,85 @@ pub enum ProposeError {
          the person to ask for the rest as a follow-up when this plan is done"
     )]
     Waits { waits: f64, max: f64 },
+    #[error(transparent)]
+    Flow(#[from] FlowError),
+}
+
+/// Why a flow is not deployed: when the step is proposed (the model reads it), when a person
+/// approves it, or when its turn comes in the run.
+#[derive(Debug, thiserror::Error)]
+pub enum FlowError {
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+    #[error(transparent)]
+    Record(#[from] DecodeError),
+    #[error("`def` (the whole flow definition) is required, or `path` (dataflows/<id>) and `version` to bring an earlier version back")]
+    NoDef,
+    #[error("def.id: {0}")]
+    Id(#[from] wyrm_core::keyspace::KeyError),
+    #[error("`path` is {path}, but the definition is of {flow}")]
+    Path { path: String, flow: String },
+    #[error("a flow is deployed, or brought back to an earlier version, with op=deploy: `def`, or `path` and `version`")]
+    UseDeploy,
+    #[error("step {0} deploys this flow already: one deploy of a flow in a plan")]
+    Twice(usize),
+    #[error("a plan deploys at most {0} flows: leave the others for a follow-up")]
+    TooMany(usize),
+    #[error("the definition is {len} bytes, at most {max}")]
+    TooLarge { len: usize, max: usize },
+    #[error(
+        "{0} exists, and a deploy replaces its whole definition: read it to its end with \
+         flow_get and give the `base` that the last part names"
+    )]
+    NotRead(String),
+    #[error("`base`: {0} is not at the version you read: read it again with flow_get")]
+    OldBase(String),
+    #[error("{id} has no version {version} in its history")]
+    NoVersion { id: String, version: u64 },
+    #[error("{node}: {cause}")]
+    Read {
+        node: String,
+        cause: wyrm_client::ClientError,
+    },
+    #[error("the stored definition does not read: {0}")]
+    Codec(#[from] wyrm_core::codec::CodecError),
+    #[error("`from`: the `next` of the part before this one")]
+    From,
+    #[error("`types`: at most {0} in one call")]
+    ManyTypes(usize),
+    /// The engine's own words.
+    #[error("the definition does not compile: {0}")]
+    NotValid(String),
+    #[error("the flow engine does not say what the definition commands: the broker is older than this agent")]
+    EngineOld,
+    #[error("the flow reads or commands a node the agent may not: {0}")]
+    Reach(PolicyError),
+    #[error("{id} was changed since the plan was written (planned on {planned}, now {now}): ask for the change again")]
+    Changed {
+        id: String,
+        planned: String,
+        now: String,
+    },
+}
+
+/// Why the proofs of a deploy are refused before anything runs (`approve {proofs}`).
+#[derive(Debug, thiserror::Error)]
+pub enum ProofError {
+    #[error("no proof for {0}, which the flow commands")]
+    Missing(String),
+    #[error("a proof for {0}, which the flow does not command")]
+    Extra(String),
+    #[error("proof for {key}: {cause}")]
+    Token {
+        key: String,
+        cause: wyrm_mcp::check::ApprovalError,
+    },
+    #[error("the proof for {key} is from {have:?}; it must come from the approver {want:?}")]
+    Subject {
+        key: String,
+        have: String,
+        want: String,
+    },
 }
 
 /// Why a key was not read (the agent's own `get`).
@@ -179,6 +263,8 @@ as_text!(
     PayloadError,
     SuggestError,
     ProposeError,
+    FlowError,
+    ProofError,
     ReadError
 );
 
@@ -202,7 +288,7 @@ mod tests {
         );
         assert_eq!(
             String::from(ProposeError::UnknownOp("fly".into())),
-            "unknown op \"fly\"; use set, invoke, wait, expect or sleep"
+            "unknown op \"fly\"; use set, invoke, deploy, wait, expect or sleep"
         );
         assert_eq!(
             ProposeError::After(3).to_string(),

@@ -73,6 +73,7 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                 Mode::External if up => LinkState::Connected,
                 Mode::External => LinkState::Stopped,
                 Mode::Process => match ctl.supervisor.state(&def.id) {
+                    None if ctl.registry().stopped.contains(&def.id) => LinkState::Stopped,
                     None => LinkState::Installed,
                     Some(ProcState::Running(_)) if up => LinkState::Connected,
                     Some(ProcState::Running(_) | ProcState::Starting | ProcState::Backoff) => {
@@ -292,7 +293,7 @@ impl Admin {
             self.ctl.schedule_reload(Rebuild::AgentKey, id);
         } else if def.mode != Mode::External {
             self.stop_link(id, sub).await?;
-            self.start_link(id, sub).await?;
+            self.resume_link(id, sub).await?;
         }
         Ok(Some(Value::UInt(rev.into())))
     }
@@ -399,6 +400,28 @@ impl Admin {
         }
         self.ctl.record(sub, AuditOp::Start, id, Status::Ok, "");
         Ok(())
+    }
+
+    /// Start a link again after a step that stopped it (an edit, an update of its package, a
+    /// restore), unless an operator had stopped it: it stays stopped until `start`.
+    pub(super) async fn resume_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        if self.ctl.registry().stopped.contains(id) {
+            return Ok(());
+        }
+        self.start_link(id, sub).await
+    }
+
+    /// Keep whether an operator stopped the link (`start` and `stop` only).
+    pub(super) fn mark_stopped(&self, id: &str, stopped: bool) -> wyrm_link_sdk::Result<()> {
+        if self.ctl.registry().stopped.contains(id) == stopped {
+            return Ok(());
+        }
+        self.ctl
+            .apply(Op::SetLinkStopped {
+                id: id.to_owned(),
+                stopped,
+            })
+            .map_err(rejected)
     }
 
     pub(super) async fn stop_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {

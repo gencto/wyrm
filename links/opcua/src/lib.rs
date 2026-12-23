@@ -1141,6 +1141,11 @@ wyrm_core::name_enum! {
 }
 
 impl Opcua {
+    /// What is wrong in the link's params, without starting it ([`Framework::check_tree`]).
+    pub fn check_tree(params: &Value) -> wyrm_link_sdk::Result<Vec<String>> {
+        Framework::<OpcuaDriver>::check_tree(params)
+    }
+
     /// Who may open sessions on a server (its params, `trust_client`) is
     /// who reads, and writes, its mirrors: the caller holds each of them.
     fn check_mirrors(&self, conn: &str, who: &Caller) -> wyrm_link_sdk::Result<()> {

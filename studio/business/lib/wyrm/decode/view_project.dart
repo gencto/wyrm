@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:models/view_artifact.dart';
 
+import '../artifacts/artifact_rules.dart';
 import '../views/view_project.dart';
 import 'artifact_decl.dart';
 
@@ -211,9 +212,12 @@ final class _PageFile {
 }
 
 /// Null for a page of a kind this Studio does not draw, or without a file.
+/// The name of an HTML file is an HTML page's alone: such a file is kept as
+/// it is written, so parts under that name would keep an `allowWrites` that
+/// nobody gave them ([withoutPermissions]).
 _PageFile? _fileOf(Map<String, Object?> page) =>
     switch ((page['kind'], page['doc'])) {
-      (null, final String doc) => _PageFile(doc),
+      (null, final String doc) when !isArtifactFile(doc) => _PageFile(doc),
       (htmlPageKind, _) => switch (viewArtifactOf(page)) {
         final a? => _PageFile(a.file, a),
         null => null,

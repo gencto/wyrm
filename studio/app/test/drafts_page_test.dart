@@ -1,12 +1,16 @@
 // The inbox of drafts over the real store (ADR 0058, amendment 2): what the
 // person is shown before Accept, whose words are whose, and the three ways
 // out of it.
+import 'dart:convert';
+
+import 'package:app/common/trend.dart';
 import 'package:app/connectors/drafts_page_connector.dart';
 import 'package:async_redux/async_redux.dart';
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/drafts/actions/show_draft_change_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/wyrm/decode/draft.dart' show documentHash;
+import 'package:business/wyrm/decode/view_doc.dart';
 import 'package:business/wyrm/drafts/draft_answer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
@@ -20,6 +24,7 @@ import 'package:ui/pages/drafts_page.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:ui/views/view_image.dart';
+import 'package:ui/views/view_style.dart';
 import 'package:ui/views/view_surface.dart';
 import 'package:wyrm_client/wyrm_client.dart' show NodeMeta, Value;
 
@@ -29,6 +34,46 @@ import '../../business/test/support/fake_wyrm.dart';
 const _tank = 'wy/central/downstream/m/tank';
 
 void main() {
+  testWidgets('what a document is read as is what is drawn', (t) async {
+    String text(String surface, String text) => jsonEncode({
+      'version': 'v0.9.1',
+      'updateComponents': {
+        'surfaceId': surface,
+        'components': [
+          {'id': 'root', 'component': 'Text', 'text': text},
+        ],
+      },
+    });
+    final create = jsonEncode({
+      'version': 'v0.9.1',
+      'createSurface': {'surfaceId': 's', 'catalogId': 'wyrm:views/0.1'},
+    });
+    for (final lines in [
+      [create, text('s', 'one'), text('s', 'drawn')],
+      [text('s', 'one'), create, text('s', 'drawn'), text('x', 'decoy')],
+      [text('x', 'decoy'), text('s', 'drawn'), create],
+    ]) {
+      final doc = parseViewDoc(lines.join('\n'));
+      expect(doc.components['root']!.raw['text'], 'drawn');
+      await t.pumpWidget(
+        MaterialApp(
+          theme: darkTheme(),
+          home: ViewSurface(
+            key: UniqueKey(),
+            surfaceId: doc.surfaceId!,
+            messages: doc.lines,
+            data: const {},
+            density: ViewDensity.desktop,
+            format: trendFormat(),
+            onAction: (_) {},
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('drawn'), findsOneWidget);
+    }
+  });
+
   setUpAll(() => S.load(const Locale('en')));
 
   late Store<AppState> store;

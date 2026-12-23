@@ -7,6 +7,7 @@ import 'package:models/json_value.dart';
 import 'package:models/view_artifact.dart';
 
 import '../artifacts/artifact_page.dart';
+import '../artifacts/artifact_rules.dart';
 import '../decode/artifact_decl.dart';
 import '../decode/draft_uses.dart';
 import '../decode/view_doc.dart';
@@ -88,19 +89,12 @@ Iterable<DraftUse> _artifactUses(
   }
   final off = !artifactMayWrite(a, html);
   for (final w in a.writes) {
-    final at = w.lastIndexOf(_act);
-    yield at < 0
-        ? use(.command, w, off: off)
-        : use(
-            .act,
-            w.substring(0, at),
-            action: w.substring(at + _act.length),
-            off: off,
-          );
+    yield switch (actionOf(w)) {
+      null => use(.command, w, off: off),
+      final action => use(.act, nodesOf(w), action: action, off: off),
+    };
   }
 }
-
-const _act = '/~act/';
 
 /// What a draft lets a project or a flow do that it did not do before.
 final class DraftReach {
