@@ -34,16 +34,18 @@ flowchart LR
     logIn ==>|"⚡ EnterStudioAction (replace)"| studio
     explorer -->|"onTapFlowEditor"| flowEditor
     explorer -->|"onAddAgent"| linkInstall
+    explorer -->|"⚡ ReviewDraftAction"| drafts
     links -->|"onAdd"| linkInstall
     flows -->|"onDrafts"| drafts
     flows -->|"onEdit"| flowEditor
     assistant -->|"onAddAgent"| linkInstall
+    assistant -->|"⚡ ReviewDraftAction"| drafts
     linkInstall -.->|"onClose"| frxBack
     flowEditor -.->|"onClose"| frxBack
     flowEditor ==>|"onLogo (navigate)"| explorer
     viewsLab -.->|"onBack"| frxBack
     viewRun -.->|"onBack"| frxBack
-    drafts -.->|"onBack"| flows
+    drafts -.->|"onBack"| frxBack
 
     classDef frxEntry stroke-dasharray: 5 3
     class logIn,gallery,studio,viewsLab,viewRun,viewEditor frxEntry
@@ -57,14 +59,14 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `LogInPage` | `/login` | yes | 27 | [logIn](logIn.md) |
 | `GalleryPage` | `/gallery` | no | 0 | [gallery](gallery.md) |
 | `StudioPage` | `/studio` | no | 18 | [studio](studio.md) |
-| `ExplorerPage` | `/studio/explorer` | no | 60 | [explorer](explorer.md) |
+| `ExplorerPage` | `/studio/explorer` | no | 63 | [explorer](explorer.md) |
 | `LinksPage` | `/studio/links` | no | 21 | [links](links.md) |
 | `FlowsPage` | `/studio/flows` | no | 6 | [flows](flows.md) |
 | `ViewsPage` | `/studio/views` | no | 2 | [views](views.md) |
 | `HistoryPage` | `/studio/history` | no | 10 | [history](history.md) |
 | `AccessPage` | `/studio/access` | no | 5 | [access](access.md) |
 | `SitesPage` | `/studio/sites` | no | 4 | [sites](sites.md) |
-| `AssistantPage` | `/studio/assistant` | no | 24 | [assistant](assistant.md) |
+| `AssistantPage` | `/studio/assistant` | no | 27 | [assistant](assistant.md) |
 | `SystemPage` | `/studio/system` | no | 27 | [system](system.md) |
 | `LinkInstallPage` | `/link-install` | no | 18 | [linkInstall](linkInstall.md) |
 | `FlowEditorPage` | `/flow-editor/:id` | no | 45 | [flowEditor](flowEditor.md) |

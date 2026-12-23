@@ -136,6 +136,8 @@ class AssistantPage extends StatelessWidget {
     this.onMode,
     this.onRemovePrefix,
     this.onAddPrefix,
+    this.onReadsProjects,
+    this.made,
     this.onAddAgent,
     super.key,
   });
@@ -218,6 +220,13 @@ class AssistantPage extends StatelessWidget {
   final ValueChanged<AgentModeVm>? onMode;
   final ValueChanged<String>? onRemovePrefix;
   final VoidCallback? onAddPrefix;
+
+  /// *Let the assistant read my projects* was switched.
+  final ValueChanged<bool>? onReadsProjects;
+
+  /// The drafts of the task and the places it proposes to open
+  /// (`TaskMade`), above its card.
+  final Widget? made;
 
   /// *Add the agent link*, when the site has none.
   final VoidCallback? onAddAgent;
@@ -310,7 +319,8 @@ class AssistantPage extends StatelessWidget {
                   plan == null &&
                       card == null &&
                       choices == null &&
-                      stopped == null
+                      stopped == null &&
+                      made == null
                   ? null
                   : Column(
                       crossAxisAlignment: .stretch,
@@ -342,6 +352,7 @@ class AssistantPage extends StatelessWidget {
                           ),
                         if (stopped case final st?)
                           StoppedCard(vm: st, onPick: onWay),
+                        ?made,
                         if (card case final k?)
                           TaskCard(vm: k, onButton: onButton),
                       ],
@@ -385,6 +396,7 @@ class AssistantPage extends StatelessWidget {
                     onMode: onMode,
                     onRemovePrefix: onRemovePrefix,
                     onAddPrefix: onAddPrefix,
+                    onReadsProjects: onReadsProjects,
                   )
                 else
                   FactGrid(facts: facts?.facts ?? const [], labelWidth: 96),

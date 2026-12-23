@@ -9,6 +9,7 @@ import 'package:business/redux/assistant/actions/set_draft_action.dart';
 import 'package:business/redux/assistant/actions/set_drawer_action.dart';
 import 'package:business/redux/assistant/actions/set_option_pick_action.dart';
 import 'package:business/redux/assistant/actions/set_panel_action.dart';
+import 'package:business/redux/assistant/actions/set_reads_projects_action.dart';
 import 'package:business/redux/assistant/actions/set_row_pick_action.dart';
 import 'package:business/redux/assistant/actions/set_step_reveal_action.dart';
 import 'package:business/redux/assistant/actions/set_step_tick_action.dart';
@@ -42,6 +43,7 @@ import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
 import '../navigation/go_after_action.dart';
 import '../navigation/task_button_action.dart';
+import 'task_made_connector.dart';
 
 /// The Assistant tab (spec `assistant.md`): the agent's tasks, the selected
 /// task's conversation and cards, the ask box, *This task* and *What it may
@@ -90,12 +92,10 @@ class AssistantPageConnector extends StatelessWidget {
           onRow: vm.rows?.onToggle,
           onMore: vm.onPickSuggestion,
           stopped: shown.stopped,
+          made: shown.taskId == null ? null : const TaskMadeConnector(),
           onWay: vm.onPickSuggestion,
           choices: shown.choices,
-          onPick: switch (vm.onPick) {
-            final pick? => (q, o) => pick(OptionPick(q, o)),
-            null => null,
-          },
+          onPick: _picked(vm.onPick),
           onAnswer: vm.onAnswer,
           card: shown.card,
           // a control that asks first opens its dialog; the others start
@@ -119,12 +119,16 @@ class AssistantPageConnector extends StatelessWidget {
           onMode: vm.onMode,
           onRemovePrefix: vm.onRemovePrefix,
           onAddPrefix: () => addPrefix(context, root: shown.root),
+          onReadsProjects: vm.onReadsProjects,
           onAddAgent: vm.onAddAgent,
         ),
       );
     },
   );
 }
+
+OptionPicked? _picked(ValueChanged<OptionPick>? pick) =>
+    pick == null ? null : (q, o) => pick(OptionPick(q, o));
 
 bool _same(IList<String> a, IList<String> b) =>
     a.length == b.length && a.every(b.contains);
@@ -161,10 +165,7 @@ class AssistantDrawerConnector extends StatelessWidget {
           onClose: vm.onCloseDrawer,
           events: shown.events.unlockView,
           choices: shown.choices,
-          onPick: switch (vm.onPick) {
-            final pick? => (q, o) => pick(OptionPick(q, o)),
-            null => null,
-          },
+          onPick: _picked(vm.onPick),
           onAnswer: vm.onAnswer,
           plan: shown.plan,
           onTick: vm.ticks?.onToggle,
@@ -173,6 +174,7 @@ class AssistantDrawerConnector extends StatelessWidget {
           onOpenFlow: vm.onOpenFlow,
           run: shown.run,
           stopped: shown.stopped,
+          made: shown.taskId == null ? null : const TaskMadeConnector(),
           onWay: vm.onPickSuggestion,
           card: shown.card,
           second: shown.second,
@@ -240,9 +242,8 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
             ),
       onPick: id == null
           ? null
-          : (p) => dispatchSync(
-              SetOptionPickAction.of(id, p.question, p.option),
-            ),
+          : (p) =>
+                dispatchSync(SetOptionPickAction.of(id, p.question, p.option)),
       onAnswer: id == null ? null : () => dispatch(AnswerTaskAction(id)),
       onPickSuggestion: id == null
           ? null
@@ -274,17 +275,10 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
         null => null,
       },
       onRemovePrefix: (p) => dispatch(StageAgentParamAction.removePrefix(p)),
+      onReadsProjects: (on) => dispatch(SetReadsProjectsAction(on: on)),
       onAddAgent: () => dispatch(GoAction.push(LinkInstallRoute())),
-      onShow: () => dispatch(
-        drawer
-            ? ShowDrawerAction(shown: true)
-            : ShowAssistantAction(shown: true),
-      ),
-      onHide: () => dispatch(
-        drawer
-            ? ShowDrawerAction(shown: false)
-            : ShowAssistantAction(shown: false),
-      ),
+      onShow: () => dispatch(_showing(shown: true)),
+      onHide: () => dispatch(_showing(shown: false)),
       onNew: () => dispatchSync(NewTaskAction()),
       onNewTask: id == null
           ? null
@@ -300,6 +294,10 @@ class _Factory extends VmFactory<AppState, StatelessWidget, _Vm>
       onCloseDrawer: () => dispatchSync(SetDrawerAction(open: false)),
     );
   }
+
+  ReduxAction<AppState> _showing({required bool shown}) => drawer
+      ? ShowDrawerAction(shown: shown)
+      : ShowAssistantAction(shown: shown);
 
   /// The editor's route for the flow of step [n].
   static String _flowRoute(AssistantShown shown, int n) =>
@@ -330,6 +328,7 @@ class _Vm extends Vm {
     required this.onPanel,
     required this.onMode,
     required this.onRemovePrefix,
+    required this.onReadsProjects,
     required this.onAddAgent,
     required this.onShow,
     required this.onHide,
@@ -383,6 +382,7 @@ class _Vm extends Vm {
   final ValueChanged<AssistantTab> onPanel;
   final ValueChanged<AgentModeVm> onMode;
   final ValueChanged<String> onRemovePrefix;
+  final ValueChanged<bool> onReadsProjects;
   final VoidCallback onAddAgent;
   final VoidCallback onShow;
   final VoidCallback onHide;

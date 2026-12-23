@@ -6,6 +6,8 @@ import '../containers/fact_grid.dart';
 import '../containers/section_label.dart';
 import '../indicators/app_icon.dart';
 import '../indicators/app_icon_view.dart';
+import '../inputs/switch_row.dart';
+import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/radii.dart';
 import '../theme/sizes.dart';
@@ -64,6 +66,7 @@ final class RightsPanelVm extends Equatable {
     this.blocked,
     this.staged = false,
     this.modeUnknown = false,
+    this.readsProjects = true,
   });
 
   final List<ModeVm> modes;
@@ -97,6 +100,10 @@ final class RightsPanelVm extends Equatable {
   /// Who approves is not known (the agent's settings did not read): no
   /// mode is marked, and the panel says so with its caution.
   final bool modeUnknown;
+
+  /// The assistant may read the person's view projects: a setting of this
+  /// Studio, not of the agent link.
+  final bool readsProjects;
 
   String? get unknownNote => modeUnknown ? AgentModeVm.unknown.caution : null;
 
@@ -164,6 +171,7 @@ final class RightsPanelVm extends Equatable {
     blocked,
     staged,
     modeUnknown,
+    readsProjects,
   ];
 }
 
@@ -177,6 +185,7 @@ class RightsPanel extends StatelessWidget {
     this.onMode,
     this.onRemovePrefix,
     this.onAddPrefix,
+    this.onReadsProjects,
     super.key,
   });
 
@@ -184,6 +193,7 @@ class RightsPanel extends StatelessWidget {
   final ValueChanged<AgentModeVm>? onMode;
   final ValueChanged<String>? onRemovePrefix;
   final VoidCallback? onAddPrefix;
+  final ValueChanged<bool>? onReadsProjects;
 
   @override
   Widget build(BuildContext context) {
@@ -350,6 +360,16 @@ class RightsPanel extends StatelessWidget {
         Gaps.rightsPart,
         FactGrid(facts: vm.facts, labelWidth: 96),
         Text(vm.note, style: small),
+        Gaps.rightsPart,
+        SwitchRow(
+          title: S.current.mayReadProjects,
+          description: S.current.mayReadProjectsNote,
+          vm: FieldVm(
+            value: vm.readsProjects,
+            onChanged: onReadsProjects ?? (_) {},
+            enabled: onReadsProjects != null,
+          ),
+        ),
       ],
     );
   }

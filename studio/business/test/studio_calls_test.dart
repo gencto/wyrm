@@ -577,6 +577,22 @@ void main() {
     expect(codeOf(link.taken[n]), 'closed');
   });
 
+  test(
+    'another site on screen before `read` is sent: no text leaves',
+    () async {
+      await ask();
+      final n = link.call('read', args: {'project': id});
+      await between(n, () async {
+        store.dispatchSync(
+          _Put(
+            (s) => s.copyWith.assistant(agent: 'wy/north/downstream/agent'),
+          ),
+        );
+      });
+      expect(codeOf(link.taken[n]), 'closed');
+    },
+  );
+
   test('signed out, nothing is sent', () async {
     await ask();
     final n = link.call('projects', args: {});

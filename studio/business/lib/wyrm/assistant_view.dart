@@ -361,8 +361,6 @@ List<Object?> assistantInputsOf(
     s.site,
     s.changes.table,
     s.language,
-    // the cards of the drafts it made
-    s.drafts.inbox,
     // *Open in the flow editor* of a proposed flow
     r.flowEditor.unsavedFlow,
     s.flowEditor.proposed,

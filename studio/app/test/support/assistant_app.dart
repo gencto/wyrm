@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/theme/common.dart';
+import 'package:ui/views/catalog/wyrm_catalog.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import '../../../business/test/support/agent_records.dart';
@@ -40,7 +41,7 @@ class AssistantApp {
            ),
          ),
        ) {
-    store = fakeStore(login: login);
+    store = fakeStore(login: login, viewCatalog: wyrmCatalogSchemas());
     api
       ..children_['wy/central/sys/links'] = [Child('agent', NodeMeta())]
       ..metas['wy/central/sys/links/agent'] = NodeMeta(
