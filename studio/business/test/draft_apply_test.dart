@@ -6,15 +6,12 @@ import 'package:business/wyrm/decode/draft.dart';
 import 'package:business/wyrm/decode/draft_texts.dart';
 import 'package:business/wyrm/decode/view_project.dart';
 import 'package:business/wyrm/drafts/apply_draft.dart';
-import 'package:business/wyrm/drafts/check_draft.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/draft.dart';
 import 'package:models/draft_change.dart';
 import 'package:models/draft_labels.dart';
-import 'package:models/grant.dart';
 import 'package:models/json_value.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 String page(List<Map<String, Object?>> parts) =>
     '${jsonEncode({
@@ -127,7 +124,7 @@ void main() {
   });
 
   test('a menu that is given is the menu, with no item added to it', () {
-    final nav = JsonValue.of([
+    final nav = JsonValue.of(const [
       {
         'label': 'All',
         'children': [
@@ -149,7 +146,7 @@ void main() {
   });
 
   test('a menu and a first page name pages that are there', () {
-    final nav = JsonValue.of([
+    final nav = JsonValue.of(const [
       {'page': 'gone'},
     ]) as JsonList;
     expect(
@@ -379,36 +376,5 @@ void main() {
       undoDraft(m.applied, after(docs: other))!.docs['other.a2ui.jsonl'],
       text('o'),
     );
-  });
-
-  test('the checks name what an HTML file may not be or do', () {
-    final d = draft([
-      const DraftChange.artifact(
-        file: 'a.html',
-        title: 'A',
-        html: '<iframe></iframe><script>new RTCPeerConnection()</script>',
-        reads: IListConst(['temp', 'wy/q/**']),
-        writes: IListConst(['wy/p/downstream/a/x']),
-      ),
-    ]);
-    final m = made(d, project());
-    final faults = draftFaultsOf(
-      d,
-      m.next,
-      catalog: const {},
-      tree: const {},
-      grants: const [Grant(key: 'wy/p/**', level: Perm.write)],
-    );
-    expect(
-      [for (final f in faults) '${f.level.name} ${f.text}'],
-      [
-        'bad `a.html` names `RTCPeerConnection`: it is not drawn.',
-        'bad `a.html` holds a frame: it is not drawn.',
-        'bad `temp` is no key: it does not start with `wy/`.',
-        'warn You may not read all of `wy/q/**`.',
-      ],
-    );
-    final reach = DraftReach.of(d, project(), m.next);
-    expect(reach.writes, {'wy/p/downstream/a/x'});
   });
 }

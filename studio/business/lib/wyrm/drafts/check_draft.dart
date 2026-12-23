@@ -1,80 +1,140 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/draft.dart';
-import 'package:models/draft_change.dart';
 import 'package:models/draft_fault.dart';
+import 'package:models/draft_use.dart';
 import 'package:models/grant.dart';
 import 'package:models/json_value.dart';
+import 'package:models/view_check.dart';
 import 'package:models/view_check_level.dart';
 import 'package:models/view_key_state.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
+import 'package:wyrm_client/wyrm_client.dart' show Perm, Status;
 
-import '../decode/draft_texts.dart';
+import '../artifacts/artifact_check.dart';
+import '../artifacts/artifact_rules.dart';
+import '../decode/draft_uses.dart';
 import '../decode/view_doc.dart';
 import '../views/view_check.dart';
 import '../views/view_project.dart';
 import 'apply_draft.dart';
+import 'draft_reach.dart';
 
 /// The most keys of one draft Studio asks the broker about; the rest are
 /// not checked, and the draft says so.
 const maxDraftKeys = 200;
 
-/// The page [c] of the project [made] as it is checked: the parameters of
-/// an existing page stand for any child of their node.
-ViewDoc _docOf(DraftProject made, PageDraftChange c) => parseViewDoc(
-  made.page(c.page) ?? '',
+/// The pages of [made] the draft has a hand in: a page whose document,
+/// declaration or HTML file is another one than in [now].
+List<ViewPageDef> _touched(DraftProject? now, DraftProject made) {
+  final was = now == null ? null : viewProjectIn(now);
+  bool same(String file) => now?.docs[file] == made.docs[file];
+  return [
+    for (final page in viewProjectIn(made)?.pages ?? const <ViewPageDef>[])
+      if (!same(page.doc) ||
+          was?.page(page.id)?.artifact != page.artifact ||
+          artifactsOn(made, page).values.any((a) => !same(a.file)))
+        page,
+  ];
+}
+
+/// The document of [page] with its parameters left in the keys
+/// (`{device}`): such a key is not asked of the broker.
+ViewDoc _docOf(DraftProject made, ViewPageDef page) => parseViewDoc(
+  made.docs[page.doc] ?? '',
   params: {
-    for (final e in _paramsOf(made, c.page).entries)
-      e.key: '${e.value}/{${e.key}}',
+    for (final e in page.params.entries) e.key: '${e.value}/{${e.key}}',
   },
 );
 
-Map<String, String> _paramsOf(DraftProject made, String page) =>
-    viewProjectIn(made)?.page(page)?.params ?? const {};
-
-/// The keys the pages of [d] read, without those that hang on a page's
-/// parameter: what is asked of the broker before the check.
-Set<String> draftKeysOf(Draft d, DraftProject made) => {
-  for (final c in d.changes.whereType<PageDraftChange>())
-    for (final k in bindingsOf(_docOf(made, c)).read)
-      if (!k.contains('{')) k,
+/// What is asked of the broker before the check: the keys the pages read,
+/// without those that hang on a page's parameter, and the stored queries of
+/// their HTML files on the site [root].
+Set<String> draftKeysOf(DraftProject? now, DraftProject made, String? root) => {
+  for (final page in _touched(now, made)) ...[
+    if (page.artifact == null)
+      for (final k in bindingsOf(_docOf(made, page)).read)
+        if (!k.contains('{')) k,
+    for (final a in artifactsOn(made, page).values)
+      for (final q in a.queries) ?draftQueryKey(q, root),
+  ],
 };
 
-/// What is wrong with the pages and files of [d], which made [made]: the
-/// checks of the builder on each page it brings, against Studio's own
-/// [catalog], what the broker said of its keys ([tree]) and the person's
-/// [grants]; and the rules of each HTML file. Pages the draft does not
-/// bring are not looked at: an old fault there is not the author's.
+/// The node of the stored query [query] (`dql:<name>`) on the site [root];
+/// null when it names none or no site is open.
+String? draftQueryKey(String query, String? root) {
+  final name = artifactQueryName(query);
+  return name == null || root == null
+      ? null
+      : dqlQueryKey(root.split('/').last, name);
+}
+
+/// What is wrong with what [d] made of [now]: the checks of the builder on
+/// each page the draft has a hand in and on each HTML file there, however
+/// it got there, against Studio's own [catalog], what the broker said of
+/// its keys ([tree]) and the person's [grants]. A page the draft leaves
+/// alone is not looked at: an old fault there is not the author's.
 IList<DraftFault> draftFaultsOf(
   Draft d,
+  DraftProject? now,
   DraftProject made, {
   required Map<String, JsonMap> catalog,
   required Map<String, ViewKeyState> tree,
   required List<Grant> grants,
+  required String? root,
 }) {
-  final out = <DraftFault>[];
-  for (final (i, c) in d.changes.indexed) {
-    switch (c) {
-      case PageDraftChange():
-        for (final f in checkView(_docOf(made, c), catalog, tree, grants)) {
-          if (f.level != ViewCheckLevel.ok) {
-            out.add(
-              DraftFault(
-                level: f.level,
-                text: f.text,
-                change: i,
-                part: f.part,
-                key: f.key,
-              ),
-            );
-          }
-        }
-      case ArtifactDraftChange():
-        out.addAll(_artifactFaults(i, c, grants));
-      case ProjectDraftChange() || FlowDraftChange():
-        break;
+  final out = <DraftFault>{};
+  void add(ViewCheck f, int? change) {
+    if (f.level != ViewCheckLevel.ok) {
+      out.add(
+        DraftFault(
+          level: f.level,
+          text: f.text,
+          change: change,
+          part: f.part,
+          key: f.key,
+        ),
+      );
     }
   }
-  if (draftKeysOf(d, made).length > maxDraftKeys) {
+
+  for (final page in _touched(now, made)) {
+    if (page.artifact == null) {
+      final change = changeOf(d, page: page.id);
+      for (final f in checkView(_docOf(made, page), catalog, tree, grants)) {
+        add(f, change);
+      }
+      final uses = viewUsesOf(
+        filledDocOf(made, page),
+        page.id,
+        paramNodesOf(page),
+      );
+      for (final MapEntry(key: part, value: text) in uses.faults.entries) {
+        add(ViewCheck(level: .bad, text: text, part: part), change);
+      }
+    }
+    for (final MapEntry(key: part, value: a) in artifactsOn(
+      made,
+      page,
+    ).entries) {
+      final change = changeOf(d, page: page.id, file: a.file);
+      final at = part.isEmpty ? null : part;
+      for (final f in checkArtifact(a, made.docs[a.file], grants, part: at)) {
+        add(f, change);
+      }
+      for (final q in a.queries) {
+        if (artifactQueryName(q) == null) {
+          continue; // said by [checkArtifact]
+        }
+        if (_queryFault(q, draftQueryKey(q, root), tree, grants)
+            case final f?) {
+          add(
+            ViewCheck(level: f.level, text: f.text, part: at, key: f.key),
+            change,
+          );
+        }
+      }
+    }
+  }
+  if (draftKeysOf(now, made, root).length > maxDraftKeys) {
     out.add(
       const DraftFault(
         level: .warn,
@@ -82,100 +142,85 @@ IList<DraftFault> draftFaultsOf(
       ),
     );
   }
-  return out.lock;
+  return out.toIList();
 }
 
-final _rtc = RegExp('RTCPeerConnection', caseSensitive: false);
-final _frame = RegExp(
-  r'<\s*(?:iframe|frame|frameset|object|embed|portal|fencedframe)\b',
-  caseSensitive: false,
-);
-
-/// The rules of an HTML page (ADR 0058, amendment 1), and what of its
-/// declaration the person may not do.
-Iterable<DraftFault> _artifactFaults(
-  int change,
-  ArtifactDraftChange a,
+ViewCheck? _queryFault(
+  String query,
+  String? key,
+  Map<String, ViewKeyState> tree,
   List<Grant> grants,
-) sync* {
-  DraftFault bad(String text) =>
-      DraftFault(level: .bad, text: text, change: change);
-  if (a.html.trim().isEmpty) {
-    yield bad('`${a.file}` is empty.');
+) {
+  if (key == null) {
+    return ViewCheck(level: .warn, text: '`$query` was not looked up.');
   }
-  if (_rtc.hasMatch(a.html)) {
-    yield bad('`${a.file}` names `RTCPeerConnection`: it is not drawn.');
-  }
-  if (_frame.hasMatch(a.html)) {
-    yield bad('`${a.file}` holds a frame: it is not drawn.');
-  }
-  Iterable<DraftFault> patterns(IList<String> all, Perm need) sync* {
-    for (final p in all) {
-      if (p.contains('{')) {
-        continue;
-      }
-      if (!p.startsWith('wy/')) {
-        yield bad('`$p` is no key: it does not start with `wy/`.');
-      } else if (levelOn(p.split('/~').first, grants) < need) {
-        yield DraftFault(
-          level: .warn,
-          text: 'You may not ${need.wire} all of `$p`.',
-          change: change,
-          key: p,
-        );
-      }
-    }
-  }
-
-  yield* patterns(a.reads, .read);
-  yield* patterns(a.writes, .write);
-}
-
-/// What the draft would read and write that the project did not: the keys
-/// of its pages and the declarations of its HTML files.
-final class DraftReach {
-  const DraftReach({this.reads = const {}, this.writes = const {}});
-
-  factory DraftReach.of(Draft d, DraftProject? now, DraftProject made) {
-    final (was, will) = (_reachOf(now), _reachOf(made));
-    final files = d.changes.whereType<ArtifactDraftChange>();
-    return DraftReach(
-      reads: {
-        ...will.reads,
-        for (final a in files) ...a.reads,
-      }.difference(was.reads),
-      writes: {
-        ...will.writes,
-        for (final a in files) ...a.writes,
-      }.difference(was.writes),
+  if (tree[key]
+      case ViewKeyStateRefused(
+        :final status,
+      )
+      when status.known == Status.notFound) {
+    return ViewCheck(
+      level: .bad,
+      text: '`$query` is not a stored query: `$key` does not exist.',
+      key: key,
     );
   }
-
-  final Set<String> reads;
-  final Set<String> writes;
+  if (levelOn(key, grants) < Perm.read) {
+    return ViewCheck(
+      level: .warn,
+      text: 'You may not read the stored query `$query`.',
+      key: key,
+    );
+  }
+  return tree[key] is ViewKeyStateOk
+      ? null
+      : ViewCheck(
+          level: .warn,
+          text: '`$query` was not found out about: `$key` did not answer.',
+          key: key,
+        );
 }
 
-/// What the A2UI pages of [p] read and write.
-DraftReach _reachOf(DraftProject? p) {
-  final (reads, writes) = (<String>{}, <String>{});
-  for (final page in p?.pages ?? const <ManifestPage>[]) {
-    final text = p?.docs[page.file];
-    if (page.html || text == null) {
-      continue;
-    }
-    final b = bindingsOf(parseViewDoc(text));
-    reads.addAll(b.keys);
-    for (final t in b.templates) {
-      reads.addAll([for (final r in t.rel) '${t.listKey}/*/$r']);
-      writes.addAll([
-        for (final r in t.targets)
-          if (r.isEmpty) '${t.listKey}/*' else '${t.listKey}/*/$r',
-      ]);
-    }
-    writes.addAll([
-      for (final a in b.actions)
-        if (a.kind != .open) ?a.key,
-    ]);
-  }
-  return DraftReach(reads: reads, writes: writes);
+/// What is wrong with the keys of the flow change [change], [def], on the
+/// site [root]: a field whose reach Studio cannot tell, and what of it the
+/// person may not do. The compiler of the broker says the rest.
+IList<DraftFault> flowReachFaultsOf(
+  int change,
+  JsonMap def,
+  String root,
+  List<Grant> grants,
+) {
+  final read = flowUsesOf(def, root);
+  return [
+    for (final e in read.faults.entries)
+      DraftFault(level: .bad, text: e.value, change: change, part: e.key),
+    for (final u in read.uses)
+      if (levelOn(u.key, grants) < _need(u, root))
+        DraftFault(
+          level: .warn,
+          text: 'You may not ${_verb(u)} `${u.key}`.',
+          change: change,
+          part: u.place,
+          key: u.key,
+        ),
+  ].lock;
+}
+
+String _verb(DraftUse u) => switch (u.kind) {
+  .read || .query => 'read',
+  .set || .command => 'set',
+  .act => 'run `${u.action}` of',
+};
+
+/// The level the engine asks of who deploys (spec 06, step 9 and 7b): a
+/// command on another site and `sys` there are for `config`.
+Perm _need(DraftUse u, String root) {
+  final own = u.key.startsWith('$root/');
+  return switch (u.kind) {
+    .read || .query =>
+      own || !RegExp(r'^wy/[^/]+/sys(/|$)').hasMatch(u.key)
+          ? Perm.read
+          : Perm.config,
+    .set || .act || .command => own ? Perm.write : Perm.config,
+  };
 }

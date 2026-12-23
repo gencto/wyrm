@@ -5,6 +5,7 @@ import 'package:models/draft_change.dart';
 import 'package:models/json_value.dart';
 
 import '../views/view_project.dart';
+import 'artifact_decl.dart';
 import 'view_doc.dart';
 import 'view_project.dart';
 
@@ -12,11 +13,8 @@ import 'view_project.dart';
 // amendment 2): the manifest and the pages' documents, edited as JSON so
 // that everything a draft does not name stays as it was.
 
-/// The part of a document that holds an HTML page, the `kind` of a page of
-/// the manifest that is one, and the permission a person gives it in
-/// Studio, bound to the bytes of the file.
-const _artifactPart = 'Artifact';
-const _htmlKind = 'html';
+/// The permission a person gives an HTML page in Studio, bound to the bytes
+/// of its file.
 const _permission = 'allowWrites';
 
 /// The manifest of a new project with no page yet.
@@ -66,7 +64,7 @@ final class ManifestEdit {
   ];
 
   static ManifestPage? _pageOf(Map<String, Object?> p) => switch (p) {
-    {'id': final String id, 'kind': _htmlKind, 'file': final String file} =>
+    {'id': final String id, 'kind': htmlPageKind, 'file': final String file} =>
       ManifestPage(id: id, file: file, html: true),
     {'id': final String id, 'doc': final String doc} when p['kind'] == null =>
       ManifestPage(id: id, file: doc),
@@ -106,7 +104,7 @@ final class ManifestEdit {
     {
       'id': id,
       'title': a.title,
-      'kind': _htmlKind,
+      'kind': htmlPageKind,
       'file': a.file,
       ..._declared(a),
     },
@@ -151,7 +149,7 @@ Map<String, Object?> _undeclared(Map<String, Object?> m) => {
 Set<String> placedArtifactsOf(String text) => {
   for (final c in parseViewDoc(text).components.values)
     if (c.entries case {
-      'component': _artifactPart,
+      'component': artifactPart,
       'file': final String file,
     })
       file,
@@ -162,7 +160,7 @@ Set<String> placedArtifactsOf(String text) => {
 /// does.
 String withArtifactDeclared(String text, ArtifactDraftChange a) => _mapParts(
   text,
-  (c) => c['component'] == _artifactPart && c['file'] == a.file
+  (c) => c['component'] == artifactPart && c['file'] == a.file
       ? {..._undeclared(c), ..._declared(a)}
       : c,
 );
@@ -184,8 +182,8 @@ String withOwnPermissions(
     final old = given[id is String ? id : '']?.entries;
     final allowed = old?[_permission];
     return allowed != null &&
-            old?['component'] == _artifactPart &&
-            c['component'] == _artifactPart &&
+            old?['component'] == artifactPart &&
+            c['component'] == artifactPart &&
             c['file'] == old?['file'] &&
             !replaced.contains(c['file']) &&
             JsonValue.tryOf(c['writes']) == JsonValue.tryOf(old?['writes'])
