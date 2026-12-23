@@ -750,7 +750,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m313(n) => "v${n}";
 
   static String m314(address) =>
-      "In Claude Desktop open Settings › Extensions › WYRM and put ${address} and this token in the two Studio fields.";
+      "For the command above. For Claude Desktop, open Settings › Extensions › WYRM there and put ${address} and this token in the two Studio fields.";
 
   static String m315(ago) => "Last used ${ago}";
 
@@ -4221,11 +4221,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Command for Claude Code",
     ),
     "mcpCommandNote": MessageLookupByLibrary.simpleMessage(
-      "Run it in a terminal. Claude Code keeps the token in its own configuration and sends it in a header.",
+      "Run both lines in the terminal where you start Claude Code. The second one waits for the token: paste it and press Enter; nothing is shown. Do that line again in each new terminal.",
     ),
-    "mcpDesktop": MessageLookupByLibrary.simpleMessage(
-      "Token for Claude Desktop",
-    ),
+    "mcpDesktop": MessageLookupByLibrary.simpleMessage("Token"),
     "mcpDesktopNote": m314,
     "mcpFault": MessageLookupByLibrary.simpleMessage(
       "No port could be opened on this computer.",
@@ -4243,11 +4241,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "mcpNoClients": MessageLookupByLibrary.simpleMessage("No client yet."),
     "mcpOn": MessageLookupByLibrary.simpleMessage("Listen on this computer"),
     "mcpOnNote": MessageLookupByLibrary.simpleMessage(
-      "Only programs of this computer reach it, each with a token of its own.",
+      "Only programs of this computer reach it, each with a token of its own. Use the address as it is shown: localhost in its place is refused.",
     ),
     "mcpPortTaken": m317,
     "mcpRefusedBusy": MessageLookupByLibrary.simpleMessage(
-      "refused: a dialog or unsaved changes were open",
+      "refused: the person was busy in Studio",
     ),
     "mcpRefusedFailed": MessageLookupByLibrary.simpleMessage("did not work"),
     "mcpRefusedInvalid": MessageLookupByLibrary.simpleMessage(
@@ -7438,6 +7436,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Panel 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Phone"),
     "viewsWithdrawn": m775,
+    "viewsWithheld": MessageLookupByLibrary.simpleMessage("Value not shown"),
     "viewsWrite": MessageLookupByLibrary.simpleMessage("Write"),
     "viewsYes": MessageLookupByLibrary.simpleMessage("yes"),
     "waitNotRead": MessageLookupByLibrary.simpleMessage(

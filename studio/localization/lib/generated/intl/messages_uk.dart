@@ -749,7 +749,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m313(n) => "v${n}";
 
   static String m314(address) =>
-      "У Claude Desktop відкрий Settings › Extensions › WYRM і впиши ${address} та цей токен у два поля Studio.";
+      "Для команди вище. Для Claude Desktop відкрий там Settings › Extensions › WYRM і впиши ${address} та цей токен у два поля Studio.";
 
   static String m315(ago) => "Востаннє ${ago}";
 
@@ -4271,11 +4271,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Команда для Claude Code",
     ),
     "mcpCommandNote": MessageLookupByLibrary.simpleMessage(
-      "Виконай її в терміналі. Claude Code зберігає токен у своїй конфігурації й надсилає його в заголовку.",
+      "Виконай обидва рядки в терміналі, де запускаєш Claude Code. Другий чекає на токен: встав його й натисни Enter; на екрані нічого не з’явиться. Повторюй цей рядок у кожному новому терміналі.",
     ),
-    "mcpDesktop": MessageLookupByLibrary.simpleMessage(
-      "Токен для Claude Desktop",
-    ),
+    "mcpDesktop": MessageLookupByLibrary.simpleMessage("Токен"),
     "mcpDesktopNote": m314,
     "mcpFault": MessageLookupByLibrary.simpleMessage(
       "На цьому комп’ютері не вдалося відкрити порт.",
@@ -4295,11 +4293,11 @@ class MessageLookup extends MessageLookupByLibrary {
       "Слухати на цьому комп’ютері",
     ),
     "mcpOnNote": MessageLookupByLibrary.simpleMessage(
-      "Доступний лише програмам цього комп’ютера, кожній зі своїм токеном.",
+      "Доступний лише програмам цього комп’ютера, кожній зі своїм токеном. Вписуй адресу так, як її показано: localhost замість неї не приймається.",
     ),
     "mcpPortTaken": m317,
     "mcpRefusedBusy": MessageLookupByLibrary.simpleMessage(
-      "відмова: був відкритий діалог або незбережені зміни",
+      "відмова: людина саме працювала в Studio",
     ),
     "mcpRefusedFailed": MessageLookupByLibrary.simpleMessage("не вдалося"),
     "mcpRefusedInvalid": MessageLookupByLibrary.simpleMessage(
@@ -7560,6 +7558,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Панель 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
     "viewsWithdrawn": m775,
+    "viewsWithheld": MessageLookupByLibrary.simpleMessage(
+      "Значення не показано",
+    ),
     "viewsWrite": MessageLookupByLibrary.simpleMessage("Записати"),
     "viewsYes": MessageLookupByLibrary.simpleMessage("так"),
     "waitNotRead": MessageLookupByLibrary.simpleMessage(

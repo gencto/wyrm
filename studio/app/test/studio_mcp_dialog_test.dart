@@ -80,8 +80,11 @@ void main() {
     expect(
       cards.first,
       'claude mcp add --transport http wyrm-studio http://127.0.0.1:8481/mcp '
-      '--header "Authorization: Bearer $token"',
+      "--header 'Authorization: Bearer \${WYRM_STUDIO_TOKEN}'\n"
+      'read -rs WYRM_STUDIO_TOKEN && export WYRM_STUDIO_TOKEN',
     );
+    // it would stay in the shell's history and in the list of processes
+    expect(cards.first, isNot(contains(token)));
     expect(store.state.studioMcp.clients.single.name, 'Claude Code');
     expect(store.state.toString(), isNot(contains(token)));
 

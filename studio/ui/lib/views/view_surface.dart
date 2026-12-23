@@ -20,6 +20,7 @@ import 'catalog/part_data.dart' show ViewAsk, a2uiMessageOf;
 import 'catalog/wyrm_catalog.dart';
 import 'view_edit_scope.dart';
 import 'view_style.dart';
+import 'view_withheld.dart';
 
 /// The actions of a WYRM view (docs/design/specs/genui-views.md §3.1), by
 /// their event names.
@@ -89,6 +90,7 @@ class ViewSurface extends StatefulWidget {
     this.onPick,
     this.onBox,
     this.network = true,
+    this.withheld = const {},
     super.key,
   });
 
@@ -123,6 +125,9 @@ class ViewSurface extends StatefulWidget {
 
   /// Parts may read the addresses the document names ([ViewScope.network]).
   final bool network;
+
+  /// The parts, by id, whose values are not shown ([ViewWithheldScope]).
+  final Set<String> withheld;
 
   @override
   State<ViewSurface> createState() => ViewSurfaceState();
@@ -333,14 +338,20 @@ class ViewSurfaceState extends State<ViewSurface> implements ActionDelegate {
   );
 
   @override
-  Widget build(BuildContext context) => ViewScope(
+  Widget build(BuildContext context) => widget.withheld.isEmpty
+      ? _drawn(context)
+      : ViewWithheldScope(parts: widget.withheld, child: _drawn(context));
+
+  Widget _drawn(BuildContext context) => ViewScope(
     density: widget.density,
     format: widget.format,
     network: widget.network,
     child: Stack(
       children: [
         switch (widget.onPick) {
-          null => _scroll(_surface),
+          null => _scroll(
+            ViewWithheld(id: ViewPickable.root, child: _surface),
+          ),
           final onPick => Listener(
             behavior: .opaque,
             onPointerDown: (e) => (_picker..onPick = onPick).pick(

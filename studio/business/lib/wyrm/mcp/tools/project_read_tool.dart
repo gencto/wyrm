@@ -22,11 +22,12 @@ final class ProjectReadTool extends StudioTool {
   /// The most bytes of UTF-8 of one part.
   static const maxPart = 48000;
 
-  /// The readings kept, over all the clients.
-  static const _kept = 64;
+  /// The readings kept of one client: no client pushes out another's.
+  static const _kept = 32;
 
-  /// Whose reading of what is how far; the one used last comes last.
-  final _readings = <String, _Reading>{};
+  /// Of each client (its id), the reading of what is how far; the one used
+  /// last comes last.
+  final _all = <String, Map<String, _Reading>>{};
 
   @override
   McpToolId get id => .projectRead;
@@ -82,8 +83,12 @@ final class ProjectReadTool extends StudioTool {
     }
     final hash = documentHash(text);
     final bytes = utf8.encode(text);
-    final key = [call.client.id, project, page ?? '', file ?? ''].join('\n');
-    final had = _readings.remove(key);
+    _all.removeWhere(
+      (id, _) => !call.studioMcp.clients.any((c) => c.id == id),
+    );
+    final readings = _all[call.client.id] ??= {};
+    final key = [project, page ?? '', file ?? ''].join('\n');
+    final had = readings.remove(key);
     if (from > 0 && (had == null || had.hash != hash)) {
       throw const ToolRefused(
         McpRefusal.stale,
@@ -94,7 +99,7 @@ final class ProjectReadTool extends StudioTool {
     if (from > (had?.next ?? 0) ||
         (from < bytes.length && _inside(bytes[from]))) {
       if (had != null) {
-        _readings[key] = had;
+        readings[key] = had;
       }
       throw const ToolRefused(
         McpRefusal.invalid,
@@ -107,9 +112,9 @@ final class ProjectReadTool extends StudioTool {
     }
     final last = to == bytes.length;
     final read = had != null && had.hash == hash ? had.next : 0;
-    _readings[key] = _Reading(hash, max(to, read));
-    if (_readings.length > _kept) {
-      _readings.remove(_readings.keys.first);
+    readings[key] = _Reading(hash, max(to, read));
+    if (readings.length > _kept) {
+      readings.remove(readings.keys.first);
     }
     return ToolJson({
       'project': project,

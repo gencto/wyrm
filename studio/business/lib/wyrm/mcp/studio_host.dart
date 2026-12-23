@@ -1,8 +1,14 @@
 import 'dart:typed_data';
 
 import 'package:models/json_value.dart';
+import 'package:models/view_project_content.dart';
 import 'package:models/views_density.dart';
 import 'package:models/workspace.dart';
+
+import '../drafts/kept_reads.dart';
+
+/// Whether what a client asked for is still wanted.
+typedef StillWanted = bool Function();
 
 /// What Studio's MCP server asks of the program around it (ADR 0079): the
 /// window, its pages and the catalog the pages are drawn with, which
@@ -27,19 +33,24 @@ abstract interface class StudioHost {
   /// Studio stays in the system's tray when its window closes.
   bool get inTray;
 
-  /// Shows [place] in the main window, in front.
-  Future<void> open(StudioPlace place);
+  /// Shows [place] in the main window, in front. It takes no further step
+  /// once [still] says no.
+  Future<void> open(StudioPlace place, {required StillWanted still});
 
   /// Keeps the preview window of [project] in front, or lets it go.
   Future<void> keepInFront(String project, {required bool on});
 
-  /// The page [page] of [project] as a PNG drawn at [density], its longer
-  /// side at most [maxPictureSide]; null when there is no such page.
+  /// The page [page] of the texts [project] as a PNG drawn at [density], its
+  /// longer side at most [maxPictureSide]; null when there is no such page.
+  /// A page nobody accepted gives [only]: it loads nothing from an address
+  /// it names (ADR 0058), reads no key beside those and has the parts that
+  /// read another marked.
   Future<Uint8List?> picture(
-    String project,
+    ViewProjectContent project,
     String page,
-    ViewsDensity density,
-  );
+    ViewsDensity density, {
+    KeptReads? only,
+  });
 }
 
 /// The longest side of a picture, in pixels.
@@ -75,6 +86,9 @@ enum StudioScreen {
 
   /// A kept project running in Studio.
   view('view'),
+
+  /// The inbox of drafts.
+  drafts('drafts'),
   viewEditor('view_editor'),
   flowEditor('flow_editor'),
 
@@ -113,6 +127,13 @@ final class ProjectPlace extends StudioPlace {
 
   final String project;
   final String? page;
+}
+
+/// The draft [id] in the inbox.
+final class InboxPlace extends StudioPlace {
+  const InboxPlace(this.id);
+
+  final String id;
 }
 
 /// A dataflow in its editor.

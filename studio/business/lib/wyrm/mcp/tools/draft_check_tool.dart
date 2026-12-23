@@ -1,17 +1,14 @@
-import 'package:models/draft_fault.dart';
-import 'package:models/mcp_refusal.dart';
-import 'package:models/mcp_tool_id.dart';
-import 'package:models/view_check_level.dart';
+import 'dart:convert';
 
-import '../../decode/draft.dart';
-import '../../decode/mcp_args.dart';
-import '../draft_check.dart';
-import '../project_texts.dart';
+import 'package:models/mcp_tool_id.dart';
+
+import '../../../redux/drafts/actions/check_draft_action.dart';
+import '../draft_answers.dart';
 import '../studio_host.dart';
 import '../studio_tool.dart';
 
-/// `studio_draft_check`: the faults of a draft and what it would change;
-/// nothing is kept, the person is not asked.
+/// `studio_draft_check`: the faults of a draft and what it would change, by
+/// the inbox's own check; nothing is kept, the person is not asked.
 final class DraftCheckTool extends StudioTool {
   const DraftCheckTool();
 
@@ -23,61 +20,34 @@ final class DraftCheckTool extends StudioTool {
 
   @override
   String get description =>
-      'Checks a draft of a change of the screens or of one dataflow, and '
-      'keeps nothing. The answer has `ok`, the `faults` (with the level '
-      '`bad` it cannot be accepted) and, for each change, what it would '
-      'add and remove. A page, an artifact and a flow are given whole. '
-      '`base` is the hash studio_project_read gave with the last part, or a '
-      "flow's version; null for something new. Whether the keys exist is "
-      'not checked here.';
+      'Checks a draft of a change of the screens or of one dataflow as '
+      'studio_draft does, and keeps nothing. The answer has `ok` (it would be '
+      'taken), the `faults` (one of the level `bad` refuses the draft; '
+      '`more_faults` counts those left out) and, for each change, what it '
+      'would add and remove. A page, an HTML page and a flow are given whole. '
+      '`base` is the hash studio_project_read gave with the last part, or '
+      "the version in the flow's definition; null for something new. "
+      'The keys are looked up in the live tree, and a flow is checked by the '
+      'engine of the site on screen.';
 
   @override
-  Map<String, Object?> input(StudioContract contract) => {
-    for (final MapEntry(:key, :value) in contract.draftSchema.entries.entries)
-      key: value,
-  };
+  Map<String, Object?> input(StudioContract contract) => draftInput(contract);
 
   @override
   Future<ToolAnswer> run(ToolCall call) async {
-    if (draftBytes(call.args.json) > maxDraftBytes) {
-      throw const ToolRefused(McpRefusal.tooBig, 'A draft is at most 2 MiB.');
-    }
-    switch (draftOfJson(call.args.json)) {
-      case DraftUnreadable(:final faults):
-        return ToolJson({'ok': false, 'faults': _said(faults)});
-      case DraftReadable(:final draft):
-        final now = switch (draft.project) {
-          final id? => await projectTexts(call.state, call.deps, id),
-          null => null,
-        };
-        final faults = checkDraft(
-          draft,
-          site: call.site,
-          flows: call.flows,
-          parts: call.contract.parts,
-          now: now,
-        );
-        return ToolJson({
-          'ok': !faults.any((f) => f.level == ViewCheckLevel.bad),
-          'faults': _said(faults),
-          'changes': [for (final c in draft.changes) draftDifference(c, now)],
-        });
-    }
+    final check = CheckDraftAction(jsonEncode(call.args.json.raw));
+    await call.dispatch(check);
+    final checked = check.checked;
+    return ToolJson({
+      'ok': checked.good != null,
+      ...faultsSaid(checked.faults),
+      'changes': differencesSaid(checked),
+    });
   }
-
-  /// The first [maxFaults], those that refuse the draft before the rest.
-  static List<Map<String, Object?>> _said(Iterable<DraftFault> faults) => [
-    for (final f in [
-      ...faults.where((f) => f.level == ViewCheckLevel.bad),
-      ...faults.where((f) => f.level != ViewCheckLevel.bad),
-    ].take(maxFaults))
-      {
-        'level': f.level.name,
-        'text': f.text,
-        'change': ?f.change,
-        'at': ?f.at,
-        'part': ?f.part,
-        'key': ?f.key,
-      },
-  ];
 }
+
+/// The schema of a draft as the arguments of a tool.
+Map<String, Object?> draftInput(StudioContract contract) => {
+  for (final MapEntry(:key, :value) in contract.draftSchema.entries.entries)
+    key: value,
+};

@@ -4,6 +4,7 @@ import 'package:models/view_origin.dart';
 import 'package:models/view_project_content.dart';
 
 import '../../../wyrm/decode/view_schema.dart';
+import '../../../wyrm/mcp/studio_host.dart' show StillWanted;
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'site_writes.dart';
@@ -21,6 +22,7 @@ class ShowViewProjectAction extends Action with SyncsView, ReadsSiteWrites {
     this.writes = false,
     this.inStudio = false,
     this.servedInBrowser = false,
+    this.still,
   });
 
   final ViewProjectContent project;
@@ -36,10 +38,16 @@ class ShowViewProjectAction extends Action with SyncsView, ReadsSiteWrites {
   /// Of a project Studio keeps, its own switch decides.
   final bool servedInBrowser;
 
+  /// Whether it is still wanted, asked right before it shows; null: it is.
+  final StillWanted? still;
+
   @override
   Future<AppState?> reduce() async {
     final me = await deps.session?.identity();
     final site = await siteWritesFor(project.docs);
+    if (!(still?.call() ?? true)) {
+      return null;
+    }
     // The project's frame shows the time from the first frame on.
     final shown = state
         .copyWith(clock: state.clock.copyWith(now: deps.clock()))

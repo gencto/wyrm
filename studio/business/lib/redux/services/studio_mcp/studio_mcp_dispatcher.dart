@@ -37,8 +37,9 @@ class StudioMcpDispatcher implements StudioMcpServiceListener {
     McpClientInfo client,
     StudioTool tool,
     JsonMap args,
+    McpTurn turn,
   ) async {
-    final answer = await _run(client, tool, args);
+    final answer = await _run(client, tool, args, turn);
     final deps = _store.dependencies! as AppDependencies;
     _store.dispatchSync(
       NoteMcpCallAction(
@@ -48,6 +49,8 @@ class StudioMcpDispatcher implements StudioMcpServiceListener {
           at: deps.clock().toUtc(),
           project: projectNamed(args),
           refusal: switch (answer) {
+            // the client was told so, whatever came of it
+            _ when turn.over => McpRefusal.failed,
             ToolRefused(:final why) => why,
             ToolJson() || ToolPicture() => null,
           },
@@ -61,6 +64,7 @@ class StudioMcpDispatcher implements StudioMcpServiceListener {
     McpClientInfo client,
     StudioTool tool,
     JsonMap args,
+    McpTurn turn,
   ) async {
     final deps = _store.dependencies! as AppDependencies;
     final host = deps.studioMcp.host;
@@ -86,6 +90,7 @@ class StudioMcpDispatcher implements StudioMcpServiceListener {
           contract: contract,
           client: client,
           args: McpArgs.of(args, argumentNames(tool.input(contract))),
+          turn: turn,
         ),
       );
       // locked, or somebody logged out, while it ran: what it read is not

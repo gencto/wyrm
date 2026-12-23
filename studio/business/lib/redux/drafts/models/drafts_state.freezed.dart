@@ -22,7 +22,8 @@ mixin _$DraftsState {
  int get change; DraftSide get side;/// What Studio's store or the broker holds of what the draft on screen
 /// changes; null while it is not read. A project open in the builder
 /// is read there.
- DraftBase? get base;/// The parameters of the page on screen: the first child of each
+ DraftBase? get base;/// Accept waits a moment: no hand of the person made what is on screen.
+ DraftGuard? get guard;/// The parameters of the page on screen: the first child of each
 /// parameter's node.
  IMap<String, String> get params;/// The values the page on screen reads: path → value.
  IMap<String, Object> get data;
@@ -37,20 +38,20 @@ $DraftsStateCopyWith<DraftsState> get copyWith => _$DraftsStateCopyWithImpl<Draf
 @override
 bool operator ==(Object other) {
   final _this = this as DraftsState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is DraftsState&&const DeepCollectionEquality().equals(other.inbox, _this.inbox)&&(identical(other.selected, _this.selected) || other.selected == _this.selected)&&(identical(other.next, _this.next) || other.next == _this.next)&&(identical(other.change, _this.change) || other.change == _this.change)&&(identical(other.side, _this.side) || other.side == _this.side)&&(identical(other.base, _this.base) || other.base == _this.base)&&(identical(other.params, _this.params) || other.params == _this.params)&&(identical(other.data, _this.data) || other.data == _this.data));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is DraftsState&&const DeepCollectionEquality().equals(other.inbox, _this.inbox)&&(identical(other.selected, _this.selected) || other.selected == _this.selected)&&(identical(other.next, _this.next) || other.next == _this.next)&&(identical(other.change, _this.change) || other.change == _this.change)&&(identical(other.side, _this.side) || other.side == _this.side)&&(identical(other.base, _this.base) || other.base == _this.base)&&(identical(other.guard, _this.guard) || other.guard == _this.guard)&&(identical(other.params, _this.params) || other.params == _this.params)&&(identical(other.data, _this.data) || other.data == _this.data));
 }
 
 
 @override
 int get hashCode {
   final _this = this as DraftsState;
-  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.inbox),_this.selected,_this.next,_this.change,_this.side,_this.base,_this.params,_this.data);
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.inbox),_this.selected,_this.next,_this.change,_this.side,_this.base,_this.guard,_this.params,_this.data);
 }
 
 @override
 String toString() {
   final _this = this as DraftsState;
-  return 'DraftsState(inbox: ${_this.inbox}, selected: ${_this.selected}, next: ${_this.next}, change: ${_this.change}, side: ${_this.side}, base: ${_this.base}, params: ${_this.params}, data: ${_this.data})';
+  return 'DraftsState(inbox: ${_this.inbox}, selected: ${_this.selected}, next: ${_this.next}, change: ${_this.change}, side: ${_this.side}, base: ${_this.base}, guard: ${_this.guard}, params: ${_this.params}, data: ${_this.data})';
 }
 
 
@@ -61,7 +62,7 @@ abstract mixin class $DraftsStateCopyWith<$Res>  {
   factory $DraftsStateCopyWith(DraftsState value, $Res Function(DraftsState) _then) = _$DraftsStateCopyWithImpl;
 @useResult
 $Res call({
- IList<InboxDraft> inbox, String? selected, int next, int change, DraftSide side, DraftBase? base, IMap<String, String> params, IMap<String, Object> data
+ IList<InboxDraft> inbox, String? selected, int next, int change, DraftSide side, DraftBase? base, DraftGuard? guard, IMap<String, String> params, IMap<String, Object> data
 });
 
 
@@ -78,7 +79,7 @@ class _$DraftsStateCopyWithImpl<$Res>
 
 /// Create a copy of DraftsState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? inbox = null,Object? selected = freezed,Object? next = null,Object? change = null,Object? side = null,Object? base = freezed,Object? params = null,Object? data = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? inbox = null,Object? selected = freezed,Object? next = null,Object? change = null,Object? side = null,Object? base = freezed,Object? guard = freezed,Object? params = null,Object? data = null,}) {
   return _then(DraftsState(
 inbox: null == inbox ? _self.inbox : inbox // ignore: cast_nullable_to_non_nullable
 as IList<InboxDraft>,selected: freezed == selected ? _self.selected : selected // ignore: cast_nullable_to_non_nullable
@@ -86,7 +87,8 @@ as String?,next: null == next ? _self.next : next // ignore: cast_nullable_to_no
 as int,change: null == change ? _self.change : change // ignore: cast_nullable_to_non_nullable
 as int,side: null == side ? _self.side : side // ignore: cast_nullable_to_non_nullable
 as DraftSide,base: freezed == base ? _self.base : base // ignore: cast_nullable_to_non_nullable
-as DraftBase?,params: null == params ? _self.params : params // ignore: cast_nullable_to_non_nullable
+as DraftBase?,guard: freezed == guard ? _self.guard : guard // ignore: cast_nullable_to_non_nullable
+as DraftGuard?,params: null == params ? _self.params : params // ignore: cast_nullable_to_non_nullable
 as IMap<String, String>,data: null == data ? _self.data : data // ignore: cast_nullable_to_non_nullable
 as IMap<String, Object>,
   ));
@@ -100,7 +102,7 @@ as IMap<String, Object>,
 
 
 class _DraftsState implements DraftsState {
-  const _DraftsState({this.inbox = const IListConst([]), this.selected, this.next = 1, this.change = 0, this.side = DraftSide.proposed, this.base, this.params = const IMapConst({}), this.data = const IMapConst({})});
+  const _DraftsState({this.inbox = const IListConst([]), this.selected, this.next = 1, this.change = 0, this.side = DraftSide.proposed, this.base, this.guard, this.params = const IMapConst({}), this.data = const IMapConst({})});
   
 
 /// The drafts kept, the newest first.
@@ -116,6 +118,8 @@ class _DraftsState implements DraftsState {
 /// changes; null while it is not read. A project open in the builder
 /// is read there.
 @override final  DraftBase? base;
+/// Accept waits a moment: no hand of the person made what is on screen.
+@override final  DraftGuard? guard;
 /// The parameters of the page on screen: the first child of each
 /// parameter's node.
 @override@JsonKey() final  IMap<String, String> params;
@@ -132,18 +136,18 @@ _$DraftsStateCopyWith<_DraftsState> get copyWith => __$DraftsStateCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _DraftsState&&const DeepCollectionEquality().equals(other.inbox, inbox)&&(identical(other.selected, selected) || other.selected == selected)&&(identical(other.next, next) || other.next == next)&&(identical(other.change, change) || other.change == change)&&(identical(other.side, side) || other.side == side)&&(identical(other.base, base) || other.base == base)&&(identical(other.params, params) || other.params == params)&&(identical(other.data, data) || other.data == data));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _DraftsState&&const DeepCollectionEquality().equals(other.inbox, inbox)&&(identical(other.selected, selected) || other.selected == selected)&&(identical(other.next, next) || other.next == next)&&(identical(other.change, change) || other.change == change)&&(identical(other.side, side) || other.side == side)&&(identical(other.base, base) || other.base == base)&&(identical(other.guard, guard) || other.guard == guard)&&(identical(other.params, params) || other.params == params)&&(identical(other.data, data) || other.data == data));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(inbox),selected,next,change,side,base,params,data);
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(inbox),selected,next,change,side,base,guard,params,data);
 }
 
 @override
 String toString() {
-    return 'DraftsState(inbox: $inbox, selected: $selected, next: $next, change: $change, side: $side, base: $base, params: $params, data: $data)';
+    return 'DraftsState(inbox: $inbox, selected: $selected, next: $next, change: $change, side: $side, base: $base, guard: $guard, params: $params, data: $data)';
 }
 
 
@@ -154,7 +158,7 @@ abstract mixin class _$DraftsStateCopyWith<$Res> implements $DraftsStateCopyWith
   factory _$DraftsStateCopyWith(_DraftsState value, $Res Function(_DraftsState) _then) = __$DraftsStateCopyWithImpl;
 @override @useResult
 $Res call({
- IList<InboxDraft> inbox, String? selected, int next, int change, DraftSide side, DraftBase? base, IMap<String, String> params, IMap<String, Object> data
+ IList<InboxDraft> inbox, String? selected, int next, int change, DraftSide side, DraftBase? base, DraftGuard? guard, IMap<String, String> params, IMap<String, Object> data
 });
 
 
@@ -171,7 +175,7 @@ class __$DraftsStateCopyWithImpl<$Res>
 
 /// Create a copy of DraftsState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? inbox = null,Object? selected = freezed,Object? next = null,Object? change = null,Object? side = null,Object? base = freezed,Object? params = null,Object? data = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? inbox = null,Object? selected = freezed,Object? next = null,Object? change = null,Object? side = null,Object? base = freezed,Object? guard = freezed,Object? params = null,Object? data = null,}) {
   return _then(_DraftsState(
 inbox: null == inbox ? _self.inbox : inbox // ignore: cast_nullable_to_non_nullable
 as IList<InboxDraft>,selected: freezed == selected ? _self.selected : selected // ignore: cast_nullable_to_non_nullable
@@ -179,7 +183,8 @@ as String?,next: null == next ? _self.next : next // ignore: cast_nullable_to_no
 as int,change: null == change ? _self.change : change // ignore: cast_nullable_to_non_nullable
 as int,side: null == side ? _self.side : side // ignore: cast_nullable_to_non_nullable
 as DraftSide,base: freezed == base ? _self.base : base // ignore: cast_nullable_to_non_nullable
-as DraftBase?,params: null == params ? _self.params : params // ignore: cast_nullable_to_non_nullable
+as DraftBase?,guard: freezed == guard ? _self.guard : guard // ignore: cast_nullable_to_non_nullable
+as DraftGuard?,params: null == params ? _self.params : params // ignore: cast_nullable_to_non_nullable
 as IMap<String, String>,data: null == data ? _self.data : data // ignore: cast_nullable_to_non_nullable
 as IMap<String, Object>,
   ));

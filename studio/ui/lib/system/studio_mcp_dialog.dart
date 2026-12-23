@@ -294,12 +294,29 @@ class _StudioMcpDialogState extends State<StudioMcpDialog> {
     );
   }
 
+  /// Connects Claude Code at [address]. The token is in neither line: Claude
+  /// Code fills in the variable each time it connects, and the second line
+  /// asks for it without showing it. That line is the last one, for it takes
+  /// what is pasted after it.
+  static String _command(String address, {required bool windows}) {
+    final add =
+        'claude mcp add --transport http wyrm-studio $address '
+        '--header '
+        r"'Authorization: Bearer ${WYRM_STUDIO_TOKEN}'";
+    const ask = 'read -rs WYRM_STUDIO_TOKEN && export WYRM_STUDIO_TOKEN';
+    const askWindows =
+        r'$env:WYRM_STUDIO_TOKEN = [Net.NetworkCredential]::new("", '
+        '(Read-Host -AsSecureString)).Password';
+    return '$add\n${windows ? askWindows : ask}';
+  }
+
   /// The new client's [token], in the two ways a person hands it over.
   List<Widget> _shown(String token) {
     final s = S.current;
-    final command =
-        'claude mcp add --transport http wyrm-studio ${widget.vm.address} '
-        '--header "Authorization: Bearer $token"';
+    final command = _command(
+      widget.vm.address,
+      windows: Theme.of(context).platform == .windows,
+    );
     return [
       Notice(
         key: const ValueKey('mcp-token'),

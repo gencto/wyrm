@@ -98,6 +98,15 @@ final class StudioMcp {
   /// The most sessions of one client; the one unused longest gives way.
   static const maxSessions = 4;
 
+  /// The most signed requests whose body still comes, so that nobody has
+  /// proved yet who sends them: of one name (no secret), and of all.
+  static const int maxUnprovedOfOne = maxAtOnce;
+  static const int maxUnproved = maxRequests ~/ 2;
+
+  /// How long the body of such a request may take: it comes from this
+  /// computer.
+  static const proving = Duration(seconds: 5);
+
   /// How long a request may take to arrive.
   static const quiet = Duration(seconds: 30);
 
@@ -106,8 +115,16 @@ final class StudioMcp {
 
   HttpServer? _server;
   var _busy = 0;
+
+  /// The refused callers whose body is still dropped.
+  var _leaving = 0;
   final _seen = SeenRequests();
   final _uses = <String, _Use>{};
+
+  /// The signed requests whose body still comes, by the name they gave.
+  final _unproved = <String, int>{};
+
+  int get _unprovedNow => _unproved.values.fold(0, (all, n) => all + n);
   final _sessions = <String, _Session>{};
 
   /// The port it listens on; null while it does not.
@@ -244,9 +261,27 @@ final class StudioMcp {
         !_seen.fresh(signed.at, signed.nonce, now())) {
       return _plain(request, HttpStatus.forbidden);
     }
-    final body = await _body(request);
+    final open = _unproved[signed.client] ?? 0;
+    if (open >= maxUnprovedOfOne || _unprovedNow >= maxUnproved) {
+      return _plain(request, HttpStatus.serviceUnavailable);
+    }
+    _unproved[signed.client] = open + 1;
+    List<int>? body;
+    try {
+      body = await _body(request, within: proving);
+    } on TimeoutException {
+      // refused below, as any request that proves nothing
+    } finally {
+      final left = (_unproved[signed.client] ?? 1) - 1;
+      if (left > 0) {
+        _unproved[signed.client] = left;
+      } else {
+        _unproved.remove(signed.client);
+      }
+    }
     if (body == null) {
-      return _tooLarge(request);
+      request.response.persistentConnection = false;
+      return _plain(request, HttpStatus.forbidden);
     }
     final mac = ClientProof(signer.key, port).ofRequest(signed, body);
     // asked again: it may have been removed while the body came
@@ -305,25 +340,36 @@ final class StudioMcp {
 
   /// The body of [request]; null when it is over [maxBody]. A body of up
   /// to [maxDropped] is read to its end first: a socket closed with bytes
-  /// unread is reset, and the reset can lose the answer.
-  Future<List<int>?> _body(HttpRequest request) async {
+  /// unread is reset, and the reset can lose the answer. One that is not
+  /// there [within] the time throws a [TimeoutException].
+  Future<List<int>?> _body(
+    HttpRequest request, {
+    Duration within = quiet,
+  }) async {
     final out = BytesBuilder(copy: false);
     var size = 0;
     if (request.contentLength > maxDropped) {
+      request.response.persistentConnection = false;
+      await request.listen(null).cancel();
       return null;
     }
     // a deadline for the whole body: a caller that trickles is let go
-    final late = DateTime.now().add(quiet);
-    await for (final part in request.timeout(quiet)) {
-      size += part.length;
-      if (size > maxDropped || DateTime.now().isAfter(late)) {
-        return null;
+    final taken = Stopwatch()..start();
+    final parts = StreamIterator(request);
+    try {
+      while (await parts.moveNext().timeout(within - taken.elapsed)) {
+        size += parts.current.length;
+        if (size > maxDropped) {
+          return null;
+        }
+        if (size <= maxBody) {
+          out.add(parts.current);
+        } else {
+          out.clear();
+        }
       }
-      if (size <= maxBody) {
-        out.add(part);
-      } else {
-        out.clear();
-      }
+    } finally {
+      parts.cancel().ignore();
     }
     return size > maxBody ? null : out.takeBytes();
   }
@@ -396,8 +442,32 @@ final class StudioMcp {
     return _plain(request, HttpStatus.noContent);
   }
 
+  /// Answers [status] and nothing else. Nobody waits for it: a caller who
+  /// says that a body comes and sends none would hold a place of
+  /// [maxRequests] with no token at all.
   Future<void> _plain(HttpRequest request, int status) async {
     request.response.statusCode = status;
+    _letGo(request).ignore();
+  }
+
+  /// Ends the answer to [request]. What is left of its body is dropped
+  /// first, for a socket closed with bytes unread can lose the answer; but
+  /// for [proving] at most, and of [maxRequests] callers at once.
+  Future<void> _letGo(HttpRequest request) async {
+    if (_leaving >= maxRequests) {
+      request.response.persistentConnection = false;
+      return (await request.response.detachSocket()).destroy();
+    }
+    _leaving++;
+    try {
+      await _body(request, within: proving);
+    } on Object {
+      // It did not come (the connection is cut with no answer), or was read
+      // already.
+      request.response.persistentConnection = false;
+    } finally {
+      _leaving--;
+    }
     await request.response.close();
   }
 }

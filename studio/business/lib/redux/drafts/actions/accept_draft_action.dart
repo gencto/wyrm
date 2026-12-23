@@ -5,6 +5,7 @@ import 'package:models/inbox_draft.dart';
 
 import '../../../wyrm/drafts/apply_draft.dart';
 import '../../../wyrm/drafts/draft_base.dart';
+import '../../../wyrm/drafts/draft_guard.dart';
 import '../../../wyrm/drafts/draft_shown.dart';
 import '../../../wyrm/views/view_projects.dart';
 import '../../app_state.dart';
@@ -27,6 +28,8 @@ import 'put_draft_action.dart';
 /// - A flow's draft opens in the flow editor as a change nobody deployed;
 ///   [openedFlow] makes the step there.
 ///
+/// Nothing happens while a [DraftGuard] holds the buttons.
+///
 /// With [replace] a draft made from an older text is accepted all the same
 /// (*Replace anyway*).
 class AcceptDraftAction extends Action
@@ -43,6 +46,7 @@ class AcceptDraftAction extends Action
   Future<AppState?> reduce() async {
     final shown = drafts.shown;
     if (shown == null ||
+        state.drafts.guard != null ||
         shown.draft.id != id ||
         !(shown.acceptable || replace && shown.replaceable)) {
       return null;

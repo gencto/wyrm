@@ -1,5 +1,6 @@
 // The tools of Studio's MCP server (ADR 0079): what they answer and what
 // they refuse, over the server as a client meets it.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,7 +19,7 @@ import 'package:models/mcp_refusal.dart';
 import 'package:models/mcp_tool_id.dart';
 import 'package:models/panel_slot.dart';
 import 'package:storage/storage.dart';
-import 'package:wyrm_client/wyrm_client.dart' show Perm;
+import 'package:wyrm_client/wyrm_client.dart' show Perm, Value;
 
 import 'support/fake_wyrm.dart';
 import 'support/mcp_desk.dart';
@@ -186,148 +187,6 @@ void main() {
     });
   });
 
-  group('checking a draft', () {
-    List<Object?> doc(String text) => [
-      for (final l in const LineSplitter().convert(text))
-        if (l.trim().isNotEmpty) jsonDecode(l),
-    ];
-    Map<String, Object?> page(String? base, {String text = ''}) => {
-      'title': 'A page',
-      'project': 'boilers',
-      'changes': [
-        {
-          'kind': 'page',
-          'page': 'main',
-          'base': base,
-          'title': 'Main',
-          'doc': doc(text.isEmpty ? example : text),
-        },
-      ],
-    };
-    List<Map<String, Object?>> bad(Map<String, Object?> answer) => [
-      for (final f in (answer['faults']! as List).cast<Map<String, Object?>>())
-        if (f['level'] == 'bad') f,
-    ];
-
-    test('its shape, each fault with its place', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {'kind': 'page', 'page': 'main'},
-        ],
-      });
-      expect(r['ok'], isFalse);
-      expect([for (final f in bad(r)) f['at']], contains('changes[0].base'));
-    });
-
-    test('its base, and nothing is kept', () async {
-      final stale = await desk.call('studio_draft_check', page('0' * 64));
-      expect(bad(stale).first['at'], 'changes[0].base');
-      final fresh = await desk.call(
-        'studio_draft_check',
-        page(documentHash(example)),
-      );
-      expect(bad(fresh).where((f) => f['at'] != null), isEmpty);
-      expect(desk.store.state.drafts.inbox, isEmpty);
-      expect(
-        (await depsOf(desk.store).viewProjects.read('boilers'))!
-            .docs['main.a2ui.jsonl'],
-        example,
-      );
-    });
-
-    test('a part that is not of the catalog and what would change', () async {
-      final r = await desk.call(
-        'studio_draft_check',
-        page(documentHash(example), text: '$example{"x":1}\n'),
-      );
-      expect(r['ok'], isFalse);
-      final change = (r['changes']! as List).single as Map<String, Object?>;
-      expect(change['new'], isFalse);
-      expect(change['lines_added'], 1);
-      expect(change['lines_removed'], 0);
-    });
-
-    test('a key the person has no right on', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {
-            'kind': 'artifact',
-            'file': 'a.html',
-            'base': null,
-            'title': 'A',
-            'html': '<p>',
-            'reads': ['wy/plant/downstream/a', 'wy/other/downstream/a'],
-            'writes': ['wy/plant/downstream/a'],
-          },
-        ],
-      });
-      expect(
-        [for (final f in bad(r)) f['key']],
-        ['wy/other/downstream/a', 'wy/plant/downstream/a'],
-      );
-    });
-
-    test('what an HTML page is not drawn for', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {
-            'kind': 'artifact',
-            'file': 'a.html',
-            'base': null,
-            'title': 'A',
-            'html': '<iframe></iframe>',
-            'reads': ['wy/plant/downstream/a/~meta'],
-            'writes': <String>[],
-          },
-        ],
-      });
-      final said = [for (final f in bad(r)) '${f['text']}'];
-      expect(said, contains('It holds a frame.'));
-      expect(said, contains(startsWith('`wy/plant/downstream/a/~meta` al')));
-    });
-
-    test('no draft gives what only a person switches on', () async {
-      final r = await desk.call('studio_draft_check', {
-        'title': 'x',
-        'project': 'boilers',
-        'changes': [
-          {
-            'kind': 'artifact',
-            'file': 'a.html',
-            'base': null,
-            'title': 'A',
-            'html': '<p>',
-            'reads': <String>[],
-            'writes': <String>[],
-            'allowWrites': '00',
-          },
-          {'kind': 'project', 'base': null, 'artifactsInBrowser': true},
-        ],
-      });
-      expect(
-        [for (final f in bad(r)) '${f['at']}'],
-        [
-          contains('allowWrites'),
-          contains('artifactsInBrowser'),
-        ],
-      );
-    });
-
-    test('a new project without its own change', () async {
-      final r = await desk.call('studio_draft_check', {
-        ...page(null),
-        'project': 'new',
-      });
-      expect([for (final f in bad(r)) f['at']], contains('project'));
-    });
-  });
-
   group('open', () {
     Future<String?> no(Map<String, Object?> args) =>
         desk.refusal('studio_open', args);
@@ -344,6 +203,82 @@ void main() {
         [for (final p in desk.host.opened) p.runtimeType],
         [WorkspacePlace, NodePlace, ProjectPlace],
       );
+    });
+
+    test('nothing after the client was told it took too long', () async {
+      depsOf(desk.store).studioMcp.patience = const Duration(
+        milliseconds: 200,
+      );
+      final session = FakeSession();
+      await depsOf(desk.store).attach(session);
+      desk.put(
+        (s) => s.copyWith.site(
+          grants: s.site.grants.add(
+            const Grant(key: 'wy/plant/dataflows/**', level: Perm.read),
+          ),
+        ),
+      );
+      const flow = 'wy/plant/dataflows/f ▸ history';
+      session.api.invokes[flow] = [
+        Value.from([
+          {'version': 1},
+        ]),
+      ];
+      final gate = session.api.hold(flow);
+      expect(
+        await desk.call('studio_open', {'flow': 'f'}),
+        {
+          'error': {
+            'code': 'failed',
+            'message': 'Studio did not answer in time and changed nothing.',
+          },
+        },
+      );
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(desk.host.opened, isEmpty);
+
+      // begun already: it says so, and goes no step further
+      final slow = Completer<void>();
+      desk.host.whileOpening = () => slow.future;
+      final said = await desk.call('studio_open', {'flow': 'f'});
+      expect('$said', contains('Studio began it'));
+      slow.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(desk.host.mayGoOn, isFalse);
+      expect(
+        desk.store.state.studioMcp.calls.values.first.map((c) => c.refusal),
+        everyElement(McpRefusal.failed),
+      );
+    });
+
+    test('a dataflow the site has', () async {
+      final session = FakeSession();
+      await depsOf(desk.store).attach(session);
+      desk.put(
+        (s) => s.copyWith.site(
+          grants: s.site.grants.add(
+            const Grant(key: 'wy/plant/dataflows/**', level: Perm.read),
+          ),
+        ),
+      );
+      session.api.invokes['wy/plant/dataflows/f ▸ history'] = [
+        Value.from([
+          {'version': 1},
+        ]),
+      ];
+      session.api.invokes['wy/plant/dataflows/g ▸ history'] = [
+        Value.from(<Object>[]),
+      ];
+      expect(await no({'flow': 'g'}), 'not_found');
+      expect(desk.host.opened, isEmpty);
+      expect(await no({'flow': 'f'}), isNull);
+      expect(desk.host.opened.single, isA<FlowPlace>());
+      // the editor holds a new one that was never deployed
+      desk.put(
+        (s) => s.copyWith.flowEditor(draft: const FlowDraft(id: 'g')),
+      );
+      expect(await no({'flow': 'g'}), isNull);
     });
 
     test('nothing the rights do not reach, nothing that is not', () async {
@@ -420,6 +355,25 @@ void main() {
       expect(desk.store.state.problems.notices, isEmpty);
     });
 
+    test('one notice for a setting, back to what it was at first', () async {
+      final first = desk.store.state.theme.mode;
+      for (final value in ['light', 'dark', 'light']) {
+        await set('theme', value);
+      }
+      final notice = desk.store.state.problems.notices.single;
+      await desk.store.dispatchAndWait(UndoStudioSettingAction(notice.id));
+      expect(desk.store.state.theme.mode, first);
+    });
+
+    test('ten changes a minute', () async {
+      for (var i = 0; i < 10; i++) {
+        final r = await set('theme', i.isEven ? 'light' : 'dark');
+        expect(r['value'], isNotNull);
+      }
+      final over = await set('theme', 'light');
+      expect((over['error']! as Map)['code'], 'busy');
+    });
+
     test('nothing that is not of the list', () async {
       for (final args in [
         {'name': 'theme', 'value': 'pink'},
@@ -456,6 +410,19 @@ void main() {
     final picture = (r.result['content']! as List).single as Map;
     expect(picture['type'], 'image');
     expect(picture['mimeType'], 'image/png');
+    expect(desk.host.drawn?.$2, 'main');
+    expect(desk.host.drawn?.$3, isNull, reason: 'a kept page is drawn whole');
+    for (final none in [
+      <String, Object?>{},
+      {'project': 'boilers'},
+      {'page': 'main'},
+    ]) {
+      expect(await desk.refusal('studio_screenshot', none), 'invalid');
+    }
+    expect(
+      await desk.refusal('studio_screenshot', {'project': 'x', 'page': 'main'}),
+      'not_found',
+    );
   });
 
   test("the last 100 calls of a client, without a text of the person's; "

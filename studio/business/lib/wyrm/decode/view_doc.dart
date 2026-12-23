@@ -249,11 +249,15 @@ String _fillPath(String path, Map<String, String> params) {
 /// [listKey].
 final class ViewTemplate {
   const ViewTemplate({
+    required this.holder,
     required this.listKey,
     required this.component,
     required this.rel,
     required this.targets,
   });
+
+  /// The id of the container.
+  final String holder;
 
   /// The node whose children are listed.
   final String listKey;
@@ -289,6 +293,17 @@ final class ViewActionUse {
   final String? key;
 }
 
+/// A path a part reads.
+final class ViewPartPath {
+  const ViewPartPath(this.path, {this.under});
+
+  /// The key; below a child of [under] in a template.
+  final String path;
+
+  /// The node a template lists; null outside one.
+  final String? under;
+}
+
 /// What a document reads and writes.
 final class ViewBindings {
   const ViewBindings({
@@ -297,6 +312,7 @@ final class ViewBindings {
     this.actions = const [],
     this.faults = const {},
     this.reached = const {},
+    this.paths = const {},
   });
 
   /// The keys read outside a template.
@@ -310,6 +326,9 @@ final class ViewBindings {
   /// The components reachable from `root`.
   final Set<String> reached;
 
+  /// Component id → the paths it reads itself.
+  final Map<String, List<ViewPartPath>> paths;
+
   /// Every key the document reads, a template counted as its node.
   Set<String> get read => {...keys, for (final t in templates) t.listKey};
 }
@@ -321,8 +340,14 @@ ViewBindings bindingsOf(ViewDoc doc) {
   final actions = <ViewActionUse>[];
   final faults = <String, String>{};
   final reached = <String>{};
+  final paths = <String, List<ViewPartPath>>{};
 
-  void walk(String id, Set<String>? rel, Set<String>? targets) {
+  void walk(
+    String id,
+    Set<String>? rel,
+    Set<String>? targets, {
+    String? under,
+  }) {
     final c = doc.components[id]?.raw;
     if (c == null || !reached.add(id)) {
       return;
@@ -343,8 +368,10 @@ ViewBindings bindingsOf(ViewDoc doc) {
       }
       if (p.startsWith('/')) {
         keys.add(keyOfPath(p));
+        paths.putIfAbsent(id, () => []).add(ViewPartPath(keyOfPath(p)));
       } else if (inTemplate) {
         rel.add(p);
+        paths.putIfAbsent(id, () => []).add(ViewPartPath(p, under: under));
       } else {
         faults[id] = 'The path `$p` is relative outside a template.';
       }
@@ -371,11 +398,11 @@ ViewBindings bindingsOf(ViewDoc doc) {
             case final List<Object?> ids:
               for (final child in ids) {
                 if (child is String) {
-                  walk(child, rel, targets);
+                  walk(child, rel, targets, under: under);
                 }
               }
             case final String child:
-              walk(child, rel, targets);
+              walk(child, rel, targets, under: under);
             case {'path': final String p, 'componentId': final String t}:
               final parts = keyOfPath(p).split('/');
               if (!p.startsWith('/') ||
@@ -388,10 +415,12 @@ ViewBindings bindingsOf(ViewDoc doc) {
               } else {
                 final r = <String>{};
                 final w = <String>{};
-                walk(t, r, w);
+                final list = parts.sublist(0, parts.length - 1).join('/');
+                walk(t, r, w, under: list);
                 templates.add(
                   ViewTemplate(
-                    listKey: parts.sublist(0, parts.length - 1).join('/'),
+                    holder: id,
+                    listKey: list,
                     component: t,
                     rel: r,
                     targets: w,
@@ -442,6 +471,7 @@ ViewBindings bindingsOf(ViewDoc doc) {
     actions: actions,
     faults: faults,
     reached: reached,
+    paths: paths,
   );
 }
 

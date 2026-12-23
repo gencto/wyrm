@@ -6,6 +6,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/redux/drafts/actions/accept_draft_action.dart';
 import 'package:business/redux/drafts/actions/close_drafts_action.dart';
 import 'package:business/redux/drafts/actions/decline_draft_action.dart';
+import 'package:business/redux/drafts/actions/guards_drafts.dart';
 import 'package:business/redux/drafts/actions/select_draft_action.dart';
 import 'package:business/redux/drafts/actions/undo_draft_action.dart';
 import 'package:business/redux/flow_editor/actions/load_flow_action.dart';
@@ -22,6 +23,7 @@ import 'package:business/wyrm/decode/draft.dart';
 import 'package:business/wyrm/decode/kept_draft.dart';
 import 'package:business/wyrm/drafts/draft_answer.dart';
 import 'package:business/wyrm/drafts/draft_base.dart';
+import 'package:business/wyrm/drafts/draft_guard.dart';
 import 'package:business/wyrm/drafts/draft_shown.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart';
 import 'package:business/wyrm/views/view_editor.dart';
@@ -116,6 +118,33 @@ void main() {
     expect(shown().made!.next.docs[file], contains('PROPOSED'));
     expect((await kept()).docs, before);
     expect((await listed()).title, 'Pump station');
+  });
+
+  test('a draft the person did not pick waits a moment for Accept; one they '
+      'pick does not', () async {
+    final d = await taken(await whole('PROPOSED'));
+    final other = await taken([pageChange('OTHER', base: await hashOf(file))]);
+    for (final shows in [
+      SelectDraftAction.shown(d),
+      SelectDraftAction(), // the page opened
+    ]) {
+      await store.dispatchAndWait(shows);
+      await accept(d);
+      await accept(d, replace: true);
+      expect(stateOf(d), DraftState.waiting);
+    }
+    // an older moment that ends does not end a newer one
+    await Future<void>.delayed(DraftGuard.life * .6);
+    store.dispatchSync(GuardDraftsAction());
+    await Future<void>.delayed(DraftGuard.life * .6);
+    expect(store.state.drafts.guard, isNotNull);
+    await Future<void>.delayed(DraftGuard.life * .6);
+    expect(store.state.drafts.guard, isNull);
+    // their own pick ends it
+    await store.dispatchAndWait(SelectDraftAction.shown(other));
+    await select(d);
+    await accept(d);
+    expect(stateOf(d), DraftState.accepted);
   });
 
   test('accepted with the builder closed: the store has it, and Undo gives '

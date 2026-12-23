@@ -7,6 +7,7 @@ import '../../models/view_callbacks.dart';
 import '../view_edit_scope.dart';
 import '../view_placeholder.dart';
 import '../view_style.dart';
+import '../view_withheld.dart';
 import 'part_data.dart';
 
 export 'part_data.dart'
@@ -230,19 +231,24 @@ Widget partOf(CatalogItemContext item, String id, [DataContext? context]) {
   if (item.getCatalogItem(component.type) == null) {
     return ViewPlaceholder(part: component.type, id: id);
   }
-  final child = ViewPickable(id: id, child: item.buildChild(id, context));
+  final child = ViewPickable(
+    id: id,
+    child: ViewWithheld(id: id, child: item.buildChild(id, context)),
+  );
   final show = PartData.ofComponent(component).conditionAt('showWhen');
   if (show == null) {
     return child;
   }
   // Rebuilt only when the answer changes. In the builder a part is always
-  // there, or it could not be picked.
+  // there, or it could not be picked; so is one whose values are withheld.
   return ViewBind(
     dataContext: context ?? item.dataContext,
     props: [ViewPath(show.path)],
     distinct: (v) => conditionHolds(show, v.first),
     builder: (context, v) =>
-        ViewEditScope.maybeOf(context) != null || conditionHolds(show, v.first)
+        ViewEditScope.maybeOf(context) != null ||
+            ViewWithheldScope.holds(context, id) ||
+            conditionHolds(show, v.first)
         ? child
         : const SizedBox.shrink(),
   );

@@ -1,6 +1,7 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
+import 'package:business/wyrm/mcp/studio_host.dart' show StillWanted;
 import 'package:business/wyrm/views/view_projects.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
 
@@ -35,14 +36,19 @@ class EditViewAction extends Action {
 /// runs inside Studio on live values, under Studio's bar. Nothing happens
 /// when the project is not kept.
 class RunViewInStudioAction extends Action {
-  RunViewInStudioAction(this.id);
+  RunViewInStudioAction(this.id, {this.still});
 
   final String id;
+
+  /// Whether it is still wanted, asked after each wait; null: it is.
+  final StillWanted? still;
+
+  bool get _wanted => still?.call() ?? true;
 
   @override
   Future<AppState?> reduce() async {
     final kept = await deps.viewProjects.read(id);
-    if (kept == null) {
+    if (kept == null || !_wanted) {
       return null;
     }
     await dispatchAndWait(
@@ -51,10 +57,13 @@ class RunViewInStudioAction extends Action {
         catalog: wyrmCatalogSchemas(),
         writes: views.projects.any((p) => p.id == id && p.writes),
         inStudio: true,
+        still: still,
       ),
       notify: false,
     );
-    dispatchSync(GoAction.push(const ViewRunRoute()), notify: false);
+    if (_wanted) {
+      dispatchSync(GoAction.push(const ViewRunRoute()), notify: false);
+    }
     return null;
   }
 }

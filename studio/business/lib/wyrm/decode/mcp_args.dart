@@ -8,6 +8,9 @@ import '../mcp/studio_tool.dart';
 /// An id of a project, a page or a flow, as the contract writes it.
 final idPattern = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
 
+/// The id of a draft in Studio's inbox.
+final draftIdPattern = RegExp(r'^d-[0-9]{1,15}$');
+
 /// The arguments of a call of Studio's MCP server (ADR 0079), read field
 /// by field: one that does not read refuses the call (`invalid`) and names
 /// the field.
@@ -80,9 +83,6 @@ String? projectNamed(JsonMap json) => switch (json.fields['project']) {
   JsonText(:final text) when idPattern.hasMatch(text) => text,
   _ => null,
 };
-
-/// How many bytes the JSON [json] is.
-int draftBytes(JsonMap json) => utf8.encode(jsonEncode(json.raw)).length;
 
 /// The names of the fields the JSON schema [input] of a tool has.
 Iterable<String> argumentNames(Map<String, Object?> input) =>

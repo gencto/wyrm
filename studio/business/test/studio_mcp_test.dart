@@ -24,7 +24,19 @@ import 'support/mcp_desk.dart';
 void main() {
   late McpDesk desk;
 
-  setUp(() async => desk = await McpDesk.open());
+  setUp(() async {
+    desk = await McpDesk.open();
+    // what a picture is asked of
+    await depsOf(desk.store).viewProjects.save(
+      const StoredProject(
+        id: 'a',
+        title: 'A',
+        manifest: 'project.json',
+        docs: {'project.json': '{"wyrm_views":1,"id":"a","pages":[]}'},
+      ),
+      nowUs: 1,
+    );
+  });
   tearDown(() => desk.close());
 
   /// The same empty `403`, whatever the reason.
@@ -269,6 +281,99 @@ void main() {
     });
   });
 
+  group('who has proved nothing yet', () {
+    String unproved(String name, int n) => [
+      'Wyrm id=$name',
+      'at=${DateTime.now().millisecondsSinceEpoch}',
+      'nonce=${n.toRadixString(16).padLeft(64, '0')}',
+      'mac=${'0' * 64}',
+    ].join(',');
+
+    /// A request signed as [name] (null: with no token) that says it has
+    /// a body and sends none.
+    Future<Socket> slow(String? name, int n) async {
+      final s = await Socket.connect('127.0.0.1', desk.port);
+      s.write(
+        [
+          'POST /mcp HTTP/1.1',
+          'host: 127.0.0.1:${desk.port}',
+          'content-type: application/json',
+          'content-length: 100',
+          if (name != null) 'authorization: ${unproved(name, n)}',
+          '',
+          '{',
+        ].join('\r\n'),
+      );
+      await s.flush();
+      return s;
+    }
+
+    Future<String> answerOf(Socket s) async =>
+        (await utf8.decodeStream(s)).split('\r\n').first;
+
+    test('takes a few places, not those of the others', () async {
+      final add = AddMcpClientAction('other');
+      await desk.store.dispatchAndWait(add);
+      final name = ClientProof.nameOf(ClientProof.keyOf(desk.token));
+      final open = [
+        for (var i = 0; i < StudioMcp.maxRequests; i++) await slow(name, i),
+      ];
+      final answers = [for (final s in open) answerOf(s)];
+      // the others are answered while the slow ones wait
+      expect((await desk.ask('tools/list')).status, 200);
+      expect((await desk.ask('tools/list', bearer: add.token)).status, 200);
+      final other = ClientProof.nameOf(ClientProof.keyOf(add.token!));
+      expect(
+        (await desk.send(
+          null,
+          method: 'GET',
+          path: '/mcp/proof',
+          withToken: false,
+          headers: {'wyrm-client': other, 'wyrm-nonce': 'ab' * 32},
+        )).status,
+        200,
+      );
+      // those that got a place are cut after a few seconds, with no word
+      final all = await Future.wait(answers).timeout(
+        StudioMcp.proving + const Duration(seconds: 5),
+      );
+      int count(String status) => all.where((a) => a.contains(status)).length;
+      expect(
+        all.where((a) => a.isEmpty),
+        hasLength(StudioMcp.maxUnprovedOfOne),
+      );
+      expect(
+        count(' 503 '),
+        StudioMcp.maxRequests - StudioMcp.maxUnprovedOfOne,
+      );
+      expect((await desk.ask('tools/list')).status, 200);
+    });
+
+    test('holds no place without a token', () async {
+      final open = [
+        for (var i = 0; i < 3 * StudioMcp.maxRequests; i++) await slow(null, i),
+      ];
+      final answers = [for (final s in open) answerOf(s).catchError((_) => '')];
+      expect((await desk.ask('tools/list')).status, 200);
+      await Future.wait(answers).timeout(
+        StudioMcp.proving + const Duration(seconds: 5),
+      );
+    });
+
+    test('hears no word of a body that is too large', () async {
+      final name = ClientProof.nameOf(ClientProof.keyOf(desk.token));
+      refusedSilently(
+        await desk.send(
+          List.filled(StudioMcp.maxBody + 1, 0x20),
+          withToken: false,
+          headers: {
+            'authorization': unproved(name, 1),
+          },
+        ),
+      );
+    });
+  });
+
   test('the token is kept nowhere: only its hash is', () async {
     final all = [
       desk.store.state.toString(),
@@ -459,7 +564,11 @@ void main() {
     for (final MapEntry(:key, :value) in by.entries) {
       final hints = value['annotations']! as Map<String, Object?>;
       expect(value['title'], isNotEmpty, reason: key);
-      final changes = key == 'studio_open' || key == 'studio_settings_set';
+      final changes = const {
+        'studio_open',
+        'studio_settings_set',
+        'studio_draft',
+      }.contains(key);
       expect(hints['readOnlyHint'], !changes, reason: key);
       expect(hints['destructiveHint'], false, reason: key);
       expect(hints['openWorldHint'], false, reason: key);
@@ -488,7 +597,7 @@ void main() {
         const CallToolRequest(name: 'studio_projects'),
       );
       expect(jsonDecode((listed.content.single as TextContent).text), {
-        'projects': <Object?>[],
+        'projects': [containsPair('id', 'a')],
       });
       final set = await client.callTool(
         const CallToolRequest(

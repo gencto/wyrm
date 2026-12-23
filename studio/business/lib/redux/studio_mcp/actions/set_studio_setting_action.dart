@@ -9,9 +9,17 @@ import '../../app_state.dart';
 import '../../common/action.dart';
 
 /// Puts [setting] (of the panel or project [of]) at [value]. Set by a
-/// [client] of Studio's MCP server, the person gets a notice with *Undo*.
+/// [client] of Studio's MCP server, the person gets a notice with *Undo*:
+/// one for each setting, which goes back to what it was before the client's
+/// first change.
 class SetStudioSettingAction extends Action {
-  SetStudioSettingAction(this.setting, this.value, {this.of, this.client});
+  SetStudioSettingAction(
+    this.setting,
+    this.value, {
+    this.of,
+    this.client,
+    this.still,
+  });
 
   final StudioSetting setting;
   final JsonValue value;
@@ -19,6 +27,9 @@ class SetStudioSettingAction extends Action {
 
   /// The name of the client; null: the person undid it.
   final String? client;
+
+  /// Asked right before the setting changes; null: it may.
+  final bool Function()? still;
 
   @override
   Future<AppState?> reduce() async {
@@ -28,7 +39,7 @@ class SetStudioSettingAction extends Action {
       of: of,
       inFront: await deps.viewProjects.focused(),
     );
-    if (before == value) {
+    if (before == value || !(still?.call() ?? true)) {
       return null;
     }
     if (setting == StudioSetting.previewInFront) {
@@ -39,20 +50,29 @@ class SetStudioSettingAction extends Action {
     }
     final next = settingPut(state, setting, value, of: of);
     final by = client;
-    return by == null
-        ? next
-        : next.copyWith.problems(
-            notices: next.problems.notices.add(
-              StudioNotice(
-                id: nextErrorId(),
-                setting: SettingChange(
-                  client: by,
-                  setting: setting,
-                  before: before,
-                  of: of,
-                ),
+    if (by == null) {
+      return next;
+    }
+    final said = next.problems.notices.where(
+      (n) =>
+          n.setting?.setting == setting &&
+          n.setting?.of == of &&
+          n.setting?.client == by,
+    );
+    return next.copyWith.problems(
+      notices: next.problems.notices
+          .removeAll(said)
+          .add(
+            StudioNotice(
+              id: nextErrorId(),
+              setting: SettingChange(
+                client: by,
+                setting: setting,
+                before: said.firstOrNull?.setting?.before ?? before,
+                of: of,
               ),
             ),
-          );
+          ),
+    );
   }
 }

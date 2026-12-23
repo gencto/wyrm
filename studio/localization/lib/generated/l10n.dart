@@ -21150,6 +21150,16 @@ class S {
     );
   }
 
+  /// `Value not shown`
+  String get viewsWithheld {
+    return Intl.message(
+      'Value not shown',
+      name: 'viewsWithheld',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `The document draws nothing.`
   String get viewsEmpty {
     return Intl.message(
@@ -29047,10 +29057,10 @@ class S {
     );
   }
 
-  /// `Only programs of this computer reach it, each with a token of its own.`
+  /// `Only programs of this computer reach it, each with a token of its own. Use the address as it is shown: localhost in its place is refused.`
   String get mcpOnNote {
     return Intl.message(
-      'Only programs of this computer reach it, each with a token of its own.',
+      'Only programs of this computer reach it, each with a token of its own. Use the address as it is shown: localhost in its place is refused.',
       name: 'mcpOnNote',
       desc: '',
       args: [],
@@ -29077,30 +29087,25 @@ class S {
     );
   }
 
-  /// `Run it in a terminal. Claude Code keeps the token in its own configuration and sends it in a header.`
+  /// `Run both lines in the terminal where you start Claude Code. The second one waits for the token: paste it and press Enter; nothing is shown. Do that line again in each new terminal.`
   String get mcpCommandNote {
     return Intl.message(
-      'Run it in a terminal. Claude Code keeps the token in its own configuration and sends it in a header.',
+      'Run both lines in the terminal where you start Claude Code. The second one waits for the token: paste it and press Enter; nothing is shown. Do that line again in each new terminal.',
       name: 'mcpCommandNote',
       desc: '',
       args: [],
     );
   }
 
-  /// `Token for Claude Desktop`
+  /// `Token`
   String get mcpDesktop {
-    return Intl.message(
-      'Token for Claude Desktop',
-      name: 'mcpDesktop',
-      desc: '',
-      args: [],
-    );
+    return Intl.message('Token', name: 'mcpDesktop', desc: '', args: []);
   }
 
-  /// `In Claude Desktop open Settings › Extensions › WYRM and put {address} and this token in the two Studio fields.`
+  /// `For the command above. For Claude Desktop, open Settings › Extensions › WYRM there and put {address} and this token in the two Studio fields.`
   String mcpDesktopNote(String address) {
     return Intl.message(
-      'In Claude Desktop open Settings › Extensions › WYRM and put $address and this token in the two Studio fields.',
+      'For the command above. For Claude Desktop, open Settings › Extensions › WYRM there and put $address and this token in the two Studio fields.',
       name: 'mcpDesktopNote',
       desc: '',
       args: [address],
@@ -29212,10 +29217,10 @@ class S {
     );
   }
 
-  /// `refused: a dialog or unsaved changes were open`
+  /// `refused: the person was busy in Studio`
   String get mcpRefusedBusy {
     return Intl.message(
-      'refused: a dialog or unsaved changes were open',
+      'refused: the person was busy in Studio',
       name: 'mcpRefusedBusy',
       desc: '',
       args: [],
