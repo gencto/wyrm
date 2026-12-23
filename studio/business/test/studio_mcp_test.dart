@@ -289,7 +289,8 @@ void main() {
       'mac=${'0' * 64}',
     ].join(',');
 
-    /// A request signed as [name] (null: with no token) that says it has a body and sends none.
+    /// A request signed as [name] (null: with no token) that says it has
+    /// a body and sends none.
     Future<Socket> slow(String? name, int n) async {
       final s = await Socket.connect('127.0.0.1', desk.port);
       s.write(

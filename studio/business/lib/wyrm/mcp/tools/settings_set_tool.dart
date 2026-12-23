@@ -12,7 +12,13 @@ import 'open_tool.dart' show keepsInbox;
 /// `studio_settings_set`: sets one of the settings; the person sees a
 /// notice with *Undo*.
 final class SettingsSetTool extends StudioTool {
-  const SettingsSetTool();
+  SettingsSetTool();
+
+  /// The most changes of one client in a minute: each is seen at once.
+  static const maxAMinute = 10;
+
+  /// When each client (its id) changed one lately.
+  final _times = <String, List<DateTime>>{};
 
   @override
   McpToolId get id => .settingsSet;
@@ -76,6 +82,19 @@ final class SettingsSetTool extends StudioTool {
       );
     }
     keepsInbox(call);
+    final now = call.deps.clock();
+    _times.removeWhere(
+      (id, _) => !call.studioMcp.clients.any((c) => c.id == id),
+    );
+    final times = (_times[call.client.id] ??= [])
+      ..removeWhere((t) => now.difference(t) >= const Duration(minutes: 1));
+    if (times.length >= maxAMinute) {
+      throw const ToolRefused(
+        McpRefusal.busy,
+        'At most $maxAMinute settings a minute: the person sees each change.',
+      );
+    }
+    times.add(now);
     await call.dispatch(
       SetStudioSettingAction(
         setting,

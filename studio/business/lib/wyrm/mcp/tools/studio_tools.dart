@@ -25,6 +25,6 @@ List<StudioTool> studioTools() => [
   const DraftStatusTool(),
   const OpenTool(),
   const SettingsTool(),
-  const SettingsSetTool(),
+  SettingsSetTool(),
   const ScreenshotTool(),
 ];

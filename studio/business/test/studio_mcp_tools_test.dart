@@ -252,6 +252,35 @@ void main() {
       );
     });
 
+    test('a dataflow the site has', () async {
+      final session = FakeSession();
+      await depsOf(desk.store).attach(session);
+      desk.put(
+        (s) => s.copyWith.site(
+          grants: s.site.grants.add(
+            const Grant(key: 'wy/plant/dataflows/**', level: Perm.read),
+          ),
+        ),
+      );
+      session.api.invokes['wy/plant/dataflows/f ▸ history'] = [
+        Value.from([
+          {'version': 1},
+        ]),
+      ];
+      session.api.invokes['wy/plant/dataflows/g ▸ history'] = [
+        Value.from(<Object>[]),
+      ];
+      expect(await no({'flow': 'g'}), 'not_found');
+      expect(desk.host.opened, isEmpty);
+      expect(await no({'flow': 'f'}), isNull);
+      expect(desk.host.opened.single, isA<FlowPlace>());
+      // the editor holds a new one that was never deployed
+      desk.put(
+        (s) => s.copyWith.flowEditor(draft: const FlowDraft(id: 'g')),
+      );
+      expect(await no({'flow': 'g'}), isNull);
+    });
+
     test('nothing the rights do not reach, nothing that is not', () async {
       expect(await no({'workspace': 'system'}), 'not_allowed');
       expect(await no({'node': 'wy/plant/sys/log_level'}), 'not_allowed');
@@ -324,6 +353,25 @@ void main() {
       desk.store.dispatchSync(DismissToastAction(id));
       await set('theme', 'light');
       expect(desk.store.state.problems.notices, isEmpty);
+    });
+
+    test('one notice for a setting, back to what it was at first', () async {
+      final first = desk.store.state.theme.mode;
+      for (final value in ['light', 'dark', 'light']) {
+        await set('theme', value);
+      }
+      final notice = desk.store.state.problems.notices.single;
+      await desk.store.dispatchAndWait(UndoStudioSettingAction(notice.id));
+      expect(desk.store.state.theme.mode, first);
+    });
+
+    test('ten changes a minute', () async {
+      for (var i = 0; i < 10; i++) {
+        final r = await set('theme', i.isEven ? 'light' : 'dark');
+        expect(r['value'], isNotNull);
+      }
+      final over = await set('theme', 'light');
+      expect((over['error']! as Map)['code'], 'busy');
     });
 
     test('nothing that is not of the list', () async {
