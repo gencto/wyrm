@@ -25,8 +25,9 @@ class ArtifactScopeConnector extends StatelessWidget {
     debug: this,
     vm: () => _Factory(this),
     builder: (context, vm) => ArtifactScope(
-      port: ArtifactHostPort(bridge: bridge, files: vm.files, here: vm.here),
+      port: ArtifactHostPort(bridge: bridge, files: vm.files),
       files: vm.files,
+      inBrowser: vm.inBrowser,
       covered: vm.covered,
       child: child,
     ),
@@ -40,16 +41,16 @@ class _Factory extends VmFactory<AppState, ArtifactScopeConnector, _Vm>
   @override
   _Vm fromStore() => _Vm(
     files: views.docs.where((name, _) => isArtifactFile(name)),
-    here: views.artifactsShown,
+    inBrowser: views.artifactsInBrowser,
     covered: device.stepUp != null,
   );
 }
 
 class _Vm extends Vm {
-  _Vm({required this.files, required this.here, required this.covered})
-    : super(equals: [files, here, covered]);
+  _Vm({required this.files, required this.inBrowser, required this.covered})
+    : super(equals: [files, inBrowser, covered]);
 
   final IMap<String, String> files;
-  final bool here;
+  final bool inBrowser;
   final bool covered;
 }

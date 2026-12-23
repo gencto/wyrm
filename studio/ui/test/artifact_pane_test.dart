@@ -110,23 +110,31 @@ void main() {
     port = _Port();
     frames = [];
     fault = null;
-  });
-
-  Widget app({
-    ArtifactVm vm = _vm,
-    Map<String, String> files = const {'plan.html': '<p>1'},
-    bool covered = false,
-    bool scoped = true,
-    Widget Function(Widget pane)? place,
-  }) {
-    final pane = ArtifactPane(
-      vm: vm,
+    debugArtifactPlatform = ArtifactPlatform(
+      inBrowser: false,
       makeFrame: () {
         final f = _Frame(fault: fault);
         frames.add(f);
         return f;
       },
     );
+    addTearDown(() => debugArtifactPlatform = null);
+  });
+
+  void inBrowser() {
+    final make = debugArtifactPlatform!.makeFrame;
+    debugArtifactPlatform = ArtifactPlatform(inBrowser: true, makeFrame: make);
+  }
+
+  Widget app({
+    ArtifactVm vm = _vm,
+    Map<String, String> files = const {'plan.html': '<p>1'},
+    bool covered = false,
+    bool allowed = false,
+    bool scoped = true,
+    Widget Function(Widget pane)? place,
+  }) {
+    final pane = ArtifactPane(vm: vm);
     final home = MaterialApp(
       theme: darkTheme(),
       home: Scaffold(body: place?.call(pane) ?? pane),
@@ -135,6 +143,7 @@ void main() {
         ? ArtifactScope(
             port: port,
             files: files.lock,
+            inBrowser: allowed,
             covered: covered,
             child: home,
           )
@@ -186,6 +195,21 @@ void main() {
       expect(frames, isEmpty);
     }
     expect(said, hasLength(ArtifactHalt.values.length));
+  });
+
+  testWidgets('in a browser it runs only when the project allows it, and '
+      'stops when that is taken back', (tester) async {
+    inBrowser();
+    await tester.pumpWidget(app());
+    expect(frames, isEmpty);
+    expect(port.links, isEmpty);
+    expect(find.text(S.current.artifactStudioOnly), findsOneWidget);
+    await tester.pumpWidget(app(allowed: true));
+    expect(frames, hasLength(1));
+    await tester.pumpWidget(app());
+    expect(frames.single.gone, isTrue);
+    expect(port.links.single.closed, 1);
+    expect(find.text(S.current.artifactStudioOnly), findsOneWidget);
   });
 
   testWidgets('with no host above it nothing runs', (tester) async {

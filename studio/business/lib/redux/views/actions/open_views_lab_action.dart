@@ -59,7 +59,7 @@ class OpenViewsLabAction extends Action
           running: false,
           readOnly: false,
           artifactWrites: site,
-          artifactsShown: true,
+          servedInBrowser: false,
           catalog: viewCatalogOf(catalog),
           grants: grants.lock,
           open: true,

@@ -1,0 +1,2280 @@
+{
+ "catalog": "wyrm:views/0.1",
+ "parts": {
+  "Column": {
+   "type": "object",
+   "properties": {
+    "children": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "componentId": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "componentId"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false
+  },
+  "Row": {
+   "type": "object",
+   "properties": {
+    "children": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "componentId": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "componentId"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "weights": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false
+  },
+  "Grid": {
+   "type": "object",
+   "properties": {
+    "children": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "w": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+       },
+       "h": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24
+       },
+       "tablet": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+       },
+       "phone": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+       }
+      },
+      "required": [
+       "w"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false
+  },
+  "Canvas": {
+   "type": "object",
+   "properties": {
+    "width": {
+     "type": "number",
+     "minimum": 1
+    },
+    "height": {
+     "type": "number",
+     "minimum": 1
+    },
+    "children": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "boxes": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number",
+        "minimum": 0
+       },
+       "y": {
+        "type": "number",
+        "minimum": 0
+       },
+       "w": {
+        "type": "number",
+        "minimum": 0
+       },
+       "h": {
+        "type": "number",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "w",
+       "h"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "width",
+    "height",
+    "children"
+   ],
+   "additionalProperties": false
+  },
+  "Stack": {
+   "type": "object",
+   "properties": {
+    "ratio": {
+     "type": "number",
+     "minimum": 0.1,
+     "maximum": 10
+    },
+    "children": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "boxes": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number",
+        "minimum": 0
+       },
+       "y": {
+        "type": "number",
+        "minimum": 0
+       },
+       "w": {
+        "type": "number",
+        "minimum": 0
+       },
+       "h": {
+        "type": "number",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "w",
+       "h"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "children"
+   ],
+   "additionalProperties": false
+  },
+  "Card": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "variant": {
+     "type": "string",
+     "enum": [
+      "plain",
+      "outlined"
+     ]
+    },
+    "emphasis": {
+     "type": "string",
+     "enum": [
+      "normal",
+      "key"
+     ]
+    },
+    "children": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "componentId": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "componentId"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "action": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "enum": [
+          "wyrm.set",
+          "wyrm.invoke",
+          "wyrm.open"
+         ]
+        },
+        "context": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "event"
+     ],
+     "additionalProperties": false
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "Text": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "variant": {
+     "type": "string",
+     "enum": [
+      "h1",
+      "h2",
+      "h3",
+      "body",
+      "caption"
+     ]
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "when": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "not": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "above": {
+          "type": "number"
+         },
+         "below": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "normal",
+         "on",
+         "warn",
+         "alarm",
+         "off"
+        ]
+       }
+      },
+      "required": [
+       "when",
+       "state"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "Value": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string"
+      },
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "unit": {
+     "type": "string"
+    },
+    "decimals": {
+     "type": "integer"
+    },
+    "size": {
+     "type": "string",
+     "enum": [
+      "s",
+      "m",
+      "l"
+     ]
+    },
+    "warnAbove": {
+     "type": "number"
+    },
+    "warnBelow": {
+     "type": "number"
+    },
+    "badAbove": {
+     "type": "number"
+    },
+    "badBelow": {
+     "type": "number"
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "when": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "not": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "above": {
+          "type": "number"
+         },
+         "below": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "normal",
+         "on",
+         "warn",
+         "alarm",
+         "off"
+        ]
+       }
+      },
+      "required": [
+       "when",
+       "state"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "additionalProperties": false
+  },
+  "Lamp": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "on": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string"
+      },
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "onAbove": {
+     "type": "number"
+    },
+    "onText": {
+     "type": "string"
+    },
+    "offText": {
+     "type": "string"
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "when": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "not": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "above": {
+          "type": "number"
+         },
+         "below": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "normal",
+         "on",
+         "warn",
+         "alarm",
+         "off"
+        ]
+       }
+      },
+      "required": [
+       "when",
+       "state"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "on"
+   ],
+   "additionalProperties": false
+  },
+  "Symbol": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "pump",
+      "tank",
+      "valve",
+      "motor",
+      "fan"
+     ]
+    },
+    "running": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "fault": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string"
+      },
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "unit": {
+     "type": "string"
+    },
+    "level": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "size": {
+     "type": "string",
+     "enum": [
+      "s",
+      "m",
+      "l"
+     ]
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "when": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "not": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "above": {
+          "type": "number"
+         },
+         "below": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "normal",
+         "on",
+         "warn",
+         "alarm",
+         "off"
+        ]
+       }
+      },
+      "required": [
+       "when",
+       "state"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "additionalProperties": false
+  },
+  "Trend": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "range": {
+     "type": "string"
+    },
+    "series": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "series"
+   ],
+   "additionalProperties": false
+  },
+  "AlarmList": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "source": {
+     "type": "string"
+    },
+    "filter": {
+     "type": "string"
+    },
+    "limit": {
+     "type": "integer"
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "Image": {
+   "type": "object",
+   "properties": {
+    "src": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "fit": {
+     "type": "string",
+     "enum": [
+      "contain",
+      "cover",
+      "fill"
+     ]
+    },
+    "refresh": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "src"
+   ],
+   "additionalProperties": false
+  },
+  "Shape": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "rect",
+      "ellipse"
+     ]
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "when": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "not": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "above": {
+          "type": "number"
+         },
+         "below": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "normal",
+         "on",
+         "warn",
+         "alarm",
+         "off"
+        ]
+       }
+      },
+      "required": [
+       "when",
+       "state"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "Pipe": {
+   "type": "object",
+   "properties": {
+    "route": {
+     "type": "string",
+     "enum": [
+      "h",
+      "v",
+      "ne",
+      "nw",
+      "se",
+      "sw"
+     ]
+    },
+    "flow": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "when": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "not": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "above": {
+          "type": "number"
+         },
+         "below": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "normal",
+         "on",
+         "warn",
+         "alarm",
+         "off"
+        ]
+       }
+      },
+      "required": [
+       "when",
+       "state"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "Switch": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "action": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "enum": [
+          "wyrm.set",
+          "wyrm.invoke",
+          "wyrm.open"
+         ]
+        },
+        "context": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "event"
+     ],
+     "additionalProperties": false
+    },
+    "confirm": {
+     "type": "string"
+    },
+    "enabledWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "required": [
+      "path",
+      "equals"
+     ],
+     "additionalProperties": false
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "additionalProperties": false
+  },
+  "Slider": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    },
+    "min": {
+     "type": "number"
+    },
+    "max": {
+     "type": "number"
+    },
+    "step": {
+     "type": "number"
+    },
+    "unit": {
+     "type": "string"
+    },
+    "action": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "enum": [
+          "wyrm.set",
+          "wyrm.invoke",
+          "wyrm.open"
+         ]
+        },
+        "context": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "event"
+     ],
+     "additionalProperties": false
+    },
+    "confirm": {
+     "type": "string"
+    },
+    "enabledWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "required": [
+      "path",
+      "equals"
+     ],
+     "additionalProperties": false
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "value",
+    "min",
+    "max"
+   ],
+   "additionalProperties": false
+  },
+  "Button": {
+   "type": "object",
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "variant": {
+     "type": "string",
+     "enum": [
+      "primary",
+      "neutral",
+      "danger"
+     ]
+    },
+    "confirm": {
+     "type": "string"
+    },
+    "enabledWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "required": [
+      "path",
+      "equals"
+     ],
+     "additionalProperties": false
+    },
+    "action": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "enum": [
+          "wyrm.set",
+          "wyrm.invoke",
+          "wyrm.open"
+         ]
+        },
+        "context": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "event"
+     ],
+     "additionalProperties": false
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "label",
+    "action"
+   ],
+   "additionalProperties": false
+  },
+  "Artifact": {
+   "type": "object",
+   "properties": {
+    "file": {
+     "type": "string"
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 80,
+     "maximum": 4000
+    },
+    "reads": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "writes": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "queries": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "allowWrites": {
+     "type": "string"
+    },
+    "showWhen": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "equals": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "not": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "above": {
+       "type": "number"
+      },
+      "below": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "file"
+   ],
+   "additionalProperties": false
+  }
+ }
+}

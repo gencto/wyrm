@@ -2,6 +2,7 @@
 // declare, what a parameter may put into it, *Import page*, and the
 // permission to set values, which is of the file's bytes.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:business/redux/view_editor/models/view_editor_state.dart';
 import 'package:business/redux/views/models/views_state.dart';
@@ -429,5 +430,15 @@ void main() {
     ]) {
       expect(artifactCsp, contains("$d 'none'"));
     }
+  });
+
+  test('the example page of the contract is one Studio takes', () {
+    final html = File('../../contracts/studio/example.html').readAsStringSync();
+    expect(artifactFileFault(html), isNull);
+    final claim = artifactClaimOf(html);
+    expect(claim.unread, isFalse);
+    expect(claim.title, 'Line temperatures');
+    expect(claim.reads, isNotEmpty);
+    expect(claim.writes, isNotEmpty);
   });
 }

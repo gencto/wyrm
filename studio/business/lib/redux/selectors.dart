@@ -25,6 +25,8 @@ import 'package:models/call_refusal.dart';
 import 'package:models/catalog_category.dart';
 import 'package:models/catalog_item.dart';
 import 'package:models/change_side.dart';
+import 'package:models/draft_source.dart';
+import 'package:models/draft_state.dart';
 import 'package:models/explorer_tab.dart';
 import 'package:models/field_id.dart';
 import 'package:models/flow_draft.dart';
@@ -41,6 +43,7 @@ import 'package:models/hist_point.dart';
 import 'package:models/hist_window.dart';
 import 'package:models/history_call.dart';
 import 'package:models/history_range.dart';
+import 'package:models/inbox_draft.dart';
 import 'package:models/install_block.dart';
 import 'package:models/install_field.dart';
 import 'package:models/install_name_problem.dart';
@@ -339,6 +342,8 @@ mixin Selectors {
   SelectViewEditor get viewEditor => SelectViewEditor(state);
   SelectSsoAttempt get ssoAttempt => SelectSsoAttempt(state);
   SelectSignInAdmin get signInAdmin => SelectSignInAdmin(state);
+  SelectDrafts get drafts => SelectDrafts(state);
+  SelectStudioMcp get studioMcp => SelectStudioMcp(state);
 }
 
 /// [Selectors] over a state and the [Waiting] its maker handed it: a view
@@ -1273,6 +1278,11 @@ extension WaitingComposites on Selectors {
       reason: linksConfigReason,
     );
   }
+
+  /// What waits for the person, by the workspace whose rail item counts it:
+  /// links in quarantine, drafts of an assistant.
+  IMap<Workspace, int> get waitingAt =>
+      drafts.waitingAt.add(Workspace.links, quarantine.view.length);
 
   /// The workspaces reading again what they show.
   ISet<Workspace> get refreshingWorkspaces => {
@@ -3900,8 +3910,11 @@ extension type SelectViews(AppState _state) {
   /// The HTML file the page on screen is (ADR 0058); null: a document.
   ViewArtifact? get artifact => viewNow(_state.views).artifact;
 
-  /// Returns artifactsShown
-  bool get artifactsShown => _state.views.artifactsShown;
+  /// The project on screen allows its HTML pages in a browser (ADR 0058,
+  /// amendment 1): its switch as Studio keeps it now, or as the server sent
+  /// it. No project (a sample, a pasted text): no.
+  bool get artifactsInBrowser =>
+      keptOnScreen?.artifactsInBrowser ?? _state.views.servedInBrowser;
 
   /// Returns artifactWrites
   bool? get artifactWrites => _state.views.artifactWrites;
@@ -4081,4 +4094,39 @@ extension type SelectSignInAdmin(AppState _state) {
 
   /// Returns loaded
   bool get loaded => _state.signInAdmin.loaded;
+}
+
+extension type SelectDrafts(AppState _state) {
+  /// Returns inbox
+  IList<InboxDraft> get inbox => _state.drafts.inbox;
+
+  /// The draft on screen; null: none, or it is no longer kept.
+  InboxDraft? get selected =>
+      inbox.where((d) => d.id == _state.drafts.selected).firstOrNull;
+
+  /// How many drafts wait for the person, by the workspace whose rail item
+  /// says so: a view's at Views, a flow's at Dataflows, and those the
+  /// assistant made at Assistant too.
+  IMap<Workspace, int> get waitingAt {
+    final out = <Workspace, int>{};
+    void one(Workspace w) => out[w] = (out[w] ?? 0) + 1;
+    for (final d in inbox) {
+      if (d.state != DraftState.waiting) {
+        continue;
+      }
+      one(d.draft.project == null ? Workspace.flows : Workspace.views);
+      if (d.source is ChatDraftSource) {
+        one(Workspace.assistant);
+      }
+    }
+    return out.lock;
+  }
+}
+
+extension type SelectStudioMcp(AppState _state) {
+  /// Returns enabled
+  bool get enabled => _state.studioMcp.enabled;
+
+  /// Returns port
+  int? get port => _state.studioMcp.port;
 }

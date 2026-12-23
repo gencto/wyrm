@@ -29,14 +29,31 @@ pub(super) fn sync_dir(dir: &Path) -> Result<(), FileError> {
     Ok(())
 }
 
+/// A new file with exactly `mode`. The mode of `open` is cut by the umask, and the documented
+/// unit has `UMask=0077`: a guard that root writes must still be one the broker's user can run.
 pub(super) fn new_file(path: &Path, mode: u32) -> std::io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, mode);
+    let f = o.open(path)?;
+    set_mode(&f, mode)?;
+    Ok(f)
+}
+
+/// Give an open file exactly `mode`, whatever the umask is.
+fn set_mode(f: &std::fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // asked first: who may not change it does not have to when it is right
+        if f.metadata()?.permissions().mode() & 0o7777 != mode {
+            f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+    }
     #[cfg(not(unix))]
-    let _ = mode;
-    o.open(path)
+    let _ = (f, mode);
+    Ok(())
 }
 
 pub(super) fn new_dir(path: &Path, mode: u32) -> std::io::Result<()> {
@@ -253,6 +270,9 @@ impl Layout {
         self.verify_hash(&version, &sha, keys)?;
         let guard = self.guard();
         if sha256_file(&guard).is_ok_and(|(g, _)| g == sha) {
+            // wyrmd up to 0.4.3 wrote it 0700 under the unit's umask
+            let f = std::fs::File::open(&guard).map_err(|e| io(&guard, e))?;
+            set_mode(&f, 0o755).map_err(|e| io(&guard, e))?;
             return Ok(false);
         }
         let dir = guard.parent().unwrap_or(&self.prefix).to_owned();

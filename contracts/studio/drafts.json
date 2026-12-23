@@ -1,0 +1,1036 @@
+{
+ "good": [
+  {
+   "name": "a new project with a page",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "project",
+      "base": null,
+      "title": "Boilers"
+     },
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers",
+    "why": "The boilers have no page yet."
+   }
+  },
+  {
+   "name": "a changed page",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": "0000000000000000000000000000000000000000000000000000000000000000",
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "an artifact",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "artifact",
+      "file": "plan.html",
+      "base": null,
+      "title": "Floor plan",
+      "html": "<!doctype html><title>Plan</title><p>…</p>",
+      "reads": [
+       "wy/plant/downstream/modbus/boiler/temp"
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "an artifact that writes and asks a query",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "artifact",
+      "file": "plan.html",
+      "base": null,
+      "title": "Floor plan",
+      "html": "<!doctype html><title>Plan</title><p>…</p>",
+      "reads": [
+       "wy/plant/downstream/modbus/boiler/temp"
+      ],
+      "writes": [
+       "wy/plant/downstream/modbus/boiler/sp"
+      ],
+      "queries": [
+       "downstream/dql/hot"
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "the settings of a project",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "project",
+      "base": "0000000000000000000000000000000000000000000000000000000000000000",
+      "description": "The boiler house",
+      "tags": [
+       "heat"
+      ],
+      "style": "",
+      "home": "main",
+      "nav": [
+       {
+        "page": "main"
+       },
+       {
+        "label": "Boilers",
+        "children": [
+         {
+          "page": "boiler",
+          "each": "device"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a changed flow",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "flow",
+      "id": "fan-control",
+      "base": 4,
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a new flow",
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "flow",
+      "id": "fan-control",
+      "base": null,
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "bad": [
+  {
+   "name": "no title",
+   "at": "title",
+   "schema": true,
+   "draft": {
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "no changes",
+   "at": "changes",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a field that is not there",
+   "at": "publish",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers",
+    "publish": true
+   }
+  },
+  {
+   "name": "a change that asks for the right to set values",
+   "at": "changes[0].writes",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "project",
+      "base": null,
+      "title": "Boilers",
+      "writes": true
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "an artifact that asks to write without the person",
+   "at": "changes[0].allowWrites",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "artifact",
+      "file": "plan.html",
+      "base": null,
+      "title": "Floor plan",
+      "html": "<!doctype html><title>Plan</title><p>…</p>",
+      "reads": [
+       "wy/plant/downstream/modbus/boiler/temp"
+      ],
+      "allowWrites": true
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "an artifact in a browser",
+   "at": "changes[0].artifactsInBrowser",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "project",
+      "base": null,
+      "title": "Boilers",
+      "artifactsInBrowser": true
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a kind that is none",
+   "at": "changes[0].kind",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "remove",
+      "page": "main"
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a page without its base",
+   "at": "changes[0].base",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a base that is no hash",
+   "at": "changes[0].base",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": "latest",
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a page id with a slash",
+   "at": "changes[0].page",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "a/b",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a page's document as a text",
+   "at": "changes[0].doc",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": "{}"
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a message that is no object",
+   "at": "changes[0].doc[0]",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       1
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a file that is no page of HTML",
+   "at": "changes[0].file",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "artifact",
+      "file": "../plan.js",
+      "base": null,
+      "title": "Floor plan",
+      "html": "<!doctype html><title>Plan</title><p>…</p>",
+      "reads": [
+       "wy/plant/downstream/modbus/boiler/temp"
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a flow's version as a text",
+   "at": "changes[0].base",
+   "schema": true,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "flow",
+      "id": "fan-control",
+      "base": "4",
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a flow with a project",
+   "at": "project",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "flow",
+      "id": "fan-control",
+      "base": 4,
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a flow beside a page",
+   "at": "changes[1]",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "kind": "flow",
+      "id": "fan-control",
+      "base": 4,
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "two flows",
+   "at": "changes[1]",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "flow",
+      "id": "fan-control",
+      "base": 4,
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     },
+     {
+      "kind": "flow",
+      "id": "other",
+      "base": 4,
+      "def": {
+       "id": "fan-control",
+       "version": 4,
+       "nodes": {},
+       "edges": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a page without a project",
+   "at": "project",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "one page twice",
+   "at": "changes[1].page",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "kind": "page",
+      "page": "main",
+      "base": null,
+      "title": "Boiler room",
+      "doc": [
+       {
+        "version": "v0.9.1",
+        "createSurface": {
+         "surfaceId": "main",
+         "catalogId": "wyrm:views/0.1"
+        }
+       },
+       {
+        "version": "v0.9.1",
+        "updateComponents": {
+         "surfaceId": "main",
+         "components": [
+          {
+           "id": "root",
+           "component": "Column",
+           "children": [
+            "head",
+            "temp"
+           ]
+          },
+          {
+           "id": "head",
+           "component": "Text",
+           "text": "Boiler room",
+           "variant": "h2"
+          },
+          {
+           "id": "temp",
+           "component": "Value",
+           "label": "Temperature",
+           "value": {
+            "path": "/wy/plant/downstream/modbus/boiler/temp"
+           },
+           "decimals": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "one file twice",
+   "at": "changes[1].file",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "artifact",
+      "file": "plan.html",
+      "base": null,
+      "title": "Floor plan",
+      "html": "<!doctype html><title>Plan</title><p>…</p>",
+      "reads": [
+       "wy/plant/downstream/modbus/boiler/temp"
+      ]
+     },
+     {
+      "kind": "artifact",
+      "file": "plan.html",
+      "base": null,
+      "title": "Floor plan",
+      "html": "<!doctype html><title>Plan</title><p>…</p>",
+      "reads": [
+       "wy/plant/downstream/modbus/boiler/temp"
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "the settings twice",
+   "at": "changes[1]",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "project",
+      "base": null,
+      "title": "Boilers"
+     },
+     {
+      "kind": "project",
+      "base": null,
+      "title": "Boilers"
+     }
+    ],
+    "project": "boilers"
+   }
+  },
+  {
+   "name": "a menu item that is not read",
+   "at": "changes[0].nav",
+   "schema": false,
+   "draft": {
+    "title": "Boiler room",
+    "changes": [
+     {
+      "kind": "project",
+      "base": null,
+      "title": "Boilers",
+      "nav": [
+       {
+        "title": "x"
+       }
+      ]
+     }
+    ],
+    "project": "boilers"
+   }
+  }
+ ]
+}

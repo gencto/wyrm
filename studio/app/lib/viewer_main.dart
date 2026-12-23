@@ -380,7 +380,7 @@ class _ViewerAppState extends State<ViewerApp> {
         served.project,
         catalog: wyrmCatalogSchemas(),
         writes: served.writes && (cut?.write ?? true),
-        artifacts: served.artifacts,
+        servedInBrowser: served.artifacts,
       ),
     );
     writeViewerKeep(

@@ -1330,6 +1330,8 @@ is refused. `packaging/wyrmd/README.md` says how a key is made.
    ```
 3. Change the unit of section 2:
    ```ini
+   # as root: wyrmd up to 0.4.3 leaves the guard 0700 after an update (see below)
+   ExecStartPre=+/bin/chmod 0755 /opt/wyrm/bin/wyrmd-guard
    # as the broker's user: takes a failed update back, verifies what starts
    ExecStartPre=/opt/wyrm/bin/wyrmd-guard -c /etc/wyrm/wyrmd.json5 update-guard
    # as root ("+"): keeps the guard the verified binary of the current version
@@ -1346,6 +1348,14 @@ is refused. `packaging/wyrmd/README.md` says how a key is made.
 4. `systemctl daemon-reload && systemctl restart wyrmd`. `sys/update_hint`
    is empty when the layout and the guard are in place; else it says what
    is missing, and `update` is refused with the same text.
+
+CAUTION: add the `chmod` line before you update a broker of version 0.4.3 or
+older. With `UMask=0077` such a version writes the new guard with mode 0700,
+owned by root. The broker comes up after the update, and the next start fails
+with `status=203/EXEC` on `wyrmd-guard`. The new version cannot prevent it: the
+old guard writes the file. To repair a broker that does not start, as root:
+`chmod 0755 /opt/wyrm/bin/wyrmd-guard && systemctl restart wyrmd`. A broker
+installed with a version after 0.4.3 does not need the line; it does no harm.
 
 CAUTION: without `ExecStartPre` a failed update is not taken back. The
 broker checks that the guard ran before it started and refuses `update`
