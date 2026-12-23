@@ -27,6 +27,7 @@ Amended 2026-12-03 (ADR 0054, issue #254): the memory storage keeps only the val
 
 ### 5. Links are tested against their own simulators
 Every protocol link has a simulator in its crate, and the tests run against it. No link has been checked against a real device or a third-party simulator (`diagslave` for Modbus) yet; the guides say so in their limits. This is a gap in evidence, not a decision to skip it.
+Amended 2026-12-23: `links/mikrotik` has run against a real router (2026-12-04), `links/opcua`, `links/dnp3`, `links/iec104` and `links/enip` against third-party test peers (their guides name them). The other links are still tested against simulators only.
 
 ### 6. rustls stays pinned at `=0.23.45`
 zenoh-link-tls 1.10.1 reads and writes one TLS session from two tasks; rustls 0.23.46 checks the shared state on every write, and the race shows as SIGBUS or dropped TLS sessions. The pin is in the root `Cargo.toml` with the reason. Revisit it when Zenoh is upgraded (quarterly, with the fixture suite): drop the pin when the TLS link no longer shares one session between tasks.

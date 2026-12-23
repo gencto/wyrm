@@ -118,8 +118,9 @@ SECTION_GUIDES = [
     ("Overview", []),
     # the broker and the services that every `wyrmd` has inside
     ("Architecture", ["broker", "history", "scheduler", "alarm", "dql"]),
-    ("Links", ["links", "modbus", "bacnet", "knx", "can", "opcua", "s7", "enip", "lorawan", "snmp", "http",
-               "prometheus", "filestores", "uplink", "messenger", "telegram", "slack",
+    ("Links", ["links", "modbus", "bacnet", "knx", "can", "opcua", "s7", "enip",
+               "dnp3", "iec104", "dlms", "mbus", "wmbus", "lorawan", "mqtt", "snmp",
+               "mikrotik", "http", "prometheus", "filestores", "uplink", "messenger", "telegram", "slack",
                "email", "webhook", "teams"]),
     ("Dataflow", ["flow-blocks"]),
     ("Studio and assistants", ["claude", "mcp", "agent"]),
@@ -147,7 +148,8 @@ TOPICS = {
                 " decisions below say how it is built and what it needs from the"
                 " broker; the guides of this section cover the AI assistants,"
                 " which come in through the same gateway.",
-        "adrs": ["0037", "0019", "0038", "0042", "0049", "0050"],
+        "adrs": ["0037", "0019", "0038", "0042", "0049", "0050",
+                 "0057", "0060", "0062", "0078"],
         "more": [("README.md", "#wyrm-studio", "Overview",
                   "how to start Studio with the demo"),
                  ("docs/broker.md", "#gateway", "Broker reference",
@@ -161,7 +163,7 @@ TOPICS = {
                 " signed permission token (`ptok`) that the responder checks on"
                 " every write and action. The pages below hold the rules.",
         "adrs": ["0006", "0007", "0008", "0009", "0013", "0015", "0018", "0046",
-                 "0050"],
+                 "0050", "0060", "0075"],
         "more": [("spec/04-attachment.md", "#ptok-v1", "Specification 04",
                   "the permission token and the order of its checks"),
                  ("docs/links.md", "#13-trust-and-security", "Links",
@@ -189,6 +191,7 @@ CATEGORY_GUIDES = {
     "File stores": "docs/filestores.md",
     "History sync": "docs/adr/0026-history-sync-to-external-databases.md",
     "Messaging": "docs/messenger.md",
+    "Platforms": "docs/uplink.md",
 }
 
 LATEST_ADRS = 10
@@ -679,7 +682,7 @@ def readme_intro(readme: str) -> tuple[str, str]:
 
 def adr_status(text: str) -> str:
     for line in text.splitlines()[:12]:
-        m = re.match(r"^\**Status:?\**:?\s*(.*)$", line.strip())
+        m = re.match(r"^(?:- )?\**Status:?\**:?\s*(.*)$", line.strip())
         if m:
             rest = m.group(1)
             word = re.split(r"[\s(·.;,]", rest.strip(), maxsplit=1)[0]
