@@ -1008,6 +1008,8 @@ async fn info_answers_without_a_session() {
     assert_eq!(text(&v, "role"), "active");
     assert_eq!(text(&v, "pair"), "10.0.0.2:8443");
     assert_eq!(text(&v, "min_studio"), wyrm_gateway::MIN_STUDIO);
+    // ADR 0058, decision 7: on unless the site says otherwise
+    assert_eq!(get(&v, "artifact_writes"), &Value::Bool(true));
     assert_eq!(get(&v, "up"), &Value::Array(vec![Value::from("central")]));
     let d = get(&v, "devices");
     assert_eq!(get(d, "enabled"), &Value::Bool(true));
@@ -1020,6 +1022,7 @@ async fn info_answers_without_a_session() {
     assert_eq!(
         keys,
         [
+            "artifact_writes",
             "devices",
             "features",
             "local",

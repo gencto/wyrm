@@ -9,6 +9,8 @@ void main() {
     'rules.md',
     'example.a2ui.jsonl',
     'draft.schema.json',
+    'bridge.md',
+    'example.html',
   ]) {
     test('$name is the one of the contract', () {
       expect(

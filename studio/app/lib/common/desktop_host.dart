@@ -41,8 +41,12 @@ final class DesktopHost implements StudioHost {
       rules: await text('rules.md'),
       draftSchema: await text('draft.schema.json'),
       parts: wyrmCatalogSchemas(),
-      // the bridge of artifacts (ADR 0058) joins here as `bridge`
-      texts: {'example': await text('example.a2ui.jsonl')},
+      texts: {
+        'example': await text('example.a2ui.jsonl'),
+        // an HTML page (ADR 0058)
+        'bridge': await text('bridge.md'),
+        'example_html': await text('example.html'),
+      },
     );
   }
 

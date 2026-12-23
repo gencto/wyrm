@@ -15,11 +15,14 @@ void main() {
       manifest: docs.keys.first,
       docs: docs.lock,
     );
-    final read = servedViewOf(servedProjectText(project, writes: true));
+    final read = servedViewOf(
+      servedProjectText(project, writes: true, artifacts: false),
+    );
     expect(read?.project, project);
     expect(read?.writes, isTrue);
     expect(
-      servedViewOf(servedProjectText(project, writes: false))?.writes,
+      servedViewOf(servedProjectText(project, writes: false, artifacts: false))
+          ?.writes,
       isFalse,
     );
     expect(servedViewOf('{"id": 1}'), isNull);

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:models/mcp_tool_id.dart';
 
+import '../../artifacts/artifact_rules.dart' show isArtifactFile;
 import '../../views/view_project.dart';
 import '../../views/view_projects.dart';
 import '../project_texts.dart';
@@ -21,9 +22,9 @@ final class ProjectsTool extends StudioTool {
   @override
   String get description =>
       "The view projects kept in the person's Studio: id, title, "
-      'description, tags, the pages with their sizes in bytes, the published '
-      'version if there is one, and whether the draft differs from it. The '
-      'texts are read with studio_project_read.';
+      'description, tags, the pages and the HTML files with their sizes in '
+      'bytes, the published version if there is one, and whether the draft '
+      'differs from it. The texts are read with studio_project_read.';
 
   @override
   Map<String, Object?> input(StudioContract contract) => const {
@@ -49,8 +50,15 @@ final class ProjectsTool extends StudioTool {
             {
               'id': page.id,
               'title': page.title,
+              'file': ?page.artifact?.file,
               'bytes': utf8.encode(texts?.docs[page.doc] ?? '').length,
             },
+        ],
+        'files': [
+          for (final MapEntry(:key, :value)
+              in texts?.docs.entries ?? const <MapEntry<String, String>>[])
+            if (isArtifactFile(key))
+              {'file': key, 'bytes': utf8.encode(value).length},
         ],
         // the manifest does not read: only its text can be read
         if (manifest == null) 'unreadable': true,

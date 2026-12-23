@@ -560,6 +560,16 @@ To end it, disable or remove the record (`POST /api/viewers/<id>/enabled`, `DELE
 
 **Upgrade:** the users store goes to SCHEMA 9. Existing accounts are kept. An older `wyrmd` does not open the store afterwards, so take a backup before the update if you may go back.
 
+### HTML pages of views (ADR 0058)
+
+A view of WYRM Studio may hold HTML pages. Such a page sets a value or runs an action only when a person allowed it for that page, and each time only after a person confirmed it. To forbid it on the whole site:
+
+```json5
+gateway: { listen: "0.0.0.0:8445", tls: "site_ca", artifacts: { writes: false } }
+```
+
+`GET /api/info` then tells `artifact_writes: false`, and Studio, its preview windows and the viewer refuse every write of an HTML page. The switch binds the program that shows the page, not the gateway: it does not change what a person may set in Studio itself. That is what roles are for.
+
 ### Seed packages (ADR 0051 §1)
 
 A broker made from an image can install link packages on its first start.
@@ -1680,8 +1690,11 @@ it does for the official one.
 
 ## 4. Checks
 
-- `wyrmd -c … check`: the configuration parses and validates; exit code 1
-  otherwise. Run it before a restart with a changed file. With
+- `wyrmd -c … check`: the configuration parses and validates, with the params
+  of its links as a start checks them (a secret among them, a driver this
+  build lacks); exit code 1 otherwise. A connection, device or point whose
+  params are wrong, or a link that would not start, does not stop the broker:
+  it is a line `warning: links.<id>: <node>: <why>`, exit code 0. Run it before a restart with a changed file. With
   `--state <dir>` it also opens every control-plane store of a copy of a
   `data_dir` with this binary (what a broker does with a newer version
   before it updates to it); it never opens the live `data_dir`.

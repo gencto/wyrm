@@ -57,7 +57,10 @@ class OpenViewInBrowserAction extends Action {
       if (kept == null) {
         return null;
       }
-      final scope = viewerCutOf(contentOf(kept));
+      final scope = viewerCutOf(
+        contentOf(kept),
+        artifacts: entry.artifactsInBrowser,
+      );
       final writes = entry.writes && scope.commands;
       if (writes && !anyway && scope.unserved.isNotEmpty) {
         return state.copyWith.views(unservedActions: scope.unserved);

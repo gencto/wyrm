@@ -129,6 +129,17 @@ pub(crate) fn edit_answer(v: Value) -> Option<(std::collections::BTreeMap<String
     }
 }
 
+/// How many nodes the author of the definition `raw` placed at its top level.
+pub(crate) fn blocks_of(raw: &Value) -> u64 {
+    match raw {
+        Value::Map(m) => match m.get("nodes") {
+            Some(Value::Map(nodes)) => nodes.len() as u64,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

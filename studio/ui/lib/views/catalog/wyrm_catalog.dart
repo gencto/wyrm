@@ -1,6 +1,7 @@
 import 'package:genui/genui.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 
+import 'artifact.dart';
 import 'controls.dart';
 import 'layout.dart';
 import 'mimic.dart';
@@ -33,6 +34,7 @@ Catalog wyrmCatalog() => Catalog(
     switchItem,
     sliderItem,
     buttonItem,
+    artifactItem,
   ],
   catalogId: wyrmCatalogId,
 );
@@ -60,6 +62,7 @@ Map<String, Schema> get wyrmPartSchemas => {
   'Switch': switchSchema,
   'Slider': sliderSchema,
   'Button': buttonSchema,
+  'Artifact': artifactSchema,
 };
 
 /// [wyrmPartSchemas] as plain JSON, for the checks in `business`.

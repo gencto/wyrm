@@ -271,6 +271,54 @@ void main() {
       );
     });
 
+    test('what an HTML page is not drawn for', () async {
+      final r = await desk.call('studio_draft_check', {
+        'title': 'x',
+        'project': 'boilers',
+        'changes': [
+          {
+            'kind': 'artifact',
+            'file': 'a.html',
+            'base': null,
+            'title': 'A',
+            'html': '<iframe></iframe>',
+            'reads': ['wy/plant/downstream/a/~meta'],
+            'writes': <String>[],
+          },
+        ],
+      });
+      final said = [for (final f in bad(r)) '${f['text']}'];
+      expect(said, contains('It holds a frame.'));
+      expect(said, contains(startsWith('`wy/plant/downstream/a/~meta` al')));
+    });
+
+    test('no draft gives what only a person switches on', () async {
+      final r = await desk.call('studio_draft_check', {
+        'title': 'x',
+        'project': 'boilers',
+        'changes': [
+          {
+            'kind': 'artifact',
+            'file': 'a.html',
+            'base': null,
+            'title': 'A',
+            'html': '<p>',
+            'reads': <String>[],
+            'writes': <String>[],
+            'allowWrites': '00',
+          },
+          {'kind': 'project', 'base': null, 'artifactsInBrowser': true},
+        ],
+      });
+      expect(
+        [for (final f in bad(r)) '${f['at']}'],
+        [
+          contains('allowWrites'),
+          contains('artifactsInBrowser'),
+        ],
+      );
+    });
+
     test('a new project without its own change', () async {
       final r = await desk.call('studio_draft_check', {
         ...page(null),

@@ -288,6 +288,13 @@ PlanCardVm _plan(_Read r, AgentTask t, List<StepChoice>? choices) {
           args: r.argsOf(t, s),
           choice: choices?.elementAt(i),
           revealed: r.revealedShown(t, s),
+          flow: s.flow?.view(
+            opens: waits,
+            hold: switch (s.flow) {
+              final f? when waits => r.openFlowHold(f),
+              _ => null,
+            },
+          ),
           // the fixes the model offers for this step, while it waits
           fixes: [
             for (final f in t.fixesShownOf(s.n))

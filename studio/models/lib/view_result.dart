@@ -22,4 +22,9 @@ sealed class ViewResult with _$ViewResult {
 
   /// `wyrm.open` named [page], which the project does not have.
   const factory ViewResult.noPage({required String page}) = ViewResultNoPage;
+
+  /// `wyrm.open` gave [page] a parameter it does not take: not a plain key
+  /// under the node the page declares for it.
+  const factory ViewResult.badParam({required String page}) =
+      ViewResultBadParam;
 }

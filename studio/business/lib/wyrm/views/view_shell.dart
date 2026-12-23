@@ -5,6 +5,7 @@ import 'package:models/view_place.dart';
 
 import '../../common/memo.dart';
 import '../../redux/views/models/views_state.dart';
+import '../keys.dart';
 import 'view_now.dart';
 import 'view_project.dart';
 
@@ -114,7 +115,7 @@ ViewShell? _shellOf(ViewsState v, ViewNow now) {
     var n = 0;
     var worst = ViewAlarmLevel.warn;
     for (final MapEntry(key: source, value: level) in v.alarms.entries) {
-      if (keys.any((k) => source == k || source.startsWith('$k/'))) {
+      if (keys.any((k) => keyMatches(k, source) || source.startsWith('$k/'))) {
         n++;
         if (level == .bad) {
           worst = .bad;

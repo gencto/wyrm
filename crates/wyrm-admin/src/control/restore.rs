@@ -1287,7 +1287,7 @@ impl Admin {
                 // (`place_link_data` is all or nothing) and it is started
                 // again as it was
                 if existing.as_ref().is_some_and(|o| o.mode != Mode::External) {
-                    let _ = self.start_link(&id, sub).await;
+                    let _ = self.resume_link(&id, sub).await;
                 }
                 return Err(e);
             }
@@ -1313,7 +1313,7 @@ impl Admin {
             }
         }
         if r.def.mode != Mode::External && (existing.is_some() || r.has_data) {
-            match self.start_link(&id, sub).await {
+            match self.resume_link(&id, sub).await {
                 Ok(()) => {}
                 Err(e) if new => {
                     return Err(self.take_back(&id, RestoreError::Start(e), sub).await)
@@ -1454,7 +1454,7 @@ impl Admin {
             if let Err(e) = dropped {
                 // nothing was replaced: the link runs again as it was, key and all
                 if old.mode != Mode::External {
-                    if let Err(s) = self.start_link(id, sub).await {
+                    if let Err(s) = self.resume_link(id, sub).await {
                         warn!(link = %id, "not started again after a refused restore: {}", s.message);
                     }
                 }

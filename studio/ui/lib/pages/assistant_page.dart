@@ -117,6 +117,7 @@ class AssistantPage extends StatelessWidget {
     this.onTick,
     this.onFix,
     this.onReveal,
+    this.onOpenFlow,
     this.run,
     this.result,
     this.more = const [],
@@ -168,6 +169,9 @@ class AssistantPage extends StatelessWidget {
 
   /// The masked arguments of a step (by number) are shown or masked again.
   final ValueChanged<int>? onReveal;
+
+  /// The proposed flow of a step (by number) is opened in the flow editor.
+  final ValueChanged<int>? onOpenFlow;
 
   /// The run of the plan, under it; null before a run.
   final RunCardVm? run;
@@ -323,6 +327,7 @@ class AssistantPage extends StatelessWidget {
                             onTick: onTick,
                             onFix: onFix,
                             onReveal: onReveal,
+                            onOpenFlow: onOpenFlow,
                           ),
                         if (run case final r?) RunCard(vm: r),
                         if (result case final r?) ResultCard(vm: r),

@@ -46,6 +46,7 @@ As built, it differs from the table in this:
 - `studio_open` shows a node of the site on screen only.
 - `studio_draft_check` checks the schema, the catalog and the rights, not whether a key exists.
 - `studio_screenshot` has no `draft` yet (part H). It draws the page without the project's frame and waits at most 3 s for values.
+- HTML pages (`wyrm-bridge/1`): `studio_catalog` gives `bridge` and `example_html`; `studio_projects` names the HTML files and `studio_project_read` reads them by `file`. No tool gives a permission: a draft with `allowWrites` or `artifactsInBrowser` of its own is refused, one inside a page's document is dropped, and `studio_settings_set` has neither. A person switches them on.
 - A batch of JSON-RPC messages is refused, and there is no stream of the server's own (`GET /mcp` is `405`).
 - `mcp_dart`'s own HTTP server was not taken: it answers `OPTIONS` before it asks for a token, allows every origin, reads bodies without a bound and says why it refuses. Studio has its own front and uses the package's protocol behind it.
 

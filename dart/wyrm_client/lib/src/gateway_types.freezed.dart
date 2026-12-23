@@ -25,7 +25,10 @@ mixin _$GatewayInfo {
  List<String> get names; DevicePolicy get devices;/// The company sign-in methods in the order to offer them (ADR 0060).
  List<SignInOption> get signIn;/// Who may log in with a local account.
  LocalAccess get local;/// What the gateway serves that a client asks for only when told.
- GatewayFeatures get features;
+ GatewayFeatures get features;/// The site lets HTML pages of a view set values and run actions
+/// (`gateway.artifacts.writes`, ADR 0058); a gateway older than the
+/// switch does not forbid it.
+ bool get artifactWrites;
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -37,20 +40,20 @@ $GatewayInfoCopyWith<GatewayInfo> get copyWith => _$GatewayInfoCopyWithImpl<Gate
 @override
 bool operator ==(Object other) {
   final _this = this as GatewayInfo;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayInfo&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.version, _this.version) || other.version == _this.version)&&(identical(other.tls, _this.tls) || other.tls == _this.tls)&&(identical(other.role, _this.role) || other.role == _this.role)&&(identical(other.pair, _this.pair) || other.pair == _this.pair)&&const DeepCollectionEquality().equals(other.up, _this.up)&&(identical(other.minStudio, _this.minStudio) || other.minStudio == _this.minStudio)&&(identical(other.caFp, _this.caFp) || other.caFp == _this.caFp)&&const DeepCollectionEquality().equals(other.ca, _this.ca)&&const DeepCollectionEquality().equals(other.names, _this.names)&&(identical(other.devices, _this.devices) || other.devices == _this.devices)&&const DeepCollectionEquality().equals(other.signIn, _this.signIn)&&(identical(other.local, _this.local) || other.local == _this.local)&&(identical(other.features, _this.features) || other.features == _this.features));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayInfo&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.version, _this.version) || other.version == _this.version)&&(identical(other.tls, _this.tls) || other.tls == _this.tls)&&(identical(other.role, _this.role) || other.role == _this.role)&&(identical(other.pair, _this.pair) || other.pair == _this.pair)&&const DeepCollectionEquality().equals(other.up, _this.up)&&(identical(other.minStudio, _this.minStudio) || other.minStudio == _this.minStudio)&&(identical(other.caFp, _this.caFp) || other.caFp == _this.caFp)&&const DeepCollectionEquality().equals(other.ca, _this.ca)&&const DeepCollectionEquality().equals(other.names, _this.names)&&(identical(other.devices, _this.devices) || other.devices == _this.devices)&&const DeepCollectionEquality().equals(other.signIn, _this.signIn)&&(identical(other.local, _this.local) || other.local == _this.local)&&(identical(other.features, _this.features) || other.features == _this.features)&&(identical(other.artifactWrites, _this.artifactWrites) || other.artifactWrites == _this.artifactWrites));
 }
 
 
 @override
 int get hashCode {
   final _this = this as GatewayInfo;
-  return Object.hash(runtimeType,_this.site,_this.version,_this.tls,_this.role,_this.pair,const DeepCollectionEquality().hash(_this.up),_this.minStudio,_this.caFp,const DeepCollectionEquality().hash(_this.ca),const DeepCollectionEquality().hash(_this.names),_this.devices,const DeepCollectionEquality().hash(_this.signIn),_this.local,_this.features);
+  return Object.hash(runtimeType,_this.site,_this.version,_this.tls,_this.role,_this.pair,const DeepCollectionEquality().hash(_this.up),_this.minStudio,_this.caFp,const DeepCollectionEquality().hash(_this.ca),const DeepCollectionEquality().hash(_this.names),_this.devices,const DeepCollectionEquality().hash(_this.signIn),_this.local,_this.features,_this.artifactWrites);
 }
 
 @override
 String toString() {
   final _this = this as GatewayInfo;
-  return 'GatewayInfo(site: ${_this.site}, version: ${_this.version}, tls: ${_this.tls}, role: ${_this.role}, pair: ${_this.pair}, up: ${_this.up}, minStudio: ${_this.minStudio}, caFp: ${_this.caFp}, ca: ${_this.ca}, names: ${_this.names}, devices: ${_this.devices}, signIn: ${_this.signIn}, local: ${_this.local}, features: ${_this.features})';
+  return 'GatewayInfo(site: ${_this.site}, version: ${_this.version}, tls: ${_this.tls}, role: ${_this.role}, pair: ${_this.pair}, up: ${_this.up}, minStudio: ${_this.minStudio}, caFp: ${_this.caFp}, ca: ${_this.ca}, names: ${_this.names}, devices: ${_this.devices}, signIn: ${_this.signIn}, local: ${_this.local}, features: ${_this.features}, artifactWrites: ${_this.artifactWrites})';
 }
 
 
@@ -61,7 +64,7 @@ abstract mixin class $GatewayInfoCopyWith<$Res>  {
   factory $GatewayInfoCopyWith(GatewayInfo value, $Res Function(GatewayInfo) _then) = _$GatewayInfoCopyWithImpl;
 @useResult
 $Res call({
- String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalAccess local, GatewayFeatures features
+ String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalAccess local, GatewayFeatures features, bool artifactWrites
 });
 
 
@@ -78,7 +81,7 @@ class _$GatewayInfoCopyWithImpl<$Res>
 
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,Object? signIn = null,Object? local = null,Object? features = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,Object? signIn = null,Object? local = null,Object? features = null,Object? artifactWrites = null,}) {
   return _then(GatewayInfo(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
@@ -94,7 +97,8 @@ as List<String>,devices: null == devices ? _self.devices : devices // ignore: ca
 as DevicePolicy,signIn: null == signIn ? _self.signIn : signIn // ignore: cast_nullable_to_non_nullable
 as List<SignInOption>,local: null == local ? _self.local : local // ignore: cast_nullable_to_non_nullable
 as LocalAccess,features: null == features ? _self.features : features // ignore: cast_nullable_to_non_nullable
-as GatewayFeatures,
+as GatewayFeatures,artifactWrites: null == artifactWrites ? _self.artifactWrites : artifactWrites // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 /// Create a copy of GatewayInfo
@@ -197,10 +201,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features,  bool artifactWrites)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayInfo() when $default != null:
-return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features);case _:
+return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features,_that.artifactWrites);case _:
   return orElse();
 
 }
@@ -218,10 +222,10 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features,  bool artifactWrites)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayInfo():
-return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features);case _:
+return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features,_that.artifactWrites);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -238,10 +242,10 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String site,  String version,  bool tls,  GatewayRole role,  String? pair,  List<String> up,  String minStudio,  String? caFp,  Uint8List? ca,  List<String> names,  DevicePolicy devices,  List<SignInOption> signIn,  LocalAccess local,  GatewayFeatures features,  bool artifactWrites)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayInfo() when $default != null:
-return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features);case _:
+return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.up,_that.minStudio,_that.caFp,_that.ca,_that.names,_that.devices,_that.signIn,_that.local,_that.features,_that.artifactWrites);case _:
   return null;
 
 }
@@ -253,7 +257,7 @@ return $default(_that.site,_that.version,_that.tls,_that.role,_that.pair,_that.u
 
 
 class _GatewayInfo extends GatewayInfo {
-  const _GatewayInfo({required this.site, required this.version, required this.tls, this.role = GatewayRole.active, this.pair,  List<String> up = const <String>[], this.minStudio = '0', this.caFp, this.ca,  List<String> names = const <String>[], this.devices = const DevicePolicy(),  List<SignInOption> signIn = const <SignInOption>[], this.local = LocalAccess.on, this.features = const GatewayFeatures()}): _up = up,_names = names,_signIn = signIn,super._();
+  const _GatewayInfo({required this.site, required this.version, required this.tls, this.role = GatewayRole.active, this.pair,  List<String> up = const <String>[], this.minStudio = '0', this.caFp, this.ca,  List<String> names = const <String>[], this.devices = const DevicePolicy(),  List<SignInOption> signIn = const <SignInOption>[], this.local = LocalAccess.on, this.features = const GatewayFeatures(), this.artifactWrites = true}): _up = up,_names = names,_signIn = signIn,super._();
   
 
 @override final  String site;
@@ -301,6 +305,10 @@ class _GatewayInfo extends GatewayInfo {
 @override@JsonKey() final  LocalAccess local;
 /// What the gateway serves that a client asks for only when told.
 @override@JsonKey() final  GatewayFeatures features;
+/// The site lets HTML pages of a view set values and run actions
+/// (`gateway.artifacts.writes`, ADR 0058); a gateway older than the
+/// switch does not forbid it.
+@override@JsonKey() final  bool artifactWrites;
 
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
@@ -312,18 +320,18 @@ _$GatewayInfoCopyWith<_GatewayInfo> get copyWith => __$GatewayInfoCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayInfo&&(identical(other.site, site) || other.site == site)&&(identical(other.version, version) || other.version == version)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.role, role) || other.role == role)&&(identical(other.pair, pair) || other.pair == pair)&&const DeepCollectionEquality().equals(other.up, _up)&&(identical(other.minStudio, minStudio) || other.minStudio == minStudio)&&(identical(other.caFp, caFp) || other.caFp == caFp)&&const DeepCollectionEquality().equals(other.ca, ca)&&const DeepCollectionEquality().equals(other.names, _names)&&(identical(other.devices, devices) || other.devices == devices)&&const DeepCollectionEquality().equals(other.signIn, _signIn)&&(identical(other.local, local) || other.local == local)&&(identical(other.features, features) || other.features == features));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayInfo&&(identical(other.site, site) || other.site == site)&&(identical(other.version, version) || other.version == version)&&(identical(other.tls, tls) || other.tls == tls)&&(identical(other.role, role) || other.role == role)&&(identical(other.pair, pair) || other.pair == pair)&&const DeepCollectionEquality().equals(other.up, _up)&&(identical(other.minStudio, minStudio) || other.minStudio == minStudio)&&(identical(other.caFp, caFp) || other.caFp == caFp)&&const DeepCollectionEquality().equals(other.ca, ca)&&const DeepCollectionEquality().equals(other.names, _names)&&(identical(other.devices, devices) || other.devices == devices)&&const DeepCollectionEquality().equals(other.signIn, _signIn)&&(identical(other.local, local) || other.local == local)&&(identical(other.features, features) || other.features == features)&&(identical(other.artifactWrites, artifactWrites) || other.artifactWrites == artifactWrites));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,site,version,tls,role,pair,const DeepCollectionEquality().hash(_up),minStudio,caFp,const DeepCollectionEquality().hash(ca),const DeepCollectionEquality().hash(_names),devices,const DeepCollectionEquality().hash(_signIn),local,features);
+    return Object.hash(runtimeType,site,version,tls,role,pair,const DeepCollectionEquality().hash(_up),minStudio,caFp,const DeepCollectionEquality().hash(ca),const DeepCollectionEquality().hash(_names),devices,const DeepCollectionEquality().hash(_signIn),local,features,artifactWrites);
 }
 
 @override
 String toString() {
-    return 'GatewayInfo(site: $site, version: $version, tls: $tls, role: $role, pair: $pair, up: $up, minStudio: $minStudio, caFp: $caFp, ca: $ca, names: $names, devices: $devices, signIn: $signIn, local: $local, features: $features)';
+    return 'GatewayInfo(site: $site, version: $version, tls: $tls, role: $role, pair: $pair, up: $up, minStudio: $minStudio, caFp: $caFp, ca: $ca, names: $names, devices: $devices, signIn: $signIn, local: $local, features: $features, artifactWrites: $artifactWrites)';
 }
 
 
@@ -334,7 +342,7 @@ abstract mixin class _$GatewayInfoCopyWith<$Res> implements $GatewayInfoCopyWith
   factory _$GatewayInfoCopyWith(_GatewayInfo value, $Res Function(_GatewayInfo) _then) = __$GatewayInfoCopyWithImpl;
 @override @useResult
 $Res call({
- String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalAccess local, GatewayFeatures features
+ String site, String version, bool tls, GatewayRole role, String? pair, List<String> up, String minStudio, String? caFp, Uint8List? ca, List<String> names, DevicePolicy devices, List<SignInOption> signIn, LocalAccess local, GatewayFeatures features, bool artifactWrites
 });
 
 
@@ -351,7 +359,7 @@ class __$GatewayInfoCopyWithImpl<$Res>
 
 /// Create a copy of GatewayInfo
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,Object? signIn = null,Object? local = null,Object? features = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? version = null,Object? tls = null,Object? role = null,Object? pair = freezed,Object? up = null,Object? minStudio = null,Object? caFp = freezed,Object? ca = freezed,Object? names = null,Object? devices = null,Object? signIn = null,Object? local = null,Object? features = null,Object? artifactWrites = null,}) {
   return _then(_GatewayInfo(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,version: null == version ? _self.version : version // ignore: cast_nullable_to_non_nullable
@@ -367,7 +375,8 @@ as List<String>,devices: null == devices ? _self.devices : devices // ignore: ca
 as DevicePolicy,signIn: null == signIn ? _self._signIn : signIn // ignore: cast_nullable_to_non_nullable
 as List<SignInOption>,local: null == local ? _self.local : local // ignore: cast_nullable_to_non_nullable
 as LocalAccess,features: null == features ? _self.features : features // ignore: cast_nullable_to_non_nullable
-as GatewayFeatures,
+as GatewayFeatures,artifactWrites: null == artifactWrites ? _self.artifactWrites : artifactWrites // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

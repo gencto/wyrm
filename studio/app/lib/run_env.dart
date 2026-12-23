@@ -22,6 +22,7 @@ import 'common/preview_windows.dart';
 import 'common/tray.dart';
 import 'common/viewer_root.dart';
 import 'common/window.dart';
+import 'connectors/artifact_scope_connector.dart';
 import 'faults.dart';
 import 'navigation/app_router.dart';
 import 'start_fault_app.dart';
@@ -142,7 +143,10 @@ Future<void> runEnv(
       store: store,
       child: AppStore(
         store: store,
-        child: AppConnector(routerConfig: routerConfig),
+        child: ArtifactScopeConnector(
+          bridge: (store.dependencies! as AppDependencies).artifactBridge,
+          child: AppConnector(routerConfig: routerConfig),
+        ),
       ),
     ),
   );

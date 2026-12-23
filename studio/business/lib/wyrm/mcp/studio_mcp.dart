@@ -26,7 +26,7 @@ abstract interface class StudioMcpBackend {
 
   /// The client called [name] on the wire ([ClientProof.nameOf]) and the
   /// key it signs with; null: there is none, or others may read its key.
-  ({String client, List<int> key})? signerOf(String name);
+  McpSigner? signerOf(String name);
 
   /// [client] sent a request that was signed right. False: it is no
   /// client any more.

@@ -32,6 +32,7 @@ import 'package:wyrm_client/wyrm_client.dart'
         viewerReturn;
 
 import 'common/viewer_keep.dart';
+import 'connectors/artifact_scope_connector.dart';
 import 'connectors/step_up_dialog_connector.dart';
 import 'connectors/view_preview_connector.dart';
 import 'mappers/icon_mappers.dart';
@@ -73,10 +74,13 @@ Future<void> main() async {
   runApp(
     StoreProvider(
       store: store,
-      child: ViewerApp(
-        store: store,
-        host: ViewerHost(page),
-        landing: landing,
+      child: ArtifactScopeConnector(
+        bridge: (store.dependencies! as AppDependencies).artifactBridge,
+        child: ViewerApp(
+          store: store,
+          host: ViewerHost(page),
+          landing: landing,
+        ),
       ),
     ),
   );
@@ -376,6 +380,7 @@ class _ViewerAppState extends State<ViewerApp> {
         served.project,
         catalog: wyrmCatalogSchemas(),
         writes: served.writes && (cut?.write ?? true),
+        servedInBrowser: served.artifacts,
       ),
     );
     writeViewerKeep(

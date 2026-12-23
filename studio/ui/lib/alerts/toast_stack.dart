@@ -107,6 +107,14 @@ final class ToastVm extends Equatable {
     title: S.current.mcpSettingChanged(client, setting.text),
   );
 
+  /// A flow the assistant proposed was not opened: flow [flow] changed
+  /// since. A toast in `warn`.
+  factory ToastVm.proposalOutdated(int id, {required String flow}) => ToastVm(
+    id: id,
+    title: S.current.proposalOutdated(flow),
+    line: S.current.proposalOutdatedLine,
+  );
+
   /// A task's plan was saved as the file [path], without the arguments in
   /// [leftOut] (secret ones are never written): a toast in `good` for 3 s.
   factory ToastVm.planSaved(

@@ -227,10 +227,23 @@ fn params_are_checked() {
             "sink",
         ),
     ] {
-        let e = SyncApp::<FakeTarget>::start(&mut h, cfg)
-            .err()
-            .expect("refused");
-        assert!(e.msg.contains(why), "{why}: {}", e.msg);
+        // the app runs and says why it does nothing: no start that is tried again for ever
+        let mut h = Fake::default();
+        let mut app = SyncApp::<FakeTarget>::start(&mut h, cfg).unwrap();
+        fire(&mut app, &mut h);
+        assert_eq!(status(&h), "failed", "{why}");
+        let error = |h: &Fake| match h.values.get("error") {
+            Some(Value::Str(e)) => e.clone(),
+            v => panic!("{why}: {v:?}"),
+        };
+        assert!(error(&h).contains(why), "{why}: {}", error(&h));
+        // a password or Resume does not make the params right
+        let who = Who::default();
+        app.on_invoke(&mut h, "", "resume", Value::Null, &who)
+            .unwrap();
+        fire(&mut app, &mut h);
+        assert_eq!(status(&h), "failed", "{why}");
+        assert!(h.invokes.is_empty(), "{why}: asked the sink");
     }
     SyncApp::<FakeTarget>::start(&mut h, config(&[("url", Value::from("x"))])).unwrap();
     // a link's own sink with the same feed (the alarm link, ADR 0034)

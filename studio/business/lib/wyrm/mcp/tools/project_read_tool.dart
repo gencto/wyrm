@@ -5,6 +5,7 @@ import 'package:models/mcp_refusal.dart';
 import 'package:models/mcp_tool_id.dart';
 import 'package:models/view_project_content.dart';
 
+import '../../artifacts/artifact_rules.dart' show isArtifactFile;
 import '../../decode/draft.dart' show documentHash;
 import '../../decode/mcp_args.dart';
 import '../project_texts.dart';
@@ -36,7 +37,7 @@ final class ProjectReadTool extends StudioTool {
   @override
   String get description =>
       "One document of a view project, in parts: a page's document (`page`), "
-      'an artifact (`file`), or the manifest (neither). `text` holds the '
+      'an HTML file (`file`), or the manifest (neither). `text` holds the '
       'bytes `from` to `to` of `size`. While there is more, `next` is what '
       '`from` must be in the next call. The last part has `base`, the hash a '
       'draft needs to change the document. `stale` means the document '
@@ -129,10 +130,11 @@ final class ProjectReadTool extends StudioTool {
     if (page == null && file == null) {
       return c.docs[c.manifest];
     }
-    final name = manifestOf(c)?.pages
-        .where((p) => page == null ? p.doc == file : p.id == page)
-        .firstOrNull
-        ?.doc;
+    if (file != null) {
+      // a page of its own or the file of a part: the project's either way
+      return isArtifactFile(file) ? c.docs[file] : null;
+    }
+    final name = manifestOf(c)?.page(page!)?.doc;
     return name == null ? null : c.docs[name];
   }
 }

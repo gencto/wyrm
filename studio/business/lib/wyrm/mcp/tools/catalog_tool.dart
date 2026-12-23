@@ -23,8 +23,9 @@ final class CatalogTool extends StudioTool {
       'What a page of a view may be made of. Without `part`: the rules of a '
       "page's document, a line for each part, and the names `part` takes. "
       "With it: the JSON schema of that part's properties; the schema of a "
-      'draft (`draft`); or a text such as a whole page (`example`). A '
-      'property the schema does not name is refused.';
+      'draft (`draft`); or a text: a whole page (`example`), what an HTML '
+      'page may do (`bridge`), a whole HTML page (`example_html`). A property '
+      'the schema does not name is refused.';
 
   @override
   Map<String, Object?> input(StudioContract contract) => const {

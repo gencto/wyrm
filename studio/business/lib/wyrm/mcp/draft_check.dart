@@ -10,6 +10,8 @@ import 'package:models/view_project_content.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../../redux/app_state.dart';
+import '../artifacts/artifact_page.dart';
+import '../artifacts/artifact_rules.dart';
 import '../decode/draft.dart';
 import '../decode/view_doc.dart';
 import '../views/view_check.dart';
@@ -78,6 +80,9 @@ List<DraftFault> checkDraft(
       case PageDraftChange():
         final had = manifest?.page(change.page);
         base(change.base, had == null ? null : now?.docs[had.doc]);
+        if (had?.artifact != null) {
+          say(.bad, 'This page is an HTML file: give a change `artifact`.');
+        }
         final doc = parseViewDoc(change.doc);
         final keys = bindingsOf(doc).read;
         // Every key counts as found: only the rights on it are said here.
@@ -88,10 +93,38 @@ List<DraftFault> checkDraft(
           }
         }
       case ArtifactDraftChange():
-        final had = manifest?.pages
-            .where((p) => p.doc == change.file)
-            .firstOrNull;
-        base(change.base, had == null ? null : now?.docs[had.doc]);
+        base(change.base, now?.docs[change.file]);
+        if (!isArtifactFile(change.file)) {
+          say(.bad, 'The name is not one like `plan.html`.', at: 'file');
+        }
+        switch (artifactFileFault(change.html)) {
+          case .empty:
+            say(.bad, 'It is empty.', at: 'html');
+          case .tooLarge:
+            say(.bad, 'It is larger than 1 MiB.', at: 'html');
+          case .webRtc:
+            say(.bad, 'It names `RTCPeerConnection`.', at: 'html');
+          case .frame:
+            say(.bad, 'It holds a frame.', at: 'html');
+          case null:
+        }
+        for (final (all, writes) in [
+          (change.reads, false),
+          (change.writes, true),
+        ]) {
+          for (final p in all) {
+            if (artifactPatternFault(p, writes: writes) case final fault?) {
+              say(.bad, '`${shownPlain(p)}` allows nothing: $fault.', key: p);
+            }
+          }
+        }
+        if (change.writes.isNotEmpty) {
+          say(
+            .warn,
+            'Setting values stays off until the person switches it on for '
+            'this file.',
+          );
+        }
         for (final k in change.reads) {
           if (site.levelOn(k) < Perm.read) {
             say(.bad, 'You may not read `$k`.', key: k);

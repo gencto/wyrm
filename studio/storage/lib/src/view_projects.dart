@@ -46,6 +46,7 @@ final class StoredProjectEntry {
     this.versions = const [],
     this.draftChanged = false,
     this.writes = false,
+    this.artifactsInBrowser = false,
     this.withdrawn = false,
   });
 
@@ -91,6 +92,9 @@ final class StoredProjectEntry {
   /// The project may set values and run actions; off: it only shows.
   final bool writes;
 
+  /// Its HTML pages are drawn in a browser too.
+  final bool artifactsInBrowser;
+
   /// The publication was taken back: the versions stay, no viewer opens
   /// them until it is published again.
   final bool withdrawn;
@@ -108,6 +112,7 @@ final class StoredProjectEntry {
     List<StoredVersionEntry>? versions,
     bool? draftChanged,
     bool? writes,
+    bool? artifactsInBrowser,
     bool? withdrawn,
   }) => StoredProjectEntry(
     id: id,
@@ -124,6 +129,7 @@ final class StoredProjectEntry {
     versions: versions ?? this.versions,
     draftChanged: draftChanged ?? this.draftChanged,
     writes: writes ?? this.writes,
+    artifactsInBrowser: artifactsInBrowser ?? this.artifactsInBrowser,
     withdrawn: withdrawn ?? this.withdrawn,
   );
 
@@ -142,6 +148,7 @@ final class StoredProjectEntry {
     'versions': [for (final v in versions) v._toMap()],
     'draftChanged': draftChanged,
     'writes': writes,
+    'artifactsInBrowser': artifactsInBrowser,
     'withdrawn': withdrawn,
   };
 
@@ -192,6 +199,7 @@ final class StoredProjectEntry {
         ],
         draftChanged: v['draftChanged'] == true,
         writes: v['writes'] == true,
+        artifactsInBrowser: v['artifactsInBrowser'] == true,
         withdrawn: v['withdrawn'] == true,
       ),
     _ => null,
@@ -207,6 +215,7 @@ final class StoredProjectMeta {
     this.style,
     this.groups = const [],
     this.writes = false,
+    this.artifactsInBrowser = false,
   });
 
   final String title;
@@ -219,6 +228,9 @@ final class StoredProjectMeta {
 
   /// The project may set values and run actions.
   final bool writes;
+
+  /// Its HTML pages are drawn in a browser too.
+  final bool artifactsInBrowser;
 }
 
 /// A view project with its documents: the manifest's file name and every
@@ -396,6 +408,7 @@ final class ViewProjects {
         groups: meta.groups,
         legacyRoles: const [],
         writes: meta.writes,
+        artifactsInBrowser: meta.artifactsInBrowser,
       ),
     );
     await _putList(next);

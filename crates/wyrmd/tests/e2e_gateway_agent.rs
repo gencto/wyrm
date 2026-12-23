@@ -14,7 +14,7 @@ use e2e_support::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
-use wyrm_client::WyrmClient;
+use wyrm_client::{SigningTokens, WyrmClient};
 use wyrm_core::Value;
 use wyrmd::Config;
 
@@ -946,6 +946,126 @@ async fn a_restored_agent_link_with_another_base_drops_the_key() {
         .audit_tail(100)
         .iter()
         .any(|r| r.op.name() == "secret_dropped" && r.key == "real"));
+    env.stop().await;
+}
+
+/// ADR 0049, amendment 3: the flow engine trusts the key of an agent at `read` on the flows
+/// of its own prefixes, with the block catalog and the check of a definition. It reads no
+/// other flow and no library block, and changes no flow. The key of an agent without such a
+/// prefix reads nothing there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_key_reads_flows_and_changes_none() {
+    use wyrm_core::{Perm, Status};
+    let env = Env::start(
+        "agentflows",
+        r#"links: {
+            ai: { driver: "agent", params: { allowed_prefixes: ["wy/e2e/dataflows/demo"] } },
+            ro: { driver: "agent", params: { allowed_prefixes: ["wy/e2e/downstream/mock"] } },
+        },"#,
+    )
+    .await;
+    let flows = format!("wy/{SITE}/dataflows");
+    let session = env.session().await;
+    let secrets = wyrm_admin::secrets::SecretStore::open(&env.ctl.config().data_dir).unwrap();
+    // whatever the key signs for itself, up to config on every flow
+    let as_agent = |link: &str| {
+        let seed: [u8; 32] = secrets.for_link(link)["agent_key"][..].try_into().unwrap();
+        let grant = wyrm_core::ptok::Grant {
+            k: format!("{flows}/**"),
+            p: Perm::Config,
+        };
+        WyrmClient::new(session.clone())
+            .with_tokens(Arc::new(
+                SigningTokens::new(ed25519_dalek::SigningKey::from_bytes(&seed), SITE)
+                    .subject(format!("ai:{link}"))
+                    .grants(vec![grant]),
+            ))
+            .with_timeout(Duration::from_secs(10))
+    };
+    let flow_of = |id: &str| {
+        Value::Map(BTreeMap::from([
+            ("id".to_owned(), Value::from(id)),
+            ("version".to_owned(), Value::UInt(1)),
+            (
+                "nodes".to_owned(),
+                args_map(&[("n", args_map(&[("type", "now".into())]))]),
+            ),
+            ("edges".to_owned(), Value::Array(Vec::new())),
+        ]))
+    };
+    let def = args_map(&[("def", flow_of("demo"))]);
+    let ai = as_agent("ai");
+    eventually("the engine answers the agent", 20, || async {
+        ai.invoke_one(&flows, "node_types", args_map(&[]))
+            .await
+            .ok()
+    })
+    .await;
+    let Some(Value::Map(checked)) = ai
+        .invoke_one(&flows, "validate", def.clone())
+        .await
+        .unwrap()
+    else {
+        panic!("validate answers a map")
+    };
+    assert_eq!(checked.get("ok"), Some(&Value::Bool(true)), "{checked:?}");
+    let refused = |e: wyrm_client::ClientError| e.is(Status::PermissionDenied);
+    assert!(refused(
+        ai.invoke_one(&flows, "deploy", def.clone())
+            .await
+            .unwrap_err()
+    ));
+    assert!(refused(
+        as_agent("ro")
+            .invoke_one(&flows, "node_types", args_map(&[]))
+            .await
+            .unwrap_err()
+    ));
+    // an administrator deploys it; the agent stops nothing
+    let admin = env.client().await;
+    admin
+        .invoke_one(&flows, "deploy", def.clone())
+        .await
+        .unwrap();
+    let flow = format!("{flows}/demo");
+    assert!(refused(
+        ai.invoke_one(&flow, "stop", args_map(&[]))
+            .await
+            .unwrap_err()
+    ));
+    ai.invoke_one(&flow, "history", args_map(&[]))
+        .await
+        .unwrap();
+    // of another flow, and of the engine beyond the catalog and the check: nothing
+    let other = args_map(&[("def", flow_of("other"))]);
+    admin
+        .invoke_one(&flows, "deploy", other.clone())
+        .await
+        .unwrap();
+    let ro = as_agent("ro");
+    let beyond = [
+        (format!("{flows}/other"), "history", args_map(&[])),
+        (format!("{flows}/other"), "watch", args_map(&[])),
+        (format!("{flows}/other"), "ports", args_map(&[])),
+        (flows.clone(), "preview", other),
+        (flows.clone(), "list_blocks", args_map(&[])),
+        (
+            flows.clone(),
+            "get_block",
+            args_map(&[("name", "b".into())]),
+        ),
+    ];
+    for (node, action, args) in beyond {
+        for who in [&ai, &ro] {
+            let e = who.invoke_one(&node, action, args.clone()).await;
+            assert!(refused(e.unwrap_err()), "{node} {action}");
+        }
+    }
+    // the agent without a flow prefix has nothing here
+    for (node, action) in [(&flow, "history"), (&flows, "validate")] {
+        let e = ro.invoke_one(node, action, def.clone()).await;
+        assert!(refused(e.unwrap_err()), "{node} {action}");
+    }
     env.stop().await;
 }
 

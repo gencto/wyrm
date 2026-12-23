@@ -10,6 +10,7 @@ import '../theme/spacing.dart';
 import '../theme/typography.dart';
 import 'view_project_shell.dart';
 import 'view_stage.dart';
+import 'view_stage_page.dart';
 import 'view_style.dart';
 import 'view_surface.dart';
 
@@ -78,16 +79,10 @@ class ViewPreview extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, box) {
         final density = ViewDensity.forWidth(box.maxWidth);
-        final surface = ViewSurface(
-          // Another surface, another state: its controller starts again.
-          key: ValueKey(stage.surfaceId),
-          surfaceId: stage.surfaceId,
-          messages: stage.messages.unlockView,
-          data: stage.data.unlockView,
+        final surface = ViewStagePage(
+          stage: stage,
           density: density,
-          format: stage.format,
           onAction: onAction,
-          busy: stage.busy,
         );
         return switch (stage.shell) {
           final vm? => ViewProjectShell(

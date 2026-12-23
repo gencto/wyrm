@@ -1,5 +1,7 @@
 //! The normative spec (`spec/*.md`, `spec/tables.json`), embedded at build
-//! time. Served by the `spec` tool and as resources `wy://spec/<file>`.
+//! time, and what an HTML page of a view needs (`contracts/studio`, ADR 0058): the
+//! bridge and an example page. Served by the `spec` tool and as resources
+//! `wy://spec/<file>`.
 
 pub struct SpecFile {
     pub file: &'static str,
@@ -26,10 +28,21 @@ const METHODS: SpecFile = spec_file!("05-methods.md", "05 Methods");
 const FLOW_DEF: SpecFile = spec_file!("06-flow-def.md", "06 Flow definition");
 const TABLES: SpecFile = spec_file!("tables.json", "Code tables");
 const CHANGELOG: SpecFile = spec_file!("CHANGELOG.md", "Spec changelog");
+/// Not of the broker's wire format, so not in `spec/`.
+const BRIDGE: SpecFile = SpecFile {
+    file: "bridge.md",
+    title: "wyrm-bridge/1: an HTML page in a view of WYRM Studio",
+    text: include_str!("../../../contracts/studio/bridge.md"),
+};
+const EXAMPLE: SpecFile = SpecFile {
+    file: "example.html",
+    title: "An example HTML page for a view",
+    text: include_str!("../../../contracts/studio/example.html"),
+};
 
 /// Every file, in the order of [`Section::ALL`].
 pub const FILES: &[SpecFile] = &[
-    README, KEYSPACE, META, VAL, ATTACHMENT, METHODS, FLOW_DEF, TABLES, CHANGELOG,
+    README, KEYSPACE, META, VAL, ATTACHMENT, METHODS, FLOW_DEF, TABLES, CHANGELOG, BRIDGE, EXAMPLE,
 ];
 
 pub const URI_PREFIX: &str = "wy://spec/";
@@ -51,12 +64,14 @@ wyrm_core::name_enum! {
         FlowDef => "06-flow-def",
         Tables => "tables",
         Changelog => "changelog",
+        Bridge => "bridge",
+        Example => "example",
     }
 }
 
 impl Section {
     /// The number and the word of a numbered section (`01` and `keyspace` of
-    /// `01-keyspace`); `None` for `readme`, `tables` and `changelog`.
+    /// `01-keyspace`); `None` for the others.
     fn short_forms(self) -> Option<(&'static str, &'static str)> {
         self.name().split_once('-')
     }
@@ -93,6 +108,8 @@ impl Section {
             Section::FlowDef => &FLOW_DEF,
             Section::Tables => &TABLES,
             Section::Changelog => &CHANGELOG,
+            Section::Bridge => &BRIDGE,
+            Section::Example => &EXAMPLE,
         }
     }
 }
@@ -159,6 +176,8 @@ pub struct SpecParams {
 pub fn mime(file: &str) -> &'static str {
     if file.ends_with(".json") {
         "application/json"
+    } else if file.ends_with(".html") {
+        "text/html"
     } else {
         "text/markdown"
     }
@@ -195,6 +214,11 @@ mod tests {
         assert!(find("").is_none());
         assert!(find("01-").is_none());
         assert!(find("key").is_none());
+        assert_eq!(find("bridge").map(|f| f.file), Some("bridge.md"));
+        assert_eq!(
+            find("example.html").map(|f| mime(f.file)),
+            Some("text/html")
+        );
         assert!(FILES.iter().all(|f| !f.text.is_empty()));
     }
 
@@ -218,8 +242,8 @@ mod tests {
             .and_then(|e| e.as_array())
             .expect("an enum")
             .clone();
-        // 9 names, number and word of the six numbered sections, null
-        assert_eq!(found.len(), 9 + 12 + 1, "{found:?}");
+        // 11 names, number and word of the six numbered sections, null
+        assert_eq!(found.len(), 11 + 12 + 1, "{found:?}");
         assert!(found.contains(&serde_json::Value::Null));
         for name in Section::NAMES {
             assert!(found.contains(&(*name).into()), "{name}");

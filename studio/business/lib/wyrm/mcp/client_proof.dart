@@ -61,6 +61,15 @@ final class ClientProof {
   }
 }
 
+/// A client of Studio's MCP server and the key it signs with.
+final class McpSigner {
+  const McpSigner(this.client, this.key);
+
+  /// Its id.
+  final String client;
+  final List<int> key;
+}
+
 /// The `Authorization` of a signed request:
 /// `Wyrm id=<32 hex>,at=<ms>,nonce=<64 hex>,mac=<64 hex>`.
 final class SignedRequest {

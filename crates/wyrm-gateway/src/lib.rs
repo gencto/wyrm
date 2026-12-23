@@ -137,6 +137,9 @@ pub struct GatewayConfig {
     pub info: InfoConfig,
     /// Company sign-in (ADR 0060): methods seeded from the file, the public address.
     pub sign_in: SignInConfig,
+    /// Whether an HTML page of a view may ask to set values on this site (ADR 0058,
+    /// decision 7): `artifact_writes` of `GET /api/info`, which the page's host keeps.
+    pub artifact_writes: bool,
     /// How often an open socket reads its user again (revocation, role changes, the
     /// `me` stream): [`RECHECK`].
     pub recheck: Duration,
@@ -171,6 +174,7 @@ impl GatewayConfig {
             devices: DevicePolicy::default(),
             info: InfoConfig::default(),
             sign_in: SignInConfig::default(),
+            artifact_writes: true,
             recheck: RECHECK,
         }
     }
@@ -846,6 +850,10 @@ impl Gateway {
             ("role".to_owned(), Value::from("active")),
             ("devices".to_owned(), self.cfg.devices.to_value()),
             ("min_studio".to_owned(), Value::from(MIN_STUDIO)),
+            (
+                "artifact_writes".to_owned(),
+                Value::Bool(self.cfg.artifact_writes),
+            ),
             // what this gateway serves that a client asks for only when told (ADR 0062)
             (
                 "features".to_owned(),

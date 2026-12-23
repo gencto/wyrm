@@ -194,11 +194,11 @@ class StudioMcpService extends DisposableServiceInterface
   }
 
   @override
-  ({String client, List<int> key})? signerOf(String name) {
+  McpSigner? signerOf(String name) {
     for (final c in _clients) {
       final key = _keys.read(c.id);
       if (key != null && ClientProof.nameOf(key) == name) {
-        return (client: c.id, key: key);
+        return McpSigner(c.id, key);
       }
     }
     return null;

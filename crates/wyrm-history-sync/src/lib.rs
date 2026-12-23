@@ -150,7 +150,7 @@ struct SetPassword {
 }
 
 /// The app's own params, out of the link's params.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 struct Own {
     sink: String,
     batch: usize,
@@ -255,6 +255,9 @@ impl State {
 pub struct SyncApp<T: Target> {
     own: Own,
     cfg: Map,
+    /// Why the link's params do not do: it stays `failed` until they are changed (an edit
+    /// starts the app again), and connects to nothing.
+    invalid: Option<String>,
     conn: Option<T>,
     /// The cursor of the last batch written: the next `next` confirms it.
     after: Option<u64>,
@@ -315,6 +318,9 @@ impl<T: Target> SyncApp<T> {
     }
 
     fn connect(&mut self, host: &mut dyn Host) -> Result<(), TargetError> {
+        if let Some(why) = &self.invalid {
+            return Err(TargetError::Fatal(why.clone()));
+        }
         if self.conn.is_none() {
             self.show(host, State::Connecting, None);
             let secret = Self::secret(host);
@@ -463,8 +469,16 @@ impl<T: Target> App for SyncApp<T> {
     const VERSION: &'static str = T::VERSION;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError> {
-        let (own, cfg) = split(config)?;
-        T::check(&cfg).map_err(|e| bad(e.to_string()))?;
+        // Params that do not do are told in `status` and `error`: a refused start would be
+        // tried again without end, with the same params.
+        let checked = split(config).and_then(|(own, cfg)| {
+            T::check(&cfg).map_err(|e| bad(e.to_string()))?;
+            Ok((own, cfg))
+        });
+        let (own, cfg, invalid) = match checked {
+            Ok((own, cfg)) => (own, cfg, None),
+            Err(e) => (Own::default(), Map::new(), Some(e.msg)),
+        };
         for (path, about, ty) in [
             (
                 "status",
@@ -534,6 +548,7 @@ impl<T: Target> App for SyncApp<T> {
         let mut app = SyncApp {
             own,
             cfg,
+            invalid,
             conn: None,
             after: None,
             pending: None,

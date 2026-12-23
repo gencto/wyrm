@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_check.dart';
 import 'package:models/view_check_level.dart';
 import 'package:models/view_origin.dart';
@@ -7,6 +8,7 @@ import 'package:models/view_sample.dart';
 
 import '../../common/memo.dart';
 import '../../redux/views/models/views_state.dart';
+import '../decode/artifact_decl.dart';
 import '../decode/view_doc.dart';
 import '../decode/view_project.dart';
 import 'view_project.dart';
@@ -79,6 +81,7 @@ final class ViewNow {
     this.project,
     this.page,
     this.place,
+    this.artifact,
     this.fault,
   });
 
@@ -87,6 +90,9 @@ final class ViewNow {
   final ViewProject? project;
   final ViewPageDef? page;
   final ViewPlace? place;
+
+  /// The HTML file the page is (ADR 0058); null: an A2UI page.
+  final ViewArtifact? artifact;
 
   /// Why the project is not shown (a manifest that does not read).
   final String? fault;
@@ -98,6 +104,9 @@ final class ViewNow {
     null => const {},
   };
 }
+
+/// The document of a page that is an HTML file: it has none.
+final ViewDoc _html = parseViewDoc('');
 
 final _last = Memo<ViewNow>();
 
@@ -134,9 +143,20 @@ ViewNow _viewNow(ViewsState v) {
   if (page == null) {
     return plain('The project has no page `${place.page}`.');
   }
+  final params = page.safeParams(place.params.unlockView);
+  if (page.artifact case final a?) {
+    return ViewNow(
+      doc: _html,
+      bindings: const ViewBindings(),
+      project: project,
+      page: page,
+      place: place,
+      artifact: filledArtifact(a, params),
+    );
+  }
   final doc = parseViewDoc(
     v.docs[page.doc] ?? '',
-    params: place.params.unlock,
+    params: params,
   );
   return ViewNow(
     doc: doc,
@@ -147,19 +167,28 @@ ViewNow _viewNow(ViewsState v) {
   );
 }
 
-/// The keys the page [id] of [project] reads with [params] (for its badge
+/// The keys the page [id] of [project] reads with the parameters [given]
+/// (for its badge
 /// and for whether it is in a viewer's menu).
 Set<String> pageKeys(
   ViewProject project,
   String id,
   Map<String, String> docs, [
-  Map<String, String> params = const {},
+  Map<String, String> given = const {},
 ]) {
   final page = project.page(id);
   if (page == null) {
     return const {};
   }
-  return bindingsOf(parseViewDoc(docs[page.doc] ?? '', params: params)).read;
+  final params = page.safeParams(given);
+  if (page.artifact case final a?) {
+    return filledArtifact(a, params).reads.toSet();
+  }
+  final doc = parseViewDoc(docs[page.doc] ?? '', params: params);
+  return {
+    ...bindingsOf(doc).read,
+    for (final a in artifactsOf(doc).values) ...a.reads,
+  };
 }
 
 final _checks = Memo<IList<ViewCheck>>();

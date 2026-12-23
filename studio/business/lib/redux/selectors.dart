@@ -32,6 +32,7 @@ import 'package:models/field_id.dart';
 import 'package:models/flow_draft.dart';
 import 'package:models/flow_frame.dart';
 import 'package:models/flow_problem.dart';
+import 'package:models/flow_proposal.dart';
 import 'package:models/flow_summary.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/freshness.dart';
@@ -131,6 +132,7 @@ import 'package:models/unlock_stage.dart';
 import 'package:models/update_view.dart';
 import 'package:models/user_info.dart';
 import 'package:models/view_alarm_level.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_check.dart';
 import 'package:models/view_key_state.dart';
 import 'package:models/view_origin.dart';
@@ -850,6 +852,18 @@ extension AssistantScreen on Selectors {
         ),
     ];
   }
+
+  /// Why the flow [f] a plan proposes cannot be opened in the flow editor:
+  /// it does not draw, or the editor keeps changes nobody deployed (of
+  /// this proposal: it opens with them).
+  Hold? openFlowHold(FlowProposal f) => switch ((
+    f.draft,
+    flowEditor.unsavedFlow,
+  )) {
+    (null, _) => HoldFlowUnreadable(f.unreadable ?? ''),
+    (final d?, final id?) when flowEditor.proposed != d => HoldFlowUnsaved(id),
+    _ => null,
+  };
 
   /// The findings of [t] Studio shows: those whose key is a plain node key
   /// of the site on screen. The agent link checks this; a record of an
@@ -3024,6 +3038,25 @@ extension type SelectFlowEditor(AppState _state) {
 
   /// Returns shownCopies
   IMap<String, int> get shownCopies => _state.flowEditor.shownCopies;
+
+  /// Returns proposed
+  FlowDraft? get proposed => _state.flowEditor.proposed;
+
+  /// The flow whose changes the closed editor keeps and nobody deployed;
+  /// null when it keeps none: the draft is the deployed version, a
+  /// proposed one nobody edited, or a new flow (closing the editor drops
+  /// it).
+  String? get unsavedFlow {
+    final e = _state.flowEditor;
+    final untouched = e.proposed != null && e.undo.isEmpty && e.frames.isEmpty;
+    return !e.dirty ||
+            e.draft == null ||
+            untouched ||
+            e.route == newFlowId ||
+            rootDraft(e.frames, e.draft) == e.deployed
+        ? null
+        : e.flowId;
+  }
 }
 
 extension type SelectTasks(AppState _state) {
@@ -3912,6 +3945,18 @@ extension type SelectViews(AppState _state) {
   /// pasted text alone.
   ViewDoc get doc => viewNow(_state.views).doc;
 
+  /// The HTML file the page on screen is (ADR 0058); null: a document.
+  ViewArtifact? get artifact => viewNow(_state.views).artifact;
+
+  /// The project on screen allows its HTML pages in a browser (ADR 0058,
+  /// amendment 1): its switch as Studio keeps it now, or as the server sent
+  /// it. No project (a sample, a pasted text): no.
+  bool get artifactsInBrowser =>
+      keptOnScreen?.artifactsInBrowser ?? _state.views.servedInBrowser;
+
+  /// Returns artifactWrites
+  bool? get artifactWrites => _state.views.artifactWrites;
+
   /// The filter of the Views workspace.
   ViewProjectsFilter get projectsFilter => _state.views.projectsFilter;
 
@@ -3992,6 +4037,16 @@ extension type SelectViewEditor(AppState _state) {
   /// The page on the stage as a draft; null when its document does not
   /// read.
   ViewPageDraft? get draft => stageDraftOf(_e);
+
+  /// The HTML file the page on the stage is (ADR 0058); null: a document.
+  ViewArtifact? get stageArtifact => stageArtifactOf(_e);
+
+  /// The HTML page whose declaration is shown: the stage's, or the picked
+  /// part's.
+  ViewArtifact? get artifact => pickedArtifactOf(_e);
+
+  /// The file [name] of the draft.
+  String? file(String name) => _e.docs[name];
 
   /// The id of the part picked.
   String? get selected => _e.selected;

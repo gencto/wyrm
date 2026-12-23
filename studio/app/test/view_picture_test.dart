@@ -96,6 +96,35 @@ void main() {
         await pictureOfPage(store.state, depsOf(store), 'p', 'x', .auto),
         isNull,
       );
+
+      // an HTML page is its name: nothing in it runs
+      await depsOf(store).viewProjects.save(
+        const StoredProject(
+          id: 'h',
+          title: 'H',
+          manifest: 'project.json',
+          docs: {
+            'project.json':
+                '{"wyrm_views":1,"id":"h","title":"H","home":"plan",'
+                '"pages":[{"id":"plan","title":"Plan","kind":"html",'
+                '"file":"plan.html"}]}',
+            'plan.html': '<p>Plan</p>',
+          },
+        ),
+        nowUs: 2,
+      );
+      final html = await pictureOfPage(
+        store.state,
+        depsOf(store),
+        'h',
+        'plan',
+        .desktop,
+      );
+      if (Platform.environment['WYRM_PICTURES'] case final dir?) {
+        File('$dir/page-html.png').writeAsBytesSync(html!);
+      }
+      final codec = await ui.instantiateImageCodec(html!);
+      expect(await _colours((await codec.getNextFrame()).image), isNot(1));
     });
     expect(tester.takeException(), isNull);
   });

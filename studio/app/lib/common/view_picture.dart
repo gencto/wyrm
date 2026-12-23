@@ -16,6 +16,8 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/view_key_state.dart';
 import 'package:models/views_density.dart';
+import 'package:ui/artifacts/artifact_pane.dart';
+import 'package:ui/artifacts/artifact_port.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/theme/extensions/colors.dart';
 import 'package:ui/views/view_style.dart';
@@ -37,12 +39,15 @@ Future<Uint8List?> pictureOfPage(
   ViewsDensity density,
 ) async {
   final texts = await projectTexts(state, deps, project);
-  final name = texts == null ? null : manifestOf(texts)?.page(page)?.doc;
-  final text = name == null ? null : texts?.docs[name];
-  if (text == null) {
+  final def = texts == null ? null : manifestOf(texts)?.page(page);
+  final text = def == null ? null : texts?.docs[def.doc];
+  if (def == null || text == null) {
     return null;
   }
-  final doc = parseViewDoc(text);
+  // An HTML page runs in no picture: with no host around it, its place is a
+  // card with the name of the file.
+  final html = def.artifact;
+  final doc = parseViewDoc(html == null ? text : '');
   final values = _Values();
   if (deps.session case final session?) {
     await values.read(bindingsOf(doc), session.api);
@@ -63,14 +68,20 @@ Future<Uint8List?> pictureOfPage(
     _Page(
       dark: dark,
       locale: Locale(SelectLanguage(state).locale),
-      child: ViewSurface(
-        surfaceId: doc.surfaceId ?? '',
-        messages: doc.lines,
-        data: values.data,
-        density: drawn,
-        format: trendFormat(),
-        onAction: (_) {},
-      ),
+      child: html == null
+          ? ViewSurface(
+              surfaceId: doc.surfaceId ?? '',
+              messages: doc.lines,
+              data: values.data,
+              density: drawn,
+              format: trendFormat(),
+              onAction: (_) {},
+            )
+          : ViewScope(
+              density: drawn,
+              format: trendFormat(),
+              child: ArtifactPane(vm: ArtifactVm(file: html.file)),
+            ),
     ),
     size,
   );
