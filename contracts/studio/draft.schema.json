@@ -1,0 +1,72 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["title", "changes"],
+ "properties": {
+  "title": {"type": "string", "minLength": 1, "maxLength": 80},
+  "why": {"type": "string", "maxLength": 300},
+  "project": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+  "changes": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 16,
+   "items": {
+    "oneOf": [
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "base"],
+      "properties": {
+       "kind": {"const": "project"},
+       "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+       "title": {"type": "string", "maxLength": 80},
+       "description": {"type": "string", "maxLength": 500},
+       "tags": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 32}},
+       "style": {"type": "string", "maxLength": 64},
+       "home": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+       "nav": {"type": "array", "maxItems": 64, "items": {"type": "object"}}
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "page", "base", "title", "doc"],
+      "properties": {
+       "kind": {"const": "page"},
+       "page": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+       "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+       "title": {"type": "string", "maxLength": 80},
+       "doc": {"type": "array", "minItems": 1, "items": {"type": "object"}}
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "file", "base", "title", "html", "reads"],
+      "properties": {
+       "kind": {"const": "artifact"},
+       "file": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,59}\\.html$"},
+       "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+       "title": {"type": "string", "maxLength": 80},
+       "html": {"type": "string", "maxLength": 1048576},
+       "reads": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 512}},
+       "writes": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 512}},
+       "queries": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 512}}
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "base", "def"],
+      "properties": {
+       "kind": {"const": "flow"},
+       "id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+       "base": {"type": ["integer", "null"], "minimum": 1},
+       "def": {"type": "object"}
+      }
+     }
+    ]
+   }
+  }
+ }
+}

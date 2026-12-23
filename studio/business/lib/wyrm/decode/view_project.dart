@@ -141,29 +141,13 @@ ViewProject viewProjectOf(String text) {
   if (pages.isEmpty) {
     throw const FormatException('The manifest has no pages.');
   }
-  ViewNavDef nav(Object? n) => switch (n) {
-    {'page': final String page, 'each': final String each} => ViewNavDef(
-      page: page,
-      each: each,
-    ),
-    {'page': final String page} => ViewNavDef(page: page),
-    {'label': final String label, 'children': final List<Object?> items} =>
-      ViewNavDef(label: label, children: items.map(nav).toList()),
-    {'label': final String label, 'children': final Map<String, Object?> c} =>
-      ViewNavDef(
-        label: label,
-        page: _str(c['page']),
-        each: _str(c['each']),
-      ),
-    _ => throw FormatException('A menu item is not read: $n'),
-  };
   final kiosk = j['kiosk'];
   return ViewProject(
     id: _str(j['id']) ?? '',
     title: _str(j['title']) ?? '',
     home: _str(j['home']) ?? pages.first.id,
     pages: pages,
-    nav: [for (final n in _list(j['nav'])) nav(n)],
+    nav: [for (final n in _list(j['nav'])) _nav(n)],
     rotate: [
       if (kiosk case {'rotate': final List<Object?> r})
         for (final e in r)
@@ -175,6 +159,33 @@ ViewProject viewProjectOf(String text) {
     },
   );
 }
+
+/// Whether [nav] is the menu of a manifest (its `nav`).
+bool readsAsViewNav(List<Object?> nav) {
+  try {
+    nav.forEach(_nav);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
+
+ViewNavDef _nav(Object? n) => switch (n) {
+  {'page': final String page, 'each': final String each} => ViewNavDef(
+    page: page,
+    each: each,
+  ),
+  {'page': final String page} => ViewNavDef(page: page),
+  {'label': final String label, 'children': final List<Object?> items} =>
+    ViewNavDef(label: label, children: items.map(_nav).toList()),
+  {'label': final String label, 'children': final Map<String, Object?> c} =>
+    ViewNavDef(
+      label: label,
+      page: _str(c['page']),
+      each: _str(c['each']),
+    ),
+  _ => throw FormatException('A menu item is not read: $n'),
+};
 
 String? _str(Object? v) => v is String ? v : null;
 

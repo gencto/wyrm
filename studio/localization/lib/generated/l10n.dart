@@ -27710,6 +27710,441 @@ class S {
       args: [count, labels],
     );
   }
+
+  /// `Drafts`
+  String get inboxTitle {
+    return Intl.message('Drafts', name: 'inboxTitle', desc: '', args: []);
+  }
+
+  /// `{count, plural, one{{count} draft waits} other{{count} drafts wait}}`
+  String draftsWaiting(int count) {
+    return Intl.plural(
+      count,
+      one: '$count draft waits',
+      other: '$count drafts wait',
+      name: 'draftsWaiting',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `No drafts wait.`
+  String get draftsNone {
+    return Intl.message(
+      'No drafts wait.',
+      name: 'draftsNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From the assistant`
+  String get draftFromChat {
+    return Intl.message(
+      'From the assistant',
+      name: 'draftFromChat',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `From {name}`
+  String draftFromClient(String name) {
+    return Intl.message(
+      'From $name',
+      name: 'draftFromClient',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `Now`
+  String get draftNow {
+    return Intl.message('Now', name: 'draftNow', desc: '', args: []);
+  }
+
+  /// `Proposed`
+  String get draftProposed {
+    return Intl.message('Proposed', name: 'draftProposed', desc: '', args: []);
+  }
+
+  /// `New project`
+  String get draftNewProject {
+    return Intl.message(
+      'New project',
+      name: 'draftNewProject',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New page`
+  String get draftNewPage {
+    return Intl.message('New page', name: 'draftNewPage', desc: '', args: []);
+  }
+
+  /// `New HTML page`
+  String get draftNewArtifact {
+    return Intl.message(
+      'New HTML page',
+      name: 'draftNewArtifact',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New dataflow`
+  String get draftNewFlow {
+    return Intl.message(
+      'New dataflow',
+      name: 'draftNewFlow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Project settings`
+  String get draftChangedProject {
+    return Intl.message(
+      'Project settings',
+      name: 'draftChangedProject',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Changed page`
+  String get draftChangedPage {
+    return Intl.message(
+      'Changed page',
+      name: 'draftChangedPage',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Changed HTML page`
+  String get draftChangedArtifact {
+    return Intl.message(
+      'Changed HTML page',
+      name: 'draftChangedArtifact',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Changed dataflow`
+  String get draftChangedFlow {
+    return Intl.message(
+      'Changed dataflow',
+      name: 'draftChangedFlow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count, plural, one{{count} part added} other{{count} parts added}}`
+  String draftPartsAdded(int count) {
+    return Intl.plural(
+      count,
+      one: '$count part added',
+      other: '$count parts added',
+      name: 'draftPartsAdded',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `{count, plural, one{{count} part removed} other{{count} parts removed}}`
+  String draftPartsRemoved(int count) {
+    return Intl.plural(
+      count,
+      one: '$count part removed',
+      other: '$count parts removed',
+      name: 'draftPartsRemoved',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `{count, plural, one{{count} part changed} other{{count} parts changed}}`
+  String draftPartsChanged(int count) {
+    return Intl.plural(
+      count,
+      one: '$count part changed',
+      other: '$count parts changed',
+      name: 'draftPartsChanged',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Reads now`
+  String get draftReadsNew {
+    return Intl.message('Reads now', name: 'draftReadsNew', desc: '', args: []);
+  }
+
+  /// `Would write now`
+  String get draftWritesNew {
+    return Intl.message(
+      'Would write now',
+      name: 'draftWritesNew',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count, plural, one{{count} thing to know} other{{count} things to know}}`
+  String draftFaults(int count) {
+    return Intl.plural(
+      count,
+      one: '$count thing to know',
+      other: '$count things to know',
+      name: 'draftFaults',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Accept`
+  String get draftAccept {
+    return Intl.message('Accept', name: 'draftAccept', desc: '', args: []);
+  }
+
+  /// `Decline`
+  String get draftDecline {
+    return Intl.message('Decline', name: 'draftDecline', desc: '', args: []);
+  }
+
+  /// `What should be different? The author reads it.`
+  String get draftDeclineWhy {
+    return Intl.message(
+      'What should be different? The author reads it.',
+      name: 'draftDeclineWhy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Accepted`
+  String get draftAccepted {
+    return Intl.message('Accepted', name: 'draftAccepted', desc: '', args: []);
+  }
+
+  /// `Declined`
+  String get draftDeclined {
+    return Intl.message('Declined', name: 'draftDeclined', desc: '', args: []);
+  }
+
+  /// `Undo`
+  String get draftUndo {
+    return Intl.message('Undo', name: 'draftUndo', desc: '', args: []);
+  }
+
+  /// `This was changed after the draft was made.`
+  String get draftStale {
+    return Intl.message(
+      'This was changed after the draft was made.',
+      name: 'draftStale',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Replace anyway`
+  String get draftReplace {
+    return Intl.message(
+      'Replace anyway',
+      name: 'draftReplace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Accept opens the dataflow in the editor. It runs only after you press Deploy.`
+  String get draftFlowNote {
+    return Intl.message(
+      'Accept opens the dataflow in the editor. It runs only after you press Deploy.',
+      name: 'draftFlowNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The dataflow editor holds changes that are not deployed. Deploy or drop them first.`
+  String get draftFlowBusy {
+    return Intl.message(
+      'The dataflow editor holds changes that are not deployed. Deploy or drop them first.',
+      name: 'draftFlowBusy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Accepting publishes nothing.`
+  String get draftNotPublished {
+    return Intl.message(
+      'Accepting publishes nothing.',
+      name: 'draftNotPublished',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The preview sets no values.`
+  String get draftNoWrites {
+    return Intl.message(
+      'The preview sets no values.',
+      name: 'draftNoWrites',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Studio for Claude`
+  String get mcpTitle {
+    return Intl.message(
+      'Studio for Claude',
+      name: 'mcpTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Lets Claude on this computer read your view projects, propose changes and change some settings of Studio. It never writes to the plant.`
+  String get mcpAbout {
+    return Intl.message(
+      'Lets Claude on this computer read your view projects, propose changes and change some settings of Studio. It never writes to the plant.',
+      name: 'mcpAbout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Listen on this computer`
+  String get mcpOn {
+    return Intl.message(
+      'Listen on this computer',
+      name: 'mcpOn',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Address`
+  String get mcpAddress {
+    return Intl.message('Address', name: 'mcpAddress', desc: '', args: []);
+  }
+
+  /// `Port {port} is taken; another one is used.`
+  String mcpPortTaken(int port) {
+    return Intl.message(
+      'Port $port is taken; another one is used.',
+      name: 'mcpPortTaken',
+      desc: '',
+      args: [port],
+    );
+  }
+
+  /// `Clients`
+  String get mcpClients {
+    return Intl.message('Clients', name: 'mcpClients', desc: '', args: []);
+  }
+
+  /// `No client yet.`
+  String get mcpNoClients {
+    return Intl.message(
+      'No client yet.',
+      name: 'mcpNoClients',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add client`
+  String get mcpAddClient {
+    return Intl.message('Add client', name: 'mcpAddClient', desc: '', args: []);
+  }
+
+  /// `Name`
+  String get mcpClientName {
+    return Intl.message('Name', name: 'mcpClientName', desc: '', args: []);
+  }
+
+  /// `Copy it now: the token is shown only once.`
+  String get mcpTokenOnce {
+    return Intl.message(
+      'Copy it now: the token is shown only once.',
+      name: 'mcpTokenOnce',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Command for Claude Code`
+  String get mcpCommand {
+    return Intl.message(
+      'Command for Claude Code',
+      name: 'mcpCommand',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `May see pages`
+  String get mcpMaySee {
+    return Intl.message('May see pages', name: 'mcpMaySee', desc: '', args: []);
+  }
+
+  /// `A picture of a page shows its live values to the client.`
+  String get mcpMaySeeNote {
+    return Intl.message(
+      'A picture of a page shows its live values to the client.',
+      name: 'mcpMaySeeNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Last used {ago}`
+  String mcpLastUsed(String ago) {
+    return Intl.message(
+      'Last used $ago',
+      name: 'mcpLastUsed',
+      desc: '',
+      args: [ago],
+    );
+  }
+
+  /// `Never used`
+  String get mcpNeverUsed {
+    return Intl.message('Never used', name: 'mcpNeverUsed', desc: '', args: []);
+  }
+
+  /// `Last calls`
+  String get mcpCalls {
+    return Intl.message('Last calls', name: 'mcpCalls', desc: '', args: []);
+  }
+
+  /// `Remove client`
+  String get mcpRemoveClient {
+    return Intl.message(
+      'Remove client',
+      name: 'mcpRemoveClient',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{name} changed a setting: {setting}`
+  String mcpSettingChanged(String name, String setting) {
+    return Intl.message(
+      '$name changed a setting: $setting',
+      name: 'mcpSettingChanged',
+      desc: '',
+      args: [name, setting],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {

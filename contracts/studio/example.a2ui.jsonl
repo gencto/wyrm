@@ -1,0 +1,2 @@
+{"version": "v0.9.1", "createSurface": {"surfaceId": "main", "catalogId": "wyrm:views/0.1"}}
+{"version": "v0.9.1", "updateComponents": {"surfaceId": "main", "components": [{"id": "root", "component": "Column", "children": ["head", "temp"]}, {"id": "head", "component": "Text", "text": "Boiler room", "variant": "h2"}, {"id": "temp", "component": "Value", "label": "Temperature", "value": {"path": "/wy/plant/downstream/modbus/boiler/temp"}, "decimals": 1}]}}
