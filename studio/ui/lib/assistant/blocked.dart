@@ -118,6 +118,32 @@ final class BlockedNoSite extends Blocked {
   String get text => S.current.addFromExplorerNone;
 }
 
+/// The flow editor holds changes of [flow] nobody deployed.
+final class BlockedFlowUnsaved extends Blocked {
+  const BlockedFlowUnsaved(this.flow);
+
+  final String flow;
+
+  @override
+  String get text => S.current.proposalUnsaved(flow);
+
+  @override
+  List<Object?> get props => [flow];
+}
+
+/// The flow editor cannot draw the proposed definition.
+final class BlockedFlowUnreadable extends Blocked {
+  const BlockedFlowUnreadable(this.field);
+
+  final String field;
+
+  @override
+  String get text => S.current.proposalUnreadable(field);
+
+  @override
+  List<Object?> get props => [field];
+}
+
 /// The ask holds as many `@` chips as the agent takes.
 final class BlockedChipsFull extends Blocked {
   const BlockedChipsFull(this.max);

@@ -247,6 +247,13 @@ void main() {
       );
     });
 
+    test('AgentProposalKind = name_enum! ProposalKind', () {
+      expect(
+        _wires(AgentProposalKind.values),
+        _nameEnum(_src('links/agent/src/flow.rs'), 'ProposalKind'),
+      );
+    });
+
     test('planUnhashed = name_enum! Unhashed', () {
       expect(planUnhashed, _nameEnum(tools, 'Unhashed'));
     });

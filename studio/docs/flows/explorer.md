@@ -752,6 +752,25 @@ sequenceDiagram
     A1->>ST: copyWith(assistant.revealed, assistant.refusals)
 ```
 
+## AssistantDrawer ▸ onOpenFlow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as ExplorerPage
+    participant R1 as AssistantDrawerConnector
+    participant A1 as GoAfterAction
+    participant ST as AppState
+
+    User->>UI: AssistantDrawer ▸ onOpenFlow
+    UI->>R1: onOpenFlow()
+    R1->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(a)
+    A1->>ST: dispatchSync(GoAction.navigate)
+```
+
 ## AssistantDrawer ▸ onStart
 
 ```mermaid
@@ -760,39 +779,11 @@ sequenceDiagram
     actor User
     participant UI as ExplorerPage
     participant R1 as AssistantDrawerConnector
-    participant A1 as ApproveTaskAction
-    participant A2 as AskAgentAction
-    participant A3 as OpenTaskAction
-    participant A4 as GoAfterAction
-    participant ST as AppState
+    participant A1 as action
 
     User->>UI: AssistantDrawer ▸ onStart
     UI->>R1: onStart()
     R1->>A1: dispatch
-    Note over A1: NonReentrant · WaitingAction · async
-    A1->>ST: copyWith(assistant.refusals)
-    A1->>ST: dispatchSync(_Refused)
-    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
-    A1->>ST: dispatchAndWait(RetrieveTaskRecordAction)
-    R1->>A2: dispatch
-    Note over A2: TaskRows · NonReentrant · WaitingAction · async
-    A2->>ST: dispatchSync(AddTasksAction)
-    A2->>ST: dispatchSync(AddTaskEventAction)
-    A2->>ST: dispatchSync(_Taken)
-    A2->>ST: dispatchSync(AddTaskEventAction)
-    A2->>ST: dispatchAndWait(RetrieveTaskRecordAction)
-    R1->>A3: dispatch
-    Note over A3: async
-    A3->>ST: dispatchSync(SetSelectedTaskAction)
-    A3->>ST: dispatchAndWait(RetrieveTaskRecordAction)
-    R1->>A4: dispatch
-    Note over A4: async
-    A4->>ST: dispatchAndWait(a)
-    A4->>ST: dispatchSync(GoAction.navigate)
-    R1->>A4: dispatch
-    Note over A4: async
-    A4->>ST: dispatchAndWait(a)
-    A4->>ST: dispatchSync(GoAction.navigate)
 ```
 
 ## AssistantDrawer ▸ onTimelineWindow
@@ -1123,7 +1114,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `AssistantDrawer ▸ onAnswer` | `AnswerTaskAction` | `assistant.picks, assistant.draft` |
 | `AssistantDrawer ▸ onPickSuggestion` | `PickSuggestionAction` | `assistant.rowPicks` |
 | `AssistantDrawer ▸ onReveal` | `SetStepRevealAction.toggle` | `assistant.revealed, assistant.refusals` |
-| `AssistantDrawer ▸ onStart` | `ApproveTaskAction`, `AskAgentAction`, `OpenTaskAction`, `GoAfterAction`, `GoAfterAction` | `assistant.refusals` |
+| `AssistantDrawer ▸ onOpenFlow` | `GoAfterAction` | — |
+| `AssistantDrawer ▸ onStart` | `action` | — |
 | `AssistantDrawer ▸ onTimelineWindow` | `ZoomHistoryAction` | — |
 | `AssistantDrawer ▸ onTimelineReset` | `SetHistoryWindowAction` | `nodes.historyWindow` |
 | `AssistantDrawer ▸ onDraft` | `SetDraftAction` | `assistant.draft` |

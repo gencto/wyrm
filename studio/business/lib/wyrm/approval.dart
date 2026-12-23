@@ -46,9 +46,18 @@ final class StepChoice {
 
 /// The key a step's token is good for: `<node>/~set` or
 /// `<node>/~act/<action>` (the gateway signs one token per request key).
-String requestKey(PlanStep s) => s.kind == StepKind.set
-    ? '${s.key}/~set'
-    : '${s.key}/~act/${s.action ?? ''}';
+String requestKey(PlanStep s) => switch (s.kind) {
+  StepKind.set => '${s.key}/~set',
+  StepKind.deploy => '${s.key}/~act/deploy',
+  _ => '${s.key}/~act/${s.action ?? ''}',
+};
+
+/// Why the user may not sign step [s]: the level lacked on its request
+/// key or, for a flow, on one of its command targets (the gateway signs a
+/// proof for each with the user's rights, ADR 0008); null: they may.
+Lack? _lackOf(PlanStep s, Lack? Function(Perm level, String key) lacks) =>
+    lacks(s.level, requestKey(s)) ??
+    s.flow?.targets.map((t) => lacks(t.level, t.key)).nonNulls.firstOrNull;
 
 /// The choices of [plan], in its order.
 ///
@@ -69,7 +78,7 @@ List<StepChoice> approvalOf(
   for (final s in plan) {
     final changes = s.kind.changes;
     final signs = changes && (s.approval || !decides);
-    final locked = signs ? lacks(s.level, requestKey(s)) : null;
+    final locked = signs ? _lackOf(s, lacks) : null;
     final needs = s.after.where(skipped.contains).firstOrNull;
     final choice = StepChoice(
       n: s.n,

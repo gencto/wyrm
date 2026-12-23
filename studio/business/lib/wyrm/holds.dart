@@ -76,6 +76,21 @@ final class HoldChipsFull extends Hold {
   final int max;
 }
 
+/// The flow editor holds changes of flow [flow] that are not deployed:
+/// a proposed flow is not opened over them.
+final class HoldFlowUnsaved extends Hold {
+  const HoldFlowUnsaved(this.flow);
+
+  final String flow;
+}
+
+/// The flow editor cannot draw the proposed definition ([field]).
+final class HoldFlowUnreadable extends Hold {
+  const HoldFlowUnreadable(this.field);
+
+  final String field;
+}
+
 /// What the card of a plan that waits says beside Approve, as `business`
 /// decides it, in this order: the gateway cannot read the record, the
 /// site is another one, the last approval was refused, the record is not

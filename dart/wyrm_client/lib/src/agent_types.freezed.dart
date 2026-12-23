@@ -2011,13 +2011,583 @@ as int,
 }
 
 /// @nodoc
+mixin _$AgentFlowTarget {
+
+ String get key; Perm get level;
+/// Create a copy of AgentFlowTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentFlowTargetCopyWith<AgentFlowTarget> get copyWith => _$AgentFlowTargetCopyWithImpl<AgentFlowTarget>(this as AgentFlowTarget, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as AgentFlowTarget;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentFlowTarget&&(identical(other.key, _this.key) || other.key == _this.key)&&(identical(other.level, _this.level) || other.level == _this.level));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as AgentFlowTarget;
+  return Object.hash(runtimeType,_this.key,_this.level);
+}
+
+@override
+String toString() {
+  final _this = this as AgentFlowTarget;
+  return 'AgentFlowTarget(key: ${_this.key}, level: ${_this.level})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentFlowTargetCopyWith<$Res>  {
+  factory $AgentFlowTargetCopyWith(AgentFlowTarget value, $Res Function(AgentFlowTarget) _then) = _$AgentFlowTargetCopyWithImpl;
+@useResult
+$Res call({
+ String key, Perm level
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentFlowTargetCopyWithImpl<$Res>
+    implements $AgentFlowTargetCopyWith<$Res> {
+  _$AgentFlowTargetCopyWithImpl(this._self, this._then);
+
+  final AgentFlowTarget _self;
+  final $Res Function(AgentFlowTarget) _then;
+
+/// Create a copy of AgentFlowTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? key = null,Object? level = null,}) {
+  return _then(AgentFlowTarget(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
+as Perm,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [AgentFlowTarget].
+extension AgentFlowTargetPatterns on AgentFlowTarget {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AgentFlowTarget value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _AgentFlowTarget() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AgentFlowTarget value)  $default,){
+final _that = this;
+switch (_that) {
+case _AgentFlowTarget():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AgentFlowTarget value)?  $default,){
+final _that = this;
+switch (_that) {
+case _AgentFlowTarget() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String key,  Perm level)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _AgentFlowTarget() when $default != null:
+return $default(_that.key,_that.level);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String key,  Perm level)  $default,) {final _that = this;
+switch (_that) {
+case _AgentFlowTarget():
+return $default(_that.key,_that.level);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String key,  Perm level)?  $default,) {final _that = this;
+switch (_that) {
+case _AgentFlowTarget() when $default != null:
+return $default(_that.key,_that.level);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class _AgentFlowTarget implements AgentFlowTarget {
+  const _AgentFlowTarget({required this.key, required this.level});
+  
+
+@override final  String key;
+@override final  Perm level;
+
+/// Create a copy of AgentFlowTarget
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$AgentFlowTargetCopyWith<_AgentFlowTarget> get copyWith => __$AgentFlowTargetCopyWithImpl<_AgentFlowTarget>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentFlowTarget&&(identical(other.key, key) || other.key == key)&&(identical(other.level, level) || other.level == level));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key,level);
+}
+
+@override
+String toString() {
+    return 'AgentFlowTarget(key: $key, level: $level)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$AgentFlowTargetCopyWith<$Res> implements $AgentFlowTargetCopyWith<$Res> {
+  factory _$AgentFlowTargetCopyWith(_AgentFlowTarget value, $Res Function(_AgentFlowTarget) _then) = __$AgentFlowTargetCopyWithImpl;
+@override @useResult
+$Res call({
+ String key, Perm level
+});
+
+
+
+
+}
+/// @nodoc
+class __$AgentFlowTargetCopyWithImpl<$Res>
+    implements _$AgentFlowTargetCopyWith<$Res> {
+  __$AgentFlowTargetCopyWithImpl(this._self, this._then);
+
+  final _AgentFlowTarget _self;
+  final $Res Function(_AgentFlowTarget) _then;
+
+/// Create a copy of AgentFlowTarget
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? key = null,Object? level = null,}) {
+  return _then(_AgentFlowTarget(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
+as Perm,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$AgentFlowProposal {
+
+/// The flow's id.
+ String get id;/// The deployed version the definition was written on; null: a new
+/// flow.
+ int? get base;/// The earlier version this step brings back.
+ int? get restores; int get blocks; List<AgentFlowTarget> get targets;/// Every key expression the flow reads.
+ List<String> get sources;
+/// Create a copy of AgentFlowProposal
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgentFlowProposalCopyWith<AgentFlowProposal> get copyWith => _$AgentFlowProposalCopyWithImpl<AgentFlowProposal>(this as AgentFlowProposal, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as AgentFlowProposal;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentFlowProposal&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.base, _this.base) || other.base == _this.base)&&(identical(other.restores, _this.restores) || other.restores == _this.restores)&&(identical(other.blocks, _this.blocks) || other.blocks == _this.blocks)&&const DeepCollectionEquality().equals(other.targets, _this.targets)&&const DeepCollectionEquality().equals(other.sources, _this.sources));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as AgentFlowProposal;
+  return Object.hash(runtimeType,_this.id,_this.base,_this.restores,_this.blocks,const DeepCollectionEquality().hash(_this.targets),const DeepCollectionEquality().hash(_this.sources));
+}
+
+@override
+String toString() {
+  final _this = this as AgentFlowProposal;
+  return 'AgentFlowProposal(id: ${_this.id}, base: ${_this.base}, restores: ${_this.restores}, blocks: ${_this.blocks}, targets: ${_this.targets}, sources: ${_this.sources})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgentFlowProposalCopyWith<$Res>  {
+  factory $AgentFlowProposalCopyWith(AgentFlowProposal value, $Res Function(AgentFlowProposal) _then) = _$AgentFlowProposalCopyWithImpl;
+@useResult
+$Res call({
+ String id, int? base, int? restores, int blocks, List<AgentFlowTarget> targets, List<String> sources
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgentFlowProposalCopyWithImpl<$Res>
+    implements $AgentFlowProposalCopyWith<$Res> {
+  _$AgentFlowProposalCopyWithImpl(this._self, this._then);
+
+  final AgentFlowProposal _self;
+  final $Res Function(AgentFlowProposal) _then;
+
+/// Create a copy of AgentFlowProposal
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? base = freezed,Object? restores = freezed,Object? blocks = null,Object? targets = null,Object? sources = null,}) {
+  return _then(AgentFlowProposal(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,base: freezed == base ? _self.base : base // ignore: cast_nullable_to_non_nullable
+as int?,restores: freezed == restores ? _self.restores : restores // ignore: cast_nullable_to_non_nullable
+as int?,blocks: null == blocks ? _self.blocks : blocks // ignore: cast_nullable_to_non_nullable
+as int,targets: null == targets ? _self.targets : targets // ignore: cast_nullable_to_non_nullable
+as List<AgentFlowTarget>,sources: null == sources ? _self.sources : sources // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [AgentFlowProposal].
+extension AgentFlowProposalPatterns on AgentFlowProposal {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AgentFlowProposal value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _AgentFlowProposal() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AgentFlowProposal value)  $default,){
+final _that = this;
+switch (_that) {
+case _AgentFlowProposal():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AgentFlowProposal value)?  $default,){
+final _that = this;
+switch (_that) {
+case _AgentFlowProposal() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  int? base,  int? restores,  int blocks,  List<AgentFlowTarget> targets,  List<String> sources)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _AgentFlowProposal() when $default != null:
+return $default(_that.id,_that.base,_that.restores,_that.blocks,_that.targets,_that.sources);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  int? base,  int? restores,  int blocks,  List<AgentFlowTarget> targets,  List<String> sources)  $default,) {final _that = this;
+switch (_that) {
+case _AgentFlowProposal():
+return $default(_that.id,_that.base,_that.restores,_that.blocks,_that.targets,_that.sources);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  int? base,  int? restores,  int blocks,  List<AgentFlowTarget> targets,  List<String> sources)?  $default,) {final _that = this;
+switch (_that) {
+case _AgentFlowProposal() when $default != null:
+return $default(_that.id,_that.base,_that.restores,_that.blocks,_that.targets,_that.sources);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class _AgentFlowProposal implements AgentFlowProposal {
+  const _AgentFlowProposal({required this.id, this.base, this.restores, required this.blocks, required  List<AgentFlowTarget> targets, required  List<String> sources}): _targets = targets,_sources = sources;
+  
+
+/// The flow's id.
+@override final  String id;
+/// The deployed version the definition was written on; null: a new
+/// flow.
+@override final  int? base;
+/// The earlier version this step brings back.
+@override final  int? restores;
+@override final  int blocks;
+ final  List<AgentFlowTarget> _targets;
+@override List<AgentFlowTarget> get targets {
+  if (_targets is EqualUnmodifiableListView) return _targets;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_targets);
+}
+
+/// Every key expression the flow reads.
+ final  List<String> _sources;
+/// Every key expression the flow reads.
+@override List<String> get sources {
+  if (_sources is EqualUnmodifiableListView) return _sources;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_sources);
+}
+
+
+/// Create a copy of AgentFlowProposal
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$AgentFlowProposalCopyWith<_AgentFlowProposal> get copyWith => __$AgentFlowProposalCopyWithImpl<_AgentFlowProposal>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentFlowProposal&&(identical(other.id, id) || other.id == id)&&(identical(other.base, base) || other.base == base)&&(identical(other.restores, restores) || other.restores == restores)&&(identical(other.blocks, blocks) || other.blocks == blocks)&&const DeepCollectionEquality().equals(other.targets, _targets)&&const DeepCollectionEquality().equals(other.sources, _sources));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,base,restores,blocks,const DeepCollectionEquality().hash(_targets),const DeepCollectionEquality().hash(_sources));
+}
+
+@override
+String toString() {
+    return 'AgentFlowProposal(id: $id, base: $base, restores: $restores, blocks: $blocks, targets: $targets, sources: $sources)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$AgentFlowProposalCopyWith<$Res> implements $AgentFlowProposalCopyWith<$Res> {
+  factory _$AgentFlowProposalCopyWith(_AgentFlowProposal value, $Res Function(_AgentFlowProposal) _then) = __$AgentFlowProposalCopyWithImpl;
+@override @useResult
+$Res call({
+ String id, int? base, int? restores, int blocks, List<AgentFlowTarget> targets, List<String> sources
+});
+
+
+
+
+}
+/// @nodoc
+class __$AgentFlowProposalCopyWithImpl<$Res>
+    implements _$AgentFlowProposalCopyWith<$Res> {
+  __$AgentFlowProposalCopyWithImpl(this._self, this._then);
+
+  final _AgentFlowProposal _self;
+  final $Res Function(_AgentFlowProposal) _then;
+
+/// Create a copy of AgentFlowProposal
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? base = freezed,Object? restores = freezed,Object? blocks = null,Object? targets = null,Object? sources = null,}) {
+  return _then(_AgentFlowProposal(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,base: freezed == base ? _self.base : base // ignore: cast_nullable_to_non_nullable
+as int?,restores: freezed == restores ? _self.restores : restores // ignore: cast_nullable_to_non_nullable
+as int?,blocks: null == blocks ? _self.blocks : blocks // ignore: cast_nullable_to_non_nullable
+as int,targets: null == targets ? _self._targets : targets // ignore: cast_nullable_to_non_nullable
+as List<AgentFlowTarget>,sources: null == sources ? _self._sources : sources // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$AgentPlanStep {
 
 /// The step's number, from 1.
  int get n; AgentStepKind get kind;/// The full node key; null for [AgentStepKind.sleep].
  String? get node;/// `set`: the value to write.
  Value? get value;/// `invoke`: the action and its arguments.
- String? get action; Value? get args;/// `wait`/`expect`: how long to wait; `sleep`: how long to sleep (s).
+ String? get action; Value? get args;/// `deploy`: the definition as it is sent, and what it is and reaches.
+ Value? get def; AgentFlowProposal? get flow;/// `wait`/`expect`: how long to wait; `sleep`: how long to sleep (s).
  double? get seconds;/// `expect`: the value to see, or the range, or any change.
  Value? get equals; double? get min; double? get max; bool get changes;/// The level the step needs.
  Perm get level;/// The steps (`n`) this one runs after.
@@ -2036,20 +2606,20 @@ $AgentPlanStepCopyWith<AgentPlanStep> get copyWith => _$AgentPlanStepCopyWithImp
 @override
 bool operator ==(Object other) {
   final _this = this as AgentPlanStep;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentPlanStep&&(identical(other.n, _this.n) || other.n == _this.n)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.node, _this.node) || other.node == _this.node)&&(identical(other.value, _this.value) || other.value == _this.value)&&(identical(other.action, _this.action) || other.action == _this.action)&&(identical(other.args, _this.args) || other.args == _this.args)&&(identical(other.seconds, _this.seconds) || other.seconds == _this.seconds)&&(identical(other.equals, _this.equals) || other.equals == _this.equals)&&(identical(other.min, _this.min) || other.min == _this.min)&&(identical(other.max, _this.max) || other.max == _this.max)&&(identical(other.changes, _this.changes) || other.changes == _this.changes)&&(identical(other.level, _this.level) || other.level == _this.level)&&const DeepCollectionEquality().equals(other.after, _this.after)&&(identical(other.approval, _this.approval) || other.approval == _this.approval)&&(identical(other.check, _this.check) || other.check == _this.check)&&(identical(other.warn, _this.warn) || other.warn == _this.warn)&&(identical(other.modelWarn, _this.modelWarn) || other.modelWarn == _this.modelWarn)&&(identical(other.reason, _this.reason) || other.reason == _this.reason)&&(identical(other.result, _this.result) || other.result == _this.result));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentPlanStep&&(identical(other.n, _this.n) || other.n == _this.n)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.node, _this.node) || other.node == _this.node)&&(identical(other.value, _this.value) || other.value == _this.value)&&(identical(other.action, _this.action) || other.action == _this.action)&&(identical(other.args, _this.args) || other.args == _this.args)&&(identical(other.def, _this.def) || other.def == _this.def)&&(identical(other.flow, _this.flow) || other.flow == _this.flow)&&(identical(other.seconds, _this.seconds) || other.seconds == _this.seconds)&&(identical(other.equals, _this.equals) || other.equals == _this.equals)&&(identical(other.min, _this.min) || other.min == _this.min)&&(identical(other.max, _this.max) || other.max == _this.max)&&(identical(other.changes, _this.changes) || other.changes == _this.changes)&&(identical(other.level, _this.level) || other.level == _this.level)&&const DeepCollectionEquality().equals(other.after, _this.after)&&(identical(other.approval, _this.approval) || other.approval == _this.approval)&&(identical(other.check, _this.check) || other.check == _this.check)&&(identical(other.warn, _this.warn) || other.warn == _this.warn)&&(identical(other.modelWarn, _this.modelWarn) || other.modelWarn == _this.modelWarn)&&(identical(other.reason, _this.reason) || other.reason == _this.reason)&&(identical(other.result, _this.result) || other.result == _this.result));
 }
 
 
 @override
 int get hashCode {
   final _this = this as AgentPlanStep;
-  return Object.hashAll([runtimeType,_this.n,_this.kind,_this.node,_this.value,_this.action,_this.args,_this.seconds,_this.equals,_this.min,_this.max,_this.changes,_this.level,const DeepCollectionEquality().hash(_this.after),_this.approval,_this.check,_this.warn,_this.modelWarn,_this.reason,_this.result]);
+  return Object.hashAll([runtimeType,_this.n,_this.kind,_this.node,_this.value,_this.action,_this.args,_this.def,_this.flow,_this.seconds,_this.equals,_this.min,_this.max,_this.changes,_this.level,const DeepCollectionEquality().hash(_this.after),_this.approval,_this.check,_this.warn,_this.modelWarn,_this.reason,_this.result]);
 }
 
 @override
 String toString() {
   final _this = this as AgentPlanStep;
-  return 'AgentPlanStep(n: ${_this.n}, kind: ${_this.kind}, node: ${_this.node}, value: ${_this.value}, action: ${_this.action}, args: ${_this.args}, seconds: ${_this.seconds}, equals: ${_this.equals}, min: ${_this.min}, max: ${_this.max}, changes: ${_this.changes}, level: ${_this.level}, after: ${_this.after}, approval: ${_this.approval}, check: ${_this.check}, warn: ${_this.warn}, modelWarn: ${_this.modelWarn}, reason: ${_this.reason}, result: ${_this.result})';
+  return 'AgentPlanStep(n: ${_this.n}, kind: ${_this.kind}, node: ${_this.node}, value: ${_this.value}, action: ${_this.action}, args: ${_this.args}, def: ${_this.def}, flow: ${_this.flow}, seconds: ${_this.seconds}, equals: ${_this.equals}, min: ${_this.min}, max: ${_this.max}, changes: ${_this.changes}, level: ${_this.level}, after: ${_this.after}, approval: ${_this.approval}, check: ${_this.check}, warn: ${_this.warn}, modelWarn: ${_this.modelWarn}, reason: ${_this.reason}, result: ${_this.result})';
 }
 
 
@@ -2060,11 +2630,11 @@ abstract mixin class $AgentPlanStepCopyWith<$Res>  {
   factory $AgentPlanStepCopyWith(AgentPlanStep value, $Res Function(AgentPlanStep) _then) = _$AgentPlanStepCopyWithImpl;
 @useResult
 $Res call({
- int n, AgentStepKind kind, String? node, Value? value, String? action, Value? args, double? seconds, Value? equals, double? min, double? max, bool changes, Perm level, List<int> after, bool approval, AgentStepCheck check, String? warn, String? modelWarn, String? reason, AgentStepResult? result
+ int n, AgentStepKind kind, String? node, Value? value, String? action, Value? args, Value? def, AgentFlowProposal? flow, double? seconds, Value? equals, double? min, double? max, bool changes, Perm level, List<int> after, bool approval, AgentStepCheck check, String? warn, String? modelWarn, String? reason, AgentStepResult? result
 });
 
 
-$AgentStepResultCopyWith<$Res>? get result;
+$AgentFlowProposalCopyWith<$Res>? get flow;$AgentStepResultCopyWith<$Res>? get result;
 
 }
 /// @nodoc
@@ -2077,7 +2647,7 @@ class _$AgentPlanStepCopyWithImpl<$Res>
 
 /// Create a copy of AgentPlanStep
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? n = null,Object? kind = null,Object? node = freezed,Object? value = freezed,Object? action = freezed,Object? args = freezed,Object? seconds = freezed,Object? equals = freezed,Object? min = freezed,Object? max = freezed,Object? changes = null,Object? level = null,Object? after = null,Object? approval = null,Object? check = null,Object? warn = freezed,Object? modelWarn = freezed,Object? reason = freezed,Object? result = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? n = null,Object? kind = null,Object? node = freezed,Object? value = freezed,Object? action = freezed,Object? args = freezed,Object? def = freezed,Object? flow = freezed,Object? seconds = freezed,Object? equals = freezed,Object? min = freezed,Object? max = freezed,Object? changes = null,Object? level = null,Object? after = null,Object? approval = null,Object? check = null,Object? warn = freezed,Object? modelWarn = freezed,Object? reason = freezed,Object? result = freezed,}) {
   return _then(AgentPlanStep(
 n: null == n ? _self.n : n // ignore: cast_nullable_to_non_nullable
 as int,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
@@ -2085,7 +2655,9 @@ as AgentStepKind,node: freezed == node ? _self.node : node // ignore: cast_nulla
 as String?,value: freezed == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
 as Value?,action: freezed == action ? _self.action : action // ignore: cast_nullable_to_non_nullable
 as String?,args: freezed == args ? _self.args : args // ignore: cast_nullable_to_non_nullable
-as Value?,seconds: freezed == seconds ? _self.seconds : seconds // ignore: cast_nullable_to_non_nullable
+as Value?,def: freezed == def ? _self.def : def // ignore: cast_nullable_to_non_nullable
+as Value?,flow: freezed == flow ? _self.flow : flow // ignore: cast_nullable_to_non_nullable
+as AgentFlowProposal?,seconds: freezed == seconds ? _self.seconds : seconds // ignore: cast_nullable_to_non_nullable
 as double?,equals: freezed == equals ? _self.equals : equals // ignore: cast_nullable_to_non_nullable
 as Value?,min: freezed == min ? _self.min : min // ignore: cast_nullable_to_non_nullable
 as double?,max: freezed == max ? _self.max : max // ignore: cast_nullable_to_non_nullable
@@ -2102,6 +2674,18 @@ as AgentStepResult?,
   ));
 }
 /// Create a copy of AgentPlanStep
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$AgentFlowProposalCopyWith<$Res>? get flow {
+    if (_self.flow == null) {
+    return null;
+  }
+
+  return $AgentFlowProposalCopyWith<$Res>(_self.flow!, (value) {
+    return _then(_self.copyWith(flow: value));
+  });
+}/// Create a copy of AgentPlanStep
 /// with the given fields replaced by the non-null parameter values.
 @override
 @pragma('vm:prefer-inline')
@@ -2195,10 +2779,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int n,  AgentStepKind kind,  String? node,  Value? value,  String? action,  Value? args,  double? seconds,  Value? equals,  double? min,  double? max,  bool changes,  Perm level,  List<int> after,  bool approval,  AgentStepCheck check,  String? warn,  String? modelWarn,  String? reason,  AgentStepResult? result)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int n,  AgentStepKind kind,  String? node,  Value? value,  String? action,  Value? args,  Value? def,  AgentFlowProposal? flow,  double? seconds,  Value? equals,  double? min,  double? max,  bool changes,  Perm level,  List<int> after,  bool approval,  AgentStepCheck check,  String? warn,  String? modelWarn,  String? reason,  AgentStepResult? result)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AgentPlanStep() when $default != null:
-return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.args,_that.seconds,_that.equals,_that.min,_that.max,_that.changes,_that.level,_that.after,_that.approval,_that.check,_that.warn,_that.modelWarn,_that.reason,_that.result);case _:
+return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.args,_that.def,_that.flow,_that.seconds,_that.equals,_that.min,_that.max,_that.changes,_that.level,_that.after,_that.approval,_that.check,_that.warn,_that.modelWarn,_that.reason,_that.result);case _:
   return orElse();
 
 }
@@ -2216,10 +2800,10 @@ return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.arg
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int n,  AgentStepKind kind,  String? node,  Value? value,  String? action,  Value? args,  double? seconds,  Value? equals,  double? min,  double? max,  bool changes,  Perm level,  List<int> after,  bool approval,  AgentStepCheck check,  String? warn,  String? modelWarn,  String? reason,  AgentStepResult? result)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int n,  AgentStepKind kind,  String? node,  Value? value,  String? action,  Value? args,  Value? def,  AgentFlowProposal? flow,  double? seconds,  Value? equals,  double? min,  double? max,  bool changes,  Perm level,  List<int> after,  bool approval,  AgentStepCheck check,  String? warn,  String? modelWarn,  String? reason,  AgentStepResult? result)  $default,) {final _that = this;
 switch (_that) {
 case _AgentPlanStep():
-return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.args,_that.seconds,_that.equals,_that.min,_that.max,_that.changes,_that.level,_that.after,_that.approval,_that.check,_that.warn,_that.modelWarn,_that.reason,_that.result);case _:
+return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.args,_that.def,_that.flow,_that.seconds,_that.equals,_that.min,_that.max,_that.changes,_that.level,_that.after,_that.approval,_that.check,_that.warn,_that.modelWarn,_that.reason,_that.result);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2236,10 +2820,10 @@ return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.arg
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int n,  AgentStepKind kind,  String? node,  Value? value,  String? action,  Value? args,  double? seconds,  Value? equals,  double? min,  double? max,  bool changes,  Perm level,  List<int> after,  bool approval,  AgentStepCheck check,  String? warn,  String? modelWarn,  String? reason,  AgentStepResult? result)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int n,  AgentStepKind kind,  String? node,  Value? value,  String? action,  Value? args,  Value? def,  AgentFlowProposal? flow,  double? seconds,  Value? equals,  double? min,  double? max,  bool changes,  Perm level,  List<int> after,  bool approval,  AgentStepCheck check,  String? warn,  String? modelWarn,  String? reason,  AgentStepResult? result)?  $default,) {final _that = this;
 switch (_that) {
 case _AgentPlanStep() when $default != null:
-return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.args,_that.seconds,_that.equals,_that.min,_that.max,_that.changes,_that.level,_that.after,_that.approval,_that.check,_that.warn,_that.modelWarn,_that.reason,_that.result);case _:
+return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.args,_that.def,_that.flow,_that.seconds,_that.equals,_that.min,_that.max,_that.changes,_that.level,_that.after,_that.approval,_that.check,_that.warn,_that.modelWarn,_that.reason,_that.result);case _:
   return null;
 
 }
@@ -2251,7 +2835,7 @@ return $default(_that.n,_that.kind,_that.node,_that.value,_that.action,_that.arg
 
 
 class _AgentPlanStep implements AgentPlanStep {
-  const _AgentPlanStep({required this.n, required this.kind, this.node, this.value, this.action, this.args, this.seconds, this.equals, this.min, this.max, this.changes = false, required this.level,  List<int> after = const <int>[], this.approval = false, this.check = AgentStepCheck.now, this.warn, this.modelWarn, this.reason, this.result}): _after = after;
+  const _AgentPlanStep({required this.n, required this.kind, this.node, this.value, this.action, this.args, this.def, this.flow, this.seconds, this.equals, this.min, this.max, this.changes = false, required this.level,  List<int> after = const <int>[], this.approval = false, this.check = AgentStepCheck.now, this.warn, this.modelWarn, this.reason, this.result}): _after = after;
   
 
 /// The step's number, from 1.
@@ -2264,6 +2848,9 @@ class _AgentPlanStep implements AgentPlanStep {
 /// `invoke`: the action and its arguments.
 @override final  String? action;
 @override final  Value? args;
+/// `deploy`: the definition as it is sent, and what it is and reaches.
+@override final  Value? def;
+@override final  AgentFlowProposal? flow;
 /// `wait`/`expect`: how long to wait; `sleep`: how long to sleep (s).
 @override final  double? seconds;
 /// `expect`: the value to see, or the range, or any change.
@@ -2302,18 +2889,18 @@ _$AgentPlanStepCopyWith<_AgentPlanStep> get copyWith => __$AgentPlanStepCopyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentPlanStep&&(identical(other.n, n) || other.n == n)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.node, node) || other.node == node)&&(identical(other.value, value) || other.value == value)&&(identical(other.action, action) || other.action == action)&&(identical(other.args, args) || other.args == args)&&(identical(other.seconds, seconds) || other.seconds == seconds)&&(identical(other.equals, equals) || other.equals == equals)&&(identical(other.min, min) || other.min == min)&&(identical(other.max, max) || other.max == max)&&(identical(other.changes, changes) || other.changes == changes)&&(identical(other.level, level) || other.level == level)&&const DeepCollectionEquality().equals(other.after, _after)&&(identical(other.approval, approval) || other.approval == approval)&&(identical(other.check, check) || other.check == check)&&(identical(other.warn, warn) || other.warn == warn)&&(identical(other.modelWarn, modelWarn) || other.modelWarn == modelWarn)&&(identical(other.reason, reason) || other.reason == reason)&&(identical(other.result, result) || other.result == result));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentPlanStep&&(identical(other.n, n) || other.n == n)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.node, node) || other.node == node)&&(identical(other.value, value) || other.value == value)&&(identical(other.action, action) || other.action == action)&&(identical(other.args, args) || other.args == args)&&(identical(other.def, def) || other.def == def)&&(identical(other.flow, flow) || other.flow == flow)&&(identical(other.seconds, seconds) || other.seconds == seconds)&&(identical(other.equals, equals) || other.equals == equals)&&(identical(other.min, min) || other.min == min)&&(identical(other.max, max) || other.max == max)&&(identical(other.changes, changes) || other.changes == changes)&&(identical(other.level, level) || other.level == level)&&const DeepCollectionEquality().equals(other.after, _after)&&(identical(other.approval, approval) || other.approval == approval)&&(identical(other.check, check) || other.check == check)&&(identical(other.warn, warn) || other.warn == warn)&&(identical(other.modelWarn, modelWarn) || other.modelWarn == modelWarn)&&(identical(other.reason, reason) || other.reason == reason)&&(identical(other.result, result) || other.result == result));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,n,kind,node,value,action,args,seconds,equals,min,max,changes,level,const DeepCollectionEquality().hash(_after),approval,check,warn,modelWarn,reason,result]);
+    return Object.hashAll([runtimeType,n,kind,node,value,action,args,def,flow,seconds,equals,min,max,changes,level,const DeepCollectionEquality().hash(_after),approval,check,warn,modelWarn,reason,result]);
 }
 
 @override
 String toString() {
-    return 'AgentPlanStep(n: $n, kind: $kind, node: $node, value: $value, action: $action, args: $args, seconds: $seconds, equals: $equals, min: $min, max: $max, changes: $changes, level: $level, after: $after, approval: $approval, check: $check, warn: $warn, modelWarn: $modelWarn, reason: $reason, result: $result)';
+    return 'AgentPlanStep(n: $n, kind: $kind, node: $node, value: $value, action: $action, args: $args, def: $def, flow: $flow, seconds: $seconds, equals: $equals, min: $min, max: $max, changes: $changes, level: $level, after: $after, approval: $approval, check: $check, warn: $warn, modelWarn: $modelWarn, reason: $reason, result: $result)';
 }
 
 
@@ -2324,11 +2911,11 @@ abstract mixin class _$AgentPlanStepCopyWith<$Res> implements $AgentPlanStepCopy
   factory _$AgentPlanStepCopyWith(_AgentPlanStep value, $Res Function(_AgentPlanStep) _then) = __$AgentPlanStepCopyWithImpl;
 @override @useResult
 $Res call({
- int n, AgentStepKind kind, String? node, Value? value, String? action, Value? args, double? seconds, Value? equals, double? min, double? max, bool changes, Perm level, List<int> after, bool approval, AgentStepCheck check, String? warn, String? modelWarn, String? reason, AgentStepResult? result
+ int n, AgentStepKind kind, String? node, Value? value, String? action, Value? args, Value? def, AgentFlowProposal? flow, double? seconds, Value? equals, double? min, double? max, bool changes, Perm level, List<int> after, bool approval, AgentStepCheck check, String? warn, String? modelWarn, String? reason, AgentStepResult? result
 });
 
 
-@override $AgentStepResultCopyWith<$Res>? get result;
+@override $AgentFlowProposalCopyWith<$Res>? get flow;@override $AgentStepResultCopyWith<$Res>? get result;
 
 }
 /// @nodoc
@@ -2341,7 +2928,7 @@ class __$AgentPlanStepCopyWithImpl<$Res>
 
 /// Create a copy of AgentPlanStep
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? n = null,Object? kind = null,Object? node = freezed,Object? value = freezed,Object? action = freezed,Object? args = freezed,Object? seconds = freezed,Object? equals = freezed,Object? min = freezed,Object? max = freezed,Object? changes = null,Object? level = null,Object? after = null,Object? approval = null,Object? check = null,Object? warn = freezed,Object? modelWarn = freezed,Object? reason = freezed,Object? result = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? n = null,Object? kind = null,Object? node = freezed,Object? value = freezed,Object? action = freezed,Object? args = freezed,Object? def = freezed,Object? flow = freezed,Object? seconds = freezed,Object? equals = freezed,Object? min = freezed,Object? max = freezed,Object? changes = null,Object? level = null,Object? after = null,Object? approval = null,Object? check = null,Object? warn = freezed,Object? modelWarn = freezed,Object? reason = freezed,Object? result = freezed,}) {
   return _then(_AgentPlanStep(
 n: null == n ? _self.n : n // ignore: cast_nullable_to_non_nullable
 as int,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
@@ -2349,7 +2936,9 @@ as AgentStepKind,node: freezed == node ? _self.node : node // ignore: cast_nulla
 as String?,value: freezed == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
 as Value?,action: freezed == action ? _self.action : action // ignore: cast_nullable_to_non_nullable
 as String?,args: freezed == args ? _self.args : args // ignore: cast_nullable_to_non_nullable
-as Value?,seconds: freezed == seconds ? _self.seconds : seconds // ignore: cast_nullable_to_non_nullable
+as Value?,def: freezed == def ? _self.def : def // ignore: cast_nullable_to_non_nullable
+as Value?,flow: freezed == flow ? _self.flow : flow // ignore: cast_nullable_to_non_nullable
+as AgentFlowProposal?,seconds: freezed == seconds ? _self.seconds : seconds // ignore: cast_nullable_to_non_nullable
 as double?,equals: freezed == equals ? _self.equals : equals // ignore: cast_nullable_to_non_nullable
 as Value?,min: freezed == min ? _self.min : min // ignore: cast_nullable_to_non_nullable
 as double?,max: freezed == max ? _self.max : max // ignore: cast_nullable_to_non_nullable
@@ -2367,6 +2956,18 @@ as AgentStepResult?,
 }
 
 /// Create a copy of AgentPlanStep
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$AgentFlowProposalCopyWith<$Res>? get flow {
+    if (_self.flow == null) {
+    return null;
+  }
+
+  return $AgentFlowProposalCopyWith<$Res>(_self.flow!, (value) {
+    return _then(_self.copyWith(flow: value));
+  });
+}/// Create a copy of AgentPlanStep
 /// with the given fields replaced by the non-null parameter values.
 @override
 @pragma('vm:prefer-inline')

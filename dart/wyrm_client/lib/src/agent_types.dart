@@ -76,6 +76,7 @@ enum AgentStepCheck implements WireName {
 enum AgentStepKind implements WireName {
   set('set'),
   invoke('invoke'),
+  deploy('deploy'),
   wait('wait'),
   expect('expect'),
   sleep('sleep_s');
@@ -373,8 +374,75 @@ abstract class AgentStepResult with _$AgentStepResult {
   }
 }
 
+/// What a step proposes beyond one request (`proposal.kind`; `flow.rs`
+/// `ProposalKind`). Another kind takes its place beside this one.
+enum AgentProposalKind implements WireName {
+  flow('flow');
+
+  @override
+  final String wire;
+  const AgentProposalKind(this.wire);
+}
+
+/// One command target of a proposed flow, with the level the approving
+/// person proves for it.
+@freezed
+abstract class AgentFlowTarget with _$AgentFlowTarget {
+  const factory AgentFlowTarget({required String key, required Perm level}) =
+      _AgentFlowTarget;
+
+  factory AgentFlowTarget.fromValue(
+    Value v, [
+    String path = 'AgentFlowTarget',
+  ]) {
+    final m = WireMap.of(v, path);
+    return AgentFlowTarget(key: m.str('key'), level: m.perm('level'));
+  }
+}
+
+/// The flow a `deploy` step puts in place (`proposal` of kind `flow`, ADR
+/// 0049): what the person is shown. It is part of the plan's hash, and the
+/// gateway signs only when it is what the definition says.
+@freezed
+abstract class AgentFlowProposal with _$AgentFlowProposal {
+  const factory AgentFlowProposal({
+    /// The flow's id.
+    required String id,
+
+    /// The deployed version the definition was written on; null: a new
+    /// flow.
+    int? base,
+
+    /// The earlier version this step brings back.
+    int? restores,
+    required int blocks,
+    required List<AgentFlowTarget> targets,
+
+    /// Every key expression the flow reads.
+    required List<String> sources,
+  }) = _AgentFlowProposal;
+
+  factory AgentFlowProposal.fromValue(
+    Value v, [
+    String path = 'AgentFlowProposal',
+  ]) {
+    final m = WireMap.of(v, path);
+    // the one kind a `deploy` proposes
+    m.name('kind', AgentProposalKind.values);
+    return AgentFlowProposal(
+      id: m.str('id'),
+      base: m.mapOrNull('base')?.integer('version'),
+      restores: m.integerOrNull('restores'),
+      blocks: m.integer('blocks'),
+      targets: m.list('targets', AgentFlowTarget.fromValue),
+      sources: m.strings('sources'),
+    );
+  }
+}
+
 /// One step of a task's plan, as `~state.plan` shows it: the `wyrm-agent
-/// run` step (`{set, value}`, `{invoke, action, args}`, `{wait, timeout_s}`,
+/// run` step (`{set, value}`, `{invoke, action, args}`, `{deploy, def,
+/// proposal}`, `{wait, timeout_s}`,
 /// `{expect, equals | min/max | changes, timeout_s}`, `{sleep_s}`) with what
 /// the link says about it.
 @freezed
@@ -393,6 +461,10 @@ abstract class AgentPlanStep with _$AgentPlanStep {
     /// `invoke`: the action and its arguments.
     String? action,
     Value? args,
+
+    /// `deploy`: the definition as it is sent, and what it is and reaches.
+    Value? def,
+    AgentFlowProposal? flow,
 
     /// `wait`/`expect`: how long to wait; `sleep`: how long to sleep (s).
     double? seconds,
@@ -427,12 +499,13 @@ abstract class AgentPlanStep with _$AgentPlanStep {
     final kind = switch (m) {
       _ when m.has('set') => AgentStepKind.set,
       _ when m.has('invoke') => AgentStepKind.invoke,
+      _ when m.has('deploy') => AgentStepKind.deploy,
       _ when m.has('wait') => AgentStepKind.wait,
       _ when m.has('expect') => AgentStepKind.expect,
       _ when m.has('sleep_s') => AgentStepKind.sleep,
       _ => throw DecodeError(
         path,
-        'one of set, invoke, wait, expect, sleep_s',
+        'one of set, invoke, deploy, wait, expect, sleep_s',
         'none of them',
       ),
     };
@@ -443,12 +516,20 @@ abstract class AgentPlanStep with _$AgentPlanStep {
       value: kind == AgentStepKind.set ? m['value'] ?? const VNull() : null,
       action: kind == AgentStepKind.invoke ? m.str('action') : null,
       args: kind == AgentStepKind.invoke ? m['args'] ?? const VMap({}) : null,
+      def: kind == AgentStepKind.deploy ? m['def'] ?? const VNull() : null,
+      flow: kind == AgentStepKind.deploy
+          ? AgentFlowProposal.fromValue(
+              m['proposal'] ?? const VNull(),
+              '$path.proposal',
+            )
+          : null,
       seconds: switch (kind) {
         AgentStepKind.sleep => m.number('sleep_s'),
-        AgentStepKind.wait || AgentStepKind.expect => m.numberOrNull(
-          'timeout_s',
-        ),
-        AgentStepKind.set || AgentStepKind.invoke => null,
+        AgentStepKind.wait ||
+        AgentStepKind.expect => m.numberOrNull('timeout_s'),
+        AgentStepKind.set ||
+        AgentStepKind.invoke ||
+        AgentStepKind.deploy => null,
       },
       equals: kind == AgentStepKind.expect ? m['equals'] : null,
       min: kind == AgentStepKind.expect ? m.numberOrNull('min') : null,
@@ -654,7 +735,11 @@ sealed class AgentReply with _$AgentReply {
     if (m.has('event')) {
       final kind = AgentEventKind.fromWire(m.str('event'));
       if (kind == null) return null;
-      return AgentReply.event(task: task, kind: kind, text: m.strOr('text', ''));
+      return AgentReply.event(
+        task: task,
+        kind: kind,
+        text: m.strOr('text', ''),
+      );
     }
     return AgentReply.state(
       task: task,

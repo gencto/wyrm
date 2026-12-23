@@ -40,6 +40,7 @@ class AssistantDrawer extends StatelessWidget {
     this.onTick,
     this.onFix,
     this.onReveal,
+    this.onOpenFlow,
     this.run,
     this.stopped,
     this.onWay,
@@ -69,6 +70,9 @@ class AssistantDrawer extends StatelessWidget {
   final Toggled<int>? onTick;
   final ValueChanged<String>? onFix;
   final ValueChanged<int>? onReveal;
+
+  /// The proposed flow of a step (by number) is opened in the flow editor.
+  final ValueChanged<int>? onOpenFlow;
   final RunCardVm? run;
   final StoppedCardVm? stopped;
   final ValueChanged<String>? onWay;
@@ -207,6 +211,7 @@ class AssistantDrawer extends StatelessWidget {
                               onTick: onTick,
                               onFix: onFix,
                               onReveal: onReveal,
+                              onOpenFlow: onOpenFlow,
                             ),
                           if (run case final r?) RunCard(vm: r),
                           if (stopped case final st?)
