@@ -28,6 +28,10 @@ abstract final class Shades {
 
   /// The scrim under the error dialog: `rgba(6, 8, 9, 0.66)`.
   static const errorBarrier = Color(0xA8060809);
+
+  /// Paint nobody sees over a native view: Flutter leaves the pointer to
+  /// that view except where it painted something.
+  static const nativeCover = Color(0x01000000);
 }
 
 /// Grounds outside the palette of `AppColors`: one that stays the same in

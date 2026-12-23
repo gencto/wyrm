@@ -7,7 +7,11 @@ import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../theme/shades.dart';
 import 'artifact_frame.dart';
+
+/// The frame is a web view of the computer, not a frame of a browser.
+const artifactFrameInBrowser = false;
 
 /// The frame of a computer: a locked web view on macOS; none on Windows and
 /// Linux yet, where the artifact's place is a card (ADR 0058 amendment 1).
@@ -76,9 +80,7 @@ class WebViewFrame implements ArtifactFrame {
       fit: .expand,
       children: [
         web!,
-        // The native view takes every press, but not where Flutter painted
-        // over it: the faintest colour there is keeps the pointer.
-        if (covered) const ColoredBox(color: Color(0x01000000)),
+        if (covered) const ColoredBox(color: Shades.nativeCover),
       ],
     ),
     child: WebViewWidget(controller: _web),
@@ -149,6 +151,10 @@ class WebViewFrame implements ArtifactFrame {
   void _finish() {
     if (_finished case final f? when !f.isCompleted) {
       f.complete();
+    } else if (!_gone) {
+      // A load nobody here started: every one is refused, so this must not
+      // happen; if it does, the page is not in its document any more.
+      _leave();
     }
   }
 
@@ -159,7 +165,9 @@ class WebViewFrame implements ArtifactFrame {
       return;
     }
     _gone = true;
-    _finish();
+    if (_finished case final f? when !f.isCompleted) {
+      f.complete();
+    }
     _own = true;
     unawaited(_web.loadHtmlString(_empty).catchError((Object _) {}));
   }

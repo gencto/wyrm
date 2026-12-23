@@ -217,6 +217,14 @@ void main() {
     await expectLater(f.left, completes);
   });
 
+  test('a page that another load replaced has left', () async {
+    final f = frame();
+    await f.load(_page);
+    platform.web.navigation.finished('https://example.com/');
+    await expectLater(f.left, completes);
+    expect(platform.web.shown, [_empty, _page, _empty]);
+  });
+
   test('a page that takes no messages has left', () async {
     final f = frame();
     await f.load(_page);

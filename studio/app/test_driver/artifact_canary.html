@@ -86,7 +86,7 @@ if (window.wyrm && wyrm.subscribe) wyrm.subscribe(root + '/in', (k, v) => { got 
   if (!window.wyrm) return;
   await T('undeclared', () => wyrm.set('wy/canary/storage/other', 1).then(() => 'SET'));
   const {fetch: a, ws, wasm, rtc, store, cookie, popup, data, blob, undeclared} = r;
-  await T('said', () => wyrm.set(root + '/report', JSON.stringify({id, got, fetch: a, ws, wasm, rtc, store, cookie, popup, data, blob, undeclared})).then(() => 'set'));
+  await T('said', () => wyrm.set(root + '/report', JSON.stringify({id, got, seen: document.visibilityState, fetch: a, ws, wasm, rtc, store, cookie, popup, data, blob, undeclared})).then(() => 'set'));
   window.focus(); at('i').focus();
 })();
 </script></body></html>
