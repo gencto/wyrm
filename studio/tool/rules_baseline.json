@@ -22,6 +22,7 @@
     "app/lib/connectors/access_page_connector.dart": 94,
     "app/lib/connectors/artifact_scope_connector.dart": 56,
     "app/lib/connectors/assistant_page_connector.dart": 397,
+    "app/lib/connectors/drafts_page_connector.dart": 111,
     "app/lib/connectors/explorer_page_connector.dart": 308,
     "app/lib/connectors/flow_editor_page_connector.dart": 341,
     "app/lib/connectors/flow_pipeline_connector.dart": 70,

@@ -28,13 +28,14 @@ flowchart LR
     viewsLab["ViewsLabPage · /views-lab"]
     viewRun["ViewRunPage · /view-run"]
     viewEditor["ViewEditorPage · /view-editor/:id"]
+    drafts["DraftsPage · /drafts"]
     frxBack(["◀ back"])
 
     logIn ==>|"⚡ EnterStudioAction (replace)"| studio
     explorer -->|"onTapFlowEditor"| flowEditor
     explorer -->|"onAddAgent"| linkInstall
     links -->|"onAdd"| linkInstall
-    flows -->|"onNew"| flowEditor
+    flows -->|"onDrafts"| drafts
     flows -->|"onEdit"| flowEditor
     assistant -->|"onAddAgent"| linkInstall
     linkInstall -.->|"onClose"| frxBack
@@ -42,6 +43,7 @@ flowchart LR
     flowEditor ==>|"onLogo (navigate)"| explorer
     viewsLab -.->|"onBack"| frxBack
     viewRun -.->|"onBack"| frxBack
+    drafts -.->|"onBack"| flows
 
     classDef frxEntry stroke-dasharray: 5 3
     class logIn,gallery,studio,viewsLab,viewRun,viewEditor frxEntry
@@ -69,3 +71,4 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
 | `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
 | `ViewEditorPage` | `/view-editor/:id` | no | 6 | [viewEditor](viewEditor.md) |
+| `DraftsPage` | `/drafts` | no | 8 | [drafts](drafts.md) |

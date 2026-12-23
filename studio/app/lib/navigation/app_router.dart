@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../connectors/access_page_connector.dart';
 import '../connectors/assistant_page_connector.dart';
+import '../connectors/drafts_page_connector.dart';
 import '../connectors/explorer_page_connector.dart';
 import '../connectors/flow_editor_page_connector.dart';
 import '../connectors/flows_page_connector.dart';
@@ -72,6 +73,7 @@ class AppRouter extends RootStackRouter {
     AutoRoute(page: ViewsLabRoute.page, path: '/views-lab'),
     AutoRoute(page: ViewRunRoute.page, path: '/view-run'),
     AutoRoute(page: ViewEditorRoute.page, path: '/view-editor/:id'),
+    AutoRoute(page: DraftsRoute.page, path: '/drafts'),
   ];
 }
 

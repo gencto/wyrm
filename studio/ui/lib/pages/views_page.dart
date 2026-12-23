@@ -50,7 +50,7 @@ enum ViewStatusTag {
       StatusPillVm(label: label(version), tone: tone);
 }
 
-/// What the inspector of a project starts.
+/// What the inspector of a project starts, and the header's *Drafts*.
 enum ViewsAction {
   open,
   edit,
@@ -76,6 +76,9 @@ enum ViewsAction {
 
   /// *Viewer server…*: this computer's record at the gateway (ADR 0078).
   server,
+
+  /// The inbox of what assistants propose (ADR 0058).
+  drafts,
 }
 
 /// This computer's record at the gateway, as the row *Viewer server…*
@@ -256,6 +259,7 @@ final class ViewsVm extends Equatable {
     this.total = 0,
     this.picked,
     this.share = const ViewsShareVm(),
+    this.drafts = 0,
   });
 
   final ViewsFilterTab filter;
@@ -267,8 +271,19 @@ final class ViewsVm extends Equatable {
   final DateTime now;
   final ViewsShareVm share;
 
+  /// How many drafts of assistants wait (ADR 0058, amendment 2).
+  final int drafts;
+
   @override
-  List<Object?> get props => [filter, projects, total, picked, now, share];
+  List<Object?> get props => [
+    filter,
+    projects,
+    total,
+    picked,
+    now,
+    share,
+    drafts,
+  ];
 }
 
 /// Board *Views · the list* (docs/design/specs/views-builder.md): the
@@ -286,12 +301,13 @@ class ViewsPage extends StatelessWidget {
 
   final ViewsVm vm;
   final VoidCallback onNew;
+
   final ValueChanged<ViewsFilterTab> onFilter;
 
   /// A project picked, by its id.
   final ValueChanged<String> onRow;
 
-  /// An action of the picked project.
+  /// An action of the picked project, or the inbox of drafts.
   final ValueChanged<ViewsAction> onAction;
 
   String _ago(DateTime at) => Formats.ago(at, now: vm.now);
@@ -503,10 +519,20 @@ class ViewsPage extends StatelessWidget {
         PageHeader(
           title: s.viewsTitle,
           subtitle: s.viewsSubtitle,
-          trailing: Button.primary(
-            label: s.viewsNew,
-            icon: AppIcon.uiAdd,
-            onPressed: onNew,
+          trailing: Row(
+            mainAxisSize: .min,
+            spacing: 10,
+            children: [
+              Button.quiet(
+                label: s.draftsOpen(vm.drafts),
+                onPressed: () => onAction(ViewsAction.drafts),
+              ),
+              Button.primary(
+                label: s.viewsNew,
+                icon: AppIcon.uiAdd,
+                onPressed: onNew,
+              ),
+            ],
           ),
         ),
         Gaps.underHeader,
