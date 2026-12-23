@@ -54,13 +54,31 @@ final class ViewDoc {
   bool get isEmpty => messages.isEmpty;
 }
 
+const _create = 'createSurface';
+
 /// The messages of A2UI: a line holds one of them.
-const _kinds = {
-  'createSurface',
+const Set<String> _kinds = {
+  _create,
   'updateComponents',
   'updateDataModel',
   'deleteSurface',
 };
+
+/// One message of a document: its line, its kind (one of [_kinds]) and its
+/// JSON.
+final class _Message {
+  const _Message(this.line, this.kind, this.json);
+
+  final int line;
+  final String kind;
+  final Map<String, Object?> json;
+
+  /// The surface it is for; null when it names none.
+  String? get surface => switch (json[kind]) {
+    {'surfaceId': final String id} => id,
+    _ => null,
+  };
+}
 
 /// Reads [jsonl] (one A2UI message per line), then [refine] on top of it.
 /// A view has one surface, the one that is drawn: a message for another one
@@ -73,7 +91,7 @@ ViewDoc parseViewDoc(
   String refine = '',
   Map<String, String> params = const {},
 }) {
-  final read = <(int, String, Map<String, Object?>)>[];
+  final read = <_Message>[];
   final messages = <JsonMap>[];
   final components = <String, JsonMap>{};
   final faults = <String>[];
@@ -118,25 +136,19 @@ ViewDoc parseViewDoc(
     } else if (kinds.isEmpty || msg[kinds.single] is! Map<String, Object?>) {
       faults.add('Line $n is not an A2UI message.');
     } else {
-      read.add((n, kinds.single, msg));
+      read.add(_Message(n, kinds.single, msg));
     }
   }
 
-  String? surfaceOf(String kind, Map<String, Object?> msg) =>
-      switch (msg[kind]) {
-        {'surfaceId': final String id} => id,
-        _ => null,
-      };
   // The surface created first, or the first one named when none is.
   final surface =
       [
-        for (final (_, kind, msg) in read)
-          if (kind == 'createSurface') ?surfaceOf(kind, msg),
+        for (final m in read)
+          if (m.kind == _create) ?m.surface,
       ].firstOrNull ??
-      [for (final (_, kind, msg) in read) ?surfaceOf(kind, msg)].firstOrNull;
+      [for (final m in read) ?m.surface].firstOrNull;
 
-  for (final (n, kind, msg) in read) {
-    final of = surfaceOf(kind, msg);
+  for (final _Message(line: n, json: msg, surface: of) in read) {
     if (of == null) {
       faults.add('Line $n names no surface.');
       continue;

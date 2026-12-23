@@ -423,6 +423,7 @@ void main() {
             file: 'plan.html',
             title: 'Plan',
             html: bytes,
+            reads: const IListConst([]),
             writes: keys.lock,
           ),
         ]),
