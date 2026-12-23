@@ -3683,7 +3683,7 @@
     "mcpRefusedTooBig": "refused: too big",
     "mcpRefusedStale": "refused: the document had changed",
     "mcpRefusedInvalid": "refused: the arguments do not read",
-    "mcpRefusedBusy": "refused: a dialog, unsaved changes or the page Drafts were open, or it was too much in a minute",
+    "mcpRefusedBusy": "refused: the person was busy in Studio",
     "mcpRefusedFailed": "did not work",
     "mcpSettingTheme": "theme",
     "mcpSettingLanguage": "language",

@@ -4297,7 +4297,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "mcpPortTaken": m317,
     "mcpRefusedBusy": MessageLookupByLibrary.simpleMessage(
-      "відмова: був відкритий діалог, незбережені зміни чи сторінка «Чернетки», або забагато змін за хвилину",
+      "відмова: людина саме працювала в Studio",
     ),
     "mcpRefusedFailed": MessageLookupByLibrary.simpleMessage("не вдалося"),
     "mcpRefusedInvalid": MessageLookupByLibrary.simpleMessage(
