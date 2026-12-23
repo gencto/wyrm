@@ -16,6 +16,7 @@ import '../../view_editor/actions/open_view_editor_action.dart';
 import '../../view_editor/actions/put_view_texts_action.dart';
 import '../../view_editor/actions/save_view_draft_action.dart';
 import 'draft_reads.dart';
+import 'expire_drafts_action.dart';
 import 'keep_drafts_action.dart';
 import 'put_draft_action.dart';
 
@@ -46,6 +47,8 @@ class AcceptDraftAction extends Action
 
   @override
   Future<AppState?> reduce() async {
+    // a draft the inbox keeps no longer is not accepted
+    await dispatchAndWait(ExpireDraftsAction());
     final shown = drafts.shown;
     if (shown == null ||
         state.drafts.guard != null ||

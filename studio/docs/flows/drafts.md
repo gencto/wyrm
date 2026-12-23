@@ -33,6 +33,8 @@ sequenceDiagram
     Note over A2: ReadsDraftBase · SyncsDraft · async
     A2->>ST: copyWith(drafts.base)
     A2->>ST: dispatchSync(_Selected)
+    A2->>ST: dispatchSync(PutDraftAction)
+    A2->>ST: dispatchAndWait(KeepDraftsAction)
 
     User->>UI: onChange
     UI->>VM: onChange()

@@ -7,6 +7,7 @@ import 'package:models/inbox_draft.dart';
 import '../../../wyrm/drafts/apply_draft.dart';
 import '../../../wyrm/drafts/draft_base.dart';
 import '../../../wyrm/drafts/draft_shown.dart';
+import '../../../wyrm/drafts/inbox.dart';
 import '../../../wyrm/views/view_projects.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
@@ -14,11 +15,13 @@ import '../../view_editor/actions/open_view_editor_action.dart';
 import '../../view_editor/actions/put_view_texts_action.dart';
 import '../../view_editor/actions/save_view_draft_action.dart';
 import 'draft_reads.dart';
+import 'expire_drafts_action.dart';
 import 'keep_drafts_action.dart';
 import 'put_draft_action.dart';
 
 /// *Undo* of the accepted draft [id]: the project gets back its texts, its
-/// name and its labels, and the draft waits again. A project the draft made
+/// name and its labels, and the draft waits again (while fewer than
+/// `maxWaitingDrafts` wait; else it is declined). A project the draft made
 /// is removed. Nothing happens when somebody changed since what the draft
 /// had changed ([DraftUndo]).
 class UndoDraftAction extends Action
@@ -29,6 +32,7 @@ class UndoDraftAction extends Action
 
   @override
   Future<AppState?> reduce() async {
+    await dispatchAndWait(ExpireDraftsAction());
     final d = drafts.byId(id, DraftState.accepted);
     final applied = d?.applied;
     if (d == null || applied == null) {
@@ -63,14 +67,22 @@ class UndoDraftAction extends Action
       SaveViewDraftAction(labels: was.labels),
       notify: false,
     );
-    dispatchSync(PutDraftAction(_waiting(d), base: DraftBaseProject(was)));
+    dispatchSync(
+      PutDraftAction(_undone(d, drafts.waiting), base: DraftBaseProject(was)),
+    );
     await dispatchAndWait(KeepDraftsAction({id}), notify: false);
     return null;
   }
 }
 
-InboxDraft _waiting(InboxDraft d) =>
-    d.copyWith(state: DraftState.waiting, applied: null);
+/// [d] after its Undo: it waits again while the inbox has room for it
+/// ([waiting] drafts wait now). With [maxWaitingDrafts] waiting it is
+/// declined instead: the person took it back, and no author gets a place
+/// in the inbox beyond the bound.
+InboxDraft _undone(InboxDraft d, int waiting) => d.copyWith(
+  state: waiting < maxWaitingDrafts ? DraftState.waiting : DraftState.declined,
+  applied: null,
+);
 
 /// The Undo in Studio's store, in the turn of the builder's saves.
 class _UndoStored extends Action with Sequential, ReadsDraftBase {
@@ -111,7 +123,7 @@ class _UndoStored extends Action with Sequential, ReadsDraftBase {
     await waitAllActionTypes([OpenViewEditorAction]);
     dispatchSync(
       PutDraftAction(
-        _waiting(draft),
+        _undone(draft, drafts.waiting),
         base: DraftBaseProject(was),
         projects: projectEntriesOf(list),
       ),

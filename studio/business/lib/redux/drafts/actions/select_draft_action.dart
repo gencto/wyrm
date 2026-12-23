@@ -6,6 +6,7 @@ import '../../common/action.dart';
 import '../models/drafts_state.dart';
 import 'accept_draft_action.dart';
 import 'draft_reads.dart';
+import 'expire_drafts_action.dart';
 import 'guards_drafts.dart';
 import 'keep_drafts_action.dart';
 import 'put_draft_action.dart';
@@ -35,6 +36,7 @@ class SelectDraftAction extends Action with ReadsDraftBase, SyncsDraft {
 
   @override
   Future<AppState?> reduce() async {
+    await dispatchAndWait(ExpireDraftsAction());
     final draft = drafts.pick(id);
     if (draft == null) {
       return null;
