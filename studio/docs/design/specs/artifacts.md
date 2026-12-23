@@ -40,6 +40,7 @@ guard: the page can send any text to the host.
 | the session, the storage, the document around it | a frame of an opaque origin (`sandbox="allow-scripts"`), without the session in it |
 | to load from or send to an address | the policy before its first byte; a frame that loads a second document is stopped |
 | to ask for clicks meant for Studio | while a dialog is open the frame takes no pointer |
+| to get a yes by a press meant for the page: it draws something to press fast where *Write* will stand, and asks between two presses; or it moves *Write* by the length of what it writes | the question of a page (`ConfirmDialog(unasked: true)`) shows *Write* disabled and takes no press on it for 700 ms; a press that began before that is none, and a key held down presses nothing. Its text stands in a box of one height that scrolls, so the buttons are in one place whatever the page sends. Questions a person starts with a press of their own (a native part, a removal) are as they were |
 
 **What is left.** In a browser the policy is not a wall: WebRTC, for one, is not
 covered by it. The names are deleted before the page's code and a file that
