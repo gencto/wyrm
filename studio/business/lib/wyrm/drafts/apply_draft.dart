@@ -243,8 +243,7 @@ DraftResult applyDraft(Draft d, DraftProject? now) {
       null => was?.tags ?? const IListConst([]),
     },
     style: switch (settings?.style) {
-      '' => null,
-      final style? => style,
+      final style? => style.isEmpty ? null : style,
       null => was?.style,
     },
   );
