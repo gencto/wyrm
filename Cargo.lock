@@ -7951,9 +7951,13 @@ version = "0.4.3"
 dependencies = [
  "axum 0.8.9",
  "base64 0.22.1",
+ "bytes",
  "clap",
  "ed25519-dalek",
  "hex",
+ "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
  "rcgen",
  "rmcp",
  "rmcp-macros",

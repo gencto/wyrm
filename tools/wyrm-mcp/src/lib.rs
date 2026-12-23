@@ -9,7 +9,9 @@
 //! exactly that request key (see [`server`]).
 //!
 //! With feature `gateway`, [`gateway::GatewayMcp`] serves the same kind of tools through a
-//! user gateway as one of its users (ADR 0041): the connector of Claude Desktop.
+//! user gateway as one of its users (ADR 0041): the connector of Claude Desktop. With feature
+//! `studio`, [`studio::WithStudio`] adds the tools of the WYRM Studio on this computer
+//! (ADR 0079).
 
 #![forbid(unsafe_code)]
 
@@ -35,5 +37,7 @@ pub mod gw;
 pub mod json;
 pub mod server;
 pub mod spec;
+#[cfg(feature = "studio")]
+pub mod studio;
 
 pub use server::{Options, WyrmMcp};
