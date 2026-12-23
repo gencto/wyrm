@@ -576,6 +576,30 @@ void main() {
       expect(shown().hold, DraftHold.stale);
     });
 
+    test('a flow that has a newer version says so only to its own draft: '
+        'another one picked meanwhile keeps what it changes', () async {
+      final a = wentIn(await take(store, flow(def(7), base: 3)));
+      final b = wentIn(
+        await take(store, flow({...def(7), 'id': 'fresh'}, id: 'fresh')),
+      );
+      await select(a.id);
+      api.invokes['$root/dataflows/tank ▸ history'] = [
+        Value.from([def(1), def(2, version: 4)]),
+      ];
+      final gate = api.hold('$root/dataflows/tank ▸ history');
+      final accepting = accept(a.id);
+      await select(b.id);
+      gate.complete();
+      await accepting;
+      expect(store.state.drafts.selected, b.id);
+      final base = store.state.drafts.base! as DraftBaseFlow;
+      expect((base.version, base.def), (0, null));
+      expect(shown().acceptable, isTrue);
+      // its own draft still learns of it
+      await select(a.id);
+      expect(shown().hold, DraftHold.stale);
+    });
+
     test('its commands and its level are shown; what the engine does not '
         'take is refused', () async {
       final more = {
