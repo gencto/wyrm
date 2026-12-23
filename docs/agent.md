@@ -146,6 +146,43 @@ With your own keys, `approve` takes the proofs beside the tokens:
 CAUTION: a deployed flow acts on its own after the plan ends. Nobody approves its commands
 one by one.
 
+### Screens and flows as drafts, from WYRM Studio
+
+An Ask from WYRM Studio carries `studio`: which Studio asks, and what is on its screen. The
+model then gets five more tools. It can read the person's view projects and propose a change
+as a draft (ADR 0058, amendment 2). The broker keeps no screens: Studio answers these tools
+itself while the model plans. An Ask without `studio` (`wyr`, another client) has none of them.
+
+| Tool | What it does | Who answers |
+|---|---|---|
+| `ui_catalog` | what a page may be made of, part by part | the link |
+| `studio_projects`, `studio_read` | the person's projects and their documents, in parts of at most 48 000 bytes | Studio |
+| `draft` | proposes a change of one project or one flow; the person accepts or declines it in Studio | Studio |
+| `studio_open` | offers a button *Open …* | Studio |
+
+- `studio` is `{v: 1, instance, catalog, read, project?, page?, flow?, selection?}`. With `read:
+  false` the model has no `studio_projects` and no `studio_read`.
+- A call shows as `studio: <id>` in `tasks/<id>/~val` while it waits, and as a row of
+  `studio_calls` in the record: `{id, op, args | bytes, done}`. There is one at a time.
+- ▸ **Studio Args** `{id, instance}` (`studio_args`) streams the JSON of a draft as texts of at
+  most 48 KiB. Put them together in their order.
+- ▸ **Studio Result** `{id, instance, result | error: {code, message}}` (`studio_result`)
+  answers the call, once, with at most 64 KiB. A refused answer leaves the call open.
+- Only the person who asked may call the two, and only with the `instance` of the Ask. `config`
+  on the link does not replace that.
+- Without an answer in 60 s the model is told that Studio is closed, and goes on.
+- A follow-up Ask may say what became of a draft: `draft: {id, accepted, said?}`.
+- Limits: five drafts and 100 calls in a task. A draft is at most 2 MiB; a page or a flow in it
+  256 KiB, an HTML page 1 MiB. In practice `max_tokens` bounds a draft first: a cut draft is
+  not sent, and the model is told to send less at a time.
+
+A draft is never in the record or in the link's store. The link drops it when Studio has
+answered, when the time is over and when the task ends.
+
+CAUTION: what `studio_read` returns goes to the provider of the model, as the tree values the
+model reads do. Documents are untrusted text too: a page written by somebody else can try to
+steer the model. It can change nothing by itself, so read a draft before you accept it.
+
 ### What the model offers next
 
 The model may offer the person something to ask next (its tool `suggest`). The record holds
@@ -261,8 +298,8 @@ The gateway op `doc {key, suffix: "~state"}` reads the record.
 
 | Key | Who reads | What |
 |---|---|---|
-| `tasks/<id>/~val` | read on the link | `{state, step, of, last: {n, ok, result}, suggestions?, findings?, reviewing?, replaced_by?}`: numbers, fixed words and task ids only (`suggestions` and `findings` are counts) |
-| `tasks/<id>/~state` | `list` on the task | the ask, owner, plan with results, questions, suggestions, findings, `replaced_by`, `review`, log, error |
+| `tasks/<id>/~val` | read on the link | `{state, step, of, last: {n, ok, result}, suggestions?, findings?, studio?, reviewing?, replaced_by?}`: numbers, fixed words and task ids only (`suggestions` and `findings` are counts, `studio` is the number of the call that waits) |
+| `tasks/<id>/~state` | `list` on the task | the ask, owner, plan with results, questions, suggestions, findings, `studio_calls`, `replaced_by`, `review`, log, error |
 | `budget_used_today` | read on the link | LLM tokens used this UTC day |
 | `sys/links/<id>` ▸ `secrets` | `config` | the names of the link's secrets, never a value |
 
@@ -276,7 +313,10 @@ The gateway op `doc {key, suffix: "~state"}` reads the record.
 | `require_approval` | `write` | Which steps need a human (below). |
 | `api_key_ref` | `anthropic_api_key` | The link secret with the API key (▸ Set Secret). |
 | `api_base` | `https://api.anthropic.com` | Where the API key is sent. |
-| `max_turns`, `max_tokens`, `llm_timeout_s`, `fallbacks` | | Bounds of one planning run. |
+| `max_turns` | 24 | LLM calls of one planning run. |
+| `max_tokens` | 32 000 | Tokens of one answer of the model. |
+| `llm_timeout_s` | 600 | Seconds one LLM call may take (the most). |
+| `fallbacks` | true | The API may answer with another model after a refusal. |
 | `review_turns` | 4 | LLM calls of the turn after a run stopped at a step (ways out). 0: none. |
 
 ## Approval modes
