@@ -4,6 +4,7 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/redux/flow_editor/actions/write_clipboard_action.dart';
 import 'package:business/redux/view_editor/actions/edit_view_draft_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
+import 'package:business/redux/views/actions/drop_unserved_actions_action.dart';
 import 'package:business/redux/views/actions/open_view_in_browser_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
 import 'package:business/redux/views/actions/remove_view_project_action.dart';
@@ -116,10 +117,7 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
     case .server:
       await showViewerServer(context);
     case .openBrowser:
-      await StoreProvider.dispatchAndWait<AppState>(
-        context,
-        OpenViewInBrowserAction(p.id),
-      );
+      await openViewInBrowser(context, p.id);
     case .copyLink:
       final share = StoreProvider.state<AppState>(context).views.share;
       if (p.published != null && !p.withdrawn) {
@@ -130,6 +128,50 @@ Future<void> runViewsAction(BuildContext context, ViewsAction a) async {
           );
         }
       }
+  }
+}
+
+/// How many of the actions that will not run are named.
+const _unservedNamed = 6;
+
+/// *Open in browser*: opens the project [id] there; when its pages run
+/// actions the browser's session does not serve, names them first and
+/// goes on only if the person says so.
+Future<void> openViewInBrowser(BuildContext context, String id) async {
+  await StoreProvider.dispatchAndWait<AppState>(
+    context,
+    OpenViewInBrowserAction(id),
+  );
+  if (!context.mounted) {
+    return;
+  }
+  final unserved = StoreProvider.state<AppState>(
+    context,
+  ).views.unservedActions;
+  if (unserved.isEmpty) {
+    return;
+  }
+  final more = unserved.length - _unservedNamed;
+  final sure = await ConfirmDialog.ask(
+    context,
+    title: S.current.viewsUnservedTitle,
+    message: S.current.viewsUnservedMessage(
+      [
+        ...unserved.take(_unservedNamed),
+        if (more > 0) S.current.viewsUnservedMore(more),
+      ].join('\n'),
+    ),
+    confirm: S.current.viewsUnservedOpen,
+    cancel: S.current.cancel,
+    danger: false,
+  );
+  if (context.mounted) {
+    await StoreProvider.dispatchAndWait<AppState>(
+      context,
+      sure
+          ? OpenViewInBrowserAction(id, anyway: true)
+          : DropUnservedActionsAction(),
+    );
   }
 }
 
