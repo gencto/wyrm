@@ -1,8 +1,11 @@
 import 'dart:convert';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/view_artifact.dart';
 import 'package:models/view_project_content.dart';
 
+import '../artifacts/artifact_rules.dart';
+import '../decode/artifact_decl.dart';
 import '../decode/view_doc.dart';
 import '../decode/view_project.dart';
 
@@ -51,7 +54,34 @@ ViewerCut viewerCutOf(ViewProjectContent project) {
     project.docs[project.manifest] ?? '',
   ).pages) {
     below.addAll(page.params.values);
+    // An HTML page declares patterns: a session takes nodes and trees, so
+    // each is widened to one; the page's host still holds it to the pattern.
+    void artifact(ViewArtifact a) {
+      for (final p in [...a.reads, if (a.allowWrites) ...a.writes]) {
+        if (artifactPatternFault(p, writes: true) != null) {
+          continue;
+        }
+        final wide = widenedPattern(_filled(p, page.params));
+        wide.endsWith('/**')
+            ? below.add(wide.substring(0, wide.length - '/**'.length))
+            : nodes.add(wide);
+      }
+      commands |= a.allowWrites && a.writes.isNotEmpty;
+      for (final p in a.allowWrites ? a.writes : const <String>[]) {
+        if (_actionPattern.firstMatch(p) case final m?
+            when !servedByCut(m[1]!, m[2]!)) {
+          unserved.add('${m[1]} ${m[2]}');
+        }
+      }
+      unserved.addAll(a.queries.map((q) => '$q get_table'));
+    }
+
+    if (page.artifact case final a?) {
+      artifact(a);
+      continue;
+    }
     final doc = parseViewDoc(project.docs[page.doc] ?? '');
+    artifactsOf(doc).values.forEach(artifact);
     final bound = bindingsOf(doc);
     // `{name}` is a page's parameter: its values are under its own node.
     bool literal(String key) => !page.params.keys.any(
@@ -108,6 +138,9 @@ ViewerCut viewerCutOf(ViewProjectContent project) {
     tooWide: tooWide,
   );
 }
+
+/// A pattern of `writes` that names one action.
+final _actionPattern = RegExp(r'^(.*)/~act/([^/]+)$');
 
 /// The site's `alarm`, `dql` and `scheduler` links: their ids are reserved,
 /// and these actions read or write other keys with the caller's own rights.

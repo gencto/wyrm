@@ -53,6 +53,10 @@ abstract class ViewsState with _$ViewsState {
     /// project whose *May set values* is off, in its preview window).
     @Default(false) bool readOnly,
 
+    /// The site lets HTML pages set values (`artifact_writes`, ADR 0058),
+    /// as the gateway said when the project opened; null: not asked.
+    bool? artifactWrites,
+
     /// A kept project runs inside Studio (*Open* in Views), not in the lab.
     @Default(false) bool running,
 

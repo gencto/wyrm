@@ -159,13 +159,18 @@ abstract class GatewayInfo with _$GatewayInfo {
 
     /// What the gateway serves that a client asks for only when told.
     @Default(GatewayFeatures()) GatewayFeatures features,
+
+    /// The site lets HTML pages of a view set values and run actions
+    /// (`gateway.artifacts.writes`, ADR 0058); a gateway older than the
+    /// switch does not forbid it.
+    @Default(true) bool artifactWrites,
   }) = _GatewayInfo;
 
   /// ADR 0050 decision 10: `site`, `version`, `tls`, `role`, `devices`,
   /// `min_studio` and `up` are required (all came with the endpoint);
   /// `pair`, `ca_fp`, `ca` and `names` are optional, and so are `sign_in`
   /// and `local` (ADR 0060): a gateway older than them has no method and
-  /// local accounts for everyone.
+  /// local accounts for everyone; `artifact_writes` (ADR 0058) too.
   factory GatewayInfo.fromValue(Value v) {
     final m = WireMap.of(v, 'GatewayInfo');
     return GatewayInfo(
@@ -191,6 +196,7 @@ abstract class GatewayInfo with _$GatewayInfo {
               'GatewayInfo.features',
             )
           : const GatewayFeatures(),
+      artifactWrites: m.booleanOr('artifact_writes', true),
     );
   }
 }

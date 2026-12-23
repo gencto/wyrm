@@ -21,6 +21,8 @@ import 'redux/services/agent_tasks/agent_tasks.dart';
 import 'redux/services/agent_tasks/agent_tasks_dispatcher.dart';
 import 'redux/services/answer_cache/answer_cache.dart';
 import 'redux/services/answer_cache/answer_cache_dispatcher.dart';
+import 'redux/services/artifact_bridge/artifact_bridge.dart';
+import 'redux/services/artifact_bridge/artifact_bridge_dispatcher.dart';
 import 'redux/services/connectivity/connectivity.dart';
 import 'redux/services/connectivity/connectivity_dispatcher.dart';
 import 'redux/services/flow_preview/flow_preview.dart';
@@ -278,6 +280,7 @@ class AppDependencies {
     flowWatch.attach(session.api);
     flowPreview.attach(session.api);
     viewBridge.attach(session.api);
+    artifactBridge.attach(session.api);
     // the gateway's `me` stream, when it serves one (ADR 0062)
     rights.attach(
       session.api,
@@ -313,6 +316,7 @@ class AppDependencies {
     flowWatch.detach();
     flowPreview.detach();
     viewBridge.detach();
+    artifactBridge.detach();
     rights.detach();
     await viewerShare.detach();
     // what was kept in memory goes with the session; the record on disk
@@ -443,6 +447,19 @@ class AppDependencies {
   );
 
   /// *Find on this network*: the `_wyrm._tcp` browse (ADR 0050 §2.3).
+  /// The hosts of the HTML pages on screen (ADR 0058).
+  late final artifactBridge = ArtifactBridgeService(
+    listener: ArtifactBridgeDispatcher(store: _store),
+  );
+
+  /// The site lets HTML pages set values and run actions
+  /// (`gateway.artifacts.writes`, ADR 0058 decision 7), read now. False
+  /// when nobody is logged in or the gateway does not answer.
+  Future<bool> artifactWrites() async {
+    final base = _session?.base;
+    return base != null && ((await login.info(base))?.artifactWrites ?? false);
+  }
+
   /// The values, lists and meta of the view on screen in the views lab
   /// (docs/design/specs/genui-views.md).
   late final viewBridge = ViewBridgeService(
@@ -532,6 +549,7 @@ class AppDependencies {
     await flowPreview.start();
     await traffic.start();
     await viewBridge.start();
+    await artifactBridge.start();
     await rights.start();
     await idleLock.start();
     await ssoReturn.start();

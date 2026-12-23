@@ -7,6 +7,8 @@ import 'package:storage/storage.dart';
 
 import '../../common/memo.dart';
 import '../../redux/views/models/views_state.dart';
+import '../decode/artifact_decl.dart';
+import '../decode/view_doc.dart';
 import '../decode/view_project.dart';
 import 'view_now.dart';
 import 'view_project.dart';
@@ -94,6 +96,15 @@ ViewProjectContent? projectContentOf(ViewsState v) {
       return null;
     }
     docs[p.doc] = doc;
+    // The HTML files its parts show: one that is not there is a line of
+    // the Checks tab, not the end of the project.
+    for (final a in artifactsOf(
+      p.artifact == null ? parseViewDoc(doc) : _none,
+    ).values) {
+      if (v.docs[a.file] case final file?) {
+        docs[a.file] = file;
+      }
+    }
   }
   return ViewProjectContent(
     id: project.id.isEmpty ? v.sample.title : project.id,
@@ -102,6 +113,8 @@ ViewProjectContent? projectContentOf(ViewsState v) {
     docs: docs.lock,
   );
 }
+
+final ViewDoc _none = parseViewDoc('');
 
 final _lab = Memo<ViewProjectContent?>();
 

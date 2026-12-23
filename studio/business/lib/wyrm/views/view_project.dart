@@ -1,4 +1,5 @@
 import 'package:models/grant.dart';
+import 'package:models/view_artifact.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm;
 
 import '../keys.dart';
@@ -10,6 +11,7 @@ final class ViewPageDef {
     required this.title,
     required this.doc,
     this.params = const {},
+    this.artifact,
   });
 
   final String id;
@@ -17,8 +19,12 @@ final class ViewPageDef {
   /// May carry a parameter: `Device {device}`.
   final String title;
 
-  /// The file of the page's A2UI document.
+  /// The file of the page: its A2UI document, or the HTML of [artifact].
   final String doc;
+
+  /// The page is an HTML file that fills the content (kind `html`, ADR
+  /// 0058); null: an A2UI page.
+  final ViewArtifact? artifact;
 
   /// Parameter name → the node its value is a child of.
   final Map<String, String> params;
