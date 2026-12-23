@@ -36,8 +36,8 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // CI's macOS runner draws text with slightly different anti-aliasing than
   // a developer's Mac (measured 2026-11-15: at most 0.34 % of the pixels of
   // a golden, macOS 26 runner against macOS 27). `GOLDEN_TOLERANCE` (a
-  // fraction, set only by the `studio-goldens` CI workflow) lets that noise pass
-  // while a broken layout — a missing panel, a moved block — still fails.
+  // fraction, set only by the `studio-goldens` CI workflow) lets that noise
+  // pass while a broken layout — a missing panel, a moved block — still fails.
   // Without it, as on a developer's machine, goldens compare exactly.
   final tolerance = double.tryParse(
     Platform.environment['GOLDEN_TOLERANCE'] ?? '',

@@ -430,6 +430,14 @@ pub(super) fn gateway_audit(ctl: &Control, e: AuditEvent) {
             Status::Ok,
             &format!("user:{user}"),
         ),
+        e => access_audit(ctl, e),
+    }
+}
+
+/// The part of [`gateway_audit`] about company sign-in, access requests and viewer servers.
+fn access_audit(ctl: &Control, e: AuditEvent) {
+    use wyrm_core::Status;
+    match e {
         // company sign-in (ADR 0060): never a secret in these
         AuditEvent::SignInChanged { by, method, change } => {
             ctl.record(&by, AuditOp::SignIn, &method, Status::Ok, change)

@@ -64,7 +64,7 @@ enum CutKeyError {
 
 /// The node of a request key: up to its `~` suffix.
 fn node_of(key: &str) -> &str {
-    key.find("/~").map_or(key, |i| &key[..i])
+    key.split_once("/~").map_or(key, |(node, _)| node)
 }
 
 impl Cut {
@@ -123,8 +123,8 @@ impl Cut {
             if self.trees.contains(at) {
                 return true;
             }
-            match at.rfind('/') {
-                Some(i) => at = &at[..i],
+            match at.rsplit_once('/') {
+                Some((above, _)) => at = above,
                 None => return false,
             }
         }

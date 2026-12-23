@@ -59,6 +59,10 @@ void main() {
         'disable user ivan',
         'enable user ivan',
         'remove device',
+        'register viewer server ivan',
+        'enable viewer server ivan',
+        'disable viewer server ivan',
+        'remove viewer server ivan',
       ],
     );
   });
