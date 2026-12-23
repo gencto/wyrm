@@ -367,6 +367,16 @@ void main() {
       expect(store.state.views.docs['plan.html'], _html);
     });
 
+    test('a text without one stays as it is, to the last line end', () {
+      for (final text in ['{"a": 1}\n', '{"a": 1}\r\n\n{ "b":2}', '', 'x\n']) {
+        expect(withoutPermissions(text), text);
+      }
+      expect(
+        withoutPermissions('{"pages":[{"allowWrites":"x"}]}\r\n{"a": 1}\n'),
+        '{"pages":[{}]}\r\n{"a": 1}\n',
+      );
+    });
+
     test('pasted alone', () {
       final store = fakeStore()
         ..dispatchSync(SetViewSourceAction(_doc([part])));

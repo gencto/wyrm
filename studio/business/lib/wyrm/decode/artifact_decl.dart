@@ -57,11 +57,13 @@ String withoutPermissions(String text) {
   if (_withoutPermission(text) case final whole?) {
     return whole;
   }
-  return [
-    for (final line in const LineSplitter().convert(text))
-      _withoutPermission(line) ?? line,
-  ].join('\n');
+  return text.replaceAllMapped(
+    _line,
+    (m) => _withoutPermission(m[0]!) ?? m[0]!,
+  );
 }
+
+final _line = RegExp(r'[^\r\n]+');
 
 /// The JSON object [text] without the permissions of the pages or the
 /// components it lists; null when it holds none, or is no JSON object.
