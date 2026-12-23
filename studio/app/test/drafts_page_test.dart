@@ -300,6 +300,16 @@ void main() {
               ['level.out', 'valve.in'],
             ],
             'policy': {'x': 1},
+            'blocks': {
+              'limit': {
+                'inputs': <Object>[],
+                'outputs': <Object>[],
+                'nodes': {
+                  's': {'type': 'scale'},
+                },
+                'edges': <Object>[],
+              },
+            },
           },
         },
       ]),
@@ -312,6 +322,8 @@ void main() {
     expect(find.text('The most the dataflow may do: write'), findsOneWidget);
     expect(find.text('2 parts added'), findsOneWidget);
     expect(find.text('Other fields change'), findsOneWidget);
+    expect(find.text('Custom blocks added'), findsOneWidget);
+    expect(find.text('limit'), findsOneWidget);
     expect(shown(t).effects.fields, contains('policy'));
     expect(find.textContaining('only after you press Deploy'), findsOneWidget);
     expect(shown(t).head.acceptable, isTrue);

@@ -120,7 +120,7 @@ class TakeDraftAction extends Action with ReadsDraftBase {
       );
       return;
     }
-    final FlowProposal proposal;
+    final DraftFlowDef proposal;
     switch (flowProposalOf(c, base)) {
       case Valid(:final value):
         proposal = value;
@@ -171,7 +171,7 @@ class TakeDraftAction extends Action with ReadsDraftBase {
   }
 
   /// What the engine says of the flow; null when it takes it.
-  Future<DraftFault?> _validate(String root, FlowProposal p) async {
+  Future<DraftFault?> _validate(String root, DraftFlowDef p) async {
     String? no;
     try {
       final rows = await deps.wyrm

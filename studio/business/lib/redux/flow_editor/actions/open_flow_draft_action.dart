@@ -60,7 +60,7 @@ class OpenFlowDraftAction extends Action {
       for (final t in typesWithBlocks(types, read.draft)) t.type: t,
     }, placed: read.placed.unlock).copyWith(version: version);
     final proposal = flowProposalOf(change, base);
-    if (proposal is! Valid<FlowProposal>) {
+    if (proposal is! Valid<DraftFlowDef>) {
       return null; // refused when it came in
     }
     final deployed = switch (newestFlowOf(id, history)) {
