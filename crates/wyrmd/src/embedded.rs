@@ -30,11 +30,6 @@ where
 /// broker; the lines are nodes that load as `Failed` while the link runs ([`check_links`]).
 type Checked = Result<Vec<String>, LinkError>;
 
-/// The check of a link whose params are right or refused.
-fn whole<T>(r: Result<T, LinkError>) -> Checked {
-    r.map(|_| Vec::new())
-}
-
 /// How a portable app's params are checked before a start: the host's keys (`net`,
 /// `store_mb`, …); the app checks its own in `start`.
 #[cfg(any(
@@ -47,7 +42,7 @@ fn whole<T>(r: Result<T, LinkError>) -> Checked {
     feature = "uplink-homeassistant"
 ))]
 fn portable(params: &Value) -> Checked {
-    whole(wyrm_link_portable::PortableConfig::from_params(params))
+    wyrm_link_portable::PortableConfig::from_params(params).map(|_| Vec::new())
 }
 
 /// The drivers compiled into this binary, one row each: the cargo feature that brings it,
@@ -109,7 +104,7 @@ macro_rules! builtin {
 
 builtin! {
     "mock" "mock" => wyrm_link_mock::Mock,
-        |p| whole(wyrm_link_mock::MockConfig::from_params(p));
+        |p| wyrm_link_mock::MockConfig::from_params(p).map(|_| Vec::new());
     "mock" "mockdev" => Framework<wyrm_link_mock::df::MockDev>, Framework::<wyrm_link_mock::df::MockDev>::check_tree;
     "modbus" "modbus" => wyrm_link_modbus::Modbus, wyrm_link_modbus::Modbus::check_tree;
     "mqtt" "mqtt" => wyrm_link_mqtt::Mqtt, wyrm_link_mqtt::Mqtt::check_tree;
@@ -130,15 +125,15 @@ builtin! {
     "opcua" "opcua" => wyrm_link_opcua::Opcua, wyrm_link_opcua::Opcua::check_tree;
     "prometheus" "prometheus" => wyrm_link_prometheus::Prometheus, wyrm_link_prometheus::Prometheus::check_tree;
     "s3" "s3" => wyrm_link_s3::S3,
-        |p| whole(wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>(p));
+        |p| wyrm_filestore::store::validate::<wyrm_link_s3::S3Store>(p).map(|_| Vec::new());
     "gdrive" "gdrive" => wyrm_link_gdrive::GDrive,
-        |p| whole(wyrm_filestore::store::validate::<wyrm_link_gdrive::GDriveStore>(p));
+        |p| wyrm_filestore::store::validate::<wyrm_link_gdrive::GDriveStore>(p).map(|_| Vec::new());
     "webdav" "webdav" => wyrm_link_webdav::WebDav,
-        |p| whole(wyrm_filestore::store::validate::<wyrm_link_webdav::WebDavStore>(p));
+        |p| wyrm_filestore::store::validate::<wyrm_link_webdav::WebDavStore>(p).map(|_| Vec::new());
     "localfs" "localfs" => wyrm_link_localfs::LocalFs,
-        |p| whole(wyrm_filestore::store::validate::<wyrm_link_localfs::LocalStore>(p));
+        |p| wyrm_filestore::store::validate::<wyrm_link_localfs::LocalStore>(p).map(|_| Vec::new());
     "agent" "agent" => wyrm_link_agent::Agent,
-        |p| whole(wyrm_link_agent::AgentConfig::from_params(p));
+        |p| wyrm_link_agent::AgentConfig::from_params(p).map(|_| Vec::new());
     // the portable example on the native adapter (ADR 0023); the app validates its own
     // params in `start`
     "portable-echo" "portable-echo" => wyrm_link_portable::Portable<wyrm_example_portable::Echo>,

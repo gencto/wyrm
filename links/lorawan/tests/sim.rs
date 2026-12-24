@@ -643,7 +643,11 @@ async fn a_wrong_password_fails_the_connection() {
         matches!(&err, Some(Value::Str(e)) if e.contains("connect")),
         "{err:?}"
     );
-    assert_eq!(state(&h, "c1/d1").as_deref(), Some("stopped_by_parent"));
+    // the device's state follows its connection's
+    wait("the device is stopped by its parent", || {
+        state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
+    })
+    .await;
     h.stop().await;
 }
 
