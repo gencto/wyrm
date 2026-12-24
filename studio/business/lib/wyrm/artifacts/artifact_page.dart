@@ -196,6 +196,11 @@ const artifactScript = r'''
     gone(navigator, name);
   }
   lock(W, 'open', never('window.open'));
+  // A default policy of Trusted Types rewrites a text after the checks of
+  // (2) read it, once a policy the page adds asks for one: a page has none.
+  gone(W, 'trustedTypes');
+  if (W.TrustedTypePolicyFactory) lock(W.TrustedTypePolicyFactory.prototype, 'createPolicy', never('trustedTypes.createPolicy'));
+  gone(W, 'TrustedTypePolicyFactory');
 
   // 2. No frame inside the page. A frame of the page's own has a window
   // with every name of (1) in it again, and the policy lets an empty one
@@ -311,7 +316,7 @@ const artifactScript = r'''
   for (const type of ['Node', 'Element', 'Document', 'DocumentFragment', 'CharacterData', 'DocumentType', 'Range']) {
     for (const name of [
       'appendChild', 'insertBefore', 'replaceChild', 'append', 'prepend', 'replaceChildren', 'moveBefore', 'before', 'after',
-      'replaceWith', 'insertAdjacentElement', 'insertNode', 'surroundContents',
+      'replaceWith', 'insertAdjacentElement', 'insertNode',
     ]) {
       wrap(protoOf(type), name, nodes);
     }
@@ -348,6 +353,17 @@ const artifactScript = r'''
   };
   wrap(protoOf('Document'), 'createElement', made(0));
   wrap(protoOf('Document'), 'createElementNS', made(1));
+  // a document made with its first element is a call that makes one
+  wrap(protoOf('DOMImplementation'), 'createDocument', made(1));
+  // a range puts what it holds into the node it is given: a frame of a
+  // tree nobody put together here would come in inside a node that has none
+  const cloned = uncurry(Range.prototype.cloneContents);
+  wrap(protoOf('Range'), 'surroundContents', (native) => nodes(function (...args) {
+    let inside = true;
+    try { inside = holds(cloned(this)); } catch (_) {}
+    if (inside) throw noFrame();
+    return apply(native, this, args);
+  }));
   // the other places a node goes in by
   for (const name of ['caption', 'tHead', 'tFoot']) wrapSetter(protoOf('HTMLTableElement'), name, nodes);
   wrapSetter(protoOf('Document'), 'body', nodes);

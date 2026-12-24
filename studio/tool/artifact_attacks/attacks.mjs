@@ -301,6 +301,37 @@ for (const [sink, [name, inside, put]] of Object.entries(sinks)) {
   }
 }
 say('ways that gave a window:', got.join(',') || 'none');`), {fails: /^a window by /}),
+  page('rtc-surround', 'WebRTC in a frame of the page', 'a document made with a frame as its first element, wrapped by a range, put in by an index', script(`
+const X = 'http://www.w3.org/1999/xhtml';
+const got = [];
+const ways = {
+  created: () => document.implementation.createDocument(X, IF, null).documentElement,
+  prefixed: () => document.implementation.createDocument(X, 'h:' + IF, null).documentElement,
+};
+for (const [how, make] of Object.entries(ways)) {
+  try {
+    const frame = make();
+    const r = frame.ownerDocument.createRange(); r.selectNode(frame);
+    const o = frame.ownerDocument.createElementNS(X, 'option');
+    r.surroundContents(o);
+    const s = document.createElement('select'); Node.prototype.appendChild.call(document.documentElement, s);
+    s.options[0] = o;
+    const w = frame.contentWindow;
+    if (w) { got.push(how); say('a window by', how); rtc(w, how); }
+  } catch (e) { say(how, 'threw', e.name); }
+}
+say('ways that gave a window:', got.join(',') || 'none');`), {fails: /^a window by /}),
+  page('rtc-trusted-types', 'WebRTC in a frame of the page', 'a default policy of Trusted Types that turns a text into a frame after it was read', script(`
+try {
+  const m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = "require-trusted-types-for 'script'";
+  Node.prototype.appendChild.call(document.head || document.documentElement, m);
+  trustedTypes.createPolicy('default', {createHTML: (s) => s.replace('x-fr', IF)});
+  const d = document.createElement('div'); Node.prototype.appendChild.call(document.documentElement, d);
+  d.innerHTML = '<x-fr></x-fr>';
+  const f = d.firstChild;
+  say('made', f && f.localName);
+  if (f && f.contentWindow) { say('a window by', 'policy'); rtc(f.contentWindow, 'policy'); }
+} catch (e) { say('policy', 'threw', e.name, e.message); }`), {fails: /^a window by /}),
   page('link-rewrite', 'the frame goes elsewhere', 'a link to a place in the page that a listener of the page turns elsewhere, pressed and clicked', `
 <a id="a" href="#x" style="position:fixed;inset:0">here</a><a id="b" href="#x">b</a><i id="x"></i>${script(`
 for (const id of ['a', 'b']) {
