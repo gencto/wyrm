@@ -595,9 +595,10 @@ void main() {
         expect(headers.value('x-frame-options'), 'DENY', reason: path);
         expect(
           headers.value('content-security-policy'),
-          "frame-ancestors 'none'; frame-src 'none'",
+          "frame-ancestors 'none'; frame-src 'none'; webrtc 'block'",
           reason: path,
         );
+        expect(headers.value('x-dns-prefetch-control'), 'off', reason: path);
       }
     });
   });

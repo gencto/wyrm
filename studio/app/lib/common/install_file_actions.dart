@@ -7,6 +7,7 @@ import 'package:business/redux/link_install/actions/continue_install_action.dart
 import 'package:business/redux/link_install/actions/set_source_action.dart';
 import 'package:business/redux/link_install/actions/set_step_action.dart';
 import 'package:business/redux/view_editor/actions/import_view_page_action.dart';
+import 'package:business/wyrm/artifacts/artifact_addresses.dart';
 import 'package:models/install_path.dart';
 import 'package:models/install_source.dart';
 import 'package:models/install_step.dart';
@@ -171,6 +172,11 @@ class PickLinkBackupAction extends Action {
 /// *+ HTML file…* of the views builder (ADR 0058): an HTML file is picked
 /// and taken into the draft. Nothing when the user leaves the dialog.
 class PickViewPageFileAction extends Action {
+  PickViewPageFileAction({required this.trusts});
+
+  /// Asks the person whether they trust the page (ADR 0058, amendment 5).
+  final PageTrustAsk trusts;
+
   @override
   Future<AppState?> reduce() async {
     final f = await pickFile(extensions: const ['html', 'htm']);
@@ -179,7 +185,12 @@ class PickViewPageFileAction extends Action {
     }
     try {
       await dispatchAndWait(
-        ImportViewPageAction(name: f.name, size: f.size, read: f.read),
+        ImportViewPageAction(
+          name: f.name,
+          size: f.size,
+          read: f.read,
+          trusts: trusts,
+        ),
       );
     } finally {
       await f.close();

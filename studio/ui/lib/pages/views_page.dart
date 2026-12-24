@@ -177,6 +177,7 @@ final class ViewProjectRowVm extends Equatable {
     required this.name,
     required this.status,
     required this.changed,
+    required this.artifactsInBrowser,
     this.version,
     this.description = '',
     this.tags = const [],
@@ -187,7 +188,6 @@ final class ViewProjectRowVm extends Equatable {
     this.style,
     this.versions = const [],
     this.writes = false,
-    this.artifactsInBrowser = false,
     this.link,
   });
 

@@ -122,6 +122,52 @@ void main() {
     ),
   );
 
+  test('an HTML file is taken into a project only after the person said '
+      'that they trust it', () async {
+    // ADR 0058, amendment 5
+    final s = session();
+    final store = fakeStore(
+      login: FakeLogin(session: s),
+      settings: InMemoryKeyValueStorage(),
+    );
+    await depsOf(store).attach(s);
+    await store.dispatchAndWait(
+      CreateViewProjectAction(
+        const ViewProjectMeta(title: 'North plant'),
+        template: ViewProjectTemplate.demoPlant,
+        bundle: SampleBundle(),
+      ),
+    );
+    await store.dispatchAndWait(OpenViewEditorAction(_id));
+    final before = store.state.viewEditor.docs;
+    final html = utf8.encode(
+      '<!doctype html><a href="https://docs.example.com/plan">plan</a>',
+    );
+    final asked = <(String, List<String>)>[];
+    Future<void> pick({required bool yes}) => store.dispatchAndWait(
+      ImportViewPageAction(
+        name: 'Plan.HTML',
+        size: html.length,
+        read: (_, _) async => html,
+        trusts: (file, found) async {
+          // nothing is in place while the person is asked
+          expect(store.state.viewEditor.docs, before);
+          asked.add((file, found.shown.unlock));
+          return yes;
+        },
+      ),
+    );
+
+    await pick(yes: false);
+    expect(asked.single.$1, 'plan.html');
+    expect(asked.single.$2, ['docs.example.com']);
+    expect(store.state.viewEditor.docs, before);
+
+    await pick(yes: true);
+    expect(asked, hasLength(2));
+    expect(store.state.viewEditor.docs.keys, contains('plan.html'));
+  });
+
   /// Studio with a kept project of an HTML page, its switch at [allowed].
   Future<Store<AppState>> studio({required bool allowed}) async {
     final s = session();
@@ -144,13 +190,19 @@ void main() {
         name: 'plan.html',
         size: html.length,
         read: (_, _) async => html,
+        trusts: (_, _) async => true,
       ),
     );
-    if (allowed) {
+    // a project has it on unless its person turned it off
+    expect(store.state.views.projects.single.artifactsInBrowser, isTrue);
+    if (!allowed) {
       await store.dispatchAndWait(
         SetViewProjectMetaAction(
           _id,
-          const ViewProjectMeta(title: 'North plant', artifactsInBrowser: true),
+          const ViewProjectMeta(
+            title: 'North plant',
+            artifactsInBrowser: false,
+          ),
         ),
       );
     }

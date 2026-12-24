@@ -22,6 +22,7 @@ import 'package:models/draft_state.dart';
 import 'package:models/view_project_meta.dart';
 import 'package:storage/storage.dart';
 import 'package:ui/artifacts/artifact_pane.dart';
+import 'package:ui/overlays/confirm_dialog.dart';
 import 'package:ui/pages/drafts_page.dart';
 import 'package:ui/theme/common.dart';
 import 'package:ui/views/catalog/wyrm_catalog.dart';
@@ -383,6 +384,99 @@ void main() {
     expect(shown(t).effects.fields, contains('policy'));
     expect(find.textContaining('only after you press Deploy'), findsOneWidget);
     expect(shown(t).head.acceptable, isTrue);
+    await leave(t);
+  });
+
+  testWidgets('Accept of a draft with an HTML page asks whether the person '
+      'trusts it; Cancel puts nothing in place', (t) async {
+    // ADR 0058, amendment 5
+    await start(t);
+    final id = await taken(
+      t,
+      draftJson([
+        {
+          'kind': 'artifact',
+          'file': 'plan.html',
+          'base': null,
+          'title': 'Plan',
+          'html': [
+            '<h1>Plan</h1><img src="https://pictures.example.com/a.png">',
+            '<script>const u = "ht" + "tps:" + "//built." + "example";',
+            '</script>',
+          ].join(),
+          'reads': <String>[],
+        },
+      ]),
+    );
+    await open(t);
+    DraftState state() =>
+        store.state.drafts.inbox.firstWhere((d) => d.id == id).state;
+    Future<bool> kept() async => (await t.runAsync(
+      () async => (await ViewProjects(settings).read('pump-station'))!,
+    ))!.docs.containsKey('plan.html');
+
+    await t.tap(find.text('Accept'));
+    await settle(t);
+    expect(find.text('Trust this HTML page?'), findsOneWidget);
+    expect(find.textContaining('code that a model wrote'), findsOneWidget);
+    expect(find.textContaining('nobody can change it afterwards'), findsOne);
+    expect(find.textContaining('could send what the page reads'), findsOne);
+    expect(find.text('pictures.example.com'), findsOneWidget);
+    // what the code puts together is not listed, and the dialog says so
+    expect(
+      find.descendant(
+        of: find.byType(ConfirmDialog),
+        matching: find.textContaining('built.'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('can also build an address that this search'),
+      findsOneWidget,
+    );
+    // nothing is in place while it asks
+    expect(state(), DraftState.waiting);
+    await t.tap(find.text('Cancel'));
+    await settle(t);
+    expect(find.text('Trust this HTML page?'), findsNothing);
+    expect(state(), DraftState.waiting);
+    expect(await kept(), isFalse);
+
+    // the yes takes no press at first: a press on its way is no yes
+    await t.tap(find.text('Accept'));
+    await t.pump();
+    await t.tap(find.text('I trust it'));
+    await settle(t);
+    expect(state(), DraftState.waiting);
+    expect(find.text('Trust this HTML page?'), findsOneWidget);
+    await t.pump(ConfirmDialog.settle);
+    await t.tap(find.text('I trust it'));
+    await settle(t);
+    expect(state(), DraftState.accepted);
+    expect(await kept(), isTrue);
+    await leave(t);
+  });
+
+  testWidgets('a draft without an HTML page asks nothing of the kind', (
+    t,
+  ) async {
+    await start(t);
+    final base = await t.runAsync(() async {
+      final p = await ViewProjects(settings).read('pump-station');
+      return documentHash(p!.docs['overview.a2ui.jsonl']!);
+    });
+    final id = await taken(
+      t,
+      draftJson([pageChange('Hello pumps', base: base)]),
+    );
+    await open(t);
+    await t.tap(find.text('Accept'));
+    await settle(t);
+    expect(find.text('Trust this HTML page?'), findsNothing);
+    expect(
+      store.state.drafts.inbox.firstWhere((d) => d.id == id).state,
+      DraftState.accepted,
+    );
     await leave(t);
   });
 

@@ -35,7 +35,7 @@ final class NewViewVm extends Equatable {
     this.groups = const [],
     this.legacyRoles = const [],
     this.writes = false,
-    this.artifactsInBrowser = false,
+    this.artifactsInBrowser,
   });
 
   final String name;
@@ -55,7 +55,7 @@ final class NewViewVm extends Equatable {
   final bool writes;
 
   /// Its HTML pages are drawn in a browser too; off: only in Studio.
-  final bool artifactsInBrowser;
+  final bool? artifactsInBrowser;
 
   @override
   List<Object?> get props => [
@@ -123,7 +123,8 @@ class _NewViewDialogState extends State<NewViewDialog> {
     text: widget.editing?.groups.join(', '),
   );
   late bool _writes = widget.editing?.writes ?? false;
-  late bool _artifacts = widget.editing?.artifactsInBrowser ?? false;
+  // null for a new view, which shows no switch: the app decides
+  late bool? _artifacts = widget.editing?.artifactsInBrowser;
   ViewTemplateChoice _template = .empty;
 
   bool get _new => widget.editing == null;
@@ -283,7 +284,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
                   title: s.viewsArtifactsInBrowser,
                   description: s.viewsArtifactsInBrowserNote,
                   vm: FieldVm(
-                    value: _artifacts,
+                    value: _artifacts ?? false,
                     onChanged: (on) => setState(() => _artifacts = on),
                   ),
                 ),

@@ -1,0 +1,13 @@
+{
+  "name": "wyrm-artifact-attacks",
+  "private": true,
+  "type": "module",
+  "description": "Pages that try to get out of the frame of an HTML page of a view, run in real browsers (ADR 0058)",
+  "scripts": {
+    "browsers": "PLAYWRIGHT_BROWSERS_PATH=.browsers playwright install firefox webkit",
+    "attack": "node run.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

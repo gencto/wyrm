@@ -40,7 +40,11 @@ List<ViewCheck> checkArtifact(
       case .webRtc:
         line(.bad, '`${a.file}` names `RTCPeerConnection`: it is not drawn.');
       case .frame:
-        line(.bad, '`${a.file}` holds a frame: it is not drawn.');
+        line(
+          .bad,
+          '`${a.file}` holds a frame or a `link` element, or declares a '
+          'shadow tree: it is not drawn.',
+        );
       case null:
         line(.ok, '`${a.file}` runs in a frame of its own.');
     }

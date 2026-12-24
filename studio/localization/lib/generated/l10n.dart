@@ -28010,11 +28010,101 @@ class S {
     );
   }
 
-  /// `Off: the view's HTML pages open only in Studio on a computer. On: they open in the viewer too. In a browser, code in such a page could send what it reads to another computer. Switch it on only for pages you trust.`
+  /// `On: the view's HTML pages open in the viewer too. Off: only in Studio on a computer. In a browser the code of a page could send what the page reads to another computer (in Chrome: by a name that it looks up). Turn this off for pages you do not trust.`
   String get viewsArtifactsInBrowserNote {
     return Intl.message(
-      'Off: the view\'s HTML pages open only in Studio on a computer. On: they open in the viewer too. In a browser, code in such a page could send what it reads to another computer. Switch it on only for pages you trust.',
+      'On: the view\'s HTML pages open in the viewer too. Off: only in Studio on a computer. In a browser the code of a page could send what the page reads to another computer (in Chrome: by a name that it looks up). Turn this off for pages you do not trust.',
       name: 'viewsArtifactsInBrowserNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Trust this HTML page?`
+  String get pageTrustTitle {
+    return Intl.message(
+      'Trust this HTML page?',
+      name: 'pageTrustTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{files} is code that a model wrote. Studio keeps its own copy, and nobody can change it afterwards without a new draft. In Studio on a computer the page has no network. {inBrowser}`
+  String pageTrustDraft(Object files, Object inBrowser) {
+    return Intl.message(
+      '$files is code that a model wrote. Studio keeps its own copy, and nobody can change it afterwards without a new draft. In Studio on a computer the page has no network. $inBrowser',
+      name: 'pageTrustDraft',
+      desc: '',
+      args: [files, inBrowser],
+    );
+  }
+
+  /// `{files} is code. Studio keeps its own copy, and nobody can change it afterwards without a new import or a draft. In Studio on a computer the page has no network. {inBrowser}`
+  String pageTrustFile(Object files, Object inBrowser) {
+    return Intl.message(
+      '$files is code. Studio keeps its own copy, and nobody can change it afterwards without a new import or a draft. In Studio on a computer the page has no network. $inBrowser',
+      name: 'pageTrustFile',
+      desc: '',
+      args: [files, inBrowser],
+    );
+  }
+
+  /// `In a browser the code of a page could send what the page reads to another computer (in Chrome: by a name that it looks up).`
+  String get pageTrustInBrowser {
+    return Intl.message(
+      'In a browser the code of a page could send what the page reads to another computer (in Chrome: by a name that it looks up).',
+      name: 'pageTrustInBrowser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Addresses that a plain search found in the page:`
+  String get pageTrustFound {
+    return Intl.message(
+      'Addresses that a plain search found in the page:',
+      name: 'pageTrustFound',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A plain search found no address in the page.`
+  String get pageTrustNone {
+    return Intl.message(
+      'A plain search found no address in the page.',
+      name: 'pageTrustNone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `and {count} more`
+  String pageTrustMore(Object count) {
+    return Intl.message(
+      'and $count more',
+      name: 'pageTrustMore',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Code can also build an address that this search does not see. Confirm only if you trust where the page came from.`
+  String get pageTrustAfter {
+    return Intl.message(
+      'Code can also build an address that this search does not see. Confirm only if you trust where the page came from.',
+      name: 'pageTrustAfter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `I trust it`
+  String get pageTrustConfirm {
+    return Intl.message(
+      'I trust it',
+      name: 'pageTrustConfirm',
       desc: '',
       args: [],
     );
@@ -28190,10 +28280,10 @@ class S {
     );
   }
 
-  /// `The file names RTCPeerConnection or holds a frame. Such a page is not drawn.`
+  /// `The file names RTCPeerConnection, holds a frame or a link element, or declares a shadow tree (shadowrootmode). Such a page is not drawn.`
   String get errPageForbidden {
     return Intl.message(
-      'The file names RTCPeerConnection or holds a frame. Such a page is not drawn.',
+      'The file names RTCPeerConnection, holds a frame or a link element, or declares a shadow tree (shadowrootmode). Such a page is not drawn.',
       name: 'errPageForbidden',
       desc: '',
       args: [],

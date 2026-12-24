@@ -403,7 +403,10 @@ void main() {
     );
     expect(
       faults(d('<iframe></iframe>', [a]), now([a])),
-      contains('bad `plan.html` holds a frame: it is not drawn.'),
+      contains(
+        'bad `plan.html` holds a frame or a `link` element, or declares a '
+        'shadow tree: it is not drawn.',
+      ),
     );
   });
 

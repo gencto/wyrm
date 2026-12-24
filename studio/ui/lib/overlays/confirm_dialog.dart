@@ -20,6 +20,11 @@ import '../theme/typography.dart';
 /// presses nothing, and the message has a box of one height, so that the
 /// buttons stand in one place whatever the text is. A press that was meant
 /// for what lay under the dialog can then not be a yes.
+///
+/// [lines] are things found for the person to read (the addresses in an
+/// HTML page), shown under the message one per line, and [after] is what
+/// is said under them. The lines scroll in a box of one height; the
+/// message and [after] are Studio's own words and stand outside it.
 class ConfirmDialog extends StatefulWidget {
   const ConfirmDialog({
     required this.title,
@@ -28,6 +33,8 @@ class ConfirmDialog extends StatefulWidget {
     required this.cancel,
     this.danger = true,
     this.unasked = false,
+    this.lines = const [],
+    this.after,
     super.key,
   });
 
@@ -39,6 +46,13 @@ class ConfirmDialog extends StatefulWidget {
 
   /// The person did not start the question themselves.
   final bool unasked;
+
+  /// What was found, one per line; text of another author, made visible
+  /// by the caller.
+  final List<String> lines;
+
+  /// What is said under [lines].
+  final String? after;
 
   /// How long the confirm button of an [unasked] question takes no press:
   /// longer than it takes to see that a dialog came up and to stop a press
@@ -54,6 +68,8 @@ class ConfirmDialog extends StatefulWidget {
     required String cancel,
     bool danger = true,
     bool unasked = false,
+    List<String> lines = const [],
+    String? after,
   }) async =>
       await showDialog<bool>(
         context: context,
@@ -64,6 +80,8 @@ class ConfirmDialog extends StatefulWidget {
           cancel: cancel,
           danger: danger,
           unasked: unasked,
+          lines: lines,
+          after: after,
         ),
       ) ??
       false;
@@ -108,10 +126,36 @@ class _ConfirmDialogState extends State<ConfirmDialog> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final onConfirm = _armed ? () => Navigator.of(context).pop(true) : null;
-    final message = Text(
-      widget.message,
-      style: TextStyle(fontSize: FontSizes.lg, color: c.text2),
-    );
+    final said = TextStyle(fontSize: FontSizes.lg, color: c.text2);
+    final message = Text(widget.message, style: said);
+    // What was found is another author's text: it scrolls in a box of one
+    // height, and what Studio says stands outside it, all in view.
+    final found = widget.lines.isEmpty
+        ? null
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.ground2,
+              borderRadius: Radii.panel,
+            ),
+            child: SizedBox(
+              height: AppSizes.unaskedMessage,
+              child: Scrollbar(
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  primary: true,
+                  padding: Insets.sm,
+                  child: Column(
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      for (final line in widget.lines)
+                        Text(line, style: mono(color: c.text1)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+    final long = found != null || widget.after != null;
     return Dialog(
       backgroundColor: c.ground1,
       shape: RoundedRectangleBorder(
@@ -135,7 +179,11 @@ class _ConfirmDialogState extends State<ConfirmDialog> {
                   widget.title,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
-                if (widget.unasked)
+                if (long) ...[
+                  message,
+                  ?found,
+                  if (widget.after case final after?) Text(after, style: said),
+                ] else if (widget.unasked)
                   // All of it can be read; none of it moves a button.
                   SizedBox(
                     height: AppSizes.unaskedMessage,

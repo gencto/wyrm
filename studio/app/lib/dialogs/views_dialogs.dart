@@ -35,6 +35,7 @@ import '../mappers/view_project_mappers.dart';
 import '../navigation/app_router.dart';
 import '../navigation/go_action.dart';
 import '../navigation/view_project_actions.dart';
+import 'draft_dialogs.dart';
 import 'viewer_server_dialogs.dart';
 
 // The dialogs Views opens over [BuildContext] (studio-rules §4: a connector
@@ -64,7 +65,8 @@ Future<void> newView(BuildContext context) async {
           description: asked.description,
           groups: asked.groups.lock,
           writes: asked.writes,
-          artifactsInBrowser: asked.artifactsInBrowser,
+          artifactsInBrowser:
+              asked.artifactsInBrowser ?? artifactsInBrowserDefault,
         ),
         template: asked.template.domain,
       ),
@@ -220,7 +222,16 @@ Future<void> addViewPage(BuildContext context, EditorPageKind kind) async {
   if (kind == .html) {
     await StoreProvider.dispatchAndWait<AppState>(
       context,
-      PickViewPageFileAction(),
+      PickViewPageFileAction(
+        trusts: (file, found) async =>
+            context.mounted &&
+            await askPageTrust(
+              context,
+              files: [file],
+              found: found,
+              model: false,
+            ),
+      ),
     );
     return;
   }
@@ -353,7 +364,7 @@ Future<void> editViewDetails(BuildContext context) async {
           style: p.style,
           groups: asked.groups.lock,
           writes: asked.writes,
-          artifactsInBrowser: asked.artifactsInBrowser,
+          artifactsInBrowser: asked.artifactsInBrowser ?? p.artifactsInBrowser,
         ),
       ),
     );

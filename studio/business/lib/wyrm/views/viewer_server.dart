@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:logging/logging.dart';
 import 'package:wyrm_client/wyrm_client.dart' show GatewayIdentity, Value;
 
+import '../artifacts/artifact_page.dart';
 import 'view_access.dart';
 import 'viewer_handoff.dart';
 import 'viewer_known.dart';
@@ -179,11 +180,10 @@ final class ViewerServer {
       ..set('x-content-type-options', 'nosniff')
       ..set('x-frame-options', 'DENY')
       // `frame-src`: an HTML page of a view (ADR 0058) runs in a frame
-      // made from text; that frame goes nowhere else.
-      ..set(
-        'content-security-policy',
-        "frame-ancestors 'none'; frame-src 'none'",
-      )
+      // made from text; that frame goes nowhere else, and takes this
+      // policy over.
+      ..set('content-security-policy', viewerCsp)
+      ..set('x-dns-prefetch-control', 'off')
       ..set('referrer-policy', 'no-referrer');
     if (_busy >= maxRequests) {
       return _plain(request, HttpStatus.serviceUnavailable);

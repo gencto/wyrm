@@ -7,6 +7,7 @@ import 'package:storage/storage.dart';
 import '../../../wyrm/drafts/apply_draft.dart';
 import '../../../wyrm/drafts/draft_base.dart';
 import '../../../wyrm/drafts/draft_guard.dart';
+import '../../../wyrm/drafts/draft_pages.dart';
 import '../../../wyrm/drafts/draft_shown.dart';
 import '../../../wyrm/views/view_projects.dart';
 import '../../app_state.dart';
@@ -35,12 +36,28 @@ import 'put_draft_action.dart';
 ///
 /// With [replace] a draft made from an older text is accepted all the same
 /// (*Replace anyway*).
+///
+/// A draft that adds or changes an HTML page is accepted only with the
+/// person's word for exactly those texts ([trusted], ADR 0058 amendment 5):
+/// without it nothing is put in place. The word comes from the dialog of
+/// Studio; a draft has no field for it and no tool gives it.
 class AcceptDraftAction extends Action
     with WaitingAction, NonReentrant, ReadsDraftBase, ExpiresDrafts {
-  AcceptDraftAction(this.id, {this.replace = false, this.openedFlow});
+  AcceptDraftAction(
+    this.id, {
+    this.replace = false,
+    this.openedFlow,
+    this.trusted = const {},
+  });
+
+  /// The same by the person's word [trusted] for its HTML pages.
+  AcceptDraftAction.by(this.id, this.trusted, this.replace, {this.openedFlow});
 
   final String id;
   final bool replace;
+
+  /// The hashes of the HTML pages the person confirmed that they trust.
+  final Set<String> trusted;
 
   /// The step to the flow editor of a flow; null for one that is new.
   final NextAction Function(String? flowId)? openedFlow;
@@ -56,6 +73,7 @@ class AcceptDraftAction extends Action
         shown != null &&
         state.drafts.guard == null &&
         shown.draft.id == id &&
+        pagesTrusted(shown.draft, trusted) &&
         (shown.acceptable || replace && shown.replaceable);
     if (dropped) {
       await dispatchAndWait(KeepDraftsAction(const {}), notify: false);

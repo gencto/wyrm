@@ -31,8 +31,8 @@ mixin _$ViewProjectEntry {
  DateTime? get changed; String get changedBy;/// The published versions, the first one first.
  IList<ViewVersionEntry> get versions;/// The draft differs from the last version (false with no version).
  bool get draftChanged;/// The project may set values and run actions; off: it only shows.
- bool get writes;/// Its HTML pages (ADR 0058) are drawn in a browser too; off: only in
-/// Studio, where nothing a page holds can leave it.
+ bool get writes;/// Its HTML pages (ADR 0058) are drawn in a browser too (on unless a
+/// person turns it off, owner 2026-12-24); off: only in Studio.
  bool get artifactsInBrowser;/// The publication was taken back: the versions stay, no viewer opens
 /// them until it is published again.
  bool get withdrawn;
@@ -118,7 +118,7 @@ as bool,
 
 
 class _ViewProjectEntry extends ViewProjectEntry {
-  const _ViewProjectEntry({required this.id, required this.title, required this.created, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.legacyRoles = const IListConst([]), this.pages = const IListConst([]), this.changed, this.changedBy = '', this.versions = const IListConst([]), this.draftChanged = false, this.writes = false, this.artifactsInBrowser = false, this.withdrawn = false}): super._();
+  const _ViewProjectEntry({required this.id, required this.title, required this.created, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.legacyRoles = const IListConst([]), this.pages = const IListConst([]), this.changed, this.changedBy = '', this.versions = const IListConst([]), this.draftChanged = false, this.writes = false, this.artifactsInBrowser = artifactsInBrowserDefault, this.withdrawn = false}): super._();
   
 
 /// The manifest's `id`.
@@ -151,8 +151,8 @@ class _ViewProjectEntry extends ViewProjectEntry {
 @override@JsonKey() final  bool draftChanged;
 /// The project may set values and run actions; off: it only shows.
 @override@JsonKey() final  bool writes;
-/// Its HTML pages (ADR 0058) are drawn in a browser too; off: only in
-/// Studio, where nothing a page holds can leave it.
+/// Its HTML pages (ADR 0058) are drawn in a browser too (on unless a
+/// person turns it off, owner 2026-12-24); off: only in Studio.
 @override@JsonKey() final  bool artifactsInBrowser;
 /// The publication was taken back: the versions stay, no viewer opens
 /// them until it is published again.

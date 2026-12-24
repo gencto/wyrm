@@ -7,20 +7,25 @@ This text is what the MCP tool `spec` returns as `bridge`; `example` is a whole 
 ## The file
 
 - One self-contained HTML document in UTF-8, at most 1 MiB; the name matches `[A-Za-z0-9_-]{1,59}\.html`.
-- Scripts and styles are inline. Images are `data:` or `blob:`. Fonts are those of the system. Nothing is loaded from an address: no CDN, no `fetch`, no `XMLHttpRequest`, no `WebSocket`, no popup, no worker, no nested frame.
+- Scripts and styles are inline. Images are `data:` or `blob:`. Fonts are those of the system. Nothing is loaded from an address: no CDN, no popup, no worker, no nested frame. `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `Worker`, `navigator.sendBeacon` and `window.open` are not there (`undefined`, or they throw).
 - A form is never submitted, and its `submit` event does not come: use a button's `click` and the `Enter` key of the field.
 - `localStorage`, `sessionStorage`, `indexedDB` and cookies throw or are empty. Keep the state in variables; it is gone when the page is.
-- A file that names `RTCPeerConnection` or holds a frame element (`iframe`, `frame`, `object`, `embed`, …) is not drawn.
-- Do not navigate (`location`, a link without `#`): the host stops the page.
+- A file that names `RTCPeerConnection`, holds a frame element (`iframe`, `frame`, `object`, `embed`, …) or a `link` element, or declares a shadow tree (`shadowrootmode`) is not drawn. Put styles into `<style>`; a page has no icon. A shadow tree made with `attachShadow` is fine.
+- A script cannot make such an element either: `createElement`, `innerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe` and the like throw `NotSupportedError` for a name or a text that holds one (or `shadowrootmode`), and so do `appendChild`, `append` and the like for the element. Only HTML is parsed: `DOMParser` takes `text/html` alone, and `innerHTML` throws in a document that is not HTML. `document.write` and `document.open` always throw.
+- Do not navigate. No link is followed: a press or a click on an `a` or an `area` is always called off, also `click()` and a made event. A link whose `href` starts with `#` scrolls to the element with that id (`#` and `#top`: to the top); `location.hash` does not change and no `hashchange` comes. An address given to `location` is refused, and the host stops a page that left its document.
 
 The host adds this policy and `wyrm.js` before the page's own code; do not add them:
 
 ```
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;
-connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'
+connect-src 'none'; frame-src 'none'; child-src 'none'; fenced-frame-src 'none'; object-src 'none';
+worker-src 'none'; media-src 'none'; font-src 'none'; manifest-src 'none'; form-action 'none';
+base-uri 'none'; webrtc 'block'
 ```
 
-The policy is a guard, not a promise: in a browser a hostile page has ways out that no policy closes. Studio therefore draws the pages of a project in a browser only when a person switched that on for the project.
+So `<audio>` and `<video>` play nothing from an address, and a `data:` font is refused.
+
+The policy and the host's script are guards, not a promise. In Chrome a hostile page can still make the browser look up a name it chooses (ADR 0058, amendment 5). A project's person can therefore switch its HTML pages off for a browser (*HTML pages in a browser too*); they are on unless that was done.
 
 ## What the page asks for
 

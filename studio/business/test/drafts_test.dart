@@ -19,6 +19,7 @@ import 'package:business/redux/view_editor/actions/select_view_part_action.dart'
 import 'package:business/redux/view_editor/actions/undo_view_edit_action.dart';
 import 'package:business/redux/views/actions/create_view_project_action.dart';
 import 'package:business/redux/views/actions/publish_view_project_action.dart';
+import 'package:business/wyrm/artifacts/artifact_page.dart';
 import 'package:business/wyrm/decode/draft.dart';
 import 'package:business/wyrm/decode/kept_draft.dart';
 import 'package:business/wyrm/drafts/draft_answer.dart';
@@ -173,6 +174,53 @@ void main() {
     expect(entry.style, isNull);
     expect(stateOf(d), DraftState.waiting);
     expect(shown().acceptable, isTrue);
+  });
+
+  test("a draft with an HTML page is accepted only with the person's word "
+      'for exactly that text; a draft cannot bring the word', () async {
+    // ADR 0058, amendment 5
+    const html = '<h1>Plan</h1><img src="https://pictures.example.com/a.png">';
+    final before = await kept();
+    final change = {
+      'kind': 'artifact',
+      'file': 'plan.html',
+      'base': null,
+      'title': 'Plan',
+      'html': html,
+      'reads': <String>[],
+    };
+    // a draft has no field for the word: one that tries is not taken
+    for (final field in ['trusted', 'confirm', 'confirmed']) {
+      final answer = await take(
+        store,
+        draftJson([
+          {...change, field: true},
+        ]),
+      );
+      expect(answer, isA<DraftRefused>(), reason: field);
+    }
+    final d = await taken([change]);
+    await select(d);
+    expect(shown().acceptable, isTrue);
+    expect(SelectDrafts(store.state).pagesToTrust(d).single.file, 'plan.html');
+
+    // no word (the dialog was cancelled, or never shown)
+    await accept(d);
+    expect(stateOf(d), DraftState.waiting);
+    expect((await kept()).docs, before.docs);
+
+    // a word for another text
+    await store.dispatchAndWait(
+      AcceptDraftAction(d, trusted: {artifactHash('$html ')}),
+    );
+    expect(stateOf(d), DraftState.waiting);
+    expect((await kept()).docs, before.docs);
+
+    await store.dispatchAndWait(
+      AcceptDraftAction(d, trusted: {artifactHash(html)}),
+    );
+    expect(stateOf(d), DraftState.accepted);
+    expect((await kept()).docs['plan.html'], html);
   });
 
   test('accepted while the builder is open: one edit, the next edit keeps '
