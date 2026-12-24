@@ -140,6 +140,28 @@ fn next_bin() -> PathBuf {
         .clone()
 }
 
+/// The process of the link with `driver` that a broker under `prefix` runs.
+fn link_process(prefix: &Path, driver: &str) -> u32 {
+    let dir = prefix.parent().and_then(Path::file_name).unwrap();
+    let pattern = format!("{}.*wyrmd.* link {driver}", dir.to_string_lossy());
+    let out = Command::new("pgrep")
+        .args(["-f", &pattern])
+        .output()
+        .unwrap();
+    let pids = String::from_utf8_lossy(&out.stdout);
+    let mut pids = pids.lines().map(|l| l.trim().parse::<u32>().unwrap());
+    let pid = pids
+        .next()
+        .unwrap_or_else(|| panic!("no process of {pattern}"));
+    assert_eq!(pids.next(), None, "one process of {pattern}");
+    pid
+}
+
+fn signal(how: &str, pid: u32) {
+    let done = Command::new("kill").args([how, &pid.to_string()]).status();
+    assert!(done.unwrap().success(), "kill {how} {pid}");
+}
+
 async fn eventually<T, F, Fut>(what: &str, secs: u64, mut f: F) -> T
 where
     F: FnMut() -> Fut,
@@ -1007,10 +1029,11 @@ async fn a_failed_trial_is_rolled_back_by_the_guard() {
     // under the new version: the control plane moves, and a link goes away
     let c = site.client().await;
     c.set(&all_links, true).await.unwrap();
-    c.invoke_one(&format!("{node}/links/mockp"), "stop", args(&[]))
-        .await
-        .unwrap();
     drop(c);
+    // Its process hangs: it does not end, so nothing starts it again, and its session is
+    // lost. (A link an operator stops is not missed by the trial.)
+    let hung = link_process(&site.prefix, "mock");
+    signal("-STOP", hung);
     assert_eq!(
         sys(site.port, "allow_all_links").await,
         Some(Value::Bool(true))
@@ -1018,6 +1041,10 @@ async fn a_failed_trial_is_rolled_back_by_the_guard() {
 
     // the trial ends without the link: 76, the guard, the old version
     site.wait_version(cur()).await;
+    // the broker that ended may have taken it along
+    let _ = Command::new("kill")
+        .args(["-KILL", &hung.to_string()])
+        .status();
     site.wait_state("rolled_back").await;
     assert_eq!(site.current(), format!("versions/{}", cur()));
     assert!(

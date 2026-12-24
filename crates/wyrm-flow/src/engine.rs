@@ -1517,7 +1517,8 @@ impl wyrm_client::TokenSource for FlowTokens {
 }
 
 /// Whether `t` is a command target a flow may have on its own site: `<node>/~set` or
-/// `<node>/~act/<action>` of an exact node key under `downstream` or `storage`. One rule for
+/// `<node>/~act/<action>` of an exact node key under `downstream` or `storage`, or of the
+/// storage's own root. One rule for
 /// the engine's proofs and for whoever signs them (the gateway, ADR 0049 amendment 3): a proof
 /// is a token whose grant is its target, so a target with a wildcard would be a grant on every
 /// key it matches.
@@ -1533,7 +1534,9 @@ pub fn own_target(t: &str, site: &str) -> bool {
         node.strip_prefix(&format!("wy/{site}/{section}/"))
             .is_some_and(|path| wyrm_core::keyspace::validate_path(path).is_ok())
     };
-    action && (below("downstream") || below("storage"))
+    // the storage is one link whose root is the section itself (`storage/~act/publish`)
+    let storage = node == format!("wy/{site}/storage");
+    action && (below("downstream") || below("storage") || storage)
 }
 
 fn targets(def: &FlowDef, site: &str) -> Vec<String> {
