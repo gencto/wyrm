@@ -693,6 +693,18 @@ void main() {
     expect(artifactFileFault('<linked-list></linked-list>'), isNull);
   });
 
+  test('a file that declares a shadow tree is not drawn', () {
+    // a closed one hides a link from `wyrm.js`: pressed, it was followed
+    for (final html in [
+      '<div><template shadowrootmode="closed"><a href="//x.test">x</a></template></div>',
+      '<div><template ShadowRootMode=open><b>x</b></template></div>',
+      '<script>d.setHTMLUnsafe("<template SHADOWROOTMODE=closed>")</script>',
+    ]) {
+      expect(artifactFileFault(html), ArtifactFileFault.frame, reason: html);
+    }
+    expect(artifactFileFault('<p>a shadow root, made by attachShadow'), isNull);
+  });
+
   test('the example page of the contract is one Studio takes', () {
     final html = File('../../contracts/studio/example.html').readAsStringSync();
     expect(artifactFileFault(html), isNull);

@@ -15,24 +15,36 @@ void main() {
     expect(await projects.read('x'), isNull);
   });
 
-  test('a browser draws the HTML pages of a project unless a person turned '
-      'that off', () async {
-    // ADR 0058, the owner's ruling of 2026-12-24: a new project, and one
-    // kept before the field, have it on.
+  test('the switch of HTML pages in a browser is kept as it was decided; '
+      'what is not a yes or a no is a no', () async {
+    // ADR 0058: the default is one constant of `models`. The store keeps a
+    // decision or nothing.
     final storage = InMemoryKeyValueStorage();
     final projects = ViewProjects(storage);
     final made = await projects.save(_project('a'), nowUs: 10);
-    expect(made.single.artifactsInBrowser, isTrue);
+    expect(made.single.artifactsInBrowser, isNull);
 
     await storage.put(
       ViewProjects.listKey,
       '[{"id":"old","title":"Old","created":1},'
-          '{"id":"off","title":"Off","created":2,"artifactsInBrowser":false}]',
+      '{"id":"nul","title":"N","created":2,"artifactsInBrowser":null},'
+      '{"id":"on","title":"On","created":3,"artifactsInBrowser":true},'
+      '{"id":"off","title":"Off","created":4,"artifactsInBrowser":false},'
+      '{"id":"text","title":"T","created":5,"artifactsInBrowser":"true"},'
+      '{"id":"one","title":"1","created":6,"artifactsInBrowser":1},'
+      '{"id":"list","title":"L","created":7,"artifactsInBrowser":[true]}]',
     );
-    final kept = await projects.list();
     expect(
-      [for (final e in kept) (e.id, e.artifactsInBrowser)],
-      [('old', true), ('off', false)],
+      [for (final e in await projects.list()) (e.id, e.artifactsInBrowser)],
+      [
+        ('old', null),
+        ('nul', null),
+        ('on', true),
+        ('off', false),
+        ('text', false),
+        ('one', false),
+        ('list', false),
+      ],
     );
 
     final off = await projects.setMeta(

@@ -73,4 +73,4 @@ Solid arrow: `push`. Dashed: `pop` (drawn back to the only screen that pushes it
 | `ViewsLabPage` | `/views-lab` | no | 16 | [viewsLab](viewsLab.md) |
 | `ViewRunPage` | `/view-run` | no | 8 | [viewRun](viewRun.md) |
 | `ViewEditorPage` | `/view-editor/:id` | no | 6 | [viewEditor](viewEditor.md) |
-| `DraftsPage` | `/drafts` | no | 8 | [drafts](drafts.md) |
+| `DraftsPage` | `/drafts` | no | 7 | [drafts](drafts.md) |

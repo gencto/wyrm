@@ -97,7 +97,7 @@ as bool,
 
 
 class _ViewProjectMeta implements ViewProjectMeta {
-  const _ViewProjectMeta({required this.title, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.writes = false, this.artifactsInBrowser = true});
+  const _ViewProjectMeta({required this.title, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.writes = false, this.artifactsInBrowser = artifactsInBrowserDefault});
   
 
 /// The project's name.

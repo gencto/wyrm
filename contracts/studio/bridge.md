@@ -10,9 +10,9 @@ This text is what the MCP tool `spec` returns as `bridge`; `example` is a whole 
 - Scripts and styles are inline. Images are `data:` or `blob:`. Fonts are those of the system. Nothing is loaded from an address: no CDN, no popup, no worker, no nested frame. `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `Worker`, `navigator.sendBeacon` and `window.open` are not there (`undefined`, or they throw).
 - A form is never submitted, and its `submit` event does not come: use a button's `click` and the `Enter` key of the field.
 - `localStorage`, `sessionStorage`, `indexedDB` and cookies throw or are empty. Keep the state in variables; it is gone when the page is.
-- A file that names `RTCPeerConnection`, or holds a frame element (`iframe`, `frame`, `object`, `embed`, …) or a `link` element, is not drawn. Put styles into `<style>`; a page has no icon.
-- A script cannot make such an element either: `innerHTML`, `insertAdjacentHTML`, `DOMParser` and the like throw `NotSupportedError` for a text that holds one, and so do `appendChild`, `append` and the like for the element. `document.write` and `document.open` always throw.
-- Do not navigate. A link is followed only when its `href` starts with `#`; a press on any other link does nothing. An address given to `location` is refused, and the host stops a page that left its document.
+- A file that names `RTCPeerConnection`, holds a frame element (`iframe`, `frame`, `object`, `embed`, …) or a `link` element, or declares a shadow tree (`shadowrootmode`) is not drawn. Put styles into `<style>`; a page has no icon. A shadow tree made with `attachShadow` is fine.
+- A script cannot make such an element either: `createElement`, `innerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe` and the like throw `NotSupportedError` for a name or a text that holds one (or `shadowrootmode`), and so do `appendChild`, `append` and the like for the element. Only HTML is parsed: `DOMParser` takes `text/html` alone, and `innerHTML` throws in a document that is not HTML. `document.write` and `document.open` always throw.
+- Do not navigate. No link is followed: a press or a click on an `a` or an `area` is always called off, also `click()` and a made event. A link whose `href` starts with `#` scrolls to the element with that id (`#` and `#top`: to the top); `location.hash` does not change and no `hashchange` comes. An address given to `location` is refused, and the host stops a page that left its document.
 
 The host adds this policy and `wyrm.js` before the page's own code; do not add them:
 

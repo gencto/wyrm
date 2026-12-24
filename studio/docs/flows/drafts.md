@@ -13,7 +13,7 @@ sequenceDiagram
     participant A1 as TickClockAction
     participant A2 as SelectDraftAction
     participant A3 as ShowDraftChangeAction
-    participant A4 as AcceptDraftAction
+    participant A4 as AcceptDraftAction.by
     participant A5 as UndoDraftAction
     participant ST as AppState
     participant NAV as Router
@@ -65,21 +65,6 @@ sequenceDiagram
     A4->>ST: dispatchSync(PutDraftAction)
     A4->>ST: dispatchAndWait(KeepDraftsAction)
 
-    User->>UI: onReplace
-    UI->>VM: onReplace()
-    VM->>A4: dispatch
-    Note over A4: WaitingAction · NonReentrant · ReadsDraftBase · ExpiresDrafts · async
-    A4->>ST: copyWith(draft.state)
-    A4->>ST: dispatchAndWait(KeepDraftsAction)
-    A4->>ST: dispatchAndWait(open)
-    A4->>ST: dispatchAndWait(then(open.isNew ? null : c.id)())
-    A4->>ST: dispatchAndWait(save)
-    A4->>ST: dispatchAndWait(KeepDraftsAction)
-    A4->>ST: dispatchSync(PutViewTextsAction)
-    A4->>ST: dispatchAndWait(SaveViewDraftAction)
-    A4->>ST: dispatchSync(PutDraftAction)
-    A4->>ST: dispatchAndWait(KeepDraftsAction)
-
     User->>UI: onUndo
     UI->>VM: onUndo()
     VM->>A5: dispatch
@@ -104,8 +89,7 @@ sequenceDiagram
 | `onRow` | `SelectDraftAction` | `drafts.base` |
 | `onChange` | `ShowDraftChangeAction` | `drafts` |
 | `onSide` | `ShowDraftChangeAction` | `drafts` |
-| `onAccept` | `AcceptDraftAction` | `draft.state` |
-| `onReplace` | `AcceptDraftAction` | `draft.state` |
+| `onAccept` | `AcceptDraftAction.by` | `draft.state` |
 | `onUndo` | `UndoDraftAction` | — |
 
 `?` marks a dispatch that only runs under a condition.

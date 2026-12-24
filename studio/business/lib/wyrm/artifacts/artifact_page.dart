@@ -56,9 +56,11 @@ enum ArtifactFileFault {
   /// It names `RTCPeerConnection`.
   webRtc,
 
-  /// It holds a frame, an object, an embed or a `link` element. (A `link`
-  /// can make a browser ask for an address the policy does not cover:
-  /// Chrome fetched `rel="prerender"`, measured 2026-12-24.)
+  /// It holds a frame, an object, an embed or a `link` element, or it
+  /// declares a shadow tree (`shadowrootmode`). (A `link` can make a
+  /// browser ask for an address the policy does not cover: Chrome fetched
+  /// `rel="prerender"`, measured 2026-12-24. A declared closed tree hides
+  /// what is in it from `wyrm.js`: a link pressed there was followed.)
   frame,
 }
 
@@ -67,6 +69,7 @@ final _frame = RegExp(
   r'<\s*(?:iframe|frame|frameset|object|embed|portal|fencedframe|link)\b',
   caseSensitive: false,
 );
+final _shadow = RegExp('shadowrootmode', caseSensitive: false);
 
 /// Why [file] cannot be an artifact; null when it can. A parser makes such
 /// an element only from a text that spells its name, so the last one holds
@@ -80,7 +83,7 @@ ArtifactFileFault? artifactFileFault(String file) => file.trim().isEmpty
     ? ArtifactFileFault.tooLarge
     : _rtc.hasMatch(file)
     ? ArtifactFileFault.webRtc
-    : _frame.hasMatch(file)
+    : _frame.hasMatch(file) || _shadow.hasMatch(file)
     ? ArtifactFileFault.frame
     : null;
 
@@ -220,6 +223,8 @@ const artifactScript = r'''
   const ends = (c) => c !== c || c === 9 || c === 10 || c === 12 || c === 13 || c === 32 || c === 47 || c === 62;
   const names = (text) => {
     const s = lower(text);
+    // a declared shadow tree may be closed: nothing here sees into one
+    if (indexOf(s, 'shadowrootmode', 0) >= 0) return true;
     for (let i = 0; i < tags.length; i++) {
       for (let at = indexOf(s, tags[i], 0); at >= 0; at = indexOf(s, tags[i], at + 1)) {
         if (ends(codeAt(s, at + tags[i].length))) return true;
@@ -232,7 +237,25 @@ const artifactScript = r'''
     try { type = typeOf(node); } catch (_) { return false; }
     return type === 1 ? matches(node, inner) || query(node, inner) !== null : type === 11 && queryIn(node, inner) !== null;
   };
-  const noFrame = () => new Refusal('a page of a view holds no frame, object, embed or link element', 'NotSupportedError');
+  const noFrame = () => new Refusal('a page of a view holds no frame, object, embed or link element and declares no shadow tree', 'NotSupportedError');
+  // Only an HTML parser reads a text here. An XML parser makes an element
+  // from a name the text does not spell (`<h:iframe>`, an entity), so no
+  // search of the text holds for it.
+  const ownerOf = uncurry(find(Node.prototype, 'ownerDocument').get);
+  const kindOfDoc = uncurry(find(Document.prototype, 'contentType').get);
+  const startOf = uncurry(find(Range.prototype, 'startContainer').get);
+  const html = (self) => {
+    let node = self;
+    try { node = startOf(self); } catch (_) {}
+    let doc = null;
+    try { doc = ownerOf(node) || node; } catch (_) { return true; }
+    try { return kindOfDoc(doc) === 'text/html'; } catch (_) { return true; }
+  };
+  // held weakly: a page may make and drop shadow trees without end
+  const roots = [];
+  const Weak = W.WeakRef;
+  const deref = uncurry(Weak.prototype.deref);
+  const queryAllIn = uncurry(DocumentFragment.prototype.querySelectorAll);
   let ended = false;
   const check = () => {
     if (ended || windows(W) === 0) return;
@@ -243,6 +266,17 @@ const artifactScript = r'''
     try {
       const found = queryAll(D, inner);
       for (let i = 0; i < found.length; i++) drop(found[i]);
+      // the shadow trees: neither the document's search nor the count of
+      // windows sees into them
+      let kept = 0;
+      for (let r = 0; r < roots.length; r++) {
+        const root = deref(roots[r]);
+        if (root === undefined) continue;
+        roots[kept++] = roots[r];
+        const inside = queryAllIn(root, inner);
+        for (let i = 0; i < inside.length; i++) drop(inside[i]);
+      }
+      roots.length = kept;
     } catch (_) {}
     check();
   };
@@ -250,7 +284,7 @@ const artifactScript = r'''
   const textAt = (at) => (native) => function (...args) {
     if (args.length > at && args[at] !== null && args[at] !== undefined) {
       args[at] = '' + args[at];
-      if (names(args[at])) throw noFrame();
+      if (names(args[at]) || !html(this)) throw noFrame();
     }
     const result = apply(native, this, args);
     check();
@@ -268,10 +302,10 @@ const artifactScript = r'''
     const d = o && getDescriptor(o, name);
     if (d && typeof d.value === 'function') lock(o, name, by(d.value));
   };
-  const wrapSetter = (o, name) => {
+  const wrapSetter = (o, name, by = textAt(0)) => {
     const d = o && getDescriptor(o, name);
     if (!d || !d.set) return;
-    try { defineProperty(o, name, {get: d.get, set: textAt(0)(d.set), enumerable: d.enumerable, configurable: false}); } catch (_) {}
+    try { defineProperty(o, name, {get: d.get, set: by(d.set), enumerable: d.enumerable, configurable: false}); } catch (_) {}
   };
   const protoOf = (name) => W[name] && W[name].prototype;
   for (const type of ['Node', 'Element', 'Document', 'DocumentFragment', 'CharacterData', 'DocumentType', 'Range']) {
@@ -291,7 +325,36 @@ const artifactScript = r'''
   }
   wrap(W.Document, 'parseHTMLUnsafe', textAt(0));
   wrap(W.Document, 'parseHTML', textAt(0));
-  wrap(protoOf('DOMParser'), 'parseFromString', textAt(0));
+  wrap(protoOf('DOMParser'), 'parseFromString', (native) => function (...args) {
+    args[0] = '' + args[0];
+    args[1] = '' + args[1];
+    if (args[1] !== 'text/html' || names(args[0])) throw noFrame();
+    const result = apply(native, this, args);
+    if (queryAll(result, inner).length !== 0) throw noFrame();
+    return result;
+  });
+  // what a text cannot name, a call cannot make either
+  const lastIndexOf = uncurry(String.prototype.lastIndexOf);
+  const slice = uncurry(String.prototype.slice);
+  const made = (at) => (native) => function (...args) {
+    if (args.length > at) {
+      args[at] = '' + args[at];
+      const name = lower(slice(args[at], lastIndexOf(args[at], ':') + 1));
+      for (let i = 0; i < tags.length; i++) {
+        if (slice(tags[i], 1) === name) throw noFrame();
+      }
+    }
+    return apply(native, this, args);
+  };
+  wrap(protoOf('Document'), 'createElement', made(0));
+  wrap(protoOf('Document'), 'createElementNS', made(1));
+  // the other places a node goes in by
+  for (const name of ['caption', 'tHead', 'tFoot']) wrapSetter(protoOf('HTMLTableElement'), name, nodes);
+  wrapSetter(protoOf('Document'), 'body', nodes);
+  wrap(protoOf('HTMLSelectElement'), 'add', nodes);
+  wrap(protoOf('HTMLOptionsCollection'), 'add', nodes);
+  wrap(protoOf('Document'), 'adoptNode', nodes);
+  wrap(protoOf('Document'), 'importNode', nodes);
   wrap(protoOf('Range'), 'createContextualFragment', textAt(0));
   for (const type of ['Document', 'HTMLDocument']) {
     wrap(protoOf(type), 'execCommand', textAt(2));
@@ -301,61 +364,93 @@ const artifactScript = r'''
       if (protoOf(type) && getDescriptor(protoOf(type), name)) lock(protoOf(type), name, never('document.' + name));
     }
   }
-  new MutationObserver(sweep).observe(D, {childList: true, subtree: true});
+  const watcher = new MutationObserver(sweep);
+  const watch = uncurry(MutationObserver.prototype.observe);
+  const listen = uncurry(EventTarget.prototype.addEventListener);
+  const push = uncurry(Array.prototype.push);
+  const swept = ['load', 'error', 'input', 'DOMNodeInserted', 'DOMNodeInsertedIntoDocument', 'DOMSubtreeModified'];
+  watch(watcher, D, {childList: true, subtree: true});
   // code of the page that an element runs the moment it is put in
-  for (const type of ['load', 'error', 'input', 'DOMNodeInserted', 'DOMNodeInsertedIntoDocument', 'DOMSubtreeModified']) {
-    W.addEventListener(type, sweep, true);
-    D.addEventListener(type, sweep, true);
+  for (let i = 0; i < swept.length; i++) {
+    listen(W, swept[i], sweep, true);
+    listen(D, swept[i], sweep, true);
   }
 
-  // 3. No link of the page is followed, but one to a place in the page
-  // itself. Where a link goes, the document around the frame refuses, but
-  // a browser may have looked the name up or connected by then (WebKit on
-  // a press of a link that opens a window, Chrome on any link).
+  // 3. No link of the page is followed. A press or a click on a link is
+  // always called off here, whatever the link says: a listener of the page
+  // runs after this one and may turn the link elsewhere, and a browser
+  // looks a name up or connects before the document around the frame
+  // refuses (WebKit on a link that opens a window, Chrome on any link). A
+  // link to a place in the page (`#id`) is scrolled to from here.
   const pathOf = uncurry(Event.prototype.composedPath);
   const prevent = uncurry(Event.prototype.preventDefault);
   const kindOf = uncurry(find(Event.prototype, 'type').get);
   const attr = uncurry(Element.prototype.getAttribute);
   const parentOf = uncurry(find(Node.prototype, 'parentNode').get);
   const hostOf = W.ShadowRoot ? uncurry(find(ShadowRoot.prototype, 'host').get) : () => null;
-  const listen = uncurry(EventTarget.prototype.addEventListener);
-  const leaves = (node) => {
+  const byId = uncurry(Document.prototype.getElementById);
+  const show = uncurry(Element.prototype.scrollIntoView);
+  const scrollTo = W.scrollTo;
+  const decode = W.decodeURIComponent;
+  const isLink = (node) => {
+    try { return typeOf(node) === 1 && matches(node, 'a,area'); } catch (_) { return false; }
+  };
+  const go = (node) => {
     try {
-      if (typeOf(node) !== 1 || !matches(node, 'a,area')) return false;
-      const href = attr(node, 'href');
-      return !(typeof href === 'string' && codeAt(href, 0) === 35 && attr(node, 'target') === null && attr(node, 'xlink:href') === null);
-    } catch (_) { return false; }
+      let href = attr(node, 'href');
+      if (typeof href !== 'string') href = attr(node, 'xlink:href');
+      if (typeof href !== 'string' || codeAt(href, 0) !== 35) return;
+      let id = slice(href, 1);
+      try { id = decode(id); } catch (_) {}
+      const to = id === '' ? null : byId(D, id);
+      if (to) show(to);
+      else if (id === '' || lower(id) === 'top') apply(scrollTo, W, [0, 0]);
+    } catch (_) {}
   };
   const stay = (e) => {
     const path = pathOf(e);
     for (let i = 0; i < path.length; i++) {
-      if (leaves(path[i])) return prevent(e);
+      if (isLink(path[i])) {
+        prevent(e);
+        return go(path[i]);
+      }
     }
   };
-  const within = (node) => {
+  const linkOver = (node) => {
     try {
       for (let n = node, i = 0; n && i < 4096; i++) {
-        if (leaves(n)) return true;
-        n = typeOf(n) === 11 && hostOf !== null ? (() => { try { return hostOf(n); } catch (_) { return null; } })() : parentOf(n);
+        if (isLink(n)) return n;
+        n = typeOf(n) === 11 ? (() => { try { return hostOf(n); } catch (_) { return null; } })() : parentOf(n);
       }
     } catch (_) {}
-    return false;
+    return null;
   };
   for (const type of ['click', 'auxclick']) listen(W, type, stay, true);
   wrap(protoOf('Element'), 'attachShadow', (native) => function (...args) {
     const root = apply(native, this, args);
-    // a listener of the window does not see into a closed tree
+    // a listener of the window does not see into a closed tree, and
+    // neither does what watches the document for frames
     for (const type of ['click', 'auxclick']) listen(root, type, stay, true);
+    for (let i = 0; i < swept.length; i++) listen(root, swept[i], sweep, true);
+    watch(watcher, root, {childList: true, subtree: true});
+    push(roots, new Weak(root));
     return root;
   });
   wrap(protoOf('HTMLElement'), 'click', (native) => function (...args) {
-    if (within(this)) return undefined;
+    const link = linkOver(this);
+    if (link !== null) return go(link);
     return apply(native, this, args);
   });
   wrap(protoOf('EventTarget'), 'dispatchEvent', (native) => function (...args) {
     let kind = '';
     try { kind = kindOf(args[0]); } catch (_) {}
-    if ((kind === 'click' || kind === 'auxclick') && within(this)) return false;
+    if (kind === 'click' || kind === 'auxclick') {
+      const link = linkOver(this);
+      if (link !== null) {
+        go(link);
+        return false;
+      }
+    }
     return apply(native, this, args);
   });
   } catch (e) {

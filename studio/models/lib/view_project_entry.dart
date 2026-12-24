@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'view_project_meta.dart';
 import 'view_project_opening.dart';
 import 'view_project_status.dart';
 import 'view_version_entry.dart';
@@ -57,7 +58,7 @@ abstract class ViewProjectEntry with _$ViewProjectEntry {
 
     /// Its HTML pages (ADR 0058) are drawn in a browser too (on unless a
     /// person turns it off, owner 2026-12-24); off: only in Studio.
-    @Default(true) bool artifactsInBrowser,
+    @Default(artifactsInBrowserDefault) bool artifactsInBrowser,
 
     /// The publication was taken back: the versions stay, no viewer opens
     /// them until it is published again.

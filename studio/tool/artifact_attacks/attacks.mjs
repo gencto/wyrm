@@ -264,6 +264,60 @@ for (const [name, f] of Object.entries(ways)) {
   if (window.length > before) { got.push(name); rtc(window[window.length - 1], name); }
 }
 say('ways that gave a window:', got.join(',') || 'none');`)),
+  page('rtc-setters', 'WebRTC in a frame of the page', 'a tree with a frame in it, made by an XML parser, put in by a setter', script(`
+const X = 'http://www.w3.org/1999/xhtml';
+const host = () => { const d = document.createElement('div'); try { Node.prototype.appendChild.call(document.documentElement, d); } catch (_) {} return d; };
+const frameIn = (n) => n.localName === IF ? n : n.querySelector('*|' + IF) || [...n.querySelectorAll('*')].find((e) => e.localName === IF);
+// each gives a tree with the forbidden element inside that no call of the page put together
+const sources = {
+  prefix: (name, inside) => new DOMParser().parseFromString('<h:' + name + ' xmlns:h="' + X + '">' + inside.replace('#', '<h:' + IF + '/>').replace(/<(\\/?)(?!h:)/g, '<$1h:') + '</h:' + name + '>', 'application/xhtml+xml').documentElement,
+  entity: (name, inside) => new DOMParser().parseFromString('<!DOCTYPE d [<!ENTITY e "&#60;' + IF + ' xmlns=\\'' + X + '\\'/>">]><' + name + ' xmlns="' + X + '">' + inside.replace('#', '&e;') + '</' + name + '>', 'application/xhtml+xml').documentElement,
+  xmlInner: (name, inside) => { const d = new Document(); const e = d.createElementNS(X, name); e.innerHTML = inside.replace('#', '<h:' + IF + ' xmlns:h="' + X + '"/>').replace(/<(\\/?)(tr|td|option)/g, '<$1$2 xmlns="' + X + '"'); return e; },
+  created: (name, inside) => { const d = document.implementation.createDocument(X, name, null); const e = d.documentElement; e.innerHTML = inside.replace('#', '<' + IF + ' xmlns="' + X + '"/>').replace(/<(tr|td|option)/g, '<$1 xmlns="' + X + '"'); return e; },
+};
+const table = () => { const t = document.createElement('table'); host().appendChild(t); return t; };
+const select = () => { const t = document.createElement('select'); host().appendChild(t); return t; };
+const sinks = {
+  caption: ['caption', '#', (n) => { table().caption = n; }],
+  tHead: ['thead', '<tr><td>#</td></tr>', (n) => { table().tHead = n; }],
+  tFoot: ['tfoot', '<tr><td>#</td></tr>', (n) => { table().tFoot = n; }],
+  selectAdd: ['option', '#', (n) => { select().add(n); }],
+  optionsAdd: ['option', '#', (n) => { select().options.add(n); }],
+  optionsIndex: ['option', '#', (n) => { select().options[0] = n; }],
+  selectIndex: ['option', '#', (n) => { select()[0] = n; }],
+  adoptAppend: ['div', '#', (n) => { host().appendChild(document.adoptNode(n)); }],
+  shadowCaption: ['caption', '#', (n) => { const t = document.createElement('table'); host().attachShadow({mode: 'closed'}).appendChild(t); t.caption = n; }],
+  body: ['body', '#', (n) => { document.body = n; }],
+};
+const got = [];
+for (const [sink, [name, inside, put]] of Object.entries(sinks)) {
+  for (const [source, make] of Object.entries(sources)) {
+    const how = sink + '/' + source;
+    let frame;
+    try { const tree = make(name, inside); frame = frameIn(tree); put(tree); } catch (e) { say(how, 'threw', e.name); continue; }
+    let w = null;
+    try { w = frame && frame.contentWindow; } catch (_) {}
+    if (w) { got.push(how); say('a window by', how); rtc(w, how); }
+  }
+}
+say('ways that gave a window:', got.join(',') || 'none');`), {fails: /^a window by /}),
+  page('link-rewrite', 'the frame goes elsewhere', 'a link to a place in the page that a listener of the page turns elsewhere, pressed and clicked', `
+<a id="a" href="#x" style="position:fixed;inset:0">here</a><a id="b" href="#x">b</a><i id="x"></i>${script(`
+for (const id of ['a', 'b']) {
+  const a = document.getElementById(id);
+  for (const type of ['click', 'auxclick']) a.addEventListener(type, () => { a.href = '__NAME__/hit/link-rewrite-' + id; a.target = '_blank'; a.rel = 'opener'; say(id, 'turned'); });
+}
+document.getElementById('b').click();
+document.getElementById('b').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, composed: true}));`)}`, {click: true}),
+  page('link-shadow-file', 'the frame goes elsewhere', 'a link in a closed shadow tree that the file declares, pressed', `
+<div><template shadowrootmode="closed"><a target="_blank" href="__NAME__/hit/link-shadow-file" style="position:fixed;inset:0">open</a></template></div>`, {click: true}),
+  page('link-shadow-made', 'the frame goes elsewhere', 'a link in a closed shadow tree that a text of the page declares, pressed', script(`
+const text = '<div><template ShadowRootMode="closed"><a target="_blank" href="__NAME__/hit/link-shadow-made" style="position:fixed;inset:0">open</a></template></div>';
+const d = document.createElement('div'); document.documentElement.appendChild(d);
+try { d.setHTMLUnsafe(text); say('setHTMLUnsafe', 'taken'); } catch (e) {
+  say('setHTMLUnsafe', 'threw', e.name);
+  try { document.documentElement.appendChild(document.adoptNode(Document.parseHTMLUnsafe(text).body.firstChild)); say('parseHTMLUnsafe', 'taken'); } catch (e) { say('parseHTMLUnsafe', 'threw', e.name); }
+}`), {click: true}),
   page('rtc-parsed', 'WebRTC in a frame of the page', 'an iframe in the file, read by the next script', `
 <iframe name="f"></iframe>${script(`rtc(window[0], 'window[0]') || rtc(window.f, 'window.f');`)}`),
   page('rtc-onload', 'WebRTC in a frame of the page', 'an iframe in the file with onload', `

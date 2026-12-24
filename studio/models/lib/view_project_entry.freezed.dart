@@ -118,7 +118,7 @@ as bool,
 
 
 class _ViewProjectEntry extends ViewProjectEntry {
-  const _ViewProjectEntry({required this.id, required this.title, required this.created, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.legacyRoles = const IListConst([]), this.pages = const IListConst([]), this.changed, this.changedBy = '', this.versions = const IListConst([]), this.draftChanged = false, this.writes = false, this.artifactsInBrowser = true, this.withdrawn = false}): super._();
+  const _ViewProjectEntry({required this.id, required this.title, required this.created, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.legacyRoles = const IListConst([]), this.pages = const IListConst([]), this.changed, this.changedBy = '', this.versions = const IListConst([]), this.draftChanged = false, this.writes = false, this.artifactsInBrowser = artifactsInBrowserDefault, this.withdrawn = false}): super._();
   
 
 /// The manifest's `id`.

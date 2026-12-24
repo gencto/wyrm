@@ -46,7 +46,7 @@ final class StoredProjectEntry {
     this.versions = const [],
     this.draftChanged = false,
     this.writes = false,
-    this.artifactsInBrowser = true,
+    this.artifactsInBrowser,
     this.withdrawn = false,
   });
 
@@ -92,8 +92,9 @@ final class StoredProjectEntry {
   /// The project may set values and run actions; off: it only shows.
   final bool writes;
 
-  /// Its HTML pages are drawn in a browser too.
-  final bool artifactsInBrowser;
+  /// Its HTML pages are drawn in a browser too; null: nobody decided
+  /// (the default is not the store's to know).
+  final bool? artifactsInBrowser;
 
   /// The publication was taken back: the versions stay, no viewer opens
   /// them until it is published again.
@@ -148,7 +149,7 @@ final class StoredProjectEntry {
     'versions': [for (final v in versions) v._toMap()],
     'draftChanged': draftChanged,
     'writes': writes,
-    'artifactsInBrowser': artifactsInBrowser,
+    'artifactsInBrowser': ?artifactsInBrowser,
     'withdrawn': withdrawn,
   };
 
@@ -199,9 +200,13 @@ final class StoredProjectEntry {
         ],
         draftChanged: v['draftChanged'] == true,
         writes: v['writes'] == true,
-        // on unless a person turned it off: a project kept before the
-        // field has it on (ADR 0058, owner 2026-12-24)
-        artifactsInBrowser: v['artifactsInBrowser'] != false,
+        // nothing kept: nobody decided, and the store has no opinion.
+        // Something that is not a yes or a no: off.
+        artifactsInBrowser: switch (v['artifactsInBrowser']) {
+          final bool on => on,
+          null => null,
+          _ => false,
+        },
         withdrawn: v['withdrawn'] == true,
       ),
     _ => null,
@@ -217,7 +222,7 @@ final class StoredProjectMeta {
     this.style,
     this.groups = const [],
     this.writes = false,
-    this.artifactsInBrowser = true,
+    this.artifactsInBrowser,
   });
 
   final String title;
@@ -231,8 +236,9 @@ final class StoredProjectMeta {
   /// The project may set values and run actions.
   final bool writes;
 
-  /// Its HTML pages are drawn in a browser too.
-  final bool artifactsInBrowser;
+  /// Its HTML pages are drawn in a browser too; null: nobody decided
+  /// (the default is not the store's to know).
+  final bool? artifactsInBrowser;
 }
 
 /// What names and labels a project beside its title, as an accepted draft

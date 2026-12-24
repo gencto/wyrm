@@ -6,6 +6,11 @@ part 'view_project_meta.freezed.dart';
 /// What a person sets of a view project without touching its documents
 /// (docs/design/specs/views-builder.md): the form of *New view* and of a
 /// project's details.
+/// Whether a browser draws the HTML pages (ADR 0058) of a project whose
+/// person never set the switch: a new project, an imported one, one kept
+/// before the switch. The one place that says so (owner, 2026-12-24: on).
+const artifactsInBrowserDefault = true;
+
 @freezed
 abstract class ViewProjectMeta with _$ViewProjectMeta {
   const factory ViewProjectMeta({
@@ -28,6 +33,6 @@ abstract class ViewProjectMeta with _$ViewProjectMeta {
 
     /// Its HTML pages (ADR 0058) are drawn in a browser too (on unless a
     /// person turns it off, owner 2026-12-24); off: only in Studio.
-    @Default(true) bool artifactsInBrowser,
+    @Default(artifactsInBrowserDefault) bool artifactsInBrowser,
   }) = _ViewProjectMeta;
 }

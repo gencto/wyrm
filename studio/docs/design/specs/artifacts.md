@@ -50,7 +50,7 @@ they are not equally strong:
 |---|---|---|
 | the frame: `sandbox="allow-scripts"`, an origin of its own | the session, the storage, popups, forms, the window around it | the browser's own wall |
 | the policy before the file (`artifactCsp`), and the one of the document around the frame (`viewerCsp`: `frame-src 'none'`) | every request the page makes, and where its frame may go | the browser's own wall, with the hole below |
-| `wyrm.js` (`artifactScript`), before any code of the page | WebRTC, which no policy stops in Chrome or WebKit; frames and `link` elements of the page's own; links that are followed | code against code: it held against every page of `tool/artifact_attacks`, and it is not a proof |
+| `wyrm.js` (`artifactScript`), before any code of the page | WebRTC, which no policy stops in Chrome or WebKit; frames and `link` elements of the page's own; every link (a press on one is always called off; `#id` is scrolled to by the script) | code against code: it held against every page of `tool/artifact_attacks`, and it is not a proof |
 
 `wyrm.js` takes what it needs from the built-in objects before the page runs
 and calls nothing by its name afterwards (`uncurry`), so a page that changes
@@ -64,6 +64,21 @@ phase), and a page that still has a window inside loses its document. An
 engine in which the script cannot set this up stops the page (`window.stop`).
 The file check (`artifactFileFault`) refuses the same elements when they are
 written in the file: a parser makes one only from a text that spells its name.
+
+Only an HTML parser reads a text of the page: `DOMParser` takes `text/html`
+alone, and `innerHTML` and the like throw in a document that is not HTML (an
+XML parser makes a frame from a text that does not spell `<iframe`).
+`createElement` refuses the names too, the shadow trees made by `attachShadow`
+are watched like the document, and `shadowrootmode` is refused in the file and
+in every text: a declared closed tree hides what is in it.
+
+**Before a page enters a project** (Accept of a draft, *+ HTML file…*) a
+person confirms that they trust where it came from: a question they did not
+start (`ConfirmDialog(unasked: true)`), with the addresses a plain search
+found in the text (`addressesIn`, `business/lib/wyrm/artifacts/artifact_addresses.dart`)
+and the sentence that code can build one the search does not see. Cancel puts
+nothing in place; the yes is bound to the hash of the text
+(`AcceptDraftAction.trusted`); no draft and no tool can give it.
 
 **What is left.** In Chrome a page can send its own frame to an address
 (`location.href`, `<meta http-equiv="refresh">`). The document around the frame

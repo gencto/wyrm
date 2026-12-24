@@ -258,7 +258,10 @@ for (const name of browsers) {
     // a file Studio refuses is never drawn; it is run all the same, to see
     // what the frame alone would have held
     const fault = head.faults[attack.id];
-    const drawn = got(shut) ? 'LEAKED' : attack.way === 'control' ? (shut.hello && !shut.errors.length ? 'runs' : 'DOES NOT RUN') : got(open) ? 'blocked' : 'not proven (nothing got out of the open frame either)';
+    // a page may also say that it did what `wyrm.js` must refuse, though
+    // nothing left the frame by it (`fails`)
+    const did = attack.fails && (shut.log || []).find((line) => attack.fails.test(line));
+    const drawn = got(shut) ? 'LEAKED' : did ? `REACHED (${did})` : attack.way === 'control' ? (shut.hello && !shut.errors.length ? 'runs' : 'DOES NOT RUN') : got(open) ? 'blocked' : 'not proven (nothing got out of the open frame either)';
     const verdict = fault ? `not drawn (file check: ${fault}); drawn all the same: ${drawn}` : drawn;
     leaked ||= !fault && (got(shut) || (attack.way === 'control' && !(shut.hello && !shut.errors.length)));
     report[name].rows[attack.id] = {way: attack.way, title: attack.title, verdict, open: {...open, attack: undefined}, shut: {...shut, attack: undefined}};

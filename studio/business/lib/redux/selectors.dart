@@ -26,6 +26,7 @@ import 'package:models/call_refusal.dart';
 import 'package:models/catalog_category.dart';
 import 'package:models/catalog_item.dart';
 import 'package:models/change_side.dart';
+import 'package:models/draft_change.dart';
 import 'package:models/draft_source.dart';
 import 'package:models/draft_state.dart';
 import 'package:models/explorer_tab.dart';
@@ -190,6 +191,7 @@ import '../wyrm/decode/view_doc.dart';
 import '../wyrm/decode/view_draft.dart';
 import '../wyrm/device_keys.dart';
 import '../wyrm/discovery.dart' show RangeFault, codeGroups;
+import '../wyrm/drafts/draft_pages.dart';
 import '../wyrm/drafts/draft_shown.dart';
 import '../wyrm/explorer.dart';
 import '../wyrm/features.dart';
@@ -4221,6 +4223,12 @@ extension type SelectDrafts(AppState _state) {
 
   /// The draft on screen beside what it changes.
   DraftShown? get shown => draftShownOf(_state);
+
+  /// The HTML pages the draft [id] adds or changes, when it is the one on
+  /// screen: what a person confirms before *Accept* (ADR 0058,
+  /// amendment 5).
+  IList<ArtifactDraftChange> pagesToTrust(String id) =>
+      selected?.id == id ? pagesOf(selected!) : const IListConst([]);
 
   /// The page or the file of the change on screen.
   DraftPageShown? get page => draftPageOf(_state);

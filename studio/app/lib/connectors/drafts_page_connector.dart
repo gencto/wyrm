@@ -10,6 +10,7 @@ import 'package:business/redux/drafts/actions/undo_draft_action.dart';
 import 'package:business/wyrm/flow_view/flow_view.dart' show newFlowId;
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/drafts/draft_change_view.dart' show DraftSideTab;
+import 'package:ui/models/trusted_draft.dart';
 import 'package:ui/pages/drafts_page.dart';
 import 'package:ui/shell/window_bar.dart';
 
@@ -43,8 +44,8 @@ class DraftsPageConnector extends StatelessWidget {
         onRow: vm.onRow,
         onChange: vm.onChange,
         onSide: vm.onSide,
-        onAccept: vm.onAccept,
-        onReplace: vm.onReplace,
+        onAccept: (id) => acceptDraft(context, id, vm.onAccept),
+        onReplace: (id) => acceptDraft(context, id, vm.onAccept, replace: true),
         onDecline: (id) => declineDraft(context, id),
         onUndo: vm.onUndo,
       ),
@@ -72,9 +73,8 @@ class _Factory extends VmFactory<AppState, DraftsPageConnector, _Vm>
         },
       ),
     ),
-    onAccept: (id) => dispatch(AcceptDraftAction(id, openedFlow: _toFlow)),
-    onReplace: (id) => dispatch(
-      AcceptDraftAction(id, replace: true, openedFlow: _toFlow),
+    onAccept: (d) => dispatch(
+      AcceptDraftAction.by(d.id, d.trusted, d.replace, openedFlow: _toFlow),
     ),
     onUndo: (id) => dispatch(UndoDraftAction(id)),
   );
@@ -94,7 +94,6 @@ class _Vm extends Vm {
     required this.onChange,
     required this.onSide,
     required this.onAccept,
-    required this.onReplace,
     required this.onUndo,
   }) : super(equals: [page, window]);
 
@@ -105,7 +104,6 @@ class _Vm extends Vm {
   final ValueChanged<String> onRow;
   final ValueChanged<int> onChange;
   final ValueChanged<DraftSideTab> onSide;
-  final ValueChanged<String> onAccept;
-  final ValueChanged<String> onReplace;
+  final ValueChanged<TrustedDraft> onAccept;
   final ValueChanged<String> onUndo;
 }

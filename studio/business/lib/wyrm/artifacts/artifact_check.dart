@@ -42,7 +42,8 @@ List<ViewCheck> checkArtifact(
       case .frame:
         line(
           .bad,
-          '`${a.file}` holds a frame or a `link` element: it is not drawn.',
+          '`${a.file}` holds a frame or a `link` element, or declares a '
+          'shadow tree: it is not drawn.',
         );
       case null:
         line(.ok, '`${a.file}` runs in a frame of its own.');

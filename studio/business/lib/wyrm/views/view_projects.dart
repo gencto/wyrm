@@ -42,7 +42,7 @@ IList<ViewProjectEntry> projectEntriesOf(List<StoredProjectEntry> stored) => [
       ].lock,
       draftChanged: e.draftChanged,
       writes: e.writes,
-      artifactsInBrowser: e.artifactsInBrowser,
+      artifactsInBrowser: e.artifactsInBrowser ?? artifactsInBrowserDefault,
       withdrawn: e.withdrawn,
     ),
 ].lock;

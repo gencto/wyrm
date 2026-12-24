@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
 
+import '../../../wyrm/artifacts/artifact_addresses.dart';
 import '../../../wyrm/artifacts/artifact_import.dart';
 import '../../../wyrm/artifacts/artifact_rules.dart';
 import '../../../wyrm/failures.dart';
@@ -15,16 +16,24 @@ import 'edit_view_draft_action.dart';
 /// *+ HTML file…* of the builder (ADR 0058): the file [name] of [size]
 /// bytes, read with [read], becomes a page of the draft. One Studio does
 /// not take is refused with the reason.
+///
+/// Before the page is put in place the person is asked whether they trust
+/// where it came from ([trusts], ADR 0058 amendment 5), with the addresses
+/// a plain search finds in it. Without a yes nothing is put in place.
 class ImportViewPageAction extends Action {
   ImportViewPageAction({
     required this.name,
     required this.size,
     required this.read,
+    required this.trusts,
   });
 
   final String name;
   final int size;
   final PartReader read;
+
+  /// Asks the person; true when they trust the page.
+  final PageTrustAsk trusts;
 
   @override
   Future<AppState?> reduce() async {
@@ -38,6 +47,20 @@ class ImportViewPageAction extends Action {
     } on FormatException {
       throw _refused(const .pageNoText());
     }
+    _check(html);
+    if (!await trusts(artifactFileName(name), addressesIn([html]))) {
+      return null;
+    }
+    // the draft may be another one by now
+    _check(html);
+    await dispatchAndWait(
+      EditViewDraftAction(ViewEditImportPage(name: name, html: html)),
+      notify: false,
+    );
+    return null;
+  }
+
+  void _check(String html) {
     switch (importFaultOf(state.viewEditor, html)) {
       case .empty:
         throw _refused(const .pageEmpty());
@@ -50,11 +73,6 @@ class ImportViewPageAction extends Action {
       case null:
         break;
     }
-    await dispatchAndWait(
-      EditViewDraftAction(ViewEditImportPage(name: name, html: html)),
-      notify: false,
-    );
-    return null;
   }
 
   StudioException _refused(ErrorHint hint) => StudioException.hinted(
