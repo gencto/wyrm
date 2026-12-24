@@ -657,15 +657,40 @@ void main() {
     expect('</script'.allMatches(artifactDocument('')).length, 1);
     for (final d in [
       'frame-src',
+      'child-src',
       'object-src',
       'worker-src',
       'connect-src',
+      'media-src',
+      'font-src',
       'form-action',
       'base-uri',
       'default-src',
     ]) {
       expect(artifactCsp, contains("$d 'none'"));
     }
+    expect(artifactCsp, isNot(contains('allow-')));
+    // the script of the host is the only one before the file, and no name
+    // is looked up ahead for the page
+    expect(
+      doc.indexOf('x-dns-prefetch-control'),
+      lessThan(doc.indexOf("'use strict'")),
+    );
+  });
+
+  test('a file with an element that loads past the policy is not drawn', () {
+    for (final html in [
+      '<p><iframe></iframe>',
+      '<IFRAME src=x>',
+      '<object data="about:blank"></object>',
+      '<embed src=x>',
+      '<link rel="prerender" href="http://example.test/">',
+      '<LINK rel=preconnect href=//example.test>',
+    ]) {
+      expect(artifactFileFault(html), ArtifactFileFault.frame, reason: html);
+    }
+    expect(artifactFileFault('<p>a link to the plan</p>'), isNull);
+    expect(artifactFileFault('<linked-list></linked-list>'), isNull);
   });
 
   test('the example page of the contract is one Studio takes', () {
