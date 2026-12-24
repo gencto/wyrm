@@ -24,7 +24,12 @@ void main() {
 
   const known = ['OT-Engineers', 'Operators', 'Shift-Leads'];
 
-  Future<void> shoot(WidgetTester tester, String name, Widget dialog) async {
+  Future<void> shoot(
+    WidgetTester tester,
+    String name,
+    Widget dialog, {
+    bool light = false,
+  }) async {
     tester.view.physicalSize = const Size(2880, 2000);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -32,7 +37,9 @@ void main() {
     await tester.pumpWidget(
       frame(
         Center(child: dialog),
-        theme: darkTheme().copyWith(platform: TargetPlatform.macOS),
+        theme: (light ? lightTheme() : darkTheme()).copyWith(
+          platform: TargetPlatform.macOS,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -82,6 +89,30 @@ void main() {
       ),
     ),
   );
+
+  // HTML pages are drawn in a browser unless a person turned that off
+  // (ADR 0058, amendment 5): the switch and what it says, in both themes.
+  for (final light in [false, true]) {
+    testWidgets(
+      'views: details of a view whose HTML pages stay out of a browser'
+      '${light ? ', light' : ''}',
+      (t) => shoot(
+        t,
+        'views_details_pages_off${light ? '_light' : ''}',
+        NewViewDialog(
+          idOf: (_) => 'pumps',
+          knownGroups: known,
+          editing: const NewViewVm(
+            name: 'Pumps',
+            tags: ['line2'],
+            groups: ['OT-Engineers'],
+            artifactsInBrowser: false,
+          ),
+        ),
+        light: light,
+      ),
+    );
+  }
 
   ViewerServerDialog server(ViewerServerDialogVm vm) => ViewerServerDialog(
     vm: vm,

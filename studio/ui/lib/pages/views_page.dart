@@ -187,7 +187,7 @@ final class ViewProjectRowVm extends Equatable {
     this.style,
     this.versions = const [],
     this.writes = false,
-    this.artifactsInBrowser = false,
+    this.artifactsInBrowser = true,
     this.link,
   });
 

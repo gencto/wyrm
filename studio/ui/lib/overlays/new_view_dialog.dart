@@ -35,7 +35,7 @@ final class NewViewVm extends Equatable {
     this.groups = const [],
     this.legacyRoles = const [],
     this.writes = false,
-    this.artifactsInBrowser = false,
+    this.artifactsInBrowser = true,
   });
 
   final String name;
@@ -123,7 +123,7 @@ class _NewViewDialogState extends State<NewViewDialog> {
     text: widget.editing?.groups.join(', '),
   );
   late bool _writes = widget.editing?.writes ?? false;
-  late bool _artifacts = widget.editing?.artifactsInBrowser ?? false;
+  late bool _artifacts = widget.editing?.artifactsInBrowser ?? true;
   ViewTemplateChoice _template = .empty;
 
   bool get _new => widget.editing == null;

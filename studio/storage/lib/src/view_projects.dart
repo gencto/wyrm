@@ -46,7 +46,7 @@ final class StoredProjectEntry {
     this.versions = const [],
     this.draftChanged = false,
     this.writes = false,
-    this.artifactsInBrowser = false,
+    this.artifactsInBrowser = true,
     this.withdrawn = false,
   });
 
@@ -199,7 +199,9 @@ final class StoredProjectEntry {
         ],
         draftChanged: v['draftChanged'] == true,
         writes: v['writes'] == true,
-        artifactsInBrowser: v['artifactsInBrowser'] == true,
+        // on unless a person turned it off: a project kept before the
+        // field has it on (ADR 0058, owner 2026-12-24)
+        artifactsInBrowser: v['artifactsInBrowser'] != false,
         withdrawn: v['withdrawn'] == true,
       ),
     _ => null,
@@ -215,7 +217,7 @@ final class StoredProjectMeta {
     this.style,
     this.groups = const [],
     this.writes = false,
-    this.artifactsInBrowser = false,
+    this.artifactsInBrowser = true,
   });
 
   final String title;

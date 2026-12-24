@@ -152,6 +152,9 @@ void main() {
     final store = await pump(tester);
     await create(tester, 'Pump station', 'line2');
     expect(store.state.views.projects.single.writes, isFalse);
+    // a new project lets a browser draw its HTML pages (ADR 0058, the
+    // owner's ruling of 2026-12-24)
+    expect(store.state.views.projects.single.artifactsInBrowser, isTrue);
 
     await tapShown(tester, find.text('Details…'));
     await tester.pumpAndSettle();
@@ -165,9 +168,12 @@ void main() {
       find.byKey(const ValueKey('new-view-groups')),
       'OT-Engineers, Operators',
     );
-    // the second one lets a browser draw its HTML pages
+    // the second one lets a browser draw its HTML pages: a person can
+    // turn that off
     expect(find.byType(AppSwitch), findsNWidgets(2));
     await tapShown(tester, find.byType(AppSwitch).first);
+    await tester.pump();
+    await tapShown(tester, find.byType(AppSwitch).last);
     await tester.pump();
     await tapShown(tester, find.text('Save'));
     await tester.pumpAndSettle();

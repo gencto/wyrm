@@ -21,8 +21,8 @@ mixin _$ViewProjectMeta {
  String? get style;/// The company groups whose people may open the published project;
 /// empty: everyone who may use the viewer. Admins always may.
  IList<String> get groups;/// The project may set values and run actions; off: it only shows.
- bool get writes;/// Its HTML pages (ADR 0058) are drawn in a browser too; off: only in
-/// Studio, where nothing a page holds can leave it.
+ bool get writes;/// Its HTML pages (ADR 0058) are drawn in a browser too (on unless a
+/// person turns it off, owner 2026-12-24); off: only in Studio.
  bool get artifactsInBrowser;
 /// Create a copy of ViewProjectMeta
 /// with the given fields replaced by the non-null parameter values.
@@ -97,7 +97,7 @@ as bool,
 
 
 class _ViewProjectMeta implements ViewProjectMeta {
-  const _ViewProjectMeta({required this.title, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.writes = false, this.artifactsInBrowser = false});
+  const _ViewProjectMeta({required this.title, this.tags = const IListConst([]), this.description = '', this.style, this.groups = const IListConst([]), this.writes = false, this.artifactsInBrowser = true});
   
 
 /// The project's name.
@@ -112,8 +112,8 @@ class _ViewProjectMeta implements ViewProjectMeta {
 @override@JsonKey() final  IList<String> groups;
 /// The project may set values and run actions; off: it only shows.
 @override@JsonKey() final  bool writes;
-/// Its HTML pages (ADR 0058) are drawn in a browser too; off: only in
-/// Studio, where nothing a page holds can leave it.
+/// Its HTML pages (ADR 0058) are drawn in a browser too (on unless a
+/// person turns it off, owner 2026-12-24); off: only in Studio.
 @override@JsonKey() final  bool artifactsInBrowser;
 
 /// Create a copy of ViewProjectMeta

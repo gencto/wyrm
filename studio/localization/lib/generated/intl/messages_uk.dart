@@ -3455,7 +3455,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "errPackageHasNoLink": m228,
     "errPageEmpty": MessageLookupByLibrary.simpleMessage("Файл порожній."),
     "errPageForbidden": MessageLookupByLibrary.simpleMessage(
-      "Файл називає RTCPeerConnection або містить фрейм. Таку сторінку не показуємо.",
+      "Файл називає RTCPeerConnection або містить фрейм чи елемент link. Таку сторінку не показуємо.",
     ),
     "errPageNoText": MessageLookupByLibrary.simpleMessage(
       "Файл не є текстом UTF-8.",
@@ -7423,7 +7423,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "HTML-сторінки також у браузері",
     ),
     "viewsArtifactsInBrowserNote": MessageLookupByLibrary.simpleMessage(
-      "Вимкнено: HTML-сторінки екрана відкриваються тільки в Studio на комп\'ютері. Увімкнено: також у переглядачі. У браузері код такої сторінки може надіслати прочитане на інший комп\'ютер. Вмикайте тільки для сторінок, яким довіряєте.",
+      "Увімкнено: HTML-сторінки екрана відкриваються також у переглядачі. Вимкнено: тільки в Studio на комп\'ютері. У Chrome код такої сторінки може змусити браузер шукати ім\'я, яке обрав код, а ім\'я може нести те, що сторінка прочитала. Вимкніть для сторінок, яким не довіряєте.",
     ),
     "viewsBack": MessageLookupByLibrary.simpleMessage("Назад"),
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("погана якість"),

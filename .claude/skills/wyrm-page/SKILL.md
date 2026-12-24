@@ -27,4 +27,4 @@ First ask whether the catalog can draw it (`contracts/studio/rules.md`: values, 
 - Every key the code uses matches a pattern of the block.
 - The page says something sensible with no data, with a bad value and when the link is away.
 - No text of the page says that a write happened before `wyrm.set` answered.
-- Say to the person that it runs in Studio on a computer, once Studio there has a web view, and in a browser only when the project allows it.
+- Say to the person that it runs in Studio on a computer, once Studio there has a web view, and in a browser (the viewer) unless the project's person switched *HTML pages in a browser too* off.

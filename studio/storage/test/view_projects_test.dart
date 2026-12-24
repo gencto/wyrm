@@ -15,6 +15,34 @@ void main() {
     expect(await projects.read('x'), isNull);
   });
 
+  test('a browser draws the HTML pages of a project unless a person turned '
+      'that off', () async {
+    // ADR 0058, the owner's ruling of 2026-12-24: a new project, and one
+    // kept before the field, have it on.
+    final storage = InMemoryKeyValueStorage();
+    final projects = ViewProjects(storage);
+    final made = await projects.save(_project('a'), nowUs: 10);
+    expect(made.single.artifactsInBrowser, isTrue);
+
+    await storage.put(
+      ViewProjects.listKey,
+      '[{"id":"old","title":"Old","created":1},'
+          '{"id":"off","title":"Off","created":2,"artifactsInBrowser":false}]',
+    );
+    final kept = await projects.list();
+    expect(
+      [for (final e in kept) (e.id, e.artifactsInBrowser)],
+      [('old', true), ('off', false)],
+    );
+
+    final off = await projects.setMeta(
+      'old',
+      const StoredProjectMeta(title: 'Old', artifactsInBrowser: false),
+    );
+    expect(off.first.artifactsInBrowser, isFalse);
+    expect((await projects.list()).first.artifactsInBrowser, isFalse);
+  });
+
   test('projects are listed by the time they were first kept', () async {
     final projects = ViewProjects(InMemoryKeyValueStorage());
     await projects.save(_project('b'), nowUs: 20);

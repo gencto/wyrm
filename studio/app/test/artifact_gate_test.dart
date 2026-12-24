@@ -146,11 +146,16 @@ void main() {
         read: (_, _) async => html,
       ),
     );
-    if (allowed) {
+    // a project has it on unless its person turned it off
+    expect(store.state.views.projects.single.artifactsInBrowser, isTrue);
+    if (!allowed) {
       await store.dispatchAndWait(
         SetViewProjectMetaAction(
           _id,
-          const ViewProjectMeta(title: 'North plant', artifactsInBrowser: true),
+          const ViewProjectMeta(
+            title: 'North plant',
+            artifactsInBrowser: false,
+          ),
         ),
       );
     }

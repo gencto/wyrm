@@ -3423,7 +3423,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "errPackageHasNoLink": m228,
     "errPageEmpty": MessageLookupByLibrary.simpleMessage("The file is empty."),
     "errPageForbidden": MessageLookupByLibrary.simpleMessage(
-      "The file names RTCPeerConnection or holds a frame. Such a page is not drawn.",
+      "The file names RTCPeerConnection, or holds a frame or a link element. Such a page is not drawn.",
     ),
     "errPageNoText": MessageLookupByLibrary.simpleMessage(
       "The file is not UTF-8 text.",
@@ -7309,7 +7309,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "HTML pages in a browser too",
     ),
     "viewsArtifactsInBrowserNote": MessageLookupByLibrary.simpleMessage(
-      "Off: the view\'s HTML pages open only in Studio on a computer. On: they open in the viewer too. In a browser, code in such a page could send what it reads to another computer. Switch it on only for pages you trust.",
+      "On: the view\'s HTML pages open in the viewer too. Off: only in Studio on a computer. In Chrome, code in such a page can make the browser look up a name that the code chooses, and a name can carry what the page reads. Turn this off for pages you do not trust.",
     ),
     "viewsBack": MessageLookupByLibrary.simpleMessage("Back"),
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("bad quality"),
