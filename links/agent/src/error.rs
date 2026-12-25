@@ -43,6 +43,8 @@ pub enum BaseError {
     Scheme,
     #[error("api_base: bad host")]
     Host,
+    #[error("api_base: http:// only to localhost or 127.x.y.z; any other host needs https://")]
+    Plain,
 }
 
 /// Why no client of the model's API was made.
