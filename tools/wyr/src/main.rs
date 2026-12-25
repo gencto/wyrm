@@ -274,6 +274,10 @@ enum Cmd {
         file: Option<PathBuf>,
         #[arg(long, default_value = "http://127.0.0.1:8445")]
         gateway: String,
+        /// PEM roots of the gateway's TLS certificate (a broker CA, as for
+        /// `gateway.tls: "site_ca"`); without it the public web roots.
+        #[arg(long, env = "WYR_GATEWAY_CA", value_name = "PEM")]
+        gateway_ca: Option<PathBuf>,
         #[arg(long, default_value = "admin")]
         user: String,
         /// `{site}` in the scenarios.
@@ -305,9 +309,10 @@ async fn run(cli: Cli) -> Result<(), Error> {
             names,
             file,
             gateway,
+            gateway_ca,
             user,
             site,
-        } => probe(names, file, &gateway, &user, &site).await,
+        } => probe(names, file, &gateway, gateway_ca.as_deref(), &user, &site).await,
         Cmd::Token {
             key_expr,
             subject,
@@ -502,6 +507,7 @@ async fn probe(
     names: Vec<String>,
     file: Option<PathBuf>,
     gateway: &str,
+    gateway_ca: Option<&std::path::Path>,
     user: &str,
     site: &str,
 ) -> Result<(), Error> {
@@ -526,7 +532,8 @@ async fn probe(
             })
             .collect::<Result<_, _>>()?,
     };
-    let gw = wyrm_gateway_client::Gateway::login(gateway, user, &password).await?;
+    let endpoint = wyrm_gateway_client::Endpoint::parse(gateway, gateway_ca)?;
+    let gw = wyrm_gateway_client::Gateway::login_at(endpoint, user, &password).await?;
     let mut failed = 0;
     for text in texts {
         let sc = Scenario::parse(&text)?;
