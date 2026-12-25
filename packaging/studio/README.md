@@ -18,7 +18,8 @@ A tag `studio-v<version>` builds and publishes Studio (`.github/workflows/studio
 
 - **macOS**: an ad-hoc signature. Gatekeeper stops the first start until the person allows the app. A Developer ID certificate and a notarization account are needed to end that.
 - **Windows**: no signature. SmartScreen asks at the first start. A code signing certificate is needed to end that.
-- **Android, iOS**: not built. Android needs a release keystore that never changes (an update signed by another key does not install). iOS needs a distribution certificate and a profile.
+- **Android**: not built by the workflow. A release build is signed with the keystore that `studio/app/android/key.properties` names (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; the path is relative to `studio/app/android`); without that file it is signed with the debug key and is not for release. The keystore never changes (an update signed by another key does not install) and is never committed: the root `.gitignore` refuses keystores, certificates, profiles and `key.properties`.
+- **iOS**: not built by the workflow. The project names the development team; a release needs a distribution certificate and a profile.
 
 ## Studio in a browser
 

@@ -21,3 +21,16 @@ __pycache__/
 
 # Optional local deny-list of the site generator (tool/site/build.py)
 tool/site/denied-words.local
+
+# Signing material of the apps: never in the repository. Keys and passwords live with the owner
+# and in the secrets of the release workflows (packaging/studio/README.md, "Signing").
+*.p12
+*.pfx
+*.p8
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+*.certSigningRequest
+key.properties
+AuthKey_*.p8
