@@ -13,7 +13,7 @@
   "tree": "eleven brokers in five levels above and beside pi",
   "db": "databases the history sync links write to",
   "ai": "a local language model and the broker that asks it",
-  "idp": "a directory for company sign-in and the broker that signs people in with it"
+  "idp": "a directory, an OpenID Connect provider over it and the broker that signs people in with both"
  },
  "components": [
   {
@@ -393,17 +393,27 @@
    "unit": "slapd.service",
    "profile": "idp",
    "mem_mb": 30,
-   "what": "OpenLDAP: people alice, bob, carol and two groups under dc=stand,dc=wyrm",
+   "what": "OpenLDAP: five people and two groups under dc=stand,dc=wyrm",
    "check": {
     "tcp": "127.0.0.1:389"
+   }
+  },
+  {
+   "id": "dex",
+   "unit": "dex.service",
+   "profile": "idp",
+   "mem_mb": 30,
+   "what": "dex 2.46.1: an OpenID Connect provider over the directory",
+   "check": {
+    "http": "http://127.0.0.1:5556/dex/.well-known/openid-configuration"
    }
   },
   {
    "id": "signin",
    "unit": "wyrmd@signin.service",
    "profile": "idp",
-   "mem_mb": 80,
-   "what": "broker signin: the released wyrmd with the LDAP sign-in method",
+   "mem_mb": 50,
+   "what": "broker signin: the released wyrmd with the LDAP and OpenID Connect sign-in methods",
    "check": {
     "https": "https://127.0.0.1:8470/api/info",
     "ca": "/var/lib/wyrm-stand/signin/pki/ca.pem"

@@ -519,6 +519,54 @@
    "timeout_s": 60,
    "what": "a wrong password of a directory person is refused",
    "cmd": "export WYR_GATEWAY=https://192.168.1.140:8470 WYR_GATEWAY_CA=/var/lib/wyrm-stand/signin/pki/ca.pem; WYR_GATEWAY_PASSWORD=not-the-password /opt/wyrm-stand/bin/wyrm-agent --user alice tree wy/signin/downstream --depth 1 2>&1 | tee /dev/stderr | grep -q 'wrong user or password'"
+  },
+  {
+   "id": "signin-oidc-engineer",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 90,
+   "what": "the browser flow with the IdP: a person of the group ot-engineers gets a session with the role, and the one-time code works once",
+   "cmd": "python3 /opt/wyrm-stand/ctl/sso_case.py --gateway https://192.168.1.140:8470 --ca /var/lib/wyrm-stand/signin/pki/ca.pem --method dex --password-file /root/stand-ldap-users.pass --user dave --expect role:engineer"
+  },
+  {
+   "id": "signin-oidc-no-role",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 90,
+   "what": "the browser flow: a person in no mapped group gets a session that can only ask for access",
+   "cmd": "python3 /opt/wyrm-stand/ctl/sso_case.py --gateway https://192.168.1.140:8470 --ca /var/lib/wyrm-stand/signin/pki/ca.pem --method dex --password-file /root/stand-ldap-users.pass --user erin --expect no_role"
+  },
+  {
+   "id": "signin-oidc-wrong-password",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 90,
+   "what": "the browser flow: the IdP refuses a wrong password and no session is made",
+   "cmd": "python3 /opt/wyrm-stand/ctl/sso_case.py --gateway https://192.168.1.140:8470 --ca /var/lib/wyrm-stand/signin/pki/ca.pem --method dex --user dave --wrong-password --expect refused"
+  },
+  {
+   "id": "signin-oidc-name-clash",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 90,
+   "what": "the browser flow: a name that the directory method already signed in is refused as name_clash",
+   "cmd": "python3 /opt/wyrm-stand/ctl/sso_case.py --gateway https://192.168.1.140:8470 --ca /var/lib/wyrm-stand/signin/pki/ca.pem --method dex --password-file /root/stand-ldap-users.pass --user alice --expect 'exchange: HTTP 409 name_clash'"
   }
  ]
 }
