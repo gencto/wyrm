@@ -79,6 +79,11 @@ on the site: nothing was tested, so it is no pass. Every run adds one line to
 the first 12 hex digits of its binary's SHA-256, and the last lines of the output. `standctl test`
 ends with 1 when a case failed; `standctl results` when the last run of any case failed.
 
+The `link-*` cases come from the table in `link_cases.py`: per link the connections and devices
+that must be connected, a point that must have a value, and the writable points with the value
+written and where it is read back. `python3 tool/stand/link_cases.py` writes
+`scenarios/link-<id>.json` and their rows of `cases.json` again.
+
 A new case: add its row to `cases.json` (and its scenario file), copy both to the board, run it
 by name.
 
@@ -93,8 +98,9 @@ by name.
 
 - No peer: MongoDB (its ARM64 builds need ARMv8.2; the board is ARMv8.0), DynamoDB,
   ThingsBoard, Azure IoT Hub, AWS IoT Core, Telegram, Slack, Teams, an OIDC provider, an LDAP directory.
-- The catalogue holds 12 cases. Not in it: one case per protocol link against its simulator
-  (only Modbus has one), the tree of sites (commands and values across brokers), the messengers,
-  the file stores, backups and the broker's own update.
+- The catalogue holds 40 cases: 8 scenarios of the broker's own functions, 28 links against their
+  peers (`link_cases.py` writes them from one table), 3 history targets, the local model. Not in
+  it: the tree of sites (commands and values across brokers), sending by the messengers, file
+  transfers of the file stores, backups, the broker's own update, company sign-in.
 - `/opt/wyrm-stand/main/wyr` is a build from main (`wyr probe --gateway-ca`); the released
   0.4.3 `wyr` cannot log in to a gateway on its site CA.

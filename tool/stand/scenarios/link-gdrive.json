@@ -1,0 +1,21 @@
+{
+ "name": "link-gdrive",
+ "description": "Link gdrive (Google Drive file store) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/gdrive"
+  },
+  {
+   "sub": "wy/{site}/downstream/gdrive/**"
+  },
+  {
+   "value": "wy/{site}/downstream/gdrive/drive/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/gdrive/drive/entries",
+   "within_ms": 30000
+  }
+ ]
+}

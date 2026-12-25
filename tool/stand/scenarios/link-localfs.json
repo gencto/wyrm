@@ -1,0 +1,21 @@
+{
+ "name": "link-localfs",
+ "description": "Link localfs (local directory file store) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/localfs"
+  },
+  {
+   "sub": "wy/{site}/downstream/localfs/**"
+  },
+  {
+   "value": "wy/{site}/downstream/localfs/reports/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/localfs/reports/entries",
+   "within_ms": 30000
+  }
+ ]
+}

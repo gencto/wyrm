@@ -1,0 +1,36 @@
+{
+ "name": "link-mbus",
+ "description": "Link mbus (wired M-Bus) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/mbus"
+  },
+  {
+   "sub": "wy/{site}/downstream/mbus/**"
+  },
+  {
+   "value": "wy/{site}/downstream/mbus/cellar/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mbus/cellar/water_meter/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mbus/cellar/power_meter/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mbus/cellar/cold_water/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mbus/cellar/heat_meter/energy",
+   "within_ms": 30000
+  }
+ ]
+}

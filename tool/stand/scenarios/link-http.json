@@ -1,0 +1,47 @@
+{
+ "name": "link-http",
+ "description": "Link http (HTTP/REST poller) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/http"
+  },
+  {
+   "sub": "wy/{site}/downstream/http/**"
+  },
+  {
+   "value": "wy/{site}/downstream/http/api/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/http/api/energy/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/http/api/resource/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/http/api/energy/power",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/http/api/resource/setpoint",
+   "value": 41
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/http/api/resource/setpoint",
+   "value": 42
+  },
+  {
+   "value": "wy/{site}/downstream/http/api/resource/setpoint",
+   "equals": 42,
+   "within_ms": 35000
+  }
+ ]
+}

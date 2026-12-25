@@ -1,0 +1,63 @@
+{
+ "name": "link-enip",
+ "description": "Link enip (EtherNet/IP: Logix tags and PCCC) against its peer on the stand: connected, a point has a value, 2 writes read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/enip"
+  },
+  {
+   "sub": "wy/{site}/downstream/enip/**"
+  },
+  {
+   "value": "wy/{site}/downstream/enip/plc/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/enip/plc/logix/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/enip/plc/slc/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/enip/plc/logix/counter",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/enip/plc/logix/motor_speed",
+   "value": 1400
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/enip/plc/logix/motor_speed",
+   "value": 1450
+  },
+  {
+   "value": "wy/{site}/downstream/enip/plc/logix/motor_speed",
+   "equals": 1450,
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/enip/plc/slc/f8_0",
+   "value": 2.5
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/enip/plc/slc/f8_0",
+   "value": 3.5
+  },
+  {
+   "value": "wy/{site}/downstream/enip/plc/slc/f8_0",
+   "equals": 3.5,
+   "within_ms": 35000
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+{
+ "name": "link-wmbus",
+ "description": "Link wmbus (wireless M-Bus receiver) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/wmbus"
+  },
+  {
+   "sub": "wy/{site}/downstream/wmbus/**"
+  },
+  {
+   "value": "wy/{site}/downstream/wmbus/stick/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/wmbus/stick/electricity/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/wmbus/stick/heat/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/wmbus/stick/water/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/wmbus/stick/water/volume",
+   "within_ms": 30000
+  }
+ ]
+}

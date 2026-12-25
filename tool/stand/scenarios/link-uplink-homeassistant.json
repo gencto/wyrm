@@ -1,0 +1,26 @@
+{
+ "name": "link-uplink-homeassistant",
+ "description": "Link uplink-homeassistant (uplink to Home Assistant discovery) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/uplink-homeassistant"
+  },
+  {
+   "sub": "wy/{site}/downstream/uplink-homeassistant/**"
+  },
+  {
+   "value": "wy/{site}/downstream/uplink-homeassistant/status",
+   "equals": "connected",
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/uplink-homeassistant/ha/status",
+   "equals": "connected",
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/uplink-homeassistant/stats/published",
+   "within_ms": 30000
+  }
+ ]
+}

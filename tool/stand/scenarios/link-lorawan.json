@@ -1,0 +1,31 @@
+{
+ "name": "link-lorawan",
+ "description": "Link lorawan (LoRaWAN through a network server) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/lorawan"
+  },
+  {
+   "sub": "wy/{site}/downstream/lorawan/**"
+  },
+  {
+   "value": "wy/{site}/downstream/lorawan/chirpstack/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/lorawan/chirpstack/climate/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/lorawan/chirpstack/counter/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/lorawan/chirpstack/counter/count",
+   "within_ms": 30000
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "name": "link-dlms",
+ "description": "Link dlms (DLMS/COSEM) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/dlms"
+  },
+  {
+   "sub": "wy/{site}/downstream/dlms/**"
+  },
+  {
+   "value": "wy/{site}/downstream/dlms/meters/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/dlms/meters/house_meter/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/dlms/meters/house_meter/voltage",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/dlms/meters/house_meter/tariff",
+   "value": 1
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/dlms/meters/house_meter/tariff",
+   "value": 2
+  },
+  {
+   "value": "wy/{site}/downstream/dlms/meters/house_meter/tariff",
+   "equals": 2,
+   "within_ms": 35000
+  }
+ ]
+}

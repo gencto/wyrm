@@ -1,0 +1,21 @@
+{
+ "name": "link-webhook",
+ "description": "Link webhook (webhook messenger against the receiver) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/webhook"
+  },
+  {
+   "sub": "wy/{site}/downstream/webhook/**"
+  },
+  {
+   "value": "wy/{site}/downstream/webhook/hook/status",
+   "equals": "ready",
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/webhook/hook/queued",
+   "within_ms": 30000
+  }
+ ]
+}

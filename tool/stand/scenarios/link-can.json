@@ -1,0 +1,68 @@
+{
+ "name": "link-can",
+ "description": "Link can (CAN: frames, J1939 and transmit) against its peer on the stand: connected, a point has a value, 2 writes read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/can"
+  },
+  {
+   "sub": "wy/{site}/downstream/can/**"
+  },
+  {
+   "value": "wy/{site}/downstream/can/truck/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/can/truck/eec1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/can/truck/io8/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/can/vcan_tx/command/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/can/truck/engine/speed",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/can/truck/io8/setting",
+   "value": 10
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/can/truck/io8/setting",
+   "value": 11
+  },
+  {
+   "value": "wy/{site}/downstream/can/truck/io8/setting",
+   "equals": 11,
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/can/vcan_tx/command/speed_ref",
+   "value": 100
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/can/vcan_tx/command/speed_ref",
+   "value": 120
+  },
+  {
+   "value": "wy/{site}/downstream/can/vcan_rx/command/speed_ref",
+   "equals": 120,
+   "within_ms": 35000
+  }
+ ]
+}

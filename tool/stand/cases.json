@@ -135,6 +135,342 @@
    "cmd": "curl -s -m 280 http://127.0.0.1:8091/v1/messages -H 'content-type: application/json' -H 'x-api-key: none' -H 'anthropic-version: 2023-06-01' -d '{\"model\":\"qwen2.5-1.5b\",\"max_tokens\":100,\"tools\":[{\"name\":\"value_get\",\"description\":\"Read the current value of a node\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}}],\"messages\":[{\"role\":\"user\",\"content\":\"Read the value of node wy/ai/downstream/mockdev/bench/rig1/knob\"}]}' | grep -o '\"stop_reason\":\"[a-z_]*\"' | tee /dev/stderr | grep -q tool_use",
    "timeout_s": 300,
    "site": "ai"
+  },
+  {
+   "id": "link-modbus",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-modbus.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link modbus (Modbus master and slave) against its peer on the stand: connected, a point has a value, 3 writes read back."
+  },
+  {
+   "id": "link-s7",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-s7.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link s7 (Siemens S7) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-opcua",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-opcua.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link opcua (OPC UA client, server and mirror) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-knx",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-knx.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link knx (KNX) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-bacnet",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-bacnet.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link bacnet (BACnet/IP) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-dnp3",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-dnp3.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link dnp3 (DNP3 master and outstation) against its peer on the stand: connected, a point has a value, 2 writes read back."
+  },
+  {
+   "id": "link-iec104",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-iec104.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link iec104 (IEC 60870-5-104 controlling and controlled station) against its peer on the stand: connected, a point has a value, 2 writes read back."
+  },
+  {
+   "id": "link-dlms",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-dlms.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link dlms (DLMS/COSEM) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-can",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-can.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link can (CAN: frames, J1939 and transmit) against its peer on the stand: connected, a point has a value, 2 writes read back."
+  },
+  {
+   "id": "link-enip",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-enip.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link enip (EtherNet/IP: Logix tags and PCCC) against its peer on the stand: connected, a point has a value, 2 writes read back."
+  },
+  {
+   "id": "link-snmp",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-snmp.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link snmp (SNMP) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-mikrotik",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-mikrotik.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link mikrotik (MikroTik RouterOS) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-mqtt",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-mqtt.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link mqtt (MQTT client) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-http",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-http.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link http (HTTP/REST poller) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-mockdev",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-mockdev.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "timeout_s": 240,
+   "what": "Link mockdev (mock devices on the driver framework) against its peer on the stand: connected, a point has a value, 1 write read back."
+  },
+  {
+   "id": "link-prometheus",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-prometheus.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link prometheus (Prometheus scrape) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-mbus",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-mbus.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link mbus (wired M-Bus) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-wmbus",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-wmbus.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link wmbus (wireless M-Bus receiver) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-lorawan",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-lorawan.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link lorawan (LoRaWAN through a network server) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-gdrive",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-gdrive.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link gdrive (Google Drive file store) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-s3",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-s3.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link s3 (S3 file store) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-webdav",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-webdav.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link webdav (WebDAV file store) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-localfs",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-localfs.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link localfs (local directory file store) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-uplink-mqtt",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-uplink-mqtt.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link uplink-mqtt (uplink to an MQTT broker) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-uplink-sparkplug",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-uplink-sparkplug.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link uplink-sparkplug (uplink as a Sparkplug B node) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-uplink-homeassistant",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-uplink-homeassistant.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link uplink-homeassistant (uplink to Home Assistant discovery) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-email",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-email.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link email (email messenger against the SMTP sink) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "link-webhook",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/link-webhook.json",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "timeout_s": 240,
+   "what": "Link webhook (webhook messenger against the receiver) against its peer on the stand: connected, a point has a value."
   }
  ]
 }

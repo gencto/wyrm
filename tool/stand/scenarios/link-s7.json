@@ -1,0 +1,42 @@
+{
+ "name": "link-s7",
+ "description": "Link s7 (Siemens S7) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/s7"
+  },
+  {
+   "sub": "wy/{site}/downstream/s7/**"
+  },
+  {
+   "value": "wy/{site}/downstream/s7/plc1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/s7/plc1/cpu/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/s7/plc1/cpu/counter",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/s7/plc1/cpu/setpoint",
+   "value": 700
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/s7/plc1/cpu/setpoint",
+   "value": 777
+  },
+  {
+   "value": "wy/{site}/downstream/s7/plc1/cpu/setpoint",
+   "equals": 777,
+   "within_ms": 35000
+  }
+ ]
+}

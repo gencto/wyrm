@@ -1,0 +1,47 @@
+{
+ "name": "link-mockdev",
+ "description": "Link mockdev (mock devices on the driver framework) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/mockdev"
+  },
+  {
+   "sub": "wy/{site}/downstream/mockdev/**"
+  },
+  {
+   "value": "wy/{site}/downstream/mockdev/bench/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mockdev/bench/rig1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mockdev/bench/rig2/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mockdev/bench/rig1/wave",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/mockdev/bench/rig1/knob",
+   "value": 50
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/mockdev/bench/rig1/knob",
+   "value": 60
+  },
+  {
+   "value": "wy/{site}/downstream/mockdev/bench/rig1/knob",
+   "equals": 60,
+   "within_ms": 35000
+  }
+ ]
+}

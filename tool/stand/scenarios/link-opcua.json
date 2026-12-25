@@ -1,0 +1,52 @@
+{
+ "name": "link-opcua",
+ "description": "Link opcua (OPC UA client, server and mirror) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/opcua"
+  },
+  {
+   "sub": "wy/{site}/downstream/opcua/**"
+  },
+  {
+   "value": "wy/{site}/downstream/opcua/sim/line1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/opcua/served/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/opcua/served/plant/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/opcua/served_back/mirror/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/opcua/sim/line1/speed",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/opcua/sim/line1/setpoint",
+   "value": 10.5
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/opcua/sim/line1/setpoint",
+   "value": 12.5
+  },
+  {
+   "value": "wy/{site}/downstream/opcua/sim/line1/setpoint",
+   "equals": 12.5,
+   "within_ms": 35000
+  }
+ ]
+}

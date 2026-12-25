@@ -1,0 +1,47 @@
+{
+ "name": "link-mqtt",
+ "description": "Link mqtt (MQTT client) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/mqtt"
+  },
+  {
+   "sub": "wy/{site}/downstream/mqtt/**"
+  },
+  {
+   "value": "wy/{site}/downstream/mqtt/broker/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mqtt/broker/line1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mqtt/broker/sparkplug_pi/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mqtt/broker/line1/count",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/mqtt/broker/line1/setpoint",
+   "value": 23
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/mqtt/broker/line1/setpoint",
+   "value": 24
+  },
+  {
+   "value": "wy/{site}/downstream/mqtt/broker/line1/setpoint",
+   "equals": 24,
+   "within_ms": 35000
+  }
+ ]
+}

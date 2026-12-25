@@ -283,7 +283,8 @@ def cmd_test(m, args):
                   encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         failed += result == "fail"
-        print(f"{result:<8}{case['id']:<18}{secs:>7} s  {tail[-1][:90] if result != 'pass' and tail else ''}")
+        print(f"{result:<8}{case['id']:<26}{secs:>7} s  {tail[-1][:90] if result != 'pass' and tail else ''}",
+              flush=True)
     return 1 if failed else 0
 
 
@@ -297,13 +298,13 @@ def cmd_results(m, _args):
                 last[r["case"]] = r
                 n = runs.setdefault(r["case"], {"pass": 0, "fail": 0, "skipped": 0})
                 n[r["result"]] += 1
-    print(f"{'case':<18}{'last':<9}{'when (UTC)':<22}{'broker':<22}pass/fail/skipped")
+    print(f"{'case':<26}{'last':<9}{'when (UTC)':<22}{'broker':<22}pass/fail/skipped")
     for case in load_cases(os.path.join(HERE, "cases.json")):
         r, n = last.get(case["id"]), runs.get(case["id"], {"pass": 0, "fail": 0, "skipped": 0})
         if r is None:
-            print(f"{case['id']:<18}{'never':<9}")
+            print(f"{case['id']:<26}{'never':<9}")
             continue
-        print(f"{case['id']:<18}{r['result']:<9}{r['t']:<22}{r['broker'] or '-':<22}"
+        print(f"{case['id']:<26}{r['result']:<9}{r['t']:<22}{r['broker'] or '-':<22}"
               f"{n['pass']}/{n['fail']}/{n['skipped']}")
     return 1 if any(r["result"] == "fail" for r in last.values()) else 0
 

@@ -1,0 +1,50 @@
+{
+ "name": "link-mikrotik",
+ "description": "Link mikrotik (MikroTik RouterOS) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/mikrotik"
+  },
+  {
+   "sub": "wy/{site}/downstream/mikrotik/**"
+  },
+  {
+   "value": "wy/{site}/downstream/mikrotik/router/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mikrotik/router/system/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mikrotik/router/identity/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mikrotik/router/if_ether1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/mikrotik/router/if_ether1/rx_bps",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/mikrotik/router/identity/name",
+   "value": "stand-{run}"
+  },
+  {
+   "value": "wy/{site}/downstream/mikrotik/router/identity/name",
+   "equals": "stand-{run}",
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/mikrotik/router/identity/name",
+   "value": "stand-router",
+   "cleanup": true
+  }
+ ]
+}

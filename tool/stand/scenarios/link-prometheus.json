@@ -1,0 +1,31 @@
+{
+ "name": "link-prometheus",
+ "description": "Link prometheus (Prometheus scrape) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/prometheus"
+  },
+  {
+   "sub": "wy/{site}/downstream/prometheus/**"
+  },
+  {
+   "value": "wy/{site}/downstream/prometheus/exporter/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/prometheus/exporter/a/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/prometheus/exporter/all/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/prometheus/exporter/a/temp",
+   "within_ms": 30000
+  }
+ ]
+}

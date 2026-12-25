@@ -1,0 +1,40 @@
+{
+ "name": "link-snmp",
+ "description": "Link snmp (SNMP) against its peer on the stand: connected, a point has a value, 1 write read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/snmp"
+  },
+  {
+   "sub": "wy/{site}/downstream/snmp/**"
+  },
+  {
+   "value": "wy/{site}/downstream/snmp/net/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/snmp/net/switch1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/snmp/net/switch1/eth0_in",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/snmp/net/switch1/contact",
+   "value": "stand-{run}"
+  },
+  {
+   "value": "wy/{site}/downstream/snmp/net/switch1/contact",
+   "equals": "stand-{run}",
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/snmp/net/switch1/contact",
+   "value": "ops@stand",
+   "cleanup": true
+  }
+ ]
+}

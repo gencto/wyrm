@@ -1,0 +1,84 @@
+{
+ "name": "link-modbus",
+ "description": "Link modbus (Modbus master and slave) against its peer on the stand: connected, a point has a value, 3 writes read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/modbus"
+  },
+  {
+   "sub": "wy/{site}/downstream/modbus/**"
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/line1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/served/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/served_back/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/served_back/unit1/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/line1/ahu1/counter",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/modbus/line1/ahu1/setpoint",
+   "value": 20.5
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/modbus/line1/ahu1/setpoint",
+   "value": 22.5
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/line1/ahu1/setpoint",
+   "equals": 22.5,
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/modbus/line1/ahu1/fan",
+   "value": false
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/modbus/line1/ahu1/fan",
+   "value": true
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/line1/ahu1/fan",
+   "equals": true,
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/modbus/served_back/unit1/remote_sp",
+   "value": 50
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/modbus/served_back/unit1/remote_sp",
+   "value": 55
+  },
+  {
+   "value": "wy/{site}/downstream/modbus/served/unit1/remote_sp",
+   "equals": 55,
+   "within_ms": 35000
+  }
+ ]
+}

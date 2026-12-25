@@ -1,0 +1,26 @@
+{
+ "name": "link-uplink-sparkplug",
+ "description": "Link uplink-sparkplug (uplink as a Sparkplug B node) against its peer on the stand: connected, a point has a value.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/uplink-sparkplug"
+  },
+  {
+   "sub": "wy/{site}/downstream/uplink-sparkplug/**"
+  },
+  {
+   "value": "wy/{site}/downstream/uplink-sparkplug/status",
+   "equals": "connected",
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/uplink-sparkplug/host/status",
+   "equals": "connected",
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/uplink-sparkplug/stats/published",
+   "within_ms": 30000
+  }
+ ]
+}

@@ -1,0 +1,68 @@
+{
+ "name": "link-dnp3",
+ "description": "Link dnp3 (DNP3 master and outstation) against its peer on the stand: connected, a point has a value, 2 writes read back.",
+ "steps": [
+  {
+   "require": "wy/{site}/sys/links/dnp3"
+  },
+  {
+   "sub": "wy/{site}/downstream/dnp3/**"
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/substation/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/substation/rtu/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/served/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/served_back/station/status",
+   "equals": 2,
+   "within_ms": 20000
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/substation/rtu/feeder_load",
+   "within_ms": 30000
+  },
+  {
+   "set": "wy/{site}/downstream/dnp3/substation/rtu/setpoint",
+   "value": 30
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/dnp3/substation/rtu/setpoint",
+   "value": 33
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/substation/rtu/setpoint",
+   "equals": 33,
+   "within_ms": 35000
+  },
+  {
+   "set": "wy/{site}/downstream/dnp3/served_back/station/remote_sp",
+   "value": 5.5
+  },
+  {
+   "sleep_ms": 6000
+  },
+  {
+   "set": "wy/{site}/downstream/dnp3/served_back/station/remote_sp",
+   "value": 7.5
+  },
+  {
+   "value": "wy/{site}/downstream/dnp3/served/station/remote_sp",
+   "equals": 7.5,
+   "within_ms": 35000
+  }
+ ]
+}
