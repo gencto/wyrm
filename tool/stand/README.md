@@ -26,6 +26,7 @@ what it is) and `components`, each with
 | `tree` | eleven brokers in five levels above and beside `pi` |
 | `db` | MariaDB and InfluxDB 2 for the history sync links |
 | `ai` | llama.cpp with Qwen2.5 1.5B and broker `ai` (a build from main) whose assistant asks it |
+| `idp` | OpenLDAP with three people and two groups, and broker `signin` with the LDAP sign-in method |
 
 The budgets of the profiles that are up must fit the memory less the reserve: `standctl up`
 refuses a profile that does not fit until another one is stopped. The board has 1.8 GB of
@@ -57,6 +58,8 @@ is a link to the script.
 | MariaDB | database and user `wyrm`, `127.0.0.1:3306`, password in `/root/stand-mysql.pass` |
 | InfluxDB 2 | `/opt/influxdb`, org and bucket `wyrm`, `127.0.0.1:8086`, token in `/root/stand-influx.token` |
 | PostgreSQL | database and user `wyrm`, password in `/root/stand-pg.pass` |
+| OpenLDAP | `dc=stand,dc=wyrm`, `ldap://127.0.0.1:389`; passwords in `/root/stand-ldap*.pass`, the service account's also in `/etc/wyrm-stand/ldap.secret` |
+| broker `signin` | `/etc/wyrm-stand/signin.json5`, unit `wyrmd@signin`, gateway `:8470` |
 | admin password of every gateway | `/etc/wyrm-stand/admin.env` |
 
 Secrets stay on the board in files only root reads; none is in this directory.
@@ -97,10 +100,11 @@ by name.
 ## Not on the stand yet
 
 - No peer: MongoDB (its ARM64 builds need ARMv8.2; the board is ARMv8.0), DynamoDB,
-  ThingsBoard, Azure IoT Hub, AWS IoT Core, Telegram, Slack, Teams, an OIDC provider, an LDAP directory.
-- The catalogue holds 40 cases: 8 scenarios of the broker's own functions, 28 links against their
-  peers (`link_cases.py` writes them from one table), 3 history targets, the local model. Not in
+  ThingsBoard, Azure IoT Hub, AWS IoT Core, Telegram, Slack, Teams, an OIDC provider.
+- The catalogue holds 44 cases: 8 scenarios of the broker's own functions, 28 links against their
+  peers (`link_cases.py` writes them from one table), 3 history targets, the local model, 4 of
+  sign-in with the directory. Not in
   it: the tree of sites (commands and values across brokers), sending by the messengers, file
-  transfers of the file stores, backups, the broker's own update, company sign-in.
+  transfers of the file stores, backups, the broker's own update, sign-in with OpenID Connect.
 - `/opt/wyrm-stand/main/wyr` is a build from main (`wyr probe --gateway-ca`); the released
   0.4.3 `wyr` cannot log in to a gateway on its site CA.

@@ -2,7 +2,7 @@
  "format": "wyrm-stand/1",
  "host": {
   "name": "Raspberry Pi 4B, 4 GB",
-  "reserve_mb": 300,
+  "reserve_mb": 200,
   "address": "192.168.1.140",
   "admin_env": "/etc/wyrm-stand/admin.env",
   "results": "/var/lib/stand-results",
@@ -12,14 +12,15 @@
   "core": "broker pi with its links, simulators and their peers",
   "tree": "eleven brokers in five levels above and beside pi",
   "db": "databases the history sync links write to",
-  "ai": "a local language model and the broker that asks it"
+  "ai": "a local language model and the broker that asks it",
+  "idp": "a directory for company sign-in and the broker that signs people in with it"
  },
  "components": [
   {
    "id": "pi",
    "unit": "wyrmd.service",
    "profile": "core",
-   "mem_mb": 450,
+   "mem_mb": 500,
    "what": "broker pi: the released wyrmd, every link",
    "check": {
     "https": "https://127.0.0.1:8445/api/info",
@@ -368,7 +369,7 @@
    "id": "llama",
    "unit": "llama.service",
    "profile": "ai",
-   "mem_mb": 1300,
+   "mem_mb": 1250,
    "what": "llama.cpp with Qwen2.5 1.5B: the Messages API on 127.0.0.1:8091",
    "check": {
     "http": "http://127.0.0.1:8091/health"
@@ -386,6 +387,29 @@
    },
    "gateway_port": 8460,
    "binary": "/opt/wyrm-stand/main/wyrmd"
+  },
+  {
+   "id": "slapd",
+   "unit": "slapd.service",
+   "profile": "idp",
+   "mem_mb": 30,
+   "what": "OpenLDAP: people alice, bob, carol and two groups under dc=stand,dc=wyrm",
+   "check": {
+    "tcp": "127.0.0.1:389"
+   }
+  },
+  {
+   "id": "signin",
+   "unit": "wyrmd@signin.service",
+   "profile": "idp",
+   "mem_mb": 80,
+   "what": "broker signin: the released wyrmd with the LDAP sign-in method",
+   "check": {
+    "https": "https://127.0.0.1:8470/api/info",
+    "ca": "/var/lib/wyrm-stand/signin/pki/ca.pem"
+   },
+   "gateway_port": 8470,
+   "binary": "/opt/wyrm/current/wyrmd"
   }
  ]
 }

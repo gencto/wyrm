@@ -471,6 +471,54 @@
    "writes": false,
    "timeout_s": 240,
    "what": "Link webhook (webhook messenger against the receiver) against its peer on the stand: connected, a point has a value."
+  },
+  {
+   "id": "signin-ldap-engineer",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 60,
+   "what": "a person of the directory group ot-engineers signs in and reads the tree",
+   "cmd": "export WYR_GATEWAY=https://192.168.1.140:8470 WYR_GATEWAY_CA=/var/lib/wyrm-stand/signin/pki/ca.pem; WYR_GATEWAY_PASSWORD=$(cat /root/stand-ldap-users.pass) /opt/wyrm-stand/bin/wyrm-agent --user alice tree wy/signin/downstream --depth 1 2>&1 | tee /dev/stderr | grep -q 'wy/signin/downstream/mock'"
+  },
+  {
+   "id": "signin-ldap-operator",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 60,
+   "what": "a person of the group ot-operators signs in and reads the tree",
+   "cmd": "export WYR_GATEWAY=https://192.168.1.140:8470 WYR_GATEWAY_CA=/var/lib/wyrm-stand/signin/pki/ca.pem; WYR_GATEWAY_PASSWORD=$(cat /root/stand-ldap-users.pass) /opt/wyrm-stand/bin/wyrm-agent --user bob tree wy/signin/downstream --depth 1 2>&1 | tee /dev/stderr | grep -q 'wy/signin/downstream/mock'"
+  },
+  {
+   "id": "signin-ldap-no-role",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 60,
+   "what": "a person in no mapped group signs in and reaches no tree",
+   "cmd": "export WYR_GATEWAY=https://192.168.1.140:8470 WYR_GATEWAY_CA=/var/lib/wyrm-stand/signin/pki/ca.pem; WYR_GATEWAY_PASSWORD=$(cat /root/stand-ldap-users.pass) /opt/wyrm-stand/bin/wyrm-agent --user carol tree wy/signin/downstream --depth 1 2>&1 | tee /dev/stderr | grep -q 'HTTP 403'"
+  },
+  {
+   "id": "signin-ldap-wrong-password",
+   "kind": "cmd",
+   "site": "signin",
+   "needs": [
+    "idp"
+   ],
+   "writes": false,
+   "timeout_s": 60,
+   "what": "a wrong password of a directory person is refused",
+   "cmd": "export WYR_GATEWAY=https://192.168.1.140:8470 WYR_GATEWAY_CA=/var/lib/wyrm-stand/signin/pki/ca.pem; WYR_GATEWAY_PASSWORD=not-the-password /opt/wyrm-stand/bin/wyrm-agent --user alice tree wy/signin/downstream --depth 1 2>&1 | tee /dev/stderr | grep -q 'wrong user or password'"
   }
  ]
 }
