@@ -110,7 +110,7 @@
    ],
    "writes": false,
    "what": "history rows reach InfluxDB: points in the last five minutes",
-   "cmd": "n=$(curl -s -m 20 -X POST 'http://127.0.0.1:8086/api/v2/query?org=wyrm' -H \"Authorization: Token $(cat /root/stand-influx.token)\" -H 'content-type: application/vnd.flux' -d 'from(bucket:\"wyrm\") |> range(start:-5m) |> count() |> group() |> sum()' | awk -F, 'NR==2{print $4+0}'); echo \"points $n\"; [ \"${n:-0}\" -gt 0 ]",
+   "cmd": "n=$(printf 'header = \"Authorization: Token %s\"\\n' \"$(cat /root/stand-influx.token)\" | curl -s -m 20 -K - -X POST 'http://127.0.0.1:8086/api/v2/query?org=wyrm' -H 'content-type: application/vnd.flux' -d 'from(bucket:\"wyrm\") |> range(start:-5m) |> count() |> group() |> sum()' | awk -F, 'NR==2{print $4+0}'); echo \"points $n\"; [ \"${n:-0}\" -gt 0 ]",
    "timeout_s": 40
   },
   {

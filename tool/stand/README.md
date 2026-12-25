@@ -60,6 +60,8 @@ is a link to the script.
 | admin password of every gateway | `/etc/wyrm-stand/admin.env` |
 
 Secrets stay on the board in files only root reads; none is in this directory.
+`standctl` runs as root and never runs a file another user may write: a broker binary is hashed,
+not started. A case passes a secret to a program on its standard input, never in its arguments.
 
 ## Test cases
 

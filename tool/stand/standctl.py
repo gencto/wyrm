@@ -186,16 +186,20 @@ def cmd_down(m, args):
 
 
 def binary_version(path):
-    """`<version> <first 12 hex of the SHA-256>` of a broker binary, so a result names what ran."""
+    """`<version> <first 12 hex of the SHA-256>` of a broker binary, so a result names what ran.
+
+    The binary is read, never run: this tool is root and the broker's own user may write the
+    file. The version is the name of the directory the path resolves to (`versions/<v>` of a
+    release layout, `main` of a build from main).
+    """
     import hashlib
     try:
-        v = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10,
-                           check=False).stdout.split()
+        real = os.path.realpath(path)
         h = hashlib.sha256()
-        with open(path, "rb") as f:
+        with open(real, "rb") as f:
             for part in iter(lambda: f.read(1 << 20), b""):
                 h.update(part)
-        return f"{v[-1] if v else '?'} {h.hexdigest()[:12]}"
+        return f"{os.path.basename(os.path.dirname(real))} {h.hexdigest()[:12]}"
     except OSError as e:
         return f"? ({e.strerror})"
 
