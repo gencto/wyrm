@@ -1954,7 +1954,7 @@ impl Block {
         let max = xs.iter().copied().reduce(f64::max);
         self.send("min", of(min), q, t, out);
         self.send("max", of(max), q, t, out);
-        self.send("avg", of((n > 0).then(|| sum / n as f64)), q, t, out);
+        self.send("avg", of((n > 0).then_some(sum / n as f64)), q, t, out);
         self.send("sum", of((n > 0).then_some(sum)), q, t, out);
         self.send("count", Value::UInt(n as u64), q, t, out);
     }
