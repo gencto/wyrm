@@ -86,7 +86,7 @@ void main() {
       expect(_wires(GatewayRole.values), {row!.group(1), row.group(2)});
       final info = _block(
         _src('crates/wyrm-gateway/src/lib.rs'),
-        'pub fn info(&self)',
+        'fn info_for(&self',
         '\n    }\n',
       );
       expect(

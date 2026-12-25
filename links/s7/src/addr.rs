@@ -374,7 +374,7 @@ impl Address {
                 .filter(|n| *n > 0)
                 .ok_or_else(|| bad(Syntax::DbNumber))?;
             let rest = rest.strip_prefix("DB").ok_or_else(|| bad(Syntax::DbForm))?;
-            let (width, start, bit) = width_offset(rest, false).map_err(&bad)?;
+            let (width, start, bit) = width_offset(rest, false).map_err(bad)?;
             Address {
                 area: Area::Db,
                 db,
@@ -407,7 +407,7 @@ impl Address {
                     suffix,
                 }
             } else {
-                let (width, start, bit) = width_offset(rest, true).map_err(&bad)?;
+                let (width, start, bit) = width_offset(rest, true).map_err(bad)?;
                 Address {
                     area,
                     db: 0,

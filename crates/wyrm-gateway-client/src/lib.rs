@@ -58,200 +58,6 @@ const MAX_HEAD: usize = 64 * 1024;
 mod decode;
 pub mod setup;
 
-#[cfg(test)]
-mod tests {
-    use super::Endpoint;
-
-    fn ep(url: &str) -> Result<Endpoint, super::Error> {
-        Endpoint::parse(url, None)
-    }
-
-    /// The parser before review S4 (its URL part), kept to compare.
-    fn old_parts(url: &str) -> Result<(bool, String, u16), String> {
-        let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
-            (true, r)
-        } else if let Some(r) = url.strip_prefix("http://") {
-            (false, r)
-        } else if url.contains("://") {
-            return Err(format!(
-                "gateway url {url}: https://host[:port] or http://127.0.0.1:<port>"
-            ));
-        } else {
-            (false, url)
-        };
-        let hp = rest.trim_end_matches('/');
-        if hp.is_empty() || hp.contains('/') {
-            return Err(format!("gateway url {url}: https://host[:port] (no path)"));
-        }
-        let (host, port) = match hp.rsplit_once(':') {
-            // `[::1]` alone has colons inside the brackets only
-            Some((h, p)) if !p.contains(']') => (
-                h.to_owned(),
-                p.parse::<u16>()
-                    .map_err(|_| format!("gateway url {url}: bad port"))?,
-            ),
-            _ if tls => (hp.to_owned(), 443),
-            _ => return Err(format!("gateway url {url}: http://host:port")),
-        };
-        if host.is_empty() {
-            return Err(format!("gateway url {url}: no host"));
-        }
-        if !tls {
-            // A password goes there in clear: loopback only, never a name
-            // that could resolve elsewhere.
-            if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
-                return Err(format!(
-                    "gateway url {url}: plain HTTP only on loopback (127.0.0.1, localhost, [::1]); \
-                     use https:// for a gateway on another host"
-                ));
-            }
-            return Ok((false, host, port));
-        }
-        Ok((true, host, port))
-    }
-
-    /// Review S4: every gateway URL the old parser took gives the same endpoint (the host
-    /// in lower case now); what it refused stays refused; no message repeats the URL.
-    #[test]
-    fn endpoints_parse_as_before() {
-        use super::endpoint_parts;
-        for s in [
-            "http://127.0.0.1:8445",
-            "localhost:8445",
-            "http://[::1]:8445/",
-            "https://broker.example",
-            "https://10.0.0.5:8445/",
-            "https://[fd00::1]:8445",
-            "https://Broker.Example//",
-            "127.0.0.1:1",
-        ] {
-            let (tls, host, port) = old_parts(s).unwrap();
-            assert_eq!(
-                endpoint_parts(s),
-                Ok((tls, host.to_ascii_lowercase(), port)),
-                "{s}"
-            );
-        }
-        for s in [
-            "http://10.0.0.5:8445",
-            "http://evil.example:80",
-            "http://127.0.0.1:1/x",
-            "ftp://127.0.0.1:1",
-            "https://",
-            "https://h:notaport",
-            "http://localhost",
-            "https://h/x/",
-            "10.0.0.5:80",
-        ] {
-            assert!(old_parts(s).is_err(), "old took {s}");
-            assert!(endpoint_parts(s).is_err(), "{s}");
-        }
-        // refused now, taken before: a credential before the host, a query, port 0
-        for s in [
-            "https://u:s3cret@h",
-            "https://h?x=1",
-            "https://h:0",
-            "http://127.0.0.1:0",
-        ] {
-            let e = endpoint_parts(s).unwrap_err();
-            assert!(!e.contains("s3cret"), "{s}: {e}");
-        }
-    }
-
-    #[test]
-    fn plain_http_on_loopback_only() {
-        assert_eq!(
-            ep("http://127.0.0.1:8445").unwrap().authority(),
-            "127.0.0.1:8445"
-        );
-        assert!(ep("localhost:8445").is_ok());
-        assert!(ep("http://[::1]:8445/").is_ok());
-        for bad in [
-            "http://10.0.0.5:8445",
-            "http://evil.example:80",
-            "http://127.0.0.1:1/x",
-            "ftp://127.0.0.1:1",
-            "https://",
-            "https://h:notaport",
-        ] {
-            assert!(ep(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn https_anywhere() {
-        let e = ep("https://broker.example").unwrap();
-        assert!(e.is_tls());
-        assert_eq!(e.authority(), "broker.example:443");
-        let e = ep("https://10.0.0.5:8445/").unwrap();
-        assert_eq!(e.authority(), "10.0.0.5:8445");
-        assert!(ep("https://[fd00::1]:8445").is_ok());
-    }
-
-    #[test]
-    fn query_values_are_escaped() {
-        assert_eq!(
-            super::query_value("wy/s/downstream/a-b_c.d~e"),
-            "wy/s/downstream/a-b_c.d~e"
-        );
-        assert_eq!(super::query_value("a b+c&d=é"), "a%20b%2Bc%26d%3D%C3%A9");
-    }
-
-    #[test]
-    fn bulk_answers() {
-        use super::{bulk_answer, Error};
-        use wyrm_core::codec::to_vec;
-        use wyrm_core::{Status, Value};
-        let resp = |head: &str, body: Value| {
-            let mut b = head.as_bytes().to_vec();
-            b.extend(to_vec(&body).unwrap());
-            b
-        };
-        let ok = Value::Map([("result".to_owned(), Value::UInt(5))].into());
-        // an interim head is skipped
-        let r = resp("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", ok);
-        assert_eq!(bulk_answer("put", &r).unwrap(), Some(Value::UInt(5)));
-        let none = Value::Map([("result".to_owned(), Value::Null)].into());
-        let r = resp("HTTP/1.1 200 OK\r\n\r\n", none);
-        assert_eq!(bulk_answer("put", &r).unwrap(), None);
-        let refused = Value::Map(
-            [
-                (
-                    "status".to_owned(),
-                    Value::UInt(Status::PermissionDenied.code().into()),
-                ),
-                ("message".to_owned(), Value::from("not authenticated")),
-            ]
-            .into(),
-        );
-        let r = resp("HTTP/1.1 401 Unauthorized\r\n\r\n", refused);
-        match bulk_answer("put", &r).unwrap_err() {
-            e @ Error::Refused {
-                http: Some(401), ..
-            } => {
-                assert!(e.is(Status::PermissionDenied));
-                assert!(e.to_string().contains("not authenticated"), "{e}");
-                assert!(e.to_string().contains("log in again"), "{e}");
-            }
-            e => panic!("{e:?}"),
-        }
-        // no CBOR body: the HTTP status decides
-        let r = b"HTTP/1.1 503 Service Unavailable\r\n\r\n".to_vec();
-        let e = bulk_answer("put", &r).unwrap_err();
-        assert!(e.is(Status::Busy), "{e:?}");
-        assert!(bulk_answer("put", b"garbage").is_err());
-    }
-
-    #[test]
-    fn a_missing_ca_file_is_an_error() {
-        let r = Endpoint::parse(
-            "https://broker.example",
-            Some(std::path::Path::new("/nonexistent/ca.pem")),
-        );
-        assert!(r.is_err());
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
@@ -1117,5 +923,199 @@ impl Conn {
 
     pub async fn subscribe(&self, pattern: &str) -> Result<Stream> {
         self.stream("subscribe", pattern).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Endpoint;
+
+    fn ep(url: &str) -> Result<Endpoint, super::Error> {
+        Endpoint::parse(url, None)
+    }
+
+    /// The parser before review S4 (its URL part), kept to compare.
+    fn old_parts(url: &str) -> Result<(bool, String, u16), String> {
+        let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = url.strip_prefix("http://") {
+            (false, r)
+        } else if url.contains("://") {
+            return Err(format!(
+                "gateway url {url}: https://host[:port] or http://127.0.0.1:<port>"
+            ));
+        } else {
+            (false, url)
+        };
+        let hp = rest.trim_end_matches('/');
+        if hp.is_empty() || hp.contains('/') {
+            return Err(format!("gateway url {url}: https://host[:port] (no path)"));
+        }
+        let (host, port) = match hp.rsplit_once(':') {
+            // `[::1]` alone has colons inside the brackets only
+            Some((h, p)) if !p.contains(']') => (
+                h.to_owned(),
+                p.parse::<u16>()
+                    .map_err(|_| format!("gateway url {url}: bad port"))?,
+            ),
+            _ if tls => (hp.to_owned(), 443),
+            _ => return Err(format!("gateway url {url}: http://host:port")),
+        };
+        if host.is_empty() {
+            return Err(format!("gateway url {url}: no host"));
+        }
+        if !tls {
+            // A password goes there in clear: loopback only, never a name
+            // that could resolve elsewhere.
+            if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+                return Err(format!(
+                    "gateway url {url}: plain HTTP only on loopback (127.0.0.1, localhost, [::1]); \
+                     use https:// for a gateway on another host"
+                ));
+            }
+            return Ok((false, host, port));
+        }
+        Ok((true, host, port))
+    }
+
+    /// Review S4: every gateway URL the old parser took gives the same endpoint (the host
+    /// in lower case now); what it refused stays refused; no message repeats the URL.
+    #[test]
+    fn endpoints_parse_as_before() {
+        use super::endpoint_parts;
+        for s in [
+            "http://127.0.0.1:8445",
+            "localhost:8445",
+            "http://[::1]:8445/",
+            "https://broker.example",
+            "https://10.0.0.5:8445/",
+            "https://[fd00::1]:8445",
+            "https://Broker.Example//",
+            "127.0.0.1:1",
+        ] {
+            let (tls, host, port) = old_parts(s).unwrap();
+            assert_eq!(
+                endpoint_parts(s),
+                Ok((tls, host.to_ascii_lowercase(), port)),
+                "{s}"
+            );
+        }
+        for s in [
+            "http://10.0.0.5:8445",
+            "http://evil.example:80",
+            "http://127.0.0.1:1/x",
+            "ftp://127.0.0.1:1",
+            "https://",
+            "https://h:notaport",
+            "http://localhost",
+            "https://h/x/",
+            "10.0.0.5:80",
+        ] {
+            assert!(old_parts(s).is_err(), "old took {s}");
+            assert!(endpoint_parts(s).is_err(), "{s}");
+        }
+        // refused now, taken before: a credential before the host, a query, port 0
+        for s in [
+            "https://u:s3cret@h",
+            "https://h?x=1",
+            "https://h:0",
+            "http://127.0.0.1:0",
+        ] {
+            let e = endpoint_parts(s).unwrap_err();
+            assert!(!e.contains("s3cret"), "{s}: {e}");
+        }
+    }
+
+    #[test]
+    fn plain_http_on_loopback_only() {
+        assert_eq!(
+            ep("http://127.0.0.1:8445").unwrap().authority(),
+            "127.0.0.1:8445"
+        );
+        assert!(ep("localhost:8445").is_ok());
+        assert!(ep("http://[::1]:8445/").is_ok());
+        for bad in [
+            "http://10.0.0.5:8445",
+            "http://evil.example:80",
+            "http://127.0.0.1:1/x",
+            "ftp://127.0.0.1:1",
+            "https://",
+            "https://h:notaport",
+        ] {
+            assert!(ep(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn https_anywhere() {
+        let e = ep("https://broker.example").unwrap();
+        assert!(e.is_tls());
+        assert_eq!(e.authority(), "broker.example:443");
+        let e = ep("https://10.0.0.5:8445/").unwrap();
+        assert_eq!(e.authority(), "10.0.0.5:8445");
+        assert!(ep("https://[fd00::1]:8445").is_ok());
+    }
+
+    #[test]
+    fn query_values_are_escaped() {
+        assert_eq!(
+            super::query_value("wy/s/downstream/a-b_c.d~e"),
+            "wy/s/downstream/a-b_c.d~e"
+        );
+        assert_eq!(super::query_value("a b+c&d=é"), "a%20b%2Bc%26d%3D%C3%A9");
+    }
+
+    #[test]
+    fn bulk_answers() {
+        use super::{bulk_answer, Error};
+        use wyrm_core::codec::to_vec;
+        use wyrm_core::{Status, Value};
+        let resp = |head: &str, body: Value| {
+            let mut b = head.as_bytes().to_vec();
+            b.extend(to_vec(&body).unwrap());
+            b
+        };
+        let ok = Value::Map([("result".to_owned(), Value::UInt(5))].into());
+        // an interim head is skipped
+        let r = resp("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", ok);
+        assert_eq!(bulk_answer("put", &r).unwrap(), Some(Value::UInt(5)));
+        let none = Value::Map([("result".to_owned(), Value::Null)].into());
+        let r = resp("HTTP/1.1 200 OK\r\n\r\n", none);
+        assert_eq!(bulk_answer("put", &r).unwrap(), None);
+        let refused = Value::Map(
+            [
+                (
+                    "status".to_owned(),
+                    Value::UInt(Status::PermissionDenied.code().into()),
+                ),
+                ("message".to_owned(), Value::from("not authenticated")),
+            ]
+            .into(),
+        );
+        let r = resp("HTTP/1.1 401 Unauthorized\r\n\r\n", refused);
+        match bulk_answer("put", &r).unwrap_err() {
+            e @ Error::Refused {
+                http: Some(401), ..
+            } => {
+                assert!(e.is(Status::PermissionDenied));
+                assert!(e.to_string().contains("not authenticated"), "{e}");
+                assert!(e.to_string().contains("log in again"), "{e}");
+            }
+            e => panic!("{e:?}"),
+        }
+        // no CBOR body: the HTTP status decides
+        let r = b"HTTP/1.1 503 Service Unavailable\r\n\r\n".to_vec();
+        let e = bulk_answer("put", &r).unwrap_err();
+        assert!(e.is(Status::Busy), "{e:?}");
+        assert!(bulk_answer("put", b"garbage").is_err());
+    }
+
+    #[test]
+    fn a_missing_ca_file_is_an_error() {
+        let r = Endpoint::parse(
+            "https://broker.example",
+            Some(std::path::Path::new("/nonexistent/ca.pem")),
+        );
+        assert!(r.is_err());
     }
 }

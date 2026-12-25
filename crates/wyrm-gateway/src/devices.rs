@@ -660,6 +660,15 @@ impl Gateway {
         let Some(o) = Origin::parse(origin) else {
             return false;
         };
+        // the public name of the tunnel, whatever else is listed (ADR 0080)
+        if self
+            .cfg
+            .tunnel
+            .as_ref()
+            .is_some_and(|t| o.tls && o.port == 443 && o.host.text() == t.hostname)
+        {
+            return true;
+        }
         if !self.cfg.devices.origins.is_empty() {
             return self
                 .cfg

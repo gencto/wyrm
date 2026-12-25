@@ -187,6 +187,7 @@
     "links/alarm/src/lib.rs": 2,
     "links/bacnet/src/bin/wyrm-bacnet-sim.rs": 1,
     "links/can/src/signal.rs": 1,
+    "links/cloudflare/src/bin/wyrm-cloudflare-sim.rs": 1,
     "links/dnp3/src/lib.rs": 1,
     "links/dnp3/src/objects.rs": 1,
     "links/enip/src/lib.rs": 1,

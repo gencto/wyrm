@@ -727,50 +727,6 @@ fn hello_keys(keys: &[wyrm_link_sdk::LimitedKey]) -> (Vec<Value>, Vec<Value>, Ve
     (free, bound, prefixed)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use wyrm_link_sdk::{LimitedKey, Subject};
-
-    /// `hello` sends a key in the field of its binding; a key bound to a prefix also as a
-    /// free entry, for a link built before `prefix_keys`.
-    #[test]
-    fn hello_sorts_keys_by_their_binding() {
-        let key = |seed: u8, subject: Subject| LimitedKey {
-            key: ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
-            cap: Perm::Write,
-            scopes: vec!["wy/s/downstream".into()],
-            subject,
-        };
-        let keys = [
-            key(1, Subject::Any),
-            key(2, Subject::Is("link:rec".into())),
-            key(3, Subject::flows()),
-            key(4, Subject::Prefix(String::new())),
-        ];
-        let (free, bound, prefixed) = hello_keys(&keys);
-        let entry = |k: &LimitedKey, subject: Option<&str>| {
-            let mut e = vec![
-                Value::Bytes(k.key.to_bytes().to_vec()),
-                Value::UInt(Perm::Write.code().into()),
-                Value::Array(vec![Value::from("wy/s/downstream")]),
-            ];
-            e.extend(subject.map(Value::from));
-            Value::Array(e)
-        };
-        assert_eq!(
-            free,
-            [
-                entry(&keys[0], None),
-                entry(&keys[2], None),
-                entry(&keys[3], None)
-            ]
-        );
-        assert_eq!(bound, [entry(&keys[1], Some("link:rec"))]);
-        assert_eq!(prefixed, [entry(&keys[2], Some("flow:"))]);
-    }
-}
-
 /// What starts and stops a link. It holds nothing of the responder, so its work runs in a task
 /// of its own ([`to_the_end`]).
 #[derive(Clone)]
@@ -842,4 +798,48 @@ async fn to_the_end<T: Send + 'static>(
             "the work on the link ended: {e}"
         )))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wyrm_link_sdk::{LimitedKey, Subject};
+
+    /// `hello` sends a key in the field of its binding; a key bound to a prefix also as a
+    /// free entry, for a link built before `prefix_keys`.
+    #[test]
+    fn hello_sorts_keys_by_their_binding() {
+        let key = |seed: u8, subject: Subject| LimitedKey {
+            key: ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+            cap: Perm::Write,
+            scopes: vec!["wy/s/downstream".into()],
+            subject,
+        };
+        let keys = [
+            key(1, Subject::Any),
+            key(2, Subject::Is("link:rec".into())),
+            key(3, Subject::flows()),
+            key(4, Subject::Prefix(String::new())),
+        ];
+        let (free, bound, prefixed) = hello_keys(&keys);
+        let entry = |k: &LimitedKey, subject: Option<&str>| {
+            let mut e = vec![
+                Value::Bytes(k.key.to_bytes().to_vec()),
+                Value::UInt(Perm::Write.code().into()),
+                Value::Array(vec![Value::from("wy/s/downstream")]),
+            ];
+            e.extend(subject.map(Value::from));
+            Value::Array(e)
+        };
+        assert_eq!(
+            free,
+            [
+                entry(&keys[0], None),
+                entry(&keys[2], None),
+                entry(&keys[3], None)
+            ]
+        );
+        assert_eq!(bound, [entry(&keys[1], Some("link:rec"))]);
+        assert_eq!(prefixed, [entry(&keys[2], Some("flow:"))]);
+    }
 }

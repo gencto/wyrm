@@ -120,7 +120,7 @@ SECTION_GUIDES = [
     ("Architecture", ["broker", "history", "scheduler", "alarm", "dql"]),
     ("Links", ["links", "modbus", "bacnet", "knx", "can", "opcua", "s7", "enip",
                "dnp3", "iec104", "dlms", "mbus", "wmbus", "lorawan", "mqtt", "snmp",
-               "mikrotik", "http", "prometheus", "filestores", "uplink", "messenger", "telegram", "slack",
+               "mikrotik", "cloudflare", "http", "prometheus", "filestores", "uplink", "messenger", "telegram", "slack",
                "email", "webhook", "teams"]),
     ("Dataflow", ["flow-blocks"]),
     ("Studio and assistants", ["claude", "mcp", "agent"]),

@@ -43,6 +43,7 @@ Start with the root [README](../README.md): what WYRM is, a quick start with one
 | [wmbus.md](wmbus.md) | wireless M-Bus meters (EN 13757-4) through a USB receiver |
 | [mqtt.md](mqtt.md) | MQTT brokers: plain and JSON topics, Sparkplug B edge nodes |
 | [snmp.md](snmp.md) | SNMP v2c and v3 agents |
+| [cloudflare.md](cloudflare.md) | the gateway on a public name through Cloudflare Tunnel, without an open port |
 | [mikrotik.md](mikrotik.md) | MikroTik routers over the RouterOS API |
 | [http.md](http.md) | HTTP/REST services that answer JSON |
 | [prometheus.md](prometheus.md) | Prometheus and OpenMetrics endpoints |

@@ -5,9 +5,10 @@
 //!
 //! A request a viewer server passed on (ADR 0078) counts at the address it names and once
 //! more at the server's record: a server that invents addresses gets no more than the
-//! record's bound.
+//! record's bound. The tunnel's listener (ADR 0080) is counted the same way: its addresses
+//! are Cloudflare's word, which a process of this host could write too.
 
-use crate::client::ClientAddr;
+use crate::client::{ClientAddr, Via};
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Mutex;
@@ -19,7 +20,7 @@ const MAX_RECORDS: usize = 10_000;
 /// Failures per address over all user names, as a multiple of `max`.
 const IP_FACTOR: usize = 4;
 
-/// A viewer server's bound over all its browsers, as a multiple of `max`.
+/// A viewer server's or the tunnel's bound over all its browsers, as a multiple of `max`.
 const VIEWER_FACTOR: u32 = 32;
 
 /// What failures are counted at.
@@ -28,8 +29,8 @@ enum Key {
     User(String, IpAddr),
     /// The address over all user names.
     Address(IpAddr),
-    /// The viewer server over all addresses it names.
-    Viewer([u8; 16]),
+    /// The viewer server or the tunnel over all addresses it names.
+    Via(Via),
 }
 
 /// The address a limit counts: an IPv6 address by its /64 (one host or link holds a whole
@@ -98,8 +99,8 @@ impl LoginLimiter {
             (Key::User(user.to_owned(), ip), self.max),
             (Key::Address(ip), self.max * IP_FACTOR),
         ];
-        if let Some(id) = from.viewer() {
-            keys.push((Key::Viewer(id), self.max * VIEWER_FACTOR as usize));
+        if let Some(via) = from.via() {
+            keys.push((Key::Via(via), self.max * VIEWER_FACTOR as usize));
         }
         keys
     }
@@ -173,8 +174,9 @@ pub struct RequestLimiter {
     max: u32,
     window: Duration,
     seen: Mutex<HashMap<IpAddr, (Instant, u32)>>,
-    /// The viewer servers, each over all addresses it names; there are few of them.
-    viewers: Mutex<HashMap<[u8; 16], (Instant, u32)>>,
+    /// The viewer servers and the tunnel, each over all addresses it names; there are few
+    /// of them.
+    named: Mutex<HashMap<Via, (Instant, u32)>>,
     cap: usize,
 }
 
@@ -184,7 +186,7 @@ impl RequestLimiter {
             max: max.max(1),
             window,
             seen: Mutex::new(HashMap::new()),
-            viewers: Mutex::new(HashMap::new()),
+            named: Mutex::new(HashMap::new()),
             cap: MAX_RECORDS,
         }
     }
@@ -200,14 +202,14 @@ impl RequestLimiter {
     /// budget of the others), one the record's bound refuses not at the address (invented
     /// addresses do not fill the table).
     pub fn allowed(&self, from: ClientAddr) -> bool {
-        let Some(id) = from.viewer() else {
+        let Some(via) = from.via() else {
             return self.address(from.ip());
         };
         let now = Instant::now();
-        let mut m = self.viewers.lock().unwrap_or_else(|p| p.into_inner());
+        let mut m = self.named.lock().unwrap_or_else(|p| p.into_inner());
         let window = self.window;
         m.retain(|_, (t, _)| now.duration_since(*t) < window);
-        let e = m.entry(id).or_insert((now, 0));
+        let e = m.entry(via).or_insert((now, 0));
         if e.1 >= self.max.saturating_mul(VIEWER_FACTOR) || !self.address(from.ip()) {
             return false;
         }

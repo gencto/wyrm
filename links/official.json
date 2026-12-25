@@ -521,6 +521,19 @@
       }
     },
     {
+      "id": "cloudflare",
+      "crate": "wyrm-link-cloudflare",
+      "title": "Cloudflare Tunnel",
+      "summary": "The gateway on a public name without an open port, tunnel state as points",
+      "category": "Platforms",
+      "version": "0.4.3",
+      "wyrm_link": 1,
+      "min_broker": "0.1.0",
+      "forms": {
+        "process": "cloudflare"
+      }
+    },
+    {
       "id": "telegram",
       "crate": "wyrm-link-telegram",
       "title": "Telegram",

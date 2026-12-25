@@ -15,7 +15,9 @@ use wyrm_image::{Catalog, CatalogLink, Choices, ImageEntry, Lan, LinkForm, Netwo
 use wyrmd::Config;
 
 /// The catalog of an image that carries every official link: a built-in driver as
-/// `Builtin`, the broker's own links as `Service`, a WASM package as `Seed`.
+/// `Builtin`, the broker's own links as `Service`, a WASM package as `Seed`. A link with a
+/// process package alone is left out, as `packaging/images/catalog.py` does: an image cannot
+/// run it without a download.
 fn catalog() -> Catalog {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../links/official.json");
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -23,7 +25,7 @@ fn catalog() -> Catalog {
         .as_array()
         .unwrap()
         .iter()
-        .map(|link| {
+        .filter_map(|link| {
             let id = link["id"].as_str().unwrap().to_owned();
             let forms = &link["forms"];
             let (form, driver, file) = if ["scheduler", "alarm", "dql"].contains(&id.as_str()) {
@@ -31,7 +33,7 @@ fn catalog() -> Catalog {
             } else if let Some(driver) = forms["builtin"].as_str() {
                 (LinkForm::Builtin, Some(driver.to_owned()), None)
             } else {
-                let package = forms["wasm"].as_str().unwrap();
+                let package = forms["wasm"].as_str()?;
                 let version = link["version"].as_str().unwrap();
                 (
                     LinkForm::Seed,
@@ -39,12 +41,12 @@ fn catalog() -> Catalog {
                     Some(format!("{package}-{version}.zip")),
                 )
             };
-            CatalogLink {
+            Some(CatalogLink {
                 id,
                 form,
                 driver,
                 file,
-            }
+            })
         })
         .collect();
     Catalog { links }

@@ -7,6 +7,7 @@
 use crate::cut::{is_cut_token, not_here, CutPath};
 use crate::devices::{valid_device_id, KeyAlg};
 use crate::http::{bearer, ApiError, AppState};
+use crate::tunnel::OnTunnel;
 use crate::Gateway;
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
@@ -27,12 +28,20 @@ const SKEW_S: u64 = 60;
 /// Longest signature text: an ASN.1 DER P-256 signature is at most 72 bytes.
 const MAX_SIGNATURE: usize = 96;
 
+/// Who named the address of a request in place of its connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Via {
+    /// A viewer server, by its record (ADR 0078).
+    Viewer([u8; 16]),
+    /// Cloudflare, through the tunnel's listener (ADR 0080).
+    Tunnel,
+}
+
 /// The address the limits and the audit count a request at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientAddr {
     ip: IpAddr,
-    /// The viewer server that named it.
-    via: Option<[u8; 16]>,
+    via: Option<Via>,
 }
 
 impl ClientAddr {
@@ -40,7 +49,7 @@ impl ClientAddr {
     pub(crate) fn through(ip: IpAddr, viewer: [u8; 16]) -> Self {
         Self {
             ip,
-            via: Some(viewer),
+            via: Some(Via::Viewer(viewer)),
         }
     }
 
@@ -50,7 +59,23 @@ impl ClientAddr {
 
     /// The id of the viewer server that passed the request on.
     pub fn viewer(self) -> Option<[u8; 16]> {
+        match self.via {
+            Some(Via::Viewer(id)) => Some(id),
+            Some(Via::Tunnel) | None => None,
+        }
+    }
+
+    /// Who named the address; `None`: it is the connection's own.
+    pub fn via(self) -> Option<Via> {
         self.via
+    }
+
+    /// The address a request on the tunnel's listener counts at.
+    pub(crate) fn tunnel(ip: IpAddr) -> Self {
+        Self {
+            ip,
+            via: Some(Via::Tunnel),
+        }
     }
 
     /// `rest` of an audit detail about a request from here: the address first, the viewer
@@ -61,9 +86,13 @@ impl ClientAddr {
             out.push(' ');
             out.push_str(rest);
         }
-        if let Some(id) = self.via {
-            out.push_str(" via=viewer:");
-            out.push_str(&wyrm_core::hex::encode(id));
+        match self.via {
+            Some(Via::Viewer(id)) => {
+                out.push_str(" via=viewer:");
+                out.push_str(&wyrm_core::hex::encode(id));
+            }
+            Some(Via::Tunnel) => out.push_str(" via=tunnel"),
+            None => {}
         }
         out
     }
@@ -105,7 +134,7 @@ pub fn viewer_request(
 }
 
 /// The value of header `name` when it is there once and is text.
-fn one<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn one<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut all = h.get_all(name).iter();
     let v = all.next()?;
     if all.next().is_some() {
@@ -130,17 +159,24 @@ fn parts(text: &str) -> Option<(&str, u64, Vec<u8>)> {
 }
 
 impl Gateway {
-    /// The address a request from `peer` counts at.
+    /// The address a request from `peer` counts at (on the tunnel's listener the viewer
+    /// server is behind the address Cloudflare names).
     pub(crate) fn client_addr(
         &self,
         method: &Method,
         target: &str,
         headers: &HeaderMap,
         peer: IpAddr,
+        on_tunnel: bool,
         now: u64,
     ) -> ClientAddr {
-        self.named_addr(method, target, headers, peer, now)
-            .unwrap_or_else(|| peer.into())
+        let own = if on_tunnel {
+            ClientAddr::tunnel(crate::tunnel::address(headers, peer))
+        } else {
+            peer.into()
+        };
+        self.named_addr(method, target, headers, own.ip(), now)
+            .unwrap_or(own)
     }
 
     fn named_addr(
@@ -170,7 +206,7 @@ impl Gateway {
             } else {
                 ip
             },
-            via: Some(wyrm_core::hex::decode_array(id)?),
+            via: Some(Via::Viewer(wyrm_core::hex::decode_array(id)?)),
         })
     }
 }
@@ -184,6 +220,13 @@ pub(crate) async fn identify(State(st): State<AppState>, mut req: Request, next:
     {
         return not_here().into_response();
     }
+    let on_tunnel = req.extensions().get::<OnTunnel>().is_some();
+    if on_tunnel {
+        let r = st.gw.tunnel_admits(req.uri().path(), req.headers()).await;
+        if let Err(e) = r {
+            return ApiError::from(e).into_response();
+        }
+    }
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -196,7 +239,7 @@ pub(crate) async fn identify(State(st): State<AppState>, mut req: Request, next:
         let now = wyrm_core::clock::now_s();
         let addr = st
             .gw
-            .client_addr(req.method(), target, req.headers(), peer, now);
+            .client_addr(req.method(), target, req.headers(), peer, on_tunnel, now);
         req.extensions_mut().insert(addr);
     }
     next.run(req).await
@@ -266,7 +309,7 @@ mod tests {
         assert_eq!(ClientAddr::from(ip).detail("bad"), "10.0.0.7 bad");
         let via = ClientAddr {
             ip,
-            via: Some([0xab; 16]),
+            via: Some(Via::Viewer([0xab; 16])),
         };
         let id = "ab".repeat(16);
         assert_eq!(via.detail("x y"), format!("10.0.0.7 x y via=viewer:{id}"));

@@ -595,6 +595,8 @@ const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("SchedulerSection", "scheduler"),
     ("GatewaySection", "gateway"),
     ("GatewayArtifactsSection", "gateway.artifacts"),
+    ("GatewayTunnelSection", "gateway.tunnel"),
+    ("GatewayTunnelAccessSection", "gateway.tunnel.access"),
     ("GatewayMcpSection", "gateway.mcp"),
     ("GatewayDevicesSection", "gateway.devices"),
     ("GatewayAnnounceSection", "gateway.announce"),
@@ -1501,4 +1503,29 @@ fn the_site_switch_of_artifact_writes() {
         r#"{ listen: "127.0.0.1:0", artifacts: { writes: false } }"#
     ));
     assert!(section(r#"{ listen: "127.0.0.1:0", artifacts: { write: false } }"#).is_err());
+}
+
+#[test]
+fn a_gateway_tunnel_names_its_access_or_says_that_it_has_none() {
+    let parse = |t: &str| {
+        Config::from_json5(&format!(
+            r#"{{ site: "s", gateway: {{ listen: "127.0.0.1:8445", tunnel: {{ {t} }} }} }}"#
+        ))
+    };
+    let access = r#"access: { team_url: "https://acme.cloudflareaccess.com", audiences: ["a"] }"#;
+    let host = r#"hostname: "plant.example.com""#;
+    let cfg = parse(&format!("{host}, {access}")).unwrap();
+    let t = cfg.gateway.unwrap().tunnel.unwrap().config().unwrap();
+    assert_eq!(t.listen.to_string(), "127.0.0.1:8446");
+    assert!(t.access.is_some());
+    assert!(parse(&format!("{host}, without_access: true")).is_ok());
+    for bad in [
+        host.to_owned(),
+        format!("{host}, {access}, without_access: true"),
+        format!(r#"{host}, {access}, listen: "0.0.0.0:8446""#),
+        access.to_owned(),
+        format!("{host}, {access}, acess: 1"),
+    ] {
+        assert!(parse(&bad).is_err(), "{bad}");
+    }
 }
