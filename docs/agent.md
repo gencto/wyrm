@@ -313,10 +313,10 @@ The gateway op `doc {key, suffix: "~state"}` reads the record.
 | `allowed_prefixes` | none | Keys under which the agent may propose changes. Empty: nothing. |
 | `require_approval` | `write` | Which steps need a human (below). |
 | `api_key_ref` | `anthropic_api_key` | The link secret with the API key (▸ Set Secret). |
-| `api_base` | `https://api.anthropic.com` | Where the API key is sent. |
+| `api_base` | `https://api.anthropic.com` | Where the API key is sent: `https://` to any host, `http://` only to `localhost` or `127.x.y.z` (a model server on the broker's host). |
 | `max_turns` | 24 | LLM calls of one planning run. |
 | `max_tokens` | 32 000 | Tokens of one answer of the model. |
-| `llm_timeout_s` | 600 | Seconds one LLM call may take (the most). |
+| `llm_timeout_s` | 600 | Seconds one LLM call may take, 5 to 3600. A model on a small board needs more than the default. |
 | `fallbacks` | true | The API may answer with another model after a refusal. |
 | `review_turns` | 4 | LLM calls of the turn after a run stopped at a step (ways out). 0: none. |
 
@@ -347,6 +347,27 @@ pick it, and keep the mode `write` where you use the suggestion cards.
 
 The API key is entered once with ▸ **Set Secret** (`anthropic_api_key`) and is never shown.
 It goes only to `api_base`, over TLS with the system roots.
+
+### A model on the broker's own host
+
+`api_base` may name a server on the same host that speaks the Messages API
+(`POST <api_base>/v1/messages` with tool use), such as the llama.cpp server or Ollama:
+
+```
+api_base: "http://127.0.0.1:8091"
+model:    "qwen2.5-1.5b"        # the name the server knows the model by
+fallbacks: false                # a field of the Anthropic API only
+```
+
+Plain `http://` is taken for `localhost` and `127.x.y.z` only, and the link sends nothing when
+the name resolves to another host. Any other host needs `https://` with a certificate of a
+public authority. The secret `anthropic_api_key` must still hold a value (any text for a
+server that asks for no key): without it Ask is unavailable.
+
+A small model answers slowly on a board and plans worse than a large one. On a Raspberry Pi 4
+that also runs twelve brokers, Qwen2.5 1.5B (Q4) read 6 tokens a second and wrote 2 (measured
+2026-12-25). Raise `llm_timeout_s` for it, and give the server a context that holds the
+link's prompt and tool list.
 
 The secret may also hold an OAuth access token of the `ant` CLI (it starts with `sk-ant-oat`;
 `ant auth print-credentials --access-token` prints it after `ant auth login`). The link then

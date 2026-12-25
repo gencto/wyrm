@@ -75,23 +75,66 @@ pub struct AnthropicClient {
     host: String,
     port: u16,
     path: String,
-    tls: TlsConnector,
+    /// `None`: plain HTTP to this host's loopback.
+    tls: Option<TlsConnector>,
     timeout: Duration,
     fallbacks: bool,
 }
 
-/// `https://host[:port][/prefix]` → `(host, port, prefix)`. Only https, a host name or
-/// an IPv4 address, no query or fragment; read by [`wyrm_core::weburl`].
-pub fn parse_base(base: &str) -> Result<(String, u16, String), BaseError> {
-    let u = HttpUrl::parse(base.trim(), SchemeCase::Lower)
-        .ok()
-        .filter(|u| u.tls)
-        .ok_or(BaseError::Scheme)?;
+/// Where the Messages API is: host, port, path of the call, and whether TLS covers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub tls: bool,
+}
+
+/// `true` for a host written as a loopback address: `localhost` or `127.x.y.z`.
+fn loopback_name(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|a| a.is_loopback())
+}
+
+/// The endpoint of `api_base`: `https://` to any host, or `http://` to a loopback host only
+/// (a model server on the broker's own host). The credential never crosses a network in the
+/// clear.
+pub fn parse_endpoint(base: &str) -> Result<Endpoint, BaseError> {
+    let Ok(u) = HttpUrl::parse(base.trim(), SchemeCase::Lower) else {
+        return Err(BaseError::Scheme);
+    };
     if u.url.host.is_ipv6() || u.url.query.is_some() || u.url.fragment.is_some() {
         return Err(BaseError::Host);
     }
+    let host = u.url.host.text();
+    if !u.tls && !loopback_name(&host) {
+        return Err(BaseError::Plain);
+    }
     let prefix = u.url.path.trim_end_matches('/');
-    Ok((u.url.host.text(), u.port, format!("{prefix}/v1/messages")))
+    Ok(Endpoint {
+        host,
+        port: u.port,
+        path: format!("{prefix}/v1/messages"),
+        tls: u.tls,
+    })
+}
+
+/// The `https://` form of [`parse_endpoint`] as `(host, port, path)`.
+pub fn parse_base(base: &str) -> Result<(String, u16, String), BaseError> {
+    let e = parse_endpoint(base)?;
+    if !e.tls {
+        return Err(BaseError::Scheme);
+    }
+    Ok((e.host, e.port, e.path))
+}
+
+/// Drive one connection to its end; why it ended goes to the debug log.
+async fn log_end<F: Future<Output = Result<(), hyper::Error>>>(conn: F) {
+    if let Err(e) = conn.await {
+        tracing::debug!("llm connection: {e}");
+    }
 }
 
 impl AnthropicClient {
@@ -101,7 +144,12 @@ impl AnthropicClient {
         timeout: Duration,
         fallbacks: bool,
     ) -> Result<Self, ClientError> {
-        let (host, port, path) = parse_base(api_base)?;
+        let Endpoint {
+            host,
+            port,
+            path,
+            tls: over_tls,
+        } = parse_endpoint(api_base)?;
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let provider = Arc::new(wyrm_core::tls::provider());
@@ -115,7 +163,7 @@ impl AnthropicClient {
             host,
             port,
             path,
-            tls: TlsConnector::from(Arc::new(cfg)),
+            tls: over_tls.then(|| TlsConnector::from(Arc::new(cfg))),
             timeout,
             fallbacks,
         })
@@ -135,21 +183,30 @@ impl AnthropicClient {
         let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| format!("connect {}: {e}", self.host))?;
-        let name = ServerName::try_from(self.host.clone())
-            .map_err(|_| format!("bad server name {}", self.host))?;
-        let tls = self
-            .tls
-            .connect(name, tcp)
-            .await
-            .map_err(|e| format!("tls {}: {e}", self.host))?;
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-            .await
-            .map_err(|e| format!("http: {e}"))?;
-        let conn = tokio::spawn(async move {
-            if let Err(e) = conn.await {
-                tracing::debug!("llm connection: {e}");
+        let (mut sender, conn) = match &self.tls {
+            Some(tls) => {
+                let name = ServerName::try_from(self.host.clone())
+                    .map_err(|_| format!("bad server name {}", self.host))?;
+                let tls = tls
+                    .connect(name, tcp)
+                    .await
+                    .map_err(|e| format!("tls {}: {e}", self.host))?;
+                let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+                    .await
+                    .map_err(|e| format!("http: {e}"))?;
+                (sender, tokio::spawn(log_end(conn)))
             }
-        });
+            None => {
+                // a name that resolved elsewhere than this host gets no credential in the clear
+                if !tcp.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
+                    return Err(format!("{} is not this host: no plain HTTP", self.host));
+                }
+                let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+                    .await
+                    .map_err(|e| format!("http: {e}"))?;
+                (sender, tokio::spawn(log_end(conn)))
+            }
+        };
         let (name, value, beta) = auth_headers(self.api_key.as_str(), self.fallbacks);
         let mut credential = hyper::header::HeaderValue::from_str(value.as_str())
             .map_err(|_| "the API credential is not a header value".to_owned())?;
@@ -254,6 +311,35 @@ mod tests {
         // refused now, taken before: a query (it went into the path), port 0
         for s in ["https://h/p?x=1", "https://h:0", "https://h/a b"] {
             assert!(parse_base(s).is_err(), "{s}");
+        }
+    }
+
+    /// Plain HTTP reaches a model server on this host and no other.
+    #[test]
+    fn plain_http_is_loopback_only() {
+        let local = parse_endpoint("http://127.0.0.1:11434").unwrap();
+        assert_eq!(
+            (
+                local.host.as_str(),
+                local.port,
+                local.path.as_str(),
+                local.tls
+            ),
+            ("127.0.0.1", 11434, "/v1/messages", false)
+        );
+        assert!(!parse_endpoint("http://localhost:8080/api").unwrap().tls);
+        assert!(parse_endpoint("https://api.anthropic.com").unwrap().tls);
+        for refused in [
+            "http://api.anthropic.com",
+            "http://192.168.1.10:11434",
+            "http://localhost.example.com",
+            "http://127.0.0.1.example.com",
+            "http://0.0.0.0:11434",
+        ] {
+            assert!(
+                matches!(parse_endpoint(refused), Err(BaseError::Plain)),
+                "{refused}"
+            );
         }
     }
 

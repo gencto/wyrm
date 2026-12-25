@@ -244,7 +244,7 @@ impl AgentParams {
                 "max_tokens",
             )?,
             fallbacks: f.bool_or("fallbacks", d.fallbacks)?,
-            llm_timeout_s: f.u64_or("llm_timeout_s", d.llm_timeout_s)?.clamp(5, 600),
+            llm_timeout_s: f.u64_or("llm_timeout_s", d.llm_timeout_s)?.clamp(5, 3600),
             review_turns: wyrm_link_sdk::params::narrow(
                 f.u64_or("review_turns", d.review_turns.into())?.min(16),
                 "review_turns",
@@ -253,7 +253,7 @@ impl AgentParams {
         if p.model.is_empty() {
             return Err(LinkError::invalid_parameter("params.model: empty"));
         }
-        llm::parse_base(&p.api_base)
+        llm::parse_endpoint(&p.api_base)
             .map_err(|e| LinkError::invalid_parameter(format!("params.{e}")))?;
         Ok(p)
     }
