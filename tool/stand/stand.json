@@ -1,0 +1,361 @@
+{
+ "format": "wyrm-stand/1",
+ "host": {
+  "name": "Raspberry Pi 4B, 4 GB",
+  "reserve_mb": 300
+ },
+ "profiles": {
+  "core": "broker pi with its links, simulators and their peers",
+  "tree": "eleven brokers in five levels above and beside pi",
+  "db": "databases the history sync links write to",
+  "ai": "a local language model and the broker that asks it"
+ },
+ "components": [
+  {
+   "id": "pi",
+   "unit": "wyrmd.service",
+   "profile": "core",
+   "mem_mb": 450,
+   "what": "broker pi: the released wyrmd, every link",
+   "check": {
+    "https": "https://127.0.0.1:8445/api/info",
+    "ca": "/var/lib/wyrm/pki/ca.pem"
+   }
+  },
+  {
+   "id": "mosquitto",
+   "unit": "mosquitto.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "MQTT broker: peer of mqtt and the uplink links",
+   "check": {
+    "tcp": "127.0.0.1:1883"
+   }
+  },
+  {
+   "id": "postgres",
+   "unit": "postgresql@18-main.service",
+   "profile": "core",
+   "mem_mb": 100,
+   "what": "PostgreSQL: peer of the history sync link postgres",
+   "check": {
+    "tcp": "127.0.0.1:5432"
+   }
+  },
+  {
+   "id": "feeder",
+   "unit": "wyrm-feeder.service",
+   "profile": "core",
+   "mem_mb": 32,
+   "what": "MQTT values, LoRaWAN uplinks, webhook receiver (18095), SMTP sink (18025)",
+   "check": {
+    "tcp": "127.0.0.1:18095"
+   }
+  },
+  {
+   "id": "caddy",
+   "unit": "caddy.service",
+   "profile": "core",
+   "mem_mb": 40,
+   "what": "Studio as a web page: :443 (orion), :8443 (pi)",
+   "check": {
+    "tcp": "127.0.0.1:8443"
+   }
+  },
+  {
+   "id": "sim-bacnet",
+   "unit": "wyrm-sim@bacnet.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-bacnet-sim"
+  },
+  {
+   "id": "sim-can",
+   "unit": "wyrm-sim@can.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-can-sim"
+  },
+  {
+   "id": "sim-dlms",
+   "unit": "wyrm-sim@dlms.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-dlms-sim"
+  },
+  {
+   "id": "sim-dnp3",
+   "unit": "wyrm-sim@dnp3.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-dnp3-sim"
+  },
+  {
+   "id": "sim-enip",
+   "unit": "wyrm-sim@enip.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-enip-sim"
+  },
+  {
+   "id": "sim-gdrive",
+   "unit": "wyrm-sim@gdrive.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-gdrive-sim"
+  },
+  {
+   "id": "sim-http",
+   "unit": "wyrm-sim@http.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-http-sim"
+  },
+  {
+   "id": "sim-iec104",
+   "unit": "wyrm-sim@iec104.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-iec104-sim"
+  },
+  {
+   "id": "sim-knx",
+   "unit": "wyrm-sim@knx.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-knx-sim"
+  },
+  {
+   "id": "sim-mbus",
+   "unit": "wyrm-sim@mbus.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-mbus-sim"
+  },
+  {
+   "id": "sim-mikrotik",
+   "unit": "wyrm-sim@mikrotik.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-mikrotik-sim"
+  },
+  {
+   "id": "sim-modbus",
+   "unit": "wyrm-sim@modbus.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-modbus-sim"
+  },
+  {
+   "id": "sim-opcua",
+   "unit": "wyrm-sim@opcua.service",
+   "profile": "core",
+   "mem_mb": 32,
+   "what": "simulator wyrm-opcua-sim"
+  },
+  {
+   "id": "sim-prometheus",
+   "unit": "wyrm-sim@prometheus.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-prometheus-sim"
+  },
+  {
+   "id": "sim-s3",
+   "unit": "wyrm-sim@s3.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-s3-sim"
+  },
+  {
+   "id": "sim-s7",
+   "unit": "wyrm-sim@s7.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-s7-sim"
+  },
+  {
+   "id": "sim-snmp",
+   "unit": "wyrm-sim@snmp.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-snmp-sim"
+  },
+  {
+   "id": "sim-webdav",
+   "unit": "wyrm-sim@webdav.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-webdav-sim"
+  },
+  {
+   "id": "sim-wmbus",
+   "unit": "wyrm-sim@wmbus.service",
+   "profile": "core",
+   "mem_mb": 16,
+   "what": "simulator wyrm-wmbus-sim"
+  },
+  {
+   "id": "orion",
+   "unit": "wyrmd@orion.service",
+   "profile": "tree",
+   "mem_mb": 140,
+   "what": "broker orion of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8410/api/info",
+    "ca": "/var/lib/wyrm-stand/orion/pki/ca.pem"
+   }
+  },
+  {
+   "id": "atlas",
+   "unit": "wyrmd@atlas.service",
+   "profile": "tree",
+   "mem_mb": 70,
+   "what": "broker atlas of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8411/api/info",
+    "ca": "/var/lib/wyrm-stand/atlas/pki/ca.pem"
+   }
+  },
+  {
+   "id": "region-west",
+   "unit": "wyrmd@region-west.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker region-west of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8420/api/info",
+    "ca": "/var/lib/wyrm-stand/region-west/pki/ca.pem"
+   }
+  },
+  {
+   "id": "region-east",
+   "unit": "wyrmd@region-east.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker region-east of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8421/api/info",
+    "ca": "/var/lib/wyrm-stand/region-east/pki/ca.pem"
+   }
+  },
+  {
+   "id": "lviv",
+   "unit": "wyrmd@lviv.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker lviv of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8430/api/info",
+    "ca": "/var/lib/wyrm-stand/lviv/pki/ca.pem"
+   }
+  },
+  {
+   "id": "uzhhorod",
+   "unit": "wyrmd@uzhhorod.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker uzhhorod of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8431/api/info",
+    "ca": "/var/lib/wyrm-stand/uzhhorod/pki/ca.pem"
+   }
+  },
+  {
+   "id": "dnipro",
+   "unit": "wyrmd@dnipro.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker dnipro of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8432/api/info",
+    "ca": "/var/lib/wyrm-stand/dnipro/pki/ca.pem"
+   }
+  },
+  {
+   "id": "kharkiv",
+   "unit": "wyrmd@kharkiv.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker kharkiv of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8433/api/info",
+    "ca": "/var/lib/wyrm-stand/kharkiv/pki/ca.pem"
+   }
+  },
+  {
+   "id": "lviv-plant",
+   "unit": "wyrmd@lviv-plant.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker lviv-plant of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8440/api/info",
+    "ca": "/var/lib/wyrm-stand/lviv-plant/pki/ca.pem"
+   }
+  },
+  {
+   "id": "dnipro-water",
+   "unit": "wyrmd@dnipro-water.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker dnipro-water of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8441/api/info",
+    "ca": "/var/lib/wyrm-stand/dnipro-water/pki/ca.pem"
+   }
+  },
+  {
+   "id": "lviv-boiler",
+   "unit": "wyrmd@lviv-boiler.service",
+   "profile": "tree",
+   "mem_mb": 60,
+   "what": "broker lviv-boiler of the tree of sites",
+   "check": {
+    "https": "https://127.0.0.1:8450/api/info",
+    "ca": "/var/lib/wyrm-stand/lviv-boiler/pki/ca.pem"
+   }
+  },
+  {
+   "id": "mariadb",
+   "unit": "mariadb.service",
+   "profile": "db",
+   "mem_mb": 150,
+   "what": "MariaDB: peer of the history sync link mysql",
+   "check": {
+    "tcp": "127.0.0.1:3306"
+   }
+  },
+  {
+   "id": "influxdb",
+   "unit": "influxdb.service",
+   "profile": "db",
+   "mem_mb": 150,
+   "what": "InfluxDB 2: peer of the history sync link influxdb",
+   "check": {
+    "http": "http://127.0.0.1:8086/health"
+   }
+  },
+  {
+   "id": "llama",
+   "unit": "llama.service",
+   "profile": "ai",
+   "mem_mb": 1300,
+   "what": "llama.cpp with Qwen2.5 1.5B: the Messages API on 127.0.0.1:8091",
+   "check": {
+    "http": "http://127.0.0.1:8091/health"
+   }
+  },
+  {
+   "id": "ai",
+   "unit": "wyrmd-ai.service",
+   "profile": "ai",
+   "mem_mb": 120,
+   "what": "broker ai: a build from main, the assistant on the local model",
+   "check": {
+    "https": "https://127.0.0.1:8460/api/info",
+    "ca": "/var/lib/wyrm-stand/ai/pki/ca.pem"
+   }
+  }
+ ]
+}
