@@ -41,7 +41,9 @@ serde_json.workspace = true
 clap = { workspace = true, optional = true }
 
 [dev-dependencies]
-wyrm-link-cloudflare = { path = ".", features = ["sim"] }
+# Under another name: cargo reads `--features wyrm-link-cloudflare/process` (the image build) as a
+# feature of the dependency of that name, and would not switch on the one of the package itself.
+sim-self = { package = "wyrm-link-cloudflare", path = ".", features = ["sim"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 
