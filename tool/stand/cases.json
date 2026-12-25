@@ -1,0 +1,140 @@
+{
+ "format": "wyrm-stand-cases/1",
+ "cases": [
+  {
+   "id": "probe-history",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "history",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "historian: watch groups, Get History and rollups"
+  },
+  {
+   "id": "probe-storage",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "storage",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "broker storage: folders, values, publish, export and import"
+  },
+  {
+   "id": "probe-tokens",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "tokens",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "link tokens: create, list, remove"
+  },
+  {
+   "id": "probe-dataflows",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "dataflows",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "dataflows: validate, deploy, values, remove"
+  },
+  {
+   "id": "probe-scheduler",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "scheduler",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "scheduler link: schedules, events, targets"
+  },
+  {
+   "id": "probe-dql",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "dql",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "DQL link: stored and ad hoc queries"
+  },
+  {
+   "id": "probe-modbus",
+   "kind": "probe",
+   "site": "pi",
+   "scenario": "modbus",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "Modbus link against its simulator: diagnostics, reads, folders, copy, export and import"
+  },
+  {
+   "id": "probe-alarm",
+   "kind": "probe",
+   "site": "pi",
+   "file": "scenarios/alarm.json",
+   "needs": [
+    "core"
+   ],
+   "writes": true,
+   "what": "alarm link: classes, watches, records, acknowledge"
+  },
+  {
+   "id": "sync-mysql",
+   "kind": "cmd",
+   "needs": [
+    "core",
+    "db"
+   ],
+   "writes": false,
+   "what": "history rows reach MariaDB within two minutes",
+   "cmd": "a=$(mariadb -N -e 'SELECT COUNT(*) FROM wyrm.wyrm_history'); sleep 100; b=$(mariadb -N -e 'SELECT COUNT(*) FROM wyrm.wyrm_history'); echo \"rows $a -> $b\"; [ \"$b\" -gt \"$a\" ]",
+   "timeout_s": 150
+  },
+  {
+   "id": "sync-influxdb",
+   "kind": "cmd",
+   "needs": [
+    "core",
+    "db"
+   ],
+   "writes": false,
+   "what": "history rows reach InfluxDB: points in the last five minutes",
+   "cmd": "n=$(curl -s -m 20 -X POST 'http://127.0.0.1:8086/api/v2/query?org=wyrm' -H \"Authorization: Token $(cat /root/stand-influx.token)\" -H 'content-type: application/vnd.flux' -d 'from(bucket:\"wyrm\") |> range(start:-5m) |> count() |> group() |> sum()' | awk -F, 'NR==2{print $4+0}'); echo \"points $n\"; [ \"${n:-0}\" -gt 0 ]",
+   "timeout_s": 40
+  },
+  {
+   "id": "sync-postgres",
+   "kind": "cmd",
+   "needs": [
+    "core"
+   ],
+   "writes": false,
+   "what": "history rows reach PostgreSQL within two minutes",
+   "cmd": "q='SELECT COUNT(*) FROM wyrm_history'; a=$(sudo -u postgres psql -At -d wyrm -c \"$q\"); sleep 100; b=$(sudo -u postgres psql -At -d wyrm -c \"$q\"); echo \"rows $a -> $b\"; [ \"$b\" -gt \"$a\" ]",
+   "timeout_s": 150
+  },
+  {
+   "id": "model-tool-call",
+   "kind": "cmd",
+   "needs": [
+    "ai"
+   ],
+   "writes": false,
+   "what": "the local model answers the Messages API with a tool call",
+   "cmd": "curl -s -m 280 http://127.0.0.1:8091/v1/messages -H 'content-type: application/json' -H 'x-api-key: none' -H 'anthropic-version: 2023-06-01' -d '{\"model\":\"qwen2.5-1.5b\",\"max_tokens\":100,\"tools\":[{\"name\":\"value_get\",\"description\":\"Read the current value of a node\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}}],\"messages\":[{\"role\":\"user\",\"content\":\"Read the value of node wy/ai/downstream/mockdev/bench/rig1/knob\"}]}' | grep -o '\"stop_reason\":\"[a-z_]*\"' | tee /dev/stderr | grep -q tool_use",
+   "timeout_s": 300,
+   "site": "ai"
+  }
+ ]
+}

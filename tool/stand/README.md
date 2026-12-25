@@ -38,6 +38,8 @@ standctl status [--json]     # unit state, memory now / budget, check; exit 1 wh
 standctl budget              # budgets per profile against the limit
 standctl up <profile>        # enable and start; refused over the limit (--force to pass)
 standctl down <profile>      # disable and stop
+standctl test [case…]        # run test cases (none named: all), record each result
+standctl results             # the last result of every case, the broker it ran on, the counts
 ```
 
 Install or update: copy `standctl.py` and `stand.json` to `/opt/wyrm-stand/ctl/`; `/usr/local/sbin/standctl`
@@ -59,6 +61,25 @@ is a link to the script.
 
 Secrets stay on the board in files only root reads; none is in this directory.
 
+## Test cases
+
+`cases.json` (`wyrm-stand-cases/1`) is the catalogue. A case has an `id`, the profiles it
+`needs`, `writes` (true: it changes the tree and removes what it made) and one of two kinds:
+
+| Kind | Runs | Passes when |
+|---|---|---|
+| `probe` | `wyr probe` through the gateway of `site`: a built-in `scenario` or a `file` of `scenarios/` | every step is ok and none is skipped |
+| `cmd` | a shell command on the board | it ends with 0 within `timeout_s` |
+
+A case whose profile is down is `skipped`, and so is a scenario whose first `require` is absent
+on the site: nothing was tested, so it is no pass. Every run adds one line to
+`/var/lib/stand-results/<UTC day>.jsonl`: time, case, result, seconds, the broker's version with
+the first 12 hex digits of its binary's SHA-256, and the last lines of the output. `standctl test`
+ends with 1 when a case failed; `standctl results` when the last run of any case failed.
+
+A new case: add its row to `cases.json` (and its scenario file), copy both to the board, run it
+by name.
+
 ## Adding a component
 
 1. Install it on the board as a systemd unit that listens on loopback and has `MemoryMax`.
@@ -70,5 +91,8 @@ Secrets stay on the board in files only root reads; none is in this directory.
 
 - No peer: MongoDB (its ARM64 builds need ARMv8.2; the board is ARMv8.0), DynamoDB,
   ThingsBoard, Azure IoT Hub, AWS IoT Core, Telegram, Slack, Teams, an OIDC provider, an LDAP directory.
-- No catalogue of test cases with recorded results: the scenarios of `links/probe/scenarios` and
-  the plans of the first set-up are run by hand.
+- The catalogue holds 12 cases. Not in it: one case per protocol link against its simulator
+  (only Modbus has one), the tree of sites (commands and values across brokers), the messengers,
+  the file stores, backups and the broker's own update.
+- `/opt/wyrm-stand/main/wyr` is a build from main (`wyr probe --gateway-ca`); the released
+  0.4.3 `wyr` cannot log in to a gateway on its site CA.

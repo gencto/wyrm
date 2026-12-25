@@ -7,6 +7,8 @@ Runs on the board as root, Python standard library only:
     standctl up <profile>         start and enable a profile, if its budget fits the memory
     standctl down <profile>       stop and disable a profile
     standctl budget               budgets per profile against the memory of the host
+    standctl test [case…]         run test cases of cases.json (none named: all) and record each result
+    standctl results              the last result of every case and its count of runs
 
 `status` ends with 1 when a component of a running profile is down or fails its check.
 """
@@ -183,6 +185,125 @@ def cmd_down(m, args):
     return systemctl("disable", "--now", *units)
 
 
+def binary_version(path):
+    """`<version> <first 12 hex of the SHA-256>` of a broker binary, so a result names what ran."""
+    import hashlib
+    try:
+        v = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10,
+                           check=False).stdout.split()
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for part in iter(lambda: f.read(1 << 20), b""):
+                h.update(part)
+        return f"{v[-1] if v else '?'} {h.hexdigest()[:12]}"
+    except OSError as e:
+        return f"? ({e.strerror})"
+
+
+def admin_env(m):
+    env = dict(os.environ)
+    with open(m["host"]["admin_env"], encoding="utf-8") as f:
+        for line in f:
+            k, _, v = line.strip().partition("=")
+            if k == "WYRM_GATEWAY_ADMIN_PASSWORD":
+                env["WYR_GATEWAY_PASSWORD"] = v
+    return env
+
+
+def load_cases(path):
+    with open(path, encoding="utf-8") as f:
+        c = json.load(f)
+    if c.get("format") != "wyrm-stand-cases/1":
+        sys.exit(f"{path}: format is not wyrm-stand-cases/1")
+    return c["cases"]
+
+
+def run_case(m, case, by_id):
+    """(result, seconds, last lines of the output)."""
+    import time
+    env, timeout = dict(os.environ), case.get("timeout_s", 300)
+    if case["kind"] == "probe":
+        site = by_id[case["site"]]
+        cmd = [m["host"]["wyr"], "probe", "--site", case["site"],
+               "--gateway", f"https://{m['host']['address']}:{site['gateway_port']}",
+               "--gateway-ca", site["check"]["ca"]]
+        cmd += ["--file", os.path.join(HERE, case["file"])] if "file" in case else [case["scenario"]]
+        env = admin_env(m)
+    else:
+        cmd = ["/bin/sh", "-c", case["cmd"]]
+    t0 = time.monotonic()
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
+                           cwd="/tmp", check=False)
+        out, ok = (r.stdout + r.stderr), r.returncode == 0
+    except subprocess.TimeoutExpired as e:
+        out, ok = f"{e.stdout or ''}\nno end in {timeout} s", False
+    lines = out.strip().splitlines()
+    secs = round(time.monotonic() - t0, 1)
+    if case["kind"] == "probe" and ok:
+        # a scenario whose first `require` is absent skips every step and still ends with 0:
+        # nothing was tested, so it is no pass
+        absent = [line.strip() for line in lines if "does not apply here" in line]
+        if absent:
+            return "skipped", secs, absent[:1]
+        if not any(" ok, 0 failed, 0 skipped" in line for line in lines):
+            return "fail", secs, [line for line in lines if " ok, " in line][:1] or lines[-6:]
+    return ("pass" if ok else "fail"), secs, lines[-6:]
+
+
+def cmd_test(m, args):
+    import datetime
+    cases = load_cases(os.path.join(HERE, "cases.json"))
+    known = {c["id"] for c in cases}
+    for name in args.cases:
+        if name not in known:
+            sys.exit(f"no case {name}: {', '.join(sorted(known))}")
+    by_id = {c["id"]: c for c in m["components"]}
+    on = set(running_profiles(survey(m)))
+    os.makedirs(m["host"]["results"], mode=0o700, exist_ok=True)
+    failed = 0
+    for case in cases:
+        if args.cases and case["id"] not in args.cases:
+            continue
+        now = datetime.datetime.now(datetime.timezone.utc)
+        missing = [p for p in case.get("needs", []) if p not in on]
+        if missing:
+            result, secs, tail = "skipped", 0, ["profile down: " + ", ".join(missing)]
+        else:
+            result, secs, tail = run_case(m, case, by_id)
+        site = by_id.get(case.get("site", "pi"), {})
+        row = {"t": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "case": case["id"], "result": result,
+               "seconds": secs, "broker": binary_version(site["binary"]) if "binary" in site else None,
+               "tail": [line[:300] for line in tail]}
+        with open(os.path.join(m["host"]["results"], now.strftime("%Y-%m-%d") + ".jsonl"), "a",
+                  encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        failed += result == "fail"
+        print(f"{result:<8}{case['id']:<18}{secs:>7} s  {tail[-1][:90] if result != 'pass' and tail else ''}")
+    return 1 if failed else 0
+
+
+def cmd_results(m, _args):
+    last, runs = {}, {}
+    d = m["host"]["results"]
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        with open(os.path.join(d, name), encoding="utf-8") as f:
+            for line in f:
+                r = json.loads(line)
+                last[r["case"]] = r
+                n = runs.setdefault(r["case"], {"pass": 0, "fail": 0, "skipped": 0})
+                n[r["result"]] += 1
+    print(f"{'case':<18}{'last':<9}{'when (UTC)':<22}{'broker':<22}pass/fail/skipped")
+    for case in load_cases(os.path.join(HERE, "cases.json")):
+        r, n = last.get(case["id"]), runs.get(case["id"], {"pass": 0, "fail": 0, "skipped": 0})
+        if r is None:
+            print(f"{case['id']:<18}{'never':<9}")
+            continue
+        print(f"{case['id']:<18}{r['result']:<9}{r['t']:<22}{r['broker'] or '-':<22}"
+              f"{n['pass']}/{n['fail']}/{n['skipped']}")
+    return 1 if any(r["result"] == "fail" for r in last.values()) else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="The test stand of a board, by its manifest.")
     ap.add_argument("--manifest", default=os.path.join(HERE, "stand.json"))
@@ -195,9 +316,13 @@ def main():
     u.add_argument("--force", action="store_true")
     d = sub.add_parser("down")
     d.add_argument("profile")
+    t = sub.add_parser("test")
+    t.add_argument("cases", nargs="*")
+    sub.add_parser("results")
     args = ap.parse_args()
     m = load(args.manifest)
-    sys.exit({"status": cmd_status, "budget": cmd_budget, "up": cmd_up, "down": cmd_down}[args.cmd](m, args))
+    sys.exit({"status": cmd_status, "budget": cmd_budget, "up": cmd_up, "down": cmd_down,
+              "test": cmd_test, "results": cmd_results}[args.cmd](m, args))
 
 
 if __name__ == "__main__":

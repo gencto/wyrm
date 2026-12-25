@@ -2,7 +2,11 @@
  "format": "wyrm-stand/1",
  "host": {
   "name": "Raspberry Pi 4B, 4 GB",
-  "reserve_mb": 300
+  "reserve_mb": 300,
+  "address": "192.168.1.140",
+  "admin_env": "/etc/wyrm-stand/admin.env",
+  "results": "/var/lib/stand-results",
+  "wyr": "/opt/wyrm-stand/main/wyr"
  },
  "profiles": {
   "core": "broker pi with its links, simulators and their peers",
@@ -20,7 +24,9 @@
    "check": {
     "https": "https://127.0.0.1:8445/api/info",
     "ca": "/var/lib/wyrm/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8445,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "mosquitto",
@@ -204,7 +210,9 @@
    "check": {
     "https": "https://127.0.0.1:8410/api/info",
     "ca": "/var/lib/wyrm-stand/orion/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8410,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "atlas",
@@ -215,7 +223,9 @@
    "check": {
     "https": "https://127.0.0.1:8411/api/info",
     "ca": "/var/lib/wyrm-stand/atlas/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8411,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "region-west",
@@ -226,7 +236,9 @@
    "check": {
     "https": "https://127.0.0.1:8420/api/info",
     "ca": "/var/lib/wyrm-stand/region-west/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8420,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "region-east",
@@ -237,7 +249,9 @@
    "check": {
     "https": "https://127.0.0.1:8421/api/info",
     "ca": "/var/lib/wyrm-stand/region-east/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8421,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "lviv",
@@ -248,7 +262,9 @@
    "check": {
     "https": "https://127.0.0.1:8430/api/info",
     "ca": "/var/lib/wyrm-stand/lviv/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8430,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "uzhhorod",
@@ -259,7 +275,9 @@
    "check": {
     "https": "https://127.0.0.1:8431/api/info",
     "ca": "/var/lib/wyrm-stand/uzhhorod/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8431,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "dnipro",
@@ -270,7 +288,9 @@
    "check": {
     "https": "https://127.0.0.1:8432/api/info",
     "ca": "/var/lib/wyrm-stand/dnipro/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8432,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "kharkiv",
@@ -281,7 +301,9 @@
    "check": {
     "https": "https://127.0.0.1:8433/api/info",
     "ca": "/var/lib/wyrm-stand/kharkiv/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8433,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "lviv-plant",
@@ -292,7 +314,9 @@
    "check": {
     "https": "https://127.0.0.1:8440/api/info",
     "ca": "/var/lib/wyrm-stand/lviv-plant/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8440,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "dnipro-water",
@@ -303,7 +327,9 @@
    "check": {
     "https": "https://127.0.0.1:8441/api/info",
     "ca": "/var/lib/wyrm-stand/dnipro-water/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8441,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "lviv-boiler",
@@ -314,7 +340,9 @@
    "check": {
     "https": "https://127.0.0.1:8450/api/info",
     "ca": "/var/lib/wyrm-stand/lviv-boiler/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8450,
+   "binary": "/opt/wyrm/current/wyrmd"
   },
   {
    "id": "mariadb",
@@ -355,7 +383,9 @@
    "check": {
     "https": "https://127.0.0.1:8460/api/info",
     "ca": "/var/lib/wyrm-stand/ai/pki/ca.pem"
-   }
+   },
+   "gateway_port": 8460,
+   "binary": "/opt/wyrm-stand/main/wyrmd"
   }
  ]
 }
