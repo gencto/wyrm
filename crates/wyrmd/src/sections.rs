@@ -266,9 +266,67 @@ pub struct GatewaySection {
     /// store; one named here is applied when the file adds or changes it.
     #[serde(default)]
     pub sign_in: Option<GatewaySignInSection>,
+    /// A second listener for a tunnel's connector on this host (ADR 0080). Absent: none.
+    #[serde(default)]
+    pub tunnel: Option<GatewayTunnelSection>,
     /// The HTML pages of Studio's views (ADR 0058). Absent: the defaults.
     #[serde(default)]
     pub artifacts: GatewayArtifactsSection,
+}
+
+/// `gateway.tunnel` (ADR 0080): plain HTTP on a loopback address for `cloudflared`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayTunnelSection {
+    /// Default `127.0.0.1:8446`.
+    #[serde(default = "default_tunnel_listen")]
+    pub listen: std::net::SocketAddr,
+    /// The public name people reach the tunnel at (`plant.example.com`).
+    pub hostname: String,
+    /// The Cloudflare Access application in front of that name.
+    #[serde(default)]
+    pub access: Option<GatewayTunnelAccessSection>,
+    /// `true`: no Access, on purpose: anyone on the internet reaches the log-in. Needed
+    /// when `access` is absent, so that nobody gets there by leaving it out.
+    #[serde(default)]
+    pub without_access: bool,
+}
+
+/// `gateway.tunnel.access`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayTunnelAccessSection {
+    /// `https://<team>.cloudflareaccess.com`.
+    pub team_url: String,
+    /// The AUD tags of the applications that may let a request through.
+    pub audiences: Vec<String>,
+}
+
+fn default_tunnel_listen() -> std::net::SocketAddr {
+    std::net::SocketAddr::from(([127, 0, 0, 1], 8446))
+}
+
+impl GatewayTunnelSection {
+    /// As the gateway takes it, checked.
+    pub fn config(&self) -> Result<wyrm_gateway::TunnelConfig, Error> {
+        if self.access.is_some() == self.without_access {
+            return Err(
+                "gateway.tunnel: set access (Cloudflare Access), or without_access: true to let \
+                 anyone on the internet reach the log-in"
+                    .into(),
+            );
+        }
+        let cfg = wyrm_gateway::TunnelConfig {
+            listen: self.listen,
+            hostname: self.hostname.clone(),
+            access: self.access.as_ref().map(|a| wyrm_gateway::AccessConfig {
+                team_url: a.team_url.clone(),
+                audiences: a.audiences.clone(),
+            }),
+        };
+        cfg.validate().map_err(|e| format!("gateway: {e}"))?;
+        Ok(cfg)
+    }
 }
 
 /// `gateway.artifacts` (ADR 0058, decision 7).

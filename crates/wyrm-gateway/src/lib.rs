@@ -42,11 +42,12 @@ pub mod roles;
 pub mod session;
 pub mod setup;
 pub mod signin;
+pub mod tunnel;
 pub mod users;
 pub mod viewers;
 pub mod ws;
 
-pub use client::{viewer_request, ClientAddr};
+pub use client::{viewer_request, ClientAddr, Via};
 pub use cut::{Cut, Rights};
 pub use devices::{DevicePolicy, StepUp};
 pub use oauth::McpConfig;
@@ -55,6 +56,7 @@ pub use session::{Amr, SessionClaims};
 pub use setup::SetupError;
 pub use signin::store::{LocalMode, Method};
 pub use signin::{SeedMethod, SignInConfig};
+pub use tunnel::{AccessConfig, TunnelConfig};
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use session::SessionKey;
@@ -143,6 +145,8 @@ pub struct GatewayConfig {
     /// How often an open socket reads its user again (revocation, role changes, the
     /// `me` stream): [`RECHECK`].
     pub recheck: Duration,
+    /// The second listener, for a tunnel's connector on this host (ADR 0080).
+    pub tunnel: Option<TunnelConfig>,
 }
 
 /// The parts of `GET /api/info` the broker knows (ADR 0050 §2).
@@ -176,6 +180,7 @@ impl GatewayConfig {
             sign_in: SignInConfig::default(),
             artifact_writes: true,
             recheck: RECHECK,
+            tunnel: None,
         }
     }
 }
@@ -479,6 +484,10 @@ pub struct Gateway {
     /// Identical refusals counted in a window ([`refusals`]).
     refusals: Mutex<refusals::Refusals>,
     addr: watch::Sender<Option<SocketAddr>>,
+    /// Where the tunnel's listener is bound while the gateway serves.
+    tunnel_addr: watch::Sender<Option<SocketAddr>>,
+    /// The keys of Cloudflare Access (ADR 0080).
+    pub(crate) tunnel: tunnel::State,
     /// WebSocket tickets: hex(16 random bytes) → ticket.
     tickets: Mutex<std::collections::HashMap<String, Ticket>>,
     /// Downstream sites reached through this gateway (starts as
@@ -638,6 +647,9 @@ impl Gateway {
                 cfg.listen
             )));
         }
+        if let Some(t) = &cfg.tunnel {
+            t.validate()?;
+        }
         let mut users = Store::<UserDb>::open(cfg.dir.join("users"), hmac_key)?;
         if let Some(a) = &cfg.anchor {
             users = if cfg.anchor_init {
@@ -689,6 +701,8 @@ impl Gateway {
             audit: RwLock::new(None),
             refusals: Mutex::new(Default::default()),
             addr: watch::channel(None).0,
+            tunnel_addr: watch::channel(None).0,
+            tunnel: tunnel::State::default(),
             tickets: Mutex::new(Default::default()),
             downstream_sites: RwLock::new(cfg.downstream_sites.clone()),
             sites_gen: AtomicU64::new(0),
@@ -842,11 +856,19 @@ impl Gateway {
 
     /// `GET /api/info` (ADR 0050 §2.2): no user, no key, nothing a session would tell.
     pub fn info(&self) -> wyrm_core::Value {
+        self.info_for(false)
+    }
+
+    /// The same as a client behind the tunnel gets it (`on_tunnel`, ADR 0080 §4): the
+    /// certificate it sees is Cloudflare's, so nothing of this gateway's, and no pending
+    /// setup.
+    pub(crate) fn info_for(&self, on_tunnel: bool) -> wyrm_core::Value {
         use wyrm_core::Value;
+        let tls = self.cfg.tls.is_some();
         let mut m = std::collections::BTreeMap::from([
             ("site".to_owned(), Value::from(self.cfg.site.as_str())),
             ("version".to_owned(), Value::from(env!("CARGO_PKG_VERSION"))),
-            ("tls".to_owned(), Value::Bool(self.cfg.tls.is_some())),
+            ("tls".to_owned(), Value::Bool(tls || on_tunnel)),
             ("role".to_owned(), Value::from("active")),
             ("devices".to_owned(), self.cfg.devices.to_value()),
             ("min_studio".to_owned(), Value::from(MIN_STUDIO)),
@@ -875,7 +897,7 @@ impl Gateway {
                 ),
             ),
         ]);
-        let ca = self.presented_ca();
+        let ca = self.presented_ca().filter(|_| !on_tunnel);
         if let Some(ca) = ca {
             m.insert("ca_fp".into(), Value::Str(devices::ca_fingerprint(ca)));
             m.insert("ca".into(), Value::Bytes(ca.to_vec()));
@@ -885,7 +907,7 @@ impl Gateway {
         }
         // the names of the certificate (public in it anyway): a client that found the
         // gateway by its address checks the certificate against one of them
-        if self.cfg.tls.is_some() {
+        if tls && !on_tunnel {
             m.insert(
                 "names".into(),
                 Value::Array(
@@ -896,7 +918,9 @@ impl Gateway {
                 ),
             );
         }
-        self.insert_setup(&mut m, ca);
+        if !on_tunnel {
+            self.insert_setup(&mut m, ca);
+        }
         self.insert_sign_in(&mut m);
         Value::Map(m)
     }
@@ -1124,6 +1148,12 @@ impl Gateway {
                 std::future::pending::<()>().await;
             }
         }
+    }
+
+    /// Where the tunnel's listener is bound; `None` without one or before the gateway
+    /// serves.
+    pub fn tunnel_addr(&self) -> Option<SocketAddr> {
+        *self.tunnel_addr.borrow()
     }
 
     pub(crate) fn store(&self) -> std::sync::MutexGuard<'_, Store<UserDb>> {

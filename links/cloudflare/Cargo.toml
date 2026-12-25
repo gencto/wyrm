@@ -1,0 +1,56 @@
+[package]
+name = "wyrm-link-cloudflare"
+description = "WYRM Cloudflare Tunnel connector on the driver framework (ADR 0004, 0080)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# In-process Cloudflare API simulator for tests and demos.
+sim = []
+bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+# The link as a package binary (ADR 0021).
+process = ["wyrm-link-sdk/process"]
+
+[[bin]]
+name = "wyrm-cloudflare-sim"
+required-features = ["bin"]
+
+[[bin]]
+name = "wyrm-link-cloudflare"
+required-features = ["process"]
+
+[dependencies]
+wyrm-core = { workspace = true, features = ["tls"] }
+wyrm-link-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+thiserror.workspace = true
+# HTTP/1.1 client: plain hyper over tokio-rustls with the ring provider.
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+http-body-util.workspace = true
+bytes.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { workspace = true, features = ["std"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+rustls-native-certs.workspace = true
+serde_json.workspace = true
+clap = { workspace = true, optional = true }
+
+[dev-dependencies]
+wyrm-link-cloudflare = { path = ".", features = ["sim"] }
+wyrm-link-sdk = { workspace = true, features = ["harness"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+# The package (ADR 0021): `wyr link pack`.
+[package.metadata.wyrm-link]
+name = "cloudflare"
+description = "Cloudflare Tunnel: publish the gateway without a public address, tunnel state as points"
+bin = "wyrm-link-cloudflare"
+features = ["process"]
+
+[lints]
+workspace = true

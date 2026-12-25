@@ -7207,6 +7207,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-cloudflare"
+version = "0.4.3"
+dependencies = [
+ "bytes",
+ "clap",
+ "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "wyrm-core",
+ "wyrm-link-cloudflare",
+ "wyrm-link-sdk",
+]
+
+[[package]]
 name = "wyrm-link-dlms"
 version = "0.4.3"
 dependencies = [

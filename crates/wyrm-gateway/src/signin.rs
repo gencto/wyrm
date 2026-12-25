@@ -14,15 +14,15 @@
 
 pub(crate) mod api;
 pub mod attrs;
-mod decode;
-mod jws;
+pub(crate) mod decode;
+pub(crate) mod jws;
 pub mod ldap;
 pub(crate) mod oidc;
 pub(crate) mod people;
 mod seal;
 pub(crate) mod sso;
 pub mod store;
-mod web;
+pub(crate) mod web;
 
 use crate::client::ClientAddr;
 use crate::session::{self, Amr, SessionClaims};

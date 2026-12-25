@@ -108,6 +108,7 @@ pub(super) fn open_gateway(
     if let Some(d) = &g.devices {
         gc.devices = d.policy()?;
     }
+    gc.tunnel = g.tunnel.as_ref().map(|t| t.config()).transpose()?;
     gc.sign_in = g.sign_in_config()?;
     gc.artifact_writes = g.artifacts.writes;
     gc.info = wyrm_gateway::InfoConfig {

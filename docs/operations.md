@@ -560,6 +560,10 @@ To end it, disable or remove the record (`POST /api/viewers/<id>/enabled`, `DELE
 
 **Upgrade:** the users store goes to SCHEMA 9. Existing accounts are kept. An older `wyrmd` does not open the store afterwards, so take a backup before the update if you may go back.
 
+### Reached through Cloudflare Tunnel (ADR 0080)
+
+`gateway.tunnel` opens a second listener, plain HTTP on a loopback address (default `127.0.0.1:8446`), for a `cloudflared` on this host. Point `cloudflared` there and not at 8445: only this listener checks Cloudflare Access, counts people at their own addresses and refuses the setup of a first admin from outside. It needs `access` (the Access application in front of the name) or, on purpose, `without_access: true`. Cloudflare can read what goes through. Setup, the link `cloudflare` and the clients that work: [cloudflare.md](cloudflare.md).
+
 ### HTML pages of views (ADR 0058)
 
 A view of WYRM Studio may hold HTML pages. Such a page sets a value or runs an action only when a person allowed it for that page, and each time only after a person confirmed it. To forbid it on the whole site:

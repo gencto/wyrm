@@ -3,6 +3,7 @@
 use crate::client::ClientAddr;
 use crate::cut::CutPath;
 use crate::devices::{Purpose, Refused};
+use crate::tunnel::OnTunnel;
 use crate::users::MAX_PASSWORD;
 use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError, SetupRefused};
 use axum::body::Bytes;
@@ -12,7 +13,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -101,6 +102,16 @@ async fn serve_on(
     let listener = std::net::TcpListener::bind(gw.cfg.listen)?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
+    // both or none: a gateway that serves without the tunnel it was told to would look well
+    let tunnel = match &gw.cfg.tunnel {
+        Some(t) => {
+            let l = std::net::TcpListener::bind(t.listen)
+                .map_err(|e| Error::Config(format!("tunnel: listen {}: {e}", t.listen)))?;
+            l.set_nonblocking(true)?;
+            Some((l.local_addr()?, l, t.access.is_some()))
+        }
+        None => None,
+    };
     let (stop_tx, stop) = watch::channel(false);
     // this session's view of the overlays; a rebuild serves again
     let _follow = AbortOnDrop(tokio::spawn(crate::overlay::follow(
@@ -137,9 +148,28 @@ async fn serve_on(
         session,
         streams,
         stop,
-    })
-    .into_make_service_with_connect_info::<SocketAddr>();
+    });
     let handle = axum_server::Handle::new();
+    // the same routes, each request marked before `identify` looks at it
+    let _tunnel = match tunnel {
+        Some((at, listener, access)) => {
+            let app = app.clone().layer(Extension(OnTunnel));
+            let served = axum_server::from_tcp(listener)?.handle(handle.clone());
+            gw.tunnel_addr.send_replace(Some(at));
+            info!(addr = %at, access, "gateway: listening for the tunnel");
+            if !access {
+                warn!("gateway: the tunnel takes requests without Cloudflare Access: anyone on the internet reaches the log-in");
+            }
+            Some(AbortOnDrop(tokio::spawn(async move {
+                let app = app.into_make_service_with_connect_info::<SocketAddr>();
+                if let Err(e) = served.serve(app).await {
+                    tracing::error!(error = %e, "gateway: the tunnel's listener ended");
+                }
+            })))
+        }
+        None => None,
+    };
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     let server = {
         let handle = handle.clone();
         async move {
@@ -1225,11 +1255,15 @@ async fn remove_user(
     Ok(ok())
 }
 
-async fn info(State(st): State<AppState>, from: ClientAddr) -> ApiResult {
+async fn info(
+    State(st): State<AppState>,
+    from: ClientAddr,
+    on_tunnel: Option<Extension<OnTunnel>>,
+) -> ApiResult {
     if !st.gw.info_limit.allowed(from) {
         return Err(Refused::RateLimited.into());
     }
-    Ok(cbor(StatusCode::OK, &st.gw.info()))
+    Ok(cbor(StatusCode::OK, &st.gw.info_for(on_tunnel.is_some())))
 }
 
 /// `POST /api/me/sign-out`: sign out everywhere (every session, every device key).

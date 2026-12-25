@@ -163,7 +163,7 @@ name (`03 Links`) and each page shows it above its title.
 |---|---|---|
 | 01 | Overview | the root `README.md`, `docs/README.md` (the documentation map) |
 | 02 | Architecture | the broker and the services every `wyrmd` has inside: `broker`, `history`, `scheduler`, `alarm`, `dql` |
-| 03 | Links | `links` and one guide per protocol or service: `modbus`, `bacnet`, `knx`, `opcua`, `s7`, `snmp`, `http`, `prometheus`, `filestores`, `messenger`, `telegram`, `slack` |
+| 03 | Links | `links` and one guide per protocol or service: `modbus`, `bacnet`, `knx`, `opcua`, `s7`, `snmp`, `cloudflare`, `http`, `prometheus`, `filestores`, `messenger`, `telegram`, `slack` |
 | 04 | Dataflow | `flow-blocks` |
 | 05 | Studio and assistants | a reading list (below), `claude`, `mcp`, `agent` |
 | 06 | Security | a reading list (below) |

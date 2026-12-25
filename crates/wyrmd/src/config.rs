@@ -131,6 +131,10 @@ pub(super) const CONFIG_SHOWN: &[&str] = &[
     "gateway.mcp.public_url",
     "gateway.mcp.redirect_uris",
     "gateway.tls_ca",
+    "gateway.tunnel.listen",
+    "gateway.tunnel.hostname",
+    "gateway.tunnel.access.team_url",
+    "gateway.tunnel.access.audiences",
     "gateway.devices.step_up",
     "gateway.devices.origins",
     "gateway.announce.interfaces",
@@ -404,6 +408,9 @@ impl Config {
             }
             if let Some(d) = &g.devices {
                 d.policy()?;
+            }
+            if let Some(t) = &g.tunnel {
+                t.config()?;
             }
         }
         for id in cfg.links.keys() {
