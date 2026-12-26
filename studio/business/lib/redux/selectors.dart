@@ -2209,6 +2209,13 @@ extension type SelectLogin(AppState _state) {
     null => false,
   };
 
+  /// Signed in, no offer of a device key waits, the welcome's preload is
+  /// over.
+  bool get settled =>
+      SelectSession(_state).isAvailable &&
+      _state.device.stage != UnlockStage.offer &&
+      preload == 0;
+
   /// The user of the form, as typed.
   String get formUser => (_state.login.user ?? '').trim();
 

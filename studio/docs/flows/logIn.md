@@ -14,8 +14,12 @@ sequenceDiagram
     participant VM as LogInPageConnector
     participant A1 as SetMainGatewayAction
     participant A2 as SetStandbyGatewayAction
-    participant A3 as SetRangeAction
-    participant A4 as SetRangePortAction
+    participant A3 as SetUserAction
+    participant A4 as SetPasswordAction
+    participant A5 as SetRememberAction
+    participant A6 as SetReEnableAction
+    participant A7 as SetRangeAction
+    participant A8 as SetRangePortAction
     participant ST as AppState
 
     User->>UI: screen
@@ -25,9 +29,17 @@ sequenceDiagram
     VM->>A2: dispatchSync
     A2->>ST: copyWith(login)
     VM->>A3: dispatchSync
-    A3->>ST: copyWith(discovery.range)
+    A3->>ST: copyWith(login.user)
     VM->>A4: dispatchSync
-    A4->>ST: copyWith(discovery.rangePort)
+    A4->>ST: copyWith(login.password)
+    VM->>A5: dispatchSync
+    A5->>ST: copyWith(login.remember)
+    VM->>A6: dispatchSync
+    A6->>ST: copyWith(device.reEnable)
+    VM->>A7: dispatchSync
+    A7->>ST: copyWith(discovery.range)
+    VM->>A8: dispatchSync
+    A8->>ST: copyWith(discovery.rangePort)
 ```
 
 ## onLogIn
@@ -297,6 +309,46 @@ sequenceDiagram
     A1->>ST: dispatchSync(GoAction.replace)
 ```
 
+## onUnlock
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onUnlock
+    UI->>VM: onUnlock()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(first)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
+## onAutoUnlock
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as EnterStudioAction
+    participant ST as AppState
+
+    User->>UI: onAutoUnlock
+    UI->>VM: onAutoUnlock()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(first)
+    A1->>ST: dispatchAndWait(OpenTreeAction)
+    A1->>ST: dispatchSync(GoAction.replace)
+```
+
 ## onUsePassword
 
 ```mermaid
@@ -515,11 +567,11 @@ sequenceDiagram
 
 _Not drawn — these files dispatch outside any interaction:_
 
-- `LogInPageConnector` — 3 dispatches
+- `LogInPageConnector` — 1 dispatch
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `discovery.range`, `discovery.rangePort` |
+| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
 | `onLogIn` | `EnterStudioAction` | — |
 | `onGatewayLeave` | `ProbeGatewayAction` | `login.probes, login.accessAsks` |
 | `onRecent` | `PickRecentGatewayAction` | — |
@@ -534,6 +586,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onOfferUse` | `EnterStudioAction` | — |
 | `onOfferNotNow` | `EnterStudioAction` | — |
 | `onOfferDontAsk` | `EnterStudioAction` | — |
+| `onUnlock` | `EnterStudioAction` | — |
+| `onAutoUnlock` | `EnterStudioAction` | — |
 | `onUsePassword` | `UsePasswordAction` | `device.stage, device.fallback, device.autoPrompted` |
 | `onAnotherAccount` | `ForgetAccountAction` | `device, login` |
 | `onTick` | `TickClockAction` | `clock.now` |

@@ -34,6 +34,7 @@ import 'package:ui/pages/log_in_data.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm, SsoPurpose;
 
 import '../common/studio_version.dart';
+import '../navigation/open_network_settings_action.dart';
 import 'device_mappers.dart';
 import 'shell_mappers.dart';
 import 'sign_in_mappers.dart';
@@ -450,13 +451,12 @@ AccessTokenCardVm? accessCardOf(Selectors r) => switch (r.login.accessAsked) {
 /// *Find on this network* (unlock-discover.md §4): null while it is closed
 /// or a picked row's CA waits for its check; else what the search found
 /// at `clock.now`; [onRange] and [onPort] take what is typed in the probe,
-/// and [settings] says the system's network settings can be opened.
+/// and the system's network settings are offered where they can be opened.
 DiscoverData? discoverDataOf(
   Selectors r,
   HostPlatform platform, {
   required ValueChanged<String?> onRange,
   required ValueChanged<String?> onPort,
-  required bool settings,
 }) {
   final discovery = r.discovery;
   if (!discovery.open || discovery.pendingRow != null) {
@@ -474,6 +474,6 @@ DiscoverData? discoverDataOf(
     rangeProblem: discovery.rangeFault?.problem,
     portBad: discovery.probePort == null,
     permission: platform.permission,
-    settings: settings,
+    settings: OpenNetworkSettingsAction.pageOf(platform) != null,
   );
 }

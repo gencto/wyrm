@@ -236,11 +236,11 @@ void main() {
       expect(login().fieldState, FieldState.accessAsked);
       expect(login().fieldNote, isNull);
 
-      await s.dispatchAndWait(KeepAccessTokenAction(id: 'a b', secret: 'x'));
+      await s.dispatchAndWait(KeepAccessTokenAction('a b', 'x'));
       expect(login().accessAsked?.ask, AccessTokenAsk.invalid);
       expect(tokens.read(gateway), isNull);
 
-      await s.dispatchAndWait(KeepAccessTokenAction(id: 'id', secret: 'old'));
+      await s.dispatchAndWait(KeepAccessTokenAction('id', 'old'));
       expect(login().accessAsked?.ask, AccessTokenAsk.refused);
       expect('${s.state}', isNot(contains('old')));
 
@@ -248,7 +248,7 @@ void main() {
       expect(tokens.read(gateway), isNull);
       expect(login().accessAsked?.ask, AccessTokenAsk.token);
 
-      await s.dispatchAndWait(KeepAccessTokenAction(id: 'id', secret: 'good'));
+      await s.dispatchAndWait(KeepAccessTokenAction('id', 'good'));
       expect(login().accessAsked, isNull);
       expect(login().fieldState, FieldState.answered);
     });
@@ -267,7 +267,7 @@ void main() {
         AccessTokenAsk.token,
       );
 
-      await s.dispatchAndWait(KeepAccessTokenAction(id: 'id', secret: 'good'));
+      await s.dispatchAndWait(KeepAccessTokenAction('id', 'good'));
       expect(s.state.login.failure, isNull);
       expect(s.state.login.password, 'typed');
     });

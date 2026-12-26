@@ -9,7 +9,7 @@ import 'probe_gateway_action.dart';
 /// that asks for one (ADR 0080) and asks the gateway again with it. The
 /// token goes to `deps.accessTokens`, never into the state.
 class KeepAccessTokenAction extends Action with WaitingAction {
-  KeepAccessTokenAction({required this.id, required this.secret});
+  KeepAccessTokenAction(this.id, this.secret);
 
   final String id;
   final String secret;

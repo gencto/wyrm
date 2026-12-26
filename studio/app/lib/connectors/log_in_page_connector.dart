@@ -116,16 +116,8 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
     final busy = waiting.logIn;
     final field = login.field;
     final platform = hostPlatform();
-    final settings = OpenNetworkSettingsAction.pageOf(platform) != null;
-    FieldVm<T> edited<T>(T value, ReduxAction<AppState> Function(T) set) =>
-        FieldVm(
-          value: value,
-          onChanged: (v) => dispatchSync(set(v)),
-          enabled: !busy,
-        );
-    VoidCallback? unlock({bool auto = false}) => login.keyReady
-        ? () => dispatch(EnterStudioAction(UnlockWithDeviceAction(auto: auto)))
-        : null;
+    FieldVm<T> edited<T>(T value, ValueChanged<T> onChanged) =>
+        FieldVm(value: value, onChanged: onChanged, enabled: !busy);
     return _Vm(
       screen: LogInScreenVm(
         window: windowBar(fullScreen: window.fullScreen),
@@ -141,12 +133,20 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           onChanged: (v) => dispatchSync(SetStandbyGatewayAction(v)),
           enabled: !busy,
         ),
-        user: edited(login.user, SetUserAction.new),
-        // A gateway password has no shape rules here: the administrator who
-        // made the user chose it, and the gateway is the one that checks it.
-        password: edited(login.password, SetPasswordAction.new),
-        remember: edited(login.remember, SetRememberAction.new),
-        reEnable: edited(device.reEnable, SetReEnableAction.new),
+        user: edited(login.user, (v) => dispatchSync(SetUserAction(v))),
+        // no shape rules: who made the user chose it, the gateway checks it
+        password: edited(
+          login.password,
+          (v) => dispatchSync(SetPasswordAction(v)),
+        ),
+        remember: edited(
+          login.remember,
+          (v) => dispatchSync(SetRememberAction(v)),
+        ),
+        reEnable: edited(
+          device.reEnable,
+          (v) => dispatchSync(SetReEnableAction(v)),
+        ),
         version: studioVersion,
         busy: busy,
         reach: login.fieldState.tone,
@@ -167,7 +167,6 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           platform,
           onRange: (v) => dispatchSync(SetRangeAction(v)),
           onPort: (v) => dispatchSync(SetRangePortAction(v)),
-          settings: settings,
         ),
         trust: trustDataOf(this),
         signIn: signInDataOf(this),
@@ -185,9 +184,9 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onLookAgain: () => dispatch(FindGatewaysAction()),
       onPick: (site) => dispatch(ChooseFoundGatewayAction(site)),
       onProbe: () => dispatch(ProbeTypedRangeAction()),
-      onOpenSettings: settings
-          ? () => dispatch(OpenNetworkSettingsAction())
-          : null,
+      onOpenSettings: OpenNetworkSettingsAction.pageOf(platform) == null
+          ? null
+          : () => dispatch(OpenNetworkSettingsAction()),
       onTrust: discovery.trustPending == null
           ? null
           : () => dispatch(ConfirmTrustAction()),
@@ -196,8 +195,13 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onOfferNotNow: () => dispatch(EnterStudioAction(DeclineOfferAction())),
       onOfferDontAsk: () =>
           dispatch(EnterStudioAction(DeclineOfferAction(dontAsk: true))),
-      onUnlock: unlock(),
-      onAutoUnlock: unlock(auto: true),
+      onUnlock: login.keyReady
+          ? () => dispatch(EnterStudioAction(UnlockWithDeviceAction()))
+          : null,
+      onAutoUnlock: login.keyReady
+          ? () =>
+                dispatch(EnterStudioAction(UnlockWithDeviceAction(auto: true)))
+          : null,
       onUsePassword: () => dispatchSync(UsePasswordAction()),
       onAnotherAccount: () => dispatchSync(ForgetAccountAction()),
       onTick: () => dispatchSync(TickClockAction()),
@@ -209,15 +213,12 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onSsoCancel: () => dispatch(CancelSsoAction()),
       onAskAccess: (m) => dispatch(AskAccessAction(m)),
       arrived:
-          session.isAvailable &&
-          device.stage != .offer &&
-          login.preload == 0 &&
+          login.settled &&
           !isWaiting([FinishSsoAction, EnterStudioAction]) &&
           !isFailed(EnterStudioAction),
       onArrived: () => dispatch(EnterStudioAction.arrived()),
       onSignOut: () => dispatch(LeaveNoRoleAction()),
-      onKeepAccess: (t) =>
-          dispatch(KeepAccessTokenAction(id: t.id, secret: t.secret)),
+      onKeepAccess: (t) => dispatch(KeepAccessTokenAction(t.id, t.secret)),
       onForgetAccess: () => dispatch(ForgetAccessTokenAction()),
     );
   }
