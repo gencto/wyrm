@@ -12,6 +12,9 @@
 //! `https://host[:port]` (TLS by rustls/ring, the roots of `--ca` or the
 //! public web roots) reaches a gateway anywhere; plain `http://` only one on
 //! loopback, since the password goes in the clear (ADR 0041).
+//!
+//! A gateway behind Cloudflare Access (ADR 0080) takes a service token on every request
+//! ([`Endpoint::with_access`]).
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +28,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_rustls::rustls;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use wyrm_core::args::Fault;
@@ -55,8 +60,11 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(185);
 /// Largest response head read.
 const MAX_HEAD: usize = 64 * 1024;
 
+mod access;
 mod decode;
 pub mod setup;
+
+pub use access::{AccessToken, ACCESS_ID_ENV, ACCESS_SECRET_ENV};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -122,6 +130,8 @@ pub struct Endpoint {
         tokio_rustls::TlsConnector,
         rustls::pki_types::ServerName<'static>,
     )>,
+    /// The service token of the Cloudflare Access application in front of it.
+    access: Option<AccessToken>,
 }
 
 impl Endpoint {
@@ -135,6 +145,7 @@ impl Endpoint {
                 host,
                 port,
                 tls: None,
+                access: None,
             });
         }
         let name = host
@@ -148,7 +159,27 @@ impl Endpoint {
             host,
             port,
             tls: Some((connector, server_name)),
+            access: None,
         })
+    }
+
+    /// Show `token` to Cloudflare Access on every request. It goes over TLS only: at a
+    /// plain (loopback) gateway there is no Access, and it is not sent.
+    pub fn with_access(mut self, token: Option<AccessToken>) -> Self {
+        self.access = token.filter(|_| self.is_tls());
+        self
+    }
+
+    /// The headers every request to this gateway carries, name and value.
+    fn headers(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.access.iter().flat_map(AccessToken::headers)
+    }
+
+    /// [`Self::headers`] as lines of a request head.
+    fn header_lines(&self) -> String {
+        self.headers()
+            .map(|(k, v)| format!("{k}: {v}\r\n"))
+            .collect()
     }
 
     pub fn is_tls(&self) -> bool {
@@ -287,6 +318,7 @@ async fn http_with(
     if let Some(t) = bearer {
         msg.push_str(&format!("Authorization: Bearer {t}\r\n"));
     }
+    msg.push_str(&ep.header_lines());
     msg.push_str("\r\n");
     let mut msg = msg.into_bytes();
     msg.extend_from_slice(&body);
@@ -312,7 +344,10 @@ async fn http_with(
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| Error::Transport(format!("{path}: no status")))?;
     let v = from_slice(&resp[split + 4..]).unwrap_or(Value::Null);
-    Ok((status, v))
+    match access::refusal(status, &head, &v, ep.access.is_some()) {
+        Some(e) => Err(e),
+        None => Ok((status, v)),
+    }
 }
 
 /// A logged-in user of one gateway.
@@ -386,9 +421,15 @@ impl Gateway {
         };
         let scheme = if self.ep.is_tls() { "wss" } else { "ws" };
         let url = format!("{scheme}://{}/api/ws?ticket={ticket}", self.ep.authority());
+        let mut req = url.into_client_request().map_err(transport)?;
+        for (name, value) in self.ep.headers() {
+            let mut value = HeaderValue::from_str(value).map_err(transport)?;
+            value.set_sensitive(true);
+            req.headers_mut().insert(name, value);
+        }
         let io = self.ep.open().await?;
         let (ws, _) =
-            tokio::time::timeout(REQUEST_TIMEOUT, tokio_tungstenite::client_async(url, io))
+            tokio::time::timeout(REQUEST_TIMEOUT, tokio_tungstenite::client_async(req, io))
                 .await
                 .map_err(|_| Error::Transport("websocket handshake timed out".into()))?
                 .map_err(transport)?;
@@ -520,12 +561,13 @@ async fn bulk_invoke(b: &Bulk, key: &str, action: &str, body: &[u8]) -> Result<O
     let head = format!(
         "POST /api/invoke?key={}&action={} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
          Content-Type: application/cbor\r\nContent-Length: {}\r\nAccept: application/cbor\r\n\
-         Expect: 100-continue\r\nAuthorization: Bearer {}\r\n\r\n",
+         Expect: 100-continue\r\nAuthorization: Bearer {}\r\n{}\r\n",
         query_value(key),
         query_value(action),
         b.ep.authority(),
         body.len(),
         b.session,
+        b.ep.header_lines(),
     );
     let mut s = b.ep.open().await?;
     let sent = |what: &str, e: &dyn std::fmt::Display| {

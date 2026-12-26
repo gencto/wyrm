@@ -23,7 +23,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use wyrm_core::codec::{from_slice, to_vec};
 use wyrm_core::Value;
-use wyrm_gateway::{AccessConfig, AuditEvent, Gateway, GatewayConfig, TunnelConfig, Via};
+use wyrm_gateway::{
+    AccessConfig, AuditEvent, Gateway, GatewayConfig, McpConfig, TunnelConfig, Via,
+};
+use wyrm_gateway_client::{AccessToken, Endpoint};
 use wyrm_link_sdk::harness::{isolated_config, SITE};
 
 const PW: &str = "admin password";
@@ -112,12 +115,17 @@ fn temp_dir(name: &str) -> PathBuf {
 
 impl Env {
     async fn start(name: &str, access: Option<AccessConfig>) -> Self {
+        Self::start_with(name, access, None).await
+    }
+
+    async fn start_with(name: &str, access: Option<AccessConfig>, mcp: Option<McpConfig>) -> Self {
         let mut cfg = GatewayConfig::new(SITE, temp_dir(name), "127.0.0.1:0".parse().unwrap());
         cfg.tunnel = Some(TunnelConfig {
             listen: "127.0.0.1:0".parse().unwrap(),
             hostname: "plant.example.com".into(),
             access,
         });
+        cfg.mcp = mcp;
         let gw = Gateway::open(cfg, b"test state key").unwrap();
         let audit = Arc::new(Mutex::new(Vec::new()));
         let sink = audit.clone();
@@ -229,6 +237,7 @@ async fn access_vouches_for_every_request_on_the_tunnel_only() {
         Some(AccessConfig {
             team_url: team.url.clone(),
             audiences: vec![AUD.into()],
+            mcp_without_access: false,
         }),
     )
     .await;
@@ -296,6 +305,7 @@ async fn a_team_that_does_not_answer_lets_nobody_in() {
         Some(AccessConfig {
             team_url: url,
             audiences: vec![AUD.into()],
+            mcp_without_access: false,
         }),
     )
     .await;
@@ -368,4 +378,152 @@ fn a_tunnel_off_loopback_is_refused_at_open() {
     });
     let e = Gateway::open(cfg, b"k").err().expect("refused").to_string();
     assert!(e.contains("loopback"), "{e}");
+}
+
+/// Cloudflare in front of the tunnel for one service token: it ends TLS, lets only the
+/// token through and vouches for it with the team's assertion; anyone else is sent to the
+/// log-in page.
+async fn edge(tunnel: SocketAddr, assertion: String) -> (SocketAddr, PathBuf) {
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let ca = std::env::temp_dir().join(format!("wyrm-gw-edge-{}.pem", std::process::id()));
+    std::fs::write(&ca, ck.cert.pem()).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::try_from(ck.signing_key.serialize_der()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![ck.cert.der().clone()], key)
+        .unwrap();
+    let tls = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = l.accept().await {
+            let (tls, assertion) = (tls.clone(), assertion.clone());
+            tokio::spawn(async move {
+                let mut s = tls.accept(s).await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(s.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap();
+                let has = |h: &str| head.to_lowercase().contains(&format!("\r\n{h}\r\n"));
+                if !has("cf-access-client-id: id.access") || !has("cf-access-client-secret: s3") {
+                    let no = "HTTP/1.1 302 Found\r\nLocation: https://acme.cloudflareaccess.com/cdn-cgi/access/login/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    s.write_all(no.as_bytes()).await.unwrap();
+                    let _ = s.shutdown().await;
+                    return;
+                }
+                let head = format!(
+                    "{}\r\nCf-Access-Jwt-Assertion: {assertion}\r\n\r\n",
+                    head.trim_end()
+                );
+                let mut t = TcpStream::connect(tunnel).await.unwrap();
+                t.write_all(head.as_bytes()).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut s, &mut t).await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    (at, ca)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_passes_access_with_a_service_token() {
+    let team = Team::start().await;
+    let env = Env::start(
+        "service-token",
+        Some(AccessConfig {
+            team_url: team.url.clone(),
+            audiences: vec![AUD.into()],
+            mcp_without_access: false,
+        }),
+    )
+    .await;
+    let (at, ca) = edge(env.tunnel, team.assertion(AUD, "k1")).await;
+    let ep = |token: Option<(&str, &str)>| {
+        Endpoint::parse(&format!("https://localhost:{}", at.port()), Some(&ca))
+            .unwrap()
+            .with_access(token.map(|(id, secret)| AccessToken::new(id, secret).unwrap()))
+    };
+    let login = |ep| wyrm_gateway_client::Gateway::login_at(ep, "root", PW);
+    let why = |r: wyrm_gateway_client::Result<_>| r.err().expect("refused").to_string();
+    // not "wrong user or password"
+    let e = why(login(ep(None)).await);
+    assert!(e.contains("WYR_ACCESS_ID"), "{e}");
+    let e = why(login(ep(Some(("id.access", "other")))).await);
+    assert!(e.contains("refused the service token"), "{e}");
+    assert!(!e.contains("other"), "the secret is in no message: {e}");
+
+    // the login, a GET, the WebSocket and the HTTP route of a large invoke
+    let gw = login(ep(Some(("id.access", "s3")))).await.unwrap();
+    assert_eq!(gw.me().await.unwrap().sub, "root");
+    let conn = gw.connect().await.unwrap();
+    let key = format!("wy/{SITE}/downstream/none");
+    let big = Value::Map([("data".to_owned(), Value::Bytes(vec![0; 100_000]))].into());
+    for args in [Value::Null, big] {
+        let e = conn.invoke(&key, "put", args).await.unwrap_err();
+        assert!(!e.to_string().contains("Access"), "{e}");
+        assert!(
+            matches!(e, wyrm_gateway_client::Error::Refused { .. }),
+            "the gateway answered: {e}"
+        );
+    }
+    let _ = std::fs::remove_file(ca);
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claudes_connector_passes_without_access_and_nothing_else_does() {
+    let team = Team::start().await;
+    let access = |mcp_without_access| {
+        Some(AccessConfig {
+            team_url: team.url.clone(),
+            audiences: vec![AUD.into()],
+            mcp_without_access,
+        })
+    };
+    let mcp = || Some(McpConfig::new("https://plant.example.com"));
+    let machine = [
+        ("GET", "/.well-known/oauth-protected-resource"),
+        ("GET", "/.well-known/oauth-protected-resource/mcp"),
+        ("GET", "/.well-known/oauth-authorization-server"),
+        ("POST", "/oauth/register"),
+        ("POST", "/oauth/token"),
+        ("POST", "/mcp"),
+    ];
+    let refused = Value::from("access_required");
+    let env = Env::start_with("mcp-closed", access(false), mcp()).await;
+    for (method, path) in machine {
+        let (_, v) = http(env.tunnel, method, path, None, &[]).await;
+        assert_eq!(code(&v), Some(&refused), "{path}");
+    }
+    env.stop().await;
+
+    let env = Env::start_with("mcp-open", access(true), mcp()).await;
+    for (method, path) in machine {
+        let (st, v) = http(env.tunnel, method, path, None, &[]).await;
+        assert_ne!(code(&v), Some(&refused), "{path}");
+        assert_ne!(st, 404, "{path}");
+    }
+    // the endpoint asks for its own bearer
+    let (st, _) = http(env.tunnel, "POST", "/mcp", None, &[]).await;
+    assert_eq!(st, 401);
+    // the person's sign-in page and everything else stay behind Access
+    for path in [
+        "/oauth/authorize",
+        "/oauth/sso/x",
+        "/api/login",
+        "/api/me",
+        "/mcp/../api/me",
+        "/mcpx",
+        "/.well-known/x",
+    ] {
+        for method in ["GET", "POST"] {
+            let (st, v) = http(env.tunnel, method, path, None, &[]).await;
+            assert_eq!((st, code(&v)), (403, Some(&refused)), "{method} {path}");
+        }
+    }
+    env.stop().await;
 }
