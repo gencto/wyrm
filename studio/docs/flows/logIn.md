@@ -297,46 +297,6 @@ sequenceDiagram
     A1->>ST: dispatchSync(GoAction.replace)
 ```
 
-## onUnlock
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as EnterStudioAction
-    participant ST as AppState
-
-    User->>UI: onUnlock
-    UI->>VM: onUnlock()
-    VM->>A1: dispatch
-    Note over A1: async
-    A1->>ST: dispatchAndWait(first)
-    A1->>ST: dispatchAndWait(OpenTreeAction)
-    A1->>ST: dispatchSync(GoAction.replace)
-```
-
-## onAutoUnlock
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as EnterStudioAction
-    participant ST as AppState
-
-    User->>UI: onAutoUnlock
-    UI->>VM: onAutoUnlock()
-    VM->>A1: dispatch
-    Note over A1: async
-    A1->>ST: dispatchAndWait(first)
-    A1->>ST: dispatchAndWait(OpenTreeAction)
-    A1->>ST: dispatchSync(GoAction.replace)
-```
-
 ## onUsePassword
 
 ```mermaid
@@ -555,7 +515,7 @@ sequenceDiagram
 
 _Not drawn — these files dispatch outside any interaction:_
 
-- `LogInPageConnector` — 2 dispatches
+- `LogInPageConnector` — 3 dispatches
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
@@ -574,8 +534,6 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onOfferUse` | `EnterStudioAction` | — |
 | `onOfferNotNow` | `EnterStudioAction` | — |
 | `onOfferDontAsk` | `EnterStudioAction` | — |
-| `onUnlock` | `EnterStudioAction` | — |
-| `onAutoUnlock` | `EnterStudioAction` | — |
 | `onUsePassword` | `UsePasswordAction` | `device.stage, device.fallback, device.autoPrompted` |
 | `onAnotherAccount` | `ForgetAccountAction` | `device, login` |
 | `onTick` | `TickClockAction` | `clock.now` |
