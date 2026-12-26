@@ -18598,6 +18598,111 @@ class S {
     );
   }
 
+  /// `Cloudflare Access asks for a service token`
+  String get answerAccess {
+    return Intl.message(
+      'Cloudflare Access asks for a service token',
+      name: 'answerAccess',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Cloudflare Access refused the service token`
+  String get answerAccessRefused {
+    return Intl.message(
+      'Cloudflare Access refused the service token',
+      name: 'answerAccessRefused',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Cloudflare Access is in front of {host}`
+  String accessTokenTitle(String host) {
+    return Intl.message(
+      'Cloudflare Access is in front of $host',
+      name: 'accessTokenTitle',
+      desc: '',
+      args: [host],
+    );
+  }
+
+  /// `Studio passes it with a service token. Make one in Cloudflare Zero Trust and add it to a Service Auth policy of this application.`
+  String get accessTokenWhy {
+    return Intl.message(
+      'Studio passes it with a service token. Make one in Cloudflare Zero Trust and add it to a Service Auth policy of this application.',
+      name: 'accessTokenWhy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Client ID`
+  String get accessTokenId {
+    return Intl.message('Client ID', name: 'accessTokenId', desc: '', args: []);
+  }
+
+  /// `Client secret`
+  String get accessTokenSecret {
+    return Intl.message(
+      'Client secret',
+      name: 'accessTokenSecret',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Access refused the kept token: it is expired or wrong, or the application has no Service Auth policy with it.`
+  String get accessTokenRefused {
+    return Intl.message(
+      'Access refused the kept token: it is expired or wrong, or the application has no Service Auth policy with it.',
+      name: 'accessTokenRefused',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This is not a client ID and a client secret. Copy both from Cloudflare.`
+  String get accessTokenInvalid {
+    return Intl.message(
+      'This is not a client ID and a client secret. Copy both from Cloudflare.',
+      name: 'accessTokenInvalid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Kept in a file only you can read on this computer, and sent to {host} alone.`
+  String accessTokenKept(String host) {
+    return Intl.message(
+      'Kept in a file only you can read on this computer, and sent to $host alone.',
+      name: 'accessTokenKept',
+      desc: '',
+      args: [host],
+    );
+  }
+
+  /// `Keep and try again`
+  String get accessTokenKeep {
+    return Intl.message(
+      'Keep and try again',
+      name: 'accessTokenKeep',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Forget the token`
+  String get accessTokenForget {
+    return Intl.message(
+      'Forget the token',
+      name: 'accessTokenForget',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `no network route`
   String get answerNoRoute {
     return Intl.message(

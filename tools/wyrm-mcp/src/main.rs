@@ -59,7 +59,8 @@ struct Cli {
     http: Option<std::net::SocketAddr>,
     /// Work through this user gateway (`https://host[:port]`, or
     /// `http://127.0.0.1:<port>` on this host) as `--user`; the password comes
-    /// from WYR_GATEWAY_PASSWORD. Replaces --connect/--key.
+    /// from WYR_GATEWAY_PASSWORD. Replaces --connect/--key. Behind Cloudflare Access the
+    /// service token comes from WYR_ACCESS_ID and WYR_ACCESS_SECRET.
     #[arg(long, env = "WYR_GATEWAY")]
     gateway: Option<String>,
     /// Gateway user (with --gateway).
@@ -150,7 +151,8 @@ async fn run_gateway(cli: Cli, url: String) -> Result<(), Error> {
         return Err("--gateway: WYR_GATEWAY_PASSWORD is empty".into());
     }
     let ca = cli.gateway_ca.as_deref().and_then(given).map(PathBuf::from);
-    let endpoint = wyrm_gateway_client::Endpoint::parse(&url, ca.as_deref())?;
+    let endpoint = wyrm_gateway_client::Endpoint::parse(&url, ca.as_deref())?
+        .with_access(wyrm_gateway_client::AccessToken::from_env()?);
     let server = GatewayMcp::new(GatewayOptions {
         endpoint,
         url: url.clone(),

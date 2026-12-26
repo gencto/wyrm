@@ -63,10 +63,12 @@ class LogInAction extends Action with WaitingAction {
     //    tried by `loginAny` in their turn too.
     dispatchSync(SetLoginProgressAction());
     final probes = <String, int>{};
+    final found = <String, GatewayProbe>{};
     GatewayProbe? last;
     for (final g in gateways) {
       last = await deps.login.probe(g);
       probes[gatewayKey(g)] = last.ms ?? -1;
+      found[gatewayKey(g)] = last;
       if (last.answered) {
         break;
       }
@@ -77,6 +79,7 @@ class LogInAction extends Action with WaitingAction {
           failure: LoginFailure.unreachable,
           reason: last.why,
           probes: probes,
+          accessAsks: accessAsksWith(login.accessAsks, found),
         ),
       );
       throw StudioException.hinted(

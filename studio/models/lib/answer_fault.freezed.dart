@@ -310,6 +310,74 @@ String toString() {
 /// @nodoc
 
 
+class AnswerFaultAccess implements AnswerFault {
+  const AnswerFaultAccess(this.ask);
+  
+
+ final  AccessTokenAsk ask;
+
+/// Create a copy of AnswerFault
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AnswerFaultAccessCopyWith<AnswerFaultAccess> get copyWith => _$AnswerFaultAccessCopyWithImpl<AnswerFaultAccess>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AnswerFaultAccess&&(identical(other.ask, ask) || other.ask == ask));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,ask);
+}
+
+@override
+String toString() {
+    return 'AnswerFault.access(ask: $ask)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AnswerFaultAccessCopyWith<$Res> implements $AnswerFaultCopyWith<$Res> {
+  factory $AnswerFaultAccessCopyWith(AnswerFaultAccess value, $Res Function(AnswerFaultAccess) _then) = _$AnswerFaultAccessCopyWithImpl;
+@useResult
+$Res call({
+ AccessTokenAsk ask
+});
+
+
+
+
+}
+/// @nodoc
+class _$AnswerFaultAccessCopyWithImpl<$Res>
+    implements $AnswerFaultAccessCopyWith<$Res> {
+  _$AnswerFaultAccessCopyWithImpl(this._self, this._then);
+
+  final AnswerFaultAccess _self;
+  final $Res Function(AnswerFaultAccess) _then;
+
+/// Create a copy of AnswerFault
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? ask = null,}) {
+  return _then(AnswerFaultAccess(
+null == ask ? _self.ask : ask // ignore: cast_nullable_to_non_nullable
+as AccessTokenAsk,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class AnswerFaultHttp implements AnswerFault {
   const AnswerFaultHttp(this.code);
   

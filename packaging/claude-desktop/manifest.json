@@ -18,6 +18,8 @@
         "WYR_GATEWAY_USER": "${user_config.user}",
         "WYR_GATEWAY_PASSWORD": "${user_config.password}",
         "WYR_GATEWAY_CA": "${user_config.gateway_ca}",
+        "WYR_ACCESS_ID": "${user_config.access_id}",
+        "WYR_ACCESS_SECRET": "${user_config.access_secret}",
         "WYRM_MCP_READ_ONLY": "${user_config.read_only}",
         "WYRM_MCP_ALLOW_CONFIG": "${user_config.allow_config}",
         "WYRM_STUDIO": "${user_config.studio_url}",
@@ -54,6 +56,19 @@
       "type": "file",
       "title": "Gateway CA certificate (optional)",
       "description": "PEM file that signs the gateway's TLS certificate (the broker CA, or the certificate itself when it is self-signed). Leave empty for a certificate from a public CA.",
+      "required": false
+    },
+    "access_id": {
+      "type": "string",
+      "title": "Cloudflare Access client ID (optional)",
+      "description": "Only for a gateway behind Cloudflare Access: the client ID of a service token. Leave empty otherwise.",
+      "required": false
+    },
+    "access_secret": {
+      "type": "string",
+      "title": "Cloudflare Access client secret (optional)",
+      "description": "The secret of that service token. Kept in the system keychain and sent only to the gateway's address.",
+      "sensitive": true,
       "required": false
     },
     "read_only": {

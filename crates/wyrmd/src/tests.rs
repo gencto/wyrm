@@ -1528,4 +1528,14 @@ fn a_gateway_tunnel_names_its_access_or_says_that_it_has_none() {
     ] {
         assert!(parse(&bad).is_err(), "{bad}");
     }
+    // Claude's connector past Access: only where there is one
+    let open = access.replace(" }", ", mcp_without_access: true }");
+    assert!(parse(&format!("{host}, {open}")).is_err(), "no gateway.mcp");
+    let cfg = Config::from_json5(&format!(
+        r#"{{ site: "s", gateway: {{ listen: "127.0.0.1:8445",
+            mcp: {{ public_url: "https://plant.example.com" }}, tunnel: {{ {host}, {open} }} }} }}"#
+    ))
+    .unwrap();
+    let t = cfg.gateway.unwrap().tunnel.unwrap().config().unwrap();
+    assert!(t.access.unwrap().mcp_without_access);
 }

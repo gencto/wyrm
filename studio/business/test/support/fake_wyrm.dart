@@ -5,6 +5,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/common/text_clipboard.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/redux/app_state.dart';
+import 'package:business/wyrm/access_token.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:business/wyrm/sso.dart';
@@ -1067,7 +1068,7 @@ class FakeLogin implements WyrmLogin {
   Object? error;
 
   /// What every [probe] finds.
-  final GatewayProbe answer;
+  GatewayProbe answer;
 
   /// The gateways [probe] was asked about, in order.
   final probed = <Uri>[];
@@ -1231,6 +1232,7 @@ Store<AppState> fakeStore({
   StudioCalls? studioCalls,
   String? viewerRoot,
   Map<String, Object> viewCatalog = const {},
+  AccessTokens? accessTokens,
 }) => Store<AppState>(
   initialState: initial ?? AppState.initial(),
   dependencies: (s) => AppDependencies(
@@ -1250,6 +1252,7 @@ Store<AppState> fakeStore({
     studioCalls: studioCalls ?? StudioCalls(pause: Duration.zero),
     viewerRoot: viewerRoot,
     viewCatalog: viewCatalog,
+    accessTokens: accessTokens,
   ),
 );
 

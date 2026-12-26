@@ -31,6 +31,7 @@ wyrmd -c wyrmd.json5 user add claude --roles operator
 | Setting | Value |
 |---|---|
 | Gateway URL | `https://<broker>:<port>`. For a gateway on this computer (the demo), `http://127.0.0.1:8445`. Plain HTTP to another host is refused, because the password would go in clear. |
+| Cloudflare Access client ID / secret | only for a gateway behind Cloudflare Access: a service token ([cloudflare.md](cloudflare.md), section 3) |
 | Gateway user / Password | the user from step 1. Claude Desktop keeps the password in the system keychain. |
 | Gateway CA certificate | the PEM that signs the gateway's certificate: the broker CA, or the certificate itself when it is self-signed. Leave it empty for a certificate from a public CA. |
 | Read-only | refuses every change |
@@ -74,7 +75,7 @@ claude mcp add wyrm -- ~/.local/share/wyrm-mcp/server/wyrm-mcp \
   --gateway https://broker.example:8445 --user claude --gateway-ca /abs/broker-ca.pem
 ```
 
-`--gateway-ca` is not needed for a certificate from a public CA. `--read-only` refuses every change, and `--allow-config` lets config-level changes through. Another client takes the same command in its own configuration:
+`--gateway-ca` is not needed for a certificate from a public CA. A gateway behind Cloudflare Access also needs a service token, in `WYR_ACCESS_ID` and `WYR_ACCESS_SECRET` ([cloudflare.md](cloudflare.md), section 3). `--read-only` refuses every change, and `--allow-config` lets config-level changes through. Another client takes the same command in its own configuration:
 
 ```json
 {
@@ -161,7 +162,7 @@ What is checked:
 - Refresh tokens are bound to the client. A new password, a disabled user or a removed user ends every token.
 - Each sign-in is in the audit as `mcp_sign_in`, with the client's name and what was allowed.
 
-Exposure: the gateway is reachable from the internet. Put it behind a reverse proxy that passes `/mcp`, `/oauth/*` and `/.well-known/oauth-*` and allows only Anthropic's published egress IP ranges for `/mcp` and `/oauth/token`. The sign-in page itself opens in your browser. If you cannot expose the gateway, use the Desktop extension above: it needs no inbound access.
+Exposure: the gateway is reachable from the internet. Put it behind a reverse proxy that passes `/mcp`, `/oauth/*` and `/.well-known/oauth-*` and allows only Anthropic's published egress IP ranges for `/mcp` and `/oauth/token`. The sign-in page itself opens in your browser. Behind Cloudflare Tunnel with Access, let only the connector's own paths past Access: [cloudflare.md](cloudflare.md), section 4. If you cannot expose the gateway, use the Desktop extension above: it needs no inbound access.
 
 ## Making a release
 The version is the workspace's (`Cargo.toml`). The workflow is `.github/workflows/claude-desktop.yml`.
