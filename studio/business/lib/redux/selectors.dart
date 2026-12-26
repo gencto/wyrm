@@ -2314,6 +2314,10 @@ extension type SelectLogin(AppState _state) {
     }
     return null;
   }
+
+  /// Access hides the field's gateway and nothing else of it answers: no
+  /// key and no password reaches it before the token does.
+  bool get accessBlocks => accessAsked != null && down;
 }
 
 extension type SelectSession(AppState _state) {

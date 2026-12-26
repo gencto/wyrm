@@ -10,6 +10,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
 import 'package:models/sign_in_mark.dart';
@@ -17,7 +18,10 @@ import 'package:models/sign_in_method.dart';
 import 'package:models/sign_in_method_kind.dart';
 import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
+import 'package:ui/alerts/access_token_card.dart';
+import 'package:ui/buttons/log_in_button.dart';
 import 'package:ui/buttons/unlock_button.dart';
+import 'package:ui/containers/unlock_panel.dart';
 import 'package:ui/inputs/boxed_form_field.dart';
 import 'package:ui/inputs/range_probe.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -370,6 +374,35 @@ void main() {
       expect(app.keys.reasons, ['sign in to plant as olena']);
       expect(app.store.state.device.stage, UnlockStage.fallback);
       expect(app.store.state.device.keyId, isNotNull, reason: 'key kept');
+      await app.leave(t);
+    }, variant: mac);
+
+    testWidgets('a gateway behind Cloudflare Access asks for its token first, '
+        'then for the key', (t) async {
+      final app = await enrolled(t, FakeAnswer.cancelled);
+      app.login.answer = const GatewayProbe.noAnswer(
+        AnswerFault.access(AccessTokenAsk.token),
+      );
+      await app.pumpLogIn(t);
+
+      expect(find.byType(AccessTokenCard), findsOneWidget);
+      expect(find.byType(UnlockButton), findsNothing);
+      expect(field('User'), findsNothing);
+      expect(field('Password'), findsNothing);
+      expect(find.byType(LogInButton), findsNothing);
+      expect(app.keys.reasons, isEmpty, reason: 'no prompt before the token');
+
+      app.login.answer = const GatewayProbe.answered(12);
+      await t.enterText(input('Client ID'), 'id.access');
+      await t.enterText(input('Client secret'), 'good');
+      await app.settle(t);
+      await t.tap(find.text('Keep and try again'));
+      await app.settle(t);
+
+      expect(find.byType(AccessTokenCard), findsNothing);
+      expect(app.keys.reasons, ['sign in to plant as olena']);
+      expect(app.store.state.device.stage, UnlockStage.fallback);
+      expect(find.byType(UnlockPanel), findsOneWidget);
       await app.leave(t);
     }, variant: mac);
 

@@ -3,6 +3,7 @@ import 'package:models/access_token_ask.dart';
 import '../../../wyrm/access_token.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../../device/actions/load_device_action.dart';
 import 'probe_gateway_action.dart';
 
 /// Keeps the Cloudflare Access service token typed for the field's gateway
@@ -28,6 +29,10 @@ class KeepAccessTokenAction extends Action with WaitingAction {
     }
     deps.accessTokens.write(gateway, token);
     await dispatchAndWait(ProbeGatewayAction());
+    if (login.accessAsked == null) {
+      // what the gateway says of device keys could not be read before
+      await dispatchAndWait(LoadDeviceAction());
+    }
     // the alert of the log-in that Access stopped goes with its cause
     return login.accessAsked == null && login.failure == .unreachable
         ? state.copyWith.login(failure: null, reason: null)

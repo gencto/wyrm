@@ -545,6 +545,7 @@ sequenceDiagram
     Note over A1: WaitingAction · async
     A1->>ST: copyWith(login.accessAsks)
     A1->>ST: dispatchAndWait(ProbeGatewayAction)
+    A1->>ST: dispatchAndWait(LoadDeviceAction)
 ```
 
 ## onForgetAccess

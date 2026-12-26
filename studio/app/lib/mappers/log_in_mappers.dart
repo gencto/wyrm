@@ -430,10 +430,12 @@ TrustData? trustDataOf(Selectors r) => switch (r.discovery.pendingRow) {
   null => null,
 };
 
-/// The unlock form while a device key is in play and no session is open.
+/// The unlock form while a device key is in play and no session is open;
+/// a gateway that Cloudflare Access hides shows its card first.
 UnlockData? unlockOf(Selectors r, HostPlatform platform) =>
     switch (r.device.stage.form) {
-      final f? when !r.session.isAvailable => unlockDataOf(r, f, platform),
+      final f? when !r.session.isAvailable && !r.login.accessBlocks =>
+        unlockDataOf(r, f, platform),
       _ => null,
     };
 
@@ -443,6 +445,7 @@ AccessTokenCardVm? accessCardOf(Selectors r) => switch (r.login.accessAsked) {
   final a? => AccessTokenCardVm(
     host: a.host,
     note: a.ask.note,
+    blocks: r.login.accessBlocks,
     busy: r.waiting.keepAccessToken || r.waiting.probeGateway,
   ),
   null => null,

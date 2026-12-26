@@ -1068,7 +1068,7 @@ class FakeLogin implements WyrmLogin {
   Object? error;
 
   /// What every [probe] finds.
-  final GatewayProbe answer;
+  GatewayProbe answer;
 
   /// The gateways [probe] was asked about, in order.
   final probed = <Uri>[];

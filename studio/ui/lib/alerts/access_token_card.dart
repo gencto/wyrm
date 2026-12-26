@@ -35,6 +35,7 @@ final class AccessTokenCardVm extends Equatable {
     required this.host,
     this.note = AccessTokenNote.none,
     this.busy = false,
+    this.blocks = false,
   });
 
   final String host;
@@ -43,8 +44,12 @@ final class AccessTokenCardVm extends Equatable {
   /// The gateway is being asked with the token.
   final bool busy;
 
+  /// No other gateway of the field answers: until the token passes, the
+  /// page offers no way to sign in.
+  final bool blocks;
+
   @override
-  List<Object?> get props => [host, note, busy];
+  List<Object?> get props => [host, note, busy, blocks];
 }
 
 /// A service token as it was typed. Its [toString] leaves both texts out.

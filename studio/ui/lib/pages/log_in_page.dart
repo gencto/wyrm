@@ -495,7 +495,7 @@ class _LogInPageState extends State<LogInPage> {
           spacing: 22,
           children: [
             _title(context),
-            if (widget.unreachable case final alert?)
+            if (widget.unreachable case final alert? when !_blocked)
               Rise(
                 child: UnreachableAlert(
                   vm: alert,
@@ -538,6 +538,8 @@ class _LogInPageState extends State<LogInPage> {
                       ),
                     ),
                   )
+                else if (_blocked)
+                  const SizedBox.shrink()
                 else if (widget.signIn case final signIn?)
                   ..._signIn(context, signIn, submit)
                 else ...[
@@ -722,6 +724,10 @@ class _LogInPageState extends State<LogInPage> {
         ),
     ];
   }
+
+  /// Cloudflare Access hides the gateway: its ways to sign in are not known
+  /// yet, so the page offers none of them.
+  bool get _blocked => widget.access?.blocks ?? false;
 
   /// The panel or the trust card is open.
   bool get _finding => widget.discover != null || widget.trust != null;
