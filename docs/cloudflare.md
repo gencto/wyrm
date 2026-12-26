@@ -16,18 +16,18 @@ port 7844 (UDP, or TCP).
 
 ## 1. Which clients work
 
-| client | with Cloudflare Access | without |
-|---|---|---|
-| a browser (published views) | yes | yes |
-| Studio, `wyr`, `wyrm-mcp` | no | yes |
-| Claude's cloud connector (`/mcp`) | no | yes |
+Access is a log-in page of Cloudflare in front of the name.
 
-Access is a log-in page of Cloudflare in front of the name. Studio and the
-other programs cannot pass it yet. For them set `without_access: true`; then
-anyone on the internet reaches the gateway's log-in, so use long passwords or
-company sign-in with a second factor
-([operations.md](operations.md), "Company sign-in"), and
-`gateway.devices.step_up: "config"`.
+| client | how it passes Access |
+|---|---|
+| a browser (published views) | the person logs in at Access |
+| Studio, `wyr probe`, `wyrm-mcp`, `wyrm-agent`, the Claude Desktop extension | a service token (section 3) |
+| Claude's cloud connector (`/mcp`) | it cannot: its paths are let past Access (section 4) |
+
+Without Access (`without_access: true`) every client works, and anyone on the
+internet reaches the gateway's log-in. Then use long passwords or company
+sign-in with a second factor ([operations.md](operations.md), "Company
+sign-in"), and `gateway.devices.step_up: "config"`.
 
 ## 2. Open the gateway's listener
 
@@ -56,6 +56,7 @@ Without Access: `tunnel: { hostname: "plant.example.com", without_access: true }
 | `hostname` | | the public name |
 | `access.team_url` | | `https://<team>.cloudflareaccess.com` |
 | `access.audiences` | | AUD tags that may pass, 1 to 8 |
+| `access.mcp_without_access` | `false` | let Claude's cloud connector past Access (section 4) |
 | `without_access` | `false` | needed when `access` is absent |
 
 Restart `wyrmd`. The gateway checks the signed assertion of Access on every
@@ -63,10 +64,66 @@ request itself, so an Access application deleted by mistake closes the way in
 instead of opening it. The first admin of a new board cannot be made through
 the tunnel.
 
-For Claude's connector set `gateway.mcp.public_url` to
-`https://plant.example.com` too ([claude.md](claude.md)).
+## 3. Let programs through Access: a service token
 
-## 3. Publish it with the link
+1. In the Zero Trust dashboard open *Access controls ▸ Service credentials ▸
+   Service Tokens* and make a token, one for each person or program.
+   Cloudflare shows the client ID and the client secret; the secret only once.
+2. Add a policy with the action **Service Auth** to the application of the
+   public name, and include that token. An *Allow* policy does not take one.
+3. Give it to the program:
+
+| program | where |
+|---|---|
+| Studio | the log-in page asks for it when Access answers in the gateway's place |
+| `wyr probe`, `wyrm-mcp`, `wyrm-agent` | `WYR_ACCESS_ID` and `WYR_ACCESS_SECRET` in the environment |
+| Claude Desktop extension | *Cloudflare Access client ID* and *client secret* in its settings |
+
+The token opens the door only. Each person still logs in at the gateway with
+their own account. It is sent over `https` to the gateway's own address and
+nowhere else. Studio keeps it in a file that only its user can read, not in
+its settings. A company sign-in opens in the browser, and there the person
+passes Access's own page.
+
+A token expires, after a year unless you chose otherwise. Renew it in the
+dashboard, or make a new one and enter it again. To shut one computer out,
+delete its token.
+
+## 4. Claude's cloud connector
+
+Anthropic's servers call the connector, and they cannot send a service token.
+Let the paths they call past Access, at both ends:
+
+1. In `wyrmd.json5` set `mcp_without_access: true` inside `tunnel.access`, and
+   turn the connector on with the public name ([claude.md](claude.md)):
+
+   ```json5
+   mcp: { public_url: "https://plant.example.com" },
+   ```
+2. In the Zero Trust dashboard make a second *self-hosted* application on the
+   same name for these paths alone, with one policy: action **Bypass**,
+   include *Everyone*. The more specific path wins over the first application.
+   If one application does not take them all, make another.
+
+   ```
+   /.well-known/oauth-protected-resource
+   /.well-known/oauth-protected-resource/mcp
+   /.well-known/oauth-authorization-server
+   /oauth/register
+   /oauth/token
+   /mcp
+   ```
+
+Do not add `/oauth/authorize` or a pattern such as `/oauth/*`: that is the
+sign-in page. It opens in your browser and stays behind Access. Do not turn on
+Cloudflare's *Managed OAuth* for the name either: the gateway has an OAuth
+server of its own.
+
+`/mcp` answers only to a token that the gateway gave after a sign-in, and
+`/oauth/token` only to a code from it. The gateway lets exactly these six
+paths through; every other one still needs Access.
+
+## 5. Publish it with the link
 
 Make an API token in the dashboard (*My Profile ▸ API Tokens*), limited to one
 account and one zone, with:
@@ -98,7 +155,7 @@ notes and tickets. To replace it, refresh the token in the dashboard.
 was cut. It refuses a name that has another DNS record and a tunnel that has
 other routes, and changes neither.
 
-## 4. The tree
+## 6. The tree
 
 ```
 downstream/<link>/
@@ -133,11 +190,14 @@ An alarm on `tunnel_status` ([alarm.md](alarm.md)) says when the way in is
 gone. All points of a tunnel take one request per poll; Cloudflare allows an
 API token 1200 requests in 5 minutes.
 
-## 5. When it does not work
+## 7. When it does not work
 
 | what you see | why |
 |---|---|
-| `403` `access_required` | no assertion of Access: no application for this name, another AUD tag, or a client that cannot pass Access |
+| `403` `access_required` | no assertion of Access: no application for this name, another AUD tag, or a path let past Access at Cloudflare and not here |
+| Studio asks for a service token, or a program says `Cloudflare Access is in front of this gateway` | give it one (section 3) |
+| `Cloudflare Access refused the service token` | it expired, was mistyped, or the application has no *Service Auth* policy with it |
+| Claude cannot connect, and `/mcp` shows a log-in page of Cloudflare | the *Bypass* application of section 4 is missing or has another path |
 | `503` `access_unreachable` | the gateway cannot read `<team_url>/cdn-cgi/access/certs`: DNS, firewall or a wrong team |
 | `403` `setup_local_only` | make the first admin on the plant network |
 | Cloudflare's error 502 | `cloudflared` runs, and nothing listens on the port: is `gateway.tunnel` set |
@@ -147,14 +207,14 @@ API token 1200 requests in 5 minutes.
 People's own addresses are in the audit (` via=tunnel` at the end) and in the
 log-in limit.
 
-## 6. End it
+## 8. End it
 
 Stop `cloudflared` or take `gateway.tunnel` out of `wyrmd.json5`: either
 closes the way in at once (the second with a restart). Then delete the DNS
 record, the tunnel and the API token in the dashboard. Removing the device or
 the link in WYRM changes nothing at Cloudflare.
 
-## 7. Try it without an account
+## 9. Try it without an account
 
 ```sh
 cargo run -p wyrm-link-cloudflare --features bin --bin wyrm-cloudflare-sim

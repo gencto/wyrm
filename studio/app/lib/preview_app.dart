@@ -5,10 +5,13 @@ import 'package:business/redux/app_state.dart';
 import 'package:business/redux/store.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/redux/views/actions/update_view_project_action.dart';
+import 'package:business/wyrm/access_token.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
 import 'package:business/wyrm/discovery.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:fast_immutable_collections/fast_immutable_collections.dart'
+    show IMapConst;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:localization/localization.dart';
@@ -77,7 +80,10 @@ Future<void> runPreview(Environment env, String projectId) async {
   final deps = store.dependencies! as AppDependencies;
   await deps.warmUp();
   final login = GatewayLogin(
-    trust: () => const GatewayTrust().plus([?handoff.pin]),
+    trust: () => GatewayTrust(
+      const IMapConst({}),
+      MemoryAccessTokens({handoff.gateway.base.origin: ?handoff.access}),
+    ).plus([?handoff.pin]),
   );
   try {
     await deps.attach(await login.resume(handoff.gateway));

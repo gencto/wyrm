@@ -20,6 +20,7 @@ import 'package:business/redux/views/actions/set_view_project_meta_action.dart';
 import 'package:business/redux/views/actions/set_view_projects_filter_action.dart';
 import 'package:business/redux/views/actions/show_view_project_action.dart';
 import 'package:business/redux/views/actions/unpublish_view_project_action.dart';
+import 'package:business/wyrm/access_token.dart';
 import 'package:business/wyrm/decode/decoded.dart';
 import 'package:business/wyrm/decode/preview_handoff.dart';
 import 'package:business/wyrm/decode/view_doc.dart';
@@ -445,6 +446,21 @@ void main() {
       expect(h.pin, handoff.pin);
       expect(h.mode, ThemeMode.light);
       expect(h.locale, 'uk');
+    });
+
+    test('the token of Cloudflare Access crosses too, and is never said', () {
+      final behind = PreviewHandoff(
+        project: handoff.project,
+        gateway: handoff.gateway,
+        access: AccessToken.of('id.access', 'access-secret'),
+        mode: ThemeMode.light,
+        locale: 'uk',
+      );
+      final read = previewHandoffOf(
+        behind.placed(window: 1, focused: false).toWire(),
+      ).orNull!;
+      expect(read.access?.secret, 'access-secret');
+      expect('$read ${read.access}', isNot(contains('access-secret')));
     });
 
     test('never says the session', () {

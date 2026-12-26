@@ -14,12 +14,8 @@ sequenceDiagram
     participant VM as LogInPageConnector
     participant A1 as SetMainGatewayAction
     participant A2 as SetStandbyGatewayAction
-    participant A3 as SetUserAction
-    participant A4 as SetPasswordAction
-    participant A5 as SetRememberAction
-    participant A6 as SetReEnableAction
-    participant A7 as SetRangeAction
-    participant A8 as SetRangePortAction
+    participant A3 as SetRangeAction
+    participant A4 as SetRangePortAction
     participant ST as AppState
 
     User->>UI: screen
@@ -29,17 +25,9 @@ sequenceDiagram
     VM->>A2: dispatchSync
     A2->>ST: copyWith(login)
     VM->>A3: dispatchSync
-    A3->>ST: copyWith(login.user)
+    A3->>ST: copyWith(discovery.range)
     VM->>A4: dispatchSync
-    A4->>ST: copyWith(login.password)
-    VM->>A5: dispatchSync
-    A5->>ST: copyWith(login.remember)
-    VM->>A6: dispatchSync
-    A6->>ST: copyWith(device.reEnable)
-    VM->>A7: dispatchSync
-    A7->>ST: copyWith(discovery.range)
-    VM->>A8: dispatchSync
-    A8->>ST: copyWith(discovery.rangePort)
+    A4->>ST: copyWith(discovery.rangePort)
 ```
 
 ## onLogIn
@@ -77,7 +65,7 @@ sequenceDiagram
     UI->>VM: onGatewayLeave()
     VM->>A1: dispatch
     Note over A1: WaitingAction · async
-    A1->>ST: copyWith(login.probes)
+    A1->>ST: copyWith(login.probes, login.accessAsks)
 ```
 
 ## onRecent
@@ -528,15 +516,52 @@ sequenceDiagram
     A1->>ST: copyWith(session.noRole, session.account, session.accountMethod, session.groups, session.access, session.accessFailed)
 ```
 
+## onKeepAccess
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as KeepAccessTokenAction
+    participant ST as AppState
+
+    User->>UI: onKeepAccess
+    UI->>VM: onKeepAccess()
+    VM->>A1: dispatch
+    Note over A1: WaitingAction · async
+    A1->>ST: copyWith(login.accessAsks)
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+```
+
+## onForgetAccess
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ForgetAccessTokenAction
+    participant ST as AppState
+
+    User->>UI: onForgetAccess
+    UI->>VM: onForgetAccess()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
-- `LogInPageConnector` — 1 dispatch
+- `LogInPageConnector` — 2 dispatches
 
 | Interaction | Dispatches | Writes |
 | --- | --- | --- |
-| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
+| `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `discovery.range`, `discovery.rangePort` |
 | `onLogIn` | `EnterStudioAction` | — |
-| `onGatewayLeave` | `ProbeGatewayAction` | `login.probes` |
+| `onGatewayLeave` | `ProbeGatewayAction` | `login.probes, login.accessAsks` |
 | `onRecent` | `PickRecentGatewayAction` | — |
 | `onUseStandby` | `EnterStudioAction` | — |
 | `onFind` | `ToggleDiscoveryAction` | — |
@@ -561,6 +586,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onAskAccess` | `AskAccessAction` | `session.access, session.accessFailed` |
 | `onArrived` | `EnterStudioAction.arrived` | — |
 | `onSignOut` | `LeaveNoRoleAction` | `session.noRole, session.account, session.accountMethod, session.groups, session.access, session.accessFailed` |
+| `onKeepAccess` | `KeepAccessTokenAction` | `login.accessAsks` |
+| `onForgetAccess` | `ForgetAccessTokenAction` | — |
 
 `?` marks a dispatch that only runs under a condition.
 

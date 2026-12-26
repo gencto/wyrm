@@ -8,6 +8,7 @@ import 'package:models/answer_fault.dart';
 import 'package:models/gateway_field_problem.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'access_token.dart';
 import 'discovery.dart';
 
 /// One logged-in gateway session: the live client and the identity.
@@ -598,9 +599,17 @@ final class GatewayLogin implements WyrmLogin {
       final req = await http
           .getUrl(gateway.uri.resolve('/api/me'))
           .timeout(timeout);
+      // a gateway sends nobody on; Cloudflare Access does (ADR 0080)
+      req.followRedirects = false;
       final res = await req.close().timeout(timeout - watch.elapsed);
       await res.drain<void>();
       final ms = watch.elapsedMilliseconds;
+      if (accessAnswered(res.statusCode, res.headers)) {
+        final token = trust?.call().access?.read(gateway.origin);
+        return GatewayProbe.noAnswer(
+          AnswerFault.access(token == null ? .token : .refused),
+        );
+      }
       // 401: a gateway, asking for a session. 200 cannot happen without one,
       // but it is a gateway too.
       return res.statusCode == HttpStatus.unauthorized ||

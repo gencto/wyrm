@@ -12,6 +12,7 @@ import 'package:models/found_gateway.dart';
 import 'package:models/found_problem.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import 'access_token.dart';
 import 'decode/decoded.dart';
 
 // Finding a gateway on the local network and trusting its CA (ADR 0050 §2,
@@ -108,16 +109,22 @@ final class InfoFailure implements Exception {
 /// roots. A pin with `connectTo` also says where its name is
 /// (ADR 0050 decision 10).
 final class GatewayTrust {
-  const GatewayTrust([this.pins = const IMapConst({})]);
+  const GatewayTrust([this.pins = const IMapConst({}), this.access]);
 
   /// By origin, `https://host:port`.
   final IMap<String, CaPin> pins;
 
+  /// The service tokens shown to Cloudflare Access, each to its own origin
+  /// (ADR 0080); null: none.
+  final AccessTokens? access;
+
   CaPin? pinOf(Uri gateway) => pins[gateway.origin];
 
   /// The same trust with [more] pinned too.
-  GatewayTrust plus(Iterable<CaPin> more) =>
-      GatewayTrust(pins.addAll({for (final p in more) p.origin: p}.lock));
+  GatewayTrust plus(Iterable<CaPin> more) => GatewayTrust(
+    pins.addAll({for (final p in more) p.origin: p}.lock),
+    access,
+  );
 
   /// An HTTP client for gateways under this trust. [via] adds addresses to
   /// connect to for origins whose name does not resolve, beside the pins'.
@@ -126,6 +133,17 @@ final class GatewayTrust {
   HttpClient client({
     Duration? timeout,
     Map<String, String> via = const {},
+  }) {
+    final c = _client(timeout: timeout, via: via);
+    return switch (access) {
+      final tokens? => AccessClient(c, tokens),
+      null => c,
+    };
+  }
+
+  HttpClient _client({
+    required Duration? timeout,
+    required Map<String, String> via,
   }) {
     final c = HttpClient()..connectionTimeout = timeout;
     if (pins.isEmpty && via.isEmpty) {

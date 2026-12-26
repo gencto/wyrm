@@ -24,6 +24,9 @@ A gateway with a certificate from its site CA (`gateway.tls: "site_ca"`) or a se
 one needs `--gateway-ca <pem>` (or `WYR_GATEWAY_CA`): the broker's `data_dir/pki/ca.pem`.
 Without it, `wyrm-agent` trusts the public web roots only.
 
+A gateway behind Cloudflare Access needs a service token as well, in `WYR_ACCESS_ID` and
+`WYR_ACCESS_SECRET` ([cloudflare.md](cloudflare.md), section 3).
+
 | Command | What it does |
 |---|---|
 | `tree <key> [--depth N]` | The nodes below a key: type, unit, writable. |

@@ -4,6 +4,7 @@ import 'package:models/ca_pin.dart';
 import 'package:models/view_project_content.dart';
 import 'package:wyrm_client/wyrm_client.dart' show GatewaySession;
 
+import '../access_token.dart';
 import '../session.dart';
 import 'decoded.dart';
 
@@ -13,7 +14,7 @@ import 'decoded.dart';
 ///
 /// It crosses one boundary only, between two engines of the same process,
 /// as the plain map of [toWire]; [previewHandoffOf] reads it back. Its
-/// [toString] leaves the session out.
+/// [toString] leaves the session and the token out.
 final class PreviewHandoff {
   const PreviewHandoff({
     required this.project,
@@ -21,6 +22,7 @@ final class PreviewHandoff {
     required this.mode,
     required this.locale,
     this.pin,
+    this.access,
     this.window,
     this.focused = false,
     this.writes = false,
@@ -29,6 +31,9 @@ final class PreviewHandoff {
   final ViewProjectContent project;
   final GatewayHandoff gateway;
   final CaPin? pin;
+
+  /// What the gateway's Cloudflare Access is shown (ADR 0080).
+  final AccessToken? access;
   final ThemeMode mode;
 
   /// `en`, `uk`.
@@ -53,6 +58,7 @@ final class PreviewHandoff {
         project: project,
         gateway: gateway,
         pin: pin,
+        access: access,
         mode: mode,
         locale: locale,
         window: window,
@@ -73,6 +79,10 @@ final class PreviewHandoff {
         'site': p.site,
         'connectTo': ?p.connectTo,
       },
+      null => null,
+    },
+    'access': switch (access) {
+      final t? => {'id': t.id, 'secret': t.secret},
       null => null,
     },
     'mode': mode.name,
@@ -169,6 +179,11 @@ Decoded<PreviewHandoff> previewHandoffOf(Object? v) {
         held: GatewaySession(session: session, exp: exp),
       ),
       pin: _pinOf(v['pin']),
+      access: switch (v['access']) {
+        {'id': final String id, 'secret': final String secret} =>
+          AccessToken.of(id, secret),
+        _ => null,
+      },
       mode: mode,
       locale: locale,
       window: switch (v['window']) {

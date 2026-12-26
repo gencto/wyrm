@@ -500,6 +500,10 @@ final class AnswerWhy extends Equatable {
 
   /// The field at [path] of its answer is not what belongs there.
   const AnswerWhy.wrongShape(String path) : this._(_Why.wrongShape, text: path);
+
+  /// Cloudflare Access asks for a service token, or refused the kept one.
+  const AnswerWhy.access() : this._(_Why.access);
+  const AnswerWhy.accessRefused() : this._(_Why.accessRefused);
   const AnswerWhy.http(int code) : this._(_Why.http, code: code);
   const AnswerWhy.untrusted() : this._(_Why.untrusted);
 
@@ -527,6 +531,8 @@ final class AnswerWhy extends Equatable {
     _Why.timedOut => S.current.answerTimedOut,
     _Why.notGateway => S.current.answerNotGateway,
     _Why.wrongShape => S.current.answerWrongShape(_text),
+    _Why.access => S.current.answerAccess,
+    _Why.accessRefused => S.current.answerAccessRefused,
     _Why.http => S.current.answerHttp(_code),
     _Why.untrusted => S.current.answerUntrusted,
     // under a second in milliseconds, else in whole seconds
@@ -548,6 +554,8 @@ enum _Why {
   timedOut,
   notGateway,
   wrongShape,
+  access,
+  accessRefused,
   http,
   untrusted,
   refusedAfter,

@@ -59,6 +59,7 @@ import 'redux/site/actions/reload_shown_action.dart';
 import 'redux/views/actions/set_view_share_action.dart';
 import 'redux/views/actions/set_view_share_network_action.dart';
 import 'redux/views/actions/set_view_share_port_action.dart';
+import 'wyrm/access_token.dart';
 import 'wyrm/decode/preview_handoff.dart';
 import 'wyrm/device_keys.dart';
 import 'wyrm/discovery.dart';
@@ -89,7 +90,8 @@ class AppDependencies {
     this._store,
     this.settings, {
     required this.prompts,
-    WyrmLogin? login,
+    this._login,
+    AccessTokens? accessTokens,
     this._deviceKey,
     GatewayInfoReader? gatewayInfo,
     this._browser,
@@ -104,9 +106,15 @@ class AppDependencies {
     StudioCalls? studioCalls,
     this.viewerRoot,
     this.viewCatalog = const {},
-  }) : login =
-           login ??
-           GatewayLogin(trust: () => GatewayTrust(_store.state.discovery.pins)),
+  }) : accessTokens =
+           accessTokens ??
+           // beside Studio's settings and never in them
+           switch (settings) {
+             KeyValueStorage(:final path?) => FileAccessTokens(
+               File(path).parent.path,
+             ),
+             _ => MemoryAccessTokens(),
+           },
        studioCalls = studioCalls ?? StudioCalls(),
        gatewayInfo = gatewayInfo ?? const HttpInfoReader();
 
@@ -221,8 +229,17 @@ class AppDependencies {
   /// Flutter binding and a real file.
   final BaseKeyValueStorage settings;
 
+  final WyrmLogin? _login;
+
   /// How a session is opened. Tests pass a fake.
-  final WyrmLogin login;
+  late final WyrmLogin login = _login ?? GatewayLogin(trust: () => trust);
+
+  /// The service tokens for gateways behind Cloudflare Access (ADR 0080).
+  final AccessTokens accessTokens;
+
+  /// What a connection to a gateway trusts and shows, now.
+  GatewayTrust get trust =>
+      GatewayTrust(_store.state.discovery.pins, accessTokens);
 
   final DeviceKey? _deviceKey;
 
@@ -259,6 +276,7 @@ class AppDependencies {
       project: lab != null && lab.id == id ? lab : contentOf(kept),
       gateway: gateway,
       pin: state.discovery.pins[gateway.base.origin],
+      access: accessTokens.read(gateway.base.origin),
       mode: state.theme.mode,
       locale: state.language.locale,
       writes: state.views.projects.any((p) => p.id == id && p.writes),
@@ -309,10 +327,10 @@ class AppDependencies {
       () async => (await login.info(session.base))?.features.meStream ?? false,
     );
     if (handoffOf(session) case final gateway?) {
-      final pins = _store.state.discovery.pins;
+      final trust = this.trust;
       await viewerShare.attach(
         gateway.base.uri,
-        () => GatewayTrust(pins).client(),
+        trust.client,
         info: () => login.info(session.base),
       );
     }

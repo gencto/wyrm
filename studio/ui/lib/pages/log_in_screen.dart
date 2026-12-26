@@ -3,6 +3,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../alerts/access_token_card.dart';
 import '../alerts/trust_card.dart';
 import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
@@ -55,6 +56,7 @@ final class LogInScreenVm extends Equatable {
     this.signIn,
     this.ssoWait,
     this.noRole,
+    this.access,
   });
 
   final WindowBarVm window;
@@ -111,6 +113,9 @@ final class LogInScreenVm extends Equatable {
   /// The account signed in and has no role yet.
   final NoRoleData? noRole;
 
+  /// Cloudflare Access hides the field's gateway: its token is asked for.
+  final AccessTokenCardVm? access;
+
   @override
   List<Object?> get props => [
     window,
@@ -140,6 +145,7 @@ final class LogInScreenVm extends Equatable {
     signIn,
     ssoWait,
     noRole,
+    access,
   ];
 }
 
@@ -166,6 +172,8 @@ class LogInScreen extends StatelessWidget {
     required this.onSsoCancel,
     required this.onAskAccess,
     required this.onSignOut,
+    required this.onKeepAccess,
+    required this.onForgetAccess,
     this.onSsoAgain,
     this.onUseStandby,
     this.onFind,
@@ -223,6 +231,10 @@ class LogInScreen extends StatelessWidget {
   final ValueChanged<String> onAskAccess;
   final VoidCallback onSignOut;
 
+  /// `Keep and try again` and `Forget the token` of [LogInScreenVm.access].
+  final ValueChanged<AccessTokenDraft> onKeepAccess;
+  final VoidCallback onForgetAccess;
+
   @override
   Widget build(BuildContext context) {
     final s = S.current;
@@ -267,6 +279,9 @@ class LogInScreen extends StatelessWidget {
       },
       onAskAccess: onAskAccess,
       onSignOut: onSignOut,
+      access: vm.access,
+      onKeepAccess: onKeepAccess,
+      onForgetAccess: onForgetAccess,
       isWaiting: vm.busy,
       onPressedLogIn: onLogIn,
       // The board shows the language in use, not a switcher (owner decision

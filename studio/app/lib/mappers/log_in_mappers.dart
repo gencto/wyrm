@@ -7,6 +7,7 @@ import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/wyrm/discovery.dart' show FoundTag, RangeFault;
 import 'package:business/wyrm/log_in_page.dart';
 import 'package:flutter/foundation.dart' show ValueChanged;
+import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/found_problem.dart';
 import 'package:models/gateway_field_problem.dart';
@@ -21,6 +22,7 @@ import 'package:models/trust_refusal.dart';
 import 'package:models/unlock_fallback.dart';
 import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
+import 'package:ui/alerts/access_token_card.dart';
 import 'package:ui/indicators/refusal_reason.dart';
 import 'package:ui/models/gateway_note.dart';
 import 'package:ui/models/tone.dart';
@@ -76,10 +78,18 @@ extension LoginUnreachable on LoginState {
   }
 }
 
+extension AccessTokenAskNote on AccessTokenAsk {
+  AccessTokenNote get note => switch (this) {
+    AccessTokenAsk.token => .none,
+    AccessTokenAsk.refused => .refused,
+    AccessTokenAsk.invalid => .invalid,
+  };
+}
+
 extension FieldStateTone on FieldState {
   /// The field's dot.
   Tone get tone => switch (this) {
-    FieldState.trustPending => Tone.warn,
+    FieldState.trustPending || FieldState.accessAsked => Tone.warn,
     FieldState.down => Tone.bad,
     FieldState.unknown => Tone.neutral,
     FieldState.answered => Tone.good,
@@ -183,6 +193,8 @@ extension AnswerFaultView on AnswerFault {
     AnswerFaultTimedOut() => const AnswerWhy.timedOut(),
     AnswerFaultNotGateway() => const AnswerWhy.notGateway(),
     AnswerFaultWrongShape(:final path) => AnswerWhy.wrongShape(path),
+    AnswerFaultAccess(ask: .token || .invalid) => const AnswerWhy.access(),
+    AnswerFaultAccess(ask: .refused) => const AnswerWhy.accessRefused(),
     AnswerFaultHttp(:final code) => AnswerWhy.http(code),
     AnswerFaultUntrusted() => const AnswerWhy.untrusted(),
     AnswerFaultRefusedAfter(:final ms) => AnswerWhy.refusedAfter(ms),
@@ -424,10 +436,22 @@ UnlockData? unlockOf(Selectors r, HostPlatform platform) =>
       _ => null,
     };
 
-/// *Find on this network* (unlock-discover.md §4): what the search found
+/// The card of a gateway that Cloudflare Access hides (login.md §6); null
+/// while none does.
+AccessTokenCardVm? accessCardOf(Selectors r) => switch (r.login.accessAsked) {
+  final a? => AccessTokenCardVm(
+    host: a.host,
+    note: a.ask.note,
+    busy: r.waiting.keepAccessToken || r.waiting.probeGateway,
+  ),
+  null => null,
+};
+
+/// *Find on this network* (unlock-discover.md §4): null while it is closed
+/// or a picked row's CA waits for its check; else what the search found
 /// at `clock.now`; [onRange] and [onPort] take what is typed in the probe,
 /// and [settings] says the system's network settings can be opened.
-DiscoverData discoverDataOf(
+DiscoverData? discoverDataOf(
   Selectors r,
   HostPlatform platform, {
   required ValueChanged<String?> onRange,
@@ -435,6 +459,9 @@ DiscoverData discoverDataOf(
   required bool settings,
 }) {
   final discovery = r.discovery;
+  if (!discovery.open || discovery.pendingRow != null) {
+    return null;
+  }
   return DiscoverData(
     rows: [for (final row in discovery.rowsAt(r.clock.now)) row.line],
     scanning: discovery.scanning,

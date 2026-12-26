@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/ca_pin.dart';
 import 'package:models/found_gateway.dart';
@@ -108,6 +109,9 @@ GatewayReach reachOf(int? ms) => switch (ms) {
 enum FieldState {
   /// A picked row's CA waits for the person's check.
   trustPending,
+
+  /// Cloudflare Access hides it: the page asks for a service token.
+  accessAsked,
 
   /// It did not answer.
   down,
@@ -381,4 +385,18 @@ String userNameOf(String subject) {
   final name = subject.startsWith('user:') ? subject.substring(5) : subject;
   final at = name.indexOf('@');
   return at < 0 ? name : name.substring(0, at);
+}
+
+/// A gateway that Cloudflare Access hides (ADR 0080), and what Access waits
+/// for.
+final class AccessAsked {
+  const AccessAsked({
+    required this.origin,
+    required this.host,
+    required this.ask,
+  });
+
+  final String origin;
+  final String host;
+  final AccessTokenAsk ask;
 }

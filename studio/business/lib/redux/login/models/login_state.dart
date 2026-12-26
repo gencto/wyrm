@@ -1,5 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
 import 'package:models/preload_step.dart';
@@ -24,5 +25,6 @@ abstract class LoginState with _$LoginState {
     RefusalFacts? refusal,
     String? method,
     @Default(IListConst(PreloadStep.values)) IList<PreloadStep> preloadSteps,
+    @Default(IMapConst({})) IMap<String, AccessTokenAsk> accessAsks,
   }) = _LoginState;
 }

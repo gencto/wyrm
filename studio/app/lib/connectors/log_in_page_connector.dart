@@ -16,6 +16,8 @@ import 'package:business/redux/discovery/actions/set_range_action.dart';
 import 'package:business/redux/discovery/actions/set_range_port_action.dart';
 import 'package:business/redux/discovery/actions/set_trust_pending_action.dart';
 import 'package:business/redux/discovery/actions/toggle_discovery_action.dart';
+import 'package:business/redux/login/actions/forget_access_token_action.dart';
+import 'package:business/redux/login/actions/keep_access_token_action.dart';
 import 'package:business/redux/login/actions/open_log_in_action.dart';
 import 'package:business/redux/login/actions/pick_recent_gateway_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
@@ -36,6 +38,7 @@ import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/sso.dart' show localMethod;
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/alerts/access_token_card.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/log_in_screen.dart';
 
@@ -96,6 +99,8 @@ class LogInPageConnector extends StatelessWidget {
         onSsoCancel: vm.onSsoCancel,
         onAskAccess: vm.onAskAccess,
         onSignOut: vm.onSignOut,
+        onKeepAccess: vm.onKeepAccess,
+        onForgetAccess: vm.onForgetAccess,
       ),
     ),
   );
@@ -110,8 +115,17 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
   _Vm fromStore() {
     final busy = waiting.logIn;
     final field = login.field;
-    final standby = field.standbyUri;
     final platform = hostPlatform();
+    final settings = OpenNetworkSettingsAction.pageOf(platform) != null;
+    FieldVm<T> edited<T>(T value, ReduxAction<AppState> Function(T) set) =>
+        FieldVm(
+          value: value,
+          onChanged: (v) => dispatchSync(set(v)),
+          enabled: !busy,
+        );
+    VoidCallback? unlock({bool auto = false}) => login.keyReady
+        ? () => dispatch(EnterStudioAction(UnlockWithDeviceAction(auto: auto)))
+        : null;
     return _Vm(
       screen: LogInScreenVm(
         window: windowBar(fullScreen: window.fullScreen),
@@ -127,28 +141,12 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           onChanged: (v) => dispatchSync(SetStandbyGatewayAction(v)),
           enabled: !busy,
         ),
-        user: FieldVm(
-          value: login.user,
-          onChanged: (v) => dispatchSync(SetUserAction(v)),
-          enabled: !busy,
-        ),
+        user: edited(login.user, SetUserAction.new),
         // A gateway password has no shape rules here: the administrator who
         // made the user chose it, and the gateway is the one that checks it.
-        password: FieldVm(
-          value: login.password,
-          onChanged: (v) => dispatchSync(SetPasswordAction(v)),
-          enabled: !busy,
-        ),
-        remember: FieldVm(
-          value: login.remember,
-          onChanged: (v) => dispatchSync(SetRememberAction(v)),
-          enabled: !busy,
-        ),
-        reEnable: FieldVm(
-          value: device.reEnable,
-          onChanged: (v) => dispatchSync(SetReEnableAction(v)),
-          enabled: !busy,
-        ),
+        password: edited(login.password, SetPasswordAction.new),
+        remember: edited(login.remember, SetRememberAction.new),
+        reEnable: edited(device.reEnable, SetReEnableAction.new),
         version: studioVersion,
         busy: busy,
         reach: login.fieldState.tone,
@@ -164,33 +162,32 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         welcome: welcomeDataOf(this),
         offer: offerDataOf(this, platform),
         unlock: unlockOf(this, platform),
-        discover: discovery.open && discovery.pendingRow == null
-            ? discoverDataOf(
-                this,
-                platform,
-                onRange: (v) => dispatchSync(SetRangeAction(v)),
-                onPort: (v) => dispatchSync(SetRangePortAction(v)),
-                settings: OpenNetworkSettingsAction.pageOf(platform) != null,
-              )
-            : null,
+        discover: discoverDataOf(
+          this,
+          platform,
+          onRange: (v) => dispatchSync(SetRangeAction(v)),
+          onPort: (v) => dispatchSync(SetRangePortAction(v)),
+          settings: settings,
+        ),
         trust: trustDataOf(this),
         signIn: signInDataOf(this),
         ssoWait: ssoWaitDataOf(this),
         noRole: noRoleDataOf(this),
+        access: accessCardOf(this),
       ),
       onLogIn: () => dispatch(EnterStudioAction(SignInAction())),
       onGatewayLeave: () => dispatch(ProbeGatewayAction()),
       onRecent: (r) => dispatch(PickRecentGatewayAction(r)),
-      onUseStandby: standby == null
+      onUseStandby: field.standbyUri == null
           ? null
           : () => dispatch(EnterStudioAction(UseStandbyAction())),
       onFind: busy || onWeb ? null : () => dispatch(ToggleDiscoveryAction()),
       onLookAgain: () => dispatch(FindGatewaysAction()),
       onPick: (site) => dispatch(ChooseFoundGatewayAction(site)),
       onProbe: () => dispatch(ProbeTypedRangeAction()),
-      onOpenSettings: OpenNetworkSettingsAction.pageOf(platform) == null
-          ? null
-          : () => dispatch(OpenNetworkSettingsAction()),
+      onOpenSettings: settings
+          ? () => dispatch(OpenNetworkSettingsAction())
+          : null,
       onTrust: discovery.trustPending == null
           ? null
           : () => dispatch(ConfirmTrustAction()),
@@ -199,13 +196,8 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onOfferNotNow: () => dispatch(EnterStudioAction(DeclineOfferAction())),
       onOfferDontAsk: () =>
           dispatch(EnterStudioAction(DeclineOfferAction(dontAsk: true))),
-      onUnlock: login.keyReady
-          ? () => dispatch(EnterStudioAction(UnlockWithDeviceAction()))
-          : null,
-      onAutoUnlock: login.keyReady
-          ? () =>
-                dispatch(EnterStudioAction(UnlockWithDeviceAction(auto: true)))
-          : null,
+      onUnlock: unlock(),
+      onAutoUnlock: unlock(auto: true),
       onUsePassword: () => dispatchSync(UsePasswordAction()),
       onAnotherAccount: () => dispatchSync(ForgetAccountAction()),
       onTick: () => dispatchSync(TickClockAction()),
@@ -224,6 +216,9 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           !isFailed(EnterStudioAction),
       onArrived: () => dispatch(EnterStudioAction.arrived()),
       onSignOut: () => dispatch(LeaveNoRoleAction()),
+      onKeepAccess: (t) =>
+          dispatch(KeepAccessTokenAction(id: t.id, secret: t.secret)),
+      onForgetAccess: () => dispatch(ForgetAccessTokenAction()),
     );
   }
 }
@@ -258,6 +253,8 @@ class _Vm extends Vm {
     required this.onSsoCancel,
     required this.onAskAccess,
     required this.onSignOut,
+    required this.onKeepAccess,
+    required this.onForgetAccess,
     required this.arrived,
     required this.onArrived,
   }) : super(
@@ -300,6 +297,8 @@ class _Vm extends Vm {
   final VoidCallback onSsoCancel;
   final ValueChanged<String> onAskAccess;
   final VoidCallback onSignOut;
+  final ValueChanged<AccessTokenDraft> onKeepAccess;
+  final VoidCallback onForgetAccess;
   final bool arrived;
   final VoidCallback onArrived;
 }
