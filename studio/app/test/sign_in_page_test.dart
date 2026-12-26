@@ -20,7 +20,7 @@ import 'support/log_in_app.dart';
 /// leave for Studio are in `sign_in_flow_test.dart`, with the router.
 ///
 /// Before a log-in the page names the gateway by its host (`plant:8446`),
-/// as its status line does.
+/// as its broker card does.
 void main() {
   setUpAll(loadFonts);
 
@@ -95,12 +95,6 @@ void main() {
     expect(find.text('Continue with Microsoft Entra ID'), findsOneWidget);
     expect(find.text('or with a password'), findsOneWidget);
     expect(find.text('CORP user'), findsOneWidget);
-    expect(
-      find.textContaining(
-        'sign-in: Microsoft Entra ID, CORP directory, local administrators',
-      ),
-      findsOneWidget,
-    );
     expect(t.widget<LogInButton>(find.byType(LogInButton)).outlined, isTrue);
 
     await press(t, app, find.text('Local administrator'));

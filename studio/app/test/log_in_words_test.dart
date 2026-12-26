@@ -7,6 +7,7 @@ import 'package:business/wyrm/session.dart';
 import 'package:device_key/testing.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/change_op.dart';
@@ -75,7 +76,7 @@ void main() {
     await a.leave(t);
   }
 
-  group('the password form', () {
+  group('the steps', () {
     testWidgets('answered', (t) => logIn(t, 'form'), variant: mac);
     testWidgets(
       'answered, uk',
@@ -83,12 +84,12 @@ void main() {
       variant: mac,
     );
     testWidgets(
-      'the field empty',
+      'no broker known, the address empty',
       (t) => logIn(t, 'empty', before: (a) => a.copyWith.login(gateway: '')),
       variant: mac,
     );
     testWidgets(
-      'the field never written: the demo gateway as its hint',
+      'no broker known: the list, the demo gateway as its address',
       (t) => logIn(t, 'default', before: (a) => a),
       variant: mac,
     );
@@ -456,7 +457,7 @@ void main() {
         ),
       );
       await app.pumpLogIn(t, locale: locale);
-      await t.tap(find.text(_findLabel(locale)));
+      await t.tap(find.text(S.current.brokerChange));
       await app.settle(t);
       await then?.call(t);
       await app.settle(t);
@@ -475,7 +476,8 @@ void main() {
       variant: mac,
     );
     testWidgets('looking', (t) async {
-      final app = LogInApp()..put(form);
+      final app = LogInApp()
+        ..put((a) => form(a).copyWith.login(choosing: true));
       await app.pumpLogIn(t);
       app.put(
         (a) => a.copyWith.discovery(
@@ -739,8 +741,3 @@ void main() {
     );
   });
 }
-
-/// The tooltip of *Find on this network* in [locale].
-String _findLabel(Locale locale) => locale.languageCode == 'uk'
-    ? 'Знайти в цій мережі'
-    : 'Find on this network';

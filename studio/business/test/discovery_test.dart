@@ -26,6 +26,7 @@ import 'package:models/broker_role.dart';
 import 'package:models/ca_pin.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/found_problem.dart';
+import 'package:models/log_in_step.dart';
 import 'package:models/trust_refusal.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -502,8 +503,9 @@ void main() {
       final s = await found(lab());
       expect(s.state.discovery.open, isTrue);
 
-      // A new CA: the trust card waits, the panel stays.
+      // A new CA: the trust card waits, the search stays.
       await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(SelectLogin(s.state).pageStep, LogInStep.way);
       expect(s.state.discovery.trustPending, 'lab');
       expect(s.state.discovery.open, isTrue);
 
@@ -512,6 +514,7 @@ void main() {
       expect(s.state.discovery.open, isFalse);
       expect(s.state.discovery.scanning, isFalse);
       expect(s.state.login.gateway, startsWith('https://10.0.7.20:8446'));
+      expect(SelectLogin(s.state).pageStep, LogInStep.signIn);
 
       // A known CA: the pick alone closes it.
       await s.dispatchAndWait(FindGatewaysAction());

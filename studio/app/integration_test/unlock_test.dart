@@ -26,6 +26,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'log_in_support.dart';
+
 // ignore: do_not_use_environment, a test parameter.
 const gateway = String.fromEnvironment('WYRM_UNLOCK_GATEWAY');
 
@@ -75,15 +77,9 @@ void main() {
   ) async {
     await runEnv(await Environment.dev());
     await settle(tester, 2500);
-    // A start with a key shows `Welcome back`: go to the fields.
-    if (find.text('Another account or gateway').evaluate().isNotEmpty) {
-      await tester.tap(find.text('Another account or gateway'));
-      await settle(tester);
-    }
-    final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(0), gateway);
-    await tester.enterText(fields.at(1), 'admin');
-    await tester.enterText(fields.at(2), 'admin password');
+    final fields = await pickBroker(tester, gateway);
+    await tester.enterText(fields.at(0), 'admin');
+    await tester.enterText(fields.at(1), 'admin password');
     await settle(tester, 500);
     await tester.tap(find.text('Log in').last);
     await settle(tester, 4000);

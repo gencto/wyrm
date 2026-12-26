@@ -14,21 +14,18 @@ import 'package:business/redux/discovery/actions/find_gateways_action.dart';
 import 'package:business/redux/discovery/actions/probe_typed_range_action.dart';
 import 'package:business/redux/discovery/actions/set_range_action.dart';
 import 'package:business/redux/discovery/actions/set_range_port_action.dart';
-import 'package:business/redux/discovery/actions/set_trust_pending_action.dart';
-import 'package:business/redux/discovery/actions/toggle_discovery_action.dart';
+import 'package:business/redux/login/actions/choose_gateway_action.dart';
 import 'package:business/redux/login/actions/forget_access_token_action.dart';
 import 'package:business/redux/login/actions/keep_access_token_action.dart';
 import 'package:business/redux/login/actions/open_log_in_action.dart';
-import 'package:business/redux/login/actions/pick_recent_gateway_action.dart';
-import 'package:business/redux/login/actions/probe_gateway_action.dart';
 import 'package:business/redux/login/actions/set_main_gateway_action.dart';
 import 'package:business/redux/login/actions/set_method_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_remember_action.dart';
 import 'package:business/redux/login/actions/set_standby_gateway_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
+import 'package:business/redux/login/actions/show_gateways_action.dart';
 import 'package:business/redux/login/actions/sign_in_action.dart';
-import 'package:business/redux/login/actions/use_standby_action.dart';
 import 'package:business/redux/session/actions/ask_access_action.dart';
 import 'package:business/redux/session/actions/leave_no_role_action.dart';
 import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
@@ -63,8 +60,8 @@ class LogInPageConnector extends StatelessWidget {
   Widget build(BuildContext context) => StoreConnector<AppState, _Vm>(
     debug: this,
     vm: () => _Factory(this),
-    // §6: the gateway in the field is probed as the page opens, and the
-    // device unlock of its user is read (unlock-discover.md §2).
+    // §6: the page opens on the ways into the broker used last, or on the
+    // list of brokers (unlock-discover.md §2).
     onInit: (store) => store.dispatch(OpenLogInAction()),
     onDidChange: (_, _, vm) => vm.arrived ? vm.onArrived() : null,
     // A found gateway's `seen 3 s ago` moves on once a second while the
@@ -76,16 +73,14 @@ class LogInPageConnector extends StatelessWidget {
       child: LogInScreen(
         vm: vm.screen,
         onLogIn: vm.onLogIn,
-        onGatewayLeave: vm.onGatewayLeave,
-        onRecent: vm.onRecent,
+        onGateway: vm.onGateway,
+        onChange: vm.onChange,
         onUseStandby: vm.onUseStandby,
-        onFind: vm.onFind,
         onLookAgain: vm.onLookAgain,
         onPick: vm.onPick,
         onProbe: vm.onProbe,
         onOpenSettings: vm.onOpenSettings,
         onTrust: vm.onTrust,
-        onCancelTrust: vm.onCancelTrust,
         onOfferUse: vm.onOfferUse,
         onOfferNotNow: vm.onOfferNotNow,
         onOfferDontAsk: vm.onOfferDontAsk,
@@ -121,6 +116,10 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
     return _Vm(
       screen: LogInScreenVm(
         window: windowBar(fullScreen: window.fullScreen),
+        stage: login.pageStep.stage,
+        broker: pickedBrokerOf(this),
+        brokers: [for (final b in login.brokers) b.data],
+        fixedGateway: onWeb,
         gateway: FieldVm(
           value: field.main,
           validator: gatewayValidator,
@@ -149,14 +148,10 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         ),
         version: studioVersion,
         busy: busy,
-        reach: login.fieldState.tone,
-        note: login.fieldNote?.note,
-        checking: waiting.probeGateway,
-        recent: [for (final r in login.recentGateways) r.chip],
         fieldLabel: login.fieldLabel,
         step: login.step,
         wrong: login.failure == .wrong,
-        unreachable: state.login.unreachable,
+        unreachable: unreachableOf(this),
         tls: login.tlsLine?.note,
         standbyHost: field.standbyHost,
         welcome: welcomeDataOf(this),
@@ -175,12 +170,11 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         access: accessCardOf(this),
       ),
       onLogIn: () => dispatch(EnterStudioAction(SignInAction())),
-      onGatewayLeave: () => dispatch(ProbeGatewayAction()),
-      onRecent: (r) => dispatch(PickRecentGatewayAction(r)),
+      onGateway: (g) => dispatch(ChooseGatewayAction(g)),
+      onChange: busy ? null : () => dispatch(ShowGatewaysAction()),
       onUseStandby: field.standbyUri == null
           ? null
-          : () => dispatch(EnterStudioAction(UseStandbyAction())),
-      onFind: busy || onWeb ? null : () => dispatch(ToggleDiscoveryAction()),
+          : () => dispatch(ChooseGatewayAction(field.swapped)),
       onLookAgain: () => dispatch(FindGatewaysAction()),
       onPick: (site) => dispatch(ChooseFoundGatewayAction(site)),
       onProbe: () => dispatch(ProbeTypedRangeAction()),
@@ -190,7 +184,6 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onTrust: discovery.trustPending == null
           ? null
           : () => dispatch(ConfirmTrustAction()),
-      onCancelTrust: () => dispatchSync(SetTrustPendingAction(null)),
       onOfferUse: () => dispatch(EnterStudioAction(AcceptOfferAction())),
       onOfferNotNow: () => dispatch(EnterStudioAction(DeclineOfferAction())),
       onOfferDontAsk: () =>
@@ -230,16 +223,14 @@ class _Vm extends Vm {
   _Vm({
     required this.screen,
     required this.onLogIn,
-    required this.onGatewayLeave,
-    required this.onRecent,
+    required this.onGateway,
+    required this.onChange,
     required this.onUseStandby,
-    required this.onFind,
     required this.onLookAgain,
     required this.onPick,
     required this.onProbe,
     required this.onOpenSettings,
     required this.onTrust,
-    required this.onCancelTrust,
     required this.onOfferUse,
     required this.onOfferNotNow,
     required this.onOfferDontAsk,
@@ -262,7 +253,7 @@ class _Vm extends Vm {
          equals: [
            screen,
            onUseStandby != null,
-           onFind != null,
+           onChange != null,
            onOpenSettings != null,
            onTrust != null,
            onUnlock != null,
@@ -274,16 +265,14 @@ class _Vm extends Vm {
 
   final LogInScreenVm screen;
   final VoidCallback onLogIn;
-  final VoidCallback onGatewayLeave;
-  final ValueChanged<String> onRecent;
+  final ValueChanged<String?> onGateway;
+  final VoidCallback? onChange;
   final VoidCallback? onUseStandby;
-  final VoidCallback? onFind;
   final VoidCallback onLookAgain;
   final ValueChanged<String> onPick;
   final VoidCallback onProbe;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onTrust;
-  final VoidCallback onCancelTrust;
   final VoidCallback onOfferUse;
   final VoidCallback onOfferNotNow;
   final VoidCallback onOfferDontAsk;

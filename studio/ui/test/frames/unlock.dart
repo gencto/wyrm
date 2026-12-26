@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/alerts/unlock_notice.dart';
+import 'package:ui/containers/broker_card.dart';
 import 'package:ui/containers/identity_attrs.dart';
 import 'package:ui/containers/unlock_offer.dart';
 import 'package:ui/containers/unlock_panel.dart';
@@ -30,6 +31,15 @@ const _version = 'Studio 1.0 · English';
 
 /// The log-in page with [unlock] or [offer] in place of the form.
 Widget _page({UnlockPanelVm? unlock, UnlockOfferVm? offer}) => LogInPage(
+  stage: LogInStage.signIn,
+  broker: const BrokerVm(
+    id: 'https://plant.local:8446, https://edge.local:8444',
+    name: 'plant',
+    detail: 'plant.local:8446 + standby · answered in 12 ms',
+    tone: Tone.good,
+    current: true,
+  ),
+  onChange: () {},
   gateway: _field('https://plant.local:8446'),
   user: _field('olena'),
   password: _field('correct-horse'),
@@ -48,7 +58,6 @@ const _account = UnlockAccountVm(
   initials: 'OL',
   user: 'olena',
   role: '· engineer on plant',
-  host: 'plant.local:8446 + standby',
   last: 'Touch ID · 2 h ago',
 );
 
@@ -74,7 +83,7 @@ UnlockPanelVm _panel({
   passwordLabel: 'Password for olena',
   reEnable: reEnable,
   usePassword: 'Use the password',
-  another: 'Another account or gateway',
+  another: 'Log in another way',
   footer: footer,
   version: _version,
 );
@@ -94,7 +103,6 @@ Widget unlock({String platform = 'mac'}) {
         initials: 'OL',
         user: 'olena',
         role: '· engineer on plant',
-        host: 'plant.local:8446 + standby',
         last: '$name · 2 h ago',
       ),
       footer: windows
@@ -196,7 +204,6 @@ Widget linux() => _page(
       initials: 'OL',
       user: 'olena',
       role: '· engineer on plant',
-      host: 'plant.local:8446 + standby',
       last: 'password',
     ),
   ),

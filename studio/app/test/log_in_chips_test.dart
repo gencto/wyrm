@@ -7,14 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/answer_fault.dart';
-import 'package:ui/buttons/recent_chip.dart';
+import 'package:ui/containers/broker_card.dart';
 import 'package:ui/theme/common.dart';
 
 import '../../business/test/support/fake_wyrm.dart';
 
-/// docs/design/specs/login.md §3.2 "Gateway labels", through the connector:
-/// five gateways on one computer are five chips told apart by their port,
-/// and the status line names the field's gateway the same way.
+/// docs/design/specs/login.md §3.1 "Gateway labels", through the connector:
+/// five gateways on one computer are five rows told apart by their port.
 void main() {
   setUpAll(() => S.load(const Locale('en')));
 
@@ -32,6 +31,7 @@ void main() {
       ),
       initial: AppState.initial().copyWith.login(
         gateway: 'http://127.0.0.1:8446',
+        choosing: true,
         recent: [for (final p in ports) 'http://127.0.0.1:$p'].lock,
       ),
     );
@@ -45,17 +45,22 @@ void main() {
         ),
       ),
     );
-    // the probe on open answers at once; the page's loops never settle
+    // the probes on open answer at once; the page's loops never settle
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final chips = tester.widgetList<RecentChip>(find.byType(RecentChip));
+    final rows = tester.widgetList<BrokerRow>(find.byType(BrokerRow));
     expect(
-      [for (final c in chips) c.vm.label],
+      [for (final r in rows) r.vm.name],
       [
         for (final p in ports) '127.0.0.1:$p',
       ],
     );
-    expect(find.text('No answer from 127.0.0.1:8446'), findsOneWidget);
+    // the host is the name here: said once
+    expect(
+      {for (final r in rows) r.vm.detail},
+      {'no answer'},
+    );
+    expect(rows.singleWhere((r) => r.vm.current).vm.name, '127.0.0.1:8446');
   });
 }

@@ -107,14 +107,15 @@ abstract final class AppSizes {
   /// The top band of the log-in page that drags the window.
   static const double windowDrag = 40;
 
-  /// The form panel beside the hero, and while *Find on this network* or
-  /// the trust card is open (the boards *Discover…*: 40 more).
-  static const double logInPanel = 520;
-  static const double logInPanelFinding = 560;
+  /// The form panel beside the hero, and the form's widest in it.
+  static const double logInPanel = 560;
+  static const double logInForm = 460;
 
-  /// The form's widest, and while finding.
-  static const double logInForm = 420;
-  static const double logInFormFinding = 460;
+  /// The lines of a broker, at least.
+  static const double broker = 40;
+
+  /// The bar over the name of a step of the page.
+  static const double stepBar = 3;
 
   /// The hero above the form, below 1080 and below 700 px wide.
   static const double heroStacked = 420;

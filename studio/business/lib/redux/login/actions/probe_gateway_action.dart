@@ -9,11 +9,12 @@ import '../../../wyrm/sign_in.dart';
 import '../../../wyrm/sso.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../models/login_state.dart';
 
 /// Asks each gateway of [text] (a comma list, else the gateway field) whether
 /// it is there, and keeps how long it took in `login.probes`: milliseconds,
 /// or -1 for no answer within 5 s (docs/design/specs/login.md §6). Runs on
-/// open, on a recent chip and on leaving the URL field.
+/// open, when a broker is picked and for each broker of the list.
 ///
 /// A probe of the field's gateways also reads `/api/info` of its first gateway that
 /// answers: the company sign-in methods and who may use a local account
@@ -35,13 +36,23 @@ class ProbeGatewayAction extends Action with WaitingAction {
     final found = await Future.wait([
       for (final g in gateways) deps.login.probe(g),
     ]);
-    var probes = state.login.probes;
-    for (final (i, p) in found.indexed) {
-      probes = probes.add(gatewayKey(gateways[i]), p.ms ?? -1);
-    }
-    final asks = accessAsksWith(login.accessAsks, {
+    final probes = {
+      for (final (i, p) in found.indexed) gatewayKey(gateways[i]): p.ms ?? -1,
+    };
+    final answers = {
       for (final (i, p) in found.indexed) gatewayKey(gateways[i]): p,
-    });
+    };
+    // Read after each wait: another probe may have ended meanwhile, and a
+    // field that moved on makes this answer one of another gateway.
+    bool ofField() =>
+        parseGateways(login.gateway ?? '').firstOrNull == gateways.first;
+    LoginState probed() => state.login.copyWith(
+      probes: login.probes.addAll(probes.lock),
+      accessAsks: accessAsksWith(login.accessAsks, answers),
+    );
+    if (!ofField()) {
+      return state.copyWith(login: probed());
+    }
     GatewayInfo? info;
     for (final (i, p) in found.indexed) {
       if (p.answered) {
@@ -49,13 +60,16 @@ class ProbeGatewayAction extends Action with WaitingAction {
         break;
       }
     }
-    // The field moved on while this read ran: its answer is of another
-    // gateway.
-    if (parseGateways(login.gateway ?? '').firstOrNull != gateways.first) {
-      return state.copyWith.login(probes: probes, accessAsks: asks);
+    if (!ofField()) {
+      return state.copyWith(login: probed());
     }
     return state.copyWith(
-      login: state.login.copyWith(probes: probes, accessAsks: asks),
+      login: probed().copyWith(
+        // why nobody answered; a failed log-in has said its own reason
+        reason: login.failure == null && !found.any((p) => p.answered)
+            ? found.first.why
+            : login.reason,
+      ),
       session: state.session.copyWith(
         signInMethods: [
           for (final o in info?.signIn ?? const <SignInOption>[])

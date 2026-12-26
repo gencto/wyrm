@@ -71,6 +71,7 @@ import 'package:models/links_tab.dart';
 import 'package:models/live_set.dart';
 import 'package:models/live_value.dart';
 import 'package:models/lock_error.dart';
+import 'package:models/log_in_step.dart';
 import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
 import 'package:models/log_read_error.dart';
@@ -2192,17 +2193,6 @@ extension type SelectLogin(AppState _state) {
     return uri == null ? f.main : gatewayLabels[uri.origin] ?? shortHost(uri);
   }
 
-  /// The last probe of the field's main gateway, in milliseconds; null
-  /// before one, -1 without an answer.
-  int? get fieldProbe => switch (field.mainUri) {
-    final u? => _state.login.probes[u.origin],
-    null => null,
-  };
-
-  /// The field's gateway did not answer: the log-in or its probe.
-  bool get down =>
-      _state.login.failure == LoginFailure.unreachable || fieldProbe == -1;
-
   /// Cloudflare Access hides the field's main gateway.
   bool get _mainAsked => switch (field.mainUri) {
     final u? => accessAsks.containsKey(u.origin),
@@ -2219,38 +2209,57 @@ extension type SelectLogin(AppState _state) {
   /// The user of the form, as typed.
   String get formUser => (_state.login.user ?? '').trim();
 
-  /// The field's gateway as its dot shows it.
-  FieldState get fieldState => SelectDiscovery(_state).pendingRow != null
-      ? FieldState.trustPending
-      : _mainAsked
-      ? FieldState.accessAsked
-      : down
-      ? FieldState.down
-      : fieldProbe == null
-      ? FieldState.unknown
-      : FieldState.answered;
-
-  /// The status line under the field; null for none.
-  FieldNote? get fieldNote {
-    if (_mainAsked) {
-      // the card under the field says it
-      return null;
-    }
-    final picked = SelectDiscovery(_state).pickedInField;
-    final ms = fieldProbe;
-    return switch ((picked, down, ms)) {
-      (final p?, false, _) => FieldPicked(
-        p.site,
-        withStandby: p.standby != null,
-      ),
-      (_, true, _) => FieldNoAnswer(fieldLabel),
-      (_, false, null) => field.main.isEmpty ? const FieldEmpty() : null,
-      (_, false, final ms?) => FieldAnswered(fieldLabel, ms),
-    };
+  /// The broker in the field, as its card shows it.
+  BrokerLine get broker {
+    final f = field;
+    final ms = probeOf(
+      parseGateways(gateway ?? defaultGateway),
+      _state.login.probes,
+    );
+    return BrokerLine(
+      text: gateway ?? defaultGateway,
+      label: SelectDiscovery(_state).pickedInField?.site ?? fieldLabel,
+      host: f.mainHost,
+      withStandby: f.standbyUri != null,
+      reach: SelectDiscovery(_state).pendingRow != null
+          ? BrokerReach.trustPending
+          : noAnswer
+          ? (_mainAsked ? BrokerReach.accessAsked : BrokerReach.down)
+          : reachOf(ms),
+      ms: ms == null || ms < 0 ? null : ms,
+      current: true,
+    );
   }
 
-  /// The key here can be tried: the gateway answers and a key is there.
-  bool get keyReady => !down && _state.device.keyId != null;
+  /// No gateway of the field answered: the log-in or the last probe.
+  bool get noAnswer {
+    final found = _fieldProbes;
+    return _state.login.failure == LoginFailure.unreachable ||
+        (found.isNotEmpty && found.every((ms) => ms == -1));
+  }
+
+  /// The last probes of the field's gateways, the main first; null for one
+  /// not probed yet.
+  List<int?> get _fieldProbes => [
+    for (final g in parseGateways(_state.login.gateway ?? defaultGateway))
+      _state.login.probes[g.origin],
+  ];
+
+  /// The step of the page (docs/design/specs/login.md §3): the list until a
+  /// broker is picked, the way while something stands before it or its
+  /// answer is awaited, then the ways to log in.
+  LogInStep get pageStep => choosing
+      ? LogInStep.broker
+      : SelectDiscovery(_state).pendingRow != null ||
+            accessBlocks ||
+            noAnswer ||
+            !_fieldProbes.any((ms) => ms != null && ms >= 0)
+      ? LogInStep.way
+      : LogInStep.signIn;
+
+  /// The key here can be tried: a gateway of the broker answers and a key
+  /// is there.
+  bool get keyReady => !noAnswer && _state.device.keyId != null;
 
   /// The site of the unlock form's TLS line: the key's site for an
   /// `https` gateway; null for a plain one.
@@ -2263,12 +2272,13 @@ extension type SelectLogin(AppState _state) {
     return _state.device.keySite ?? (uri == null ? field.main : shortHost(uri));
   }
 
-  /// The recent gateways as their chips show them.
-  List<RecentGateway> get recentGateways => recentGatewaysOf(
+  /// The person's own brokers, the last used first.
+  List<BrokerLine> get brokers => brokersOf(
     _state.login.recent,
-    gatewayLabels,
-    _state.login.probes,
-    _state.login.gateway ?? defaultGateway,
+    labels: gatewayLabels,
+    probes: _state.login.probes,
+    asks: accessAsks,
+    field: _state.login.gateway,
   );
 
   /// What the footer's TLS line says of the field's gateway; null for a
@@ -2317,7 +2327,10 @@ extension type SelectLogin(AppState _state) {
 
   /// Access hides the field's gateway and nothing else of it answers: no
   /// key and no password reaches it before the token does.
-  bool get accessBlocks => accessAsked != null && down;
+  bool get accessBlocks => accessAsked != null && noAnswer;
+
+  /// The page shows the list of brokers.
+  bool get choosing => _state.login.choosing;
 }
 
 extension type SelectSession(AppState _state) {

@@ -29,6 +29,8 @@ import 'package:ui/views/view_surface.dart';
 import 'package:ui/views/view_trend.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'log_in_support.dart';
+
 // ignore: do_not_use_environment, a test parameter.
 const gateway = String.fromEnvironment('WYRM_GATEWAY');
 
@@ -65,17 +67,9 @@ void main() {
       ?..setSize(const Size(1760, 1000).toNative(), false)
       ..center();
     await settle(tester, 2500);
-    // A Mac that keeps a device key opens on the unlock board: the form
-    // is behind "Another account or gateway".
-    final another = find.text('Another account or gateway');
-    if (another.evaluate().isNotEmpty) {
-      await tester.tap(another);
-      await settle(tester);
-    }
-    final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(0), gateway);
-    await tester.enterText(fields.at(1), 'admin');
-    await tester.enterText(fields.at(2), 'wyrm-demo-1');
+    final fields = await pickBroker(tester, gateway);
+    await tester.enterText(fields.at(0), 'admin');
+    await tester.enterText(fields.at(1), 'wyrm-demo-1');
     final store = AppStore.of(
       tester.element(find.byType(Router<Object>).first),
     );

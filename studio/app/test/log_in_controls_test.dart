@@ -55,19 +55,24 @@ void main() {
       find.descendant(of: field(label), matching: find.byType(EditableText));
 
   group('the password form', () {
-    testWidgets('typing the gateway writes it; leaving the field probes it', (
+    testWidgets('another address: typing writes it, Next asks it', (
       t,
     ) async {
       final app = LogInApp()..put(form);
       await app.pumpLogIn(t);
+      await t.tap(find.text('Change'));
+      await app.settle(t);
       app.login.probed.clear();
 
-      await t.enterText(input('Gateway'), 'https://lab.local:8446');
+      await t.enterText(
+        input(S.current.brokerAddress),
+        'https://lab.local:8446',
+      );
       await app.settle(t);
       expect(app.store.state.login.gateway, 'https://lab.local:8446');
       expect(app.login.probed, isEmpty, reason: 'not while typing');
 
-      await t.tap(input('User'));
+      await t.tap(find.text('Next'));
       await app.settle(t);
       expect(app.login.probed, [Uri.parse('https://lab.local:8446')]);
       await t.enterText(input('User'), 'ivan');
@@ -77,7 +82,7 @@ void main() {
       await app.leave(t);
     }, variant: mac);
 
-    testWidgets('a recent chip fills the field, probes it, reads its key', (
+    testWidgets('one of the own brokers: asked, its key read', (
       t,
     ) async {
       final app = LogInApp();
@@ -86,6 +91,8 @@ void main() {
       app.keys.answer = FakeAnswer.cancelled;
       await app.pumpLogIn(t);
       expect(app.store.state.device.stage, UnlockStage.none);
+      await t.tap(find.text('Change'));
+      await app.settle(t);
       app.login.probed.clear();
 
       await t.tap(find.text('plant:8446'));
@@ -129,8 +136,11 @@ void main() {
         login: FakeLogin(
           error: WyrmException.of(Status.permissionDenied, 'bad credentials'),
         ),
-      )..put((a) => a.copyWith.login(user: user, password: 'nope'));
+      )..put((a) => a.copyWith.login(user: user));
       await app.pumpLogIn(t);
+      await t.tap(find.text('Next'));
+      await app.settle(t);
+      await t.enterText(input('Password'), 'nope');
 
       await t.tap(find.widgetWithText(InkWell, 'Log in').last);
       await app.settle(t);
@@ -153,13 +163,14 @@ void main() {
               ),
             );
       await app.pumpLogIn(t);
+      expect(app.login.probed, [Uri.parse(gw), Uri.parse(standbyGw)]);
+      expect(find.text(S.current.wayDownTitle), findsOneWidget);
+      expect(find.byType(LogInButton), findsNothing, reason: 'nobody to ask');
       app.login.probed.clear();
 
-      await t.tap(find.widgetWithText(InkWell, 'Log in').last);
+      await t.tap(find.text('Try again'));
       await app.settle(t);
-      expect(app.store.state.login.failure, LoginFailure.unreachable);
       expect(app.login.probed, [Uri.parse(gw), Uri.parse(standbyGw)]);
-      expect(app.login.gateways, isNull, reason: 'no login tried');
       app.login.probed.clear();
 
       await t.tap(find.text('Use the standby'));
@@ -213,13 +224,13 @@ void main() {
       );
     }
 
-    testWidgets('Find opens the panel and browses; again closes it', (
+    testWidgets('the list browses the network; a broker picked ends it', (
       t,
     ) async {
       final app = network()..put(form);
       await app.pumpLogIn(t);
 
-      await t.tap(find.text('Find on this network'));
+      await t.tap(find.text('Change'));
       await app.settle(t);
       expect(app.store.state.discovery.open, isTrue);
       expect(app.store.state.discovery.found.keys.toSet(), {'plant', 'lab'});
@@ -229,7 +240,7 @@ void main() {
       await app.settle(t);
       expect(app.store.state.discovery.scan, greaterThan(scan));
 
-      await t.tap(find.text('Find on this network'));
+      await t.tap(find.text('plant:8446'));
       await app.settle(t);
       expect(app.store.state.discovery.open, isFalse);
       expect(find.text('lab'), findsNothing);
@@ -239,7 +250,7 @@ void main() {
     testWidgets('a known row fills the field and probes it', (t) async {
       final app = network()..put(form);
       await app.pumpLogIn(t);
-      await t.tap(find.text('Find on this network'));
+      await t.tap(find.text('Change'));
       await app.settle(t);
       app.login.probed.clear();
 
@@ -257,7 +268,7 @@ void main() {
       (t) async {
         final app = network()..put(form);
         await app.pumpLogIn(t);
-        await t.tap(find.text('Find on this network'));
+        await t.tap(find.text('Change'));
         await app.settle(t);
         app.login.probed.clear();
 
@@ -289,7 +300,7 @@ void main() {
     testWidgets('Cancel on the card pins nothing and goes back', (t) async {
       final app = network()..put(form);
       await app.pumpLogIn(t);
-      await t.tap(find.text('Find on this network'));
+      await t.tap(find.text('Change'));
       await app.settle(t);
       await t.tap(find.text('lab'));
       await app.settle(t);
@@ -299,7 +310,7 @@ void main() {
 
       expect(app.store.state.discovery.trustPending, isNull);
       expect(app.store.state.discovery.pins, isEmpty);
-      expect(find.text('lab'), findsOneWidget, reason: 'the panel again');
+      expect(find.text('lab'), findsOneWidget, reason: 'the list again');
       await app.leave(t);
     }, variant: mac);
 
@@ -308,7 +319,7 @@ void main() {
     ) async {
       final app = LogInApp()..put(form);
       await app.pumpLogIn(t);
-      await t.tap(find.text('Find on this network'));
+      await t.tap(find.text('Change'));
       await app.settle(t);
 
       final fields = find.descendant(
@@ -343,7 +354,7 @@ void main() {
       addTearDown(() => UrlLauncherPlatform.instance = was);
       final app = LogInApp()..put(form);
       await app.pumpLogIn(t);
-      await t.tap(find.text('Find on this network'));
+      await t.tap(find.text('Change'));
       await app.settle(t);
 
       await t.tap(find.text('Open settings'));
@@ -438,19 +449,19 @@ void main() {
       await app.leave(t);
     }, variant: mac);
 
-    testWidgets('Another account or gateway: the form, the key kept', (
+    testWidgets('Log in another way: the form, the key kept', (
       t,
     ) async {
       final app = await enrolled(t, FakeAnswer.cancelled);
       await app.pumpLogIn(t);
 
-      await t.tap(find.text('Another account or gateway'));
+      await t.tap(find.text('Log in another way'));
       await app.settle(t);
 
       expect(app.store.state.device.stage, UnlockStage.none);
       expect(app.store.state.login.password, isNull);
       expect(app.keys.has(app.store.state.device.keyId!), isTrue);
-      expect(field('Gateway'), findsOneWidget);
+      expect(field('User'), findsOneWidget);
       await app.leave(t);
     }, variant: mac);
 

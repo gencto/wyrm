@@ -13,33 +13,89 @@ import '../models/value_changed.dart';
 // these; `LogInScreen` words them in the language on screen and draws them
 // with `LogInPage` (studio-rules §3, §5).
 
-/// What the last probe of a gateway found, as its dot shows it.
-enum LogInReach {
-  unknown(Tone.neutral),
-  answered(Tone.good),
-  down(Tone.bad);
+/// The three steps of the log-in page (login.md §3).
+enum LogInStage {
+  /// The list of brokers.
+  broker,
 
-  const LogInReach(this.tone);
+  /// Something stands before the broker picked, or its answer is awaited.
+  way,
 
-  final Tone tone;
+  /// The ways to log in it allows.
+  signIn;
+
+  /// Its name in the bar of the steps.
+  String get label => switch (this) {
+    broker => S.current.logInStepBroker,
+    way => S.current.logInStepWay,
+    signIn => S.current.logInStepSignIn,
+  };
 }
 
-/// A recent gateway's chip: the field's [text] it puts back, its [label].
-final class RecentGatewayData extends Equatable {
-  const RecentGatewayData({
+/// What is known of a broker before a log-in, as its dot and its line show
+/// it.
+enum BrokerState {
+  unknown(Tone.neutral),
+
+  /// It is being asked.
+  checking(Tone.neutral),
+  answered(Tone.good),
+  notTrusted(Tone.warn),
+  behindAccess(Tone.warn),
+  down(Tone.bad);
+
+  const BrokerState(this.tone);
+
+  final Tone tone;
+
+  /// What the line says of it; [ms] is how long the answer took. Null:
+  /// nothing.
+  String? text(int? ms) => switch (this) {
+    unknown => null,
+    checking => S.current.brokerChecking,
+    answered => S.current.gatewayAnswered(ms ?? 0),
+    notTrusted => S.current.brokerNotTrusted,
+    behindAccess => S.current.brokerBehindAccess,
+    down => S.current.gatewayNoAnswer,
+  };
+}
+
+/// A broker of the page: a row of the person's own, or the one picked. Its
+/// [text] is the gateway and the standby it is picked with, [name] its site
+/// or short name, [host] its `host:port`.
+final class BrokerData extends Equatable {
+  const BrokerData({
     required this.text,
-    required this.label,
-    required this.reach,
-    required this.current,
+    required this.name,
+    required this.host,
+    required this.state,
+    this.withStandby = false,
+    this.ms,
+    this.current = false,
   });
 
   final String text;
-  final String label;
-  final LogInReach reach;
+  final String name;
+  final String host;
+  final bool withStandby;
+  final BrokerState state;
+
+  /// How long its last answer took; null without one.
+  final int? ms;
+
+  /// The broker used now.
   final bool current;
 
   @override
-  List<Object?> get props => [text, label, reach, current];
+  List<Object?> get props => [
+    text,
+    name,
+    host,
+    withStandby,
+    state,
+    ms,
+    current,
+  ];
 }
 
 /// The footer's TLS line of the field's gateway.
@@ -85,7 +141,7 @@ final class TlsCertificateNote extends TlsNote {
   const TlsCertificateNote(super.site);
 }
 
-/// No gateway answered the log-in: the alert above the form.
+/// No gateway of the broker answered: the alert of the way.
 final class UnreachableData extends Equatable {
   const UnreachableData({required this.gateway, this.reason, this.standby});
 
@@ -287,9 +343,6 @@ final class UnlockData extends Equatable {
     required this.os,
     required this.site,
     required this.user,
-    required this.host,
-    required this.withStandby,
-    required this.down,
     required this.passwordEveryDays,
     required this.version,
     this.fallback,
@@ -320,13 +373,6 @@ final class UnlockData extends Equatable {
 
   /// The role of the key's user on the site; null while not known.
   final String? role;
-
-  /// `host:port` of the gateway.
-  final String host;
-  final bool withStandby;
-
-  /// The gateway did not answer: the account card's dot is red.
-  final bool down;
 
   /// Every how many days the site asks the key's account for a full
   /// sign-in; null when the gateway did not say (a company account on a
@@ -375,9 +421,6 @@ final class UnlockData extends Equatable {
     site,
     user,
     role,
-    host,
-    withStandby,
-    down,
     passwordEveryDays,
     lastUsed,
     keyShown,

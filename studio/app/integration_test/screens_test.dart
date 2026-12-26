@@ -43,6 +43,8 @@ import 'package:ui/tables/log_table.dart';
 import 'package:ui/trees/tree_row.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'log_in_support.dart';
+
 // ignore: do_not_use_environment, a test parameter.
 const gateway = String.fromEnvironment('WYRM_GATEWAY');
 // ignore: do_not_use_environment, a test parameter.
@@ -367,30 +369,22 @@ void main() {
     await settle(tester, 2500);
     await shot(tester, '00_login');
 
-    final fields = find.byType(EditableText);
     final store = AppStore.of(
       tester.element(find.byType(Router<Object>).first),
     );
 
     // Errors the page shows itself (docs/design/specs/errors.md §2): a
-    // gateway that does not answer and a wrong password are inline, never
-    // a dialog, and each is a line in Problems.
-    await tester.enterText(fields.at(0), 'http://127.0.0.1:9');
-    await tester.enterText(fields.at(1), 'admin');
-    await tester.enterText(fields.at(2), password);
-    await tester.tap(find.text('Log in').last);
-    await settle(tester, 6000);
+    // gateway that does not answer stops at the way to it, and a wrong
+    // password is inline and a line in Problems; neither is a dialog.
+    await typeBroker(tester, 'http://127.0.0.1:9');
+    await settle(tester, 3000);
     expect(find.byType(ErrorDialog), findsNothing);
-    final first = store.state.problems.items.first;
-    debugPrint(
-      'errors: unreachable gateway → ${first.kind.name}/'
-      '${first.status?.name}: ${first.said.title}',
-    );
-    expect(store.state.problems.items.first.kind, ErrorKind.reach);
+    expect(find.text('The broker does not answer'), findsOneWidget);
     await shot(tester, '00b_login_unreachable');
 
-    await tester.enterText(fields.at(0), gateway);
-    await tester.enterText(fields.at(2), 'not-the-password');
+    final fields = await pickBroker(tester, gateway);
+    await tester.enterText(fields.at(0), 'admin');
+    await tester.enterText(fields.at(1), 'not-the-password');
     await tester.tap(find.text('Log in').last);
     await settle(tester, 4000);
     expect(find.byType(ErrorDialog), findsNothing);
@@ -403,7 +397,7 @@ void main() {
     expect(store.state.problems.toasts, isEmpty);
     await shot(tester, '00c_login_wrong');
 
-    await tester.enterText(fields.at(2), password);
+    await tester.enterText(fields.at(1), password);
     await tester.tap(find.text('Log in').last);
     await settle(tester, 4000);
     debugPrint(

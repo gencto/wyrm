@@ -21,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/ca_pin.dart';
+import 'package:models/log_in_step.dart';
 import 'package:models/login_failure.dart';
 
 import 'support/fake_wyrm.dart';
@@ -233,8 +234,8 @@ void main() {
 
       expect(login().accessAsked?.ask, AccessTokenAsk.token);
       expect(login().accessAsked?.host, 'wyrm.example.com');
-      expect(login().fieldState, FieldState.accessAsked);
-      expect(login().fieldNote, isNull);
+      expect(login().broker.reach, BrokerReach.accessAsked);
+      expect(login().pageStep, LogInStep.way);
 
       await s.dispatchAndWait(KeepAccessTokenAction('a b', 'x'));
       expect(login().accessAsked?.ask, AccessTokenAsk.invalid);
@@ -250,7 +251,8 @@ void main() {
 
       await s.dispatchAndWait(KeepAccessTokenAction('id', 'good'));
       expect(login().accessAsked, isNull);
-      expect(login().fieldState, FieldState.answered);
+      expect(login().broker.reach, BrokerReach.answered);
+      expect(login().pageStep, LogInStep.signIn);
     });
 
     test('a log-in that Access stopped asks too, and its alert goes with a '

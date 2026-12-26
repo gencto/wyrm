@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../alerts/unlock_notice.dart';
-import '../alerts/unreachable_alert.dart';
 import '../buttons/log_in_button.dart';
 import '../buttons/sso_button.dart';
 import '../buttons/unlock_button.dart';
@@ -27,9 +26,7 @@ final class UnlockAccountVm extends Equatable {
     required this.initials,
     required this.user,
     required this.role,
-    required this.host,
     required this.last,
-    this.tone = Tone.good,
   });
 
   /// Two letters of the user.
@@ -39,15 +36,11 @@ final class UnlockAccountVm extends Equatable {
   /// `· engineer on plant`, or empty before the role is known.
   final String role;
 
-  /// `plant.local:8446 + standby`, in mono with the probe's dot.
-  final String host;
-  final Tone tone;
-
   /// `Touch ID · 2 h ago`, `password`.
   final String last;
 
   @override
-  List<Object?> get props => [initials, user, role, host, last, tone];
+  List<Object?> get props => [initials, user, role, last];
 }
 
 /// The log-in page while a device key is in play (boards `Unlock`,
@@ -144,6 +137,7 @@ final class UnlockPanelVm extends Equatable {
 class UnlockPanel extends StatefulWidget {
   const UnlockPanel({
     required this.vm,
+    required this.broker,
     required this.passwordField,
     required this.onUnlock,
     required this.onLogIn,
@@ -153,13 +147,13 @@ class UnlockPanel extends StatefulWidget {
     this.reEnableField,
     this.busy = false,
     this.wrong = false,
-    this.unreachable,
-    this.onRetry,
-    this.onUseStandby,
     super.key,
   });
 
   final UnlockPanelVm vm;
+
+  /// The card of the broker the key is for, over the account.
+  final Widget broker;
   final FieldVm<String?> passwordField;
   final FieldVm<bool>? reEnableField;
 
@@ -177,9 +171,6 @@ class UnlockPanel extends StatefulWidget {
 
   /// The gateway refused the password.
   final bool wrong;
-  final UnreachableAlertVm? unreachable;
-  final VoidCallback? onRetry;
-  final VoidCallback? onUseStandby;
 
   @override
   State<UnlockPanel> createState() => _UnlockPanelState();
@@ -229,14 +220,7 @@ class _UnlockPanelState extends State<UnlockPanel> {
             ],
           ),
         ),
-        if (widget.unreachable case final alert?)
-          Rise(
-            child: UnreachableAlert(
-              vm: alert,
-              onRetry: widget.onRetry ?? () {},
-              onStandby: widget.onUseStandby,
-            ),
-          ),
+        Rise(order: 1, child: widget.broker),
         if (vm.notice case final n?) Rise(child: UnlockNotice(vm: n)),
         Rise(order: 1, child: _AccountCard(vm: vm.account)),
         if (vm.sso case final sso?)
@@ -408,11 +392,6 @@ class _AccountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final dot = switch (vm.tone) {
-      .good => c.good,
-      .bad => c.bad,
-      _ => c.muted,
-    };
     return Container(
       padding: Insets.accountCard,
       decoration: BoxDecoration(
@@ -441,9 +420,9 @@ class _AccountCard extends StatelessWidget {
             ),
           ),
           // The last-used line stands at the right while it fits beside the
-          // name and the host; a longer one (`Touch ID · now · via
-          // Microsoft Entra ID`) goes under them. Which account and which
-          // gateway the key opens is never cut: both wrap.
+          // name; a longer one (`Touch ID · now · via Microsoft Entra ID`)
+          // goes under it. Which account the key opens is never cut: it
+          // wraps.
           Expanded(
             child: Wrap(
               alignment: .spaceBetween,
@@ -451,55 +430,25 @@ class _AccountCard extends StatelessWidget {
               spacing: AppSpacing.md,
               runSpacing: AppSpacing.xs,
               children: [
-                Column(
-                  crossAxisAlignment: .start,
-                  spacing: 3,
-                  children: [
-                    Text.rich(
-                      TextSpan(
-                        text: vm.user,
-                        style: TextStyle(
-                          fontSize: FontSizes.lead,
-                          fontWeight: .w600,
-                          color: c.text1,
-                        ),
-                        children: [
-                          if (vm.role.isNotEmpty)
-                            TextSpan(
-                              text: ' ${vm.role}',
-                              style: TextStyle(
-                                fontWeight: .w400,
-                                color: c.text3,
-                              ),
-                            ),
-                        ],
-                      ),
+                Text.rich(
+                  TextSpan(
+                    text: vm.user,
+                    style: TextStyle(
+                      fontSize: FontSizes.lead,
+                      fontWeight: .w600,
+                      color: c.text1,
                     ),
-                    Row(
-                      mainAxisSize: .min,
-                      spacing: 6,
-                      children: [
-                        Container(
-                          width: AppSizes.dot,
-                          height: AppSizes.dot,
-                          decoration: BoxDecoration(
-                            color: dot,
-                            shape: BoxShape.circle,
+                    children: [
+                      if (vm.role.isNotEmpty)
+                        TextSpan(
+                          text: ' ${vm.role}',
+                          style: TextStyle(
+                            fontWeight: .w400,
+                            color: c.text3,
                           ),
                         ),
-                        Flexible(
-                          child: Text(
-                            vm.host,
-                            style: TextStyle(
-                              fontFamily: AppFonts.mono,
-                              fontSize: FontSizes.sm,
-                              color: c.text4,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 Text(
                   vm.last,

@@ -203,7 +203,10 @@ enum ButtonSize {
   toolbar(40),
 
   /// A commit button, 44.
-  commit(44);
+  commit(44),
+
+  /// Beside a boxed field, as high as its box.
+  field(AppSizes.fieldButton);
 
   const ButtonSize(this.height);
 

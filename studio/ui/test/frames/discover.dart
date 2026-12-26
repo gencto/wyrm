@@ -2,10 +2,11 @@ import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/alerts/trust_card.dart';
 import 'package:ui/buttons/found_gateway_row.dart';
+import 'package:ui/containers/broker_card.dart';
 import 'package:ui/containers/discover_panel.dart';
-import 'package:ui/models/gateway_note.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
+import 'package:ui/pages/log_in_data.dart';
 import 'package:ui/pages/log_in_page.dart';
 
 // The data of boards *Discover*, *DiscoverScan*, *DiscoverTrust* and
@@ -15,6 +16,14 @@ import 'package:ui/pages/log_in_page.dart';
 void _none(Object? _) {}
 
 FieldVm<String?> _field(String? v) => FieldVm(value: v, onChanged: _none);
+
+const _plant = BrokerVm(
+  id: 'https://plant.local:8446',
+  name: 'plant',
+  detail: 'plant.local:8446 · answered in 12 ms',
+  tone: Tone.good,
+  current: true,
+);
 
 const _wifi = 'Wi-Fi “Plant-OT”';
 
@@ -61,13 +70,26 @@ List<FoundGatewayRowVm> _rows() => [
   ),
 ];
 
-/// One frame of the *Find on this network* boards; [stage] as the board's
+/// The list of brokers with those found on the network, and the check of
+/// one picked; [stage] as the board's
 /// `stage` prop: `found`, `scan`, `trust`, `none`.
 Widget discover(String stage) {
   final trust = stage == 'trust';
   final none = stage == 'none';
   final rows = _rows();
   return LogInPage(
+    stage: trust ? LogInStage.way : LogInStage.broker,
+    broker: trust
+        ? const BrokerVm(
+            id: 'https://lab-bench.local:8446',
+            name: 'lab',
+            detail: 'lab-bench.local:8446 · certificate not checked yet',
+            tone: Tone.warn,
+          )
+        : _plant,
+    brokers: [if (!trust && !none) _plant],
+    onGateway: _none,
+    onChange: () {},
     gateway: _field(
       trust
           ? 'https://lab-bench.local:8446'
@@ -82,18 +104,7 @@ Widget discover(String stage) {
     onPressedLogIn: () {},
     version: 'Studio 1.0 · English',
     standby: _field(null),
-    gatewayTone: trust
-        ? Tone.warn
-        : none
-        ? Tone.neutral
-        : Tone.good,
-    gatewayNote: trust
-        ? const GatewayNote.picked('lab')
-        : none
-        ? const GatewayNote.typeOrFind()
-        : const GatewayNote.answered('plant', 12),
     remember: const FieldVm<bool>(value: true, onChanged: _none),
-    onFind: () {},
     discover: trust
         ? null
         : DiscoverPanelVm(

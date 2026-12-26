@@ -83,7 +83,7 @@ void main() {
     await tester.pump();
 
     final password = tester.widget<EditableText>(
-      find.byType(EditableText).at(2),
+      find.byType(EditableText).at(1),
     );
     expect(password.focusNode.hasFocus, isTrue);
   });
@@ -95,7 +95,15 @@ void main() {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      for (final stage in ['idle', 'signing', 'unreachable', 'welcome']) {
+      for (final stage in [
+        'broker',
+        'checking',
+        'access',
+        'unreachable',
+        'idle',
+        'signing',
+        'welcome',
+      ]) {
         await tester.pumpWidget(frame(login(stage: stage)));
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull, reason: stage);

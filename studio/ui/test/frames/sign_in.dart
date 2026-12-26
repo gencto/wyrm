@@ -1,8 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/indicators/app_icon.dart';
-import 'package:ui/models/gateway_note.dart';
-import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/log_in_data.dart';
 import 'package:ui/pages/log_in_screen.dart';
@@ -90,10 +88,20 @@ Widget signIn({
   SignInTaps? taps,
   UnlockData? unlock,
   OfferData? offer,
+  BrokerData broker = const BrokerData(
+    text: 'https://plant.corp.example:8446',
+    name: 'plant',
+    host: 'plant.corp.example:8446',
+    state: BrokerState.answered,
+    ms: 12,
+    current: true,
+  ),
 }) {
   final asked = stage == SignInStage.asked;
   return LogInScreen(
     vm: LogInScreenVm(
+      stage: LogInStage.signIn,
+      broker: broker,
       gateway: _field('https://plant.corp.example:8446'),
       user: _field(local || localOpen ? 'admin' : 'olena.k'),
       password: _field('correct-horse'),
@@ -102,8 +110,6 @@ Widget signIn({
       version: '1.0',
       fieldLabel: 'plant',
       standby: _field(null),
-      reach: Tone.good,
-      note: const GatewayNote.answered('plant', 12),
       wrong: wrong,
       tls: const TlsNote.certificate('plant'),
       signIn:
@@ -154,12 +160,11 @@ Widget signIn({
           : null,
     ),
     onLogIn: () => taps?.logIns++,
-    onGatewayLeave: () {},
-    onRecent: _none,
+    onGateway: _none,
+    onChange: () {},
     onLookAgain: () {},
     onPick: _none,
     onProbe: () {},
-    onCancelTrust: () {},
     onOfferUse: () {},
     onOfferNotNow: () {},
     onOfferDontAsk: () {},

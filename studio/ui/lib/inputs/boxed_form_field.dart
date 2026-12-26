@@ -34,7 +34,6 @@ class BoxedFormField extends StatefulWidget {
     this.autofillHints,
     this.textInputAction,
     this.onSubmitted,
-    this.onLeave,
     this.hint,
     this.border,
     this.beside,
@@ -65,9 +64,6 @@ class BoxedFormField extends StatefulWidget {
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onSubmitted;
 
-  /// The field lost the focus (the gateway is probed then).
-  final VoidCallback? onLeave;
-
   /// Shown in `text4` while the field is empty (`https://host:port`).
   final String? hint;
 
@@ -75,7 +71,7 @@ class BoxedFormField extends StatefulWidget {
   /// CA waits for its check); [alert] and an error still win.
   final Color? border;
 
-  /// Beside the box, 8 to its right and as high (`Find on this network`).
+  /// Beside the box, 8 to its right and as high (`Next` of an address).
   final Widget? beside;
 
   @override
@@ -98,18 +94,9 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
 
   @override
-  void initState() {
-    super.initState();
-    _focus.addListener(_onFocus);
-  }
-
-  @override
   void didUpdateWidget(BoxedFormField old) {
     super.didUpdateWidget(old);
-    if (old.focusNode != widget.focusNode) {
-      (old.focusNode ?? _ownFocus)?.removeListener(_onFocus);
-      _focus.addListener(_onFocus);
-    }
+    if (old.focusNode != widget.focusNode) {}
     final value = widget.vm.value ?? '';
     // From outside: a value that is not the text. While the field has the
     // focus, only a value that moved is: the text typed comes back as it is,
@@ -137,15 +124,8 @@ class _BoxedFormFieldState extends State<BoxedFormField> {
     }
   }
 
-  void _onFocus() {
-    if (!_focus.hasFocus) {
-      widget.onLeave?.call();
-    }
-  }
-
   @override
   void dispose() {
-    _focus.removeListener(_onFocus);
     _ownFocus?.dispose();
     _text.dispose();
     super.dispose();

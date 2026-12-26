@@ -72,7 +72,7 @@ final class DiscoverPanelVm extends Equatable {
   List<Object?> get props => [title, scanning, rows, none];
 }
 
-/// The panel under the gateway field while *Find on this network* is on: a
+/// The brokers found on this network, in the list of the log-in page: a
 /// card (radius 12, `line1`, `ground1`) with its header (the spinner, the
 /// title, `Look again`), then the rows as they answer, or the empty state.
 class DiscoverPanel extends StatelessWidget {

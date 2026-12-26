@@ -39,9 +39,9 @@ After a successful password login and before Welcome, once per gateway, user and
 ### Unlock (`Unlock`, `UnlockPrompt`, `UnlockWindows`)
 On start, when a device key exists for the last gateway and user, the form becomes:
 - `Welcome back` / `Unlock to open the tree of <site>.`;
-- the account card: initials 44, user · role, `host + standby` with a status dot from the probe, `<name> · <when>` at the right, or under them when it does not fit beside them; the name and the host wrap and are never cut (#269);
+- the broker's card with `Change` (`login.md` §3.2), then the account card: initials 44, user · role, `<name> · <when>` at the right, or under them when it does not fit beside them; the names and the host wrap and are never cut (#269);
 - the round button 104 with the platform icon, `Unlock with <name>`, `Or press Enter`;
-- links `Use the password` and `Another account or gateway`;
+- links `Use the password` and `Log in another way` (the full form of the same broker; `Change` picks another);
 - the footer `Key in <store> · added <date>`.
 
 The system prompt opens on the button, on Enter, and on its own once when the window gets focus, never in a loop. While the gateway checks, the ring spins and the note reads `Checking the key with <site>…`. Success goes to Welcome (§5 of `login.md`).
@@ -53,7 +53,7 @@ The system prompt opens on the button, on Enter, and on its own once when the wi
 | Fingerprints or faces changed | `sign` → `invalidated` | `UnlockChanged` | amber notice, password, `Turn <name> on again after I log in` (on); Studio deletes the key and the device record (`DELETE /api/devices/<id>` after the login) |
 | Removed by an admin / password changed / 30 days / devices off | `/api/device/login` → `device_removed` / `password_changed` / `password_due` / `devices_off` | `UnlockSignedOut` | coral notice with the reason's own words; re-enable offered except for `devices_off` |
 | No biometrics here | `isAvailable` → none | `UnlockLinux` | grey notice once, the password form as today |
-| Gateway unreachable | probe | `login.md` unreachable state | as today; the key is not tried |
+| Gateway unreachable | probe | `login.md` §3.2 | the way to the broker; the key is not tried |
 
 ## 3. Inside Studio
 - **Idle lock (`UnlockLock`).** Account › Security sets the lock delay: off / 5 / 15 / 30 min, capped by `idle_lock_max_min`. After it, the shell blurs (14 px, saturation 0.6) under a dimmer `rgba(14,17,19,0.72)`. Live value streams pause their drawing, not their subscriptions, and no values are in the semantics tree. A card offers `Unlock with <name>`, `Use the password` and `Log out`. *Review and apply* keeps its changes. **(proposed, #269)** An account of an OpenID Connect method (`/api/me` `source`) has no password here: the card offers `Continue with <method>` in its place (`Sign in with <method> instead` beside the key). It is a browser sign-in with `purpose: confirm`; the gateway accepts it only for the session's own account, and the lock opens on the same session (golden `unlock_lock_oidc`).
@@ -67,7 +67,7 @@ The system prompt opens on the button, on Enter, and on its own once when the wi
 - **Access › Users.** For an admin, each user row gains a device count; the user drawer lists the devices with Remove.
 
 ## 4. Finding a gateway (`Discover*`)
-- The gateway field gets a button `Find on this network` (46 high, radar icon). It toggles a panel under the field, which takes the place of the recent chips while it is open.
+- The first step of the page (`login.md` §3.1) searches by itself while it is open: the panel is under *Your brokers*, above the address. (Until 2026-12-26 a button `Find on this network` beside the gateway field opened it.)
 - **Looking (`DiscoverScan`).** The panel title is `Looking on Wi-Fi "<ssid>" (<subnet>)…`, with the ssid when the OS gives it, else the interface. Rows appear as they answer; the browse lasts 8 s. `Look again` starts it over.
 - **Rows (`Discover`).** Each row has a dot, the site in bold, tags, the hosts in mono, a note and the time it was seen:
   - tag `used before` (teal) when the origin is in the recent list;
@@ -76,8 +76,8 @@ The system prompt opens on the button, on Enter, and on its own once when the wi
   - `new` (amber) for a CA not pinned or trusted by the OS;
   - `plain http` (coral, row disabled) and versions below `min_studio` (disabled, with the reason).
 
-  Picking a row fills the gateway field and the standby, and the status line says `<site> · picked from this network · standby filled in`. A pick that needs no trust closes the panel, then probes the gateway, so the full form (with the company sign-in methods of `/api/info`) shows the result; a row tagged `new` closes it only after `It matches`.
-- **Trust (`DiscoverTrust`).** For a row tagged `new`, an amber card replaces the panel: `First time on <site> · check its certificate`, one line on why, the code in a 4 × 2 grid of mono groups, and where to find it on the broker. `It matches · trust <site>` pins that CA for that origin in `storage`; `Cancel` goes back to the list. Until then the form below is dimmed (40 %) and the footer reads `TLS · <site> CA, not trusted yet`. The code shown is SHA-256 of the received `ca` DER (first 16 bytes), computed by Studio. `ca_fp` and the TXT `fp` come from a server not yet trusted, so they never decide trust: a row whose `ca_fp` or `fp` differs is refused. The pin is stored only after a second read under that CA alone (§7 items 2–3; security review of PR 86, M2).
+  Picking a row takes its gateway and its standby and goes on: the gateway is asked, and its ways to log in (with the company sign-in methods of `/api/info`) show; a row tagged `new` is asked only after `It matches`.
+- **Trust (`DiscoverTrust`).** For a row tagged `new`, the way to the broker (`login.md` §3.2) shows an amber card: `First time on <site> · check its certificate`, one line on why, the code in a 4 × 2 grid of mono groups, and where to find it on the broker. `It matches · trust <site>` pins that CA for that origin in `storage`; `Cancel` goes back to the list. Until then no way to log in shows and the footer reads `TLS · <site> CA, not trusted yet`. The code shown is SHA-256 of the received `ca` DER (first 16 bytes), computed by Studio. `ca_fp` and the TXT `fp` come from a server not yet trusted, so they never decide trust: a row whose `ca_fp` or `fp` differs is refused. The pin is stored only after a second read under that CA alone (§7 items 2–3; security review of PR 86, M2).
 - **Nothing (`DiscoverNone`).** `No gateway answered on Wi-Fi "<ssid>" in 8 s`, with four reasons:
   - multicast blocked;
   - no local-network permission, with `Open settings` (macOS, iOS);
@@ -140,12 +140,12 @@ The ADR and §4 left these open; the rule below is the one built (`business/lib/
     - IPv4 only. A block may hold at most 1 024 addresses (a /22); its network and broadcast addresses are left out;
     - 16 requests at a time, 1.5 s each. HTTPS comes first, then plain HTTP when the port does not speak TLS;
     - only addresses that answer become rows;
-    - the default port is the one in the gateway field, else 8446;
+    - the default port is the one of the address, else 8446;
     - the range and the port are checked as they are typed, and the line under them says what is wrong.
 12. **Scan a code is deferred.** No QR scanner is added this round: `mobile_scanner` brings ML Kit and a camera permission into every Android and iOS build, and the mobile builds do not ship yet. `parseGatewayCode('wyrm://host:port?fp=…')` exists and is tested. When a scanner lands, a scanned code fills the field, and the code computed from the fetched CA must equal `fp` before the pin is stored (no comparing by eye). Until then the card does not say *On a phone: scan the code*.
 13. **Open settings** opens *Privacy & Security › Local Network* on macOS and the app's settings on iOS (`url_launcher`). Other platforms show the reason without the link.
-14. **Layout.** While the panel or the card is open, the form is the boards' compact one: user and password side by side, *Remember* hidden, and the form panel 560 wide (content 460). *Find on this network* is also on the plain log-in page, beside the field, so the `Login*` goldens show it.
-15. **Browsing** lasts 8 s (`bonsoir`; on Android it takes the multicast lock). *Look again* starts over and drops late answers of the last search, and so does a range probe. Closing the panel stops the browse.
+14. **Layout.** The panel stands in the list of brokers and the card on the way to one (`login.md` §3, owner decision 2026-12-26); every step has the 560 wide panel (content 460).
+15. **Browsing** lasts 8 s (`bonsoir`; on Android it takes the multicast lock). *Look again* starts over and drops late answers of the last search, and so does a range probe. Picking a broker stops the browse.
 16. **Apple platforms refuse a TLS certificate** valid for more than 825 days that was issued after July 2019, even under a pin. Certificates made by `wyrmd` start in 1975 and pass. A gateway certificate made by hand must keep within 825 days, or Studio on macOS and iOS says `certificate is not trusted`.
 
 
@@ -156,8 +156,8 @@ The ADR and §2–§3 left these open; the rule below is the one built (`busines
 2. **The key's alias** is `wyrm-` and 32 hex digits of SHA-256 over `<origin>|<user>`, so the OS store does not name the gateway or the user. The device record is named `<host name> · Studio` (64 bytes at most), and its `platform` is `mac`, `windows`, `ios`, `android` or `linux`.
 3. **Offer once.** The offer shows after a password login when all of these hold: devices are on at the gateway, a strong biometric is here, Remember is on, there is no key yet, and the person has not seen it before for this gateway and user. `Not now` marks it seen. `Don't ask on this computer` also keeps `dontAsk` for that gateway and user. Account › Security can still turn the unlock on. With Remember off there is no offer, because a later start would not know the gateway and the user.
 4. **No biometric here** is said once per computer. It shows on the log-in page when a remembered user's gateway allows devices, or else as the offer's own form after the first password login (`Open Studio`). After that, the password form is as `login.md` has it.
-5. **The probe comes first.** Unlock probes the gateways of the field in order and signs only for the first that answers. With none answering, the page shows `login.md`'s unreachable alert above the account card, and the round button is off. A device session has no standby to fall back to: `WyrmGateway.loginWithDevice` keeps no password.
-6. **The auto-prompt** opens once per start of Studio, when the window has or gets the focus. `Use the password`, a cancel or `Another account or gateway` never brings it back. A press of the button or Enter always prompts.
+5. **The probe comes first.** Unlock probes the gateways of the field in order and signs only for the first that answers. With none answering, the page stays on the way to the broker (`login.md` §3.2). A device session has no standby to fall back to: `WyrmGateway.loginWithDevice` keeps no password.
+6. **The auto-prompt** opens once per start of Studio, when the window has or gets the focus. `Use the password`, a cancel or `Log in another way` never brings it back. A press of the button or Enter always prompts.
 7. **What each answer does:**
    - cancel, unavailable or a failure → `fallback`: the key is kept. The notice reads `<name> did not open the key`, or `<name> did not match 3 times` after a lockout;
    - `invalidated` → `changed`: the key is deleted at once, and the record is marked `stale`;

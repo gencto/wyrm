@@ -85,10 +85,16 @@ final class GatewayField {
 /// `host:port` of [uri], as the page writes a gateway's address.
 String hostPort(Uri uri) => '${uri.host}:${uri.port}';
 
-/// What the last probe of a gateway found.
-enum GatewayReach {
+/// What is known of a gateway before a log-in, as its dot shows it.
+enum BrokerReach {
   /// Not probed yet.
   unknown,
+
+  /// A picked row's CA waits for the person's check.
+  trustPending,
+
+  /// Cloudflare Access hides it: the page asks for a service token.
+  accessAsked,
 
   /// It answered.
   answered,
@@ -98,96 +104,81 @@ enum GatewayReach {
 }
 
 /// The reach of a probe kept in `login.probes` (milliseconds, -1 for no
-/// answer); [GatewayReach.unknown] for none.
-GatewayReach reachOf(int? ms) => switch (ms) {
-  null => GatewayReach.unknown,
-  -1 => GatewayReach.down,
-  _ => GatewayReach.answered,
+/// answer); [BrokerReach.unknown] for none. Cloudflare Access that
+/// answered in its place ([asked]) is no silence.
+BrokerReach reachOf(int? ms, {bool asked = false}) => switch (ms) {
+  null => BrokerReach.unknown,
+  _ when asked => BrokerReach.accessAsked,
+  -1 => BrokerReach.down,
+  _ => BrokerReach.answered,
 };
 
-/// The state of the field's gateway, as its dot shows it.
-enum FieldState {
-  /// A picked row's CA waits for the person's check.
-  trustPending,
-
-  /// Cloudflare Access hides it: the page asks for a service token.
-  accessAsked,
-
-  /// It did not answer.
-  down,
-
-  /// Not probed yet.
-  unknown,
-
-  /// It answered.
-  answered,
+/// The probe that speaks for a broker of [gateways]: of the first that
+/// answered, since that one is logged in to; without one, the main's.
+int? probeOf(List<GatewayAddress> gateways, IMap<String, int> probes) {
+  final found = [for (final g in gateways) probes[g.origin]];
+  return found.where((ms) => ms != null && ms >= 0).firstOrNull ??
+      found.firstOrNull;
 }
 
-/// The status line under the gateway field (login.md §3.2).
-sealed class FieldNote {
-  const FieldNote();
-}
-
-/// `<label> · answered in <ms> ms`.
-final class FieldAnswered extends FieldNote {
-  const FieldAnswered(this.label, this.ms);
-  final String label;
-  final int ms;
-}
-
-/// `No answer from <label>`.
-final class FieldNoAnswer extends FieldNote {
-  const FieldNoAnswer(this.label);
-  final String label;
-}
-
-/// `<site> · picked from this network` (with its standby filled in).
-final class FieldPicked extends FieldNote {
-  const FieldPicked(this.site, {required this.withStandby});
-  final String site;
-  final bool withStandby;
-}
-
-/// The field is empty: type an address or find one.
-final class FieldEmpty extends FieldNote {
-  const FieldEmpty();
-}
-
-/// A recent gateway as its chip shows it.
-final class RecentGateway {
-  const RecentGateway({
+/// A broker as the log-in page shows it: a row of the person's own, and the
+/// card of the one picked.
+final class BrokerLine {
+  const BrokerLine({
     required this.text,
     required this.label,
+    required this.host,
+    required this.withStandby,
     required this.reach,
+    required this.ms,
     required this.current,
   });
 
-  /// The field's text the chip puts back.
+  /// The field's text that names it: its gateway and its standby.
   final String text;
 
-  /// Its label among the others (`gatewayLabel`).
+  /// Its site when it was found on the network, else its label among the
+  /// others (`gatewayLabel`).
   final String label;
-  final GatewayReach reach;
+
+  /// `host:port` of its main gateway.
+  final String host;
+  final bool withStandby;
+  final BrokerReach reach;
+
+  /// How long its last answer took, in milliseconds; null without one.
+  final int? ms;
 
   /// The field holds it.
   final bool current;
 }
 
-/// The recent gateways of [recent] as chips: [labels] by origin, [probes]
-/// by origin, and the [field]'s text to mark the current one.
-List<RecentGateway> recentGatewaysOf(
-  IList<String> recent,
-  IMap<String, String> labels,
-  IMap<String, int> probes,
-  String field,
-) => [
+/// The brokers of [recent] as rows: [labels], [probes] and [asks] (of
+/// Cloudflare Access) by origin, and the [field]'s text to mark the
+/// current one.
+List<BrokerLine> brokersOf(
+  IList<String> recent, {
+  required IMap<String, String> labels,
+  required IMap<String, int> probes,
+  required IMap<String, AccessTokenAsk> asks,
+  required String? field,
+}) => [
   for (final r in recent)
-    if (parseGateways(r).firstOrNull case final u?)
-      RecentGateway(
+    if (parseGateways(r) case [final u, ...final others])
+      BrokerLine(
         text: r,
         label: labels[u.origin] ?? shortHost(u.uri),
-        reach: reachOf(probes[u.origin]),
-        current: r == field.trim(),
+        host: hostPort(u.uri),
+        withStandby: others.isNotEmpty,
+        reach: switch (probeOf([u, ...others], probes)) {
+          final ms? when ms >= 0 => BrokerReach.answered,
+          final ms => reachOf(ms, asked: asks.containsKey(u.origin)),
+        },
+        ms: switch (probeOf([u, ...others], probes)) {
+          final ms? when ms >= 0 => ms,
+          _ => null,
+        },
+        current: r == field?.trim(),
       ),
 ];
 

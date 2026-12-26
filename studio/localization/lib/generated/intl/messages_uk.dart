@@ -676,1221 +676,1212 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m283(n) =>
       "${n} не записано: ваші права не були відомі (агент перезапустився, або запит їх не мав).";
 
-  static String m284(host, ms) => "${host} · відповів за ${ms} мс";
+  static String m284(ms) => "відповів за ${ms} мс";
 
-  static String m285(host) => "Немає відповіді від ${host}";
+  static String m285(key) => "Перейти до ${key}";
 
-  static String m286(key) => "Перейти до ${key}";
+  static String m286(id) => "Доступ для ${id}";
 
-  static String m287(id) => "Доступ для ${id}";
-
-  static String m288(site) =>
+  static String m287(site) =>
       "Вузол під wy/${site}/downstream, dataflows або storage. Пишіть ${site} як є: брокер підставить власну назву.";
 
-  static String m289(node) => "Розкажіть, що знаєте про ${node}…";
+  static String m288(node) => "Розкажіть, що знаєте про ${node}…";
 
-  static String m290(days) => "сирі дані ${days} д";
+  static String m289(days) => "сирі дані ${days} д";
 
-  static String m291(n) => "${n} рядів";
+  static String m290(n) => "${n} рядів";
 
-  static String m292(size) => "Історик ${size}";
+  static String m291(size) => "Історик ${size}";
 
-  static String m293(id) => "Історія параметрів ${id}";
+  static String m292(id) => "Історія параметрів ${id}";
 
-  static String m294(status) =>
+  static String m293(status) =>
       "Не вдалося прочитати історію: ${status}. Подробиці в «Проблемах».";
 
-  static String m295(main, standby) => "${main} · резерв ${standby}";
+  static String m294(main, standby) => "${main} · резерв ${standby}";
 
-  static String m296(n) =>
+  static String m295(n) =>
       "${Intl.plural(n, one: '${n} вхід', few: '${n} входи', other: '${n} входів')}";
 
-  static String m297(name) =>
+  static String m296(name) =>
       "${name} ще нічого не читає. Надайте йому читання на вузли, значення яких ідуть угору.";
 
-  static String m298(name, broker) => "${name} встановлено на ${broker}.";
+  static String m297(name, broker) => "${name} встановлено на ${broker}.";
 
-  static String m299(n) =>
+  static String m298(n) =>
       "${Intl.plural(n, zero: 'у цьому флоу немає екземплярів', one: '${n} екземпляр у цьому флоу', few: '${n} екземпляри в цьому флоу', other: '${n} екземплярів у цьому флоу')} · зміна тут змінює всі";
 
-  static String m300(count) => "Скопійовано ключів: ${count}";
+  static String m299(count) => "Скопійовано ключів: ${count}";
 
-  static String m301(lag) => "відставання ${lag}";
+  static String m300(lag) => "відставання ${lag}";
 
-  static String m302(time) => "останнє читання ${time}";
+  static String m301(time) => "останнє читання ${time}";
 
-  static String m303(n) =>
+  static String m302(n) =>
       "${Intl.plural(n, one: 'уже ${n} лінк', few: 'уже ${n} лінки', other: 'уже ${n} лінків')}";
 
-  static String m304(n) =>
+  static String m303(n) =>
       "${Intl.plural(n, one: '${n} лінк', few: '${n} лінки', other: '${n} лінків')}";
 
-  static String m305(site) =>
+  static String m304(site) =>
       "Запускає і стежить ${site}: вбудовані драйвери і встановлені пакети. Їх можна зупинити, змінити, оновити й видалити.";
 
-  static String m306(site) => "Лінки на ${site}";
+  static String m305(site) => "Лінки на ${site}";
 
-  static String m307(first, last) => "${first} і ${last}";
+  static String m306(first, last) => "${first} і ${last}";
 
-  static String m308(status) =>
+  static String m307(status) =>
       "Не вдалося прочитати список дочірніх вузлів: ${status}. Подробиці в «Проблемах».";
 
-  static String m309(first, last) => "${first} або ${last}";
+  static String m308(first, last) => "${first} або ${last}";
 
-  static String m310(n) =>
+  static String m309(n) =>
       "${Intl.plural(n, one: '${n} зміна чекає в «Переглянути і застосувати»; її збережено.', few: '${n} зміни чекають у «Переглянути і застосувати»; їх збережено.', other: '${n} змін чекають у «Переглянути і застосувати»; їх збережено.')}";
 
-  static String m311(reason) => "Шлюз відмовив: ${reason}.";
+  static String m310(reason) => "Шлюз відмовив: ${reason}.";
 
-  static String m312(label) => "Відкриваємо сторінку входу ${label}…";
+  static String m311(label) => "Відкриваємо сторінку входу ${label}…";
 
-  static String m313(label) =>
+  static String m312(label) =>
       "Завершіть вхід через ${label} у браузері. Studio розблокується, коли браузер повернеться.";
 
-  static String m314(user, site, min) =>
+  static String m313(user, site, min) =>
       "${user} на ${site} · заблоковано після ${min} хв без дій. Значення і дерево приховано; лінки, потоки і сесія працюють далі.";
 
-  static String m315(id) => "Журнал ${id}";
+  static String m314(id) => "Журнал ${id}";
 
-  static String m316(name) => "${name} (спосіб, якого ця Studio не знає)";
+  static String m315(name) => "${name} (спосіб, якого ця Studio не знає)";
 
-  static String m317(n) =>
+  static String m316(n) =>
       "${Intl.plural(n, one: 'його вживає ${n} екземпляр', few: 'його вживають ${n} екземпляри', other: 'його вживають ${n} екземплярів')}";
 
-  static String m318(n) => "бібліотека v${n}";
+  static String m317(n) => "бібліотека v${n}";
 
-  static String m319(n) => "вжито: ${n}";
+  static String m318(n) => "вжито: ${n}";
 
-  static String m320(n) => "v${n}";
+  static String m319(n) => "v${n}";
 
-  static String m321(address) =>
+  static String m320(address) =>
       "Для команди вище. Для Claude Desktop відкрий там Settings › Extensions › WYRM і впиши ${address} та цей токен у два поля Studio.";
 
-  static String m322(ago) => "Востаннє ${ago}";
+  static String m321(ago) => "Востаннє ${ago}";
 
-  static String m323(count) =>
+  static String m322(count) =>
       "Щонайбільше ${count} клієнтів. Вилучи одного, щоб додати іншого.";
 
-  static String m324(port) => "Порт ${port} зайнятий, використано інший.";
+  static String m323(port) => "Порт ${port} зайнятий, використано інший.";
 
-  static String m325(name) =>
+  static String m324(name) =>
       "${name} одразу перестане працювати, а його токен більше не діятиме.";
 
-  static String m326(name, setting) =>
+  static String m325(name, setting) =>
       "${name} змінює налаштування: ${setting}";
 
-  static String m327(kind, count) => "${kind} · дій: ${count}";
+  static String m326(kind, count) => "${kind} · дій: ${count}";
 
-  static String m328(status) =>
+  static String m327(status) =>
       "Не вдалося прочитати опис: ${status}. Подробиці в «Проблемах».";
 
-  static String m329(n) =>
+  static String m328(n) =>
       "${Intl.plural(n, zero: 'Скласти план', one: 'Скласти план для ${n} пристрою', few: 'Скласти план для ${n} пристроїв', other: 'Скласти план для ${n} пристроїв')}";
 
-  static String m330(count) =>
+  static String m329(count) =>
       "${Intl.plural(count, one: '… ще ${count} байт', few: '… ще ${count} байти', other: '… ще ${count} байтів')}";
 
-  static String m331(count) =>
+  static String m330(count) =>
       "${Intl.plural(count, one: 'ще ${count} рядок', few: 'ще ${count} рядки', other: 'ще ${count} рядків')}";
 
-  static String m332(level, section) => "потрібен ${level} на ${section}";
+  static String m331(level, section) => "потрібен ${level} на ${section}";
 
-  static String m333(user, site) => "Що досягають ролі ${user} на ${site}";
+  static String m332(user, site) => "Що досягають ролі ${user} на ${site}";
 
-  static String m334(count) => "Вибрано: ${count}";
+  static String m333(count) => "Вибрано: ${count}";
 
-  static String m335(level, path) => "потрібен рівень ${level} на ${path}";
+  static String m334(level, path) => "потрібен рівень ${level} на ${path}";
 
-  static String m336(level, have) => "Потрібно ${level} · у вас ${have}";
+  static String m335(level, have) => "Потрібно ${level} · у вас ${have}";
 
-  static String m337(level) => "Потрібно ${level} · у вас є";
+  static String m336(level) => "Потрібно ${level} · у вас є";
 
-  static String m338(action) => "Цей вузол не має дії ${action}.";
+  static String m337(action) => "Цей вузол не має дії ${action}.";
 
-  static String m339(param) => "Драйвер не має параметра ${param}.";
+  static String m338(param) => "Драйвер не має параметра ${param}.";
 
-  static String m340(time) => "✓ Запит надіслано о ${time}";
+  static String m339(time) => "✓ Запит надіслано о ${time}";
 
-  static String m341(site) =>
+  static String m340(site) =>
       "Адміністратори ${site} бачать його в Доступ › Вхід › Запити. Залиште це вікно відкритим: Studio впустить вас, щойно буде надано роль, або повідомить про відмову.";
 
-  static String m342(admin) => "Відхилив ${admin}";
+  static String m341(admin) => "Відхилив ${admin}";
 
-  static String m343(site) =>
+  static String m342(site) =>
       "Адміністратори ${site} не надали вам ролі. Запитайте когось із них чому, потім вийдіть.";
 
-  static String m344(groups) => "групи: ${groups}";
+  static String m343(groups) => "групи: ${groups}";
 
-  static String m345(site) =>
+  static String m344(site) =>
       "${site} не відповів кілька разів поспіль. Попросіть ще раз, щоб чекати далі; ваш запит залишається в адміністраторів.";
 
-  static String m346(site) =>
+  static String m345(site) =>
       "Можете попросити адміністраторів ${site} ще раз.";
 
-  static String m347(time) => "Запит надіслано ${time}, відповіді немає 7 днів";
+  static String m346(time) => "Запит надіслано ${time}, відповіді немає 7 днів";
 
-  static String m348(method) => "вхід через ${method}";
+  static String m347(method) => "вхід через ${method}";
 
-  static String m349(method, site) =>
+  static String m348(method, site) =>
       "${method} знає вас, але жодна з ваших груп не відповідає ролі на цьому шлюзі, і ніхто не додав її для вас. Зверніться до адміністраторів ${site}; роль обирають вони.";
 
-  static String m350(site) =>
+  static String m349(site) =>
       "Цей обліковий запис не має ролі на цьому шлюзі. Зверніться до адміністраторів ${site}; роль обирають вони.";
 
-  static String m351(site) => "Ви ще не маєте ролі на ${site}";
+  static String m350(site) => "Ви ще не маєте ролі на ${site}";
 
-  static String m352(site) =>
+  static String m351(site) =>
       "До того часу на ${site} для вас нічого не відкрито.";
 
-  static String m353(site) => "немає: ${site} — вершина";
+  static String m352(site) => "немає: ${site} — вершина";
 
-  static String m354(site) => "підписано CA сайту ${site} (відомий)";
+  static String m353(site) => "підписано CA сайту ${site} (відомий)";
 
-  static String m355(site) => "сертифікат CA сайту ${site}, закріплено";
+  static String m354(site) => "сертифікат CA сайту ${site}, закріплено";
 
-  static String m356(version) => "wyrmd ${version}";
+  static String m355(version) => "wyrmd ${version}";
 
-  static String m357(name) => "Відкрити історію ${name}";
+  static String m356(name) => "Відкрити історію ${name}";
 
-  static String m358(site) => "Дерево покаже wy/${site}.";
+  static String m357(site) => "Дерево покаже wy/${site}.";
 
-  static String m359(node) => "Відкрити ${node} в Explorer";
+  static String m358(node) => "Відкрити ${node} в Explorer";
 
-  static String m360(id) => "Відкрити tasks/${id}";
+  static String m359(id) => "Відкрити tasks/${id}";
 
-  static String m361(site) => "Відкриваємо дерево сайту ${site}…";
+  static String m360(site) => "Відкриваємо дерево сайту ${site}…";
 
-  static String m362(level, path) => "${level} на ${path}";
+  static String m361(level, path) => "${level} на ${path}";
 
-  static String m363(action, name) => "Виконати «${action}» для ${name}?";
+  static String m362(action, name) => "Виконати «${action}» для ${name}?";
 
-  static String m364(time) => "надіслано ${time}";
+  static String m363(time) => "надіслано ${time}";
 
-  static String m365(count) => "Напрямки · ${count}";
+  static String m364(count) => "Напрямки · ${count}";
 
-  static String m366(count) => "${count} чекає";
+  static String m365(count) => "${count} чекає";
 
-  static String m367(name) => "пакет ${name}";
+  static String m366(name) => "пакет ${name}";
 
-  static String m368(files, inBrowser) =>
+  static String m367(files, inBrowser) =>
       "${files} — це код, який написала модель. Studio зберігає власну копію, і ніхто не змінить її потім без нової чернетки. У Studio на комп\'ютері сторінка не має мережі. ${inBrowser}";
 
-  static String m369(files, inBrowser) =>
+  static String m368(files, inBrowser) =>
       "${files} — це код. Studio зберігає власну копію, і ніхто не змінить її потім без нового імпорту або чернетки. У Studio на комп\'ютері сторінка не має мережі. ${inBrowser}";
 
-  static String m370(count) => "і ще ${count}";
+  static String m369(count) => "і ще ${count}";
 
-  static String m371(n) =>
+  static String m370(n) =>
       "${Intl.plural(n, one: '${n} випадок', few: '${n} випадки', other: '${n} випадків')}";
 
-  static String m372(n) =>
+  static String m371(n) =>
       "${Intl.plural(n, zero: 'без параметрів', one: '${n} параметр', few: '${n} параметри', other: '${n} параметрів')}";
 
-  static String m373(rev) => "Параметри (ревізія ${rev}, JSON)";
+  static String m372(rev) => "Параметри (ревізія ${rev}, JSON)";
 
-  static String m374(detail) => "Це не JSON: ${detail}";
+  static String m373(detail) => "Це не JSON: ${detail}";
 
-  static String m375(n) =>
+  static String m374(n) =>
       "Додано ${n} ключів, найбільше для одного запиту. Спершу приберіть один.";
 
-  static String m376(site) =>
+  static String m375(site) =>
       "Додайте вузол ${site} як @-чип: фільтруйте або введіть його ключ";
 
-  static String m377(key) => "${key} поза тим, що агент може читати";
+  static String m376(key) => "${key} поза тим, що агент може читати";
 
-  static String m378(key) => "Додати ${key}";
+  static String m377(key) => "Додати ${key}";
 
-  static String m379(site) => "${site} · вибрано в цій мережі";
-
-  static String m380(site) =>
-      "${site} · вибрано в цій мережі · резерв заповнено";
-
-  static String m381(now, atRun) =>
+  static String m378(now, atRun) =>
       "чекає на схвалення · перевірено зараз: ${now}, під час виконання: ${atRun}";
 
-  static String m382(n) => "потребує кроку ${n}";
+  static String m379(n) => "потребує кроку ${n}";
 
-  static String m383(path) =>
+  static String m380(path) =>
       "Збережено ${path}. Запустіть його через wyrm-agent run.";
 
-  static String m384(steps) =>
+  static String m381(steps) =>
       "Секретних аргументів у файлі немає: ${steps}. Додайте їх перед запуском.";
 
-  static String m385(n, names) => "крок ${n}: ${names}";
+  static String m382(n, names) => "крок ${n}: ${names}";
 
-  static String m386(s) => "${s} с";
+  static String m383(s) => "${s} с";
 
-  static String m387(n) =>
+  static String m384(n) =>
       "${Intl.plural(n, one: 'План · ${n} крок', few: 'План · ${n} кроки', many: 'План · ${n} кроків', other: 'План · ${n} кроку')}";
 
-  static String m388(s) => "тайм-аут ${s} с";
+  static String m385(s) => "тайм-аут ${s} с";
 
-  static String m389(n) =>
+  static String m386(n) =>
       "${Intl.plural(n, one: '${n} точка', few: '${n} точки', other: '${n} точок')}";
 
-  static String m390(n) =>
+  static String m387(n) =>
       "${Intl.plural(n, one: '${n} порт', few: '${n} порти', other: '${n} портів')}";
 
-  static String m391(step) => "${step} · пізніше";
+  static String m388(step) => "${step} · пізніше";
 
-  static String m392(site) => "Читання дерева сайту ${site}";
+  static String m389(site) => "Читання дерева сайту ${site}";
 
-  static String m393(message) => "Чернетка не запускається: ${message}";
+  static String m390(message) => "Чернетка не запускається: ${message}";
 
-  static String m394(reason) =>
+  static String m391(reason) =>
       "Недоступно: /api/info не відповів (${reason}).";
 
-  static String m395(version) =>
+  static String m392(version) =>
       "Недоступно: цьому gateway потрібна Studio ${version} або новіша.";
 
-  static String m396(count) =>
+  static String m393(count) =>
       "${Intl.plural(count, one: '${count} проблема', few: '${count} проблеми', many: '${count} проблем', other: '${count} проблеми')}";
 
-  static String m397(base) => "змінює версію ${base}";
+  static String m394(base) => "змінює версію ${base}";
 
-  static String m398(n) =>
+  static String m395(n) =>
       "${Intl.plural(n, one: 'Керує 1 ціллю; ви підписуєте її', few: 'Керує ${n} цілями; ви підписуєте кожну', other: 'Керує ${n} цілями; ви підписуєте кожну')}";
 
-  static String m399(flow) => "${flow} змінився після пропозиції";
+  static String m396(flow) => "${flow} змінився після пропозиції";
 
-  static String m400(base, version) =>
+  static String m397(base, version) =>
       "змінює версію ${base}: повертає версію ${version}";
 
-  static String m401(n) =>
+  static String m398(n) =>
       "${Intl.plural(n, one: 'Читає 1 ключ', few: 'Читає ${n} ключі', other: 'Читає ${n} ключів')}";
 
-  static String m402(field) =>
+  static String m399(field) =>
       "Редактор потоків не може показати це визначення: ${field}";
 
-  static String m403(flow) =>
+  static String m400(flow) =>
       "Редактор потоків тримає нерозгорнуті зміни ${flow}. Спочатку розгорніть або скасуйте їх.";
 
-  static String m404(name) => "${name} встановлено";
+  static String m401(name) => "${name} встановлено";
 
-  static String m405(name) => "Встановлення ${name}…";
+  static String m402(name) => "Встановлення ${name}…";
 
-  static String m406(sites) => "досягає ${sites}";
+  static String m403(sites) => "досягає ${sites}";
 
-  static String m407(status) =>
+  static String m404(status) =>
       "Не вдалося прочитати значення: ${status}. Подробиці в «Проблемах».";
 
-  static String m408(site) => "Записані точки, які ви можете читати на ${site}";
+  static String m405(site) => "Записані точки, які ви можете читати на ${site}";
 
-  static String m409(n) => "Записані точки · ${n}";
+  static String m406(n) => "Записані точки · ${n}";
 
-  static String m410(field) =>
+  static String m407(field) =>
       "Цей брокер не може прив\'язати ${field} (його рушій флоу старший за ADR 0040)";
 
-  static String m411(field) => "${field} не має входу: введіть значення";
+  static String m408(field) => "${field} не має входу: введіть значення";
 
-  static String m412(from, to) => "${from} не підходить до ${to}";
+  static String m409(from, to) => "${from} не підходить до ${to}";
 
-  static String m413(cn) => "Відхилити ${cn}?";
+  static String m410(cn) => "Відхилити ${cn}?";
 
-  static String m414(n) =>
+  static String m411(n) =>
       "${Intl.plural(n, one: 'ретранслює ${n} сайт', few: 'ретранслює ${n} сайти', other: 'ретранслює ${n} сайтів')}";
 
-  static String m415(id) => "Видалити ${id}?";
+  static String m412(id) => "Видалити ${id}?";
 
-  static String m416(name) => "Видалити ${name}?";
+  static String m413(name) => "Видалити ${name}?";
 
-  static String m417(id) =>
+  static String m414(id) =>
       "Цей план замінило завдання tasks/${id}, і його не можна схвалити. Схваліть план того завдання.";
 
-  static String m418(action) => "Результат · ${action}";
+  static String m415(action) => "Результат · ${action}";
 
-  static String m419(what) => "повертає ${what}";
+  static String m416(what) => "повертає ${what}";
 
-  static String m420(audit) =>
+  static String m417(audit) =>
       "Кожен запис перевіряє лінк і фіксує в ${audit}. Значення зʼявляється лише після зворотного читання.";
 
-  static String m421(rev) => "Ревізія ${rev}";
+  static String m418(rev) => "Ревізія ${rev}";
 
-  static String m422(rev) => "Ревізія ${rev} · діє";
+  static String m419(rev) => "Ревізія ${rev} · діє";
 
-  static String m423(n) => "${n} MiB";
+  static String m420(n) => "${n} MiB";
 
-  static String m424(n) => "${n} мс";
+  static String m421(n) => "${n} мс";
 
-  static String m425(path) => "на ${path}";
+  static String m422(path) => "на ${path}";
 
-  static String m426(site, user, role, level) =>
+  static String m423(site, user, role, level) =>
       "Сайт ${site} · застосовується з вашими правами: ${user}, ${role} (${level})";
 
-  static String m427(role, site) => "${role} на ${site}";
+  static String m424(role, site) => "${role} на ${site}";
 
-  static String m428(rev) => "Повернути ревізію ${rev}?";
+  static String m425(rev) => "Повернути ревізію ${rev}?";
 
-  static String m429(count) => "з ${count}";
+  static String m426(count) => "з ${count}";
 
-  static String m430(n) =>
+  static String m427(n) =>
       "${Intl.plural(n, one: '${n} рядок', few: '${n} рядки', other: '${n} рядків')}";
 
-  static String m431(key) => "Ключ «${key}» уже має інше поле";
+  static String m428(key) => "Ключ «${key}» уже має інше поле";
 
-  static String m432(site, broker) => "З ${site} · wyrmd ${broker}";
+  static String m429(site, broker) => "З ${site} · wyrmd ${broker}";
 
-  static String m433(when, n, sealed) =>
+  static String m430(when, n, sealed) =>
       "Створено ${when} · секцій: ${n} · секрети: ${sealed}";
 
-  static String m434(fresh, exists) =>
+  static String m431(fresh, exists) =>
       "Лінки: нових ${fresh}, наявних тут ${exists}";
 
-  static String m435(site) => "Копія іншого сайту: ${site}";
+  static String m432(site) => "Копія іншого сайту: ${site}";
 
-  static String m436(files) => "Замінити ключі сайту: ${files}";
+  static String m433(files) => "Замінити ключі сайту: ${files}";
 
-  static String m437(site) => "${site} перезапускається і застосовує копію";
+  static String m434(site) => "${site} перезапускається і застосовує копію";
 
-  static String m438(site) => "Відновити ${site} з резервної копії";
+  static String m435(site) => "Відновити ${site} з резервної копії";
 
-  static String m439(done, size) => "Вивантаження: ${done} з ${size}";
+  static String m436(done, size) => "Вивантаження: ${done} з ${size}";
 
-  static String m440(user) =>
+  static String m437(user) =>
       "Виконується як ${user}. Нічого більше в дереві не змінюється, якщо результат не використати.";
 
-  static String m441(s) => "усі кроки пройшли · ${s} с";
+  static String m438(s) => "усі кроки пройшли · ${s} с";
 
-  static String m442(steps) => "виконано · пропущені кроки: ${steps}";
+  static String m439(steps) => "виконано · пропущені кроки: ${steps}";
 
-  static String m443(steps) =>
+  static String m440(steps) =>
       "зупинено · кроки ${steps} щось змінили й лишаються виконаними";
 
-  static String m444(n) =>
+  static String m441(n) =>
       "зупинено · крок ${n} щось змінив і лишається виконаним";
 
-  static String m445(n, of) => "Виконання · крок ${n} з ${of}";
+  static String m442(n, of) => "Виконання · крок ${n} з ${of}";
 
-  static String m446(of) => "Виконання · кроків: ${of}";
+  static String m443(of) => "Виконання · кроків: ${of}";
 
-  static String m447(site) => "Працює на ${site}";
+  static String m444(site) => "Працює на ${site}";
 
-  static String m448(action) => "Зберегти відповідь дії ${action}";
+  static String m445(action) => "Зберегти відповідь дії ${action}";
 
-  static String m449(task) => "Зберегти план завдання ${task}";
+  static String m446(task) => "Зберегти план завдання ${task}";
 
-  static String m450(name) => "${name}";
+  static String m447(name) => "${name}";
 
-  static String m451(date) => "додано ${date}";
+  static String m448(date) => "додано ${date}";
 
-  static String m452(site) =>
+  static String m449(site) =>
       "Встановлено ${site} (gateway.devices.step_up: config); тут це не вимкнути.";
 
-  static String m453(site) =>
+  static String m450(site) =>
       "${site} цього не просить (gateway.devices.step_up: none); увімкнути може лише шлюз.";
 
-  static String m454(site) => "Ваші пристрої на ${site}";
+  static String m451(site) => "Ваші пристрої на ${site}";
 
-  static String m455(n) =>
+  static String m452(n) =>
       "${Intl.plural(n, zero: 'пароль потрібен сьогодні', one: 'пароль потрібен за ${n} день', few: 'пароль потрібен за ${n} дні', many: 'пароль потрібен за ${n} днів', other: 'пароль потрібен за ${n} дня')}";
 
-  static String m456(site, max) =>
+  static String m453(site, max) =>
       "Приховує дерево і значення; сесію і «Переглянути і застосувати» збережено. ${site} дозволяє щонайбільше ${max} хв.";
 
-  static String m457(n) => "${n} хв";
+  static String m454(n) => "${n} хв";
 
-  static String m458(device) => "На ${device}";
+  static String m455(device) => "На ${device}";
 
-  static String m459(site) => "${site} просить ваш пароль перед новим ключем.";
+  static String m456(site) => "${site} просить ваш пароль перед новим ключем.";
 
-  static String m460(site, state, max, again, confirm) =>
+  static String m457(site, state, max, again, confirm) =>
       "Політика ${site}: пристрої ${state} · до ${max} · ${again}${confirm}. Адміністратор бачить і видаляє пристрої в Доступ › Користувачі.";
 
-  static String m461(days) =>
+  static String m458(days) =>
       "пароль раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m462(label, days) =>
+  static String m459(label, days) =>
       "вхід через ${label} раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m463(label) => "новий вхід через ${label} час від часу";
+  static String m460(label) => "новий вхід через ${label} час від часу";
 
-  static String m464(admin) => "видалив ${admin}";
+  static String m461(admin) => "видалив ${admin}";
 
-  static String m465(user) =>
+  static String m462(user) =>
       "Усі сесії й усі пристрої ${user} завершуються, цей теж.";
 
-  static String m466(store, date, device) =>
+  static String m463(store, date, device) =>
       "Ключ у ${store}, додано ${date}. Вимкнення видаляє ключ тут і ${device} з ваших пристроїв.";
 
-  static String m467(store) =>
+  static String m464(store) =>
       "Вимкнено: Studio тут питає пароль. Увімкнення створює ключ у ${store}.";
 
-  static String m468(s) => "${s} с";
+  static String m465(s) => "${s} с";
 
-  static String m469(level) => "Рівень журналу ${level}";
+  static String m466(level) => "Рівень журналу ${level}";
 
-  static String m470(site) =>
+  static String m467(site) =>
       "Адміністратор ${site} вимкнув цей обліковий запис.";
 
-  static String m471(site) =>
+  static String m468(site) =>
       "Шлюз перевіряє, хто це; ролі визначають, що можна робити. Секрети лишаються запечатаними на ${site} і більше не показуються. Кожна зміна тут — config і потрапляє в аудит.";
 
-  static String m472(value, count) => "${value} (ще ${count} не взято)";
+  static String m469(value, count) => "${value} (ще ${count} не взято)";
 
-  static String m473(name) => "Вилучити атрибут ${name}?";
+  static String m470(name) => "Вилучити атрибут ${name}?";
 
-  static String m474(name, from) => "${name} ← ${from}";
+  static String m471(name, from) => "${name} ← ${from}";
 
-  static String m475(type) => "${type} · Вилучити";
+  static String m472(type) => "${type} · Вилучити";
 
-  static String m476(count, source) => "зіставлено: ${count} · з ${source}";
+  static String m473(count, source) => "зіставлено: ${count} · з ${source}";
 
-  static String m477(time) => "перевірено ${time}";
+  static String m474(time) => "перевірено ${time}";
 
-  static String m478(name, groups) => "імʼя: ${name} · групи: ${groups}";
+  static String m475(name, groups) => "імʼя: ${name} · групи: ${groups}";
 
-  static String m479(label) => "Продовжити з ${label}";
+  static String m476(label) => "Продовжити з ${label}";
 
-  static String m480(site) =>
+  static String m477(site) =>
       "${site} не зміг досягти каталогу. Ваш пароль не перевірено.";
 
-  static String m481(site, seconds) =>
+  static String m478(site, seconds) =>
       "${site} не зміг досягти каталогу за ${seconds} с. Ваш пароль не перевірено.";
 
-  static String m482(label) => "Каталог ${label} не відповідає";
+  static String m479(label) => "Каталог ${label} не відповідає";
 
-  static String m483(label) => "Каталог ${label}";
+  static String m480(label) => "Каталог ${label}";
 
-  static String m484(time, n) =>
+  static String m481(time, n) =>
       "discovery прочитано ${time} · ключів підпису: ${n}";
 
-  static String m485(role) => "Прибрати ${role}";
+  static String m482(role) => "Прибрати ${role}";
 
-  static String m486(groups) => "групи ${groups}";
+  static String m483(groups) => "групи ${groups}";
 
-  static String m487(role, by, date, end) =>
+  static String m484(role, by, date, end) =>
       "${role} · ${by}, ${date} · ${end}";
 
-  static String m488(site) =>
+  static String m485(site) =>
       "Обліковий запис, який адміністратор ${site} створив на цьому шлюзі.";
 
-  static String m489(site) =>
+  static String m486(site) =>
       "Локальні облікові записи мають лише адміністратори ${site} (вхід: лише локальні адміністратори). Користуйтеся ним, коли вхід компанії недоступний.";
 
-  static String m490(site, label) => "${site} не може досягти ${label}.";
+  static String m487(site, label) => "${site} не може досягти ${label}.";
 
-  static String m491(time) => "останній вхід ${time}";
+  static String m488(time) => "останній вхід ${time}";
 
-  static String m492(directory, site) =>
+  static String m489(directory, site) =>
       "${directory} відповідає в мережі обʼєкта. Сам вхід через браузер заблокує всіх, коли ${site} без інтернету.";
 
-  static String m493(site) =>
+  static String m490(site) =>
       "З локальним обліковим записом тут входять лише адміністратори ${site}.";
 
-  static String m494(group) => "Змінити роль для ${group}";
+  static String m491(group) => "Змінити роль для ${group}";
 
-  static String m495(group, role) => "${group} → ${role}";
+  static String m492(group, role) => "${group} → ${role}";
 
-  static String m496(name, site) =>
+  static String m493(name, site) =>
       "${name} уже є локальним обліковим записом на ${site}. Зверніться до адміністратора.";
 
-  static String m497(count, labels) =>
+  static String m494(count, labels) =>
       "${Intl.plural(count, one: '${labels} потребує новішої версії WYRM Studio.', other: '${labels} потребують новішої версії WYRM Studio.')}";
 
-  static String m498(methods) => "вхід: ${methods}";
+  static String m495(text) => "«${text}»";
 
-  static String m499(text) => "«${text}»";
-
-  static String m500(hours, days) =>
+  static String m496(hours, days) =>
       "кожні ${hours} год · повторний вхід раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m501(label) => "Видалити ${label}?";
+  static String m497(label) => "Видалити ${label}?";
 
-  static String m502(by) => "Відхилено, ${by} · людині повідомлено";
+  static String m498(by) => "Відхилено, ${by} · людині повідомлено";
 
-  static String m503(role, end, by) =>
+  static String m499(role, end, by) =>
       "✓ Надано ${role} (${end}), ${by} · людина увійшла";
 
-  static String m504(n) => "Запити на доступ · ${n}";
+  static String m500(n) => "Запити на доступ · ${n}";
 
-  static String m505(date) => "задано ${date}";
+  static String m501(date) => "задано ${date}";
 
-  static String m506(name) => "Завершити всі сеанси ${name}?";
+  static String m502(name) => "Завершити всі сеанси ${name}?";
 
-  static String m507(site) => "${site} не відповів. Спробуйте ще раз.";
+  static String m503(site) => "${site} не відповів. Спробуйте ще раз.";
 
-  static String m508(site, label) =>
+  static String m504(site, label) =>
       "${site} не прийняв відповідь ${label}. Спробуйте ще раз або зверніться до адміністратора.";
 
-  static String m509(step, ms) => "${step} · ${ms} мс";
+  static String m505(step, ms) => "${step} · ${ms} мс";
 
-  static String m510(label) => "Перевірка ${label}";
+  static String m506(label) => "Перевірка ${label}";
 
-  static String m511(ok, all) =>
+  static String m507(ok, all) =>
       "Перевірено ${ok} з ${all} · завершіть справжнім входом";
 
-  static String m512(seconds, days) =>
+  static String m508(seconds, days) =>
       "${seconds} с на сервер · повторний вхід раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m513(label) => "Вимкнути ${label}?";
+  static String m509(label) => "Вимкнути ${label}?";
 
-  static String m514(date) => "до ${date}";
+  static String m510(date) => "до ${date}";
 
-  static String m515(ways) => "Скористайтеся: ${ways}.";
+  static String m511(ways) => "Скористайтеся: ${ways}.";
 
-  static String m516(label) => "Користувач ${label}";
+  static String m512(label) => "Користувач ${label}";
 
-  static String m517(label, site) =>
+  static String m513(label, site) =>
       "${label} прийняв вас · назад на шлюзі ${site}";
 
-  static String m518(label) =>
+  static String m514(label) =>
       "Очікування ${label} (пароль, MFA — як вимагає ваша компанія)…";
 
-  static String m519(site) =>
+  static String m515(site) =>
       "Studio ніколи не бачить ваш пароль компанії. Браузер повертається на шлюз ${site}, а шлюз передає Studio одноразовий код лише для цього входу.";
 
-  static String m520(label) => "Відкрито ${label} у вашому браузері";
+  static String m516(label) => "Відкрито ${label} у вашому браузері";
 
-  static String m521(site) => "Studio отримує сеанс від ${site}";
+  static String m517(site) => "Studio отримує сеанс від ${site}";
 
-  static String m522(label) => "пароль ${label} нижче";
+  static String m518(label) => "пароль ${label} нижче";
 
-  static String m523(name, roles) => "${name} отримає: ${roles}";
+  static String m519(name, roles) => "${name} отримає: ${roles}";
 
-  static String m524(site) => "Сайти навколо ${site}";
+  static String m520(site) => "Сайти навколо ${site}";
 
-  static String m525(site) =>
+  static String m521(site) =>
       "До чого під’єднаний ${site} і що під’єднано до нього: брокери вище й нижче, виводи, якими його дані залишають сайт, і пристрої, чиї лінки працюють поза брокером.";
 
-  static String m526(count) =>
+  static String m522(count) =>
       "${Intl.plural(count, one: '${count} байт', few: '${count} байти', other: '${count} байтів')}";
 
-  static String m527(count) =>
+  static String m523(count) =>
       "${Intl.plural(count, one: '${count} символ', few: '${count} символи', other: '${count} символів')}";
 
-  static String m528(count) =>
+  static String m524(count) =>
       "${Intl.plural(count, one: '${count} стовпець', few: '${count} стовпці', other: '${count} стовпців')}";
 
-  static String m529(count) =>
+  static String m525(count) =>
       "${Intl.plural(count, one: '${count} елемент', few: '${count} елементи', other: '${count} елементів')}";
 
-  static String m530(count) =>
+  static String m526(count) =>
       "${Intl.plural(count, one: '${count} ключ', few: '${count} ключі', other: '${count} ключів')}";
 
-  static String m531(count) =>
+  static String m527(count) =>
       "${Intl.plural(count, one: '${count} рядок', few: '${count} рядки', other: '${count} рядків')}";
 
-  static String m532(count) =>
+  static String m528(count) =>
       "${Intl.plural(count, one: '${count} рядок', few: '${count} рядки', other: '${count} рядків')}";
 
-  static String m533(count) =>
+  static String m529(count) =>
       "${Intl.plural(count, zero: 'Немає підготовлених змін', one: '${count} підготовлена зміна', few: '${count} підготовлені зміни', other: '${count} підготовлених змін')}";
 
-  static String m534(was) => "підготовлено · було ${was}";
+  static String m530(was) => "підготовлено · було ${was}";
 
-  static String m535(site, ago) =>
+  static String m531(site, ago) =>
       "${site} не відповідає. Показано: останнє, що він відповів, ${ago}.";
 
-  static String m536(site) =>
+  static String m532(site) =>
       "${site} не відповідає. Показано: останнє, що він відповів.";
 
-  static String m537(site, ago) =>
+  static String m533(site, ago) =>
       "Показано: відповіді ${site}, збережені ${ago}. Читаю їх знову…";
 
-  static String m538(host) => "Резерв: ${host}";
+  static String m534(host) => "Резерв: ${host}";
 
-  static String m539(n, total) => "Крок ${n} з ${total}";
+  static String m535(n, total) => "Крок ${n} з ${total}";
 
-  static String m540(host) => "З’єднання з ${host}";
+  static String m536(host) => "З’єднання з ${host}";
 
-  static String m541(n) => "пропущено: потрібен крок ${n}";
+  static String m537(n) => "пропущено: потрібен крок ${n}";
 
-  static String m542(name) => "додати користувача ${name}";
+  static String m538(name) => "додати користувача ${name}";
 
-  static String m543(name) => "зареєструвати сервер перегляду ${name}";
+  static String m539(name) => "зареєструвати сервер перегляду ${name}";
 
-  static String m544(op, field, to) => "${op} ${field} = ${to}";
+  static String m540(op, field, to) => "${op} ${field} = ${to}";
 
-  static String m545(name) => "Підтвердити через ${name}";
+  static String m541(name) => "Підтвердити через ${name}";
 
-  static String m546(name, site, device) =>
+  static String m542(name, site, device) =>
       "${name} підписує лише цей запит: ${site} отримує доказ, прив’язаний до цих змін, і лишається підтвердженим на ${device} 5 хвилин.";
 
-  static String m547(name) => "вимкнути користувача ${name}";
+  static String m543(name) => "вимкнути користувача ${name}";
 
-  static String m548(name) => "вимкнути сервер перегляду ${name}";
+  static String m544(name) => "вимкнути сервер перегляду ${name}";
 
-  static String m549(name) => "увімкнути користувача ${name}";
+  static String m545(name) => "увімкнути користувача ${name}";
 
-  static String m550(name) => "увімкнути сервер перегляду ${name}";
+  static String m546(name) => "увімкнути сервер перегляду ${name}";
 
-  static String m551(site) =>
+  static String m547(site) =>
       "${site} не прийняв підтвердження: ключ більше не відкривається";
 
-  static String m552(n, site) =>
+  static String m548(n, site) =>
       "${Intl.plural(n, one: 'Застосувати ${n} зміну на ${site}.', few: 'Застосувати ${n} зміни на ${site}.', other: 'Застосувати ${n} змін на ${site}.')} ${site} просить свіже підтвердження перед змінами рівня config.";
 
-  static String m553(site) =>
+  static String m549(site) =>
       "Введіть пароль: ${site} лишається підтвердженим 5 хвилин.";
 
-  static String m554(site, reason) =>
+  static String m550(site, reason) =>
       "${site} не прийняв підтвердження: ${reason}";
 
-  static String m555(name) => "вилучити користувача ${name}";
+  static String m551(name) => "вилучити користувача ${name}";
 
-  static String m556(name) => "видалити сервер перегляду ${name}";
+  static String m552(name) => "видалити сервер перегляду ${name}";
 
-  static String m557(name) => "записати ${name}";
+  static String m553(name) => "записати ${name}";
 
-  static String m558(name) => "задати пароль ${name}";
+  static String m554(name) => "задати пароль ${name}";
 
-  static String m559(name) => "задати ролі ${name}";
+  static String m555(name) => "задати ролі ${name}";
 
-  static String m560(name) =>
+  static String m556(name) =>
       "${name} не підтвердив. Спробуйте ще раз або введіть пароль.";
 
-  static String m561(name) => "Очікування ${name}…";
+  static String m557(name) => "Очікування ${name}…";
 
-  static String m562(n) => "Зупинено на кроці ${n}";
+  static String m558(n) => "Зупинено на кроці ${n}";
 
-  static String m563(n, code) => "Зупинено на кроці ${n} · ${code}";
+  static String m559(n, code) => "Зупинено на кроці ${n} · ${code}";
 
-  static String m564(why) =>
+  static String m560(why) =>
       "${why}\nЗроблене до нього лишається; ніщо не скасовується само.";
 
-  static String m565(version, os) => "${version} (${os})";
+  static String m561(version, os) => "${version} (${os})";
 
-  static String m566(version, language) => "Studio ${version} · ${language}";
+  static String m562(version, language) => "Studio ${version} · ${language}";
 
-  static String m567(n) => "Відмов ACL побільшало на ${n}";
+  static String m563(n) => "Відмов ACL побільшало на ${n}";
 
-  static String m568(from) =>
+  static String m564(from) =>
       "acl_denied дорівнював ${from}, коли цей екран показували востаннє";
 
-  static String m569(n) => "Резерв відстає на ${n} записів";
+  static String m565(n) => "Резерв відстає на ${n} записів";
 
-  static String m570(n) => "Відкладено розгалужень після розколу: ${n}";
+  static String m566(n) => "Відкладено розгалужень після розколу: ${n}";
 
-  static String m571(site) => "${site} чекає на Authorize";
+  static String m567(site) => "${site} чекає на Authorize";
 
-  static String m572(n) => "Нижчий брокер, що ретранслює сайтів: ${n}";
+  static String m568(n) => "Нижчий брокер, що ретранслює сайтів: ${n}";
 
-  static String m573(id) =>
+  static String m569(id) =>
       "sys/links/${id}/state має стан failed; причина в його журналі";
 
-  static String m574(id) => "${id} не працює";
+  static String m570(id) => "${id} не працює";
 
-  static String m575(name) =>
+  static String m571(name) =>
       "${name} чекає в карантині, ця Studio не прочитала запис";
 
-  static String m576(cn) => "${cn} чекає в карантині";
+  static String m572(cn) => "${cn} чекає в карантині";
 
-  static String m577(cn) => "Невідомий сертифікат CN ${cn}";
+  static String m573(cn) => "Невідомий сертифікат CN ${cn}";
 
-  static String m578(cn, t) => "Невідомий сертифікат CN ${cn} від ${t}";
+  static String m574(cn, t) => "Невідомий сертифікат CN ${cn} від ${t}";
 
-  static String m579(n) =>
+  static String m575(n) =>
       "${Intl.plural(n, one: '${n} людина просить доступ', few: '${n} людини просять доступ', other: '${n} людей просять доступ')}";
 
-  static String m580(size) =>
+  static String m576(size) =>
       "Усе, чим володіє брокер, лежить у його `data_dir` (тут ${size}). Studio не робить резервних копій: вони містять ключі сайту, їх роблять на хості. Кроки, готові до копіювання:";
 
-  static String m581(n) =>
+  static String m577(n) =>
       "Наборів записів, відкладених після того, як обидва брокери були активні (усунений розкол): ${n}. Запис аудиту `standby_forked` каже які.";
 
-  static String m582(n) =>
+  static String m578(n) =>
       "Записів реєстру, яких ще немає на резерві: ${n}. Перемикання зараз їх втратить.";
 
-  static String m583(path) => "Сертифікат CA збережено до ${path}";
+  static String m579(path) => "Сертифікат CA збережено до ${path}";
 
-  static String m584(n) => "Очистити від’єднані лінки (${n})…";
+  static String m580(n) => "Очистити від’єднані лінки (${n})…";
 
-  static String m585(ids) =>
+  static String m581(ids) =>
       "${ids}\n\nЇхні id вибувають і більше не можуть бути використані.";
 
-  static String m586(n) => "Очистити від’єднані лінки: ${n}…";
+  static String m582(n) => "Очистити від’єднані лінки: ${n}…";
 
-  static String m587(ids) => "Вилучено: ${ids}";
+  static String m583(ids) => "Вилучено: ${ids}";
 
-  static String m588(title) => "Копіювати: ${title}";
+  static String m584(title) => "Копіювати: ${title}";
 
-  static String m589(url) => "Посилання на посібник скопійовано: ${url}";
+  static String m585(url) => "Посилання на посібник скопійовано: ${url}";
 
-  static String m590(id) => "лінк: ${id}";
+  static String m586(id) => "лінк: ${id}";
 
-  static String m591(n) => "Скопійовано рядків: ${n}";
+  static String m587(n) => "Скопійовано рядків: ${n}";
 
-  static String m592(detail) => "Відповідь не є журналом (${detail}).";
+  static String m588(detail) => "Відповідь не є журналом (${detail}).";
 
-  static String m593(path) => "Збережено ${path}";
+  static String m589(path) => "Збережено ${path}";
 
-  static String m594(n) =>
+  static String m590(n) =>
       "Рядків із кільця брокера: ${n} · новіші зверху · `sys/~act/get_log`";
 
-  static String m595(n, m, time) =>
+  static String m591(n, m, time) =>
       "Рядків у межах 2 хв від ${time} UTC: ${n} з ${m} · новіші зверху · `sys/~act/get_log`";
 
-  static String m596(t) => "запущено ${t}";
+  static String m592(t) => "запущено ${t}";
 
-  static String m597(n) => "Потребує уваги · ${n}";
+  static String m593(n) => "Потребує уваги · ${n}";
 
-  static String m598(m, time) =>
+  static String m594(m, time) =>
       "Серед найновіших ${m} рядків немає жодного в межах 2 хв від ${time} UTC. Запитайте більше рядків або очистьте час.";
 
-  static String m599(standby) =>
+  static String m595(standby) =>
       "2. У `wyrmd.json5` на обох хостах: `${standby}` і `peers.listen`; радимо `arbiter` оренди на третьому хості.";
 
-  static String m600(t) => "${t} · зараз";
+  static String m596(t) => "${t} · зараз";
 
-  static String m601(n) => "з ${n}";
+  static String m597(n) => "з ${n}";
 
-  static String m602(name) =>
+  static String m598(name) =>
       "Файл ${name}. Файл .cbor надсилається як є; файл JSON спершу кодується.";
 
-  static String m603(name) => "Профіль ${name} додано";
+  static String m599(name) => "Профіль ${name} додано";
 
-  static String m604(name) => "Профіль ${name} вилучено";
+  static String m600(name) => "Профіль ${name} вилучено";
 
-  static String m605(reason) =>
+  static String m601(reason) =>
       "Цей брокер не віддає перелік профілів через шлюз (${reason}). Профіль усе одно можна додати; брокер віддаватиме його як pub/<name>.";
 
-  static String m606(name) => "Вилучити профіль ${name}";
+  static String m602(name) => "Вилучити профіль ${name}";
 
-  static String m607(name) =>
+  static String m603(name) =>
       "Брокер перестає віддавати pub/${name} і записує це в журнал аудиту (profile_remove).";
 
-  static String m608(cn) => "зовнішній · CN ${cn}";
+  static String m604(cn) => "зовнішній · CN ${cn}";
 
-  static String m609(size) => "історія ${size} · відкрити Історію";
+  static String m605(size) => "історія ${size} · відкрити Історію";
 
-  static String m610(id) => "${id} не працює · відкрити Лінки";
+  static String m606(id) => "${id} не працює · відкрити Лінки";
 
-  static String m611(site) => "${site} · відкрити Сайти";
+  static String m607(site) => "${site} · відкрити Сайти";
 
-  static String m612(cn) => "${cn} чекає · відкрити Карантин";
+  static String m608(cn) => "${cn} чекає · відкрити Карантин";
 
-  static String m613(measure, from, to) =>
+  static String m609(measure, from, to) =>
       "${measure} на вхід і вихід за секунду від ${from} до ${to}";
 
-  static String m614(shown, total) => "${shown} з ${total} рядків";
+  static String m610(shown, total) => "${shown} з ${total} рядків";
 
-  static String m615(up) => "нижче ${up}";
+  static String m611(up) => "нижче ${up}";
 
-  static String m616(level) => "потрібно ${level}";
+  static String m612(level) => "потрібно ${level}";
 
-  static String m617(who) => "від ${who}";
+  static String m613(who) => "від ${who}";
 
-  static String m618(n) => "помилка на кроці ${n}";
+  static String m614(n) => "помилка на кроці ${n}";
 
-  static String m619(agent) => "Кожна задача — вузол: ${agent}/tasks/<id>";
+  static String m615(agent) => "Кожна задача — вузол: ${agent}/tasks/<id>";
 
-  static String m620(id) => "замінено на ${id}";
+  static String m616(id) => "замінено на ${id}";
 
-  static String m621(who, op, key) => "${who} · ${op} ${key}";
+  static String m617(who, op, key) => "${who} · ${op} ${key}";
 
-  static String m622(point, range) => "${point} · останні ${range}";
+  static String m618(point, range) => "${point} · останні ${range}";
 
-  static String m623(site) => "TLS · сертифікат CA сайту ${site}";
+  static String m619(site) => "TLS · сертифікат CA сайту ${site}";
 
-  static String m624(site) => "TLS · CA сайту ${site}, ще не довірено";
+  static String m620(site) => "TLS · CA сайту ${site}, ще не довірено";
 
-  static String m625(site) =>
+  static String m621(site) =>
       "TLS · CA сайту ${site}, закріплено на цьому комп’ютері";
 
-  static String m626(seconds) => "зникне через ${seconds} с";
+  static String m622(seconds) => "зникне через ${seconds} с";
 
-  static String m627(site) => "лишається, доки ${site} не повернеться";
+  static String m623(site) => "лишається, доки ${site} не повернеться";
 
-  static String m628(used, budget) => "${used} з ${budget} токенів";
+  static String m624(used, budget) => "${used} з ${budget} токенів";
 
-  static String m629(title) => "${title} (спільний)";
+  static String m625(title) => "${title} (спільний)";
 
-  static String m630(site) => "Дерево · ${site}";
+  static String m626(site) => "Дерево · ${site}";
 
-  static String m631(step) => "середнє за ${step}";
+  static String m627(step) => "середнє за ${step}";
 
-  static String m632(rollup, from, to) => "${rollup} · ${from}–${to}";
+  static String m628(rollup, from, to) => "${rollup} · ${from}–${to}";
 
-  static String m633(at, delta, key, over) =>
+  static String m629(at, delta, key, over) =>
       "Δ від A (${at}): ${delta} ${key} за ${over}";
 
-  static String m634(what, range) =>
+  static String m630(what, range) =>
       "${what}, ${range}. Виберіть діапазон вікном нижче.";
 
-  static String m635(h, m) => "${h} год ${m} хв";
+  static String m631(h, m) => "${h} год ${m} хв";
 
-  static String m636(key) => "Ви не можете читати ${key}";
+  static String m632(key) => "Ви не можете читати ${key}";
 
-  static String m637(t) => "A · ${t}";
+  static String m633(t) => "A · ${t}";
 
-  static String m638(min, max) => "мін ${min} · макс ${max}";
+  static String m634(min, max) => "мін ${min} · макс ${max}";
 
-  static String m639(m) => "${m} хв";
+  static String m635(m) => "${m} хв";
 
-  static String m640(point) => "Тренд ${point}";
+  static String m636(point) => "Тренд ${point}";
 
-  static String m641(t) => "сирі · ${t}";
+  static String m637(t) => "сирі · ${t}";
 
-  static String m642(s) => "${s} с";
+  static String m638(s) => "${s} с";
 
-  static String m643(name) => "Показати або сховати ${name}";
+  static String m639(name) => "Показати або сховати ${name}";
 
-  static String m644(n) => "${n} д";
+  static String m640(n) => "${n} д";
 
-  static String m645(n) => "${n} год";
+  static String m641(n) => "${n} год";
 
-  static String m646(n) => "${n} хв";
+  static String m642(n) => "${n} хв";
 
-  static String m647(site) => "Збігається · довіряти ${site}";
+  static String m643(site) => "Збігається · довіряти ${site}";
 
-  static String m648(host) =>
+  static String m644(host) =>
       "Сертифікат gateway не підписано цим CA, або він не називає ${host}. Нічому не довірено.";
 
-  static String m649(site) => "Вперше на ${site} · перевірте сертифікат";
+  static String m645(site) => "Вперше на ${site} · перевірте сертифікат";
 
-  static String m650(command) =>
+  static String m646(command) =>
       "На брокері: System › Gateway › Certificate code, або ${command} на його хості.";
 
-  static String m651(site) =>
+  static String m647(site) =>
       "Gateway сайту ${site} має власний CA, якого цей комп’ютер не знає. Порівняйте код із кодом на брокері, перш ніж довіряти: будь-хто в цій мережі може оголосити ім’я.";
 
-  static String m652(unit) => "адреса ${unit}";
+  static String m648(unit) => "адреса ${unit}";
 
-  static String m653(name) => "${name} не відкрив ключ";
+  static String m649(name) => "${name} не відкрив ключ";
 
-  static String m654(device) =>
+  static String m650(device) =>
       "Обличчя на ${device} змінилися, тож ключ, який зберігав Studio, більше не відкривається. Людина з новим обличчям не ввійде як ви.";
 
-  static String m655(device) =>
+  static String m651(device) =>
       "Відбитки пальців на ${device} змінилися, тож ключ, який зберігав Studio, більше не відкривається. Людина з новим відбитком не ввійде як ви.";
 
-  static String m656(name) => "${name} вимкнено для цього облікового запису";
+  static String m652(name) => "${name} вимкнено для цього облікового запису";
 
-  static String m657(site) => "Перевірка ключа на ${site}…";
+  static String m653(site) => "Перевірка ключа на ${site}…";
 
-  static String m658(site) => "підтвердити зміни на ${site}";
+  static String m654(site) => "підтвердити зміни на ${site}";
 
-  static String m659(site, label, days) =>
+  static String m655(site, label, days) =>
       "${site} просить вхід через ${label} раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m660(site, label) =>
+  static String m656(site, label) =>
       "${site} просить новий вхід через ${label}";
 
-  static String m661(days, label, name) =>
+  static String m657(days, label, name) =>
       "Від останнього входу через ${label} тут ${Intl.plural(days, one: 'минув ${days} день', few: 'минуло ${days} дні', many: 'минуло ${days} днів', other: 'минуло ${days} дня')}. Увійдіть з паролем; після цього входу ${name} знову працює.";
 
-  static String m662(label, site, name) =>
+  static String m658(label, site, name) =>
       "Як часто ${site} просить про це, задає ${label}. Увійдіть з паролем; після цього входу ${name} знову працює.";
 
-  static String m663(name) => "Після цього входу ${name} знову працює.";
+  static String m659(name) => "Після цього входу ${name} знову працює.";
 
-  static String m664(site) => "${site} просить новий вхід";
+  static String m660(site) => "${site} просить новий вхід";
 
-  static String m665(days, label, name) =>
+  static String m661(days, label, name) =>
       "Від останнього входу через ${label} тут ${Intl.plural(days, one: 'минув ${days} день', few: 'минуло ${days} дні', many: 'минуло ${days} днів', other: 'минуло ${days} дня')}. Після входу ${name} знову працює.";
 
-  static String m666(label, site, name) =>
+  static String m662(label, site, name) =>
       "Як часто ${site} просить про це, задає ${label}. Після входу ${name} знову працює.";
 
-  static String m667(days, name) =>
+  static String m663(days, name) =>
       "Від останнього пароля тут ${Intl.plural(days, one: 'минув ${days} день', few: 'минуло ${days} дні', many: 'минуло ${days} днів', other: 'минуло ${days} дня')}. Після цього входу ${name} знову працює.";
 
-  static String m668(site, days) =>
+  static String m664(site, days) =>
       "${site} просить пароль раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}";
 
-  static String m669(site, user) => "увімкнути відмикання ${site} як ${user}";
+  static String m665(site, user) => "увімкнути відмикання ${site} як ${user}";
 
-  static String m670(site) => "${site} час від часу просить новий вхід.";
+  static String m666(site) => "${site} час від часу просить новий вхід.";
 
-  static String m671(site, days) =>
+  static String m667(site, days) =>
       "${site} просить пароль раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}.";
 
-  static String m672(site, label, days) =>
+  static String m668(site, label, days) =>
       "${site} просить вхід через ${label} раз на ${Intl.plural(days, one: '${days} день', few: '${days} дні', many: '${days} днів', other: '${days} дня')}.";
 
-  static String m673(site, label) =>
+  static String m669(site, label) =>
       "${site} час від часу просить новий вхід через ${label}.";
 
-  static String m674(site) =>
+  static String m670(site) =>
       "Працює з ${site}. Інші шлюзи просять свій власний.";
 
-  static String m675(site, standby) =>
+  static String m671(site, standby) =>
       "Працює з ${site} і його резервним ${standby}. Інші шлюзи просять свій власний.";
 
-  static String m676(user, site, store) =>
+  static String m672(user, site, store) =>
       "Один ключ для ${user} на ${site}, створений у ${store}. Він ніколи звідти не виходить; Studio ніколи не зберігає ваш пароль.";
 
-  static String m677(label, name) =>
+  static String m673(label, name) =>
       "Увійдіть через ${label}. ${name} лишається ввімкненим на наступний раз.";
 
-  static String m678(name) =>
+  static String m674(name) =>
       "Увійдіть з паролем. ${name} лишається ввімкненим на наступний раз.";
 
-  static String m679(store, date) => "Ключ у ${store} · додано ${date}";
+  static String m675(store, date) => "Ключ у ${store} · додано ${date}";
 
-  static String m680(name, when) => "${name} · ${when}";
+  static String m676(name, when) => "${name} · ${when}";
 
-  static String m681(name) => "${name} не збігся 3 рази";
+  static String m677(name) => "${name} не збігся 3 рази";
 
-  static String m682(site) => "до шлюзу ${site}.";
+  static String m678(site) => "до шлюзу ${site}.";
 
-  static String m683(label) =>
+  static String m679(label) =>
       "Адміністратор вимкнув пристрої на цьому шлюзі. Studio видалив свій ключ; увійдіть через ${label}.";
 
-  static String m684(site) =>
+  static String m680(site) =>
       "${site} більше не дозволяє біометричне відмикання";
 
-  static String m685(name) => "Не вдалося ввімкнути ${name}";
+  static String m681(name) => "Не вдалося ввімкнути ${name}";
 
-  static String m686(site, user, role) => "Вхід у ${site} як ${user} · ${role}";
+  static String m682(site, user, role) => "Вхід у ${site} як ${user} · ${role}";
 
-  static String m687(name, site, device) =>
+  static String m683(name, site, device) =>
       "Замість пароля ${name} відкриває ключ, який доводить ${site}, що на ${device} саме ви.";
 
-  static String m688(name) => "Наступного разу відмикати через ${name}?";
+  static String m684(name) => "Наступного разу відмикати через ${name}?";
 
-  static String m689(user) => "Пароль для ${user}";
+  static String m685(user) => "Пароль для ${user}";
 
-  static String m690(host) => "${host} + резервний";
+  static String m686(host) => "${host} + резервний";
 
-  static String m691(site, max) =>
+  static String m687(site, max) =>
       "${site} це дозволяє: біометричні пристрої увімкнено, до ${max} на користувача (gateway.devices). Вимкнути можна в меню облікового запису › Безпека.";
 
-  static String m692(site, user) => "увійти в ${site} як ${user}";
+  static String m688(site, user) => "увійти в ${site} як ${user}";
 
-  static String m693(name) => "Знову ввімкнути ${name} після входу";
+  static String m689(name) => "Знову ввімкнути ${name} після входу";
 
-  static String m694(device, label, name) =>
+  static String m690(device, label, name) =>
       "Адміністратор видалив ${device} з ваших пристроїв. Увійдіть через ${label}; потім можна знову ввімкнути ${name}.";
 
-  static String m695(device, name) =>
+  static String m691(device, name) =>
       "Адміністратор видалив ${device} з ваших пристроїв. Увійдіть з паролем; потім можна знову ввімкнути ${name}.";
 
-  static String m696(role, site) => "· ${role} на ${site}";
+  static String m692(role, site) => "· ${role} на ${site}";
 
-  static String m697(site) => "Відімкніть, щоб відкрити дерево ${site}.";
+  static String m693(site) => "Відімкніть, щоб відкрити дерево ${site}.";
 
-  static String m698(device, label, name) =>
+  static String m694(device, label, name) =>
       "Шлюз більше не має запису про ${device}. Увійдіть через ${label}; потім можна знову ввімкнути ${name}.";
 
-  static String m699(device, name) =>
+  static String m695(device, name) =>
       "Шлюз більше не має запису про ${device}. Увійдіть з паролем; потім можна знову ввімкнути ${name}.";
 
-  static String m700(site) => "${site} не знає цього ключа";
+  static String m696(site) => "${site} не знає цього ключа";
 
-  static String m701(name) => "Використати ${name}";
+  static String m697(name) => "Використати ${name}";
 
-  static String m702(label) => "Увійти через ${label}";
+  static String m698(label) => "Увійти через ${label}";
 
-  static String m703(last, method) => "${last} · через ${method}";
+  static String m699(last, method) => "${last} · через ${method}";
 
-  static String m704(method) => "через ${method}";
+  static String m700(method) => "через ${method}";
 
-  static String m705(name) => "Відімкнути через ${name}";
+  static String m701(name) => "Відімкнути через ${name}";
 
-  static String m706(d) => "працює ${d}";
+  static String m702(d) => "працює ${d}";
 
-  static String m707(n) => "Оновити лінків: ${n}";
+  static String m703(n) => "Оновити лінків: ${n}";
 
-  static String m708(version) => "${version} залишається, лінк не відповів";
+  static String m704(version) => "${version} залишається, лінк не відповів";
 
-  static String m709(package) =>
+  static String m705(package) =>
       "Дайте zip пакета ${package} з вищою версією. Брокер перевіряє його як будь-яке встановлення і оновлює всі лінки пакета.";
 
-  static String m710(links) => "Гарячий старт, без перезапуску: ${links}";
+  static String m706(links) => "Гарячий старт, без перезапуску: ${links}";
 
-  static String m711(version, when) =>
+  static String m707(version, when) =>
       "${version} залишається встановленою до ${when}. Точка відновлення запечатана для цього брокера і залишається на ньому.";
 
-  static String m712(n) => "лінків: ${n}";
+  static String m708(n) => "лінків: ${n}";
 
-  static String m713(n, links) => "Лінки, що перезапускаються (${n}): ${links}";
+  static String m709(n, links) => "Лінки, що перезапускаються (${n}): ${links}";
 
-  static String m714(link) => "Відкрити ${link}";
+  static String m710(link) => "Відкрити ${link}";
 
-  static String m715(link) => "${link} · перед відновленням з резервної копії";
+  static String m711(link) => "${link} · перед відновленням з резервної копії";
 
-  static String m716(link, version) =>
+  static String m712(link, version) =>
       "${link} · ${version} · перед оновленням";
 
-  static String m717(version, links) =>
+  static String m713(version, links) =>
       "Ці лінки зупиняться і запустяться на ${version}: ${links}. Брокер повертає їхні приватні дані до точки відновлення оновлення, якщо оновлення змінило формат сховища або закінчилося погано; після вдалого оновлення вони зберігають поточні дані. Після цього жодна версія не зберігається: другого відкату немає.";
 
-  static String m718(package, version) => "Відкотити ${package} до ${version}?";
+  static String m714(package, version) => "Відкотити ${package} до ${version}?";
 
-  static String m719(version) => "Відкотити до ${version}…";
+  static String m715(version) => "Відкотити до ${version}…";
 
-  static String m720(version) => "Відкочено до ${version}";
+  static String m716(version) => "Відкочено до ${version}";
 
-  static String m721(version) => "Лінки працюють на ${version}";
+  static String m717(version) => "Лінки працюють на ${version}";
 
-  static String m722(links) => "${links}: повернулися з усіма вузлами.";
+  static String m718(links) => "${links}: повернулися з усіма вузлами.";
 
-  static String m723(state) => "Він змінює формат сховища (зі state ${state})";
+  static String m719(state) => "Він змінює формат сховища (зі state ${state})";
 
-  static String m724(state) => "Формат сховища: той самий (state ${state})";
+  static String m720(state) => "Формат сховища: той самий (state ${state})";
 
-  static String m725(back, gone) =>
+  static String m721(back, gone) =>
       "оголошено знову: ${back} · ще немає або зникло: ${gone}";
 
-  static String m726(n) => "Власний пакет · лінків на ньому: ${n}";
+  static String m722(n) => "Власний пакет · лінків на ньому: ${n}";
 
-  static String m727(n) => "Пакет репозиторію · лінків на ньому: ${n}";
+  static String m723(n) => "Пакет репозиторію · лінків на ньому: ${n}";
 
-  static String m728(package, from, to) => "Оновити ${package} ${from} → ${to}";
+  static String m724(package, from, to) => "Оновити ${package} ${from} → ${to}";
 
-  static String m729(package, from) => "Оновити ${package} ${from} з файлу";
+  static String m725(package, from) => "Оновити ${package} ${from} з файлу";
 
-  static String m730(package) => "${package} оновлено";
+  static String m726(package) => "${package} оновлено";
 
-  static String m731(package) => "Оновлення ${package} відкочено";
+  static String m727(package) => "Оновлення ${package} відкочено";
 
-  static String m732(result) => "Брокер завершив його як «${result}»";
+  static String m728(result) => "Брокер завершив його як «${result}»";
 
-  static String m733(package) => "Оновлення ${package}";
+  static String m729(package) => "Оновлення ${package}";
 
-  static String m734(package) => "Версії ${package}";
+  static String m730(package) => "Версії ${package}";
 
-  static String m735(version) => "Що нового у ${version}";
+  static String m731(version) => "Що нового у ${version}";
 
-  static String m736(site, upstream) =>
+  static String m732(site, upstream) =>
       "${site} не приймає змін config від ${upstream}: увімкни allow_config для upstream ${upstream} на ${site} (sys/upstream) або встанови через gateway ${site}";
 
-  static String m737(source) =>
+  static String m733(source) =>
       "Обліковий запис компанії: ролі приходять із його груп у ${source} при кожному вході, пароля тут немає. Ролі вручну додають і забирають у Доступ › Вхід.";
 
-  static String m738(v) => "Версія ${v} · розгорнута";
+  static String m734(v) => "Версія ${v} · розгорнута";
 
-  static String m739(site) => "через ${site}";
+  static String m735(site) => "через ${site}";
 
-  static String m740(file) => "У проєкті немає файлу ${file}.";
+  static String m736(file) => "У проєкті немає файлу ${file}.";
 
-  static String m741(n) => "${n} кол.";
+  static String m737(n) => "${n} кол.";
 
-  static String m742(param) => "Пункт на кожен ${param}";
+  static String m738(param) => "Пункт на кожен ${param}";
 
-  static String m743(param) => "на кожен ${param}";
+  static String m739(param) => "на кожен ${param}";
 
-  static String m744(n) =>
+  static String m740(n) =>
       "${Intl.plural(n, zero: 'немає елементів', one: '1 елемент', few: '${n} елементи', many: '${n} елементів', other: '${n} елемента')}";
 
-  static String m745(name, node) => "${name}: дочірній вузол ${node}";
+  static String m741(name, node) => "${name}: дочірній вузол ${node}";
 
-  static String m746(n) =>
+  static String m742(n) =>
       "${Intl.plural(n, one: '1 рядок', few: '${n} рядки', many: '${n} рядків', other: '${n} рядка')}";
 
-  static String m747(n) => "Правило ${n}: коли";
+  static String m743(n) => "Правило ${n}: коли";
 
-  static String m748(site) => "наживо · ${site}";
+  static String m744(site) => "наживо · ${site}";
 
-  static String m749(delimiter, header) =>
+  static String m745(delimiter, header) =>
       "Так, як його читає блок: роздільник ${delimiter}, ${header}";
 
-  static String m750(keys) => "${keys} зберігає · Esc скасовує";
+  static String m746(keys) => "${keys} зберігає · Esc скасовує";
 
-  static String m751(site) =>
+  static String m747(site) =>
       "Gateway не знає цього комп\'ютера. Зареєструвати його може адміністратор ${site}: він входить у Studio на цьому комп\'ютері й відкриває це вікно. До того екрани використовують сертифікат, який Studio створила сама.";
 
-  static String m752(site) =>
+  static String m748(site) =>
       "Змінити або видалити запис може лише адміністратор ${site}.";
 
-  static String m753(date) =>
+  static String m749(date) =>
       "Сертифікат закінчився ${date}. Інші комп\'ютери отримують сертифікат, який Studio створила сама. Зареєструйте цей комп\'ютер знову.";
 
-  static String m754(name, date) =>
+  static String m750(name, date) =>
       "Gateway більше не приймає ${name}, тому не поновлює сертифікат. Він діє до ${date}. Зареєструйте цей комп\'ютер знову без цього імені.";
 
-  static String m755(name) =>
+  static String m751(name) =>
       "${name} не є адресою IPv4 або ім\'ям комп\'ютера.";
 
-  static String m756(most) => "Щонайбільше ${most} імен.";
+  static String m752(most) => "Щонайбільше ${most} імен.";
 
-  static String m757(port) =>
+  static String m753(port) =>
       "Інші комп\'ютери відкривають екрани за цими іменами та адресами на порту ${port}. Сертифікат діє для них. Пізніше їх змінити не можна: зміна створює новий запис. Розділяйте їх комами.";
 
-  static String m758(site) =>
+  static String m754(site) =>
       "Що gateway сайту ${site} знає про цей комп\'ютер як сервер екранів.";
 
-  static String m759(port, was) =>
+  static String m755(port, was) =>
       "Екрани використовують порт ${port}, а в записі порт ${was}. Вхід через компанію не повертається до екранів. Поверніть порт ${was} або зареєструйте цей комп\'ютер знову.";
 
-  static String m760(keys) => "${keys} зберігає · Esc відкидає зміни";
+  static String m756(keys) => "${keys} зберігає · Esc відкидає зміни";
 
-  static String m761(fingerprint) =>
+  static String m757(fingerprint) =>
       "Інші комп\'ютери відкривають екрани через HTTPS. Сертифікат Studio власний, тому браузер один раз попередить: порівняй відбиток SHA-256, який він покаже, з ${fingerprint}";
 
-  static String m762(address) =>
+  static String m758(address) =>
       "Studio показує опубліковані екрани за адресою ${address}, доки працює.";
 
-  static String m763(port) =>
+  static String m759(port) =>
       "Екрани, якими ви ділитеся, використовують порт ${port}.";
 
-  static String m764(roles) =>
+  static String m760(roles) =>
       "тільки адміністратори (були ролі ${roles}; оберіть групи в «Деталі…»)";
 
-  static String m765(n) => "${n} активних";
+  static String m761(n) => "${n} активних";
 
-  static String m766(who, when) => "${who} · ${when}";
+  static String m762(who, when) => "${who} · ${when}";
 
-  static String m767(action, key) => "Виконати ${action} на ${key}?";
+  static String m763(action, key) => "Виконати ${action} на ${key}?";
 
-  static String m768(value, key) => "Записати ${value} у ${key}?";
+  static String m764(value, key) => "Записати ${value} у ${key}?";
 
-  static String m769(n) => "v${n} · чернетку змінено";
+  static String m765(n) => "v${n} · чернетку змінено";
 
-  static String m770(id) => "Його id буде ${id}";
+  static String m766(id) => "Його id буде ${id}";
 
-  static String m771(roles) =>
+  static String m767(roles) =>
       "Цей екран був обмежений ролями ${roles}. Тепер екрани відкриваються за групами компанії, тому до збереження його відкривають тільки адміністратори. Назвіть групи тут; якщо зберегти без груп, його зможуть відкрити всі, хто увійшов.";
 
-  static String m772(n) =>
+  static String m768(n) =>
       "${Intl.plural(n, zero: 'немає сторінок', one: '1 сторінка', few: '${n} сторінки', many: '${n} сторінок', other: '${n} сторінки')}";
 
-  static String m773(n) => "v${n} опубліковано";
+  static String m769(n) => "v${n} опубліковано";
 
-  static String m774(name) =>
+  static String m770(name) =>
       "${name} з чернеткою і всіма версіями буде видалено з цього комп\'ютера. Скасувати це не можна.";
 
-  static String m775(page) =>
+  static String m771(page) =>
       "Сторінка ${page} не приймає цей параметр: потрібен вузол під тим, який називає сторінка.";
 
-  static String m776(page) => "Сторінки ${page} немає.";
+  static String m772(page) => "Сторінки ${page} немає.";
 
-  static String m777(action, key) => "Виконано ${action} на ${key}";
+  static String m773(action, key) => "Виконано ${action} на ${key}";
 
-  static String m778(action, key, answer) =>
+  static String m774(action, key, answer) =>
       "Виконано ${action} на ${key}: ${answer}";
 
-  static String m779(value, key) => "Записано ${value} у ${key}";
+  static String m775(value, key) => "Записано ${value} у ${key}";
 
-  static String m780(port) =>
+  static String m776(port) =>
       "Увімкнено, але екрани не показано: порт ${port} зайнятий іншою програмою.";
 
-  static String m781(part) => "${part} немає в каталозі";
+  static String m777(part) => "${part} немає в каталозі";
 
-  static String m782(actions) =>
+  static String m778(actions) =>
       "Браузер отримає сесію лише для цього екрана. Ці дії потребують прав повного входу, тому там їх буде відхилено:\n${actions}\nЩоб виконувати їх, скопіюйте посилання та увійдіть на сторінці.";
 
-  static String m783(count) => "і ще ${count}";
+  static String m779(count) => "і ще ${count}";
 
-  static String m784(n, who, when) => "v${n} · ${who} · ${when}";
+  static String m780(n, who, when) => "v${n} · ${who} · ${when}";
 
-  static String m785(n) => "v${n} відкликано";
+  static String m781(n) => "v${n} відкликано";
 
-  static String m786(n, who) => "${n} чекають на допуск: ${who}";
+  static String m782(n, who) => "${n} чекають на допуск: ${who}";
 
-  static String m787(value) => "було ${value}";
+  static String m783(value) => "було ${value}";
 
-  static String m788(n) => "Групи спостереження · ${n}";
+  static String m784(n) => "Групи спостереження · ${n}";
 
-  static String m789(mode) =>
+  static String m785(mode) =>
       "З require_approval «${mode}» план вибраного варіанта виконує кроки запису без людини. Мітка — здогад асистента, а не перевірка. Прочитайте плитку, перш ніж вибрати її.";
 
-  static String m790(role, by, end) => "${role} — надано, ${by} (${end})";
+  static String m786(role, by, end) => "${role} — надано, ${by} (${end})";
 
-  static String m791(roles, method) => "${roles} — з ваших груп у ${method}";
+  static String m787(roles, method) => "${roles} — з ваших груп у ${method}";
 
-  static String m792(user) => "Вітаємо, ${user}";
+  static String m788(user) => "Вітаємо, ${user}";
 
-  static String m793(value) => "запустив би на ${value}";
+  static String m789(value) => "запустив би на ${value}";
 
-  static String m794(value) => "надіслав би ${value}";
+  static String m790(value) => "надіслав би ${value}";
 
-  static String m795(value) => "записав би ${value}";
+  static String m791(value) => "записав би ${value}";
 
-  static String m796(level) => "Щоб увімкнути, потрібен рівень ${level}";
+  static String m792(level) => "Щоб увімкнути, потрібен рівень ${level}";
 
-  static String m797(site) => "wyrmd на ${site}";
+  static String m793(site) => "wyrmd на ${site}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -2545,11 +2536,26 @@ class MessageLookup extends MessageLookupByLibrary {
     "bringOne": MessageLookupByLibrary.simpleMessage(
       "Оберіть файл або вкажіть, де пакет.",
     ),
+    "brokerAddress": MessageLookupByLibrary.simpleMessage("Адреса брокера"),
+    "brokerAnother": MessageLookupByLibrary.simpleMessage("Інший брокер"),
+    "brokerBehindAccess": MessageLookupByLibrary.simpleMessage(
+      "за Cloudflare Access",
+    ),
+    "brokerChange": MessageLookupByLibrary.simpleMessage("Змінити"),
+    "brokerChecking": MessageLookupByLibrary.simpleMessage("перевіряємо…"),
+    "brokerLead": MessageLookupByLibrary.simpleMessage(
+      "Оберіть брокер. Спосіб входу з’явиться, коли він відповість.",
+    ),
     "brokerLog": MessageLookupByLibrary.simpleMessage("Журнал"),
+    "brokerNext": MessageLookupByLibrary.simpleMessage("Далі"),
+    "brokerNotTrusted": MessageLookupByLibrary.simpleMessage(
+      "сертифікат ще не перевірено",
+    ),
     "brokerRefused": MessageLookupByLibrary.simpleMessage(
       "Брокер відхилив зміну; наступні не застосовано.",
     ),
     "brokerSays": MessageLookupByLibrary.simpleMessage("Брокер каже"),
+    "brokerTitle": MessageLookupByLibrary.simpleMessage("Куди входите?"),
     "brokerWaiting": MessageLookupByLibrary.simpleMessage("Брокер чекає"),
     "brokersDevices": m66,
     "builtIn": MessageLookupByLibrary.simpleMessage("вбудований"),
@@ -2758,9 +2764,6 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "checkedHere": MessageLookupByLibrary.simpleMessage(
       "Перевірено тут; брокер перевірить ще раз перед встановленням.",
-    ),
-    "checkingGateway": MessageLookupByLibrary.simpleMessage(
-      "Перевірка gateway",
     ),
     "childCount": m106,
     "childrenNote": MessageLookupByLibrary.simpleMessage(
@@ -3791,9 +3794,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "filterPoints": MessageLookupByLibrary.simpleMessage("Фільтр точок"),
     "findBlock": MessageLookupByLibrary.simpleMessage("Знайти блок"),
     "findInTree": MessageLookupByLibrary.simpleMessage("Знайти точку або дію"),
-    "findOnNetwork": MessageLookupByLibrary.simpleMessage(
-      "Знайти в цій мережі",
-    ),
     "firesAtDeploy": MessageLookupByLibrary.simpleMessage(
       "спрацює при розгортанні",
     ),
@@ -3928,7 +3928,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "gatewayHasCredentials": MessageLookupByLibrary.simpleMessage(
       "Введіть користувача й пароль у їхні поля, а не в адресу.",
     ),
-    "gatewayNoAnswer": m285,
+    "gatewayNoAnswer": MessageLookupByLibrary.simpleMessage("не відповідає"),
     "gatewayUrl": MessageLookupByLibrary.simpleMessage("URL gateway"),
     "gatewayUrlHint": MessageLookupByLibrary.simpleMessage(
       "http://host:8445 або кілька через кому",
@@ -3938,13 +3938,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "gitRepository": MessageLookupByLibrary.simpleMessage(
       "Git-репозиторій (HTTPS)",
     ),
-    "goTo": m286,
+    "goTo": m285,
     "goToSource": MessageLookupByLibrary.simpleMessage("До джерела"),
     "goUp": MessageLookupByLibrary.simpleMessage("Вгору"),
-    "grantFor": m287,
+    "grantFor": m286,
     "grantLevel": MessageLookupByLibrary.simpleMessage("Рівень"),
     "grantPath": MessageLookupByLibrary.simpleMessage("Ключ або шаблон"),
-    "grantPathAbout": m288,
+    "grantPathAbout": m287,
     "groupBackup": MessageLookupByLibrary.simpleMessage("Резервна копія"),
     "groupChange": MessageLookupByLibrary.simpleMessage("Змінити"),
     "groupDevices": MessageLookupByLibrary.simpleMessage("Пристрої"),
@@ -3979,20 +3979,20 @@ class MessageLookup extends MessageLookupByLibrary {
       "Попросіть змінити план, напр. «пропусти крок 4»…",
     ),
     "hintDone": MessageLookupByLibrary.simpleMessage("Що далі?"),
-    "hintFailed": m289,
+    "hintFailed": m288,
     "hintPlanning": MessageLookupByLibrary.simpleMessage(
       "Дайте відповідь або спитайте інше…",
     ),
     "hintRunning": MessageLookupByLibrary.simpleMessage(
       "Можна писати, поки він виконується…",
     ),
-    "historianKeep": m290,
-    "historianSeries": m291,
-    "historianSize": m292,
+    "historianKeep": m289,
+    "historianSeries": m290,
+    "historianSize": m291,
     "historyFooter": MessageLookupByLibrary.simpleMessage(
       "Лінки синхронізації читають журнал змін історика, тож нічого не губиться, поки база недоступна.",
     ),
-    "historyOf": m293,
+    "historyOf": m292,
     "historyRange1h": MessageLookupByLibrary.simpleMessage("1 год"),
     "historyRange24h": MessageLookupByLibrary.simpleMessage("24 год"),
     "historyRange30d": MessageLookupByLibrary.simpleMessage("30 д"),
@@ -4000,20 +4000,20 @@ class MessageLookup extends MessageLookupByLibrary {
     "historyUnavailable": MessageLookupByLibrary.simpleMessage(
       "історія недоступна",
     ),
-    "historyUnavailableTip": m294,
+    "historyUnavailableTip": m293,
     "holdUnknown": MessageLookupByLibrary.simpleMessage(
       "Тримати невідомі з’єднання тут",
     ),
     "holdUnknownNote": MessageLookupByLibrary.simpleMessage(
       "Вимкнено (і «Допускати всі» вимкнено): невідомі сертифікати ігноруються.",
     ),
-    "hostsWithStandby": m295,
+    "hostsWithStandby": m294,
     "howItRunsThere": MessageLookupByLibrary.simpleMessage("Як він там працює"),
     "importPoints": MessageLookupByLibrary.simpleMessage(
       "Імпорт CSV або дерева DSA",
     ),
     "inboxTitle": MessageLookupByLibrary.simpleMessage("Чернетки"),
-    "inputsCount": m296,
+    "inputsCount": m295,
     "insAction": MessageLookupByLibrary.simpleMessage("Дія"),
     "insBroker": MessageLookupByLibrary.simpleMessage("Брокер"),
     "insConnection": MessageLookupByLibrary.simpleMessage("Зʼєднання"),
@@ -4030,15 +4030,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "installRailNote": MessageLookupByLibrary.simpleMessage(
       "Встановлення потребує config на sys (роль admin). Нічого не встановлюється, доки ви не натиснете «Встановити».",
     ),
-    "installReadsNothing": m297,
-    "installedOn": m298,
-    "instancesInFlow": m299,
+    "installReadsNothing": m296,
+    "installedOn": m297,
+    "instancesInFlow": m298,
     "invalidGatewayUrl": MessageLookupByLibrary.simpleMessage(
       "Це не URL gateway (http:// або https:// і хост)",
     ),
     "issue": MessageLookupByLibrary.simpleMessage("Видати"),
     "keyCopied": MessageLookupByLibrary.simpleMessage("Ключ скопійовано"),
-    "keysCopied": m300,
+    "keysCopied": m299,
     "kindAction": MessageLookupByLibrary.simpleMessage("Дія"),
     "kindBlockPorts": MessageLookupByLibrary.simpleMessage("Власний блок"),
     "kindBroker": MessageLookupByLibrary.simpleMessage("брокер"),
@@ -4054,9 +4054,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "kindSink": MessageLookupByLibrary.simpleMessage("Вихід"),
     "kindStorage": MessageLookupByLibrary.simpleMessage("сховище"),
     "kindTreeNode": MessageLookupByLibrary.simpleMessage("Вузол дерева"),
-    "lag": m301,
+    "lag": m300,
     "languageName": MessageLookupByLibrary.simpleMessage("Українська"),
-    "lastRead": m302,
+    "lastRead": m301,
     "legendCommands": MessageLookupByLibrary.simpleMessage("команди"),
     "legendConnected": MessageLookupByLibrary.simpleMessage("під’єднано"),
     "legendFree": MessageLookupByLibrary.simpleMessage("вільне поле"),
@@ -4233,10 +4233,10 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "linkTitleWebdav": MessageLookupByLibrary.simpleMessage("WebDAV"),
     "linkTwoWay": MessageLookupByLibrary.simpleMessage("в обидва боки"),
-    "linksAlready": m303,
-    "linksCount": m304,
-    "linksLocalNote": m305,
-    "linksOn": m306,
+    "linksAlready": m302,
+    "linksCount": m303,
+    "linksLocalNote": m304,
+    "linksOn": m305,
     "linksQuarantineNote": MessageLookupByLibrary.simpleMessage(
       "З’єднання із сертифікатом цього сайту, для яких немає лінка. Вони нічого не читають і не пишуть, доки ви їх не схвалите.",
     ),
@@ -4246,18 +4246,18 @@ class MessageLookup extends MessageLookupByLibrary {
     "linksSubtitle": MessageLookupByLibrary.simpleMessage(
       "Лінками на цьому брокері ви керуєте повністю. Лінки на інших пристроях ви лише допускаєте, обмежуєте або відключаєте.",
     ),
-    "listAnd": m307,
-    "listFailedTip": m308,
-    "listOr": m309,
+    "listAnd": m306,
+    "listFailedTip": m307,
+    "listOr": m308,
     "liveRefused": MessageLookupByLibrary.simpleMessage(
       "Ви не можете читати всі джерела й цілі цього потоку",
     ),
     "loading": MessageLookupByLibrary.simpleMessage("Завантаження…"),
-    "lockKept": m310,
-    "lockRefused": m311,
-    "lockSsoStarting": m312,
-    "lockSsoWaiting": m313,
-    "lockText": m314,
+    "lockKept": m309,
+    "lockRefused": m310,
+    "lockSsoStarting": m311,
+    "lockSsoWaiting": m312,
+    "lockText": m313,
     "lockTitle": MessageLookupByLibrary.simpleMessage("Studio заблоковано"),
     "lockUnlock": MessageLookupByLibrary.simpleMessage("Відімкнути"),
     "lockWrongPassword": MessageLookupByLibrary.simpleMessage(
@@ -4268,15 +4268,18 @@ class MessageLookup extends MessageLookupByLibrary {
     "logInLead": MessageLookupByLibrary.simpleMessage(
       "до gateway брокера. Ваша роль там визначає, що ви можете змінювати.",
     ),
+    "logInStepBroker": MessageLookupByLibrary.simpleMessage("Брокер"),
+    "logInStepSignIn": MessageLookupByLibrary.simpleMessage("Вхід"),
+    "logInStepWay": MessageLookupByLibrary.simpleMessage("Шлях"),
     "logInSubtitle": MessageLookupByLibrary.simpleMessage(
       "Увійдіть у gateway WYRM.",
     ),
-    "logOf": m315,
+    "logOf": m314,
     "logOut": MessageLookupByLibrary.simpleMessage("Вийти"),
     "logTypeAllData": MessageLookupByLibrary.simpleMessage("Усі дані"),
     "logTypeInterval": MessageLookupByLibrary.simpleMessage("Інтервал"),
     "logTypeNone": MessageLookupByLibrary.simpleMessage("Нічого"),
-    "logTypeOther": m316,
+    "logTypeOther": m315,
     "logTypePointChange": MessageLookupByLibrary.simpleMessage("Зміна точки"),
     "lookAgain": MessageLookupByLibrary.simpleMessage("Шукати ще"),
     "mAclDenials": MessageLookupByLibrary.simpleMessage("Відмови ACL"),
@@ -4309,7 +4312,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "mbDelete": MessageLookupByLibrary.simpleMessage("Видалити"),
     "mbEdit": MessageLookupByLibrary.simpleMessage("Редагувати власний блок"),
-    "mbInUse": m317,
+    "mbInUse": m316,
     "mbInsideItself": MessageLookupByLibrary.simpleMessage(
       "Блок не може містити сам себе",
     ),
@@ -4328,9 +4331,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "mbSave": MessageLookupByLibrary.simpleMessage("Зберегти в бібліотеку"),
     "mbUpdate": MessageLookupByLibrary.simpleMessage("Оновити з бібліотеки"),
-    "mbUpdateTo": m318,
-    "mbUsed": m319,
-    "mbVersion": m320,
+    "mbUpdateTo": m317,
+    "mbUsed": m318,
+    "mbVersion": m319,
     "mcpAbout": MessageLookupByLibrary.simpleMessage(
       "Дає Claude на цьому комп’ютері читати твої проєкти переглядів, пропонувати зміни та змінювати деякі налаштування Studio. На обладнання воно не пише.",
     ),
@@ -4347,16 +4350,16 @@ class MessageLookup extends MessageLookupByLibrary {
       "Виконай обидва рядки в терміналі, де запускаєш Claude Code. Другий чекає на токен: встав його й натисни Enter; на екрані нічого не з’явиться. Повторюй цей рядок у кожному новому терміналі.",
     ),
     "mcpDesktop": MessageLookupByLibrary.simpleMessage("Токен"),
-    "mcpDesktopNote": m321,
+    "mcpDesktopNote": m320,
     "mcpFault": MessageLookupByLibrary.simpleMessage(
       "На цьому комп’ютері не вдалося відкрити порт.",
     ),
-    "mcpLastUsed": m322,
+    "mcpLastUsed": m321,
     "mcpMaySee": MessageLookupByLibrary.simpleMessage("Може бачити сторінки"),
     "mcpMaySeeNote": MessageLookupByLibrary.simpleMessage(
       "Знімок сторінки показує клієнту її живі значення.",
     ),
-    "mcpMost": m323,
+    "mcpMost": m322,
     "mcpNeverUsed": MessageLookupByLibrary.simpleMessage("Ще не використано"),
     "mcpNoCalls": MessageLookupByLibrary.simpleMessage(
       "Викликів від запуску Studio ще не було.",
@@ -4368,7 +4371,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "mcpOnNote": MessageLookupByLibrary.simpleMessage(
       "Доступний лише програмам цього комп’ютера, кожній зі своїм токеном. Вписуй адресу так, як її показано: localhost замість неї не приймається.",
     ),
-    "mcpPortTaken": m324,
+    "mcpPortTaken": m323,
     "mcpRefusedBusy": MessageLookupByLibrary.simpleMessage(
       "відмова: людина саме працювала в Studio",
     ),
@@ -4394,9 +4397,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "mcpRefusedTooBig": MessageLookupByLibrary.simpleMessage(
       "відмова: завеликий",
     ),
-    "mcpRemoveAsk": m325,
+    "mcpRemoveAsk": m324,
     "mcpRemoveClient": MessageLookupByLibrary.simpleMessage("Вилучити клієнта"),
-    "mcpSettingChanged": m326,
+    "mcpSettingChanged": m325,
     "mcpSettingDensity": MessageLookupByLibrary.simpleMessage(
       "щільність у лабораторії переглядів",
     ),
@@ -4414,12 +4417,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "mcpUndo": MessageLookupByLibrary.simpleMessage("Скасувати"),
     "menuLanguage": MessageLookupByLibrary.simpleMessage("Мова"),
     "menuOther": MessageLookupByLibrary.simpleMessage("Інше"),
-    "menuSubtitle": m327,
+    "menuSubtitle": m326,
     "menuTheme": MessageLookupByLibrary.simpleMessage("Тема"),
     "messagesPerSecond": MessageLookupByLibrary.simpleMessage(
       "Повідомлень роутера за секунду",
     ),
-    "metaFailedTip": m328,
+    "metaFailedTip": m327,
     "modeConfig": MessageLookupByLibrary.simpleMessage("Лише кроки config"),
     "modeConfigDetail": MessageLookupByLibrary.simpleMessage(
       "Кроки запису виконуються одразу власним ключем агента; кроки config чекають на людину.",
@@ -4465,9 +4468,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "січ,лют,бер,кві,тра,чер,лип,сер,вер,жов,лис,гру",
     ),
     "more": MessageLookupByLibrary.simpleMessage("Ще"),
-    "moreButton": m329,
-    "moreBytes": m330,
-    "moreLines": m331,
+    "moreButton": m328,
+    "moreBytes": m329,
+    "moreLines": m330,
     "moreNone": MessageLookupByLibrary.simpleMessage(
       "Позначте вузли, для яких потрібен план.",
     ),
@@ -4484,7 +4487,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Цим робочим просторам потрібні права, яких ваші ролі не дають. Попросіть адміністратора про роль із ними.",
     ),
     "myAccessMax": MessageLookupByLibrary.simpleMessage("Найвищий рівень"),
-    "myAccessNeeds": m332,
+    "myAccessNeeds": m331,
     "myAccessNoRole": MessageLookupByLibrary.simpleMessage("Без ролі"),
     "myAccessReach": MessageLookupByLibrary.simpleMessage("Розділи"),
     "myAccessReachNote": MessageLookupByLibrary.simpleMessage(
@@ -4495,7 +4498,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Ролі дає адміністратор у Доступ › Користувачі.",
     ),
     "myAccessSome": MessageLookupByLibrary.simpleMessage("частково"),
-    "myAccessSubtitle": m333,
+    "myAccessSubtitle": m332,
     "myAccessTitle": MessageLookupByLibrary.simpleMessage("Мій доступ"),
     "myBlocksEmpty": MessageLookupByLibrary.simpleMessage(
       "Власних блоків ще немає. Вибери блоки на полотні та натисни «Створити власний блок…» у їхньому меню.",
@@ -4508,7 +4511,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Потрібні власні блоки в рушії",
     ),
     "myBlocksThisFlow": MessageLookupByLibrary.simpleMessage("Цей флоу"),
-    "nSelected": m334,
+    "nSelected": m333,
     "nameIt": MessageLookupByLibrary.simpleMessage("Дайте лінку назву."),
     "nameRule": MessageLookupByLibrary.simpleMessage(
       "Літери, цифри, . _ - · не зайнята іншим лінком, видаленим лінком або сайтом",
@@ -4519,9 +4522,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "needsConfigOnSys": MessageLookupByLibrary.simpleMessage(
       "Потрібен config на sys",
     ),
-    "needsLevelOn": m335,
-    "needsLevelYouHave": m336,
-    "needsLevelYouHaveIt": m337,
+    "needsLevelOn": m334,
+    "needsLevelYouHave": m335,
+    "needsLevelYouHaveIt": m336,
     "networkError": MessageLookupByLibrary.simpleMessage(
       "Проблема зі з’єднанням",
     ),
@@ -4530,7 +4533,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "newTask": MessageLookupByLibrary.simpleMessage("Нова задача"),
     "newValue": MessageLookupByLibrary.simpleMessage("Нове значення"),
     "no": MessageLookupByLibrary.simpleMessage("ні"),
-    "noActionReason": m338,
+    "noActionReason": m337,
     "noAgent": MessageLookupByLibrary.simpleMessage(
       "На цьому сайті немає асистента. Асистент — це link агента: додай його, дай йому API-ключ і питай тут.",
     ),
@@ -4561,7 +4564,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "noLocalLinks": MessageLookupByLibrary.simpleMessage(
       "На цьому брокері ще немає лінків. Додайте лінк, щоб під’єднати пристрій.",
     ),
-    "noParamReason": m339,
+    "noParamReason": m338,
     "noPingReason": MessageLookupByLibrary.simpleMessage(
       "Цей вузол не має дії ping: драйвер пінгує сам (cfg ping).",
     ),
@@ -4591,29 +4594,29 @@ class MessageLookup extends MessageLookupByLibrary {
     "noRoleAsk": MessageLookupByLibrary.simpleMessage("Попросити доступ"),
     "noRoleAskAgain": MessageLookupByLibrary.simpleMessage("Попросити ще раз"),
     "noRoleAsked": MessageLookupByLibrary.simpleMessage("✓ Запит надіслано"),
-    "noRoleAskedAt": m340,
-    "noRoleAskedNext": m341,
+    "noRoleAskedAt": m339,
+    "noRoleAskedNext": m340,
     "noRoleDeclined": MessageLookupByLibrary.simpleMessage("Відхилено"),
-    "noRoleDeclinedBy": m342,
-    "noRoleDeclinedText": m343,
+    "noRoleDeclinedBy": m341,
+    "noRoleDeclinedText": m342,
     "noRoleDeclinedTitle": MessageLookupByLibrary.simpleMessage(
       "Ваш запит відхилено",
     ),
-    "noRoleGroups": m344,
-    "noRoleLostText": m345,
+    "noRoleGroups": m343,
+    "noRoleLostText": m344,
     "noRoleLostTitle": MessageLookupByLibrary.simpleMessage(
       "Studio зараз не може прочитати відповідь",
     ),
-    "noRoleOldText": m346,
-    "noRoleOldTitle": m347,
+    "noRoleOldText": m345,
+    "noRoleOldTitle": m346,
     "noRoleSignedInLocal": MessageLookupByLibrary.simpleMessage(
       "локальний обліковий запис",
     ),
-    "noRoleSignedInWith": m348,
-    "noRoleText": m349,
-    "noRoleTextLocal": m350,
-    "noRoleTitle": m351,
-    "noRoleWaitingText": m352,
+    "noRoleSignedInWith": m347,
+    "noRoleText": m348,
+    "noRoleTextLocal": m349,
+    "noRoleTitle": m350,
+    "noRoleWaitingText": m351,
     "noRoleWaitingTitle": MessageLookupByLibrary.simpleMessage(
       "Очікування адміністратора",
     ),
@@ -4623,7 +4626,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "noTasks": MessageLookupByLibrary.simpleMessage(
       "Опиши зміну. Агент читає дерево, пише план і чекає схвалення. Нічого не зміниться без твого схвалення.",
     ),
-    "noUpstream": m353,
+    "noUpstream": m352,
     "noUsers": MessageLookupByLibrary.simpleMessage(
       "Немає користувачів, доступних вам.",
     ),
@@ -4658,11 +4661,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "noteBlockOutputs": MessageLookupByLibrary.simpleMessage(
       "Що блок віддає. Перетягни внутрішній вихід на кожен. + додає вихід.",
     ),
-    "noteKnownAs": m354,
+    "noteKnownAs": m353,
     "noteNew": MessageLookupByLibrary.simpleMessage(
       "власний CA · перевірте код, перш ніж довіряти",
     ),
-    "notePinned": m355,
+    "notePinned": m354,
     "notePlain": MessageLookupByLibrary.simpleMessage(
       "простий http на цьому комп’ютері",
     ),
@@ -4672,7 +4675,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "noteTrusted": MessageLookupByLibrary.simpleMessage(
       "цей комп’ютер довіряє сертифікату",
     ),
-    "noteWyrmd": m356,
+    "noteWyrmd": m355,
     "nothingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "У карантині нічого не чекає.",
     ),
@@ -4698,7 +4701,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "onThisBroker": MessageLookupByLibrary.simpleMessage("На цьому брокері"),
     "onWhichBroker": MessageLookupByLibrary.simpleMessage("На якому брокері"),
     "openFull": MessageLookupByLibrary.simpleMessage("Відкрити повністю"),
-    "openHistoryOf": m357,
+    "openHistoryOf": m356,
     "openInExplorer": MessageLookupByLibrary.simpleMessage("Відкрити в дереві"),
     "openInLinks": MessageLookupByLibrary.simpleMessage("Відкрити в Лінках"),
     "openInLinksNote": MessageLookupByLibrary.simpleMessage(
@@ -4706,13 +4709,13 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "openInside": MessageLookupByLibrary.simpleMessage("Відкрити вміст"),
     "openItsTree": MessageLookupByLibrary.simpleMessage("Відкрити його дерево"),
-    "openItsTreeNote": m358,
-    "openNodeInExplorer": m359,
+    "openItsTreeNote": m357,
+    "openNodeInExplorer": m358,
     "openRepeatRow": MessageLookupByLibrary.simpleMessage("Відкрити рядок"),
-    "openReplacement": m360,
+    "openReplacement": m359,
     "openSettings": MessageLookupByLibrary.simpleMessage("Відкрити параметри"),
     "openingTree": MessageLookupByLibrary.simpleMessage("Відкриваємо дерево"),
-    "openingTreeOf": m361,
+    "openingTreeOf": m360,
     "operateRunsNow": MessageLookupByLibrary.simpleMessage(
       "Керування · виконується одразу",
     ),
@@ -4726,7 +4729,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "osUnknown": MessageLookupByLibrary.simpleMessage("невідома"),
     "osWeb": MessageLookupByLibrary.simpleMessage("веб"),
     "osWindows": MessageLookupByLibrary.simpleMessage("Windows"),
-    "outputAccessOn": m362,
+    "outputAccessOn": m361,
     "outputAddUpstreamNote": MessageLookupByLibrary.simpleMessage(
       "Ще одне місце, куди надсилає цей лінк.",
     ),
@@ -4753,13 +4756,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "outputReadsNothing": MessageLookupByLibrary.simpleMessage(
       "Цей лінк ще нічого не читає. Надайте йому читання на вузли, значення яких ідуть угору.",
     ),
-    "outputRunConfirm": m363,
-    "outputSentAt": m364,
+    "outputRunConfirm": m362,
+    "outputSentAt": m363,
     "outputUpstreams": MessageLookupByLibrary.simpleMessage("Напрямки"),
-    "outputUpstreamsCount": m365,
-    "outputWaiting": m366,
+    "outputUpstreamsCount": m364,
+    "outputWaiting": m365,
     "package": MessageLookupByLibrary.simpleMessage("пакет"),
-    "packageNamed": m367,
+    "packageNamed": m366,
     "packageSummary": MessageLookupByLibrary.simpleMessage(
       "Пакет із вашого репозиторію · SHA-256 звіряється з індексом під час завантаження",
     ),
@@ -4768,22 +4771,22 @@ class MessageLookup extends MessageLookupByLibrary {
       "Код також може скласти адресу, якої цей пошук не бачить. Підтверджуйте, тільки якщо довіряєте джерелу сторінки.",
     ),
     "pageTrustConfirm": MessageLookupByLibrary.simpleMessage("Довіряю"),
-    "pageTrustDraft": m368,
-    "pageTrustFile": m369,
+    "pageTrustDraft": m367,
+    "pageTrustFile": m368,
     "pageTrustFound": MessageLookupByLibrary.simpleMessage(
       "Адреси, які простий пошук знайшов у сторінці:",
     ),
     "pageTrustInBrowser": MessageLookupByLibrary.simpleMessage(
       "У браузері код сторінки може надіслати те, що сторінка читає, на інший комп\'ютер (у Chrome: через ім\'я, яке браузер шукає).",
     ),
-    "pageTrustMore": m370,
+    "pageTrustMore": m369,
     "pageTrustNone": MessageLookupByLibrary.simpleMessage(
       "Простий пошук не знайшов у сторінці жодної адреси.",
     ),
     "pageTrustTitle": MessageLookupByLibrary.simpleMessage(
       "Довіряти цій HTML-сторінці?",
     ),
-    "pairsCount": m371,
+    "pairsCount": m370,
     "paletteBlocks": MessageLookupByLibrary.simpleMessage("Блоки"),
     "paletteMyBlocks": MessageLookupByLibrary.simpleMessage("Мої блоки"),
     "paletteTree": MessageLookupByLibrary.simpleMessage("Дерево"),
@@ -4798,10 +4801,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "paramCleared": MessageLookupByLibrary.simpleMessage(
       "Очищено: збережене значення буде прибрано",
     ),
-    "paramCount": m372,
+    "paramCount": m371,
     "paramUndoClear": MessageLookupByLibrary.simpleMessage("Скасувати"),
-    "paramsJson": m373,
-    "paramsNotJson": m374,
+    "paramsJson": m372,
+    "paramsNotJson": m373,
     "paramsNotObject": MessageLookupByLibrary.simpleMessage(
       "Параметри мають бути одним об’єктом JSON.",
     ),
@@ -4816,13 +4819,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "passwordBlank": MessageLookupByLibrary.simpleMessage(
       "Пароль не може бути порожнім або лише з пробілів.",
     ),
-    "pickKeyFull": m375,
-    "pickKeyHint": m376,
-    "pickKeyOutside": m377,
+    "pickKeyFull": m374,
+    "pickKeyHint": m375,
+    "pickKeyOutside": m376,
     "pickKeySelected": MessageLookupByLibrary.simpleMessage(
       "вибрано в Explorer",
     ),
-    "pickKeyTyped": m378,
+    "pickKeyTyped": m377,
     "pickOne": MessageLookupByLibrary.simpleMessage("Оберіть лінк зі списку."),
     "pickPointHint": MessageLookupByLibrary.simpleMessage(
       "Клацніть точку, щоб побачити її тренд; ⌘/Ctrl-клацання додає до трьох.",
@@ -4830,8 +4833,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "pickPointTrend": MessageLookupByLibrary.simpleMessage(
       "Виберіть точку, щоб побачити її тренд",
     ),
-    "pickedFrom": m379,
-    "pickedWithStandby": m380,
     "pinField": MessageLookupByLibrary.simpleMessage("Закріпити на блоці"),
     "pinLocked": MessageLookupByLibrary.simpleMessage(
       "Зв’язане поле лишається на блоці",
@@ -4847,20 +4848,20 @@ class MessageLookup extends MessageLookupByLibrary {
     "planChecked": MessageLookupByLibrary.simpleMessage(
       "чекає на схвалення · перевірено",
     ),
-    "planCheckedPartly": m381,
-    "planNeedsStep": m382,
+    "planCheckedPartly": m378,
+    "planNeedsStep": m379,
     "planNote": MessageLookupByLibrary.simpleMessage(
       "План записаний у задачі. Studio покаже його, коли gateway зможе читати документи (docs/studio.md §10 п. 11). Поки що читай план через wyrm-agent.",
     ),
-    "planSaved": m383,
-    "planSavedSecrets": m384,
-    "planSavedStep": m385,
+    "planSaved": m380,
+    "planSavedSecrets": m381,
+    "planSavedStep": m382,
     "planSecretNote": MessageLookupByLibrary.simpleMessage(
       "Секретний аргумент не показано. Схвалення все одно стосується значення, яке тримає план.",
     ),
-    "planSleep": m386,
-    "planSteps": m387,
-    "planTimeout": m388,
+    "planSleep": m383,
+    "planSteps": m384,
+    "planTimeout": m385,
     "planWaiting": MessageLookupByLibrary.simpleMessage(
       "План чекає на схвалення. До нього нічого не виконується.",
     ),
@@ -4875,12 +4876,12 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "pointR": MessageLookupByLibrary.simpleMessage("R"),
     "pointRw": MessageLookupByLibrary.simpleMessage("RW"),
-    "pointsCount": m389,
+    "pointsCount": m386,
     "pointsNote": MessageLookupByLibrary.simpleMessage(
       "Значення оновлюються наживо. Зміни готуються в цій сесії; нічого не записується в пристрій до застосування.",
     ),
     "portBad": MessageLookupByLibrary.simpleMessage("Порт — від 1 до 65535."),
-    "portsCount": m390,
+    "portsCount": m387,
     "prefixesLabel": MessageLookupByLibrary.simpleMessage(
       "Де він може пропонувати зміни",
     ),
@@ -4891,14 +4892,14 @@ class MessageLookup extends MessageLookupByLibrary {
       "Читання блоків потоків",
     ),
     "preloadFlows": MessageLookupByLibrary.simpleMessage("Читання потоків"),
-    "preloadLater": m391,
+    "preloadLater": m388,
     "preloadLinks": MessageLookupByLibrary.simpleMessage("Читання лінків"),
     "preloadSites": MessageLookupByLibrary.simpleMessage("Читання сайтів"),
-    "preloadTree": m392,
+    "preloadTree": m389,
     "previewGone": MessageLookupByLibrary.simpleMessage(
       "Цей проєкт тут не показати: увійди в Studio і відкрий його знову з іконки в треї.",
     ),
-    "previewInvalid": m393,
+    "previewInvalid": m390,
     "previewKeepInFocus": MessageLookupByLibrary.simpleMessage(
       "Тримати у фокусі",
     ),
@@ -4916,7 +4917,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Недоступно: оголошений код CA не збігається з кодом його CA.",
     ),
     "problemInvalid": MessageLookupByLibrary.simpleMessage("недійсний"),
-    "problemNoAnswer": m394,
+    "problemNoAnswer": m391,
     "problemNoCa": MessageLookupByLibrary.simpleMessage(
       "Недоступно: цей комп’ютер не довіряє сертифікату, а CA для перевірки gateway не надсилає.",
     ),
@@ -4929,12 +4930,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "problemPlainHttp": MessageLookupByLibrary.simpleMessage(
       "Недоступно: простий http поза цим комп’ютером заборонено (insecure_plaintext).",
     ),
-    "problemStudioTooOld": m395,
+    "problemStudioTooOld": m392,
     "problemUnnamed": MessageLookupByLibrary.simpleMessage("назвіть потік"),
     "problems": MessageLookupByLibrary.simpleMessage("Проблеми"),
     "problemsClear": MessageLookupByLibrary.simpleMessage("Очистити все"),
     "problemsClose": MessageLookupByLibrary.simpleMessage("Закрити проблеми"),
-    "problemsCount": m396,
+    "problemsCount": m393,
     "problemsEmpty": MessageLookupByLibrary.simpleMessage(
       "У цьому сеансі проблем немає.",
     ),
@@ -4945,8 +4946,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "problemsTitle": MessageLookupByLibrary.simpleMessage(
       "Проблеми · цей сеанс",
     ),
-    "proposalChanged": m397,
-    "proposalCommands": m398,
+    "proposalChanged": m394,
+    "proposalCommands": m395,
     "proposalNew": MessageLookupByLibrary.simpleMessage("новий потік"),
     "proposalNoCommands": MessageLookupByLibrary.simpleMessage(
       "Нічим не керує",
@@ -4960,14 +4961,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "proposalOpenNote": MessageLookupByLibrary.simpleMessage(
       "Редактор відкриє його як чернетку, без розгортання. Схвалення розгортає потік таким, як тут, без змін, зроблених у редакторі.",
     ),
-    "proposalOutdated": m399,
+    "proposalOutdated": m396,
     "proposalOutdatedLine": MessageLookupByLibrary.simpleMessage(
       "Редактор показує розгорнуту версію. Попросіть в асистента новий план.",
     ),
-    "proposalRestores": m400,
-    "proposalSources": m401,
-    "proposalUnreadable": m402,
-    "proposalUnsaved": m403,
+    "proposalRestores": m397,
+    "proposalSources": m398,
+    "proposalUnreadable": m399,
+    "proposalUnsaved": m400,
     "purgeHistory": MessageLookupByLibrary.simpleMessage(
       "Видалити проміжок часу",
     ),
@@ -4982,8 +4983,8 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "qChoose": MessageLookupByLibrary.simpleMessage("Що ви хочете додати?"),
     "qFailed": MessageLookupByLibrary.simpleMessage("Брокер не встановив його"),
-    "qInstalled": m404,
-    "qInstalling": m405,
+    "qInstalled": m401,
+    "qInstalling": m402,
     "qRun": MessageLookupByLibrary.simpleMessage(
       "Де він працюватиме і під якою назвою?",
     ),
@@ -5009,10 +5010,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "rangeTooBig": MessageLookupByLibrary.simpleMessage(
       "Не більше 1024 адрес: /22 або менше.",
     ),
-    "reachesSites": m406,
+    "reachesSites": m403,
     "readAgain": MessageLookupByLibrary.simpleMessage("Прочитати знову"),
     "readFailed": MessageLookupByLibrary.simpleMessage("не прочитано"),
-    "readFailedTip": m407,
+    "readFailedTip": m404,
     "readableHistoryCapped": MessageLookupByLibrary.simpleMessage(
       "Пошук зупинився на межі: відкрийте гілку в Дереві, щоб знайти більше.",
     ),
@@ -5031,7 +5032,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "readableHistorySearching": MessageLookupByLibrary.simpleMessage(
       "Пошук у дереві…",
     ),
-    "readableHistorySubtitle": m408,
+    "readableHistorySubtitle": m405,
     "readableHistoryTitle": MessageLookupByLibrary.simpleMessage("Історія"),
     "readsNote": MessageLookupByLibrary.simpleMessage(
       "Читання не потребує схвалення. Агент читає лише в межах ваших прав і своїх.",
@@ -5040,7 +5041,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Записувати в історію…",
     ),
     "recorded": MessageLookupByLibrary.simpleMessage("записується"),
-    "recordedPoints": m409,
+    "recordedPoints": m406,
     "recordedPointsNote": MessageLookupByLibrary.simpleMessage(
       "Значення цього вузла, які записує історик. Виберіть значення, щоб побачити його тренд і рядки.",
     ),
@@ -5072,15 +5073,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "refuseLoop": MessageLookupByLibrary.simpleMessage(
       "Це замикає цикл (лише через delay)",
     ),
-    "refuseNeedsBroker": m410,
-    "refuseNoInput": m411,
+    "refuseNeedsBroker": m407,
+    "refuseNoInput": m408,
     "refuseOutput": MessageLookupByLibrary.simpleMessage(
       "Вихід не можна зв’язати",
     ),
     "refuseSelf": MessageLookupByLibrary.simpleMessage(
       "Блок не може живити сам себе",
     ),
-    "refuseType": m412,
+    "refuseType": m409,
     "reject": MessageLookupByLibrary.simpleMessage("Відхилити"),
     "rejectNote": MessageLookupByLibrary.simpleMessage(
       "Цей сертифікат надалі відхилятиметься.",
@@ -5090,11 +5091,11 @@ class MessageLookup extends MessageLookupByLibrary {
       "План не виконується. Причина зберігається в записі завдання.",
     ),
     "rejectPlanTitle": MessageLookupByLibrary.simpleMessage("Відхилити план?"),
-    "rejectTitle": m413,
+    "rejectTitle": m410,
     "relayedFooter": MessageLookupByLibrary.simpleMessage(
       "Звідси нічого робити: він прийшов разом зі своїм ретранслятором. Відкличте ретранслятор, щоб відрізати його.",
     ),
-    "relaysSites": m414,
+    "relaysSites": m411,
     "rememberGatewayAndUser": MessageLookupByLibrary.simpleMessage(
       "Запам’ятати gateway і користувача на цьому комп’ютері",
     ),
@@ -5114,7 +5115,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "removeInput": MessageLookupByLibrary.simpleMessage(
       "Прибрати останній вхід",
     ),
-    "removeLinkTitle": m415,
+    "removeLinkTitle": m412,
     "removePair": MessageLookupByLibrary.simpleMessage(
       "Прибрати останній випадок",
     ),
@@ -5128,33 +5129,33 @@ class MessageLookup extends MessageLookupByLibrary {
     "removeUserNote": MessageLookupByLibrary.simpleMessage(
       "Він більше не зможе увійти; його сесії завершаться.",
     ),
-    "removeUserTitle": m416,
-    "replacedNote": m417,
+    "removeUserTitle": m413,
+    "replacedNote": m414,
     "replacedTitle": MessageLookupByLibrary.simpleMessage("замінено"),
     "requiredField": MessageLookupByLibrary.simpleMessage("Обов’язкове поле"),
     "resultNoValue": MessageLookupByLibrary.simpleMessage("—"),
     "resultNote": MessageLookupByLibrary.simpleMessage(
       "Ключі, яких торкнувся план, з їхніми значеннями зараз.",
     ),
-    "resultOf": m418,
+    "resultOf": m415,
     "resultTitle": MessageLookupByLibrary.simpleMessage("Результат"),
-    "returns": m419,
+    "returns": m416,
     "review": MessageLookupByLibrary.simpleMessage("Перегляд"),
     "reviewAndApply": MessageLookupByLibrary.simpleMessage(
       "Переглянути й застосувати",
     ),
-    "reviewNote": m420,
+    "reviewNote": m417,
     "reviewingNote": MessageLookupByLibrary.simpleMessage(
       "Асистент читає, чому виконання зупинилось…",
     ),
-    "revision": m421,
-    "revisionNow": m422,
+    "revision": m418,
+    "revisionNow": m419,
     "rightCall": MessageLookupByLibrary.simpleMessage("виклик"),
     "rightMemory": MessageLookupByLibrary.simpleMessage("пам’ять"),
-    "rightMib": m423,
-    "rightMs": m424,
+    "rightMib": m420,
+    "rightMs": m421,
     "rightNetwork": MessageLookupByLibrary.simpleMessage("мережа"),
-    "rightOn": m425,
+    "rightOn": m422,
     "rightStore": MessageLookupByLibrary.simpleMessage("сховище"),
     "rightsChanged": MessageLookupByLibrary.simpleMessage(
       "Ваші права змінилися",
@@ -5162,7 +5163,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rightsChangedLine": MessageLookupByLibrary.simpleMessage(
       "Панель і екрани тепер ідуть за новими правами.",
     ),
-    "rightsLine": m426,
+    "rightsLine": m423,
     "rightsNone": MessageLookupByLibrary.simpleMessage("немає"),
     "rightsNote": MessageLookupByLibrary.simpleMessage(
       "Без цього брокер нічого не встановить. Доступи змінюються пізніше через «Надати доступ», інше — параметрами лінка.",
@@ -5170,12 +5171,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "rightsTitle": MessageLookupByLibrary.simpleMessage(
       "Пакет просить такі права",
     ),
-    "roleOnSite": m427,
+    "roleOnSite": m424,
     "rollBack": MessageLookupByLibrary.simpleMessage("Повернути"),
     "rollBackNote": MessageLookupByLibrary.simpleMessage(
       "Ці параметри стануть новою ревізією, і лінк перезапуститься з ними.",
     ),
-    "rollBackTo": m428,
+    "rollBackTo": m425,
     "rowBarEditsAll": MessageLookupByLibrary.simpleMessage(
       "Зміна тут змінює блок для кожного рядка",
     ),
@@ -5190,7 +5191,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rowBarNumberCopy": MessageLookupByLibrary.simpleMessage(
       "Номер копії, від 0: натисніть Enter, щоб її показати",
     ),
-    "rowBarOf": m429,
+    "rowBarOf": m426,
     "rowBarPrevious": MessageLookupByLibrary.simpleMessage("Попередній рядок"),
     "rowBarPreviousCopy": MessageLookupByLibrary.simpleMessage(
       "Попередня копія",
@@ -5211,7 +5212,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rowsAdd": MessageLookupByLibrary.simpleMessage("Додати рядок"),
     "rowsAddField": MessageLookupByLibrary.simpleMessage("Додати поле"),
     "rowsAddItem": MessageLookupByLibrary.simpleMessage("Додати елемент"),
-    "rowsAnswered": m430,
+    "rowsAnswered": m427,
     "rowsEmpty": MessageLookupByLibrary.simpleMessage("Рядків ще немає"),
     "rowsEmptyList": MessageLookupByLibrary.simpleMessage("Немає елементів"),
     "rowsEmptyMap": MessageLookupByLibrary.simpleMessage("Немає полів"),
@@ -5219,7 +5220,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rowsKeyMissing": MessageLookupByLibrary.simpleMessage(
       "Назвіть це поле: полю потрібен ключ",
     ),
-    "rowsKeyTwice": m431,
+    "rowsKeyTwice": m428,
     "rowsKindFlag": MessageLookupByLibrary.simpleMessage("так/ні"),
     "rowsKindList": MessageLookupByLibrary.simpleMessage("список"),
     "rowsKindMap": MessageLookupByLibrary.simpleMessage("мапа"),
@@ -5267,8 +5268,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "Відновити й перезапустити",
     ),
     "rstFactSections": MessageLookupByLibrary.simpleMessage("Секції"),
-    "rstFile": m432,
-    "rstFileNote": m433,
+    "rstFile": m429,
+    "rstFileNote": m430,
     "rstHow": MessageLookupByLibrary.simpleMessage("Як"),
     "rstInTheFile": MessageLookupByLibrary.simpleMessage("У файлі"),
     "rstKeysDiffer": MessageLookupByLibrary.simpleMessage(
@@ -5291,7 +5292,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "rstLinkExists": MessageLookupByLibrary.simpleMessage("вже є тут"),
     "rstLinkNew": MessageLookupByLibrary.simpleMessage("новий"),
-    "rstLinks": m434,
+    "rstLinks": m431,
     "rstLogIn": MessageLookupByLibrary.simpleMessage("Увійти знову"),
     "rstLost": MessageLookupByLibrary.simpleMessage(
       "Брокер не повернувся для цієї сесії",
@@ -5314,7 +5315,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rstNothingTicked": MessageLookupByLibrary.simpleMessage(
       "Позначте секцію, яку бере цей режим",
     ),
-    "rstOtherSite": m435,
+    "rstOtherSite": m432,
     "rstOtherSiteNote": MessageLookupByLibrary.simpleMessage(
       "Брокер відмовляє копії з іншою назвою сайту. Спершу задайте site у wyrmd.json5 як у копії.",
     ),
@@ -5336,7 +5337,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rstReplace": MessageLookupByLibrary.simpleMessage(
       "Замінити позначене і один раз перезапустити брокер (спершу створюється копія того, що замінюється)",
     ),
-    "rstReplaceKeys": m436,
+    "rstReplaceKeys": m433,
     "rstReplaceKeysOther": MessageLookupByLibrary.simpleMessage(
       "Замінити ключі сайту іншим CA: лінки, оператори й сусідні брокери реєструються знову",
     ),
@@ -5349,7 +5350,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rstReplaceUpstream": MessageLookupByLibrary.simpleMessage(
       "Ця сесія дістається сайту через вищий брокер: брокер відмовляє в заміні згори. Додавання доступне.",
     ),
-    "rstRestarting": m437,
+    "rstRestarting": m434,
     "rstRestartingMore": MessageLookupByLibrary.simpleMessage(
       "Спершу створено копію того, що замінюється (pre-restore, у резервних копіях). Брокер зупиняється, і наступний старт застосовує підготовлені секції до відкриття сховищ.",
     ),
@@ -5363,7 +5364,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Файл ще надсилається на брокер",
     ),
     "rstTick": MessageLookupByLibrary.simpleMessage("позначте, що повернути"),
-    "rstTitle": m438,
+    "rstTitle": m435,
     "rstUnknown": MessageLookupByLibrary.simpleMessage("Брокер повернувся"),
     "rstUnknownNote": MessageLookupByLibrary.simpleMessage(
       "В аудиті ще немає ні restore_applied, ні restore_failed. Перегляньте Система › Журнал, перш ніж покладатися на відновлення.",
@@ -5372,7 +5373,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "rstUploadedNote": MessageLookupByLibrary.simpleMessage(
       "Ще нічого не змінено. Перевірка читає маніфест і порівнює його з цим брокером.",
     ),
-    "rstUploading": m439,
+    "rstUploading": m436,
     "rstUploadingButton": MessageLookupByLibrary.simpleMessage("Вивантаження…"),
     "runBlock": MessageLookupByLibrary.simpleMessage("Запустити"),
     "runDraft": MessageLookupByLibrary.simpleMessage(
@@ -5389,31 +5390,31 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "runNotRun": MessageLookupByLibrary.simpleMessage("не виконано"),
     "runNow": MessageLookupByLibrary.simpleMessage("Виконати"),
-    "runNowNote": m440,
+    "runNowNote": m437,
     "runOff": MessageLookupByLibrary.simpleMessage("Блок вимкнено"),
     "runOnStartTitle": MessageLookupByLibrary.simpleMessage(
       "Запускати на кожному старті?",
     ),
     "runPassed": MessageLookupByLibrary.simpleMessage("усі кроки пройшли"),
-    "runPassedIn": m441,
-    "runPassedLeftOut": m442,
+    "runPassedIn": m438,
+    "runPassedLeftOut": m439,
     "runRunning": MessageLookupByLibrary.simpleMessage("виконується…"),
-    "runStopped": m443,
+    "runStopped": m440,
     "runStoppedFirst": MessageLookupByLibrary.simpleMessage(
       "зупинено · нічого не змінено",
     ),
-    "runStoppedOne": m444,
+    "runStoppedOne": m441,
     "runStopsNote": MessageLookupByLibrary.simpleMessage(
       "зупиняється на першому кроці, що не вдався",
     ),
-    "runTitle": m445,
-    "runTitleEnded": m446,
+    "runTitle": m442,
+    "runTitleEnded": m443,
     "runWaiting": MessageLookupByLibrary.simpleMessage("чекає"),
     "running": MessageLookupByLibrary.simpleMessage("Працює"),
     "runningNote": MessageLookupByLibrary.simpleMessage(
       "Агент працює над задачею. Скасування зупиняє її; зроблене лишається.",
     ),
-    "runsOn": m447,
+    "runsOn": m444,
     "runsOnAnotherDevice": MessageLookupByLibrary.simpleMessage(
       "Працює на іншому пристрої",
     ),
@@ -5421,9 +5422,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Той самий виклик з CLI",
     ),
     "saveAnswerAs": MessageLookupByLibrary.simpleMessage("Зберегти як…"),
-    "saveAnswerTitle": m448,
+    "saveAnswerTitle": m445,
     "saveAsPlan": MessageLookupByLibrary.simpleMessage("Зберегти як план"),
-    "savePlanTitle": m449,
+    "savePlanTitle": m446,
     "scAddToSelection": MessageLookupByLibrary.simpleMessage(
       "Додати до виділення або зняти",
     ),
@@ -5500,7 +5501,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "scopeTitle": MessageLookupByLibrary.simpleMessage(
       "Цей блок може читати ключі в межах",
     ),
-    "screenOf": m450,
+    "screenOf": m447,
     "searchHint": MessageLookupByLibrary.simpleMessage(
       "Перейти до вузла, дії або лінка",
     ),
@@ -5523,31 +5524,31 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "sectionEarlier": MessageLookupByLibrary.simpleMessage("Раніше"),
     "sectionNow": MessageLookupByLibrary.simpleMessage("Зараз"),
-    "securityAdded": m451,
+    "securityAdded": m448,
     "securityConfirm": MessageLookupByLibrary.simpleMessage(
       "Підтверджувати перед змінами config",
     ),
-    "securityConfirmForced": m452,
-    "securityConfirmNone": m453,
-    "securityDevicesOn": m454,
-    "securityDue": m455,
+    "securityConfirmForced": m449,
+    "securityConfirmNone": m450,
+    "securityDevicesOn": m451,
+    "securityDue": m452,
     "securityForget": MessageLookupByLibrary.simpleMessage("Забути"),
     "securityLockAfter": MessageLookupByLibrary.simpleMessage(
       "Блокувати Studio через",
     ),
-    "securityLockDesc": m456,
+    "securityLockDesc": m453,
     "securityLockOff": MessageLookupByLibrary.simpleMessage("Вимкнено"),
     "securityMenu": MessageLookupByLibrary.simpleMessage("Безпека"),
-    "securityMinutes": m457,
+    "securityMinutes": m454,
     "securityNoBio": MessageLookupByLibrary.simpleMessage(
       "На цьому комп’ютері немає біометричного відмикання: він питає пароль.",
     ),
     "securityNoDevices": MessageLookupByLibrary.simpleMessage(
       "Пристроїв ще немає.",
     ),
-    "securityOn": m458,
-    "securityPasswordNeeded": m459,
-    "securityPolicy": m460,
+    "securityOn": m455,
+    "securityPasswordNeeded": m456,
+    "securityPolicy": m457,
     "securityPolicyConfirm": MessageLookupByLibrary.simpleMessage(
       " · підтвердження змін config",
     ),
@@ -5556,34 +5557,34 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "securityPolicyOff": MessageLookupByLibrary.simpleMessage("вимкнено"),
     "securityPolicyOn": MessageLookupByLibrary.simpleMessage("увімкнено"),
-    "securityPolicyPassword": m461,
-    "securityPolicySignIn": m462,
-    "securityPolicySignInNoDays": m463,
+    "securityPolicyPassword": m458,
+    "securityPolicySignIn": m459,
+    "securityPolicySignInNoDays": m460,
     "securityRemove": MessageLookupByLibrary.simpleMessage("Видалити"),
     "securityRemoved": MessageLookupByLibrary.simpleMessage(
       "видалено · входить лише з паролем",
     ),
-    "securityRemovedBy": m464,
+    "securityRemovedBy": m461,
     "securitySignOutAll": MessageLookupByLibrary.simpleMessage("Вийти всюди"),
-    "securitySignOutAllNote": m465,
+    "securitySignOutAllNote": m462,
     "securitySignedOut": MessageLookupByLibrary.simpleMessage("вийшов"),
     "securityThisDevice": MessageLookupByLibrary.simpleMessage("цей пристрій"),
     "securityTitle": MessageLookupByLibrary.simpleMessage("Безпека"),
     "securityTurnOff": MessageLookupByLibrary.simpleMessage("Вимкнути"),
     "securityTurnOn": MessageLookupByLibrary.simpleMessage("Увімкнути"),
-    "securityUnlockDesc": m466,
-    "securityUnlockOffDesc": m467,
+    "securityUnlockDesc": m463,
+    "securityUnlockOffDesc": m464,
     "securityUsedNow": MessageLookupByLibrary.simpleMessage(
       "використано зараз",
     ),
     "seeLinks": MessageLookupByLibrary.simpleMessage("див. Лінки"),
-    "seenAgo": m468,
+    "seenAgo": m465,
     "seenNow": MessageLookupByLibrary.simpleMessage("зараз"),
     "selectANode": MessageLookupByLibrary.simpleMessage(
       "Оберіть вузол у дереві.",
     ),
     "sessionExpired": MessageLookupByLibrary.simpleMessage("Сесія завершилася"),
-    "setLogLevel": m469,
+    "setLogLevel": m466,
     "setLogLevelNote": MessageLookupByLibrary.simpleMessage(
       "Діє одразу, без перезапуску. Готується разом з іншими змінами.",
     ),
@@ -5602,7 +5603,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "showArgs": MessageLookupByLibrary.simpleMessage("Показати аргументи"),
     "showPassword": MessageLookupByLibrary.simpleMessage("Показати пароль"),
     "showSteps": MessageLookupByLibrary.simpleMessage("Показати кроки"),
-    "signInAccountDisabled": m470,
+    "signInAccountDisabled": m467,
     "signInAddHandRole": MessageLookupByLibrary.simpleMessage(
       "Додати роль вручну",
     ),
@@ -5610,7 +5611,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInAddOidc": MessageLookupByLibrary.simpleMessage(
       "Додати OpenID Connect",
     ),
-    "signInAdminNote": m471,
+    "signInAdminNote": m468,
     "signInAdminsOnly": MessageLookupByLibrary.simpleMessage(
       "Входом керують адміністратори шлюзу.",
     ),
@@ -5618,13 +5619,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInAttrAddNote": MessageLookupByLibrary.simpleMessage(
       "Зіставте claim або атрибут каталогу з назвою, яку можуть показувати сторінки. Атрибут ніколи не дає прав.",
     ),
-    "signInAttrCut": m472,
+    "signInAttrCut": m469,
     "signInAttrRemoveNote": MessageLookupByLibrary.simpleMessage(
       "Сторінки, що його показують, нічого не покажуть на його місці. Значення одразу зникають з пам\'яті.",
     ),
-    "signInAttrRemoveTitle": m473,
-    "signInAttrRow": m474,
-    "signInAttrRowNote": m475,
+    "signInAttrRemoveTitle": m470,
+    "signInAttrRow": m471,
+    "signInAttrRowNote": m472,
     "signInAttrSource": MessageLookupByLibrary.simpleMessage(
       "Звідки беруться атрибути",
     ),
@@ -5637,7 +5638,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInAttrSuggestNote": MessageLookupByLibrary.simpleMessage(
       "Додає звичайні рядки постачальника. Вилучіть рядки, які вам не потрібні.",
     ),
-    "signInAttrsFrom": m476,
+    "signInAttrsFrom": m473,
     "signInAttrsMemory": MessageLookupByLibrary.simpleMessage(
       "Значення зберігаються лише в пам\'яті. Після перезапуску вони знову читаються в постачальника.",
     ),
@@ -5661,12 +5662,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInCheckPersonNote": MessageLookupByLibrary.simpleMessage(
       "Звідки їхні ролі — станом на останній вхід.",
     ),
-    "signInCheckedAgain": m477,
-    "signInClaims": m478,
+    "signInCheckedAgain": m474,
+    "signInClaims": m475,
     "signInColGroups": MessageLookupByLibrary.simpleMessage("Привʼязані групи"),
     "signInColKind": MessageLookupByLibrary.simpleMessage("Тип"),
     "signInColSecret": MessageLookupByLibrary.simpleMessage("Секрет"),
-    "signInContinueWith": m479,
+    "signInContinueWith": m476,
     "signInCopyRedirect": MessageLookupByLibrary.simpleMessage(
       "Скопіювати redirect URI",
     ),
@@ -5674,12 +5675,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Додайте його в реєстрацію застосунку в IdP.",
     ),
     "signInDecline": MessageLookupByLibrary.simpleMessage("Відхилити"),
-    "signInDirectoryDown": m480,
-    "signInDirectoryDownIn": m481,
-    "signInDirectoryDownTitle": m482,
-    "signInDirectoryOf": m483,
-    "signInDiscovery": m484,
-    "signInDropHandRole": m485,
+    "signInDirectoryDown": m477,
+    "signInDirectoryDownIn": m478,
+    "signInDirectoryDownTitle": m479,
+    "signInDirectoryOf": m480,
+    "signInDiscovery": m481,
+    "signInDropHandRole": m482,
     "signInEdit": MessageLookupByLibrary.simpleMessage("Змінити спосіб"),
     "signInEditNote": MessageLookupByLibrary.simpleMessage(
       "Усі рядки, крім секрету. Зберігається одразу; config, потрапляє в аудит.",
@@ -5737,14 +5738,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInGroupsNested": MessageLookupByLibrary.simpleMessage(
       "також вкладені групи",
     ),
-    "signInGroupsOf": m486,
-    "signInHandRole": m487,
+    "signInGroupsOf": m483,
+    "signInHandRole": m484,
     "signInHintDirectory": MessageLookupByLibrary.simpleMessage(
       "Ваше ім’я для входу у Windows, з доменом або без нього.",
     ),
-    "signInHintLocal": m488,
-    "signInHintLocalAdmins": m489,
-    "signInIdpDown": m490,
+    "signInHintLocal": m485,
+    "signInHintLocalAdmins": m486,
+    "signInIdpDown": m487,
     "signInKindLdap": MessageLookupByLibrary.simpleMessage("LDAP"),
     "signInKindLocal": MessageLookupByLibrary.simpleMessage(
       "Локальний обліковий запис",
@@ -5753,7 +5754,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Локальний адміністратор",
     ),
     "signInKindOidc": MessageLookupByLibrary.simpleMessage("OpenID Connect"),
-    "signInLastSignIn": m491,
+    "signInLastSignIn": m488,
     "signInLoading": MessageLookupByLibrary.simpleMessage(
       "Читаємо способи входу…",
     ),
@@ -5782,15 +5783,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInLocalNobodyRefused": MessageLookupByLibrary.simpleMessage(
       "Спершу додайте спосіб LDAP: сам вхід через браузер без інтернету заблокує всіх.",
     ),
-    "signInLocalNobodyWarning": m492,
-    "signInLocalNotAllowed": m493,
+    "signInLocalNobodyWarning": m489,
+    "signInLocalNotAllowed": m490,
     "signInLocalTitle": MessageLookupByLibrary.simpleMessage(
       "Хто може входити з локальним записом",
     ),
     "signInLocalUser": MessageLookupByLibrary.simpleMessage(
       "Локальний користувач",
     ),
-    "signInMapEdit": m494,
+    "signInMapEdit": m491,
     "signInMapGroup": MessageLookupByLibrary.simpleMessage("Привʼязати групу"),
     "signInMapGroupField": MessageLookupByLibrary.simpleMessage(
       "Група (назва або id)",
@@ -5801,13 +5802,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInMapRemoveChoice": MessageLookupByLibrary.simpleMessage(
       "без ролі (прибрати рядок)",
     ),
-    "signInMapRow": m495,
+    "signInMapRow": m492,
     "signInMethodsNote": MessageLookupByLibrary.simpleMessage(
       "Виберіть спосіб, щоб побачити його рядки, перевірити й привʼязати групи.",
     ),
     "signInMethodsTitle": MessageLookupByLibrary.simpleMessage("Способи входу"),
-    "signInNameClash": m496,
-    "signInNewer": m497,
+    "signInNameClash": m493,
+    "signInNewer": m494,
     "signInNoEnd": MessageLookupByLibrary.simpleMessage("без кінця"),
     "signInNoMethods": MessageLookupByLibrary.simpleMessage(
       "Корпоративного входу ще немає. Додайте OpenID Connect або LDAP.",
@@ -5819,13 +5820,6 @@ class MessageLookup extends MessageLookupByLibrary {
       "Ніхто не просить доступу.",
     ),
     "signInNoRoles": MessageLookupByLibrary.simpleMessage("жодної ролі"),
-    "signInNote": m498,
-    "signInNoteLocal": MessageLookupByLibrary.simpleMessage(
-      "локальні облікові записи",
-    ),
-    "signInNoteLocalAdmins": MessageLookupByLibrary.simpleMessage(
-      "локальні адміністратори",
-    ),
     "signInOffPill": MessageLookupByLibrary.simpleMessage("вимкнено"),
     "signInOffTag": MessageLookupByLibrary.simpleMessage("вимкнено"),
     "signInOpenAgain": MessageLookupByLibrary.simpleMessage(
@@ -5844,14 +5838,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInPictureHostsNone": MessageLookupByLibrary.simpleMessage(
       "немає: фото не завантажується",
     ),
-    "signInQuoted": m499,
+    "signInQuoted": m495,
     "signInReachesSys": MessageLookupByLibrary.simpleMessage("досягає sys"),
-    "signInRecheck": m500,
+    "signInRecheck": m496,
     "signInRemove": MessageLookupByLibrary.simpleMessage("Видалити спосіб"),
     "signInRemoveNote": MessageLookupByLibrary.simpleMessage(
       "Хто входив через нього, зберігає запис, але більше не зможе увійти.",
     ),
-    "signInRemoveTitle": m501,
+    "signInRemoveTitle": m497,
     "signInReplaceNote": MessageLookupByLibrary.simpleMessage(
       "Задається одразу й запечатується на шлюзі; більше не показується.",
     ),
@@ -5861,15 +5855,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInReplaceSecret": MessageLookupByLibrary.simpleMessage(
       "Замінити секрет клієнта",
     ),
-    "signInRequestDeclined": m502,
+    "signInRequestDeclined": m498,
     "signInRequestExpired": MessageLookupByLibrary.simpleMessage(
       "Ніхто не відповів за 7 днів",
     ),
-    "signInRequestGiven": m503,
+    "signInRequestGiven": m499,
     "signInRequestsNote": MessageLookupByLibrary.simpleMessage(
       "Роль, надана тут, додається вручну: вона лишається, коли групи людини змінюються, до обраної дати або доки ви її не приберете. Запит без відповіді завершується через 7 днів; людина може попросити знову.",
     ),
-    "signInRequestsTitle": m504,
+    "signInRequestsTitle": m500,
     "signInRowAttrs": MessageLookupByLibrary.simpleMessage("Атрибути"),
     "signInRowBindDn": MessageLookupByLibrary.simpleMessage(
       "Службовий обліковий запис",
@@ -5920,7 +5914,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Фільтр пошуку",
     ),
     "signInSecretNotSet": MessageLookupByLibrary.simpleMessage("не задано"),
-    "signInSecretSet": m505,
+    "signInSecretSet": m501,
     "signInSecretSetNoDate": MessageLookupByLibrary.simpleMessage("задано"),
     "signInServersHint": MessageLookupByLibrary.simpleMessage(
       "По одному в рядку: ldaps://dc1.corp.example",
@@ -5932,15 +5926,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInSignOutNote": MessageLookupByLibrary.simpleMessage(
       "Усі сеанси цієї людини завершаться зараз, на всіх пристроях.",
     ),
-    "signInSignOutTitle": m506,
+    "signInSignOutTitle": m502,
     "signInSourceLocal": MessageLookupByLibrary.simpleMessage(
       "локальний запис",
     ),
     "signInSsoCancelled": MessageLookupByLibrary.simpleMessage(
       "Вхід у браузері скасовано. Нічого не відкрито.",
     ),
-    "signInSsoNoAnswer": m507,
-    "signInSsoRefused": m508,
+    "signInSsoNoAnswer": m503,
+    "signInSsoRefused": m504,
     "signInStepBind": MessageLookupByLibrary.simpleMessage(
       "Вхід службового запису",
     ),
@@ -5955,7 +5949,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInStepRedirectUri": MessageLookupByLibrary.simpleMessage(
       "Redirect URI",
     ),
-    "signInStepTime": m509,
+    "signInStepTime": m505,
     "signInStepUserBind": MessageLookupByLibrary.simpleMessage(
       "Вхід від імені користувача",
     ),
@@ -5978,8 +5972,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "Перевіряє всі кроки, які шлюз може зробити без людини.",
     ),
     "signInTestNames": MessageLookupByLibrary.simpleMessage("Атрибути запису"),
-    "signInTestOf": m510,
-    "signInTestPartly": m511,
+    "signInTestOf": m506,
+    "signInTestPartly": m507,
     "signInTestPassword": MessageLookupByLibrary.simpleMessage(
       "Пароль (необовʼязково)",
     ),
@@ -5989,25 +5983,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInTestUserNote": MessageLookupByLibrary.simpleMessage(
       "Імʼя та, за бажанням, пароль — щоб перевірити і вхід.",
     ),
-    "signInTimeout": m512,
+    "signInTimeout": m508,
     "signInTurnOff": MessageLookupByLibrary.simpleMessage("Вимкнути спосіб"),
     "signInTurnOffConfirm": MessageLookupByLibrary.simpleMessage("Вимкнути"),
     "signInTurnOffNote": MessageLookupByLibrary.simpleMessage(
       "Його кнопка зникне зі сторінки входу, а люди, що увійшли через нього, вийдуть. Спосіб, його групи і секрет залишаться.",
     ),
-    "signInTurnOffTitle": m513,
+    "signInTurnOffTitle": m509,
     "signInTurnOn": MessageLookupByLibrary.simpleMessage("Увімкнути спосіб"),
     "signInTurnOnNote": MessageLookupByLibrary.simpleMessage(
       "Його кнопка повернеться на сторінку входу.",
     ),
-    "signInUntil": m514,
-    "signInUse": m515,
-    "signInUserOf": m516,
-    "signInWaitAccepted": m517,
-    "signInWaitIdp": m518,
-    "signInWaitNote": m519,
-    "signInWaitOpened": m520,
-    "signInWaitSession": m521,
+    "signInUntil": m510,
+    "signInUse": m511,
+    "signInUserOf": m512,
+    "signInWaitAccepted": m513,
+    "signInWaitIdp": m514,
+    "signInWaitNote": m515,
+    "signInWaitOpened": m516,
+    "signInWaitSession": m517,
     "signInWaitTitle": MessageLookupByLibrary.simpleMessage(
       "Завершіть вхід у браузері",
     ),
@@ -6017,40 +6011,40 @@ class MessageLookup extends MessageLookupByLibrary {
     "signInWayLocalAdmin": MessageLookupByLibrary.simpleMessage(
       "обліковий запис локального адміністратора",
     ),
-    "signInWayPassword": m522,
-    "signInWouldGet": m523,
+    "signInWayPassword": m518,
+    "signInWouldGet": m519,
     "signOut": MessageLookupByLibrary.simpleMessage("Вийти"),
     "signingIn": MessageLookupByLibrary.simpleMessage("Вхід…"),
     "siteRelayedBelow": MessageLookupByLibrary.simpleMessage(
       "Сайт, ретрансльований нижче",
     ),
-    "sitesAround": m524,
-    "sitesSubtitle": m525,
-    "sizeBytes": m526,
-    "sizeChars": m527,
-    "sizeColumns": m528,
-    "sizeItems": m529,
-    "sizeKeys": m530,
-    "sizeLines": m531,
-    "sizeRows": m532,
+    "sitesAround": m520,
+    "sitesSubtitle": m521,
+    "sizeBytes": m522,
+    "sizeChars": m523,
+    "sizeColumns": m524,
+    "sizeItems": m525,
+    "sizeKeys": m526,
+    "sizeLines": m527,
+    "sizeRows": m528,
     "stage": MessageLookupByLibrary.simpleMessage("Підготувати"),
     "stagedActionNote": MessageLookupByLibrary.simpleMessage(
       "«Підготувати» додає дію до перегляду разом з іншими змінами.",
     ),
-    "stagedChanges": m533,
+    "stagedChanges": m529,
     "stagedNote": MessageLookupByLibrary.simpleMessage(
       "Нічого не записується, доки ви не застосуєте. Кожна зміна виконується з вашими правами.",
     ),
-    "stagedWas": m534,
+    "stagedWas": m530,
     "stale": MessageLookupByLibrary.simpleMessage("застаріле"),
-    "staleAway": m535,
-    "staleAwayNoAge": m536,
-    "staleCached": m537,
-    "standbyAnswersAt": MessageLookupByLibrary.simpleMessage(
-      "Його резервний gateway відповідає на",
-    ),
+    "staleAway": m531,
+    "staleAwayNoAge": m532,
+    "staleCached": m533,
     "standbyGateway": MessageLookupByLibrary.simpleMessage("Резервний gateway"),
-    "standbyIs": m538,
+    "standbyIs": m534,
+    "standbySilentAt": MessageLookupByLibrary.simpleMessage(
+      "Резервний gateway теж не відповідає:",
+    ),
     "stateConnected": MessageLookupByLibrary.simpleMessage("Під’єднано"),
     "stateFailed": MessageLookupByLibrary.simpleMessage("Збій"),
     "stateInstalled": MessageLookupByLibrary.simpleMessage("Встановлено"),
@@ -6073,49 +6067,49 @@ class MessageLookup extends MessageLookupByLibrary {
     "stepLeftOut": MessageLookupByLibrary.simpleMessage(
       "пропущено: не виконається",
     ),
-    "stepOf": m539,
-    "stepReaching": m540,
+    "stepOf": m535,
+    "stepReaching": m536,
     "stepReading": MessageLookupByLibrary.simpleMessage(
       "Читання вашої ролі та сайтів",
     ),
-    "stepSkippedNeeds": m541,
-    "stepUpAddUser": m542,
-    "stepUpAddViewer": m543,
-    "stepUpChange": m544,
+    "stepSkippedNeeds": m537,
+    "stepUpAddUser": m538,
+    "stepUpAddViewer": m539,
+    "stepUpChange": m540,
     "stepUpConfirm": MessageLookupByLibrary.simpleMessage("Підтвердити"),
-    "stepUpConfirmWith": m545,
-    "stepUpDevice": m546,
-    "stepUpDisableUser": m547,
-    "stepUpDisableViewer": m548,
-    "stepUpEnableUser": m549,
-    "stepUpEnableViewer": m550,
-    "stepUpKeyGone": m551,
-    "stepUpLead": m552,
-    "stepUpPasswordOnly": m553,
-    "stepUpRefused": m554,
+    "stepUpConfirmWith": m541,
+    "stepUpDevice": m542,
+    "stepUpDisableUser": m543,
+    "stepUpDisableViewer": m544,
+    "stepUpEnableUser": m545,
+    "stepUpEnableViewer": m546,
+    "stepUpKeyGone": m547,
+    "stepUpLead": m548,
+    "stepUpPasswordOnly": m549,
+    "stepUpRefused": m550,
     "stepUpRemoveDevice": MessageLookupByLibrary.simpleMessage(
       "вилучити пристрій",
     ),
-    "stepUpRemoveUser": m555,
-    "stepUpRemoveViewer": m556,
-    "stepUpSet": m557,
-    "stepUpSetPassword": m558,
-    "stepUpSetRoles": m559,
-    "stepUpStopped": m560,
+    "stepUpRemoveUser": m551,
+    "stepUpRemoveViewer": m552,
+    "stepUpSet": m553,
+    "stepUpSetPassword": m554,
+    "stepUpSetRoles": m555,
+    "stepUpStopped": m556,
     "stepUpTitle": MessageLookupByLibrary.simpleMessage(
       "Підтвердіть, що це ви",
     ),
-    "stepUpWaiting": m561,
+    "stepUpWaiting": m557,
     "stepWhere": MessageLookupByLibrary.simpleMessage("Де працює"),
     "stopRecording": MessageLookupByLibrary.simpleMessage("Припинити запис"),
-    "stoppedAt": m562,
-    "stoppedAtCode": m563,
-    "stoppedNote": m564,
-    "studioAbout": m565,
+    "stoppedAt": m558,
+    "stoppedAtCode": m559,
+    "stoppedNote": m560,
+    "studioAbout": m561,
     "studioSignedInHere": MessageLookupByLibrary.simpleMessage(
       "Studio увійшла сюди",
     ),
-    "studioVersion": m566,
+    "studioVersion": m562,
     "suggestPick": MessageLookupByLibrary.simpleMessage("Вибрати значення"),
     "sysActiveNote": MessageLookupByLibrary.simpleMessage(
       "Обслуговує лінки, потоки, шлюз і сусідів. Відповідає на `sys/replication/**` для свого резерву.",
@@ -6128,28 +6122,28 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "sysAroundClear": MessageLookupByLibrary.simpleMessage("Показати весь час"),
     "sysAroundHint": MessageLookupByLibrary.simpleMessage("гг:хх:сс"),
-    "sysAttnAcl": m567,
-    "sysAttnAclDetail": m568,
-    "sysAttnBehind": m569,
-    "sysAttnBehindDetail": m570,
+    "sysAttnAcl": m563,
+    "sysAttnAclDetail": m564,
+    "sysAttnBehind": m565,
+    "sysAttnBehindDetail": m566,
     "sysAttnBehindPlain": MessageLookupByLibrary.simpleMessage(
       "standby_lag більший за 0: перемикання зараз втратить записи",
     ),
-    "sysAttnBroker": m571,
+    "sysAttnBroker": m567,
     "sysAttnBrokerPlain": MessageLookupByLibrary.simpleMessage("Нижчий брокер"),
-    "sysAttnBrokerRelays": m572,
+    "sysAttnBrokerRelays": m568,
     "sysAttnFork": MessageLookupByLibrary.simpleMessage(
       "Резерв відклав розгалуження",
     ),
-    "sysAttnLinkDetail": m573,
-    "sysAttnLinkFailed": m574,
+    "sysAttnLinkDetail": m569,
+    "sysAttnLinkFailed": m570,
     "sysAttnNoStandby": MessageLookupByLibrary.simpleMessage(
       "За цим брокером не слідує резерв",
     ),
     "sysAttnNoStandbyDetail": MessageLookupByLibrary.simpleMessage(
       "standby_connected дорівнює 0",
     ),
-    "sysAttnNotRead": m575,
+    "sysAttnNotRead": m571,
     "sysAttnOpenAudit": MessageLookupByLibrary.simpleMessage(
       "Відкрити Аудит ›",
     ),
@@ -6168,17 +6162,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysAttnOpenSites": MessageLookupByLibrary.simpleMessage(
       "Відкрити в Сайтах ›",
     ),
-    "sysAttnQuarantine": m576,
-    "sysAttnQuarantineDetail": m577,
-    "sysAttnQuarantineSince": m578,
-    "sysAttnRequests": m579,
+    "sysAttnQuarantine": m572,
+    "sysAttnQuarantineDetail": m573,
+    "sysAttnQuarantineSince": m574,
+    "sysAttnRequests": m575,
     "sysAttnRequestsDetail": MessageLookupByLibrary.simpleMessage(
       "Увійшли обліковим записом компанії й ще не мають ролі; чекають відповіді",
     ),
     "sysBackup": MessageLookupByLibrary.simpleMessage(
       "Резервна копія та відновлення",
     ),
-    "sysBackupNote": m580,
+    "sysBackupNote": m576,
     "sysBackupNoteNoSize": MessageLookupByLibrary.simpleMessage(
       "Усе, чим володіє брокер, лежить у його `data_dir`. Studio не робить резервних копій: вони містять ключі сайту, їх роблять на хості. Кроки, готові до копіювання:",
     ),
@@ -6192,8 +6186,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysBannerFork": MessageLookupByLibrary.simpleMessage(
       "Резерв відклав розгалуження",
     ),
-    "sysBannerForks": m581,
-    "sysBannerLag": m582,
+    "sysBannerForks": m577,
+    "sysBannerLag": m578,
     "sysBrokerAll": MessageLookupByLibrary.simpleMessage("брокер (усе)"),
     "sysBrokerLogLevel": MessageLookupByLibrary.simpleMessage(
       "Рівень журналу брокера",
@@ -6202,13 +6196,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysCaNotSaved": MessageLookupByLibrary.simpleMessage(
       "Сертифікат CA не збережено",
     ),
-    "sysCaSaved": m583,
-    "sysClear": m584,
+    "sysCaSaved": m579,
+    "sysClear": m580,
     "sysClearAsk": MessageLookupByLibrary.simpleMessage(
       "Очистити ці від’єднані лінки?",
     ),
-    "sysClearAskBody": m585,
-    "sysClearBoard": m586,
+    "sysClearAskBody": m581,
+    "sysClearBoard": m582,
     "sysClearConfirm": MessageLookupByLibrary.simpleMessage("Очистити"),
     "sysClearFooter": MessageLookupByLibrary.simpleMessage(
       "`sys/~act/clear_conns` · config · питає перед запуском",
@@ -6219,7 +6213,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysClearOne": MessageLookupByLibrary.simpleMessage(
       "Очистити 1 від’єднаний лінк…",
     ),
-    "sysCleared": m587,
+    "sysCleared": m583,
     "sysClearedNone": MessageLookupByLibrary.simpleMessage(
       "Брокер не вилучив жодного лінка.",
     ),
@@ -6244,7 +6238,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Команди скопійовано",
     ),
     "sysCopy": MessageLookupByLibrary.simpleMessage("Копіювати"),
-    "sysCopyCommand": m588,
+    "sysCopyCommand": m584,
     "sysDownstream": MessageLookupByLibrary.simpleMessage("Нижчі брокери"),
     "sysElsewhere": MessageLookupByLibrary.simpleMessage(
       "Також налаштування брокера, що лежать там, де їх застосовують:",
@@ -6276,7 +6270,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysGetLog": MessageLookupByLibrary.simpleMessage("Отримати журнал"),
     "sysGroupLinks": MessageLookupByLibrary.simpleMessage("Лінки та сайти"),
     "sysGroupProcess": MessageLookupByLibrary.simpleMessage("Процес і диск"),
-    "sysGuideCopied": m589,
+    "sysGuideCopied": m585,
     "sysGuideLink": MessageLookupByLibrary.simpleMessage(
       "Посібник: docs/operations.md › Warm standby ›",
     ),
@@ -6303,9 +6297,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysLag": MessageLookupByLibrary.simpleMessage("Відставання"),
     "sysLevelMore": MessageLookupByLibrary.simpleMessage("Рівень і суворіші"),
     "sysLines": MessageLookupByLibrary.simpleMessage("Рядків"),
-    "sysLinkSource": m590,
-    "sysLogCopied": m591,
-    "sysLogInvalid": m592,
+    "sysLinkSource": m586,
+    "sysLogCopied": m587,
+    "sysLogInvalid": m588,
     "sysLogLevelNote": MessageLookupByLibrary.simpleMessage(
       "Потрапляє до «Переглянути й застосувати»; після застосування діє одразу, без перезапуску, і замінює `RUST_LOG`. Zenoh лишається на warn нижче trace. Значення й токени не журналюються нижче trace. Власний рівень лінка: Лінки › лінк › Журнал.",
     ),
@@ -6315,22 +6309,22 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysLogNotSaved": MessageLookupByLibrary.simpleMessage(
       "Не вдалося зберегти журнал",
     ),
-    "sysLogSaved": m593,
-    "sysLogSummary": m594,
-    "sysLogSummaryAround": m595,
+    "sysLogSaved": m589,
+    "sysLogSummary": m590,
+    "sysLogSummaryAround": m591,
     "sysLogSummaryNone": MessageLookupByLibrary.simpleMessage(
       "`sys/~act/get_log` · config",
     ),
     "sysMessages": MessageLookupByLibrary.simpleMessage("Повідомлення"),
-    "sysMetaStarted": m596,
-    "sysNeedsLook": m597,
+    "sysMetaStarted": m592,
+    "sysNeedsLook": m593,
     "sysNeedsLookNote": MessageLookupByLibrary.simpleMessage(
       "Зі значень самого брокера. Кожна картка відкриває екран, де це виправляють.",
     ),
     "sysNoLines": MessageLookupByLibrary.simpleMessage(
       "На цьому рівні рядків немає.",
     ),
-    "sysNoLinesAround": m598,
+    "sysNoLinesAround": m594,
     "sysNoProfiles": MessageLookupByLibrary.simpleMessage("Профілів немає."),
     "sysNoStale": MessageLookupByLibrary.simpleMessage(
       "Від’єднаних лінків немає.",
@@ -6341,7 +6335,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysNoStandbyStep1": MessageLookupByLibrary.simpleMessage(
       "1. Скопіюйте ключі на другий хост: `wyrmd keys export` тут, `wyrmd keys import` там.",
     ),
-    "sysNoStandbyStep2": m599,
+    "sysNoStandbyStep2": m595,
     "sysNoStandbyStep3": MessageLookupByLibrary.simpleMessage(
       "3. Запустіть другий хост; ця вкладка покаже його за секунду.",
     ),
@@ -6358,20 +6352,20 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysNothingToClear": MessageLookupByLibrary.simpleMessage(
       "Немає від’єднаних лінків для очищення",
     ),
-    "sysNow": m600,
-    "sysOfTotal": m601,
+    "sysNow": m596,
+    "sysOfTotal": m597,
     "sysOpenAuditRecord": MessageLookupByLibrary.simpleMessage(
       "Відкрити запис аудиту ›",
     ),
     "sysOut": MessageLookupByLibrary.simpleMessage("вихід"),
     "sysPackages": MessageLookupByLibrary.simpleMessage("Пакети"),
-    "sysProfileFile": m602,
+    "sysProfileFile": m598,
     "sysProfileName": MessageLookupByLibrary.simpleMessage("Назва"),
     "sysProfileNameHint": MessageLookupByLibrary.simpleMessage(
       "<vendor>:<model>",
     ),
-    "sysProfilePut": m603,
-    "sysProfileRemoved": m604,
+    "sysProfilePut": m599,
+    "sysProfileRemoved": m600,
     "sysProfiles": MessageLookupByLibrary.simpleMessage("Профілі пристроїв"),
     "sysProfilesFooter": MessageLookupByLibrary.simpleMessage(
       "`sys/profiles` › Put Profile, Remove Profile · config",
@@ -6379,14 +6373,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysProfilesNote": MessageLookupByLibrary.simpleMessage(
       "Моделі, які брокер віддає як `pub/<vendor>:<model>`: точки, одиниці та діапазони, що їх успадковують лінки й асистент.",
     ),
-    "sysProfilesUnlisted": m605,
+    "sysProfilesUnlisted": m601,
     "sysPulled": MessageLookupByLibrary.simpleMessage("забирає щосекунди"),
     "sysPut": MessageLookupByLibrary.simpleMessage("Додати профіль"),
     "sysPutProfile": MessageLookupByLibrary.simpleMessage("Додати профіль…"),
     "sysRecords": MessageLookupByLibrary.simpleMessage("записів"),
     "sysRemove": MessageLookupByLibrary.simpleMessage("Вилучити"),
-    "sysRemoveProfile": m606,
-    "sysRemoveProfileAsk": m607,
+    "sysRemoveProfile": m602,
+    "sysRemoveProfileAsk": m603,
     "sysRunningActive": MessageLookupByLibrary.simpleMessage(
       "Працює · активний",
     ),
@@ -6398,7 +6392,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysStaleNote": MessageLookupByLibrary.simpleMessage(
       "Лінки, допущені під час роботи, що працюють на інших машинах і зараз не з’єднані. Очищення вилучає їх із реєстру; їхні id вибувають і більше не можуть бути використані.",
     ),
-    "sysStaleRow": m608,
+    "sysStaleRow": m604,
     "sysStandbyBehind": MessageLookupByLibrary.simpleMessage(
       "Резерв · відстає",
     ),
@@ -6418,7 +6412,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "хто що зробив · відкрити Аудит",
     ),
     "sysSubCpu": MessageLookupByLibrary.simpleMessage("100 = одне ядро"),
-    "sysSubData": m609,
+    "sysSubData": m605,
     "sysSubDisk": MessageLookupByLibrary.simpleMessage(
       "на файловій системі data_dir",
     ),
@@ -6443,7 +6437,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysSubLeaseLate": MessageLookupByLibrary.simpleMessage(
       "поновлюється пізно: перевірте хост арбітра",
     ),
-    "sysSubLinkFailed": m610,
+    "sysSubLinkFailed": m606,
     "sysSubMemory": MessageLookupByLibrary.simpleMessage("резидентна"),
     "sysSubNoArbiter": MessageLookupByLibrary.simpleMessage(
       "арбітра не налаштовано",
@@ -6459,11 +6453,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "sysSubPackages": MessageLookupByLibrary.simpleMessage(
       "встановлені пакети лінків",
     ),
-    "sysSubPeer": m611,
+    "sysSubPeer": m607,
     "sysSubSessions": MessageLookupByLibrary.simpleMessage(
       "мережеві сесії; користувачів шлюзу не враховано",
     ),
-    "sysSubWaits": m612,
+    "sysSubWaits": m608,
     "sysTabAvailability": MessageLookupByLibrary.simpleMessage("Доступність"),
     "sysTabLog": MessageLookupByLibrary.simpleMessage("Журнал"),
     "sysTabMaintenance": MessageLookupByLibrary.simpleMessage("Обслуговування"),
@@ -6474,7 +6468,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "sysThisBroker": MessageLookupByLibrary.simpleMessage("Цей брокер"),
     "sysTraffic": MessageLookupByLibrary.simpleMessage("Трафік маршрутизатора"),
-    "sysTrafficDescribe": m613,
+    "sysTrafficDescribe": m609,
     "sysTrafficNote": MessageLookupByLibrary.simpleMessage(
       "Зібрано зі значень `sys`, поки Studio відкрито (брокер не зберігає їхньої історії). Лише мережеві сесії: вбудовані лінки та користувачі шлюзу працюють усередині процесу, їх не враховано.",
     ),
@@ -6503,7 +6497,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "tableAddColumn": MessageLookupByLibrary.simpleMessage("Додати стовпець"),
     "tableAddRow": MessageLookupByLibrary.simpleMessage("Додати рядок"),
     "tableFilter": MessageLookupByLibrary.simpleMessage("Фільтр рядків"),
-    "tableFiltered": m614,
+    "tableFiltered": m610,
     "tableMore": MessageLookupByLibrary.simpleMessage("Ще"),
     "tableNoColumns": MessageLookupByLibrary.simpleMessage(
       "таблиця без стовпців",
@@ -6537,8 +6531,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "tagActiveStandby": MessageLookupByLibrary.simpleMessage(
       "активний + резерв",
     ),
-    "tagDownstreamOf": m615,
-    "tagNeeds": m616,
+    "tagDownstreamOf": m611,
+    "tagNeeds": m612,
     "tagNew": MessageLookupByLibrary.simpleMessage("новий"),
     "tagPlainHttp": MessageLookupByLibrary.simpleMessage("простий http"),
     "tagRunsNow": MessageLookupByLibrary.simpleMessage("виконується одразу"),
@@ -6548,37 +6542,37 @@ class MessageLookup extends MessageLookupByLibrary {
     "taskAwaitingAnswer": MessageLookupByLibrary.simpleMessage(
       "чекає на твою відповідь",
     ),
-    "taskBy": m617,
+    "taskBy": m613,
     "taskDone": MessageLookupByLibrary.simpleMessage("виконано"),
     "taskFailed": MessageLookupByLibrary.simpleMessage(
       "не вдалося або зупинено",
     ),
-    "taskFailedAt": m618,
-    "taskListNote": m619,
+    "taskFailedAt": m614,
+    "taskListNote": m615,
     "taskNoChanges": MessageLookupByLibrary.simpleMessage("нічого не змінено"),
     "taskPlanning": MessageLookupByLibrary.simpleMessage("планує"),
-    "taskReplaced": m620,
+    "taskReplaced": m616,
     "taskRunning": MessageLookupByLibrary.simpleMessage("виконує"),
     "thisBroker": MessageLookupByLibrary.simpleMessage("цей брокер"),
     "thisNetwork": MessageLookupByLibrary.simpleMessage("цій мережі"),
     "timelineAudit": MessageLookupByLibrary.simpleMessage("З sys/audit"),
-    "timelineAuditLine": m621,
+    "timelineAuditLine": m617,
     "timelineAuditNone": MessageLookupByLibrary.simpleMessage(
       "Немає змін цієї точки в останніх 500 записах sys/audit.",
     ),
-    "timelineLabel": m622,
-    "tlsCertificateOf": m623,
-    "tlsNotTrusted": m624,
-    "tlsPinned": m625,
+    "timelineLabel": m618,
+    "tlsCertificateOf": m619,
+    "tlsNotTrusted": m620,
+    "tlsPinned": m621,
     "toAccept": MessageLookupByLibrary.simpleMessage("прийняти"),
     "toastDismiss": MessageLookupByLibrary.simpleMessage("Закрити"),
-    "toastHidesIn": m626,
+    "toastHidesIn": m622,
     "toastNotifications": MessageLookupByLibrary.simpleMessage("Сповіщення"),
-    "toastStays": m627,
+    "toastStays": m623,
     "toastStream": MessageLookupByLibrary.simpleMessage(
       "Studio відкриє потоки знову, коли він повернеться.",
     ),
-    "todayUsed": m628,
+    "todayUsed": m624,
     "tokenForBelow": MessageLookupByLibrary.simpleMessage(
       "Токен для сайту нижче",
     ),
@@ -6591,7 +6585,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "trayOpenStudio": MessageLookupByLibrary.simpleMessage(
       "Відкрити WYRM Studio",
     ),
-    "trayProjectShared": m629,
+    "trayProjectShared": m625,
     "trayProjects": MessageLookupByLibrary.simpleMessage("Проєкти"),
     "trayQuit": MessageLookupByLibrary.simpleMessage("Вийти з WYRM Studio"),
     "traySharingHere": MessageLookupByLibrary.simpleMessage(
@@ -6615,7 +6609,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Дерево показує лише дані.",
     ),
     "treeNoteMiddle": MessageLookupByLibrary.simpleMessage("змінюється в"),
-    "treeOf": m630,
+    "treeOf": m626,
     "treePoint": MessageLookupByLibrary.simpleMessage("Точка"),
     "treePointNote": MessageLookupByLibrary.simpleMessage(
       "на блоці: додає її як поле. На полотні: новий блок цього вузла.",
@@ -6625,25 +6619,25 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "trendAll": MessageLookupByLibrary.simpleMessage("усе"),
     "trendAllHidden": MessageLookupByLibrary.simpleMessage("Усі ряди сховано."),
-    "trendAvg": m631,
+    "trendAvg": m627,
     "trendBadRecorded": MessageLookupByLibrary.simpleMessage(
       "записано погану якість",
     ),
-    "trendBucket": m632,
+    "trendBucket": m628,
     "trendClearMarker": MessageLookupByLibrary.simpleMessage(
       "Клацніть A ще раз, щоб прибрати її",
     ),
-    "trendDelta": m633,
-    "trendDescribe": m634,
+    "trendDelta": m629,
+    "trendDescribe": m630,
     "trendFollowNow": MessageLookupByLibrary.simpleMessage("До поточного часу"),
     "trendHint": MessageLookupByLibrary.simpleMessage(
       "Наведіть для значень · тягніть по графіку, щоб наблизити · клацніть, щоб поставити мітку A · тягніть або змінюйте вікно внизу · подвійне клацання скидає · ← → рухають вибрану ручку",
     ),
-    "trendHoursMinutes": m635,
-    "trendLocked": m636,
-    "trendMarker": m637,
-    "trendMinMax": m638,
-    "trendMinutes": m639,
+    "trendHoursMinutes": m631,
+    "trendLocked": m632,
+    "trendMarker": m633,
+    "trendMinMax": m634,
+    "trendMinutes": m635,
     "trendMonths": MessageLookupByLibrary.simpleMessage(
       "січ,лют,бер,кві,тра,чер,лип,сер,вер,жов,лис,гру",
     ),
@@ -6658,18 +6652,18 @@ class MessageLookup extends MessageLookupByLibrary {
       "У цьому діапазоні немає записаних значень.",
     ),
     "trendNow": MessageLookupByLibrary.simpleMessage("зараз"),
-    "trendPoint": m640,
+    "trendPoint": m636,
     "trendRaw": MessageLookupByLibrary.simpleMessage("сирі"),
-    "trendRawAt": m641,
+    "trendRawAt": m637,
     "trendResetZoom": MessageLookupByLibrary.simpleMessage("Скинути масштаб"),
-    "trendSeconds": m642,
+    "trendSeconds": m638,
     "trendSetMarker": MessageLookupByLibrary.simpleMessage(
       "Клацніть, щоб поставити мітку A",
     ),
-    "trendShowHide": m643,
-    "trendStepDays": m644,
-    "trendStepHours": m645,
-    "trendStepMinutes": m646,
+    "trendShowHide": m639,
+    "trendStepDays": m640,
+    "trendStepHours": m641,
+    "trendStepMinutes": m642,
     "trendUncertain": MessageLookupByLibrary.simpleMessage(
       "uncertain · застарілі читання в цьому інтервалі",
     ),
@@ -6685,8 +6679,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "Тригерний порт. Його запускає подія або значення, що відрізняється від попереднього. Стартове значення, константа і null його не запускають.",
     ),
     "trustCode": MessageLookupByLibrary.simpleMessage("Код CA"),
-    "trustMatches": m647,
-    "trustRefusedChain": m648,
+    "trustMatches": m643,
+    "trustRefusedChain": m644,
     "trustRefusedChanged": MessageLookupByLibrary.simpleMessage(
       "Gateway тепер надсилає інший CA, ніж показано. Нічому не довірено.",
     ),
@@ -6696,26 +6690,21 @@ class MessageLookup extends MessageLookupByLibrary {
     "trustRefusedNoAnswer": MessageLookupByLibrary.simpleMessage(
       "Gateway не відповів удруге. Нічому не довірено.",
     ),
-    "trustTitle": m649,
-    "trustWhere": m650,
-    "trustWhy": m651,
+    "trustTitle": m645,
+    "trustWhere": m646,
+    "trustWhy": m647,
     "tryAgain": MessageLookupByLibrary.simpleMessage("Спробувати ще"),
     "turnOn": MessageLookupByLibrary.simpleMessage("Увімкнути"),
-    "typeOrFind": MessageLookupByLibrary.simpleMessage(
-      "Введіть адресу або знайдіть її в цій мережі.",
-    ),
     "unbind": MessageLookupByLibrary.simpleMessage("Розв’язати"),
-    "unitNumber": m652,
+    "unitNumber": m648,
     "unlockAgoNow": MessageLookupByLibrary.simpleMessage("зараз"),
-    "unlockAnother": MessageLookupByLibrary.simpleMessage(
-      "Інший обліковий запис або шлюз",
-    ),
-    "unlockCancelTitle": m653,
-    "unlockChangedFaces": m654,
-    "unlockChangedFingers": m655,
-    "unlockChangedTitle": m656,
-    "unlockChecking": m657,
-    "unlockConfirmPrompt": m658,
+    "unlockAnother": MessageLookupByLibrary.simpleMessage("Інший спосіб входу"),
+    "unlockCancelTitle": m649,
+    "unlockChangedFaces": m650,
+    "unlockChangedFingers": m651,
+    "unlockChangedTitle": m652,
+    "unlockChecking": m653,
+    "unlockConfirmPrompt": m654,
     "unlockDeviceComputer": MessageLookupByLibrary.simpleMessage(
       "цьому комп’ютері",
     ),
@@ -6726,37 +6715,37 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlockDontAsk": MessageLookupByLibrary.simpleMessage(
       "Не питати на цьому комп’ютері",
     ),
-    "unlockDueCompanyDaysTitle": m659,
-    "unlockDueCompanyTitle": m660,
-    "unlockDueDirDaysNext": m661,
-    "unlockDueDirNext": m662,
-    "unlockDuePlainText": m663,
-    "unlockDuePlainTitle": m664,
-    "unlockDueSsoDaysNext": m665,
-    "unlockDueSsoNext": m666,
-    "unlockDueText": m667,
-    "unlockDueTitle": m668,
-    "unlockEnablePrompt": m669,
+    "unlockDueCompanyDaysTitle": m655,
+    "unlockDueCompanyTitle": m656,
+    "unlockDueDirDaysNext": m657,
+    "unlockDueDirNext": m658,
+    "unlockDuePlainText": m659,
+    "unlockDuePlainTitle": m660,
+    "unlockDueSsoDaysNext": m661,
+    "unlockDueSsoNext": m662,
+    "unlockDueText": m663,
+    "unlockDueTitle": m664,
+    "unlockEnablePrompt": m665,
     "unlockFactEndsFaces": MessageLookupByLibrary.simpleMessage(
       "Він перестає діяти, коли тут змінюються обличчя, коли змінюється ваш пароль або коли адміністратор видаляє цей пристрій.",
     ),
     "unlockFactEndsFingers": MessageLookupByLibrary.simpleMessage(
       "Він перестає діяти, коли тут змінюються відбитки пальців, коли змінюється ваш пароль або коли адміністратор видаляє цей пристрій.",
     ),
-    "unlockFactFresh": m670,
-    "unlockFactPassword": m671,
-    "unlockFactSignIn": m672,
-    "unlockFactSignInNoDays": m673,
-    "unlockFactSite": m674,
-    "unlockFactStandby": m675,
-    "unlockFactStore": m676,
-    "unlockFallbackSso": m677,
-    "unlockFallbackText": m678,
-    "unlockKeyIn": m679,
+    "unlockFactFresh": m666,
+    "unlockFactPassword": m667,
+    "unlockFactSignIn": m668,
+    "unlockFactSignInNoDays": m669,
+    "unlockFactSite": m670,
+    "unlockFactStandby": m671,
+    "unlockFactStore": m672,
+    "unlockFallbackSso": m673,
+    "unlockFallbackText": m674,
+    "unlockKeyIn": m675,
     "unlockLastPassword": MessageLookupByLibrary.simpleMessage("пароль"),
-    "unlockLastUsed": m680,
-    "unlockLockoutTitle": m681,
-    "unlockLogInTo": m682,
+    "unlockLastUsed": m676,
+    "unlockLockoutTitle": m677,
+    "unlockLogInTo": m678,
     "unlockNameBiometric": MessageLookupByLibrary.simpleMessage("біометрію"),
     "unlockNameFace": MessageLookupByLibrary.simpleMessage(
       "розпізнавання обличчя",
@@ -6787,15 +6776,15 @@ class MessageLookup extends MessageLookupByLibrary {
       "На цьому комп’ютері немає біометричного відмикання",
     ),
     "unlockNotNow": MessageLookupByLibrary.simpleMessage("Не зараз"),
-    "unlockOffSso": m683,
+    "unlockOffSso": m679,
     "unlockOffText": MessageLookupByLibrary.simpleMessage(
       "Адміністратор вимкнув пристрої на цьому шлюзі. Studio видалив свій ключ; увійдіть з паролем.",
     ),
-    "unlockOffTitle": m684,
-    "unlockOffToast": m685,
-    "unlockOfferChecked": m686,
-    "unlockOfferText": m687,
-    "unlockOfferTitle": m688,
+    "unlockOffTitle": m680,
+    "unlockOffToast": m681,
+    "unlockOfferChecked": m682,
+    "unlockOfferText": m683,
+    "unlockOfferTitle": m684,
     "unlockOpenStudio": MessageLookupByLibrary.simpleMessage("Відкрити Studio"),
     "unlockOrEnter": MessageLookupByLibrary.simpleMessage(
       "Або натисніть Enter",
@@ -6806,17 +6795,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlockPasswordChangedTitle": MessageLookupByLibrary.simpleMessage(
       "Ваш пароль змінився",
     ),
-    "unlockPasswordFor": m689,
-    "unlockPlusStandby": m690,
-    "unlockPolicyLine": m691,
-    "unlockPrompt": m692,
-    "unlockReEnable": m693,
-    "unlockRemovedSso": m694,
-    "unlockRemovedText": m695,
+    "unlockPasswordFor": m685,
+    "unlockPlusStandby": m686,
+    "unlockPolicyLine": m687,
+    "unlockPrompt": m688,
+    "unlockReEnable": m689,
+    "unlockRemovedSso": m690,
+    "unlockRemovedText": m691,
     "unlockRemovedTitle": MessageLookupByLibrary.simpleMessage(
       "Видалено адміністратором",
     ),
-    "unlockRoleOn": m696,
+    "unlockRoleOn": m692,
     "unlockStoreAndroid": MessageLookupByLibrary.simpleMessage(
       "апаратному сховищі ключів цього телефона",
     ),
@@ -6827,19 +6816,19 @@ class MessageLookup extends MessageLookupByLibrary {
       "Secure Enclave цього Mac",
     ),
     "unlockStoreWindows": MessageLookupByLibrary.simpleMessage("TPM цього ПК"),
-    "unlockToOpen": m697,
-    "unlockUnknownSso": m698,
-    "unlockUnknownText": m699,
-    "unlockUnknownTitle": m700,
-    "unlockUse": m701,
+    "unlockToOpen": m693,
+    "unlockUnknownSso": m694,
+    "unlockUnknownText": m695,
+    "unlockUnknownTitle": m696,
+    "unlockUse": m697,
     "unlockUsePassword": MessageLookupByLibrary.simpleMessage(
       "Увійти з паролем",
     ),
-    "unlockUseSso": m702,
-    "unlockVia": m703,
-    "unlockViaOnly": m704,
+    "unlockUseSso": m698,
+    "unlockVia": m699,
+    "unlockViaOnly": m700,
     "unlockWelcomeBack": MessageLookupByLibrary.simpleMessage("З поверненням"),
-    "unlockWith": m705,
+    "unlockWith": m701,
     "unpinField": MessageLookupByLibrary.simpleMessage("Відкріпити від блока"),
     "unreachableAdvice": MessageLookupByLibrary.simpleMessage(
       "Брокер, можливо, перезапускається, або цей комп’ютер в іншій мережі.",
@@ -6847,7 +6836,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "unsubscribeNote": MessageLookupByLibrary.simpleMessage(
       "Точка більше не записується; рядки лишаються.",
     ),
-    "upFor": m706,
+    "upFor": m702,
     "updAllOfficial": MessageLookupByLibrary.simpleMessage(
       "Оновити всі офіційні…",
     ),
@@ -6867,16 +6856,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "updColPackage": MessageLookupByLibrary.simpleMessage("Пакет"),
     "updColVersion": MessageLookupByLibrary.simpleMessage("Версія"),
     "updCustom": MessageLookupByLibrary.simpleMessage("власний"),
-    "updDo": m707,
-    "updFailed": m708,
+    "updDo": m703,
+    "updFailed": m704,
     "updFailedNote": MessageLookupByLibrary.simpleMessage(
       "Перевірка стану закінчилась без відповіді від кожного лінка.",
     ),
     "updFromFile": MessageLookupByLibrary.simpleMessage("Новіший архів"),
-    "updFromFileNote": m709,
+    "updFromFileNote": m705,
     "updFromFileRow": MessageLookupByLibrary.simpleMessage("Оновити з файлу…"),
     "updGoneTile": MessageLookupByLibrary.simpleMessage("зникли"),
-    "updHotStart": m710,
+    "updHotStart": m706,
     "updHotStartNote": MessageLookupByLibrary.simpleMessage(
       "Запущений застосунок отримує новий код на місці.",
     ),
@@ -6887,12 +6876,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Кожен лінк зберігає свої приватні дані; нова версія їх читає.",
     ),
     "updKeptTile": MessageLookupByLibrary.simpleMessage("збережено"),
-    "updKeptUntil": m711,
+    "updKeptUntil": m707,
     "updLeave": MessageLookupByLibrary.simpleMessage(
       "Можна піти з цього екрана; оновлення триває.",
     ),
-    "updLinksCount": m712,
-    "updLinksRestart": m713,
+    "updLinksCount": m708,
+    "updLinksRestart": m709,
     "updLinksRestartNote": MessageLookupByLibrary.simpleMessage(
       "Їхні значення зупиняються на час перезапуску; вузли оголошуються знову з налаштувань, які вони зберігають.",
     ),
@@ -6912,7 +6901,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "updNodes": MessageLookupByLibrary.simpleMessage("Вузли до і після"),
     "updNothing": MessageLookupByLibrary.simpleMessage("Усі пакети актуальні."),
     "updOfficial": MessageLookupByLibrary.simpleMessage("офіційний"),
-    "updOpenLink": m714,
+    "updOpenLink": m710,
     "updOpenLog": MessageLookupByLibrary.simpleMessage("Відкрити журнал"),
     "updOptAccept": MessageLookupByLibrary.simpleMessage(
       "Прийняти нові права, які він просить",
@@ -6930,25 +6919,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "updPillFailed": MessageLookupByLibrary.simpleMessage("помилка"),
     "updPillRolledBack": MessageLookupByLibrary.simpleMessage("відкочено"),
     "updPillUnknown": MessageLookupByLibrary.simpleMessage("невідомо"),
-    "updPointBeforeRestore": m715,
-    "updPointBeforeUpdate": m716,
+    "updPointBeforeRestore": m711,
+    "updPointBeforeUpdate": m712,
     "updPoints": MessageLookupByLibrary.simpleMessage("Точки відновлення"),
     "updRights": MessageLookupByLibrary.simpleMessage("Права і мережа"),
     "updRightsNote": MessageLookupByLibrary.simpleMessage(
       "Якщо нова версія просить більше, ніж мають лінки, брокер нічого не встановлює і показує перелік тут для прийняття.",
     ),
     "updRollBack": MessageLookupByLibrary.simpleMessage("Відкотити"),
-    "updRollBackNote": m717,
-    "updRollBackTitle": m718,
-    "updRollBackTo": m719,
+    "updRollBackNote": m713,
+    "updRollBackTitle": m714,
+    "updRollBackTo": m715,
     "updRolledBackNote": MessageLookupByLibrary.simpleMessage(
       "Лінки знову працюють на збереженій версії.",
     ),
-    "updRolledBackTo": m720,
+    "updRolledBackTo": m716,
     "updRowChecking": MessageLookupByLibrary.simpleMessage("перевіряється"),
-    "updRuns": m721,
-    "updRunsNote": m722,
-    "updStateChanges": m723,
+    "updRuns": m717,
+    "updRunsNote": m718,
+    "updStateChanges": m719,
     "updStateChangesNote": MessageLookupByLibrary.simpleMessage(
       "Стара версія не читає нове сховище: відкат відновлює сховище з точки відновлення.",
     ),
@@ -6958,14 +6947,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "updStateCustomNote": MessageLookupByLibrary.simpleMessage(
       "Якщо архів не читає встановлений формат сховища, брокер відмовляє в оновленні без точки відновлення.",
     ),
-    "updStateSame": m724,
+    "updStateSame": m720,
     "updStateSameNote": MessageLookupByLibrary.simpleMessage(
       "Нова версія читає сховище встановленої.",
     ),
     "updStepNodes": MessageLookupByLibrary.simpleMessage(
       "Стан: кожен лінк повернувся зі своїми вузлами",
     ),
-    "updStepNodesCount": m725,
+    "updStepNodesCount": m721,
     "updStepPackage": MessageLookupByLibrary.simpleMessage(
       "Пакет отримано, перевірено і розпаковано поруч зі старою версією",
     ),
@@ -6981,37 +6970,37 @@ class MessageLookup extends MessageLookupByLibrary {
     "updStopAndRollBack": MessageLookupByLibrary.simpleMessage(
       "Зупинити і відкотити",
     ),
-    "updSubCustom": m726,
-    "updSubOfficial": m727,
+    "updSubCustom": m722,
+    "updSubOfficial": m723,
     "updTab": MessageLookupByLibrary.simpleMessage("Оновлення"),
     "updTabNote": MessageLookupByLibrary.simpleMessage(
       "Лінки, пакет яких має новішу версію. Усі лінки пакета оновлюються разом, і брокер зберігає потрібне для повернення.",
     ),
     "updThen": MessageLookupByLibrary.simpleMessage("Потім"),
-    "updTitle": m728,
-    "updTitleCustom": m729,
-    "updTitleDone": m730,
-    "updTitleRolledBack": m731,
+    "updTitle": m724,
+    "updTitleCustom": m725,
+    "updTitleDone": m726,
+    "updTitleRolledBack": m727,
     "updTogether": MessageLookupByLibrary.simpleMessage("оновлюються разом"),
-    "updUnknownResult": m732,
+    "updUnknownResult": m728,
     "updUnknownResultNote": MessageLookupByLibrary.simpleMessage(
       "Studio не знає такого результату. Більше скаже журнал брокера.",
     ),
-    "updUpdating": m733,
+    "updUpdating": m729,
     "updUpdatingButton": MessageLookupByLibrary.simpleMessage("Оновлення…"),
     "updUpdatingSub": MessageLookupByLibrary.simpleMessage(
       "Значення його лінків зупиняються на час перезапуску.",
     ),
-    "updVersionsOf": m734,
+    "updVersionsOf": m730,
     "updWhatChanges": MessageLookupByLibrary.simpleMessage(
       "Що змінюється для брокера",
     ),
-    "updWhatIsNew": m735,
+    "updWhatIsNew": m731,
     "updWorking": MessageLookupByLibrary.simpleMessage("встановлення"),
     "updating": MessageLookupByLibrary.simpleMessage("Оновлення…"),
     "upstream": MessageLookupByLibrary.simpleMessage("вище"),
     "upstreamBroker": MessageLookupByLibrary.simpleMessage("Верхній брокер"),
-    "upstreamConfigOff": m736,
+    "upstreamConfigOff": m732,
     "upstreamFooter": MessageLookupByLibrary.simpleMessage(
       "Верхній із wyrmd.json5 змінюють там; доданий тут видаляють через sys/upstream/<name> ▸ Remove.",
     ),
@@ -7020,7 +7009,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "userActive": MessageLookupByLibrary.simpleMessage("Активний"),
     "userDisabled": MessageLookupByLibrary.simpleMessage("Вимкнено"),
     "userRolesByHand": MessageLookupByLibrary.simpleMessage("Ролі вручну"),
-    "userRolesByHandNote": m737,
+    "userRolesByHandNote": m733,
     "userSourceLocal": MessageLookupByLibrary.simpleMessage("локальний"),
     "validate": MessageLookupByLibrary.simpleMessage("Перевірити"),
     "valueCopied": MessageLookupByLibrary.simpleMessage("Значення скопійовано"),
@@ -7028,8 +7017,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "valuesPreview": MessageLookupByLibrary.simpleMessage(
       "перегляд чернетки; нічого не записано",
     ),
-    "versionDeployed": m738,
-    "viaSite": m739,
+    "versionDeployed": m734,
+    "viaSite": m735,
     "viewEdActAction": MessageLookupByLibrary.simpleMessage("Дія"),
     "viewEdActAsk": MessageLookupByLibrary.simpleMessage("Спитати спершу"),
     "viewEdActAskNote": MessageLookupByLibrary.simpleMessage(
@@ -7064,7 +7053,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdArtifactForbidden": MessageLookupByLibrary.simpleMessage(
       "Цей сайт забороняє HTML-сторінкам встановлювати значення.",
     ),
-    "viewEdArtifactNoFile": m740,
+    "viewEdArtifactNoFile": m736,
     "viewEdArtifactNoWrites": MessageLookupByLibrary.simpleMessage(
       "Сторінка не просить жодного ключа для запису.",
     ),
@@ -7096,7 +7085,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdCmpBelow": MessageLookupByLibrary.simpleMessage("менше"),
     "viewEdCmpEquals": MessageLookupByLibrary.simpleMessage("дорівнює"),
     "viewEdCmpNot": MessageLookupByLibrary.simpleMessage("не дорівнює"),
-    "viewEdCols": m741,
+    "viewEdCols": m737,
     "viewEdDesktop": MessageLookupByLibrary.simpleMessage("Desktop"),
     "viewEdEarlier": MessageLookupByLibrary.simpleMessage("Раніше"),
     "viewEdElements": MessageLookupByLibrary.simpleMessage("Елементи"),
@@ -7117,7 +7106,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdMenu": MessageLookupByLibrary.simpleMessage("Меню"),
     "viewEdMenuAddGroup": MessageLookupByLibrary.simpleMessage("+ Група"),
     "viewEdMenuAddPage": MessageLookupByLibrary.simpleMessage("+ Ця сторінка"),
-    "viewEdMenuEach": m742,
+    "viewEdMenuEach": m738,
     "viewEdMenuEachOff": MessageLookupByLibrary.simpleMessage(
       "Тільки один пункт",
     ),
@@ -7130,7 +7119,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdMenuNote": MessageLookupByLibrary.simpleMessage(
       "Меню проекту: сторінки, групи сторінок або один пункт на кожен дочірній вузол. Сторінку поза меню все одно відкриває кнопка чи картка.",
     ),
-    "viewEdMenuPerChild": m743,
+    "viewEdMenuPerChild": m739,
     "viewEdMenuUnnest": MessageLookupByLibrary.simpleMessage("З групи"),
     "viewEdNewGroupNote": MessageLookupByLibrary.simpleMessage(
       "Група меню містить сторінки.",
@@ -7151,12 +7140,12 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewEdOnPress": MessageLookupByLibrary.simpleMessage("При натисканні"),
     "viewEdOrder": MessageLookupByLibrary.simpleMessage("Порядок"),
-    "viewEdPageElements": m744,
+    "viewEdPageElements": m740,
     "viewEdPageFree": MessageLookupByLibrary.simpleMessage("вільна"),
     "viewEdPageGrid": MessageLookupByLibrary.simpleMessage("сітка"),
     "viewEdPageHome": MessageLookupByLibrary.simpleMessage("перша сторінка"),
     "viewEdPageName": MessageLookupByLibrary.simpleMessage("Назва сторінки"),
-    "viewEdPageParam": m745,
+    "viewEdPageParam": m741,
     "viewEdPages": MessageLookupByLibrary.simpleMessage("Сторінки"),
     "viewEdPagesNote": MessageLookupByLibrary.simpleMessage(
       "Сторінка зі змінною є однією розкладкою для багатьох об\'єктів: її ключі пишуться відносно змінної.",
@@ -7175,8 +7164,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewEdRemoveRule": MessageLookupByLibrary.simpleMessage(
       "Вилучити правило",
     ),
-    "viewEdRows": m746,
-    "viewEdRuleWhen": m747,
+    "viewEdRows": m742,
+    "viewEdRuleWhen": m743,
     "viewEdRules": MessageLookupByLibrary.simpleMessage("Правила"),
     "viewEdRulesNote": MessageLookupByLibrary.simpleMessage(
       "Стан дає перше правило, що виконується; без нього стан у елемента власний. Стан — це роль: колір дає стильовий гід.",
@@ -7255,7 +7244,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewRunDraft": MessageLookupByLibrary.simpleMessage("чернетка"),
     "viewRunFullScreen": MessageLookupByLibrary.simpleMessage("На весь екран"),
-    "viewRunLive": m748,
+    "viewRunLive": m744,
     "viewValue": MessageLookupByLibrary.simpleMessage("Переглянути значення"),
     "viewerBadBool": MessageLookupByLibrary.simpleMessage("true або false"),
     "viewerBadJson": MessageLookupByLibrary.simpleMessage(
@@ -7273,7 +7262,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewerCsvRefused": MessageLookupByLibrary.simpleMessage(
       "Блок відмовляє цьому тексту (parse_error): у ньому немає рядка, або він перевищує межу таблиці.",
     ),
-    "viewerCsvRules": m749,
+    "viewerCsvRules": m745,
     "viewerCsvWired": MessageLookupByLibrary.simpleMessage(
       "Роздільник або заголовок надходить дротом: таблиця бере їхні поточні значення.",
     ),
@@ -7298,22 +7287,22 @@ class MessageLookup extends MessageLookupByLibrary {
       "Цей екран недоступний",
     ),
     "viewerSave": MessageLookupByLibrary.simpleMessage("Зберегти"),
-    "viewerSaveHint": m750,
+    "viewerSaveHint": m746,
     "viewerServerAgain": MessageLookupByLibrary.simpleMessage(
       "Зареєструвати знову…",
     ),
-    "viewerServerAskAdmin": m751,
+    "viewerServerAskAdmin": m747,
     "viewerServerCa": MessageLookupByLibrary.simpleMessage("CA, SHA-256"),
     "viewerServerCaNote": MessageLookupByLibrary.simpleMessage(
       "Установіть сертифікат CA на комп\'ютерах глядачів і порівняйте там його SHA-256. Тоді їхні браузери відкривають екрани без попереджень. Studio сама поновлює сертифікат цього комп\'ютера, доки хтось увійшов.",
     ),
-    "viewerServerChangeAdmin": m752,
+    "viewerServerChangeAdmin": m748,
     "viewerServerDisable": MessageLookupByLibrary.simpleMessage("Вимкнути"),
     "viewerServerDisabled": MessageLookupByLibrary.simpleMessage(
       "Запис вимкнено. Інші комп\'ютери отримують сертифікат, який Studio створила сама.",
     ),
     "viewerServerEnable": MessageLookupByLibrary.simpleMessage("Увімкнути"),
-    "viewerServerExpired": m753,
+    "viewerServerExpired": m749,
     "viewerServerGood": MessageLookupByLibrary.simpleMessage(
       "Gateway знає цей комп\'ютер, і екрани використовують сертифікат сайту.",
     ),
@@ -7324,18 +7313,18 @@ class MessageLookup extends MessageLookupByLibrary {
       "Тепер цей комп\'ютер має інші адреси, ніж у записі. Зареєструйте його знову з його адресами.",
     ),
     "viewerServerName": MessageLookupByLibrary.simpleMessage("Назва"),
-    "viewerServerNameRefused": m754,
+    "viewerServerNameRefused": m750,
     "viewerServerNames": MessageLookupByLibrary.simpleMessage(
       "Імена та адреси",
     ),
-    "viewerServerNamesBad": m755,
-    "viewerServerNamesMany": m756,
+    "viewerServerNamesBad": m751,
+    "viewerServerNamesMany": m752,
     "viewerServerNamesNone": MessageLookupByLibrary.simpleMessage(
       "Вкажіть щонайменше одну адресу або ім\'я цього комп\'ютера.",
     ),
-    "viewerServerNamesNote": m757,
-    "viewerServerNote": m758,
-    "viewerServerPortMoved": m759,
+    "viewerServerNamesNote": m753,
+    "viewerServerNote": m754,
+    "viewerServerPortMoved": m755,
     "viewerServerRefused": MessageLookupByLibrary.simpleMessage(
       "Gateway більше не має цього запису, або його там вимкнено. Інші комп\'ютери отримують сертифікат, який Studio створила сама. Зареєструйте цей комп\'ютер знову.",
     ),
@@ -7373,7 +7362,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewerTabTable": MessageLookupByLibrary.simpleMessage("Як таблиця"),
     "viewerTabText": MessageLookupByLibrary.simpleMessage("Текст"),
-    "viewerTableHint": m760,
+    "viewerTableHint": m756,
     "viewsAcknowledge": MessageLookupByLibrary.simpleMessage("Підтвердити"),
     "viewsActCopyLink": MessageLookupByLibrary.simpleMessage(
       "Скопіювати посилання",
@@ -7435,7 +7424,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsActShareNetworkNote": MessageLookupByLibrary.simpleMessage(
       "Експериментально. Зараз екрани відкриває лише браузер на цьому комп\'ютері. Відкрий їх для інших комп\'ютерів через HTTPS: вони входять через цей комп\'ютер, а їхні браузери попереджають про власний сертифікат Studio.",
     ),
-    "viewsActShareNetworkOn": m761,
+    "viewsActShareNetworkOn": m757,
     "viewsActShareNetworkSite": MessageLookupByLibrary.simpleMessage(
       "Інші комп\'ютери відкривають екрани через HTTPS із сертифікатом сайту. Комп\'ютер, що довіряє CA сайту, не показує попереджень: дивіться «Сервер перегляду».",
     ),
@@ -7448,9 +7437,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsActShareNote": MessageLookupByLibrary.simpleMessage(
       "Опубліковані екрани відкриваються в браузері на цьому комп\'ютері. Кожен глядач входить під своїм обліковим записом.",
     ),
-    "viewsActShareOn": m762,
+    "viewsActShareOn": m758,
     "viewsActSharePort": MessageLookupByLibrary.simpleMessage("Змінити порт…"),
-    "viewsActSharePortNote": m763,
+    "viewsActSharePortNote": m759,
     "viewsActShareStop": MessageLookupByLibrary.simpleMessage(
       "Припинити показ екранів",
     ),
@@ -7469,8 +7458,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsActionRunning": MessageLookupByLibrary.simpleMessage(
       "Дія виконується…",
     ),
-    "viewsAdminsOnly": m764,
-    "viewsAlarmsActive": m765,
+    "viewsAdminsOnly": m760,
+    "viewsAlarmsActive": m761,
     "viewsAlarmsNone": MessageLookupByLibrary.simpleMessage(
       "Немає активних тривог",
     ),
@@ -7483,17 +7472,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsBack": MessageLookupByLibrary.simpleMessage("Назад"),
     "viewsBadQuality": MessageLookupByLibrary.simpleMessage("погана якість"),
     "viewsCancel": MessageLookupByLibrary.simpleMessage("Скасувати"),
-    "viewsChangedBy": m766,
+    "viewsChangedBy": m762,
     "viewsClosed": MessageLookupByLibrary.simpleMessage("закрито"),
     "viewsColChanged": MessageLookupByLibrary.simpleMessage("Змінено"),
     "viewsColPages": MessageLookupByLibrary.simpleMessage("Сторінки"),
     "viewsColState": MessageLookupByLibrary.simpleMessage("Стан"),
     "viewsColView": MessageLookupByLibrary.simpleMessage("Екран"),
-    "viewsConfirmRun": m767,
+    "viewsConfirmRun": m763,
     "viewsConfirmRunTitle": MessageLookupByLibrary.simpleMessage(
       "Виконати цю дію?",
     ),
-    "viewsConfirmSet": m768,
+    "viewsConfirmSet": m764,
     "viewsConfirmSetTitle": MessageLookupByLibrary.simpleMessage(
       "Записати це значення?",
     ),
@@ -7503,7 +7492,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsDensityKiosk": MessageLookupByLibrary.simpleMessage("Кіоск"),
     "viewsDensityPanel": MessageLookupByLibrary.simpleMessage("Панель"),
     "viewsDetailsTitle": MessageLookupByLibrary.simpleMessage("Деталі екрана"),
-    "viewsDraftChanged": m769,
+    "viewsDraftChanged": m765,
     "viewsEmpty": MessageLookupByLibrary.simpleMessage(
       "Документ нічого не малює.",
     ),
@@ -7546,7 +7535,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "viewsNew": MessageLookupByLibrary.simpleMessage("Новий екран"),
     "viewsNewDescription": MessageLookupByLibrary.simpleMessage("Опис"),
-    "viewsNewId": m770,
+    "viewsNewId": m766,
     "viewsNewIdNone": MessageLookupByLibrary.simpleMessage(
       "Введіть назву з літерою або цифрою.",
     ),
@@ -7579,11 +7568,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsOpensKnown": MessageLookupByLibrary.simpleMessage(
       "Групи, які знає Studio",
     ),
-    "viewsOpensLegacy": m771,
+    "viewsOpensLegacy": m767,
     "viewsOpensNote": MessageLookupByLibrary.simpleMessage(
       "Опублікований екран відкривають тільки люди цих груп компанії (і адміністратори); локальний обліковий запис відкриває його, тільки коли жодну групу не названо. Це визначає, хто бачить екрани, а не дані: кожне значення і дія все одно потребують власних прав глядача.",
     ),
-    "viewsPagesCount": m772,
+    "viewsPagesCount": m768,
     "viewsPaste": MessageLookupByLibrary.simpleMessage("Вставити JSONL"),
     "viewsPasted": MessageLookupByLibrary.simpleMessage("Вставлене"),
     "viewsPortConfirm": MessageLookupByLibrary.simpleMessage("Змінити"),
@@ -7595,20 +7584,20 @@ class MessageLookup extends MessageLookupByLibrary {
       "Порт для спільних екранів",
     ),
     "viewsProject": MessageLookupByLibrary.simpleMessage("Проєкт"),
-    "viewsPublished": m773,
+    "viewsPublished": m769,
     "viewsRefine": MessageLookupByLibrary.simpleMessage(
       "Застосувати уточнення",
     ),
-    "viewsRemoveMessage": m774,
+    "viewsRemoveMessage": m770,
     "viewsRemoveTitle": MessageLookupByLibrary.simpleMessage(
       "Видалити цей екран?",
     ),
     "viewsResult": MessageLookupByLibrary.simpleMessage("Остання дія"),
-    "viewsResultBadParam": m775,
-    "viewsResultNoPage": m776,
-    "viewsResultRan": m777,
-    "viewsResultRanAnswer": m778,
-    "viewsResultWrote": m779,
+    "viewsResultBadParam": m771,
+    "viewsResultNoPage": m772,
+    "viewsResultRan": m773,
+    "viewsResultRanAnswer": m774,
+    "viewsResultWrote": m775,
     "viewsRun": MessageLookupByLibrary.simpleMessage("Виконати"),
     "viewsRunning": MessageLookupByLibrary.simpleMessage("працює"),
     "viewsSample": MessageLookupByLibrary.simpleMessage("Зразок"),
@@ -7616,7 +7605,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsSaveProject": MessageLookupByLibrary.simpleMessage(
       "Зберегти в Studio",
     ),
-    "viewsShareBusy": m780,
+    "viewsShareBusy": m776,
     "viewsShareFailed": MessageLookupByLibrary.simpleMessage(
       "Увімкнено, але екрани не показано: сервер не запустився. Дивись журнал.",
     ),
@@ -7636,20 +7625,20 @@ class MessageLookup extends MessageLookupByLibrary {
     "viewsTemplateEmpty": MessageLookupByLibrary.simpleMessage("Порожній"),
     "viewsTitle": MessageLookupByLibrary.simpleMessage("Екрани"),
     "viewsUncertain": MessageLookupByLibrary.simpleMessage("непевне"),
-    "viewsUnknownPart": m781,
-    "viewsUnservedMessage": m782,
-    "viewsUnservedMore": m783,
+    "viewsUnknownPart": m777,
+    "viewsUnservedMessage": m778,
+    "viewsUnservedMore": m779,
     "viewsUnservedOpen": MessageLookupByLibrary.simpleMessage(
       "Усе одно відкрити",
     ),
     "viewsUnservedTitle": MessageLookupByLibrary.simpleMessage(
       "Деякі дії не працюватимуть",
     ),
-    "viewsVersionLine": m784,
+    "viewsVersionLine": m780,
     "viewsWidthDesktop": MessageLookupByLibrary.simpleMessage("Стіл"),
     "viewsWidthPanel": MessageLookupByLibrary.simpleMessage("Панель 10\""),
     "viewsWidthPhone": MessageLookupByLibrary.simpleMessage("Телефон"),
-    "viewsWithdrawn": m785,
+    "viewsWithdrawn": m781,
     "viewsWithheld": MessageLookupByLibrary.simpleMessage(
       "Значення не показано",
     ),
@@ -7664,25 +7653,41 @@ class MessageLookup extends MessageLookupByLibrary {
     "waitingInQuarantine": MessageLookupByLibrary.simpleMessage(
       "Чекає в карантині",
     ),
-    "waitingToBeLetIn": m786,
+    "waitingToBeLetIn": m782,
     "warnLiveTable": MessageLookupByLibrary.simpleMessage(
       "Ця змінна бере таблицю з дроту, тому рушій відмовляється її редагувати. Від\'єднайте її вхід або виберіть іншу змінну.",
     ),
     "warnNoTable": MessageLookupByLibrary.simpleMessage(
       "Жодна таблична змінна цього флоу не має такого id",
     ),
-    "wasValue": m787,
+    "wasValue": m783,
     "wasWord": MessageLookupByLibrary.simpleMessage("було"),
     "watchGroup": MessageLookupByLibrary.simpleMessage("Група спостереження"),
-    "watchGroups": m788,
-    "waysCaution": m789,
+    "watchGroups": m784,
+    "wayAccessNote": MessageLookupByLibrary.simpleMessage(
+      "Це пропуск до адреси, а не ваш вхід. Обліковий запис Studio спитає далі.",
+    ),
+    "wayAccessTitle": MessageLookupByLibrary.simpleMessage("Потрібен пропуск"),
+    "wayCheckingLead": MessageLookupByLibrary.simpleMessage(
+      "Способи входу з’являться, коли він відповість.",
+    ),
+    "wayCheckingTitle": MessageLookupByLibrary.simpleMessage(
+      "Чекаємо на брокер",
+    ),
+    "wayDownTitle": MessageLookupByLibrary.simpleMessage(
+      "Брокер не відповідає",
+    ),
+    "wayTrustTitle": MessageLookupByLibrary.simpleMessage(
+      "Перевірте сертифікат",
+    ),
+    "waysCaution": m785,
     "waysNote": MessageLookupByLibrary.simpleMessage(
       "Вибір — це нове прохання. Його план перевіряють, і він чекає на ваше схвалення крок за кроком.",
     ),
     "waysOut": MessageLookupByLibrary.simpleMessage("Що далі"),
-    "welcomeRoleByHand": m790,
-    "welcomeRolesFromGroups": m791,
-    "welcomeUser": m792,
+    "welcomeRoleByHand": m786,
+    "welcomeRolesFromGroups": m787,
+    "welcomeUser": m788,
     "whatItRead": MessageLookupByLibrary.simpleMessage("Що прочитано"),
     "whyAnnounce": MessageLookupByLibrary.simpleMessage(
       "На брокері може бути вимкнено gateway.announce (захищені сайти), або його gateway слухає лише loopback.",
@@ -7746,10 +7751,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "wordOrderReason": MessageLookupByLibrary.simpleMessage(
       "Задається типом даних: суфіксом _wswap, _bswap або _wbswap.",
     ),
-    "wouldRun": m793,
-    "wouldSend": m794,
-    "wouldWrite": m795,
-    "writableNeeds": m796,
+    "wouldRun": m789,
+    "wouldSend": m790,
+    "wouldWrite": m791,
+    "writableNeeds": m792,
     "wrongPassword": MessageLookupByLibrary.simpleMessage(
       "Неправильний користувач або пароль. Попросіть адміністратора скинути пароль; gateway ніколи не надсилає його поштою.",
     ),
@@ -7762,13 +7767,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "wsSites": MessageLookupByLibrary.simpleMessage("Сайти"),
     "wsSystem": MessageLookupByLibrary.simpleMessage("Система"),
     "wsViews": MessageLookupByLibrary.simpleMessage("Екрани"),
-    "wyrmdOn": m797,
+    "wyrmdOn": m793,
     "yes": MessageLookupByLibrary.simpleMessage("так"),
     "youTag": MessageLookupByLibrary.simpleMessage("ВИ"),
     "yourAnswers": MessageLookupByLibrary.simpleMessage("Ваші відповіді"),
     "yourAnswersNote": MessageLookupByLibrary.simpleMessage(
       "Ваші відповіді. Натисніть крок ліворуч, щоб змінити.",
     ),
+    "yourBrokers": MessageLookupByLibrary.simpleMessage("Ваші брокери"),
     "yourUpstream": MessageLookupByLibrary.simpleMessage("ваш верхній"),
     "zipFile": MessageLookupByLibrary.simpleMessage("Zip-файл"),
   };

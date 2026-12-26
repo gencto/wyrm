@@ -17,8 +17,9 @@ import 'package:business/environment.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:ui/overlays/task_sheet.dart';
+
+import 'log_in_support.dart';
 
 // ignore: do_not_use_environment, a test parameter.
 const gateway = String.fromEnvironment('WYRM_GATEWAY');
@@ -70,10 +71,9 @@ void main() {
   testWidgets('update a package, then roll it back', (tester) async {
     await runEnv(await Environment.dev());
     await settle(tester, 2500);
-    final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(0), gateway);
-    await tester.enterText(fields.at(1), 'admin');
-    await tester.enterText(fields.at(2), 'wyrm-demo-1');
+    final fields = await pickBroker(tester, gateway);
+    await tester.enterText(fields.at(0), 'admin');
+    await tester.enterText(fields.at(1), 'wyrm-demo-1');
     await tester.tap(find.text('Log in').last);
     await settle(tester, 4000);
 

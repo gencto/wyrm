@@ -97,6 +97,9 @@ abstract final class AppSpacing {
   /// fields (16), the lines of a sign-in card (6), the account card's
   /// lines (3) and the form's fields and hint (14).
   static const double logInBlocks = 22;
+
+  /// Between a broker's dot, its lines and `Change`.
+  static const double broker = 14;
   static const double logInFields = 14;
   static const double cardLines = 6;
   static const double accountLines = 3;
@@ -561,9 +564,8 @@ abstract final class Insets {
   /// Beside the hero's logo mark.
   static const heroMark = EdgeInsets.only(right: 1);
 
-  /// Above the trust card or the panel of found gateways, under the
-  /// gateway field's status line.
-  static const underGateway = EdgeInsets.only(top: 12);
+  /// Inside a broker's row and its card.
+  static const broker = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
 
   /// Above a footer's text, under its rule (the log-in form, the unlock).
   static const footer = EdgeInsets.only(top: 14);

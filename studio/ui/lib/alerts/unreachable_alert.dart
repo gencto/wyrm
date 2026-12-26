@@ -33,18 +33,22 @@ final class UnreachableAlertVm extends Equatable {
 /// border `badLine`, fill `#1C1513`, radius 10, padding 14 × 16, gap 10 —
 /// `Can’t reach this gateway`, the URL and the reason, the advice, and
 /// `Try again` (ember) with `Use the standby` (outlined) when a standby is
-/// set.
+/// set and `Another broker`.
 class UnreachableAlert extends StatelessWidget {
   const UnreachableAlert({
     required this.vm,
     required this.onRetry,
     this.onStandby,
+    this.onAnother,
     super.key,
   });
 
   final UnreachableAlertVm vm;
   final VoidCallback onRetry;
   final VoidCallback? onStandby;
+
+  /// `Another broker`: back to the list; null where there is none.
+  final VoidCallback? onAnother;
 
   /// The alert's fill (the board's `#1C1513`, between `ground0` and
   /// `badTint`).
@@ -92,7 +96,7 @@ class UnreachableAlert extends StatelessWidget {
                 children: [
                   TextSpan(text: vm.advice),
                   if (vm.standby case final s?) ...[
-                    TextSpan(text: ' ${S.current.standbyAnswersAt} '),
+                    TextSpan(text: ' ${S.current.standbySilentAt} '),
                     TextSpan(text: s, style: mono),
                     const TextSpan(text: '.'),
                   ],
@@ -117,6 +121,8 @@ class UnreachableAlert extends StatelessWidget {
                 ),
                 if (vm.standby != null && onStandby != null)
                   _button(context, S.current.useStandby, onStandby!),
+                if (onAnother case final another?)
+                  _button(context, S.current.brokerAnother, another),
               ],
             ),
           ],

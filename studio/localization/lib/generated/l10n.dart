@@ -5570,6 +5570,171 @@ class S {
     );
   }
 
+  /// `Broker`
+  String get logInStepBroker {
+    return Intl.message('Broker', name: 'logInStepBroker', desc: '', args: []);
+  }
+
+  /// `Way`
+  String get logInStepWay {
+    return Intl.message('Way', name: 'logInStepWay', desc: '', args: []);
+  }
+
+  /// `Log in`
+  String get logInStepSignIn {
+    return Intl.message('Log in', name: 'logInStepSignIn', desc: '', args: []);
+  }
+
+  /// `Where do you log in?`
+  String get brokerTitle {
+    return Intl.message(
+      'Where do you log in?',
+      name: 'brokerTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick a broker. Its ways to log in show once it answers.`
+  String get brokerLead {
+    return Intl.message(
+      'Pick a broker. Its ways to log in show once it answers.',
+      name: 'brokerLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your brokers`
+  String get yourBrokers {
+    return Intl.message(
+      'Your brokers',
+      name: 'yourBrokers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Broker address`
+  String get brokerAddress {
+    return Intl.message(
+      'Broker address',
+      name: 'brokerAddress',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Next`
+  String get brokerNext {
+    return Intl.message('Next', name: 'brokerNext', desc: '', args: []);
+  }
+
+  /// `Change`
+  String get brokerChange {
+    return Intl.message('Change', name: 'brokerChange', desc: '', args: []);
+  }
+
+  /// `Another broker`
+  String get brokerAnother {
+    return Intl.message(
+      'Another broker',
+      name: 'brokerAnother',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `checking…`
+  String get brokerChecking {
+    return Intl.message(
+      'checking…',
+      name: 'brokerChecking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `behind Cloudflare Access`
+  String get brokerBehindAccess {
+    return Intl.message(
+      'behind Cloudflare Access',
+      name: 'brokerBehindAccess',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `certificate not checked yet`
+  String get brokerNotTrusted {
+    return Intl.message(
+      'certificate not checked yet',
+      name: 'brokerNotTrusted',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Check the certificate`
+  String get wayTrustTitle {
+    return Intl.message(
+      'Check the certificate',
+      name: 'wayTrustTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A pass is needed`
+  String get wayAccessTitle {
+    return Intl.message(
+      'A pass is needed',
+      name: 'wayAccessTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This is a pass to the address, not your log-in. Studio asks for your account next.`
+  String get wayAccessNote {
+    return Intl.message(
+      'This is a pass to the address, not your log-in. Studio asks for your account next.',
+      name: 'wayAccessNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker does not answer`
+  String get wayDownTitle {
+    return Intl.message(
+      'The broker does not answer',
+      name: 'wayDownTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Asking the broker`
+  String get wayCheckingTitle {
+    return Intl.message(
+      'Asking the broker',
+      name: 'wayCheckingTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its ways to log in show once it answers.`
+  String get wayCheckingLead {
+    return Intl.message(
+      'Its ways to log in show once it answers.',
+      name: 'wayCheckingLead',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Gateway`
   String get gateway {
     return Intl.message('Gateway', name: 'gateway', desc: '', args: []);
@@ -5650,11 +5815,11 @@ class S {
     );
   }
 
-  /// `Its standby answers at`
-  String get standbyAnswersAt {
+  /// `Its standby does not answer either:`
+  String get standbySilentAt {
     return Intl.message(
-      'Its standby answers at',
-      name: 'standbyAnswersAt',
+      'Its standby does not answer either:',
+      name: 'standbySilentAt',
       desc: '',
       args: [],
     );
@@ -5730,31 +5895,21 @@ class S {
     return Intl.message('English', name: 'languageName', desc: '', args: []);
   }
 
-  /// `{host} · answered in {ms} ms`
-  String gatewayAnswered(Object host, Object ms) {
+  /// `answered in {ms} ms`
+  String gatewayAnswered(Object ms) {
     return Intl.message(
-      '$host · answered in $ms ms',
+      'answered in $ms ms',
       name: 'gatewayAnswered',
       desc: '',
-      args: [host, ms],
+      args: [ms],
     );
   }
 
-  /// `No answer from {host}`
-  String gatewayNoAnswer(Object host) {
+  /// `no answer`
+  String get gatewayNoAnswer {
     return Intl.message(
-      'No answer from $host',
+      'no answer',
       name: 'gatewayNoAnswer',
-      desc: '',
-      args: [host],
-    );
-  }
-
-  /// `Checking the gateway`
-  String get checkingGateway {
-    return Intl.message(
-      'Checking the gateway',
-      name: 'checkingGateway',
       desc: '',
       args: [],
     );
@@ -15282,16 +15437,6 @@ class S {
     );
   }
 
-  /// `Find on this network`
-  String get findOnNetwork {
-    return Intl.message(
-      'Find on this network',
-      name: 'findOnNetwork',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Gateways on this network`
   String get discoverPanel {
     return Intl.message(
@@ -15726,36 +15871,6 @@ class S {
     return Intl.message('$s s', name: 'seenAgo', desc: '', args: [s]);
   }
 
-  /// `{site} · picked from this network`
-  String pickedFrom(Object site) {
-    return Intl.message(
-      '$site · picked from this network',
-      name: 'pickedFrom',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `{site} · picked from this network · standby filled in`
-  String pickedWithStandby(Object site) {
-    return Intl.message(
-      '$site · picked from this network · standby filled in',
-      name: 'pickedWithStandby',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `Type the address, or find one on this network.`
-  String get typeOrFind {
-    return Intl.message(
-      'Type the address, or find one on this network.',
-      name: 'typeOrFind',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `First time on {site} · check its certificate`
   String trustTitle(Object site) {
     return Intl.message(
@@ -16141,10 +16256,10 @@ class S {
     );
   }
 
-  /// `Another account or gateway`
+  /// `Log in another way`
   String get unlockAnother {
     return Intl.message(
-      'Another account or gateway',
+      'Log in another way',
       name: 'unlockAnother',
       desc: '',
       args: [],
@@ -23225,36 +23340,6 @@ class S {
       name: 'listOr',
       desc: '',
       args: [first, last],
-    );
-  }
-
-  /// `sign-in: {methods}`
-  String signInNote(Object methods) {
-    return Intl.message(
-      'sign-in: $methods',
-      name: 'signInNote',
-      desc: '',
-      args: [methods],
-    );
-  }
-
-  /// `local accounts`
-  String get signInNoteLocal {
-    return Intl.message(
-      'local accounts',
-      name: 'signInNoteLocal',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `local administrators`
-  String get signInNoteLocalAdmins {
-    return Intl.message(
-      'local administrators',
-      name: 'signInNoteLocalAdmins',
-      desc: '',
-      args: [],
     );
   }
 

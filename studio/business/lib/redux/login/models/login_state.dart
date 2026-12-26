@@ -26,5 +26,6 @@ abstract class LoginState with _$LoginState {
     String? method,
     @Default(IListConst(PreloadStep.values)) IList<PreloadStep> preloadSteps,
     @Default(IMapConst({})) IMap<String, AccessTokenAsk> accessAsks,
+    @Default(false) bool choosing,
   }) = _LoginState;
 }

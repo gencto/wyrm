@@ -8,7 +8,7 @@ Broker side: **ADR 0060** (proposed). This spec adds to `login.md` and `unlock-d
 
 ## 1. Log-in page
 
-The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`login.md` §6) before anything is shown below the gateway field. The status line under the field lists the methods: `plant · answered in 12 ms · sign-in: Entra ID, CORP directory, local administrators`.
+The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`login.md` §6) before any way to log in is shown (`login.md` §3.3): the page shows the ways this broker allows, not a list of their names.
 
 | `/api/info` | What the form shows | Board |
 |---|---|---|

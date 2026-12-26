@@ -49,13 +49,12 @@ void main() {
     );
     // The company button is the main way.
     expect(logIn(t).outlined, isTrue);
+    // The broker picked stands over the ways into it.
     expect(
-      find.text(
-        'plant · answered in 12 ms · sign-in: Microsoft Entra ID, '
-        'CORP directory, local administrators',
-      ),
+      find.text('plant.corp.example:8446 · answered in 12 ms'),
       findsOneWidget,
     );
+    expect(find.text('Change'), findsOneWidget);
     expect(find.text('Local administrator account'), findsNothing);
 
     await t.tap(find.text('Continue with Microsoft Entra ID'));
@@ -109,10 +108,6 @@ void main() {
     expect(sso(t).tall, isTrue);
     expect(find.byType(LogInButton), findsNothing);
     expect(find.byType(KindSwitchFormField), findsNothing);
-    expect(
-      find.textContaining('sign-in: Microsoft Entra ID, local administrators'),
-      findsOneWidget,
-    );
     await t.tap(find.text('Local administrator account'));
     expect(taps.kinds, [null]);
 
@@ -331,9 +326,6 @@ void main() {
       os: DeviceOs.mac,
       site: 'plant',
       user: 'olena.k',
-      host: 'plant.corp.example:8446',
-      withStandby: false,
-      down: false,
       passwordEveryDays: days,
       version: '1.0',
       signedOut: why,

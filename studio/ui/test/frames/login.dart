@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ui/alerts/access_token_card.dart';
 import 'package:ui/alerts/unreachable_alert.dart';
-import 'package:ui/buttons/recent_chip.dart';
+import 'package:ui/containers/broker_card.dart';
 import 'package:ui/containers/welcome_panel.dart';
-import 'package:ui/models/gateway_note.dart';
 import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
+import 'package:ui/pages/log_in_data.dart';
 import 'package:ui/pages/log_in_page.dart';
 
-// The data of boards *Login*, *LoginSigning*, *LoginWrong*,
-// *LoginUnreachable* and *LoginWelcome* (design canvas), as LogInPage
-// arguments.
+// The data of the log-in page's three steps (docs/design/specs/login.md §3)
+// and of its welcome, as LogInPage arguments.
 
 void _none(Object? _) {}
 
@@ -21,38 +21,81 @@ const _steps = [
   'Reading your role and sites',
 ];
 
-List<RecentChipVm> _recent({bool down = false}) => [
-  RecentChipVm(
-    id: 'https://plant.local:8446',
-    label: 'plant',
-    tone: down ? Tone.bad : Tone.good,
-    current: true,
+const _plant = BrokerVm(
+  id: 'https://plant.local:8446, https://edge.local:8444',
+  name: 'plant',
+  detail: 'plant.local:8446 + standby · answered in 12 ms',
+  tone: Tone.good,
+  current: true,
+);
+
+const _brokers = <BrokerVm>[
+  _plant,
+  BrokerVm(
+    id: 'https://central.example',
+    name: 'central',
+    detail: 'central.example:443 · behind Cloudflare Access',
+    tone: Tone.warn,
   ),
-  const RecentChipVm(
-    id: 'https://edge.local:8444',
-    label: 'edge',
-    tone: Tone.good,
-  ),
-  const RecentChipVm(
-    id: 'https://central.example:8445',
-    label: 'central',
-    tone: Tone.good,
+  BrokerVm(
+    id: 'https://line3.local:8446',
+    name: 'line3',
+    detail: 'line3.local:8446 · no answer',
+    tone: Tone.bad,
   ),
 ];
 
-/// One state of the log-in page; [stage] as the board's `stage` prop.
+const _central = BrokerVm(
+  id: 'https://central.example',
+  name: 'central',
+  detail: 'central.example:443 · behind Cloudflare Access',
+  tone: Tone.warn,
+);
+
+const _down = BrokerVm(
+  id: 'https://plant.local:8446, https://edge.local:8444',
+  name: 'plant',
+  detail: 'plant.local:8446 + standby · no answer',
+  tone: Tone.bad,
+);
+
+const _asked = BrokerVm(
+  id: 'https://plant.local:8446',
+  name: 'plant',
+  detail: 'plant.local:8446 · checking…',
+);
+
+/// One state of the log-in page: `broker`, `checking`, `access`,
+/// `unreachable`, `idle`, `signing`, `wrong`, `welcome`.
 Widget login({
   String stage = 'idle',
   bool remember = true,
   bool? busy,
   String gateway = 'https://plant.local:8446',
-  List<RecentChipVm>? recent,
-  GatewayNote? note,
-  Tone? gatewayTone,
+  List<BrokerVm> brokers = _brokers,
+  ValueChanged<String?> onGateway = _none,
+  VoidCallback? onChange,
 }) {
   final unreachable = stage == 'unreachable';
   final wrong = stage == 'wrong';
   return LogInPage(
+    stage: switch (stage) {
+      'broker' => LogInStage.broker,
+      'checking' || 'access' || 'unreachable' => LogInStage.way,
+      _ => LogInStage.signIn,
+    },
+    broker: switch (stage) {
+      'checking' => _asked,
+      'access' => _central,
+      'unreachable' => _down,
+      _ => _plant,
+    },
+    brokers: brokers,
+    onGateway: onGateway,
+    onChange: onChange ?? () {},
+    access: stage == 'access'
+        ? const AccessTokenCardVm(host: 'central.example', blocks: true)
+        : null,
     gateway: _field(gateway),
     user: _field('olena'),
     password: FieldVm(
@@ -67,14 +110,6 @@ Widget login({
     onPressedLogIn: () {},
     version: 'Studio 1.0 · English',
     standby: _field(null),
-    gatewayTone: gatewayTone ?? (unreachable ? Tone.bad : Tone.good),
-    gatewayNote:
-        note ??
-        (unreachable
-            ? const GatewayNote.noAnswer('plant')
-            : const GatewayNote.answered('plant', 12)),
-    recent: recent ?? _recent(down: unreachable),
-    onRecent: _none,
     remember: FieldVm(value: remember, onChanged: _none),
     steps: _steps,
     step: 1,
@@ -88,12 +123,10 @@ Widget login({
             standby: 'edge.local:8444',
           )
         : null,
-    onRetry: () {},
     onUseStandby: () {},
-    tls: 'TLS · certificate of the plant CA',
-    // ADR 0050: the gateway field has `Find on this network` beside it
-    // (docs/design/specs/unlock-discover.md §4); the Login boards predate it.
-    onFind: () {},
+    tls: stage == 'access'
+        ? 'TLS · certificate of the central CA'
+        : 'TLS · certificate of the plant CA',
     welcome: stage == 'welcome'
         ? const WelcomePanelVm(
             title: 'Welcome, olena',
@@ -118,8 +151,8 @@ Widget login({
 }
 
 /// Five gateways on one computer (the demo's ports), labelled by
-/// `gatewayLabel` (docs/design/specs/login.md §3.2 "Gateway labels"): the
-/// one in the field does not answer.
+/// `gatewayLabel` (docs/design/specs/login.md §3.1 "Gateway labels"): the
+/// one used now does not answer.
 const oneHostLabels = [
   '127.0.0.1:8444',
   '127.0.0.1:8445',
@@ -129,14 +162,14 @@ const oneHostLabels = [
 ];
 
 Widget loginOneHost() => login(
+  stage: 'broker',
   gateway: 'http://127.0.0.1:8446',
-  note: const GatewayNote.noAnswer('127.0.0.1:8446'),
-  gatewayTone: Tone.bad,
-  recent: [
+  brokers: [
     for (final l in oneHostLabels)
-      RecentChipVm(
+      BrokerVm(
         id: 'http://$l',
-        label: l,
+        name: l,
+        detail: l.endsWith(':8446') ? 'no answer' : 'answered in 3 ms',
         tone: l.endsWith(':8446') ? Tone.bad : Tone.good,
         current: l.endsWith(':8446'),
       ),

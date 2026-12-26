@@ -1,6 +1,5 @@
 import 'package:business/redux/app_state.dart';
 import 'package:business/redux/common/action.dart';
-import 'package:business/redux/login/models/login_state.dart';
 import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
 import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
 import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
@@ -13,6 +12,7 @@ import 'package:models/found_problem.dart';
 import 'package:models/gateway_field_problem.dart';
 import 'package:models/host_platform.dart';
 import 'package:models/lock_error.dart';
+import 'package:models/log_in_step.dart';
 import 'package:models/preload_step.dart';
 import 'package:models/refusal_code.dart';
 import 'package:models/sign_in_method_kind.dart';
@@ -24,8 +24,6 @@ import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
 import 'package:ui/alerts/access_token_card.dart';
 import 'package:ui/indicators/refusal_reason.dart';
-import 'package:ui/models/gateway_note.dart';
-import 'package:ui/models/tone.dart';
 import 'package:ui/models/value_changed.dart';
 import 'package:ui/overlays/lock_screen.dart';
 import 'package:ui/overlays/step_up_dialog.dart';
@@ -55,28 +53,60 @@ extension PreloadStepWelcome on PreloadStep {
   };
 }
 
-extension GatewayReachLogIn on GatewayReach {
-  LogInReach get reach => switch (this) {
-    GatewayReach.unknown => .unknown,
-    GatewayReach.answered => .answered,
-    GatewayReach.down => .down,
+extension LogInStepStage on LogInStep {
+  LogInStage get stage => switch (this) {
+    LogInStep.broker => .broker,
+    LogInStep.way => .way,
+    LogInStep.signIn => .signIn,
   };
 }
 
-extension LoginUnreachable on LoginState {
-  /// The page's *could not reach* card: the gateway as its address says
-  /// it (as typed while it is none), why, and the standby; null unless
-  /// the log-in could not reach the gateway.
-  UnreachableData? get unreachable {
-    final field = GatewayField.of(gateway);
-    return failure == .unreachable
-        ? UnreachableData(
-            gateway: field.mainAddress?.text ?? field.main,
-            reason: reason?.view,
-            standby: field.standbyHost,
-          )
-        : null;
-  }
+extension BrokerReachState on BrokerReach {
+  BrokerState get state => switch (this) {
+    BrokerReach.unknown => .unknown,
+    BrokerReach.trustPending => .notTrusted,
+    BrokerReach.accessAsked => .behindAccess,
+    BrokerReach.answered => .answered,
+    BrokerReach.down => .down,
+  };
+}
+
+extension BrokerLineData on BrokerLine {
+  BrokerData get data => dataIn(reach.state);
+
+  /// The line with [state] in place of what its [reach] says.
+  BrokerData dataIn(BrokerState state) => BrokerData(
+    text: text,
+    name: label,
+    host: host,
+    withStandby: withStandby,
+    state: state,
+    ms: ms,
+    current: current,
+  );
+}
+
+/// The broker picked, over the steps after the list: `checking` while its
+/// answer is awaited.
+BrokerData pickedBrokerOf(Selectors r) {
+  final line = r.login.broker;
+  return r.waiting.probeGateway && line.reach == BrokerReach.unknown
+      ? line.dataIn(.checking)
+      : line.data;
+}
+
+/// The page's *could not reach* card: the gateway as its address says it
+/// (as typed while it is none), why, and the standby; null while a gateway
+/// of the broker answers or is being asked.
+UnreachableData? unreachableOf(Selectors r) {
+  final field = r.login.field;
+  return r.login.noAnswer
+      ? UnreachableData(
+          gateway: field.mainAddress?.text ?? field.main,
+          reason: r.login.reason?.view,
+          standby: field.standbyHost,
+        )
+      : null;
 }
 
 extension AccessTokenAskNote on AccessTokenAsk {
@@ -85,36 +115,6 @@ extension AccessTokenAskNote on AccessTokenAsk {
     AccessTokenAsk.refused => .refused,
     AccessTokenAsk.invalid => .invalid,
   };
-}
-
-extension FieldStateTone on FieldState {
-  /// The field's dot.
-  Tone get tone => switch (this) {
-    FieldState.trustPending || FieldState.accessAsked => Tone.warn,
-    FieldState.down => Tone.bad,
-    FieldState.unknown => Tone.neutral,
-    FieldState.answered => Tone.good,
-  };
-}
-
-extension FieldNoteLine on FieldNote {
-  GatewayNote get note => switch (this) {
-    FieldAnswered(:final label, :final ms) => GatewayNote.answered(label, ms),
-    FieldNoAnswer(:final label) => GatewayNote.noAnswer(label),
-    FieldPicked(:final site, withStandby: false) => GatewayNote.picked(site),
-    FieldPicked(:final site, withStandby: true) =>
-      GatewayNote.pickedWithStandby(site),
-    FieldEmpty() => const GatewayNote.typeOrFind(),
-  };
-}
-
-extension RecentGatewayChip on RecentGateway {
-  RecentGatewayData get chip => RecentGatewayData(
-    text: text,
-    label: label,
-    reach: reach.reach,
-    current: current,
-  );
 }
 
 extension TlsLineNote on TlsLine {
@@ -330,7 +330,6 @@ extension PermStepUpLevel on Perm {
 /// `Unlock`, `UnlockFallback`, `UnlockChanged`, `UnlockSignedOut`,
 /// `UnlockLinux`).
 UnlockData unlockDataOf(Selectors r, UnlockForm form, HostPlatform platform) {
-  final field = r.login.field;
   // how the key's account signs in, while the gateway still offers it
   final method = r.session.signInMethods
       .where((m) => m.id == r.device.keyMethod)
@@ -349,9 +348,6 @@ UnlockData unlockDataOf(Selectors r, UnlockForm form, HostPlatform platform) {
     site: r.login.keySite,
     user: r.login.formUser,
     role: r.device.keyRole,
-    host: field.mainHost,
-    withStandby: field.standbyUri != null,
-    down: r.login.down,
     passwordEveryDays: r.fullSignInEveryDays(r.device.keyMethod),
     lastUsed: r.device.lastUsedAt,
     keyShown: r.device.keyShown,
@@ -430,11 +426,11 @@ TrustData? trustDataOf(Selectors r) => switch (r.discovery.pendingRow) {
   null => null,
 };
 
-/// The unlock form while a device key is in play and no session is open;
-/// a gateway that Cloudflare Access hides shows its card first.
+/// The unlock form while a device key is in play and no session is open, on
+/// the page's last step: what stands before the broker comes first.
 UnlockData? unlockOf(Selectors r, HostPlatform platform) =>
     switch (r.device.stage.form) {
-      final f? when !r.session.isAvailable && !r.login.accessBlocks =>
+      final f? when !r.session.isAvailable && r.login.pageStep == .signIn =>
         unlockDataOf(r, f, platform),
       _ => null,
     };
@@ -451,7 +447,8 @@ AccessTokenCardVm? accessCardOf(Selectors r) => switch (r.login.accessAsked) {
   null => null,
 };
 
-/// *Find on this network* (unlock-discover.md §4): null while it is closed
+/// The brokers found on this network (unlock-discover.md §4): null while
+/// the search is closed
 /// or a picked row's CA waits for its check; else what the search found
 /// at `clock.now`; [onRange] and [onPort] take what is typed in the probe,
 /// and the system's network settings are offered where they can be opened.

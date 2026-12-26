@@ -62,7 +62,7 @@ sequenceDiagram
     A1->>ST: dispatchSync(GoAction.replace)
 ```
 
-## onGatewayLeave
+## onGateway
 
 ```mermaid
 sequenceDiagram
@@ -70,34 +70,38 @@ sequenceDiagram
     actor User
     participant UI as LogInPage
     participant VM as LogInPageConnector
-    participant A1 as ProbeGatewayAction
+    participant A1 as ChooseGatewayAction
     participant ST as AppState
 
-    User->>UI: onGatewayLeave
-    UI->>VM: onGatewayLeave()
-    VM->>A1: dispatch
-    Note over A1: WaitingAction · async
-    A1->>ST: copyWith(login.probes, login.accessAsks)
-```
-
-## onRecent
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as PickRecentGatewayAction
-    participant ST as AppState
-
-    User->>UI: onRecent
-    UI->>VM: onRecent()
+    User->>UI: onGateway
+    UI->>VM: onGateway()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchSync(SetGatewayAction)
+    A1->>ST: dispatchSync(CloseDiscoveryAction)
+    A1->>ST: dispatchSync(_Chosen)
     A1->>ST: dispatchAndWait(ProbeGatewayAction)
     A1->>ST: dispatchAndWait(LoadDeviceAction)
+```
+
+## onChange
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ShowGatewaysAction
+    participant ST as AppState
+
+    User->>UI: onChange
+    UI->>VM: onChange()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchSync(_Choosing)
+    A1->>ST: dispatchAndWait(CancelSsoAction)
+    A1->>ST: dispatchAndWait(ProbeRecentGatewaysAction)
+    A1->>ST: dispatchAndWait(FindGatewaysAction)
 ```
 
 ## onUseStandby
@@ -108,35 +112,17 @@ sequenceDiagram
     actor User
     participant UI as LogInPage
     participant VM as LogInPageConnector
-    participant A1 as EnterStudioAction
+    participant A1 as ChooseGatewayAction
     participant ST as AppState
 
     User->>UI: onUseStandby
     UI->>VM: onUseStandby()
     VM->>A1: dispatch
     Note over A1: async
-    A1->>ST: dispatchAndWait(first)
-    A1->>ST: dispatchAndWait(OpenTreeAction)
-    A1->>ST: dispatchSync(GoAction.replace)
-```
-
-## onFind
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as ToggleDiscoveryAction
-    participant ST as AppState
-
-    User->>UI: onFind
-    UI->>VM: onFind()
-    VM->>A1: dispatch
-    Note over A1: async
     A1->>ST: dispatchSync(CloseDiscoveryAction)
-    A1->>ST: dispatchAndWait(FindGatewaysAction)
+    A1->>ST: dispatchSync(_Chosen)
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+    A1->>ST: dispatchAndWait(LoadDeviceAction)
 ```
 
 ## onLookAgain
@@ -174,8 +160,7 @@ sequenceDiagram
     VM->>A1: dispatch
     Note over A1: async
     A1->>ST: dispatchAndWait(PickFoundGatewayAction)
-    A1->>ST: dispatchSync(CloseDiscoveryAction)
-    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+    A1->>ST: dispatchAndWait(ChooseGatewayAction)
 ```
 
 ## onProbe
@@ -228,25 +213,7 @@ sequenceDiagram
     VM->>A1: dispatch
     Note over A1: async
     A1->>ST: dispatchAndWait(TrustGatewayAction)
-    A1->>ST: dispatchSync(CloseDiscoveryAction)
-    A1->>ST: dispatchAndWait(ProbeGatewayAction)
-```
-
-## onCancelTrust
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as SetTrustPendingAction
-    participant ST as AppState
-
-    User->>UI: onCancelTrust
-    UI->>VM: onCancelTrust()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(discovery.trustPending)
+    A1->>ST: dispatchAndWait(ChooseGatewayAction)
 ```
 
 ## onOfferUse
@@ -574,16 +541,14 @@ _Not drawn — these files dispatch outside any interaction:_
 | --- | --- | --- |
 | `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
 | `onLogIn` | `EnterStudioAction` | — |
-| `onGatewayLeave` | `ProbeGatewayAction` | `login.probes, login.accessAsks` |
-| `onRecent` | `PickRecentGatewayAction` | — |
-| `onUseStandby` | `EnterStudioAction` | — |
-| `onFind` | `ToggleDiscoveryAction` | — |
+| `onGateway` | `ChooseGatewayAction` | — |
+| `onChange` | `ShowGatewaysAction` | — |
+| `onUseStandby` | `ChooseGatewayAction` | — |
 | `onLookAgain` | `FindGatewaysAction` | `discovery.scanning, discovery.ended` |
 | `onPick` | `ChooseFoundGatewayAction` | — |
 | `onProbe` | `ProbeTypedRangeAction` | — |
 | `onOpenSettings` | `OpenNetworkSettingsAction` | — |
 | `onTrust` | `ConfirmTrustAction` | — |
-| `onCancelTrust` | `SetTrustPendingAction` | `discovery.trustPending` |
 | `onOfferUse` | `EnterStudioAction` | — |
 | `onOfferNotNow` | `EnterStudioAction` | — |
 | `onOfferDontAsk` | `EnterStudioAction` | — |
