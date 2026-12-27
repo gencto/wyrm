@@ -293,6 +293,31 @@ async fn access_vouches_for_every_request_on_the_tunnel_only() {
     env.stop().await;
 }
 
+/// Studio learns that two addresses are one gateway from a session, and from nothing else: an
+/// answer anybody can give would let a stranger's address into a known broker (ADR 0080,
+/// amendment 2026-12-27).
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_logged_in_person_learns_the_tunnels_address() {
+    let env = Env::start("address", None).await;
+    let (st, v) = http(env.lan, "GET", "/api/info", None, &[]).await;
+    assert_eq!((st, field(&v, "tunnel")), (200, None), "{v:?}");
+    for at in [env.lan, env.tunnel] {
+        let (st, v) = http(at, "POST", "/api/login", login("root", PW), &[]).await;
+        assert_eq!((st, field(&v, "tunnel")), (200, None), "{v:?}");
+        let Some(Value::Str(session)) = field(&v, "session") else {
+            panic!("no session: {v:?}");
+        };
+        let bearer = format!("Bearer {session}");
+        let (st, v) = http(at, "GET", "/api/me", None, &[("Authorization", &bearer)]).await;
+        assert_eq!(st, 200, "{v:?}");
+        assert_eq!(
+            field(&v, "tunnel"),
+            Some(&Value::from("https://plant.example.com"))
+        );
+    }
+    env.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_that_does_not_answer_lets_nobody_in() {
     // a port nobody listens on

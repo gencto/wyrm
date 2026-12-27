@@ -130,8 +130,6 @@ void main() {
         ),
       );
     await app.pumpLogIn(t);
-    await t.tap(find.text(S.current.standbyIs('edge.local:8446')));
-    await app.settle(t);
     expect(shown(t, 'Standby gateway'), standbyGw);
 
     await t.enterText(input(S.current.brokerAddress), '');

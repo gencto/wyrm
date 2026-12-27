@@ -150,35 +150,42 @@ void main() {
       await app.leave(t);
     }, variant: mac);
 
-    testWidgets('no answer: the alert; Use the standby tries it first', (
-      t,
-    ) async {
-      final app =
-          LogInApp(answer: const GatewayProbe.noAnswer(AnswerFault.timedOut()))
-            ..put(
+    testWidgets(
+      'no answer: every address asked, the standby too; Try again asks again',
+      (
+        t,
+      ) async {
+        final app =
+            LogInApp(
+              answer: const GatewayProbe.noAnswer(AnswerFault.timedOut()),
+            )..put(
               (a) => a.copyWith.login(
                 gateway: '$gw, $standbyGw',
                 user: user,
                 password: password,
               ),
             );
-      await app.pumpLogIn(t);
-      expect(app.login.probed, [Uri.parse(gw), Uri.parse(standbyGw)]);
-      expect(find.text(S.current.wayDownTitle), findsOneWidget);
-      expect(find.byType(LogInButton), findsNothing, reason: 'nobody to ask');
-      app.login.probed.clear();
+        await app.pumpLogIn(t);
+        // by the probe and by the read for the device key, side by side
+        expect(
+          app.login.probed.toSet(),
+          {Uri.parse(gw), Uri.parse(standbyGw)},
+        );
+        expect(find.text(S.current.wayDownTitle), findsOneWidget);
+        expect(find.byType(LogInButton), findsNothing, reason: 'nobody to ask');
+        app.login.probed.clear();
 
-      await t.tap(find.text('Try again'));
-      await app.settle(t);
-      expect(app.login.probed, [Uri.parse(gw), Uri.parse(standbyGw)]);
-      app.login.probed.clear();
-
-      await t.tap(find.text('Use the standby'));
-      await app.settle(t);
-      expect(app.store.state.login.gateway, '$standbyGw, $gw');
-      expect(app.login.probed, [Uri.parse(standbyGw), Uri.parse(gw)]);
-      await app.leave(t);
-    }, variant: mac);
+        await t.tap(find.text('Try again'));
+        await app.settle(t);
+        expect(
+          app.login.probed.toSet(),
+          {Uri.parse(gw), Uri.parse(standbyGw)},
+        );
+        expect(app.store.state.login.gateway, '$gw, $standbyGw');
+        await app.leave(t);
+      },
+      variant: mac,
+    );
   });
 
   group('find on this network', () {
@@ -279,11 +286,18 @@ void main() {
         expect(app.login.probed, isEmpty, reason: 'nothing before the trust');
         // The code is computed here from the CA's bytes, not taken from
         // what the gateway claims.
-        for (final g in codeGroups(code)) {
-          expect(find.text(g), findsOneWidget, reason: g);
-        }
+        final groups = codeGroups(code);
+        expect(
+          find.text(
+            [
+              groups.take(4).join(' '),
+              groups.skip(4).join(' '),
+            ].join('\n'),
+          ),
+          findsOneWidget,
+        );
 
-        await t.tap(find.text('It matches · trust lab'));
+        await t.tap(find.text('It matches'));
         await app.settle(t);
 
         final pin = app.store.state.discovery.pins['https://10.0.7.20:8446'];
@@ -297,7 +311,9 @@ void main() {
       variant: mac,
     );
 
-    testWidgets('Cancel on the card pins nothing and goes back', (t) async {
+    testWidgets('It does not match: nothing is pinned, back to the list', (
+      t,
+    ) async {
       final app = network()..put(form);
       await app.pumpLogIn(t);
       await t.tap(find.text('Change'));
@@ -305,7 +321,7 @@ void main() {
       await t.tap(find.text('lab'));
       await app.settle(t);
 
-      await t.tap(find.text('Cancel'));
+      await t.tap(find.text('It does not match'));
       await app.settle(t);
 
       expect(app.store.state.discovery.trustPending, isNull);
@@ -322,6 +338,8 @@ void main() {
       await t.tap(find.text('Change'));
       await app.settle(t);
 
+      await t.tap(find.text('Why?'));
+      await app.settle(t);
       final fields = find.descendant(
         of: find.byType(RangeProbe),
         matching: find.byType(EditableText),
@@ -357,6 +375,8 @@ void main() {
       await t.tap(find.text('Change'));
       await app.settle(t);
 
+      await t.tap(find.text('Why?'));
+      await app.settle(t);
       await t.tap(find.text('Open settings'));
       await app.settle(t);
 
@@ -397,7 +417,7 @@ void main() {
       await app.pumpLogIn(t);
 
       expect(find.byType(AccessTokenCard), findsOneWidget);
-      expect(find.byType(UnlockButton), findsNothing);
+      expect(find.byType(UnlockPanel), findsNothing);
       expect(field('User'), findsNothing);
       expect(field('Password'), findsNothing);
       expect(find.byType(LogInButton), findsNothing);
@@ -407,7 +427,7 @@ void main() {
       await t.enterText(input('Client ID'), 'id.access');
       await t.enterText(input('Client secret'), 'good');
       await app.settle(t);
-      await t.tap(find.text('Keep and try again'));
+      await t.tap(find.text('Keep and go on'));
       await app.settle(t);
 
       expect(find.byType(AccessTokenCard), findsNothing);
@@ -417,7 +437,7 @@ void main() {
       await app.leave(t);
     }, variant: mac);
 
-    testWidgets('the round button prompts again', (t) async {
+    testWidgets('Open with Touch ID prompts again', (t) async {
       final app = await enrolled(t, FakeAnswer.cancelled);
       await app.pumpLogIn(t);
       app
@@ -425,37 +445,20 @@ void main() {
         ..keys.reasons.clear();
       await app.settle(t);
 
-      await t.tap(find.bySemanticsLabel('Unlock with Touch ID').first);
+      await t.tap(find.text('Open with Touch ID'));
       await app.settle(t);
 
       expect(app.keys.reasons, ['sign in to plant as olena']);
       await app.leave(t);
     }, variant: mac);
 
-    testWidgets('Use the password: the password for the same user', (
-      t,
-    ) async {
-      final app = await enrolled(t, FakeAnswer.cancelled);
-      await app.pumpLogIn(t);
-      app.put((a) => a.copyWith.device(stage: UnlockStage.unlock));
-      await app.settle(t);
-
-      await t.tap(find.text('Use the password'));
-      await app.settle(t);
-
-      expect(app.store.state.device.stage, UnlockStage.fallback);
-      expect(app.store.state.device.keyId, isNotNull);
-      expect(find.text('Password for olena'), findsOneWidget);
-      await app.leave(t);
-    }, variant: mac);
-
-    testWidgets('Log in another way: the form, the key kept', (
+    testWidgets('Another way to log in: the form, the key kept', (
       t,
     ) async {
       final app = await enrolled(t, FakeAnswer.cancelled);
       await app.pumpLogIn(t);
 
-      await t.tap(find.text('Log in another way'));
+      await t.tap(find.text('Another way to log in'));
       await app.settle(t);
 
       expect(app.store.state.device.stage, UnlockStage.none);

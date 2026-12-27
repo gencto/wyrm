@@ -147,8 +147,8 @@ class FinishSsoAction extends Action with WaitingAction {
             reason: null,
             refusal: null,
             recent: switch (state.login.gateway) {
-              final g? => remembered(state.login.recent, g),
-              null => state.login.recent,
+              final g? => remembered(opened.login.recent, g),
+              null => opened.login.recent,
             },
             preload: 0,
             preloadLate: const IListConst([]),

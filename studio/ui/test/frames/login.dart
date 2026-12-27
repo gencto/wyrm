@@ -21,26 +21,36 @@ const _steps = [
   'Reading your role and sites',
 ];
 
+const _plantId = 'https://plant.local:8446, https://edge.local:8444';
+
 const _plant = BrokerVm(
-  id: 'https://plant.local:8446, https://edge.local:8444',
+  id: _plantId,
   name: 'plant',
-  detail: 'plant.local:8446 + standby · answered in 12 ms',
+  detail: 'local network · 12 ms',
   tone: Tone.good,
-  current: true,
 );
 
 const _brokers = <BrokerVm>[
-  _plant,
+  BrokerVm(
+    id: _plantId,
+    name: 'plant',
+    detail: 'local network · 12 ms',
+    tone: Tone.good,
+    note: 'Touch ID',
+    noteTone: Tone.ember,
+  ),
   BrokerVm(
     id: 'https://central.example',
     name: 'central',
-    detail: 'central.example:443 · behind Cloudflare Access',
+    detail: 'through Cloudflare Access',
     tone: Tone.warn,
+    note: 'needs a token',
+    noteTone: Tone.warn,
   ),
   BrokerVm(
     id: 'https://line3.local:8446',
     name: 'line3',
-    detail: 'line3.local:8446 · no answer',
+    detail: 'no answer · last here yesterday',
     tone: Tone.bad,
   ),
 ];
@@ -48,21 +58,21 @@ const _brokers = <BrokerVm>[
 const _central = BrokerVm(
   id: 'https://central.example',
   name: 'central',
-  detail: 'central.example:443 · behind Cloudflare Access',
+  detail: 'central.example',
   tone: Tone.warn,
 );
 
 const _down = BrokerVm(
-  id: 'https://plant.local:8446, https://edge.local:8444',
+  id: _plantId,
   name: 'plant',
-  detail: 'plant.local:8446 + standby · no answer',
+  detail: 'two addresses',
   tone: Tone.bad,
 );
 
 const _asked = BrokerVm(
   id: 'https://plant.local:8446',
   name: 'plant',
-  detail: 'plant.local:8446 · checking…',
+  detail: 'checking…',
 );
 
 /// One state of the log-in page: `broker`, `checking`, `access`,
@@ -71,7 +81,7 @@ Widget login({
   String stage = 'idle',
   bool remember = true,
   bool? busy,
-  String gateway = 'https://plant.local:8446',
+  String gateway = '',
   List<BrokerVm> brokers = _brokers,
   ValueChanged<String?> onGateway = _none,
   VoidCallback? onChange,
@@ -94,21 +104,18 @@ Widget login({
     onGateway: onGateway,
     onChange: onChange ?? () {},
     access: stage == 'access'
-        ? const AccessTokenCardVm(host: 'central.example', blocks: true)
+        ? const AccessTokenCardVm(host: 'central.example')
         : null,
     gateway: _field(gateway),
+    gatewayHint: 'https://host:port',
     user: _field('olena'),
-    password: FieldVm(
-      value: 'correct-horse',
-      onChanged: _none,
-      error: wrong
-          ? 'User or password is wrong. Ask an administrator to reset it; '
-                'the gateway never sends it by mail.'
-          : null,
-    ),
+    password: _field('correct-horse'),
+    refusal: wrong
+        ? 'User or password is wrong. Ask an administrator to reset it; '
+              'the gateway never sends it by mail.'
+        : null,
     isWaiting: busy ?? stage == 'signing',
     onPressedLogIn: () {},
-    version: 'Studio 1.0 · English',
     standby: _field(null),
     remember: FieldVm(value: remember, onChanged: _none),
     steps: _steps,
@@ -116,17 +123,16 @@ Widget login({
     wrong: wrong,
     unreachable: unreachable
         ? const UnreachableAlertVm(
-            detail: 'https://plant.local:8446 · connection refused after 5 s',
+            title: 'No answer from plant',
+            addresses: [
+              SilentAddressVm('plant.local:8446', why: 'not on this network'),
+              SilentAddressVm('edge.local:8444', why: 'timed out'),
+            ],
             advice:
-                'The broker may be restarting or this computer is on another '
-                'network.',
-            standby: 'edge.local:8444',
+                'The broker may be restarting, or this computer is on '
+                'another network.',
           )
         : null,
-    onUseStandby: () {},
-    tls: stage == 'access'
-        ? 'TLS · certificate of the central CA'
-        : 'TLS · certificate of the plant CA',
     welcome: stage == 'welcome'
         ? const WelcomePanelVm(
             title: 'Welcome, olena',
@@ -163,15 +169,13 @@ const oneHostLabels = [
 
 Widget loginOneHost() => login(
   stage: 'broker',
-  gateway: 'http://127.0.0.1:8446',
   brokers: [
     for (final l in oneHostLabels)
       BrokerVm(
         id: 'http://$l',
         name: l,
-        detail: l.endsWith(':8446') ? 'no answer' : 'answered in 3 ms',
+        detail: l.endsWith(':8446') ? 'no answer' : 'local network · 3 ms',
         tone: l.endsWith(':8446') ? Tone.bad : Tone.good,
-        current: l.endsWith(':8446'),
       ),
   ],
 );

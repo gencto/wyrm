@@ -2,6 +2,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
+import 'package:models/known_broker.dart';
 import 'package:models/login_failure.dart';
 import 'package:models/preload_step.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -27,5 +28,7 @@ abstract class LoginState with _$LoginState {
     @Default(IListConst(PreloadStep.values)) IList<PreloadStep> preloadSteps,
     @Default(IMapConst({})) IMap<String, AccessTokenAsk> accessAsks,
     @Default(false) bool choosing,
+    @Default(IMapConst({})) IMap<String, KnownBroker> known,
+    @Default(IMapConst({})) IMap<String, AnswerFault> faults,
   }) = _LoginState;
 }

@@ -105,6 +105,7 @@ class LogInApp {
     InMemoryKeyValueStorage? settings,
     GatewayProbe answer = const GatewayProbe.answered(12),
     GatewayInfo? info = plantInfo,
+    DateTime Function()? clock,
   }) : keys = keys ?? FakeDeviceKey(),
        login =
            login ??
@@ -140,6 +141,7 @@ class LogInApp {
         webBrowser: web,
         ssoChannel: ssoReturn,
         accessRetry: Duration.zero,
+        clock: clock ?? DateTime.now,
       ),
     );
   }

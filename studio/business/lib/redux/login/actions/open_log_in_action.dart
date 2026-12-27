@@ -1,5 +1,6 @@
 import '../../../wyrm/device_keys.dart';
 import '../../app_state.dart';
+import '../../clock/actions/tick_clock_action.dart';
 import '../../common/action.dart';
 import '../../device/actions/load_device_action.dart';
 import 'choose_gateway_action.dart';
@@ -13,6 +14,8 @@ import 'show_gateways_action.dart';
 class OpenLogInAction extends Action {
   @override
   Future<AppState?> reduce() async {
+    // `last today at 08:12`
+    dispatchSync(TickClockAction());
     if (onWeb) {
       await dispatchAndWait(ChooseGatewayAction());
       return null;

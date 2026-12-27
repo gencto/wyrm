@@ -9,6 +9,7 @@ import 'package:business/redux/device/actions/cancel_step_up_action.dart';
 import 'package:business/redux/device/actions/confirm_step_up_action.dart';
 import 'package:business/redux/device/actions/decline_offer_action.dart';
 import 'package:business/redux/device/actions/enable_device_action.dart';
+import 'package:business/redux/device/actions/forget_account_action.dart';
 import 'package:business/redux/device/actions/load_device_action.dart';
 import 'package:business/redux/device/actions/lock_action.dart';
 import 'package:business/redux/device/actions/offer_device_action.dart';
@@ -20,7 +21,6 @@ import 'package:business/redux/device/actions/set_lock_after_action.dart';
 import 'package:business/redux/device/actions/sign_out_everywhere_action.dart';
 import 'package:business/redux/device/actions/unlock_with_device_action.dart';
 import 'package:business/redux/device/actions/unlock_with_password_action.dart';
-import 'package:business/redux/device/actions/use_password_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
@@ -434,17 +434,18 @@ void main() {
       },
     );
 
-    test('Use the password keeps the key and stops the auto prompt', () async {
+    test('another way to log in: the key kept, no auto prompt', () async {
       final c = _Computer();
       await c.enrolled();
       final s = await c.started();
 
-      await s.dispatchAndWait(UsePasswordAction());
+      await s.dispatchAndWait(ForgetAccountAction());
       await s.dispatchAndWait(
         UnlockWithDeviceAction(reason: _reason, auto: true),
       );
 
-      expect(s.state.device.stage, UnlockStage.fallback);
+      expect(s.state.device.stage, UnlockStage.none);
+      expect(c.keys.has(keyAlias(_origin, _user)), isTrue);
       expect(c.gateway.logins, 0);
     });
 

@@ -37,27 +37,23 @@ void main() {
     final taps = SignInTaps();
     await show(t, signIn(taps: taps));
 
-    expect(find.text('Continue with Microsoft Entra ID'), findsOneWidget);
-    expect(sso(t).tall, isFalse);
+    expect(find.text('Sign in with Microsoft Entra ID'), findsOneWidget);
     expect(find.text('or with a password'), findsOneWidget);
-    expect(find.text('CORP directory'), findsOneWidget);
+    expect(find.text('CORP'), findsOneWidget);
     expect(find.text('Local administrator'), findsOneWidget);
     expect(find.text('CORP user'), findsOneWidget);
-    expect(
-      find.text('Your Windows sign-in name, with or without the domain.'),
-      findsOneWidget,
-    );
+    expect(find.text('The ways this broker allows.'), findsOneWidget);
     // The company button is the main way.
     expect(logIn(t).outlined, isTrue);
     // The broker picked stands over the ways into it.
     expect(
-      find.text('plant.corp.example:8446 · answered in 12 ms'),
+      find.text('local network · 12 ms'),
       findsOneWidget,
     );
     expect(find.text('Change'), findsOneWidget);
     expect(find.text('Local administrator account'), findsNothing);
 
-    await t.tap(find.text('Continue with Microsoft Entra ID'));
+    await t.tap(find.text('Sign in with Microsoft Entra ID'));
     await t.tap(find.text('Local administrator'));
     await t.tap(find.byType(LogInButton));
     expect(taps.sso, ['entra']);
@@ -69,12 +65,9 @@ void main() {
     final taps = SignInTaps();
     await show(t, signIn(local: true, taps: taps));
 
-    expect(find.text('Local user'), findsOneWidget);
-    expect(
-      find.textContaining('Only administrators of plant have local accounts'),
-      findsOneWidget,
-    );
-    await t.tap(find.text('CORP directory'));
+    expect(find.text('User'), findsOneWidget);
+    expect(find.text('CORP user'), findsNothing);
+    await t.tap(find.text('CORP'));
     expect(taps.kinds, ['corp']);
   });
 
@@ -95,7 +88,7 @@ void main() {
     expect(find.byType(SsoButton), findsNothing);
     expect(find.text('or with a password'), findsNothing);
     expect(find.byType(KindSwitchFormField), findsOneWidget);
-    expect(find.text('Local account'), findsOneWidget);
+    expect(find.text('Local'), findsOneWidget);
     expect(logIn(t).outlined, isFalse);
   });
 
@@ -105,7 +98,11 @@ void main() {
     final taps = SignInTaps();
     await show(t, signIn(stage: .ssoOnly, taps: taps));
 
-    expect(sso(t).tall, isTrue);
+    expect(
+      find.text('This broker has one way in: your company.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Your browser opens.'), findsOneWidget);
     expect(find.byType(LogInButton), findsNothing);
     expect(find.byType(KindSwitchFormField), findsNothing);
     await t.tap(find.text('Local administrator account'));
@@ -113,9 +110,8 @@ void main() {
 
     // The link opened the form: local accounts only, `Log in` primary.
     await show(t, signIn(stage: .ssoOnly, localOpen: true));
-    expect(sso(t).tall, isFalse);
     expect(find.text('Local administrator'), findsOneWidget);
-    expect(find.text('CORP directory'), findsNothing);
+    expect(find.text('CORP'), findsNothing);
     expect(find.text('Local administrator account'), findsNothing);
     expect(logIn(t).outlined, isFalse);
   });
@@ -124,7 +120,6 @@ void main() {
     await show(t, signIn(accounts: .off));
     expect(find.text('Local administrator'), findsNothing);
     expect(find.text('Local account'), findsNothing);
-    expect(find.textContaining('local administrators'), findsNothing);
 
     await show(t, signIn(stage: .ssoOnly, accounts: .off));
     expect(find.text('Local administrator account'), findsNothing);
@@ -166,7 +161,7 @@ void main() {
       findsOneWidget,
     );
     expect(logIn(t).outlined, isFalse);
-    await t.tap(find.text('Continue with Microsoft Entra ID'));
+    await t.tap(find.text('Sign in with Microsoft Entra ID'));
     expect(taps.sso, isEmpty);
   });
 
@@ -327,7 +322,6 @@ void main() {
       site: 'plant',
       user: 'olena.k',
       passwordEveryDays: days,
-      version: '1.0',
       signedOut: why,
       via: via,
       sso: sso,
@@ -345,10 +339,8 @@ void main() {
         ),
       );
       expect(find.text('via Microsoft Entra ID'), findsOneWidget);
-      expect(
-        find.text('Sign in with Microsoft Entra ID instead'),
-        findsOneWidget,
-      );
+      expect(find.text('Open with Touch ID'), findsOneWidget);
+      expect(find.text('Another way to log in'), findsOneWidget);
     });
 
     testWidgets('reauth_days of an OpenID Connect account: its button, no '
@@ -376,7 +368,7 @@ void main() {
       expect(find.textContaining(' days'), findsNothing);
       expect(find.text('Password for olena.k'), findsNothing);
       expect(find.byType(LogInButton), findsNothing);
-      await t.tap(find.text('Continue with Microsoft Entra ID'));
+      await t.tap(find.text('Sign in with Microsoft Entra ID'));
       expect(taps.sso, ['entra']);
     });
 

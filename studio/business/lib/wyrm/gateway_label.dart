@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/known_broker.dart';
 
 import 'session.dart';
 
@@ -53,11 +54,26 @@ String gatewayLabel(Uri gateway, Iterable<Uri> among) {
 
 /// The labels of the log-in page's gateways by origin (`gatewayKey`): the
 /// main gateway of each [recent] entry and of the [field], each labelled
-/// among all of them by [gatewayLabel].
-IMap<String, String> labelGateways(Iterable<String> recent, String field) {
+/// among all of them by [gatewayLabel]; the site a log-in taught ([known])
+/// comes first while no other of them has the same.
+IMap<String, String> labelGateways(
+  Iterable<String> recent,
+  String field, {
+  IMap<String, KnownBroker> known = const IMapConst({}),
+}) {
   final all = [
     for (final r in [...recent, field])
       for (final g in parseGateways(r).take(1)) g.uri,
   ];
-  return {for (final g in all) g.origin: gatewayLabel(g, all)}.lock;
+  final sites = {for (final g in all) g.origin: known[g.origin]?.site};
+  return {
+    for (final g in all)
+      g.origin: switch (sites[g.origin]) {
+        final s?
+            when s.isNotEmpty &&
+                sites.values.where((o) => o == s).length == 1 =>
+          s,
+        _ => gatewayLabel(g, all),
+      },
+  }.lock;
 }

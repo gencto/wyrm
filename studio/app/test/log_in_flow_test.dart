@@ -145,11 +145,11 @@ void main() {
       expect(inStudio(), isTrue, reason: route());
 
       // 7. Logged out, the page shows the key (its own prompt ran once this
-      // start); the round button unlocks into Studio.
+      // start); the button unlocks into Studio.
       await lockAndLogOut();
       expect(store.state.device.stage, UnlockStage.unlock);
       app.keys.reasons.clear();
-      await t.tap(find.byType(UnlockButton));
+      await t.tap(find.text('Open with Touch ID'));
       await app.settleWelcome(t);
       expect(app.keys.reasons, ['sign in to plant as olena']);
       expect(store.state.session.token, isNotNull);

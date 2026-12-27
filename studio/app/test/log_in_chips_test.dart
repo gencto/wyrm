@@ -61,6 +61,5 @@ void main() {
       {for (final r in rows) r.vm.detail},
       {'no answer'},
     );
-    expect(rows.singleWhere((r) => r.vm.current).vm.name, '127.0.0.1:8446');
   });
 }

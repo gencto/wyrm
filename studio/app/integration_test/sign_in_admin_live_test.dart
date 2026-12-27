@@ -313,7 +313,7 @@ void main() {
       expect(ids, containsAll(['corp', 'kc']));
 
       await logOut();
-      await until(tester, find.text('Continue with Keycloak'));
+      await until(tester, find.text('Sign in with Keycloak'));
       expect(find.text('CORP directory'), findsWidgets);
       await shot(tester, 'add_10_log_in_page');
     } else if (phase == 'switch') {
@@ -355,7 +355,7 @@ void main() {
 
       await logOut();
       await until(tester, find.text('CORP directory'));
-      expect(find.text('Continue with Keycloak'), findsNothing);
+      expect(find.text('Sign in with Keycloak'), findsNothing);
       await shot(tester, 'switch_03_log_in_page');
 
       // On again through the API: the button comes back.
@@ -395,7 +395,7 @@ void main() {
 
       await logOut();
       await until(tester, find.text('CORP AD directory'));
-      expect(find.text('Continue with Keycloak'), findsNothing);
+      expect(find.text('Sign in with Keycloak'), findsNothing);
       await shot(tester, 'change_03_log_in_page');
     }
   }, skip: gateway.isEmpty);

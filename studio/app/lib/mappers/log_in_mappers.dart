@@ -3,7 +3,7 @@ import 'package:business/redux/common/action.dart';
 import 'package:business/redux/sso_attempt/actions/cancel_sso_action.dart';
 import 'package:business/redux/sso_attempt/actions/open_sso_again_action.dart';
 import 'package:business/redux/sso_attempt/actions/start_sso_action.dart';
-import 'package:business/wyrm/discovery.dart' show FoundTag, RangeFault;
+import 'package:business/wyrm/discovery.dart' show RangeFault;
 import 'package:business/wyrm/log_in_page.dart';
 import 'package:flutter/foundation.dart' show ValueChanged;
 import 'package:models/access_token_ask.dart';
@@ -31,7 +31,6 @@ import 'package:ui/overlays/step_up_screen.dart';
 import 'package:ui/pages/log_in_data.dart';
 import 'package:wyrm_client/wyrm_client.dart' show Perm, SsoPurpose;
 
-import '../common/studio_version.dart';
 import '../navigation/open_network_settings_action.dart';
 import 'device_mappers.dart';
 import 'shell_mappers.dart';
@@ -71,57 +70,76 @@ extension BrokerReachState on BrokerReach {
   };
 }
 
-extension BrokerLineData on BrokerLine {
-  BrokerData get data => dataIn(reach.state);
+extension BrokerRouteWay on BrokerRoute {
+  BrokerWay get way => switch (this) {
+    BrokerRoute.local => .local,
+    BrokerRoute.cloudflare => .cloudflare,
+    BrokerRoute.other => .other,
+  };
+}
 
-  /// The line with [state] in place of what its [reach] says.
-  BrokerData dataIn(BrokerState state) => BrokerData(
-    text: text,
-    name: label,
-    host: host,
-    withStandby: withStandby,
-    state: state,
-    ms: ms,
-    current: current,
+/// [at] as the page says it, counted in days of this computer's calendar.
+PastDay pastDayOf(Selectors r, DateTime at) {
+  DateTime dayOf(DateTime t) => DateTime.utc(t.year, t.month, t.day);
+  final local = at.toLocal();
+  return PastDay(
+    local,
+    daysAgo: dayOf(r.clock.now.toLocal()).difference(dayOf(local)).inDays,
   );
 }
+
+/// The broker of [line]: as its row, or with the [state] and the [name] that
+/// the page knows better of the one picked.
+BrokerData brokerDataOf(
+  Selectors r,
+  BrokerLine line, {
+  BrokerState? state,
+  String? name,
+}) => BrokerData(
+  text: line.text,
+  name: name ?? line.label,
+  host: line.host,
+  way: line.route.way,
+  addresses: line.addresses,
+  state: state ?? line.reach.state,
+  ms: line.ms,
+  seen: switch (line.seen) {
+    final at? => pastDayOf(r, at),
+    null => null,
+  },
+  keyed: line.keyed && r.device.available ? r.device.kind.method : null,
+);
 
 /// The broker picked, over the steps after the list: `checking` while its
 /// answer is awaited.
 BrokerData pickedBrokerOf(Selectors r) {
-  final line = r.login.broker;
-  return r.waiting.probeGateway && line.reach == BrokerReach.unknown
-      ? line.dataIn(.checking)
-      : line.data;
+  final reach = r.login.brokerReach;
+  return brokerDataOf(
+    r,
+    r.login.broker,
+    name: r.login.brokerName,
+    state: r.waiting.probeGateway && reach == BrokerReach.unknown
+        ? .checking
+        : reach.state,
+  );
 }
 
-/// The page's *could not reach* card: the gateway as its address says it
-/// (as typed while it is none), why, and the standby; null while a gateway
-/// of the broker answers or is being asked.
-UnreachableData? unreachableOf(Selectors r) {
-  final field = r.login.field;
-  return r.login.noAnswer
-      ? UnreachableData(
-          gateway: field.mainAddress?.text ?? field.main,
-          reason: r.login.reason?.view,
-          standby: field.standbyHost,
-        )
-      : null;
-}
+/// The page's *no answer* card: every address of the broker with why it is
+/// silent; null while one answers or is being asked.
+UnreachableData? unreachableOf(Selectors r) => r.login.noAnswer
+    ? UnreachableData(
+        site: r.login.brokerName,
+        addresses: [
+          for (final a in r.login.silent) SilentData(a.host, a.why?.view),
+        ],
+      )
+    : null;
 
 extension AccessTokenAskNote on AccessTokenAsk {
   AccessTokenNote get note => switch (this) {
     AccessTokenAsk.token => .none,
     AccessTokenAsk.refused => .refused,
     AccessTokenAsk.invalid => .invalid,
-  };
-}
-
-extension TlsLineNote on TlsLine {
-  TlsNote get note => switch (this) {
-    TlsNotTrusted(:final site) => TlsNote.notTrusted(site),
-    TlsPinned(:final site) => TlsNote.pinned(site),
-    TlsCertificate(:final site) => TlsNote.certificate(site),
   };
 }
 
@@ -153,26 +171,6 @@ extension UnlockFallbackWhy on UnlockFallback {
   FallbackWhy get why => switch (this) {
     UnlockFallback.lockedOut => .lockedOut,
     UnlockFallback.notOpened => .notOpened,
-  };
-}
-
-extension FoundTagKindOf on FoundTag {
-  FoundTagKind get kind => switch (this) {
-    FoundTag.usedBefore => .usedBefore,
-    FoundTag.activeStandby => .activeStandby,
-    FoundTag.downstream => .downstream,
-    FoundTag.fresh => .fresh,
-    FoundTag.plainHttp => .plainHttp,
-  };
-}
-
-extension FoundKnownCa on FoundKnown {
-  FoundCa get ca => switch (this) {
-    FoundPlain() => const FoundCa.plain(),
-    FoundPinned(:final site) => FoundCa.pinned(site),
-    FoundTrusted() => const FoundCa.trusted(),
-    FoundKnownAs(:final site) => FoundCa.knownAs(site),
-    FoundFresh() => const FoundCa.fresh(),
   };
 }
 
@@ -208,17 +206,12 @@ extension AnswerFaultView on AnswerFault {
 extension FoundRowLine on FoundRow {
   FoundRowData get line => FoundRowData(
     site: site,
-    tags: [for (final t in tags) t.kind],
-    up: up,
     host: host,
-    standbyHost: standbyHost,
     version: version,
-    ca: known.ca,
+    fresh: fresh,
     problem: problem?.kind,
     detail: detail,
     why: why?.view,
-    seen: seen,
-    selected: selected,
     enabled: enabled,
   );
 }
@@ -349,12 +342,11 @@ UnlockData unlockDataOf(Selectors r, UnlockForm form, HostPlatform platform) {
     user: r.login.formUser,
     role: r.device.keyRole,
     passwordEveryDays: r.fullSignInEveryDays(r.device.keyMethod),
-    lastUsed: r.device.lastUsedAt,
-    keyShown: r.device.keyShown,
-    keyAdded: r.device.keyAddedAt,
-    tlsSite: r.login.keyTlsSite,
+    lastUsed: switch (r.device.lastUsedAt) {
+      final at? => pastDayOf(r, at),
+      null => null,
+    },
     reEnable: r.device.offersReEnable,
-    version: studioVersion,
   );
 }
 
@@ -436,21 +428,19 @@ UnlockData? unlockOf(Selectors r, HostPlatform platform) =>
     };
 
 /// The card of a gateway that Cloudflare Access hides (login.md §6); null
-/// while none does.
+/// while none does, or while another address of the broker answers.
 AccessTokenCardVm? accessCardOf(Selectors r) => switch (r.login.accessAsked) {
-  final a? => AccessTokenCardVm(
+  final a? when r.login.accessBlocks => AccessTokenCardVm(
     host: a.host,
     note: a.ask.note,
-    blocks: r.login.accessBlocks,
     busy: r.waiting.keepAccessToken || r.waiting.probeGateway,
   ),
-  null => null,
+  _ => null,
 };
 
 /// The brokers found on this network (unlock-discover.md §4): null while
-/// the search is closed
-/// or a picked row's CA waits for its check; else what the search found
-/// at `clock.now`; [onRange] and [onPort] take what is typed in the probe,
+/// the search is closed or a picked row's CA waits for its check; else what
+/// the search found; [onRange] and [onPort] take what is typed in the probe,
 /// and the system's network settings are offered where they can be opened.
 DiscoverData? discoverDataOf(
   Selectors r,
@@ -463,7 +453,7 @@ DiscoverData? discoverDataOf(
     return null;
   }
   return DiscoverData(
-    rows: [for (final row in discovery.rowsAt(r.clock.now)) row.line],
+    rows: [for (final row in discovery.rows) row.line],
     scanning: discovery.scanning,
     probing: discovery.probing,
     ended: discovery.ended,

@@ -114,7 +114,7 @@ SignInData? signInDataOf(Selectors r) {
       r.login.method ?? (origin == null ? null : r.session.lastKind[origin]);
   final facts = r.login.refusal;
   return SignInData(
-    site: r.login.fieldLabel,
+    site: r.login.brokerName,
     sso: [
       for (final m in methods)
         if (m.kind == SignInMethodKind.oidc) ssoMethodDataOf(r, m),
@@ -178,7 +178,7 @@ SsoWaitData? ssoWaitDataOf(Selectors r) {
   }
   return SsoWaitData(
     label: _label(r.session.signInMethods, attempt.methodId) ?? '',
-    site: r.login.fieldLabel,
+    site: r.login.brokerName,
     step: r.waiting.finishSso ? .session : step.wait,
     canReopen: attempt.url != null,
   );
@@ -199,7 +199,7 @@ NoRoleData? noRoleDataOf(Selectors r) {
   };
   final now = r.clock.now;
   return NoRoleData(
-    site: r.login.fieldLabel,
+    site: r.login.brokerName,
     account: r.session.account ?? '',
     method: _label(r.session.signInMethods, r.session.accountMethod),
     groups: r.session.groups,

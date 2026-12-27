@@ -47,116 +47,154 @@ enum BrokerState {
   const BrokerState(this.tone);
 
   final Tone tone;
+}
 
-  /// What the line says of it; [ms] is how long the answer took. Null:
-  /// nothing.
-  String? text(int? ms) => switch (this) {
-    unknown => null,
-    checking => S.current.brokerChecking,
-    answered => S.current.gatewayAnswered(ms ?? 0),
-    notTrusted => S.current.brokerNotTrusted,
-    behindAccess => S.current.brokerBehindAccess,
-    down => S.current.gatewayNoAnswer,
+/// The way Studio takes to a broker (login.md §3.1).
+enum BrokerWay {
+  /// On this computer or its network.
+  local,
+
+  /// Through Cloudflare Tunnel (ADR 0080).
+  cloudflare,
+
+  /// Another address: the line shows it.
+  other;
+
+  /// `local network`, `through Cloudflare`, or the [host] itself.
+  String text(String host) => switch (this) {
+    local => S.current.wayLocal,
+    cloudflare => S.current.wayCloudflare,
+    other => host,
   };
 }
 
-/// A broker of the page: a row of the person's own, or the one picked. Its
-/// [text] is the gateway and the standby it is picked with, [name] its site
-/// or short name, [host] its `host:port`.
+/// A moment, with how many days ago it was, for `today` and `yesterday`.
+final class PastDay extends Equatable {
+  const PastDay(this.at, {required this.daysAgo});
+
+  final DateTime at;
+  final int daysAgo;
+
+  /// `today`, `yesterday`, `3 Dec`.
+  String get day => switch (daysAgo) {
+    0 => S.current.dayToday,
+    1 => S.current.dayYesterday,
+    _ => Formats.shortDate(at),
+  };
+
+  /// `today at 08:12`, `3 Dec`.
+  String get moment => daysAgo == 0 || daysAgo == 1
+      ? S.current.dayAt(day, Formats.clock(at))
+      : day;
+
+  @override
+  List<Object?> get props => [at, daysAgo];
+}
+
+/// A broker of the page: a row of the person's own, or the one picked, by
+/// whichever of its addresses speaks for it.
 final class BrokerData extends Equatable {
   const BrokerData({
     required this.text,
     required this.name,
     required this.host,
     required this.state,
-    this.withStandby = false,
+    this.way = BrokerWay.local,
+    this.addresses = 1,
     this.ms,
-    this.current = false,
+    this.seen,
+    this.keyed,
   });
 
+  /// The gateway and the standby it is picked with.
   final String text;
+
+  /// Its site, or its short name before a log-in.
   final String name;
+
+  /// The host of the address that speaks for it.
   final String host;
-  final bool withStandby;
+  final BrokerWay way;
+
+  /// How many addresses Studio knows for it.
+  final int addresses;
   final BrokerState state;
 
   /// How long its last answer took; null without one.
   final int? ms;
 
-  /// The broker used now.
-  final bool current;
+  /// When a log-in here last succeeded.
+  final PastDay? seen;
+
+  /// What opens the key this computer holds for it; null without a key.
+  final UnlockMethod? keyed;
+
+  /// The line under its name in the list.
+  String get line => switch (state) {
+    BrokerState.unknown => way.text(host),
+    BrokerState.checking => S.current.brokerChecking,
+    BrokerState.answered || BrokerState.notTrusted => _reached,
+    BrokerState.behindAccess => S.current.brokerBehindAccess,
+    BrokerState.down => switch (seen) {
+      final at? => S.current.brokerDownSeen(at.day),
+      null => S.current.gatewayNoAnswer,
+    },
+  };
+
+  /// The line under its name once it is picked: what stands in the way has
+  /// its own card, so the line says which address it is.
+  String get pickedLine => switch (state) {
+    BrokerState.behindAccess => host,
+    BrokerState.down =>
+      addresses > 1 ? S.current.brokerAddresses(addresses) : host,
+    BrokerState.unknown ||
+    BrokerState.checking ||
+    BrokerState.answered ||
+    BrokerState.notTrusted => line,
+  };
+
+  String get _reached => [
+    way.text(host),
+    if (ms case final ms?) S.current.brokerMs(ms),
+  ].join(' · ');
 
   @override
   List<Object?> get props => [
     text,
     name,
     host,
-    withStandby,
+    way,
+    addresses,
     state,
     ms,
-    current,
+    seen,
+    keyed,
   ];
 }
 
-/// The footer's TLS line of the field's gateway.
-sealed class TlsNote extends Equatable {
-  const TlsNote(this.site);
-
-  /// `TLS · <site> CA, not trusted yet`: the lock is amber.
-  const factory TlsNote.notTrusted(String site) = TlsNotTrustedNote;
-
-  /// `TLS · CA pinned for <site>`.
-  const factory TlsNote.pinned(String site) = TlsPinnedNote;
-
-  /// `TLS · certificate of the <site> CA`.
-  const factory TlsNote.certificate(String site) = TlsCertificateNote;
+/// No address of the broker answered: the alert of the way.
+final class UnreachableData extends Equatable {
+  const UnreachableData({required this.site, required this.addresses});
 
   final String site;
 
-  String get text => switch (this) {
-    TlsNotTrustedNote() => S.current.tlsNotTrusted(site),
-    TlsPinnedNote() => S.current.tlsPinned(site),
-    TlsCertificateNote() => S.current.tlsCertificateOf(site),
-  };
-
-  /// The lock's colour.
-  Tone get tone => switch (this) {
-    TlsNotTrustedNote() => Tone.warn,
-    TlsPinnedNote() || TlsCertificateNote() => Tone.good,
-  };
+  /// Its addresses (never with `user:password@`: the field refuses one),
+  /// each with what its last probe said.
+  final List<SilentData> addresses;
 
   @override
-  List<Object?> get props => [site];
+  List<Object?> get props => [site, addresses];
 }
 
-final class TlsNotTrustedNote extends TlsNote {
-  const TlsNotTrustedNote(super.site);
-}
+/// An address that did not answer.
+final class SilentData extends Equatable {
+  const SilentData(this.host, this.why);
 
-final class TlsPinnedNote extends TlsNote {
-  const TlsPinnedNote(super.site);
-}
-
-final class TlsCertificateNote extends TlsNote {
-  const TlsCertificateNote(super.site);
-}
-
-/// No gateway of the broker answered: the alert of the way.
-final class UnreachableData extends Equatable {
-  const UnreachableData({required this.gateway, this.reason, this.standby});
-
-  /// The main gateway's address (never with `user:password@`: the field
-  /// refuses one).
-  final String gateway;
-
-  /// What the last probe said (`connection refused after 3 ms`).
-  final AnswerWhy? reason;
-
-  /// The standby's `host:port`, when one is set.
-  final String? standby;
+  final String host;
+  final AnswerWhy? why;
 
   @override
-  List<Object?> get props => [gateway, reason, standby];
+  List<Object?> get props => [host, why];
 }
 
 /// A step of the welcome's preload (login.md §5); the welcome lists only
@@ -304,7 +342,7 @@ final class OfferData extends Equatable {
 
 /// Which unlock form the page shows (unlock-discover.md §2).
 enum UnlockForm {
-  /// `Welcome back`: the round button.
+  /// `Welcome back`: the unlock button.
   unlock,
 
   /// The gateway checks the signed key.
@@ -322,7 +360,7 @@ enum UnlockForm {
   /// No biometric unlock on this computer.
   noBiometrics;
 
-  /// The round button shows, not the password.
+  /// The unlock button shows, not the password.
   bool get biometric => switch (this) {
     unlock || checking => true,
     fallback || changed || signedOut || noBiometrics => false,
@@ -344,15 +382,11 @@ final class UnlockData extends Equatable {
     required this.site,
     required this.user,
     required this.passwordEveryDays,
-    required this.version,
     this.fallback,
     this.signedOut,
     this.linux = false,
     this.role,
     this.lastUsed,
-    this.keyShown = false,
-    this.keyAdded,
-    this.tlsSite,
     this.reEnable = false,
     this.via,
     this.sso,
@@ -381,22 +415,10 @@ final class UnlockData extends Equatable {
   final int? passwordEveryDays;
 
   /// When the key last unlocked; null for a password log-in.
-  final DateTime? lastUsed;
-
-  /// The footer names the key (`Key in … · added …`), not the TLS line.
-  final bool keyShown;
-
-  /// When the key was made; null when not known.
-  final DateTime? keyAdded;
-
-  /// The site of the TLS line of an `https` gateway; null for none.
-  final String? tlsSite;
+  final PastDay? lastUsed;
 
   /// `Turn <name> on again after I log in` is offered.
   final bool reEnable;
-
-  /// Studio's version, in the footer.
-  final String version;
 
   /// The company sign-in the account uses (`Microsoft Entra ID`, `CORP`):
   /// the card says *via* it (company-signin.md §1 *Welcome*); null for a
@@ -423,94 +445,8 @@ final class UnlockData extends Equatable {
     role,
     passwordEveryDays,
     lastUsed,
-    keyShown,
-    keyAdded,
-    tlsSite,
     reEnable,
-    version,
   ];
-}
-
-/// A tag of a found row (unlock-discover.md §4).
-enum FoundTagKind {
-  usedBefore(Tone.good),
-  activeStandby(Tone.ember),
-  downstream(Tone.neutral),
-  fresh(Tone.warn),
-  plainHttp(Tone.bad);
-
-  const FoundTagKind(this.tone);
-
-  final Tone tone;
-
-  /// Its words; a downstream names the sites [up].
-  String label(List<String> up) => switch (this) {
-    usedBefore => S.current.tagUsedBefore,
-    activeStandby => S.current.tagActiveStandby,
-    downstream => S.current.tagDownstreamOf(up.join(', ')),
-    fresh => S.current.tagNew,
-    plainHttp => S.current.tagPlainHttp,
-  };
-}
-
-/// What is known of a found row's CA.
-sealed class FoundCa extends Equatable {
-  const FoundCa();
-
-  /// Plain HTTP on this computer.
-  const factory FoundCa.plain() = FoundCaPlain;
-
-  /// Pinned for [site].
-  const factory FoundCa.pinned(String site) = FoundCaPinned;
-
-  /// Trusted by this computer.
-  const factory FoundCa.trusted() = FoundCaTrusted;
-
-  /// Signed by the CA pinned for [site].
-  const factory FoundCa.knownAs(String site) = FoundCaKnownAs;
-
-  /// Its own CA: check the code.
-  const factory FoundCa.fresh() = FoundCaFresh;
-
-  String get text => switch (this) {
-    FoundCaPlain() => S.current.notePlain,
-    FoundCaPinned(:final site) => S.current.notePinned(site),
-    FoundCaTrusted() => S.current.noteTrusted,
-    FoundCaKnownAs(:final site) => S.current.noteKnownAs(site),
-    FoundCaFresh() => S.current.noteNew,
-  };
-}
-
-final class FoundCaPlain extends FoundCa {
-  const FoundCaPlain();
-  @override
-  List<Object?> get props => const [];
-}
-
-final class FoundCaPinned extends FoundCa {
-  const FoundCaPinned(this.site);
-  final String site;
-  @override
-  List<Object?> get props => [site];
-}
-
-final class FoundCaTrusted extends FoundCa {
-  const FoundCaTrusted();
-  @override
-  List<Object?> get props => const [];
-}
-
-final class FoundCaKnownAs extends FoundCa {
-  const FoundCaKnownAs(this.site);
-  final String site;
-  @override
-  List<Object?> get props => [site];
-}
-
-final class FoundCaFresh extends FoundCa {
-  const FoundCaFresh();
-  @override
-  List<Object?> get props => const [];
 }
 
 /// Why a found row cannot be picked.
@@ -607,61 +543,41 @@ enum _Why {
   said,
 }
 
-/// A found gateway's row.
+/// A broker found on this network that is none of the person's own.
 final class FoundRowData extends Equatable {
   const FoundRowData({
     required this.site,
-    required this.tags,
-    required this.up,
     required this.host,
-    required this.ca,
-    required this.seen,
-    this.standbyHost,
     this.version,
+    this.fresh = false,
     this.problem,
     this.detail = '',
     this.why,
-    this.selected = false,
     this.enabled = true,
   });
 
   final String site;
-  final List<FoundTagKind> tags;
-
-  /// The sites it is a downstream of.
-  final List<String> up;
   final String host;
-  final String? standbyHost;
   final String? version;
-  final FoundCa ca;
+
+  /// Its CA is not known here: the code is checked first.
+  final bool fresh;
   final FoundProblemKind? problem;
   final String detail;
 
   /// Why there was no answer, when that is the [problem].
   final AnswerWhy? why;
-
-  /// How long ago it was last seen, in whole seconds.
-  final Duration seen;
-  final bool selected;
   final bool enabled;
-
-  /// A CA not known here.
-  bool get fresh => tags.contains(FoundTagKind.fresh);
 
   @override
   List<Object?> get props => [
     site,
-    tags,
-    up,
     host,
-    standbyHost,
     version,
-    ca,
+    fresh,
     problem,
     detail,
     why,
-    seen,
-    selected,
     enabled,
   ];
 }

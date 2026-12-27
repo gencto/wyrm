@@ -13,37 +13,44 @@ import '../theme/spacing.dart';
 import '../theme/typography.dart';
 
 /// A broker of the log-in page (docs/design/specs/login.md §3.1): a row of
-/// the person's own, and the card of the one picked.
+/// the person's own or of one found on the network, and the card of the one
+/// picked.
 final class BrokerVm extends Equatable {
   const BrokerVm({
     required this.id,
     required this.name,
     required this.detail,
     this.tone = Tone.neutral,
-    this.current = false,
+    this.note,
+    this.noteTone = Tone.neutral,
+    this.enabled = true,
   });
 
-  /// What a tap hands back: the gateway and its standby as text.
+  /// What a tap hands back: the gateway and its standby as text, or the
+  /// site of a found one.
   final String id;
 
   /// Its site or its short name (`plant`, `127.0.0.1:8446`).
   final String name;
 
-  /// `plant.local:8446 + standby · answered in 12 ms`.
+  /// The way to it: `local network · 12 ms`.
   final String detail;
 
   /// The dot: it answered, does not, or something stands before it.
   final Tone tone;
 
-  /// The broker used now.
-  final bool current;
+  /// At the row's right: `Touch ID`, `needs a token`, `new`.
+  final String? note;
+  final Tone noteTone;
+
+  /// It can be picked.
+  final bool enabled;
 
   @override
-  List<Object?> get props => [id, name, detail, tone, current];
+  List<Object?> get props => [id, name, detail, tone, note, noteTone, enabled];
 }
 
-/// One of the person's own brokers: a tap picks it. The one used now is
-/// drawn in ember.
+/// A broker of the list: a tap picks it. 62 high at least, radius 10.
 class BrokerRow extends StatelessWidget {
   const BrokerRow({required this.vm, required this.onTap, super.key});
 
@@ -55,17 +62,40 @@ class BrokerRow extends StatelessWidget {
     final c = context.colors;
     return Semantics(
       button: true,
-      selected: vm.current,
+      enabled: vm.enabled,
       child: Material(
-        color: vm.current ? c.emberFill : c.ground2,
+        color: c.ground2,
         shape: RoundedRectangleBorder(
           borderRadius: Radii.card,
-          side: BorderSide(color: vm.current ? c.emberLine : c.line2),
+          side: BorderSide(color: c.line2),
         ),
         child: InkWell(
-          onTap: onTap,
+          onTap: vm.enabled ? onTap : null,
           borderRadius: Radii.card,
-          child: Padding(padding: Insets.broker, child: _Broker(vm)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppSizes.brokerRow),
+            child: Padding(
+              padding: Insets.brokerRow,
+              child: Row(
+                spacing: AppSpacing.broker,
+                children: [
+                  Expanded(child: _Broker(vm)),
+                  if (vm.note case final note?)
+                    Text(
+                      note,
+                      style: TextStyle(
+                        fontSize: FontSizes.sm,
+                        color: switch (vm.noteTone) {
+                          .ember => c.emberSoft,
+                          .warn => c.warn,
+                          _ => c.text4,
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -87,7 +117,8 @@ class BrokerCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      padding: Insets.broker,
+      constraints: const BoxConstraints(minHeight: AppSizes.brokerRow),
+      padding: Insets.brokerCard,
       decoration: BoxDecoration(
         color: c.ground2,
         borderRadius: Radii.card,
@@ -107,7 +138,10 @@ class BrokerCard extends StatelessWidget {
             Button.secondary(
               label: S.current.brokerChange,
               onPressed: onChange,
+              size: .commit,
               fontSize: FontSizes.md,
+              fontWeight: .w400,
+              inset: AppSpacing.broker,
             ),
         ],
       ),
@@ -125,39 +159,33 @@ class _Broker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: AppSizes.broker),
-      child: Row(
-        spacing: AppSpacing.broker,
-        children: [
-          StatusDot(
-            color: toneColor(c, vm.tone),
-            halo: vm.tone == Tone.neutral ? 0 : 4,
-          ),
-          Expanded(
-            child: Column(
-              mainAxisSize: .min,
-              crossAxisAlignment: .start,
-              spacing: AppSpacing.accountLines,
-              children: [
-                Text(
-                  vm.name,
-                  style: TextStyle(
-                    fontSize: FontSizes.lead,
-                    fontWeight: .w600,
-                    color: c.text1,
-                  ),
+    return Row(
+      spacing: AppSpacing.broker,
+      children: [
+        StatusDot(color: toneColor(c, vm.tone)),
+        Expanded(
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .start,
+            spacing: AppSpacing.accountLines,
+            children: [
+              Text(
+                vm.name,
+                style: TextStyle(
+                  fontSize: FontSizes.lead,
+                  fontWeight: .w600,
+                  color: c.text1,
                 ),
-                if (vm.detail.isNotEmpty)
-                  Text(
-                    vm.detail,
-                    style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
-                  ),
-              ],
-            ),
+              ),
+              if (vm.detail.isNotEmpty)
+                Text(
+                  vm.detail,
+                  style: TextStyle(fontSize: FontSizes.sm, color: c.text4),
+                ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

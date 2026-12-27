@@ -101,28 +101,8 @@ sequenceDiagram
     A1->>ST: dispatchSync(_Choosing)
     A1->>ST: dispatchAndWait(CancelSsoAction)
     A1->>ST: dispatchAndWait(ProbeRecentGatewaysAction)
+    A1->>ST: dispatchAndWait(LoadKeyedBrokersAction)
     A1->>ST: dispatchAndWait(FindGatewaysAction)
-```
-
-## onUseStandby
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as ChooseGatewayAction
-    participant ST as AppState
-
-    User->>UI: onUseStandby
-    UI->>VM: onUseStandby()
-    VM->>A1: dispatch
-    Note over A1: async
-    A1->>ST: dispatchSync(CloseDiscoveryAction)
-    A1->>ST: dispatchSync(_Chosen)
-    A1->>ST: dispatchAndWait(ProbeGatewayAction)
-    A1->>ST: dispatchAndWait(LoadDeviceAction)
 ```
 
 ## onLookAgain
@@ -314,23 +294,6 @@ sequenceDiagram
     A1->>ST: dispatchAndWait(first)
     A1->>ST: dispatchAndWait(OpenTreeAction)
     A1->>ST: dispatchSync(GoAction.replace)
-```
-
-## onUsePassword
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant UI as LogInPage
-    participant VM as LogInPageConnector
-    participant A1 as UsePasswordAction
-    participant ST as AppState
-
-    User->>UI: onUsePassword
-    UI->>VM: onUsePassword()
-    VM->>A1: dispatchSync
-    A1->>ST: copyWith(device.stage, device.fallback, device.autoPrompted)
 ```
 
 ## onAnotherAccount
@@ -543,7 +506,6 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onLogIn` | `EnterStudioAction` | — |
 | `onGateway` | `ChooseGatewayAction` | — |
 | `onChange` | `ShowGatewaysAction` | — |
-| `onUseStandby` | `ChooseGatewayAction` | — |
 | `onLookAgain` | `FindGatewaysAction` | `discovery.scanning, discovery.ended` |
 | `onPick` | `ChooseFoundGatewayAction` | — |
 | `onProbe` | `ProbeTypedRangeAction` | — |
@@ -554,7 +516,6 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onOfferDontAsk` | `EnterStudioAction` | — |
 | `onUnlock` | `EnterStudioAction` | — |
 | `onAutoUnlock` | `EnterStudioAction` | — |
-| `onUsePassword` | `UsePasswordAction` | `device.stage, device.fallback, device.autoPrompted` |
 | `onAnotherAccount` | `ForgetAccountAction` | `device, login` |
 | `onTick` | `TickClockAction` | `clock.now` |
 | `onSso` | `StartSsoAction` | `ssoAttempt` |

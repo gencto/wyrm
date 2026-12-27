@@ -8,13 +8,16 @@ import '../theme/radii.dart';
 import '../theme/sizes.dart';
 import '../theme/typography.dart';
 
-/// The log-in's button (docs/design/specs/login.md §3.6): 50 high, radius 10,
-/// ember with `onEmber` 16/600 `Log in`. While [busy]: filled `#C9772F`,
-/// disabled, the small crawl loader before `Signing in…`, and the bar along
-/// the bottom edge (3 high, `onEmber` at 45 %).
+/// The log-in page's main button (docs/design/specs/login.md §3.3): as high
+/// as a field, radius 10, ember with the [label] 15/600 in `onEmber`. While
+/// [busy]: filled `emberBusy`, disabled, the small crawl loader before
+/// [busyLabel], and the bar along the bottom edge (3 high, `onEmber` at
+/// 45 %).
 class LogInButton extends StatelessWidget {
   const LogInButton({
     required this.onPressed,
+    this.label,
+    this.busyLabel,
     this.busy = false,
     this.outlined = false,
     super.key,
@@ -23,6 +26,12 @@ class LogInButton extends StatelessWidget {
   /// Null disables the button.
   final VoidCallback? onPressed;
 
+  /// `Open with Touch ID`; `Log in` when null.
+  final String? label;
+
+  /// `Checking the key…`; `Signing in…` when null.
+  final String? busyLabel;
+
   /// A log-in is in flight.
   final bool busy;
 
@@ -30,8 +39,6 @@ class LogInButton extends StatelessWidget {
   /// is): transparent, bordered `line3`, the label in `text1`. A busy
   /// button is drawn filled as ever.
   final bool outlined;
-
-  /// The ember of a pressed, busy button (the board's `#C9772F`).
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +58,7 @@ class LogInButton extends StatelessWidget {
       child: InkWell(
         onTap: busy ? null : onPressed,
         child: SizedBox(
-          height: AppSizes.tallButton,
+          height: AppSizes.fieldButton,
           child: Stack(
             children: [
               Center(
@@ -61,11 +68,13 @@ class LogInButton extends StatelessWidget {
                   children: [
                     if (busy) const WyrmLoader(),
                     Text(
-                      busy ? S.current.signingIn : S.current.logIn,
+                      busy
+                          ? busyLabel ?? S.current.signingIn
+                          : label ?? S.current.logIn,
                       style: TextStyle(
                         fontFamily: AppFonts.sans,
-                        fontSize: FontSizes.tallButton,
-                        fontWeight: .w600,
+                        fontSize: FontSizes.xl,
+                        fontWeight: quiet ? .w400 : .w600,
                         color: quiet ? c.text1 : c.onEmber,
                       ),
                     ),

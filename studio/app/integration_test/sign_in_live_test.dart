@@ -140,7 +140,7 @@ void main() {
     await settle(tester, 2000);
     await shot(tester, 's01_gateway');
     // The pick (or the trust) closed the found list: the full form shows.
-    await until(tester, find.text('Continue with $oidcLabel'));
+    await until(tester, find.text('Sign in with $oidcLabel'));
     await shot(tester, 's02_methods');
 
     // 2. LDAP with a mapped group: the role comes from the directory.
@@ -166,7 +166,7 @@ void main() {
     await logOut();
 
     // 3. LDAP without a role: ask, an admin gives one, the app goes on.
-    await until(tester, find.text('Continue with $oidcLabel'));
+    await until(tester, find.text('Sign in with $oidcLabel'));
     await ldapLogIn(ldapNoRole);
     await until(tester, find.textContaining('You have no role'), seconds: 30);
     await shot(tester, 's05_no_role');
@@ -193,8 +193,8 @@ void main() {
 
     // 4. OpenID Connect: the button, the browser, back by the scheme.
     Future<void> oidcLogIn(String user) async {
-      await until(tester, find.text('Continue with $oidcLabel'));
-      await tester.tap(find.text('Continue with $oidcLabel'));
+      await until(tester, find.text('Sign in with $oidcLabel'));
+      await tester.tap(find.text('Sign in with $oidcLabel'));
       await until(tester, find.text('Finish signing in in your browser'));
       await shot(tester, 's08_sso_waiting_$user');
       final url = store.state.ssoAttempt.url;
@@ -225,7 +225,7 @@ void main() {
     await settle(tester, 3000);
 
     // 6. The local administrator (admins_only) opens Access › Sign-in.
-    await until(tester, find.text('Continue with $oidcLabel'));
+    await until(tester, find.text('Sign in with $oidcLabel'));
     await tester.tap(find.text('Local administrator').first);
     await settle(tester, 800);
     final f = find.byType(EditableText);

@@ -38,13 +38,12 @@ After a successful password login and before Welcome, once per gateway, user and
 
 ### Unlock (`Unlock`, `UnlockPrompt`, `UnlockWindows`)
 On start, when a device key exists for the last gateway and user, the form becomes:
-- `Welcome back` / `Unlock to open the tree of <site>.`;
-- the broker's card with `Change` (`login.md` §3.2), then the account card: initials 44, user · role, `<name> · <when>` at the right, or under them when it does not fit beside them; the names and the host wrap and are never cut (#269);
-- the round button 104 with the platform icon, `Unlock with <name>`, `Or press Enter`;
-- links `Use the password` and `Log in another way` (the full form of the same broker; `Change` picks another);
-- the footer `Key in <store> · added <date>`.
+- `Welcome back` / `All that is left is to confirm it is you.`;
+- the broker's card with `Change` (`login.md` §3.2), then the account without a box: initials 44, `<user> · <role>`, under it `last today at 08:12`; the names wrap and are never cut (#269);
+- one ember button, 46 high: `Open with <name>`; Enter does the same;
+- one link at the left: `Another way to log in` (the full form of the same broker, the key kept; `Change` picks another). Since 2026-12-27 there is no round button, no `Use the password` and no footer here; the idle lock keeps its round button and `Use the password`.
 
-The system prompt opens on the button, on Enter, and on its own once when the window gets focus, never in a loop. While the gateway checks, the ring spins and the note reads `Checking the key with <site>…`. Success goes to Welcome (§5 of `login.md`).
+The system prompt opens on the button, on Enter, and on its own once when the window gets focus, never in a loop. While the gateway checks, the button reads `Checking the key with <site>…`. Success goes to Welcome (§5 of `login.md`).
 
 ### When it does not work
 | Case | Comes from | Board | Shows |
@@ -68,23 +67,18 @@ The system prompt opens on the button, on Enter, and on its own once when the wi
 
 ## 4. Finding a gateway (`Discover*`)
 - The first step of the page (`login.md` §3.1) searches by itself while it is open: the panel is under *Your brokers*, above the address. (Until 2026-12-26 a button `Find on this network` beside the gateway field opened it.)
-- **Looking (`DiscoverScan`).** The panel title is `Looking on Wi-Fi "<ssid>" (<subnet>)…`, with the ssid when the OS gives it, else the interface. Rows appear as they answer; the browse lasts 8 s. `Look again` starts it over.
-- **Rows (`Discover`).** Each row has a dot, the site in bold, tags, the hosts in mono, a note and the time it was seen:
-  - tag `used before` (teal) when the origin is in the recent list;
-  - `active + standby` (ember) when two hosts announce one site with `pair`;
-  - `downstream of <up>` (grey) for `up`;
-  - `new` (amber) for a CA not pinned or trusted by the OS;
-  - `plain http` (coral, row disabled) and versions below `min_studio` (disabled, with the reason).
+- **Looking (`DiscoverScan`).** A line says that it looks, with the ssid when the OS gives it; rows appear as they answer; the browse lasts 8 s. `Look again` starts it over.
+- **Rows (`Discover`).** Those of `login.md` §3.1: a dot, the site, under it `<host:port> · wyrmd <version>`, at the right `new` (amber) for a CA neither pinned nor trusted by the OS. A broker already among *Your brokers* is not listed again. A row that cannot be used (plain `http`, no `/api/info`, a version below `min_studio`) is disabled with its reason in the second line. Since 2026-12-27 there are no tags, no time seen and no note of a standby.
 
-  Picking a row takes its gateway and its standby and goes on: the gateway is asked, and its ways to log in (with the company sign-in methods of `/api/info`) show; a row tagged `new` is asked only after `It matches`.
-- **Trust (`DiscoverTrust`).** For a row tagged `new`, the way to the broker (`login.md` §3.2) shows an amber card: `First time on <site> · check its certificate`, one line on why, the code in a 4 × 2 grid of mono groups, and where to find it on the broker. `It matches · trust <site>` pins that CA for that origin in `storage`; `Cancel` goes back to the list. Until then no way to log in shows and the footer reads `TLS · <site> CA, not trusted yet`. The code shown is SHA-256 of the received `ca` DER (first 16 bytes), computed by Studio. `ca_fp` and the TXT `fp` come from a server not yet trusted, so they never decide trust: a row whose `ca_fp` or `fp` differs is refused. The pin is stored only after a second read under that CA alone (§7 items 2–3; security review of PR 86, M2).
-- **Nothing (`DiscoverNone`).** `No gateway answered on Wi-Fi "<ssid>" in 8 s`, with four reasons:
+  Picking a row takes its gateway and its standby and goes on: the gateway is asked, and its ways to log in (with the company sign-in methods of `/api/info`) show; a row marked `new` is asked only after `It matches`.
+- **Trust (`DiscoverTrust`).** For a row marked `new`, the way to the broker (`login.md` §3.2) shows an amber card: `Compare the code with the broker`, the code in two lines of four mono groups, and the command that shows it on the broker. `It matches` pins that CA for that origin in `storage`; `It does not match` goes back to the list. Until then no way to log in shows. The code shown is SHA-256 of the received `ca` DER (first 16 bytes), computed by Studio. `ca_fp` and the TXT `fp` come from a server not yet trusted, so they never decide trust: a row whose `ca_fp` or `fp` differs is refused. The pin is stored only after a second read under that CA alone (§7 items 2–3; security review of PR 86, M2).
+- **Nothing (`DiscoverNone`).** `Nothing new found.` with the link `Why?`, which opens four reasons:
   - multicast blocked;
   - no local-network permission, with `Open settings` (macOS, iOS);
   - announce off;
   - you can type the address.
 
-  Then **Probe a range**: CIDR and port (default the last port used), `Probe`, and a line on what it does. It finds the same rows through `/api/info`.
+  Under them **Probe a range**: CIDR and port (default the last port used), `Probe`, and a line on what it does. It finds the same rows through `/api/info`.
 - **Mobile.** The empty state has `Scan a code`, which reads the QR on System › Gateway (`wyrm://host:port?fp=…`) and fills the field and the pin at once.
 
 ## 5. Calls

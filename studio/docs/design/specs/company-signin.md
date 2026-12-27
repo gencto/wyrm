@@ -13,9 +13,9 @@ The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`
 | `/api/info` | What the form shows | Board |
 |---|---|---|
 | no methods, `local: on` | the form of `login.md`, unchanged | `Login` |
-| OIDC method(s) + LDAP, `admins_only` | one button per OIDC method (light surface, provider mark, 50 high), divider `or with a password`, a two-way switch `<LDAP label>` / `Local administrator`, user + password, `Log in` (outlined while an OIDC button is the main way) | `SignIn` |
+| OIDC method(s) + LDAP, `admins_only` | one button per OIDC method (light surface, `Sign in with <label>`, 46 high), divider `or with a password`, a two-way switch `<LDAP label>` / `Local administrator`, user + password, `Log in` (outlined while an OIDC button is the main way) | `SignIn` |
 | LDAP only | switch + form; `Log in` primary | — |
-| OIDC only, `admins_only` | the OIDC button 56 high, and a link `Local administrator account` that opens the form for local accounts only | `SignInSsoOnly` |
+| OIDC only, `admins_only` | the OIDC button, the line `Your browser opens. Studio never sees your company password.`, and a link `Local administrator account` that opens the form for local accounts only | `SignInSsoOnly` |
 | `local: off` | no local tab, no link | — |
 | `local` of a newer gateway, a mode this Studio does not know | as `local: on`: the local form stays offered and nothing is said of administrators; the gateway enforces its rule, and its refusal shows as below | — |
 

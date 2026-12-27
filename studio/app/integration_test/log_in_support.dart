@@ -5,12 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Picks the broker at [gateway] by its address and goes on to its user and
 /// password: `Change` while the page stands at a broker used before, and
-/// `Log in another way` where this computer keeps a device key.
+/// `Another way to log in` where this computer keeps a device key.
 ///
 /// The form's fields are the user, then the password.
 Future<Finder> pickBroker(WidgetTester tester, String gateway) async {
   await typeBroker(tester, gateway);
-  final another = find.text('Log in another way');
+  final another = find.text('Another way to log in');
   if (another.evaluate().isNotEmpty) {
     await tester.tap(another);
     await _wait(tester);

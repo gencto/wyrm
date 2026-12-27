@@ -142,11 +142,7 @@ void main() {
     user: user,
     role: 'engineer',
     passwordEveryDays: 30,
-    keyShown: true,
-    keyAdded: DateTime(2026, 12, 3),
-    // told as an age: a fixed date would change the frame with the clock
-    lastUsed: DateTime.now().subtract(const Duration(hours: 2, minutes: 5)),
-    version: '1.0',
+    lastUsed: PastDay(DateTime(2026, 12, 7, 8, 12), daysAgo: 0),
     via: 'Microsoft Entra ID',
     sso: const SsoMethodData(
       id: 'entra',
@@ -175,6 +171,7 @@ void main() {
             text: 'https://wyrm-gateway-02.plant-kyiv.operations.corp.example:8446',
             name: 'plant',
             host: 'wyrm-gateway-02.plant-kyiv.operations.corp.example:8446',
+            way: BrokerWay.other,
             state: BrokerState.answered,
             ms: 12,
           ),
@@ -239,7 +236,6 @@ void main() {
           user: 'olena.k',
           role: 'engineer',
           passwordEveryDays: 7,
-          version: '1.0',
           via: 'Microsoft Entra ID',
           sso: SsoMethodData(
             id: 'entra',

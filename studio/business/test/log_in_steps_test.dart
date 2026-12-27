@@ -149,10 +149,15 @@ void main() {
     expect(login(s).pageStep, LogInStep.broker);
     expect(s.state.login.password, isNull);
     expect(s.state.device.stage, UnlockStage.none);
+    expect(s.state.login.gateway, isEmpty, reason: 'it is in the list');
+
+    await s.dispatchAndWait(SetMainGatewayAction('https://typo.local'));
+    await s.dispatchAndWait(ChooseGatewayAction());
+    await s.dispatchAndWait(ShowGatewaysAction());
     expect(
-      [for (final b in login(s).brokers) b.current],
-      [true, false],
-      reason: 'the one used now is marked',
+      s.state.login.gateway,
+      'https://typo.local',
+      reason: 'an address typed stays to be mended',
     );
   });
 }

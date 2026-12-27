@@ -43,14 +43,11 @@ void main() {
   }
 
   Button keep(WidgetTester t) =>
-      t.widget(find.widgetWithText(Button, 'Keep and try again'));
+      t.widget(find.widgetWithText(Button, 'Keep and go on'));
 
   testWidgets('keeps both texts once both are there', (t) async {
     await show(t);
-    expect(
-      find.text('Cloudflare Access is in front of wyrm.example.com'),
-      findsOneWidget,
-    );
+    expect(find.text('Access service token'), findsOneWidget);
     expect(keep(t).onPressed, isNull);
     expect(find.text('Forget the token'), findsNothing);
 
@@ -61,7 +58,7 @@ void main() {
     await t.enterText(fields.last, 's3');
     await t.pump();
     expect(t.widget<TextField>(fields.last).obscureText, isTrue);
-    await t.tap(find.text('Keep and try again'));
+    await t.tap(find.text('Keep and go on'));
 
     expect((kept?.id, kept?.secret), ('id.access', 's3'));
     expect('$kept', isNot(contains('s3')));

@@ -7,7 +7,6 @@ import 'package:business/redux/device/actions/decline_offer_action.dart';
 import 'package:business/redux/device/actions/forget_account_action.dart';
 import 'package:business/redux/device/actions/set_re_enable_action.dart';
 import 'package:business/redux/device/actions/unlock_with_device_action.dart';
-import 'package:business/redux/device/actions/use_password_action.dart';
 import 'package:business/redux/discovery/actions/choose_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/confirm_trust_action.dart';
 import 'package:business/redux/discovery/actions/find_gateways_action.dart';
@@ -40,7 +39,6 @@ import 'package:ui/models/value_changed.dart';
 import 'package:ui/pages/log_in_screen.dart';
 
 import '../common/every.dart';
-import '../common/studio_version.dart';
 import '../common/validators.dart';
 import '../common/window.dart';
 import '../mappers/log_in_mappers.dart';
@@ -64,18 +62,16 @@ class LogInPageConnector extends StatelessWidget {
     // list of brokers (unlock-discover.md §2).
     onInit: (store) => store.dispatch(OpenLogInAction()),
     onDidChange: (_, _, vm) => vm.arrived ? vm.onArrived() : null,
-    // A found gateway's `seen 3 s ago` moves on once a second while the
-    // search is open, and a request for access grows old (`clock.now`).
+    // A request for access grows old (`clock.now`).
     builder: (context, vm) => Every(
       period: const Duration(seconds: 1),
-      enabled: vm.screen.discover != null || vm.screen.noRole != null,
+      enabled: vm.screen.noRole != null,
       onTick: vm.onTick,
       child: LogInScreen(
         vm: vm.screen,
         onLogIn: vm.onLogIn,
         onGateway: vm.onGateway,
         onChange: vm.onChange,
-        onUseStandby: vm.onUseStandby,
         onLookAgain: vm.onLookAgain,
         onPick: vm.onPick,
         onProbe: vm.onProbe,
@@ -86,7 +82,6 @@ class LogInPageConnector extends StatelessWidget {
         onOfferDontAsk: vm.onOfferDontAsk,
         onUnlock: vm.onUnlock,
         onAutoUnlock: vm.onAutoUnlock,
-        onUsePassword: vm.onUsePassword,
         onAnotherAccount: vm.onAnotherAccount,
         onSso: vm.onSso,
         onKind: vm.onKind,
@@ -118,7 +113,7 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
         window: windowBar(fullScreen: window.fullScreen),
         stage: login.pageStep.stage,
         broker: pickedBrokerOf(this),
-        brokers: [for (final b in login.brokers) b.data],
+        brokers: [for (final b in login.brokers) brokerDataOf(this, b)],
         fixedGateway: onWeb,
         gateway: FieldVm(
           value: field.main,
@@ -146,14 +141,10 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           device.reEnable,
           (v) => dispatchSync(SetReEnableAction(v)),
         ),
-        version: studioVersion,
         busy: busy,
-        fieldLabel: login.fieldLabel,
         step: login.step,
         wrong: login.failure == .wrong,
         unreachable: unreachableOf(this),
-        tls: login.tlsLine?.note,
-        standbyHost: field.standbyHost,
         welcome: welcomeDataOf(this),
         offer: offerDataOf(this, platform),
         unlock: unlockOf(this, platform),
@@ -172,9 +163,6 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
       onLogIn: () => dispatch(EnterStudioAction(SignInAction())),
       onGateway: (g) => dispatch(ChooseGatewayAction(g)),
       onChange: busy ? null : () => dispatch(ShowGatewaysAction()),
-      onUseStandby: field.standbyUri == null
-          ? null
-          : () => dispatch(ChooseGatewayAction(field.swapped)),
       onLookAgain: () => dispatch(FindGatewaysAction()),
       onPick: (site) => dispatch(ChooseFoundGatewayAction(site)),
       onProbe: () => dispatch(ProbeTypedRangeAction()),
@@ -195,7 +183,6 @@ class _Factory extends VmFactory<AppState, LogInPageConnector, _Vm>
           ? () =>
                 dispatch(EnterStudioAction(UnlockWithDeviceAction(auto: true)))
           : null,
-      onUsePassword: () => dispatchSync(UsePasswordAction()),
       onAnotherAccount: () => dispatchSync(ForgetAccountAction()),
       onTick: () => dispatchSync(TickClockAction()),
       onSso: (id) => dispatch(StartSsoAction(id)),
@@ -225,7 +212,6 @@ class _Vm extends Vm {
     required this.onLogIn,
     required this.onGateway,
     required this.onChange,
-    required this.onUseStandby,
     required this.onLookAgain,
     required this.onPick,
     required this.onProbe,
@@ -236,7 +222,6 @@ class _Vm extends Vm {
     required this.onOfferDontAsk,
     required this.onUnlock,
     required this.onAutoUnlock,
-    required this.onUsePassword,
     required this.onAnotherAccount,
     required this.onTick,
     required this.onSso,
@@ -252,7 +237,6 @@ class _Vm extends Vm {
   }) : super(
          equals: [
            screen,
-           onUseStandby != null,
            onChange != null,
            onOpenSettings != null,
            onTrust != null,
@@ -267,7 +251,6 @@ class _Vm extends Vm {
   final VoidCallback onLogIn;
   final ValueChanged<String?> onGateway;
   final VoidCallback? onChange;
-  final VoidCallback? onUseStandby;
   final VoidCallback onLookAgain;
   final ValueChanged<String> onPick;
   final VoidCallback onProbe;
@@ -278,7 +261,6 @@ class _Vm extends Vm {
   final VoidCallback onOfferDontAsk;
   final VoidCallback? onUnlock;
   final VoidCallback? onAutoUnlock;
-  final VoidCallback onUsePassword;
   final VoidCallback onAnotherAccount;
   final VoidCallback onTick;
   final ValueChanged<String> onSso;

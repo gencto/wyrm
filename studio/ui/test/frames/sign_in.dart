@@ -94,7 +94,6 @@ Widget signIn({
     host: 'plant.corp.example:8446',
     state: BrokerState.answered,
     ms: 12,
-    current: true,
   ),
 }) {
   final asked = stage == SignInStage.asked;
@@ -107,11 +106,8 @@ Widget signIn({
       password: _field('correct-horse'),
       remember: const FieldVm(value: true, onChanged: _none),
       reEnable: const FieldVm(value: false, onChanged: _none),
-      version: '1.0',
-      fieldLabel: 'plant',
       standby: _field(null),
       wrong: wrong,
-      tls: const TlsNote.certificate('plant'),
       signIn:
           data ??
           signInData(
@@ -168,7 +164,6 @@ Widget signIn({
     onOfferUse: () {},
     onOfferNotNow: () {},
     onOfferDontAsk: () {},
-    onUsePassword: () {},
     onAnotherAccount: () {},
     onSso: (id) => taps?.sso.add(id),
     onKind: (id) => taps?.kinds.add(id),

@@ -2,7 +2,7 @@ import 'package:models/unlock_stage.dart';
 
 import '../../app_state.dart';
 import '../../common/action.dart';
-
+import '../../device/actions/load_keyed_brokers_action.dart';
 import '../../discovery/actions/find_gateways_action.dart';
 import '../../sso_attempt/actions/cancel_sso_action.dart';
 import 'probe_recent_gateways_action.dart';
@@ -20,6 +20,7 @@ class ShowGatewaysAction extends Action {
     await Future.wait([
       dispatchAndWait(CancelSsoAction()),
       dispatchAndWait(ProbeRecentGatewaysAction()),
+      dispatchAndWait(LoadKeyedBrokersAction()),
       if (!discovery.open) dispatchAndWait(FindGatewaysAction()),
     ]);
     return null;
@@ -31,6 +32,13 @@ class _Choosing extends Action {
   AppState reduce() => state.copyWith(
     login: state.login.copyWith(
       choosing: true,
+      // a broker of the list is picked there again; an address typed stays
+      // to be mended
+      gateway:
+          login.recent.contains(login.gateway?.trim()) ||
+              discovery.pickedInField != null
+          ? ''
+          : login.gateway,
       password: null,
       failure: null,
       reason: null,
