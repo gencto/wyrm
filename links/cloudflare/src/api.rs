@@ -187,6 +187,10 @@ impl Api {
         format!("/accounts/{}/teamnet/routes", self.account)
     }
 
+    fn network_path(&self, id: &str) -> String {
+        format!("{}/{}", self.networks_path(), percent_encode(id))
+    }
+
     /// May the token read this account's tunnels.
     pub async fn check(&self) -> Result<(), ApiError> {
         let q = query(&[("is_deleted", "false"), ("per_page", "1")]);
@@ -269,53 +273,64 @@ impl Api {
         Ok((made, true))
     }
 
-    /// The networks behind a Mesh node.
-    pub async fn networks(&self, node: &str) -> Result<Vec<Network>, ApiError> {
-        let q = query(&[
-            ("is_deleted", "false"),
-            ("tunnel_id", node),
-            ("per_page", "1000"),
-        ]);
-        let path = format!("{}?{q}", self.networks_path());
-        let v = self.call(Method::GET, &path, None).await?;
-        let mut all = decode::networks(&v).map_err(|e| answer("the networks", e))?;
+    /// The networks behind a tunnel or Mesh node, or of the whole account.
+    pub async fn networks(&self, of: Option<&str>) -> Result<Vec<Network>, ApiError> {
+        let mut all = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let (size, page) = (PAGE.to_string(), page.to_string());
+            let mut q = vec![
+                ("is_deleted", "false"),
+                ("per_page", size.as_str()),
+                ("page", page.as_str()),
+            ];
+            q.extend(of.map(|id| ("tunnel_id", id)));
+            let path = format!("{}?{}", self.networks_path(), query(&q));
+            let v = self.call(Method::GET, &path, None).await?;
+            let got = decode::networks(&v).map_err(|e| answer("the networks", e))?;
+            let n = got.len();
+            all.extend(got);
+            if n < PAGE {
+                break;
+            }
+        }
         // whatever the server made of the filter
-        all.retain(|n| n.tunnel_id == node);
+        if let Some(id) = of {
+            all.retain(|n| n.tunnel_id == id);
+        }
         Ok(all)
     }
 
-    /// Lead `network` to a Mesh node; `false` when it does already. A network that leads
-    /// elsewhere is Cloudflare's to refuse: it knows the account's virtual networks.
-    pub async fn add_network(
-        &self,
-        node: &str,
-        network: &str,
-        comment: &str,
-    ) -> Result<bool, ApiError> {
-        if self
-            .networks(node)
-            .await?
-            .iter()
-            .any(|n| n.network == network)
-        {
-            return Ok(false);
-        }
-        let body = decode::new_network(network, node, comment);
-        self.call(Method::POST, &self.networks_path(), Some(body))
-            .await?;
-        Ok(true)
+    /// The route of `network` to a tunnel or Mesh node.
+    pub async fn network(&self, of: &str, network: &str) -> Result<Option<Network>, ApiError> {
+        let all = self.networks(Some(of)).await?;
+        Ok(all.into_iter().find(|n| n.network == network))
     }
 
-    /// Lead `network` to this node no more; `false` when it does not. Networks of other
-    /// nodes stay.
-    pub async fn remove_network(&self, node: &str, network: &str) -> Result<bool, ApiError> {
-        let mut all = self.networks(node).await?;
-        all.retain(|n| n.network == network);
-        for n in &all {
-            let path = format!("{}/{}", self.networks_path(), percent_encode(&n.id));
-            self.call(Method::DELETE, &path, None).await?;
-        }
-        Ok(!all.is_empty())
+    /// Lead `network` to a tunnel or Mesh node. A network that leads elsewhere is
+    /// Cloudflare's to refuse: it knows the account's virtual networks.
+    pub async fn add_network(
+        &self,
+        to: &str,
+        network: &str,
+        comment: &str,
+    ) -> Result<(), ApiError> {
+        let body = decode::new_network(network, to, comment);
+        self.call(Method::POST, &self.networks_path(), Some(body))
+            .await
+            .map(drop)
+    }
+
+    pub async fn comment_network(&self, id: &str, comment: &str) -> Result<(), ApiError> {
+        let body = Some(decode::new_comment(comment));
+        self.call(Method::PATCH, &self.network_path(id), body)
+            .await
+            .map(drop)
+    }
+
+    pub async fn delete_network(&self, id: &str) -> Result<(), ApiError> {
+        self.call(Method::DELETE, &self.network_path(id), None)
+            .await
+            .map(drop)
     }
 
     async fn records(&self, zone: &str, hostname: &str) -> Result<Vec<Record>, ApiError> {

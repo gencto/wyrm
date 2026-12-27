@@ -343,3 +343,108 @@ async fn a_device_kept_before_there_were_kinds_is_a_tunnel() {
     .await;
     h.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_way_that_does_not_close_keeps_no_other_open() {
+    let sim = Sim::start("127.0.0.1:0").await.unwrap();
+    let h = start(&sim).await;
+    publish(&h, &[]).await.unwrap();
+    wait("tunnel", || state(&h, DEV).as_deref() == Some("connected")).await;
+    for a in ["192.168.10.5", "192.168.10.6"] {
+        let args = map(&[("address", a.into())]);
+        invoke(&h, DEV, "open_access", args).await.unwrap();
+        let ended = "WYRM access until 2026-12-27T00:00:00Z";
+        sim.comment(&format!("{a}/32"), Some(ended)).unwrap();
+    }
+    sim.fail_once("DELETE", "");
+    invoke(&h, "acc", "restart", map(&[])).await.unwrap();
+    wait("the other closed", || sim.networks().len() == 1).await;
+    assert!(sim.comment("192.168.10.5/32", None).is_some());
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn access_to_one_address_ends_by_itself() {
+    const PLC: &str = "192.168.10.5";
+    const NET: &str = "192.168.10.5/32";
+    let sim = Sim::start("127.0.0.1:0").await.unwrap();
+    let h = start(&sim).await;
+    publish(&h, &[]).await.unwrap();
+    invoke(
+        &h,
+        "acc",
+        "create_mesh_node",
+        map(&[("name", "node".into())]),
+    )
+    .await
+    .unwrap();
+    for d in [DEV, "acc/node"] {
+        wait(d, || state(&h, d).as_deref() == Some("connected")).await;
+    }
+    let open = |dev: &'static str, address: &str, minutes: u64| {
+        let args = map(&[
+            ("address", address.into()),
+            ("minutes", Value::UInt(minutes)),
+        ]);
+        invoke(&h, dev, "open_access", args)
+    };
+    // through a tunnel, and again for longer: one route with a later end
+    let first = open(DEV, PLC, 5).await.unwrap();
+    let again = open(DEV, PLC, 60).await.unwrap();
+    assert_ne!(get(&first, "until"), get(&again, "until"));
+    assert_eq!(sim.networks().len(), 1);
+    let Value::Str(until) = get(&again, "until") else {
+        panic!("{again:?}")
+    };
+    let mark = format!("WYRM access until {until}");
+    assert_eq!(sim.comment(NET, None), Some(mark));
+    invoke(&h, DEV, "create_points", map(&[])).await.unwrap();
+    let shown = format!("{PLC} until {until}");
+    wait("shown", || {
+        let v = h.ctx().last(&format!("{DEV}/tunnel/open_access"));
+        v.map(|s| s.v) == Some(Value::Str(shown.clone()))
+    })
+    .await;
+    // one private address, for a day at most
+    for (address, minutes) in [
+        ("192.168.10.0/24", 60),
+        ("8.8.8.8", 60),
+        (PLC, 1441),
+        (PLC, 0),
+    ] {
+        let (s, m) = open(DEV, address, minutes).await.unwrap_err();
+        assert_eq!(s, Status::InvalidParameter, "{address} {minutes}: {m}");
+    }
+
+    // its end has come: closed with the next look, which a new connection takes at once;
+    // a route without an end stays
+    let net = map(&[("network", "192.168.20.7".into())]);
+    invoke(&h, "acc/node", "open_route", net).await.unwrap();
+    sim.comment(NET, Some("WYRM access until 2026-12-27T00:00:00Z"));
+    invoke(&h, "acc", "restart", map(&[])).await.unwrap();
+    wait("closed", || sim.comment(NET, None).is_none()).await;
+    assert_eq!(sim.networks().len(), 1);
+
+    // the two kinds of routes do not touch each other
+    wait("node", || {
+        state(&h, "acc/node").as_deref() == Some("connected")
+    })
+    .await;
+    let (s, _) = open("acc/node", "192.168.20.7", 60).await.unwrap_err();
+    assert_eq!(s, Status::InvalidParameter);
+    let args = |a: &str| map(&[("address", a.into())]);
+    let (s, _) = invoke(&h, "acc/node", "close_access", args("192.168.20.7"))
+        .await
+        .unwrap_err();
+    assert_eq!(s, Status::NotFound);
+    open("acc/node", PLC, 60).await.unwrap();
+    let net = map(&[("network", NET.into())]);
+    let (s, _) = invoke(&h, "acc/node", "open_route", net).await.unwrap_err();
+    assert_eq!(s, Status::InvalidParameter);
+    // closed by hand before its end
+    invoke(&h, "acc/node", "close_access", args(PLC))
+        .await
+        .unwrap();
+    assert!(sim.comment(NET, None).is_none());
+    h.stop().await;
+}

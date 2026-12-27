@@ -47,17 +47,18 @@ impl SimTunnel {
         v
     }
 
-    /// One connector with four connections while it runs.
+    /// One connector with four connections while it runs, and one it lost.
     fn connectors(&self) -> Json {
         if !self.running {
             return json!([]);
         }
         let conn = |colo: &str| {
             json!({ "colo_name": colo, "client_version": "2026.11.1", "origin_ip": "203.0.113.7",
-                    "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z" })
+                    "is_pending_reconnect": colo == "ams01", "opened_at": "2026-12-25T07:00:00Z" })
         };
         json!([{ "version": "2026.11.1", "arch": "linux_arm64",
-                 "conns": [conn("waw01"), conn("fra03"), conn("waw01"), conn("fra08")] }])
+                 "conns": [conn("waw01"), conn("fra03"), conn("waw01"), conn("fra08"),
+                          conn("ams01")] }])
     }
 }
 
@@ -167,6 +168,16 @@ impl Sim {
         for t in all.filter(|t| t.id == id) {
             t.running = true;
         }
+    }
+
+    /// The comment of a network, changed as in the dashboard when `to` is given.
+    pub fn comment(&self, network: &str, to: Option<&str>) -> Option<String> {
+        let mut s = lock(&self.state);
+        let n = s.networks.iter_mut().find(|n| n.network == network)?;
+        if let Some(to) = to {
+            n.comment = to.to_owned();
+        }
+        Some(n.comment.clone())
     }
 
     /// The networks of the Mesh: `(network, node id)`.
@@ -415,6 +426,13 @@ fn network(method: &str, rest: &[&str], body: &Json, s: &mut State) -> (u16, Jso
             let made = shown(&n);
             s.networks.push(n);
             ok(made)
+        }
+        ("PATCH", [id]) => {
+            let Some(n) = s.networks.iter_mut().find(|n| n.id == *id) else {
+                return refused(404, 1000, "Route not found");
+            };
+            n.comment = text(body, "comment");
+            ok(shown(n))
         }
         ("DELETE", [id]) => {
             let before = s.networks.len();

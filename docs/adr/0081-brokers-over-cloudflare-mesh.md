@@ -38,4 +38,15 @@ What passes is our own TLS: brokers speak QUIC with mTLS, Studio and the other c
 ## Open
 
 - A run on a real account: two brokers over 4G, what QUIC does under Mesh's MTU of 1280 (its first packets are at most 1228 bytes with headers), and the delay.
-- Access to one device for a limited time, closed by itself.
+
+## Amendment 2026-12-27 — access for a limited time
+
+An engineer needs a PLC with the vendor's program for two hours, not a plant network for good. `open_access {address, minutes}` on a tunnel or a Mesh node leads **one private IPv4 address** to it for 5 minutes to a day and closes the way by itself. `close_access` ends it earlier. The point `open_access` says what is open and until when, so the history and an alarm have it.
+
+- **The end is kept at Cloudflare**, in the route's comment (`WYRM access until 2026-12-27T10:00:00Z`), not in a store of the link. It outlives a restart, people read it in the dashboard, and every WYRM link of the account closes what is due, not only the one that opened it. Each looks at the start of its connection and every 30 s.
+- **Only routes with this mark are ever closed.** A route without an end is refused by `open_access`, one with an end by `open_route`. Somebody who changes the comment in the dashboard keeps the route.
+- **The end needs a running link.** With every WYRM link of the account stopped, the way stays open until one is back. A site whose host is off cannot be reached meanwhile either.
+- What a closed route does to a connection that is already open is not in Cloudflare's documentation, and not tried.
+- The person's device needs the Cloudflare One Client, and its split tunnels must send the address there.
+
+Rejected: Access or Gateway policies made by the link (they hold for the whole organisation, and a mistake there opens or closes more than one address); a timer in the link's memory (a restart would leave the way open).

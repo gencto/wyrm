@@ -151,13 +151,15 @@ pub fn tunnel(v: &Json) -> Result<Tunnel, AnswerError> {
 }
 
 /// The open connections of a tunnel, of every `cloudflared` that runs it. They have a
-/// request of their own: a tunnel's own answer carries none since 2026-10-05.
+/// request of their own: a tunnel's own answer carries none since 2026-10-05. Cloudflare
+/// lists a lost one for some minutes more (`is_pending_reconnect`): it is not open.
 pub fn connections(v: &Json) -> Result<Vec<Connection>, AnswerError> {
     let connectors = v
         .as_array()
         .ok_or(AnswerError::Missing("list of connectors"))?;
     let all = connectors.iter().flat_map(|c| rows(c, "conns"));
     Ok(all
+        .filter(|c| !flag(c, "is_pending_reconnect"))
         .map(|c| Connection {
             colo: text(c, "colo_name"),
             origin_ip: text(c, "origin_ip"),
@@ -248,6 +250,11 @@ pub fn new_network(network: &str, node: &str, comment: &str) -> Json {
     json!({ "network": network, "tunnel_id": node, "comment": comment })
 }
 
+/// The body that changes a network's comment.
+pub fn new_comment(comment: &str) -> Json {
+    json!({ "comment": comment })
+}
+
 /// The body that sets a tunnel's one route.
 pub fn one_route(r: &Route) -> Json {
     json!({ "config": { "ingress": [
@@ -292,7 +299,9 @@ mod tests {
              "run_at": "2026-12-25T07:00:00Z",
              "conns": [{"client_id": "x", "client_version": "2026.11.1", "colo_name": "FRA",
                "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z",
-               "origin_ip": "203.0.113.7"}]},
+               "origin_ip": "203.0.113.7"},
+              {"client_version": "2026.11.1", "colo_name": "WAW",
+               "is_pending_reconnect": true, "origin_ip": "203.0.113.7"}]},
             {"conns": [{"client_version": "2026.10.0", "origin_ip": "203.0.113.8"}]},
             {"id": "one without connections"}],
             "result_info": {"count": 3, "page": 1, "per_page": 20, "total_count": 3}}"#;
