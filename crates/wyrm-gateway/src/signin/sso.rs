@@ -239,6 +239,16 @@ impl Attempts {
         }
     }
 
+    /// The name the IdP gave for the person who signed in for the gateway's own page.
+    pub(crate) fn page_person(&self, attempt: &str) -> Option<String> {
+        let attempts = self.lock();
+        let a = attempts.get(attempt)?;
+        match (&a.purpose, a.done.as_ref()?.outcome.as_ref()) {
+            (Purpose::OAuth { .. }, Ok((person, _))) => Some(person.name.clone()),
+            _ => None,
+        }
+    }
+
     /// Forget `attempt`: nobody can exchange it.
     pub(crate) fn drop_attempt(&self, attempt: &str) {
         self.lock().remove(attempt);

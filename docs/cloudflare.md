@@ -163,6 +163,10 @@ Let the paths they call past Access, at both ends:
    /mcp
    ```
 
+A new application reaches all of Cloudflare after a minute or so. Until then
+some of the paths still answer with the log-in page, now and then: wait before
+you add the connector in Claude.
+
 Do not add `/oauth/authorize` or a pattern such as `/oauth/*`: that is the
 sign-in page. It opens in your browser and stays behind Access. Do not turn on
 Cloudflare's *Managed OAuth* for the name either: the gateway has an OAuth

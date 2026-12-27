@@ -20,12 +20,13 @@
 
 use crate::client::ClientAddr;
 use crate::http::AppState;
+use crate::pages::{self, esc};
 use crate::session::Sealer;
 use crate::LoginError;
 use axum::extract::{Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::Form;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -632,50 +633,14 @@ wyrm_core::name_enum! {
     }
 }
 
-fn esc(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => o.push_str("&amp;"),
-            '<' => o.push_str("&lt;"),
-            '>' => o.push_str("&gt;"),
-            '"' => o.push_str("&quot;"),
-            '\'' => o.push_str("&#39;"),
-            c => o.push(c),
-        }
-    }
-    o
-}
-
-fn page(status: StatusCode, body: String) -> Response {
-    let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>WYRM sign in</title>\
-<style>body{{font:16px system-ui,sans-serif;max-width:26rem;margin:3rem auto;padding:0 1rem;color:#1b1b1f;background:#fafafa}}\
-h1{{font-size:1.3rem}}label{{display:block;margin:.8rem 0 .2rem}}input[type=text],input[type=password]{{width:100%;padding:.5rem;box-sizing:border-box;font:inherit}}\
-.c{{display:flex;gap:.5rem;align-items:flex-start;margin:.6rem 0}}.c input{{margin-top:.3rem}}\
-button{{font:inherit;padding:.5rem 1.2rem;margin:1rem .5rem 0 0}}.e{{color:#b3261e}}small{{color:#555}}\
-@media (prefers-color-scheme:dark){{body{{background:#121214;color:#e6e6ea}}small{{color:#aaa}}.e{{color:#f2b8b5}}}}</style>\
-</head><body>{body}</body></html>"
-    );
-    let mut r = (status, Html(html)).into_response();
-    let h = r.headers_mut();
-    h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
-    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert(
-        "content-security-policy",
-        HeaderValue::from_static(
-            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        ),
-    );
-    r
-}
-
 fn error_page(msg: &str) -> Response {
-    page(
+    pages::page(
         StatusCode::BAD_REQUEST,
-        format!("<h1>Cannot connect</h1><p class=\"e\">{}</p>", esc(msg)),
+        "Cannot connect",
+        &format!(
+            "<h1>Cannot connect</h1><p class=\"error\" role=\"alert\">{}</p>",
+            esc(msg)
+        ),
     )
 }
 
@@ -698,8 +663,22 @@ fn hidden_fields(q: &AuthorizeQuery) -> String {
     .collect::<String>()
 }
 
-const CONSENT_BOXES: &str = "<div class=\"c\"><input id=\"w\" type=\"checkbox\" name=\"write\" value=\"on\" checked><label for=\"w\">Allow changes: write values, run actions (after a dry run you approve in the chat)</label></div>\
-<div class=\"c\"><input id=\"g\" type=\"checkbox\" name=\"config\" value=\"on\"><label for=\"g\">Allow config-level changes: devices, anything under <code>sys</code>, dataflow deploys</label></div>";
+/// What the client may do: reading always, the rest by the person's choice. Config-level
+/// changes count only with changes allowed (`authorize_submit`).
+fn consent_boxes(client: &str) -> String {
+    format!(
+        "<h2>What {client} may do</h2><div class=\"may\">\
+<div><svg viewBox=\"0 0 18 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" \
+aria-hidden=\"true\"><path d=\"M3.5 9.5l3.5 3.5 7.5-8\"/></svg><b>Read</b>\
+<small>The tree, values and history your role shows.</small></div>\
+<label for=\"w\"><input id=\"w\" type=\"checkbox\" name=\"write\" value=\"on\" checked>\
+<b>Allow changes</b><small>Write values and run actions, after a dry run you approve in the \
+chat.</small></label>\
+<label for=\"g\" class=\"needs-write\"><input id=\"g\" type=\"checkbox\" name=\"config\" \
+value=\"on\"><b>Allow config-level changes</b><small>Devices, dataflow deploys and the broker's \
+own settings. Needs changes allowed.</small></label></div>"
+    )
+}
 
 /// The company sign-in buttons of the page (ADR 0060 §5): one form per OIDC method, which
 /// carries the request to the IdP and back.
@@ -710,13 +689,23 @@ fn sso_buttons(st: &AppState, hidden: &str) -> String {
         .filter(|m| m.kind() == crate::signin::store::MethodKind::Oidc && !m.off())
         .map(|m| {
             format!(
-                "<form method=\"post\" action=\"/oauth/sso/{id}\">{hidden}\
+                "<form class=\"sso\" method=\"post\" action=\"/oauth/sso/{id}\">{hidden}\
 <button type=\"submit\">Sign in with {label}</button></form>",
                 id = esc(m.id()),
                 label = esc(m.label()),
             )
         })
         .collect()
+}
+
+/// The title of the consent page and what it asks.
+fn connect_head(client: &str, site: &str) -> String {
+    format!(
+        "<h1>Connect {client} to WYRM {site}</h1><p>{client} asks to work on this broker network \
+as you. It can do what your role allows, and no more.</p>",
+        client = esc(client),
+        site = esc(site),
+    )
 }
 
 /// The consent page after a company sign-in in the browser: the same choices, the person
@@ -728,20 +717,24 @@ fn consent_form(
     attempt: &str,
     code: &str,
 ) -> Response {
-    let hidden = hidden_fields(q);
-    page(
+    let who = match st.gw.signin.attempts.page_person(attempt) {
+        Some(name) => format!("You are signed in as <b>{}</b>.", esc(&name)),
+        None => "You are signed in with your company account.".to_owned(),
+    };
+    pages::page(
         StatusCode::OK,
-        format!(
-            "<h1>Connect {client} to WYRM {site}</h1>\
-<p><small>You are signed in with your company account. {client} asks to work on this broker \
-network as you. It can do what your role allows, and no more.</small></p>\
+        &format!("Connect {client}"),
+        &format!(
+            "{head}<p class=\"small\">{who}</p>\
 <form method=\"post\" action=\"/oauth/authorize\">{hidden}\
 <input type=\"hidden\" name=\"sso_attempt\" value=\"{attempt}\">\
-<input type=\"hidden\" name=\"sso_code\" value=\"{code}\">{CONSENT_BOXES}\
-<button type=\"submit\" name=\"decision\" value=\"allow\">Allow</button>\
-<button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
-            client = esc(client),
-            site = esc(st.gw.site()),
+<input type=\"hidden\" name=\"sso_code\" value=\"{code}\">{boxes}\
+<div class=\"actions\">\
+<button class=\"main\" type=\"submit\" name=\"decision\" value=\"allow\">Allow</button>\
+<button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></div></form>",
+            head = connect_head(client, st.gw.site()),
+            hidden = hidden_fields(q),
+            boxes = consent_boxes(&esc(client)),
             attempt = esc(attempt),
             code = esc(code),
         ),
@@ -842,25 +835,35 @@ fn login_form(
     let hidden = hidden_fields(q);
     let buttons = sso_buttons(st, &hidden);
     let err = error
-        .map(|e| format!("<p class=\"e\">{}</p>", esc(e)))
+        .map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", esc(e)))
         .unwrap_or_default();
+    let or = if buttons.is_empty() {
+        ""
+    } else {
+        "<div class=\"or\">or with a password</div>"
+    };
     let redirect_host = split_url(&q.redirect_uri)
         .map(|u| u.url.authority)
         .unwrap_or_default();
-    page(
-        if error.is_some() { StatusCode::UNAUTHORIZED } else { StatusCode::OK },
-        format!(
-            "<h1>Connect {client} to WYRM {site}</h1>\
-<p><small>{client} (returns to {rh}) asks to work on this broker network as a gateway user. \
-It can do what that user's role allows, and no more.</small></p>{err}\
+    let status = if error.is_some() {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::OK
+    };
+    pages::page(
+        status,
+        &format!("Connect {client}"),
+        &format!(
+            "{head}<p class=\"small\">Then you go back to <b>{rh}</b>.</p>{err}{buttons}{or}\
 <form method=\"post\" action=\"/oauth/authorize\">{hidden}\
-<label for=\"u\">User</label><input id=\"u\" type=\"text\" name=\"user\" value=\"{user}\" autocomplete=\"username\" required>\
-<label for=\"p\">Password</label><input id=\"p\" type=\"password\" name=\"password\" autocomplete=\"current-password\" required>\
-{CONSENT_BOXES}\
-<button type=\"submit\" name=\"decision\" value=\"allow\">Sign in and allow</button>\
-<button type=\"submit\" name=\"decision\" value=\"deny\" formnovalidate>Deny</button></form>{buttons}",
-            client = esc(client),
-            site = esc(st.gw.site()),
+<label class=\"field\"><span>User</span><input type=\"text\" name=\"user\" value=\"{user}\" \
+autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\" required></label>\
+<label class=\"field\"><span>Password</span><input type=\"password\" name=\"password\" \
+autocomplete=\"current-password\" required></label>{boxes}<div class=\"actions\">\
+<button class=\"main\" type=\"submit\" name=\"decision\" value=\"allow\">Sign in and allow</button>\
+<button type=\"submit\" name=\"decision\" value=\"deny\" formnovalidate>Deny</button></div></form>",
+            head = connect_head(client, st.gw.site()),
+            boxes = consent_boxes(&esc(client)),
             rh = esc(&redirect_host),
             user = esc(user),
         ),

@@ -13,7 +13,7 @@ use crate::http::{
 use crate::{AuditEvent, Gateway, Principal};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
+use axum::http::header::{CACHE_CONTROL, LOCATION};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -162,36 +162,15 @@ struct CallbackQuery {
     iss: Option<String>,
 }
 
-/// A page for a browser that has nowhere to return: plain words, no script, nothing of
-/// the request echoed.
-pub(crate) fn plain_page(status: StatusCode, title: &str, text: &str) -> Response {
-    let body = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{title}</title><style>body{{font:16px system-ui,sans-serif;margin:15vh auto;\
-         max-width:28rem;padding:0 1rem;color:#1c2024}}h1{{font-size:1.25rem}}\
-         @media(prefers-color-scheme:dark){{body{{background:#111316;color:#e6e8eb}}}}\
-         </style></head><body><h1>{title}</h1><p>{text}</p></body></html>"
-    );
-    (
-        status,
-        [
-            (CONTENT_TYPE, "text/html; charset=utf-8"),
-            (CACHE_CONTROL, "no-store"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
 /// `GET /api/sso/<id>/callback`: where the IdP sends the browser back.
 async fn callback(
     State(st): State<AppState>,
     Path(id): Path<String>,
     Query(q): Query<CallbackQuery>,
 ) -> Response {
+    // nothing of the request is echoed
     let lost = || {
-        plain_page(
+        crate::pages::words(
             StatusCode::BAD_REQUEST,
             "This sign-in is no longer open",
             "It was used already or took too long. Go back to the app and start again.",

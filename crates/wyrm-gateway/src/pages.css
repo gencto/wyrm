@@ -1,0 +1,73 @@
+/* The gateway's own pages. Colours are the tokens of WYRM Studio
+   (studio/ui/lib/theme/common.dart), dark and light. */
+:root {
+  color-scheme: dark light;
+  --ground: #0E1113; --card: #161A1D; --field: #13171A; --line: #2F373D; --edge: #3A4249;
+  --text: #ECE9E1; --text2: #C5CBCE; --text3: #A3ABAF;
+  --ember: #E8893A; --ember2: #F3A766; --on-ember: #0E1113; --glow: #1E1813;
+  --light: #ECE9E1; --on-light: #0E1113; --good: #6CC4B0;
+  --bad: #F0A28D; --bad-tint: #33201B; --bad-line: #5A3328;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --ground: #F3F1EC; --card: #FFFFFF; --field: #FAF9F6; --line: #D3CEC4; --edge: #8E8A80;
+    --text: #1B1F22; --text2: #353B40; --text3: #545B61;
+    --ember: #B0581A; --ember2: #8F4510; --on-ember: #FFFFFF; --glow: #F7E6D6;
+    --light: #1B1F22; --on-light: #FFFFFF; --good: #237A66;
+    --bad: #8C2F18; --bad-tint: #F8E3DD; --bad-line: #E0A897;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; padding: 40px 16px; display: grid; place-items: center;
+  background: radial-gradient(60rem 30rem at 50% -8rem, var(--glow), transparent) var(--ground) no-repeat;
+  color: var(--text); font: 15px/1.5 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased; overflow-wrap: anywhere;
+}
+main { width: 100%; max-width: 440px; }
+.brand { display: flex; align-items: center; gap: 12px; margin: 0 4px 20px; color: var(--text3); }
+.brand svg { width: 46px; height: 24px; color: var(--ember); flex: none; }
+.brand b { color: var(--text); font-size: 18px; font-weight: 800; letter-spacing: .1em; }
+.card { padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+h1 { margin: 0 0 10px; font-size: 23px; line-height: 1.25; font-weight: 650; letter-spacing: -.01em; }
+h2 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--text3); }
+p { margin: 0 0 10px; color: var(--text2); }
+.small { margin: 0; font-size: 13px; color: var(--text3); }
+.small b { color: var(--text2); font-weight: 600; }
+.error {
+  margin: 18px 0 0; padding: 11px 14px; border: 1px solid var(--bad-line); border-radius: 10px;
+  background: var(--bad-tint); color: var(--bad);
+}
+.error::first-letter { text-transform: uppercase; }
+form { margin: 0; }
+.sso { margin-top: 22px; }
+.sso + .sso { margin-top: 10px; }
+.or { display: flex; align-items: center; gap: 14px; margin: 22px 0 0; font-size: 13px; color: var(--text3); }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.field { display: block; margin-top: 16px; }
+.field span { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 500; color: var(--text2); }
+input[type=text], input[type=password] {
+  width: 100%; height: 46px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 10px;
+  background: var(--field); color: var(--text); font: inherit; font-size: 16px;
+}
+.may { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.may > * { display: grid; grid-template-columns: 20px 1fr; gap: 0 12px; padding: 12px 14px; }
+.may > * + * { border-top: 1px solid var(--line); }
+.may label { cursor: pointer; }
+.may b { font-weight: 600; }
+.may small { grid-column: 2; font-size: 13px; line-height: 1.45; color: var(--text3); }
+.may input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--ember); cursor: inherit; }
+.may svg { width: 18px; height: 18px; margin-top: 2px; color: var(--good); }
+.may:has(#w:not(:checked)) .needs-write { opacity: .5; }
+.actions { display: flex; gap: 10px; margin-top: 22px; }
+button {
+  min-height: 46px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 10px;
+  background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+button:hover { border-color: var(--text3); }
+.sso button { width: 100%; border-color: var(--light); background: var(--light); color: var(--on-light); }
+.sso button:hover { opacity: .9; }
+.main { flex: 1; border-color: var(--ember); background: var(--ember); color: var(--on-ember); }
+.main:hover { border-color: var(--ember2); background: var(--ember2); }
+:focus-visible { outline: 2px solid var(--good); outline-offset: 2px; }
+@media (max-width: 420px) { body { padding: 24px 12px; } .card { padding: 22px 18px; } }

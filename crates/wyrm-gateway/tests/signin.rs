@@ -28,6 +28,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use wyrm_core::codec::{from_slice, to_vec};
 use wyrm_core::Value;
+use wyrm_gateway::oauth::McpConfig;
 use wyrm_gateway::viewers::{Issued, OwnNames, ViewerCa, ViewerCaError};
 use wyrm_gateway::{AuditEvent, Gateway, GatewayConfig};
 use wyrm_link_sdk::harness::{isolated_config, SITE};
@@ -140,7 +141,12 @@ impl Env {
     }
 
     async fn start_in(dir: PathBuf) -> Self {
-        let cfg = GatewayConfig::new(SITE, dir.clone(), "127.0.0.1:0".parse().unwrap());
+        Self::start_as(dir, None).await
+    }
+
+    async fn start_as(dir: PathBuf, mcp: Option<McpConfig>) -> Self {
+        let mut cfg = GatewayConfig::new(SITE, dir.clone(), "127.0.0.1:0".parse().unwrap());
+        cfg.mcp = mcp;
         let gw = Gateway::open(cfg, KEY).unwrap();
         let audit = Arc::new(Mutex::new(Vec::new()));
         let sink = audit.clone();
@@ -178,8 +184,27 @@ impl Env {
         body: Option<Value>,
     ) -> Reply {
         let body = body.map(|b| to_vec(&b).unwrap()).unwrap_or_default();
+        self.send(method, path, token, "application/cbor", &body)
+            .await
+    }
+
+    /// A form of the gateway's own page.
+    async fn form(&self, path: &str, fields: &HashMap<String, String>) -> Reply {
+        let body = serde_urlencoded::to_string(fields).unwrap();
+        let kind = "application/x-www-form-urlencoded";
+        self.send("POST", path, None, kind, body.as_bytes()).await
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        kind: &str,
+        body: &[u8],
+    ) -> Reply {
         let mut req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n",
             body.len()
         );
         if let Some(t) = token {
@@ -187,7 +212,7 @@ impl Env {
         }
         req.push_str("\r\n");
         let mut msg = req.into_bytes();
-        msg.extend_from_slice(&body);
+        msg.extend_from_slice(body);
         let mut s = TcpStream::connect(self.addr).await.unwrap();
         s.write_all(&msg).await.unwrap();
         let mut resp = Vec::new();
@@ -202,8 +227,10 @@ impl Env {
         let head = String::from_utf8_lossy(&resp[..split]).to_string();
         let status: u16 = head.split(' ').nth(1).unwrap().parse().unwrap();
         let raw = &resp[split + 4..];
-        let cbor = head.to_ascii_lowercase().contains("application/cbor");
-        let body = if raw.is_empty() || !cbor {
+        let is = |kind: &str| head.to_ascii_lowercase().contains(kind);
+        let body = if is("text/html") || is("application/json") {
+            Value::Str(String::from_utf8(raw.to_vec()).unwrap())
+        } else if raw.is_empty() || !is("application/cbor") {
             Value::Null
         } else {
             from_slice(raw).expect("CBOR body")
@@ -1513,6 +1540,124 @@ async fn exchange(env: &Env, attempt: &str, code: &str, verifier: &str) -> Reply
         ])),
     )
     .await
+}
+
+/// The hidden fields of the first form of `html` that goes to `action`.
+fn hidden(html: &str, action: &str) -> HashMap<String, String> {
+    let form = html
+        .split("<form")
+        .find(|f| f.contains(&format!("action=\"{action}\"")))
+        .expect("the form");
+    let form = form.split("</form>").next().unwrap();
+    form.split("<input type=\"hidden\" name=\"")
+        .skip(1)
+        .map(|f| {
+            let (name, rest) = f.split_once("\" value=\"").unwrap();
+            (name.to_owned(), rest.split('"').next().unwrap().to_owned())
+        })
+        .collect()
+}
+
+/// A connector asks, the person signs in with their company in the browser, sees who they
+/// are and what is asked, and allows it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connector_is_allowed_after_a_company_sign_in() {
+    const REDIRECT: &str = "https://claude.ai/api/mcp/auth_callback";
+    let mcp = McpConfig::new("https://plant.example");
+    let mut env = Env::start_as(temp_dir("oidc-page"), Some(mcp)).await;
+    let (idp, server) = idp().await;
+    let issuer = idp.lock().unwrap().issuer.clone();
+    idp.lock().unwrap().name = "olena.k@<b>corp".into();
+    let admin = env.admin().await;
+    env.ok("POST", "/api/sign-in/methods", &admin, oidc_method(&issuer))
+        .await;
+
+    let reg = serde_json::json!({ "redirect_uris": [REDIRECT], "client_name": "Claude <x>" });
+    let reg = reg.to_string();
+    let r = env
+        .send(
+            "POST",
+            "/oauth/register",
+            None,
+            "application/json",
+            reg.as_bytes(),
+        )
+        .await;
+    assert_eq!(r.status, 201);
+    let Value::Str(json) = &r.body else {
+        panic!("{}", r.head)
+    };
+    let json: serde_json::Value = serde_json::from_str(json).unwrap();
+    let client_id = json["client_id"].as_str().unwrap().to_owned();
+    let asked = HashMap::from(
+        [
+            ("response_type", "code"),
+            ("client_id", client_id.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("code_challenge", s256(VERIFIER).as_str()),
+            ("code_challenge_method", "S256"),
+            ("state", "xyz"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned())),
+    );
+    let ask = serde_urlencoded::to_string(&asked).unwrap();
+    let page = env
+        .call("GET", &format!("/oauth/authorize?{ask}"), None, None)
+        .await;
+    assert_eq!(page.status, 200);
+    let Value::Str(html) = &page.body else {
+        panic!("{}", page.head)
+    };
+    assert!(html.contains("Sign in with Microsoft"), "{html}");
+    assert!(html.contains("Claude &lt;x&gt;") && !html.contains("<x>"));
+    // nothing is loaded and nothing runs: the page is what the gateway sent
+    let csp = page.header("content-security-policy").unwrap();
+    assert!(csp.starts_with("default-src 'none'"), "{csp}");
+    assert!(!html.contains("<script") && !html.contains("http://") && !html.contains(" src="));
+
+    // the company's button, the IdP, and back
+    let r = env
+        .form("/oauth/sso/entra", &hidden(html, "/oauth/sso/entra"))
+        .await;
+    assert_eq!(r.status, 303);
+    let q = query(&r.header("location").unwrap());
+    idp.lock().unwrap().codes.insert(
+        "c1".into(),
+        (
+            q["code_challenge"].clone(),
+            q["nonce"].clone(),
+            q["redirect_uri"].clone(),
+        ),
+    );
+    let back = format!("/api/sso/entra/callback?state={}&code=c1", q["state"]);
+    let page = env.call("GET", &back, None, None).await;
+    let Value::Str(html) = &page.body else {
+        panic!("{}", page.head)
+    };
+    assert_eq!(page.status, 200, "{html}");
+    assert!(html.contains("signed in as <b>olena.k@&lt;b&gt;corp</b>"));
+
+    // reading only: neither box is sent
+    let mut f = hidden(html, "/oauth/authorize");
+    f.insert("decision".into(), "allow".into());
+    let r = env.form("/oauth/authorize", &f).await;
+    assert_eq!(r.status, 302, "{:?}", r.body);
+    let to = r.header("location").unwrap();
+    assert!(to.starts_with(&format!("{REDIRECT}?code=")), "{to}");
+    assert_eq!(query(&to)["state"], "xyz");
+    assert!(env.audited(|e| matches!(
+        e,
+        AuditEvent::McpGranted { user, write: false, config: false, .. } if user == "olena.k"
+    )));
+
+    // a link used twice: words, in the same look
+    let r = env.call("GET", &back, None, None).await;
+    assert_eq!(r.status, 400);
+    assert!(matches!(&r.body, Value::Str(h) if h.contains("This sign-in is no longer open")));
+
+    server.abort();
+    env.stop();
+    let _ = std::fs::remove_dir_all(&env.dir);
 }
 
 const VERIFIER: &str = "studio-verifier-0123456789-0123456789-0123456789";

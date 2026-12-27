@@ -177,11 +177,30 @@ final class DeepLinkSsoReturn implements SsoReturnChannel {
 final class LoopbackSsoReturn implements SsoReturnChannel {
   HttpServer? _server;
 
-  /// The page the browser shows after the return.
+  /// The page the browser shows after the return, in the look of the
+  /// gateway's own pages (`crates/wyrm-gateway/src/pages.css`).
   static const page =
-      '<!doctype html><meta charset="utf-8"><title>WYRM Studio</title> '
-      '<body style="font-family:sans-serif;margin:3em"> '
-      '<p>Signed in. You can close this tab and go back to WYRM Studio.</p>';
+      '<!doctype html><html lang="en"><meta charset="utf-8"> '
+      '<meta name="viewport" content="width=device-width"> '
+      '<title>Signed in · WYRM Studio</title><style> '
+      ':root{color-scheme:dark light;--g:#0E1113;--c:#161A1D;--l:#2F373D; '
+      '--t:#ECE9E1;--s:#C5CBCE;--e:#E8893A} '
+      '@media(prefers-color-scheme:light){:root{--g:#F3F1EC;--c:#FFFFFF; '
+      '--l:#D3CEC4;--t:#1B1F22;--s:#353B40;--e:#B0581A}} '
+      '*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px; '
+      'display:grid;place-items:center;background:var(--g);color:var(--t); '
+      "font:15px/1.5 'IBM Plex Sans',system-ui,sans-serif} "
+      'main{width:100%;max-width:440px;padding:28px;border-radius:14px; '
+      'border:1px solid var(--l);background:var(--c)} '
+      'svg{width:46px;color:var(--e)}h1{margin:14px 0 8px;font-size:23px} '
+      'p{margin:0;color:var(--s)}</style><main> '
+      '<svg viewBox="0 0 44 24" fill="none" stroke="currentColor" '
+      'stroke-width="2.6" aria-hidden="true"><circle cx="4" cy="17" r="3"/> '
+      '<circle cx="13" cy="9" r="3.5"/> '
+      '<circle cx="23" cy="6" r="4" fill="currentColor"/> '
+      '<circle cx="33" cy="11" r="3.5"/><circle cx="40" cy="20" r="2.7"/> '
+      '</svg><h1>You are signed in</h1> '
+      '<p>You can close this tab and go back to WYRM Studio.</p></main>';
 
   @override
   Future<Uri> open(void Function(SsoReturned returned) onReturn) async {

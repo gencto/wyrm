@@ -153,7 +153,7 @@ The gateway serves an MCP endpoint at `https://<broker>/mcp` itself, with its ow
    ```
    Restart `wyrmd`. `https://broker.example:8445/.well-known/oauth-protected-resource` now answers with JSON.
 2. On claude.ai, open **Settings → Connectors → Add custom connector**, name it `WYRM`, and set the URL to `https://broker.example:8445/mcp`. No client ID or secret is needed: Claude registers itself. This link opens the same form with the name and the URL filled in (put your broker's address in it): `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=WYRM&connectorUrl=https%3A%2F%2Fbroker.example%3A8445%2Fmcp`.
-3. Claude opens the gateway's sign-in page. Enter the gateway user (step 1 above) and the password, choose **Allow changes** and/or **Allow config-level changes**, and sign in.
+3. Claude opens the gateway's sign-in page. Enter the gateway user (step 1 above) and the password, choose **Allow changes** and/or **Allow config-level changes**, and sign in. With a company account, press its button instead: the page asks for these choices after the sign-in.
 
 What is checked:
 - Only redirect URIs on the allowlist register: Claude's callbacks, and loopback for MCP clients on your own computer.
