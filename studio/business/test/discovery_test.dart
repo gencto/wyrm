@@ -548,6 +548,59 @@ void main() {
       expect(net.unverified, isEmpty);
     });
 
+    CaPin plantPin(String origin) => CaPin(
+      origin: origin,
+      site: 'plant',
+      ca: base64Encode(plantCa),
+      code: plantCode,
+    );
+
+    test('a trust never replaces the pin of a standby', () async {
+      const main = 'https://10.0.7.20:8446';
+      const standby = 'https://10.0.7.21:8446';
+      // the standby the gateway names, and one typed beside the address
+      for (final pair in ['10.0.7.21:8446', null]) {
+        final s = discoveryStore(
+          info: FakeInfo()
+            ..serve(
+              [main],
+              info('lab', ca: labCa, names: ['10.0.7.20'], pair: pair),
+            ),
+          login: _OwnCa(),
+          initial: AppState.initial().copyWith.discovery(
+            pins: {standby: plantPin(standby)}.lock,
+          ),
+        );
+
+        await s.dispatchAndWait(ChooseGatewayAction('$main, $standby'));
+        expect(s.state.discovery.trustPending, 'lab');
+        await s.dispatchAndWait(ConfirmTrustAction());
+
+        expect(s.state.discovery.pins[main]!.code, labCode);
+        expect(s.state.discovery.pins[standby]!.code, plantCode);
+      }
+    });
+
+    test('a certificate that names a pinned host replaces no pin', () async {
+      const named = 'https://plant.local:8446';
+      final s = discoveryStore(
+        info: FakeInfo()
+          ..serve(
+            ['https://10.0.7.20:8446', named],
+            info('lab', ca: labCa, names: ['plant.local']),
+          ),
+        login: _OwnCa(),
+        initial: AppState.initial().copyWith.discovery(
+          pins: {named: plantPin(named)}.lock,
+        ),
+      );
+
+      await s.dispatchAndWait(ChooseGatewayAction('10.0.7.20:8446'));
+
+      expect(s.state.discovery.trustPending, isNull);
+      expect(s.state.discovery.pins[named]!.code, plantCode);
+    });
+
     test('a broker that only does not answer asks for no trust', () async {
       final net = lab();
       final s = discoveryStore(

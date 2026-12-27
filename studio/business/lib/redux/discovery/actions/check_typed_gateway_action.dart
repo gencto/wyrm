@@ -50,7 +50,13 @@ class CheckTypedGatewayAction extends Action {
       if (!ofField()) {
         return null;
       }
-      if (row == null || row.url == null || row.problem != null || row.known) {
+      final url = row?.url;
+      if (row == null || url == null || row.problem != null || row.known) {
+        continue;
+      }
+      // Its certificate may name another host than the one typed: a pin of
+      // that origin is not replaced either.
+      if (discovery.pins.containsKey(Uri.parse(url).origin)) {
         continue;
       }
       final standby = login.field.standby ?? '';

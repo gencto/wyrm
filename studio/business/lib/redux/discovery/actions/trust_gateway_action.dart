@@ -20,6 +20,8 @@ import '../../common/action.dart';
 /// 3. The pins go to `discovery.pins` (stored by the persistor); every later
 ///    connection to that origin trusts that CA and nothing else.
 ///
+/// A standby whose origin is pinned to another CA keeps that pin.
+///
 /// A refusal pins nothing and leaves the card with the reason.
 class TrustGatewayAction extends Action with NonReentrant, WaitingAction {
   TrustGatewayAction(this.found);
@@ -53,7 +55,14 @@ class TrustGatewayAction extends Action with NonReentrant, WaitingAction {
     if (info.caFp != null && info.caFp!.toLowerCase() != code) {
       return _refused(TrustRefusal.mismatch);
     }
-    final pins = pinsFor(row.copyWith(ca: base64Encode(ca!)));
+    final pins = [
+      for (final p in pinsFor(row.copyWith(ca: base64Encode(ca!))))
+        // The code was compared for the row's own address: a standby that
+        // has a pin of another CA keeps it.
+        if (p.origin == base.origin ||
+            (discovery.pins[p.origin]?.code ?? code) == code)
+          p,
+    ];
     try {
       await deps.gatewayInfo.read(
         base,
