@@ -54,6 +54,17 @@ pub struct Connection {
     pub version: String,
 }
 
+/// A network behind a Mesh node: Cloudflare hands the node what is for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Network {
+    pub id: String,
+    /// CIDR.
+    pub network: String,
+    pub comment: String,
+    /// The node or tunnel it leads to.
+    pub tunnel_id: String,
+}
+
 /// One route of a tunnel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
@@ -181,6 +192,22 @@ pub fn routes(v: &Json) -> Vec<Route> {
         .collect()
 }
 
+/// The networks behind Mesh nodes and tunnels.
+pub fn networks(v: &Json) -> Result<Vec<Network>, AnswerError> {
+    let list = v
+        .as_array()
+        .ok_or(AnswerError::Missing("list of networks"))?;
+    Ok(list
+        .iter()
+        .map(|n| Network {
+            id: text(n, "id"),
+            network: text(n, "network"),
+            comment: text(n, "comment"),
+            tunnel_id: text(n, "tunnel_id"),
+        })
+        .collect())
+}
+
 /// One DNS record.
 pub fn record(v: &Json) -> Record {
     Record {
@@ -209,6 +236,16 @@ pub fn token(v: &Json) -> Result<&str, AnswerError> {
 /// The body that makes a tunnel whose routes are kept at Cloudflare.
 pub fn new_tunnel(name: &str) -> Json {
     json!({ "name": name, "config_src": "cloudflare" })
+}
+
+/// The body that makes a Mesh node.
+pub fn new_node(name: &str) -> Json {
+    json!({ "name": name })
+}
+
+/// The body that leads a network to a Mesh node.
+pub fn new_network(network: &str, node: &str, comment: &str) -> Json {
+    json!({ "network": network, "tunnel_id": node, "comment": comment })
 }
 
 /// The body that sets a tunnel's one route.

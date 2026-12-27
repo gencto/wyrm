@@ -523,8 +523,8 @@
     {
       "id": "cloudflare",
       "crate": "wyrm-link-cloudflare",
-      "title": "Cloudflare Tunnel",
-      "summary": "The gateway on a public name without an open port, tunnel state as points",
+      "title": "Cloudflare",
+      "summary": "Tunnel for the gateway and Mesh between sites without an open port, state as points",
       "category": "Platforms",
       "version": "0.4.3",
       "wyrm_link": 1,

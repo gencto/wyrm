@@ -3,7 +3,7 @@
 //! tunnel is `inactive` until it has a route and [`Sim::run_connector`] is called. One
 //! request per connection.
 
-use crate::decode::{self, text, Record};
+use crate::decode::{self, text, Network, Record};
 use serde_json::{json, Value as Json};
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -68,6 +68,9 @@ fn shown_record(r: &Record) -> Json {
 #[derive(Default)]
 struct State {
     tunnels: Vec<SimTunnel>,
+    /// Nodes of the Mesh.
+    nodes: Vec<SimTunnel>,
+    networks: Vec<Network>,
     records: Vec<Record>,
     /// `<method> <path>` of each request, in order.
     requests: Vec<String>,
@@ -157,12 +160,22 @@ impl Sim {
         });
     }
 
-    /// A `cloudflared` runs this tunnel with four connections.
+    /// A connector runs this tunnel or Mesh node with four connections.
     pub fn run_connector(&self, id: &str) {
-        let mut s = lock(&self.state);
-        for t in s.tunnels.iter_mut().filter(|t| t.id == id) {
+        let s = &mut *lock(&self.state);
+        let all = s.tunnels.iter_mut().chain(&mut s.nodes);
+        for t in all.filter(|t| t.id == id) {
             t.running = true;
         }
+    }
+
+    /// The networks of the Mesh: `(network, node id)`.
+    pub fn networks(&self) -> Vec<(String, String)> {
+        let s = lock(&self.state);
+        s.networks
+            .iter()
+            .map(|n| (n.network.clone(), n.tunnel_id.clone()))
+            .collect()
     }
 
     pub fn delete_tunnel(&self, id: &str) {
@@ -320,6 +333,12 @@ fn answer(req: &Request, s: &mut State) -> (u16, Json) {
                 _ => refused(405, 0, "Method not allowed"),
             }
         }
+        (_, ["accounts", ACCOUNT, "warp_connector", rest @ ..]) => {
+            mesh_node(method, rest, &body, s)
+        }
+        (_, ["accounts", ACCOUNT, "teamnet", "routes", rest @ ..]) => {
+            network(method, rest, &body, s)
+        }
         ("GET", ["zones", ZONE, "dns_records"]) => ok(s.records.iter().map(shown_record).collect()),
         ("POST", ["zones", ZONE, "dns_records"]) => {
             let mut r = decode::record(&body);
@@ -332,5 +351,79 @@ fn answer(req: &Request, s: &mut State) -> (u16, Json) {
             ok(shown)
         }
         _ => refused(404, 7003, "Could not route the request"),
+    }
+}
+
+fn mesh_node(method: &str, rest: &[&str], body: &Json, s: &mut State) -> (u16, Json) {
+    match (method, rest) {
+        ("GET", []) => ok(s.nodes.iter().map(SimTunnel::shown).collect()),
+        ("POST", []) => {
+            let name = text(body, "name");
+            if s.nodes.iter().any(|t| t.name == name) {
+                return refused(409, 1013, "You already have a tunnel with this name");
+            }
+            let n = s.nodes.len().saturating_add(1);
+            let t = SimTunnel {
+                id: format!("00000000-0000-4000-9000-{n:012}"),
+                name,
+                config_src: "cloudflare".to_owned(),
+                running: false,
+                config: None,
+            };
+            let shown = t.shown();
+            s.nodes.push(t);
+            ok(shown)
+        }
+        (_, [id, rest @ ..]) => {
+            let Some(t) = s.nodes.iter().find(|t| t.id == *id) else {
+                return refused(404, 1003, "Tunnel not found");
+            };
+            match (method, rest) {
+                ("GET", []) => ok(t.shown()),
+                ("GET", ["connections"]) => ok(t.connectors()),
+                ("GET", ["token"]) => ok(json!(format!("node-token-of-{id}"))),
+                _ => refused(405, 0, "Method not allowed"),
+            }
+        }
+        _ => refused(405, 0, "Method not allowed"),
+    }
+}
+
+/// The networks behind the nodes, one virtual network.
+fn network(method: &str, rest: &[&str], body: &Json, s: &mut State) -> (u16, Json) {
+    let shown = |n: &Network| {
+        json!({ "id": n.id, "network": n.network, "comment": n.comment, "tunnel_id": n.tunnel_id,
+                "tun_type": "warp_connector", "deleted_at": null })
+    };
+    match (method, rest) {
+        // every network, whatever the filter: the link must not trust it
+        ("GET", []) => ok(s.networks.iter().map(shown).collect()),
+        ("POST", []) => {
+            let n = Network {
+                id: format!("00000000-0000-4000-a000-{:012}", s.requests.len()),
+                network: text(body, "network"),
+                comment: text(body, "comment"),
+                tunnel_id: text(body, "tunnel_id"),
+            };
+            if s.networks.iter().any(|o| o.network == n.network) {
+                return refused(
+                    409,
+                    1014,
+                    "You already have a route defined for this network",
+                );
+            }
+            let made = shown(&n);
+            s.networks.push(n);
+            ok(made)
+        }
+        ("DELETE", [id]) => {
+            let before = s.networks.len();
+            s.networks.retain(|n| n.id != *id);
+            if s.networks.len() == before {
+                return refused(404, 1000, "Route not found");
+            }
+            ok(json!({ "id": id }))
+        }
+        _ => refused(405, 0, "Method not allowed"),
     }
 }
