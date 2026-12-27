@@ -506,12 +506,18 @@ final class AnswerWhy extends Equatable {
   final String _text;
   final int _code;
 
+  bool get _redirects => _code >= 300 && _code < 400;
+
+  /// Something is there and answers, but not as a gateway does.
+  bool get answered => _kind == _Why.http;
+
   String get words => switch (_kind) {
     _Why.timedOut => S.current.answerTimedOut,
     _Why.notGateway => S.current.answerNotGateway,
     _Why.wrongShape => S.current.answerWrongShape(_text),
     _Why.access => S.current.answerAccess,
     _Why.accessRefused => S.current.answerAccessRefused,
+    _Why.http when _redirects => S.current.answerRedirect(_code),
     _Why.http => S.current.answerHttp(_code),
     _Why.untrusted => S.current.answerUntrusted,
     // under a second in milliseconds, else in whole seconds

@@ -5983,6 +5983,16 @@ class S {
     );
   }
 
+  /// `Something answers at this address, but not as the broker does. Check the address, and what stands in front of it.`
+  String get notGatewayAdvice {
+    return Intl.message(
+      'Something answers at this address, but not as the broker does. Check the address, and what stands in front of it.',
+      name: 'notGatewayAdvice',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `The broker may be restarting, or this computer is on another network.`
   String get unreachableAdvice {
     return Intl.message(
@@ -18748,6 +18758,16 @@ class S {
       name: 'answerWrongShape',
       desc: '',
       args: [path],
+    );
+  }
+
+  /// `redirect to another address (HTTP {code})`
+  String answerRedirect(int code) {
+    return Intl.message(
+      'redirect to another address (HTTP $code)',
+      name: 'answerRedirect',
+      desc: '',
+      args: [code],
     );
   }
 

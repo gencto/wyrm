@@ -953,6 +953,14 @@ final class _GatewaySignIn implements SignInCalls {
   Future<void> signOutUser(String name) => _gw.signOutUser(name);
 }
 
+/// Why a log-in ended that threw [thrown], no refusal of the gateway's: the
+/// HTTP status in place of a WebSocket, else the type alone (what it says of
+/// itself may hold the URL it was asked on, with its ticket).
+AnswerFault thrownFault(Object thrown) => switch (thrown) {
+  WebSocketException(httpStatusCode: final code?) => AnswerFault.http(code),
+  _ => AnswerFault.failed('${thrown.runtimeType}'),
+};
+
 /// One part of the gateway field as a URL; null when it is no `http`/`https`
 /// URL with a host. A part without a scheme gets `https://`, and `http://`
 /// on this computer: a gateway serves plain HTTP on loopback alone.

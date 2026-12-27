@@ -280,7 +280,9 @@ class LogInScreen extends StatelessWidget {
             for (final a in u.addresses)
               SilentAddressVm(a.host, why: a.why?.words),
           ],
-          advice: s.unreachableAdvice,
+          advice: u.addresses.any((a) => a.why?.answered ?? false)
+              ? s.notGatewayAdvice
+              : s.unreachableAdvice,
         ),
         null => null,
       },

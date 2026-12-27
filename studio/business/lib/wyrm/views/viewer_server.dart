@@ -503,6 +503,8 @@ final class ViewerServer {
   /// [uri] of a request, on the gateway: its path and query as they are.
   Uri _onGateway(Uri uri, {String? scheme}) => gateway.replace(
     scheme: scheme,
+    // `Uri` knows no default port of `wss`
+    port: scheme == null ? null : gateway.port,
     path: uri.path,
     query: uri.hasQuery ? uri.query : null,
   );

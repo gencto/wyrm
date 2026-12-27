@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
@@ -6,6 +7,8 @@ import 'package:business/redux/device/actions/load_keyed_brokers_action.dart';
 import 'package:business/redux/login/actions/choose_gateway_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
 import 'package:business/redux/login/actions/probe_gateway_action.dart';
+import 'package:business/redux/login/actions/set_password_action.dart';
+import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/wyrm/broker_addresses.dart';
 import 'package:business/wyrm/log_in_page.dart';
 import 'package:business/wyrm/session.dart';
@@ -382,6 +385,20 @@ void main() {
         ('plant.local:8446', const AnswerFault.noRoute()),
         ('plant.example.com', const AnswerFault.timedOut()),
       ],
+    );
+  });
+
+  test('a log-in cut after a good probe says why', () async {
+    final s = fakeStore(
+      login: FakeLogin(error: const WebSocketException('no upgrade', 403)),
+      initial: page(gateway: 'https://plant.example.com'),
+    );
+    await s.dispatchAndWait(SetUserAction('olena'));
+    await s.dispatchAndWait(SetPasswordAction('pw'));
+    await s.dispatchAndWait(LogInAction());
+    expect(
+      [for (final a in SelectLogin(s.state).silent) (a.host, a.why)],
+      [('plant.example.com', const AnswerFault.http(403))],
     );
   });
 

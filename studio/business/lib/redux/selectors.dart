@@ -2244,9 +2244,17 @@ extension type SelectLogin(AppState _state) {
     for (final g in _addresses) probes[g.origin],
   ];
 
-  /// The addresses of the broker in the field, each with why it is silent.
-  List<SilentAddress> get silent =>
-      silentAddressesOf(_picked, known: known, faults: faults);
+  /// The addresses of the broker in the field, each with why it is silent:
+  /// what its probe said, else what ended a log-in after a good probe.
+  List<SilentAddress> get silent => [
+    for (final a in silentAddressesOf(_picked, known: known, faults: faults))
+      SilentAddress(
+        host: a.host,
+        why:
+            a.why ??
+            (failure == LoginFailure.unreachable ? _state.login.reason : null),
+      ),
+  ];
 
   /// The step of the page (docs/design/specs/login.md §3): the list until a
   /// broker is picked, the way while something stands before it or its

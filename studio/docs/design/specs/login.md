@@ -66,6 +66,8 @@ Only what stands between Studio and the broker picked, one thing at a time, unde
 | no address of it answers | `The broker does not answer`, `Every address it has was asked.` | the coral card (§5): `Try again`, `Another broker` |
 | its answer is awaited | `Asking the broker` | a spinner |
 
+The coral card names each address with why it is silent; after a good probe that is what cut the log-in short. When one answered with an HTTP status (a redirect is named as such), the advice is to check the address, not that the broker may be restarting.
+
 No user, password, company button or device unlock shows here: which of them the broker allows is not known yet. The cards are one widget (`WayCard`: amber or coral, title 14/600, buttons 46 high). One address that answers is enough to go on.
 
 ### 3.3 Log in

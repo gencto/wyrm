@@ -127,7 +127,7 @@ class LogInAction extends Action with WaitingAction {
         SetLoginProgressAction(
           step: 1,
           failure: LoginFailure.unreachable,
-          reason: AnswerFault.failed('${e.runtimeType}'),
+          reason: thrownFault(e),
         ),
       );
       throw _unreachable(e, gateways.first).withDialog(false);
@@ -459,7 +459,7 @@ Future<void> _moveKey(
 StudioException _unreachable(Object thrown, GatewayAddress gateway) =>
     StudioException.hinted(
       ErrorKind.reach,
-      ErrorHint.noAnswer(AnswerFault.failed('${thrown.runtimeType}')),
+      ErrorHint.noAnswer(thrownFault(thrown)),
       call: const .deed(.logIn),
       thing: gateway.text,
     );

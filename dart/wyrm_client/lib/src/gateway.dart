@@ -278,8 +278,11 @@ class WyrmGateway {
       t,
       (v) => WireMap.of(v, 'ws-ticket').str('ticket'),
     );
+    // `Uri` knows no default port of `wss`: without one here `dart:io` asks
+    // `https://host:0`, an origin no pin and no Access token is kept for
     final ws = base.replace(
       scheme: base.scheme == 'https' ? 'wss' : 'ws',
+      port: base.port,
       path: '/api/ws',
       queryParameters: {'ticket': ticket},
     );
