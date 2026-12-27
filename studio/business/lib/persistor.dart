@@ -57,7 +57,8 @@ class AppPersistor extends Persistor<AppState> {
 
   /// What log-ins taught of the brokers in the recent list (`KnownBroker`):
   /// one line per broker, the origin of its main gateway, when, the origin
-  /// behind Cloudflare Tunnel (`-` for none), the site.
+  /// behind Cloudflare Tunnel (`-` for none), `1` when that one is proven,
+  /// the site.
   static const _knownKey = 'knownBrokers';
 
   /// One storage key per side panel. Spelled out rather than taken from
@@ -322,13 +323,16 @@ class AppPersistor extends Persistor<AppState> {
       if (l.split(' ') case [final origin, final method]) origin: method,
   }.lock;
 
-  /// Only the brokers of the recent list: one that left it is forgotten.
+  /// Only the brokers of the recent list: one that left it is forgotten. A
+  /// site is the gateway's own word: one that would leave its line is not
+  /// kept.
   static String? _brokerLines(LoginState? login) {
     final lines = [
       for (final r in login?.recent ?? const <String>[])
         if (parseGateways(r).firstOrNull?.origin case final origin?)
-          if (login?.known[origin] case final b?)
-            '$origin ${b.at} ${b.tunnel ?? '-'} ${b.site}',
+          if (login?.known[origin] case final b?
+              when !b.site.contains(RegExp(r'[\r\n]')))
+            '$origin ${b.at} ${b.tunnel ?? '-'} ${b.proven ? 1 : 0} ${b.site}',
     ];
     return lines.isEmpty ? null : lines.join('\n');
   }
@@ -339,11 +343,13 @@ class AppPersistor extends Persistor<AppState> {
         final origin,
         final at,
         final tunnel,
+        final proven,
         ...final site,
       ])
         origin: KnownBroker(
           site: site.join(' '),
           tunnel: tunnel == '-' ? null : tunnel,
+          proven: proven == '1',
           at: int.tryParse(at) ?? 0,
         ),
   }.lock;

@@ -114,7 +114,9 @@ Owner decision: in Studio a broker is one card, and Studio picks the local addre
 
 **The gateway tells its second address.** `GET /api/me` of a person's session carries `tunnel: "https://<gateway.tunnel.hostname>"`. `/api/info` does not: whoever finds a gateway on a network has no use for its public name before a log-in, and an unauthenticated answer must not make Studio send a password to a name it did not know.
 
-**Studio joins them after a log-in.** It learns the tunnel's address only from a logged-in session at an address it already holds for that broker, and takes only one `https` origin without credentials in it. A session that came through the tunnel adds no local address. The records of the broker (the CA pin, the device key, the Access token, the recent list) are kept under its main address; those made earlier at the tunnel's address move there.
+**Studio joins them after a log-in.** It learns the tunnel's address only from a logged-in session at an address it already holds for that broker, and takes only one `https` origin without credentials in it. A session that came through the tunnel adds no local address. The records of the broker (the CA pin, the device key, the Access token, the recent list) are kept under its main address; those made earlier at the tunnel's address move there once the address is proven.
+
+**The proof.** A gateway may name an address that is another's, by mistake too. So Studio shows the session just opened on the main address to the tunnel's address: the same gateway knows it, and answers `/api/me` with the same user, the same site and that address. Until then the tunnel's address is only one more way to this broker: nothing kept under that address moves, and typing it picks no other card. The proof is asked for once, within 2 s, and kept with the broker.
 
 **Device keys.** The signed message names an origin. A gateway with a tunnel accepts its main origins and the tunnel's for the same device record, so a key made at home signs through Cloudflare. A key is still good for this gateway alone.
 

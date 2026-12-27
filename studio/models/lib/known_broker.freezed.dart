@@ -18,7 +18,10 @@ mixin _$KnownBroker {
 /// The site the gateway serves.
  String get site;/// `https://<name>` of the same gateway from the internet (ADR 0080),
 /// as a session on it said; null without a tunnel.
- String? get tunnel;/// When a log-in last succeeded, seconds since the Unix epoch.
+ String? get tunnel;/// [tunnel] is this broker for certain: a session of the main gateway
+/// was good there too. Until then it is only one more way to this
+/// broker, and what Studio keeps under that address stays its own.
+ bool get proven;/// When a log-in last succeeded, seconds since the Unix epoch.
  int get at;
 /// Create a copy of KnownBroker
 /// with the given fields replaced by the non-null parameter values.
@@ -31,20 +34,20 @@ $KnownBrokerCopyWith<KnownBroker> get copyWith => _$KnownBrokerCopyWithImpl<Know
 @override
 bool operator ==(Object other) {
   final _this = this as KnownBroker;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is KnownBroker&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.tunnel, _this.tunnel) || other.tunnel == _this.tunnel)&&(identical(other.at, _this.at) || other.at == _this.at));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is KnownBroker&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.tunnel, _this.tunnel) || other.tunnel == _this.tunnel)&&(identical(other.proven, _this.proven) || other.proven == _this.proven)&&(identical(other.at, _this.at) || other.at == _this.at));
 }
 
 
 @override
 int get hashCode {
   final _this = this as KnownBroker;
-  return Object.hash(runtimeType,_this.site,_this.tunnel,_this.at);
+  return Object.hash(runtimeType,_this.site,_this.tunnel,_this.proven,_this.at);
 }
 
 @override
 String toString() {
   final _this = this as KnownBroker;
-  return 'KnownBroker(site: ${_this.site}, tunnel: ${_this.tunnel}, at: ${_this.at})';
+  return 'KnownBroker(site: ${_this.site}, tunnel: ${_this.tunnel}, proven: ${_this.proven}, at: ${_this.at})';
 }
 
 
@@ -55,7 +58,7 @@ abstract mixin class $KnownBrokerCopyWith<$Res>  {
   factory $KnownBrokerCopyWith(KnownBroker value, $Res Function(KnownBroker) _then) = _$KnownBrokerCopyWithImpl;
 @useResult
 $Res call({
- String site, String? tunnel, int at
+ String site, String? tunnel, bool proven, int at
 });
 
 
@@ -72,11 +75,12 @@ class _$KnownBrokerCopyWithImpl<$Res>
 
 /// Create a copy of KnownBroker
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? tunnel = freezed,Object? at = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? site = null,Object? tunnel = freezed,Object? proven = null,Object? at = null,}) {
   return _then(KnownBroker(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,tunnel: freezed == tunnel ? _self.tunnel : tunnel // ignore: cast_nullable_to_non_nullable
-as String?,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
+as String?,proven: null == proven ? _self.proven : proven // ignore: cast_nullable_to_non_nullable
+as bool,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
 as int,
   ));
 }
@@ -89,7 +93,7 @@ as int,
 
 
 class _KnownBroker implements KnownBroker {
-  const _KnownBroker({required this.site, this.tunnel, this.at = 0});
+  const _KnownBroker({required this.site, this.tunnel, this.proven = false, this.at = 0});
   
 
 /// The site the gateway serves.
@@ -97,6 +101,10 @@ class _KnownBroker implements KnownBroker {
 /// `https://<name>` of the same gateway from the internet (ADR 0080),
 /// as a session on it said; null without a tunnel.
 @override final  String? tunnel;
+/// [tunnel] is this broker for certain: a session of the main gateway
+/// was good there too. Until then it is only one more way to this
+/// broker, and what Studio keeps under that address stays its own.
+@override@JsonKey() final  bool proven;
 /// When a log-in last succeeded, seconds since the Unix epoch.
 @override@JsonKey() final  int at;
 
@@ -110,18 +118,18 @@ _$KnownBrokerCopyWith<_KnownBroker> get copyWith => __$KnownBrokerCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _KnownBroker&&(identical(other.site, site) || other.site == site)&&(identical(other.tunnel, tunnel) || other.tunnel == tunnel)&&(identical(other.at, at) || other.at == at));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _KnownBroker&&(identical(other.site, site) || other.site == site)&&(identical(other.tunnel, tunnel) || other.tunnel == tunnel)&&(identical(other.proven, proven) || other.proven == proven)&&(identical(other.at, at) || other.at == at));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,site,tunnel,at);
+    return Object.hash(runtimeType,site,tunnel,proven,at);
 }
 
 @override
 String toString() {
-    return 'KnownBroker(site: $site, tunnel: $tunnel, at: $at)';
+    return 'KnownBroker(site: $site, tunnel: $tunnel, proven: $proven, at: $at)';
 }
 
 
@@ -132,7 +140,7 @@ abstract mixin class _$KnownBrokerCopyWith<$Res> implements $KnownBrokerCopyWith
   factory _$KnownBrokerCopyWith(_KnownBroker value, $Res Function(_KnownBroker) _then) = __$KnownBrokerCopyWithImpl;
 @override @useResult
 $Res call({
- String site, String? tunnel, int at
+ String site, String? tunnel, bool proven, int at
 });
 
 
@@ -149,11 +157,12 @@ class __$KnownBrokerCopyWithImpl<$Res>
 
 /// Create a copy of KnownBroker
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? tunnel = freezed,Object? at = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? site = null,Object? tunnel = freezed,Object? proven = null,Object? at = null,}) {
   return _then(_KnownBroker(
 site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,tunnel: freezed == tunnel ? _self.tunnel : tunnel // ignore: cast_nullable_to_non_nullable
-as String?,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
+as String?,proven: null == proven ? _self.proven : proven // ignore: cast_nullable_to_non_nullable
+as bool,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
 as int,
   ));
 }

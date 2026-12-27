@@ -388,6 +388,17 @@ abstract interface class WyrmLogin {
   /// 401 means a gateway is there; anything else within [timeout] is no
   /// answer. Never throws.
   Future<GatewayProbe> probe(GatewayAddress gateway, {Duration timeout});
+
+  /// Whether [other] is the gateway of [session], whose identity is [me]:
+  /// it knows that very session, as the same user of the same site, and
+  /// names [other] as its own address (ADR 0080). What a gateway says of
+  /// itself is no proof. No answer within [timeout] is false. Never throws.
+  Future<bool> isSameGateway(
+    WyrmSession session,
+    GatewayIdentity me,
+    GatewayAddress other, {
+    Duration timeout,
+  });
 }
 
 /// The probe over [net], the browser's `fetch`: a browser tells a page only
@@ -641,6 +652,36 @@ final class GatewayLogin implements WyrmLogin {
       return GatewayProbe.noAnswer(AnswerFault.failed('${e.runtimeType}'));
     } finally {
       http.close(force: true);
+    }
+  }
+
+  @override
+  Future<bool> isSameGateway(
+    WyrmSession session,
+    GatewayIdentity me,
+    GatewayAddress other, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    final held = handoffOf(session)?.held;
+    // the probe first: the session goes to a gateway, never to a page that
+    // sends its caller on
+    if (held == null || !(await probe(other, timeout: timeout)).answered) {
+      return false;
+    }
+    final gw = WyrmGateway.resume(
+      other.uri,
+      held,
+      http: _client(timeout: timeout),
+    );
+    try {
+      final there = await gw.identity().timeout(timeout);
+      return there.sub == me.sub &&
+          there.site == me.site &&
+          gatewayOf(there.tunnel ?? '')?.origin == other.origin;
+    } on Object {
+      return false;
+    } finally {
+      gw.dispose();
     }
   }
 

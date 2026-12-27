@@ -27,7 +27,8 @@ List<GatewayAddress> brokerAddresses(
 }
 
 /// The entry of [recent] that [text] is another address of: a broker's
-/// tunnel address typed or found names the broker already in the list.
+/// tunnel address typed or found names the broker already in the list, once
+/// it is proven to be that broker (`KnownBroker.proven`).
 /// [text] itself for every other one.
 String brokerTextOf(
   String text,
@@ -37,9 +38,11 @@ String brokerTextOf(
   if (parseGateways(text) case [final only]) {
     for (final r in recent) {
       final main = parseGateways(r).firstOrNull;
-      if (main != null &&
-          main.origin != only.origin &&
-          known[main.origin]?.tunnel == only.origin) {
+      final broker = main == null ? null : known[main.origin];
+      if (broker != null &&
+          broker.proven &&
+          main?.origin != only.origin &&
+          broker.tunnel == only.origin) {
         return r;
       }
     }

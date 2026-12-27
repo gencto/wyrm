@@ -57,7 +57,12 @@ FakeSession _session(String base, {String? tunnel}) => FakeSession(
 /// network and Cloudflare Tunnel.
 void main() {
   final both = {
-    _plant: const KnownBroker(site: 'plant', tunnel: _cloud, at: 1),
+    _plant: const KnownBroker(
+      site: 'plant',
+      tunnel: _cloud,
+      proven: true,
+      at: 1,
+    ),
   }.lock;
 
   AppState page({
@@ -184,7 +189,8 @@ void main() {
       const DeviceRecord(site: 'plant', deviceId: 'd1', alias: 'k1'),
     );
     final s = fakeStore(
-      login: FakeLogin(session: _session(_plant, tunnel: _cloud)),
+      login: FakeLogin(session: _session(_plant, tunnel: _cloud))
+        ..same = {_cloud},
       settings: settings,
       initial: page(
         gateway: _plant,
@@ -197,6 +203,68 @@ void main() {
     expect(s.state.login.known.keys, [_plant]);
     expect((await records.read(_plant, 'olena')).alias, 'k1');
     expect((await records.read(_cloud, 'olena')).usable, isFalse);
+  });
+
+  test('an address that is not proven stays the other broker’s: its card, '
+      'its key, and what is typed', () async {
+    final settings = InMemoryKeyValueStorage();
+    final records = DeviceRecords(settings);
+    await records.write(
+      _cloud,
+      'olena',
+      const DeviceRecord(site: 'other', deviceId: 'd1', alias: 'k1'),
+    );
+    const other = KnownBroker(site: 'other', at: 1);
+    for (final (user, same) in [
+      ('olena', <String>{}),
+      // a session there of somebody else proves nothing
+      ('bohdan', {_cloud}),
+    ]) {
+      final s = fakeStore(
+        login: FakeLogin(session: _session(_plant, tunnel: _cloud))
+          ..same = same,
+        settings: settings,
+        initial: page(
+          gateway: _plant,
+          recent: [_plant, _cloud],
+          known: {_cloud: other}.lock,
+        ).copyWith.login(user: user),
+      );
+      await s.dispatchAndWait(LogInAction());
+      final login = s.state.login;
+      expect(login.recent, [_plant, _cloud], reason: user);
+      expect(login.known[_cloud], other);
+      expect(login.known[_plant]!.tunnel, _cloud, reason: 'one more way');
+      expect(login.known[_plant]!.proven, isFalse);
+      expect((await records.read(_cloud, 'olena')).alias, 'k1');
+      expect((await records.read(_plant, 'olena')).usable, isFalse);
+      expect(
+        foundRowsOf(
+          [const FoundGateway(site: 'other', url: _cloud)],
+          recent: [_plant].lock,
+          known: login.known,
+        ),
+        hasLength(1),
+      );
+
+      await s.dispatchAndWait(ChooseGatewayAction(_cloud));
+      expect(s.state.login.gateway, _cloud);
+    }
+  });
+
+  test('a site cannot write the line of another broker', () async {
+    final persistor = AppPersistor(InMemoryKeyValueStorage());
+    await persistor.persistDifference(
+      lastPersistedState: AppState.initial(),
+      newState: page(
+        gateway: _plant,
+        recent: [_plant, _edge],
+        known: {
+          _plant: const KnownBroker(site: 'x\n$_edge 1 $_cloud 1 edge'),
+        }.lock,
+      ),
+    );
+    expect((await persistor.readState())!.login.known, isEmpty);
   });
 
   test('a gateway without a tunnel ends the one known; one reached through '
@@ -351,7 +419,12 @@ void main() {
       newState: now,
     );
     expect((await persistor.readState())!.login.known.unlock, {
-      _plant: const KnownBroker(site: 'plant', tunnel: _cloud, at: 1),
+      _plant: const KnownBroker(
+        site: 'plant',
+        tunnel: _cloud,
+        proven: true,
+        at: 1,
+      ),
       _edge: const KnownBroker(site: 'edge'),
     });
 

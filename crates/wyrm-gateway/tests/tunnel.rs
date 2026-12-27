@@ -298,7 +298,7 @@ async fn access_vouches_for_every_request_on_the_tunnel_only() {
 /// amendment 2026-12-27).
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_logged_in_person_learns_the_tunnels_address() {
-    let env = Env::start("address", None).await;
+    let env = Env::start("own-address", None).await;
     let (st, v) = http(env.lan, "GET", "/api/info", None, &[]).await;
     assert_eq!((st, field(&v, "tunnel")), (200, None), "{v:?}");
     for at in [env.lan, env.tunnel] {
@@ -308,12 +308,16 @@ async fn only_a_logged_in_person_learns_the_tunnels_address() {
             panic!("no session: {v:?}");
         };
         let bearer = format!("Bearer {session}");
-        let (st, v) = http(at, "GET", "/api/me", None, &[("Authorization", &bearer)]).await;
-        assert_eq!(st, 200, "{v:?}");
-        assert_eq!(
-            field(&v, "tunnel"),
-            Some(&Value::from("https://plant.example.com"))
-        );
+        // the session is good at the other address too: that is how Studio tells one gateway
+        // at two addresses from a stranger's name
+        for me in [env.lan, env.tunnel] {
+            let (st, v) = http(me, "GET", "/api/me", None, &[("Authorization", &bearer)]).await;
+            assert_eq!(st, 200, "{v:?}");
+            assert_eq!(
+                field(&v, "tunnel"),
+                Some(&Value::from("https://plant.example.com"))
+            );
+        }
     }
     env.stop().await;
 }

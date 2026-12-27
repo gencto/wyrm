@@ -15,6 +15,11 @@ abstract class KnownBroker with _$KnownBroker {
     /// as a session on it said; null without a tunnel.
     String? tunnel,
 
+    /// [tunnel] is this broker for certain: a session of the main gateway
+    /// was good there too. Until then it is only one more way to this
+    /// broker, and what Studio keeps under that address stays its own.
+    @Default(false) bool proven,
+
     /// When a log-in last succeeded, seconds since the Unix epoch.
     @Default(0) int at,
   }) = _KnownBroker;

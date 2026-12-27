@@ -245,9 +245,10 @@ List<FoundRow> foundRowsOf(
   required IList<String> recent,
   IMap<String, KnownBroker> known = const IMapConst({}),
 }) {
+  final proven = known.where((_, b) => b.proven);
   final own = {
     for (final r in recent)
-      for (final g in brokerAddresses(r, known)) g.origin,
+      for (final g in brokerAddresses(r, proven)) g.origin,
   };
   final rows = found.where((r) => !own.contains(_originOf(r.url))).toList()
     ..sort((a, b) {

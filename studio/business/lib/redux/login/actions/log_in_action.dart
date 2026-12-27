@@ -276,14 +276,23 @@ Future<AppState> openedSession(
       subject,
     ),
   );
-  await _moveKey(
-    a,
-    from: _otherAddress(a.state.login, session.base, me.tunnel),
-    user: user.isEmpty ? userNameOf(subject) : user,
-  );
+  final proven = await _provenTunnel(a, session, me, user);
+  if (proven) {
+    await _moveKey(
+      a,
+      from: _otherAddress(a.state.login, session.base, me.tunnel),
+      user: user.isEmpty ? userNameOf(subject) : user,
+    );
+  }
   final opened = a.state.copyWith(
     ssoAttempt: const SsoAttemptState(),
-    login: learned(a.state.login, session.base, me, at: nowS()),
+    login: learned(
+      a.state.login,
+      session.base,
+      me,
+      at: nowS(),
+      proven: proven,
+    ),
     // what the log-in page read of the gateway (its sign-in methods, the
     // kinds of account used last) stays; an account without a role has one
     session: a.state.session.copyWith(
@@ -339,12 +348,14 @@ IList<String> remembered(IList<String> recent, String gateway) {
 /// amendment 2026-12-27). Only a session teaches it, and only one on an
 /// address this broker is already known by: what a stranger's gateway
 /// claims never joins a broker's card. An entry of [LoginState.recent] that
-/// was this tunnel address goes: it is the same broker.
+/// was this tunnel address goes once it is [proven] to be the same broker: a
+/// gateway may name an address that is another's.
 LoginState learned(
   LoginState login,
   GatewayAddress base,
   GatewayIdentity me, {
   required int at,
+  required bool proven,
 }) {
   final field = login.gateway ?? '';
   final main = parseGateways(field).firstOrNull;
@@ -358,15 +369,52 @@ LoginState learned(
   final before = login.known[main.origin]?.tunnel;
   final tunnel =
       _tunnelOf(me.tunnel) ?? (before == base.origin ? before : null);
-  bool same(String? origin) => origin == tunnel && origin != main.origin;
+  bool same(String? origin) =>
+      proven && origin == tunnel && origin != main.origin;
   return login.copyWith(
     recent: login.recent
         .where((r) => !same(parseGateways(r).firstOrNull?.origin))
         .toIList(),
     known: login.known
         .removeWhere((origin, _) => same(origin))
-        .add(main.origin, KnownBroker(site: me.site, tunnel: tunnel, at: at)),
+        .add(
+          main.origin,
+          KnownBroker(
+            site: me.site,
+            tunnel: tunnel,
+            proven: proven && tunnel != null,
+            at: at,
+          ),
+        ),
   );
+}
+
+/// The tunnel's address that [me] names is this broker's for certain: proven
+/// before, or the session of the [user] typed (empty after a company
+/// sign-in), opened on the main gateway, is good there too.
+Future<bool> _provenTunnel(
+  Action a,
+  WyrmSession session,
+  GatewayIdentity me,
+  String user,
+) async {
+  final login = a.state.login;
+  final main = parseGateways(login.gateway ?? '').firstOrNull?.origin;
+  final before = main == null ? null : login.known[main];
+  final told = _tunnelOf(me.tunnel);
+  if (before != null &&
+      before.proven &&
+      before.tunnel == (told ?? session.base.origin)) {
+    return true;
+  }
+  final other = gatewayOf(told ?? '');
+  if (onWeb || other == null || session.base.origin != main) {
+    return false;
+  }
+  String name(String of) => userNameOf(of).toLowerCase();
+  return (user.isEmpty || name(user) == name(me.sub)) &&
+      (other.origin == main ||
+          await a.deps.login.isSameGateway(session, me, other));
 }
 
 /// The origin in [told], or null when it is no `https` address.

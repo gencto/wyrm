@@ -1072,6 +1072,17 @@ class FakeLogin implements WyrmLogin {
 
   /// The gateways [probe] was asked about, in order.
   final probed = <Uri>[];
+
+  /// The origins that know a session of this log-in too.
+  Set<String> same = {};
+
+  @override
+  Future<bool> isSameGateway(
+    WyrmSession session,
+    GatewayIdentity me,
+    GatewayAddress other, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async => same.contains(other.origin);
   List<Uri>? gateways;
   String? user;
   String? password;
