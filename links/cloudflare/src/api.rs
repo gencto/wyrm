@@ -1,11 +1,12 @@
 //! Cloudflare's client API v4 as far as this link uses it: tunnels, their routes, their
-//! connector's token, and the DNS record that leads a name into a tunnel.
+//! connector's token, the DNS record that leads a name into a tunnel, and the nodes of
+//! Cloudflare Mesh with the networks behind them.
 //!
 //! One HTTP/1.1 request per connection (`hyper` over `tokio-rustls` with ring), every
 //! request whole within the connection's timeout, answers at most [`MAX_BODY`]. The token
 //! goes in a header only; errors name the method and the path, never a header or a body.
 
-use crate::decode::{self, AnswerError, Connection, Record, Route, Tunnel};
+use crate::decode::{self, AnswerError, Connection, Network, Record, Route, Tunnel};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Method, StatusCode};
@@ -21,6 +22,16 @@ pub const MAX_BODY: usize = 2 * 1024 * 1024;
 /// Tunnels asked for per page, and pages read at most.
 const PAGE: usize = 100;
 const MAX_PAGES: usize = 10;
+
+wyrm_core::name_enum! {
+    /// What runs at the plant's end; the name is its path in the API.
+    pub enum Connector as "connector" {
+        /// `cloudflared`: public names lead to services of its host.
+        Tunnel => "cfd_tunnel",
+        /// The Cloudflare One Client as a node of Cloudflare Mesh.
+        Mesh => "warp_connector",
+    }
+}
 
 /// Why an API call failed.
 #[derive(Debug, thiserror::Error)]
@@ -164,8 +175,16 @@ impl Api {
         exchange(TokioIo::new(tls), req, what).await
     }
 
+    fn path(&self, of: Connector) -> String {
+        format!("/accounts/{}/{}", self.account, of.name())
+    }
+
     fn tunnels_path(&self) -> String {
-        format!("/accounts/{}/cfd_tunnel", self.account)
+        self.path(Connector::Tunnel)
+    }
+
+    fn networks_path(&self) -> String {
+        format!("/accounts/{}/teamnet/routes", self.account)
     }
 
     /// May the token read this account's tunnels.
@@ -175,8 +194,13 @@ impl Api {
         self.call(Method::GET, &path, None).await.map(drop)
     }
 
-    /// The account's tunnels that are not deleted (those of `name` only, when given).
-    pub async fn tunnels(&self, name: Option<&str>) -> Result<Vec<Tunnel>, ApiError> {
+    /// The account's tunnels or Mesh nodes that are not deleted (those of `name` only, when
+    /// given).
+    pub async fn tunnels(
+        &self,
+        of: Connector,
+        name: Option<&str>,
+    ) -> Result<Vec<Tunnel>, ApiError> {
         let mut all = Vec::new();
         for page in 1..=MAX_PAGES {
             let (size, page) = (PAGE.to_string(), page.to_string());
@@ -186,7 +210,7 @@ impl Api {
                 ("page", page.as_str()),
             ];
             q.extend(name.map(|n| ("name", n)));
-            let path = format!("{}?{}", self.tunnels_path(), query(&q));
+            let path = format!("{}?{}", self.path(of), query(&q));
             let v = self.call(Method::GET, &path, None).await?;
             let got = decode::tunnels(&v).map_err(|e| answer("the tunnels", e))?;
             let n = got.len();
@@ -202,16 +226,16 @@ impl Api {
         Ok(all)
     }
 
-    pub async fn tunnel(&self, id: &str) -> Result<Tunnel, ApiError> {
+    pub async fn tunnel(&self, of: Connector, id: &str) -> Result<Tunnel, ApiError> {
         let v = self
-            .call(Method::GET, &format!("{}/{id}", self.tunnels_path()), None)
+            .call(Method::GET, &format!("{}/{id}", self.path(of)), None)
             .await?;
         decode::tunnel(&v).map_err(|e| answer("the tunnel", e))
     }
 
     /// The open connections of the tunnel's connectors.
-    pub async fn connections(&self, id: &str) -> Result<Vec<Connection>, ApiError> {
-        let path = format!("{}/{id}/connections", self.tunnels_path());
+    pub async fn connections(&self, of: Connector, id: &str) -> Result<Vec<Connection>, ApiError> {
+        let path = format!("{}/{id}/connections", self.path(of));
         let v = self.call(Method::GET, &path, None).await?;
         decode::connections(&v).map_err(|e| answer("the tunnel's connections", e))
     }
@@ -221,14 +245,77 @@ impl Api {
         Ok(decode::routes(&self.call(Method::GET, &path, None).await?))
     }
 
-    /// The token `cloudflared` runs the tunnel with. A secret: whoever holds it can take
-    /// the tunnel's requests.
-    pub async fn connector_token(&self, id: &str) -> Result<String, ApiError> {
-        let path = format!("{}/{id}/token", self.tunnels_path());
+    /// The token the connector runs with. A secret: whoever holds it can take the tunnel's
+    /// requests, or the node's place in the Mesh.
+    pub async fn connector_token(&self, of: Connector, id: &str) -> Result<String, ApiError> {
+        let path = format!("{}/{id}/token", self.path(of));
         let v = self.call(Method::GET, &path, None).await?;
         decode::token(&v)
             .map(str::to_owned)
             .map_err(|e| answer("the connector's token", e))
+    }
+
+    /// The Mesh node called `name`, made when there is none, and whether it was made.
+    pub async fn mesh_node(&self, name: &str) -> Result<(Tunnel, bool), ApiError> {
+        let found = self.tunnels(Connector::Mesh, Some(name)).await?;
+        if let Some(t) = found.into_iter().next() {
+            return Ok((t, false));
+        }
+        let body = Some(decode::new_node(name));
+        let v = self
+            .call(Method::POST, &self.path(Connector::Mesh), body)
+            .await?;
+        let made = decode::tunnel(&v).map_err(|e| answer("the new Mesh node", e))?;
+        Ok((made, true))
+    }
+
+    /// The networks behind a Mesh node.
+    pub async fn networks(&self, node: &str) -> Result<Vec<Network>, ApiError> {
+        let q = query(&[
+            ("is_deleted", "false"),
+            ("tunnel_id", node),
+            ("per_page", "1000"),
+        ]);
+        let path = format!("{}?{q}", self.networks_path());
+        let v = self.call(Method::GET, &path, None).await?;
+        let mut all = decode::networks(&v).map_err(|e| answer("the networks", e))?;
+        // whatever the server made of the filter
+        all.retain(|n| n.tunnel_id == node);
+        Ok(all)
+    }
+
+    /// Lead `network` to a Mesh node; `false` when it does already. A network that leads
+    /// elsewhere is Cloudflare's to refuse: it knows the account's virtual networks.
+    pub async fn add_network(
+        &self,
+        node: &str,
+        network: &str,
+        comment: &str,
+    ) -> Result<bool, ApiError> {
+        if self
+            .networks(node)
+            .await?
+            .iter()
+            .any(|n| n.network == network)
+        {
+            return Ok(false);
+        }
+        let body = decode::new_network(network, node, comment);
+        self.call(Method::POST, &self.networks_path(), Some(body))
+            .await?;
+        Ok(true)
+    }
+
+    /// Lead `network` to this node no more; `false` when it does not. Networks of other
+    /// nodes stay.
+    pub async fn remove_network(&self, node: &str, network: &str) -> Result<bool, ApiError> {
+        let mut all = self.networks(node).await?;
+        all.retain(|n| n.network == network);
+        for n in &all {
+            let path = format!("{}/{}", self.networks_path(), percent_encode(&n.id));
+            self.call(Method::DELETE, &path, None).await?;
+        }
+        Ok(!all.is_empty())
     }
 
     async fn records(&self, zone: &str, hostname: &str) -> Result<Vec<Record>, ApiError> {
@@ -253,7 +340,7 @@ impl Api {
         service: &str,
     ) -> Result<Published, ApiError> {
         let records = self.records(zone, hostname).await?;
-        let found = self.tunnels(Some(name)).await?;
+        let found = self.tunnels(Connector::Tunnel, Some(name)).await?;
         let want = Route::new(hostname, service);
         let (tunnel, routed) = match found.into_iter().next() {
             Some(t) => {

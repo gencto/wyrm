@@ -1,17 +1,28 @@
-# Cloudflare Tunnel
+# Cloudflare Tunnel and Mesh
+
+Two ways to reach a plant without a public address and without an open port.
+The link `cloudflare` sets up both and shows their state as points.
+
+| | Tunnel (sections 1 to 5) | Mesh (section 6) |
+|---|---|---|
+| what for | the gateway on a public name | brokers with each other, people with a plant |
+| who gets in | anyone who passes Access | devices enrolled in your organisation |
+| needs a program at the client | no | yes, the Cloudflare One Client |
+| Cloudflare can read what passes | **yes** | no: WYRM's own TLS goes through it |
+| needs a domain | yes | none named in Cloudflare's documentation |
+
 
 Reach the gateway of a plant by a public name, without a public address and
 without an open port. `cloudflared` on the gateway's host connects out to
-Cloudflare; Cloudflare hands it the requests for the name. The link
-`cloudflare` sets this up and shows the state of the tunnels as points.
-Decisions and limits: [ADR 0080](adr/0080-gateway-behind-a-tunnel.md).
+Cloudflare; Cloudflare hands it the requests for the name. Decisions and
+limits: [ADR 0080](adr/0080-gateway-behind-a-tunnel.md).
 
 **Read this first.** TLS ends at Cloudflare: Cloudflare can read the
 passwords, session tokens and values that go through the tunnel. If that is
-not acceptable, use a VPN. The link and the gateway's side are tested against
+not acceptable, use Mesh (section 6) or a VPN. The link and the gateway's side are tested against
 simulators, not yet with a real account.
 
-You need a domain on Cloudflare and a host that can reach the internet on
+For the tunnel you need a domain on Cloudflare and a host that can reach the internet on
 port 7844 (UDP, or TCP).
 
 ## 1. Which clients work
@@ -155,14 +166,73 @@ notes and tickets. To replace it, refresh the token in the dashboard.
 was cut. It refuses a name that has another DNS record and a tunnel that has
 other routes, and changes neither.
 
-## 6. The tree
+## 6. Connect sites and people with Mesh
+
+Every host and laptop in a Cloudflare Mesh has an address of its own
+(`100.96.0.0/12`) and reaches the others by it, also behind NAT and 4G. The
+free plan takes 50 nodes and 50 people. Mesh is a beta of Cloudflare.
+Decisions and limits: [ADR 0081](adr/0081-brokers-over-cloudflare-mesh.md).
+
+**Before you start.** A node needs Debian 12+, Ubuntu 22.04+, RHEL 9+ or
+Fedora 43+ on amd64 or arm64, or a container; not an OpenWrt board image. Its
+client takes over the host's DNS and clashes with Tailscale, WireGuard or a
+DNS server on the same host. Everyone enrolled in your organisation reaches
+every node, so set a Gateway network policy when not all of them may.
+
+1. In the Cloudflare dashboard open *Networking ▸ Mesh* once and follow its
+   wizard. For an account that has Zero Trust already, check by hand that
+   devices get a unique address, that Cloudflare One traffic may reach
+   enrolled devices, that the proxy is on for TCP **and UDP**, and that
+   `100.96.0.0/12` goes through the client (split tunnels).
+2. Give the link's API token these rights besides Cloudflare Tunnel:
+   Account ▸ Cloudflare One Connectors ▸ Edit and Account ▸ Cloudflare One
+   Networks ▸ Edit.
+3. On the connection run *Create mesh node* with a name for each host. It
+   appears as a device. On the device run *Show connector token*.
+4. On the host install the package `cloudflare-mesh` from Cloudflare
+   ([steps](https://developers.cloudflare.com/mesh/guides/run-mesh-on-linux/)) and start it:
+
+   ```sh
+   sudo warp-cli --accept-tos connector new <token> && sudo warp-cli --accept-tos connect
+   ip -4 addr show CloudflareWARP     # the host's address in the Mesh
+   ```
+
+**Two brokers.** On the upper broker (say `100.96.0.7`) in `wyrmd.json5`:
+
+```json5
+tls_names: ["127.0.0.1", "localhost", "100.96.0.7"],   // and the names it had
+peers: { listen: "quic/0.0.0.0:7449", enroll: "quic/0.0.0.0:7450" },
+```
+
+On the lower one *Add Upstream Connection* with the URL
+`quic/100.96.0.7:7450`, as in [broker.md](broker.md), "Two brokers". Nothing
+else differs from a local network.
+
+**Studio** on a laptop with the Cloudflare One Client opens
+`https://100.96.0.7:8445`. With `gateway.tls: "site_ca"` the certificate takes
+the new address by itself within half a minute; with a certificate of your own
+it must name it. Search in the network does not find the broker there: type
+the address.
+
+**A network behind a node.** *Open route* on the node with a private IPv4
+network (`192.168.10.0/24`) or one address (`192.168.10.5`) lets everyone in the
+Mesh reach the devices of the plant. A PLC asks nobody for a password, so give
+the smallest network that does, and *Close route* when it is done. The node's
+host must forward (`net.ipv4.ip_forward = 1`), the plant's router needs a route
+for `100.96.0.0/12` to it unless the node is the router, and the network must be in
+the split tunnels of the clients. Two sites with the same network cannot both
+be led there.
+
+## 7. The tree
 
 ```
 downstream/<link>/
   <connection>              Add Connection   (one account)
     ▸ Publish gateway, ▸ List tunnels        (config)
-    <device>                Add Device       (one tunnel)
+    ▸ Create mesh node, ▸ List mesh nodes    (config)
+    <device>                Add Tunnel, or Add Mesh node
       ▸ Show connector token (config), ▸ Read routes (read)
+      ▸ Open route, ▸ Close route (config)   a Mesh node's
       ▸ Create points (config)   adds the folder `tunnel` with every point
       <point>               Add Point
 ```
@@ -174,7 +244,7 @@ downstream/<link>/
 | `api_url` | Cloudflare's | `https` only, or this host (the simulator) |
 | `timeout_ms` | 10000 | of one request |
 
-A device has `tunnel_id` and `ping_s` (60). A point has `field` and `poll_s`
+A tunnel has `tunnel_id`, a Mesh node `node_id`, and both `ping_s` (60). A point has `field` and `poll_s`
 (30, at least 10):
 
 | `field` | value |
@@ -183,8 +253,8 @@ A device has `tunnel_id` and `ping_s` (60). A point has `field` and `poll_s`
 | `connections` | open connections of the connector, 4 when healthy |
 | `locations` | the Cloudflare locations they end at |
 | `connected_since` | time in UTC, empty without a connection |
-| `origin_ip` | the public address `cloudflared` comes from |
-| `connector_version` | the version of `cloudflared` |
+| `origin_ip` | the public address `cloudflared` or the node comes from |
+| `connector_version` | the version of `cloudflared` or of the node's client |
 
 An alarm on `tunnel_status` ([alarm.md](alarm.md)) says when the way in is
 gone. A poll of a tunnel takes at most two requests, whatever its points: one
@@ -192,7 +262,7 @@ for the tunnel, one for its connections (`connections`, `locations`,
 `origin_ip`, `connector_version`); Cloudflare allows an API token 1200 requests
 in 5 minutes.
 
-## 7. When it does not work
+## 8. When it does not work
 
 | what you see | why |
 |---|---|
@@ -204,16 +274,19 @@ in 5 minutes.
 | `403` `setup_local_only` | make the first admin on the plant network |
 | Cloudflare's error 502 | `cloudflared` runs, and nothing listens on the port: is `gateway.tunnel` set |
 | Cloudflare's error 1033 | the tunnel has no connector: start `cloudflared` |
+| a Mesh node is `healthy` and its address does not answer | the settings of section 6 step 1, UDP in the proxy, or the host's firewall |
+| a peer over Mesh fails with a certificate error | the address is not in `tls_names` of the upper broker, or the account decrypts TLS (Gateway): exclude these addresses |
 | the connection's `HTTP 403` | the API token's rights, its account or zone |
 
 People's own addresses are in the audit (` via=tunnel` at the end) and in the
 log-in limit.
 
-## 8. End it
+## 9. End it
 
 Stop `cloudflared` or take `gateway.tunnel` out of `wyrmd.json5`: either
-closes the way in at once (the second with a restart). Then delete the DNS
-record, the tunnel and the API token in the dashboard. Removing the device or
+closes the tunnel at once (the second with a restart). A Mesh node ends with
+`sudo warp-cli registration delete` on its host. Then delete the DNS
+record, the tunnel or node and the API token in the dashboard. Removing the device or
 the link in WYRM changes nothing at Cloudflare.
 
 ## 9. Try it without an account

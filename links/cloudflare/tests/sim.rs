@@ -243,3 +243,103 @@ async fn a_revoked_token_fails_the_account() {
     wait("back", || state(&h, "acc").as_deref() == Some("connected")).await;
     h.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mesh_node_is_made_and_leads_to_its_networks() {
+    let sim = Sim::start("127.0.0.1:0").await.unwrap();
+    let h = start(&sim).await;
+    let make = |name: &str| invoke(&h, "acc", "create_mesh_node", map(&[("name", name.into())]));
+    let r = make("plant").await.unwrap();
+    assert_eq!(get(&r, "created"), &Value::Bool(true));
+    let Value::Str(id) = get(&r, "node_id").clone() else {
+        panic!("{r:?}")
+    };
+    // again: the same node
+    let r = make("plant").await.unwrap();
+    assert_eq!(
+        (get(&r, "created"), get(&r, "node_id")),
+        (&Value::Bool(false), &Value::Str(id.clone()))
+    );
+    make("edge").await.unwrap();
+    assert_eq!(sim.writes().len(), 2);
+    let (s, _) = make("Plant 1").await.unwrap_err();
+    assert_eq!(s, Status::InvalidParameter);
+
+    // both came in as devices; a node's state in the points of a tunnel
+    for d in ["acc/plant", "acc/edge"] {
+        wait(d, || state(&h, d).as_deref() == Some("connected")).await;
+    }
+    sim.run_connector(&id);
+    let t = invoke(&h, "acc/plant", "connector_token", map(&[])).await;
+    assert_eq!(
+        get(&t.unwrap(), "token"),
+        &Value::Str(format!("node-token-of-{id}"))
+    );
+    invoke(&h, "acc/plant", "create_points", map(&[]))
+        .await
+        .unwrap();
+    let last = |p: &str| h.ctx().last(&format!("acc/plant/tunnel/{p}")).map(|s| s.v);
+    wait("healthy", || last("tunnel_status") == Some(Value::UInt(2))).await;
+    wait("connections", || {
+        last("connections") == Some(Value::UInt(4))
+    })
+    .await;
+
+    // the plant's network behind it
+    let net = |n: &str| map(&[("network", n.into())]);
+    let r = invoke(&h, "acc/plant", "open_route", net("192.168.10.0/24")).await;
+    assert_eq!(get(&r.unwrap(), "created"), &Value::Bool(true));
+    let r = invoke(&h, "acc/plant", "open_route", net("192.168.10.0/24")).await;
+    assert_eq!(get(&r.unwrap(), "created"), &Value::Bool(false));
+    let want = vec![("192.168.10.0/24".to_owned(), id.clone())];
+    assert_eq!(sim.networks(), want);
+    let r = invoke(&h, "acc/plant", "read_routes", map(&[])).await;
+    let Value::Array(rows) = r.unwrap() else {
+        panic!("no list")
+    };
+    assert_eq!(get(&rows[0], "network"), &Value::from("192.168.10.0/24"));
+
+    // another node neither takes nor removes it, and a public network goes nowhere
+    let (_, m) = invoke(&h, "acc/edge", "open_route", net("192.168.10.0/24"))
+        .await
+        .unwrap_err();
+    assert!(m.contains("already have a route"), "{m}");
+    let (s, _) = invoke(&h, "acc/edge", "close_route", net("192.168.10.0/24"))
+        .await
+        .unwrap_err();
+    assert_eq!(s, Status::NotFound);
+    let (s, _) = invoke(&h, "acc/plant", "open_route", net("0.0.0.0/0"))
+        .await
+        .unwrap_err();
+    assert_eq!(s, Status::InvalidParameter);
+    assert_eq!(sim.networks(), want);
+    invoke(&h, "acc/plant", "close_route", net("192.168.10.0/24"))
+        .await
+        .unwrap();
+    assert!(sim.networks().is_empty());
+
+    let r = invoke(&h, "acc", "list_mesh_nodes", map(&[])).await;
+    assert!(matches!(&r, Ok(Value::Array(a)) if a.len() == 2), "{r:?}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_kept_before_there_were_kinds_is_a_tunnel() {
+    let sim = Sim::start("127.0.0.1:0").await.unwrap();
+    let old = map(&[("tunnel_id", "f70ff985-a4ef-4643-bbbc-4a0ed4fc8415".into())]);
+    let conn = map(&[
+        ("account_id", ACCOUNT.into()),
+        ("api_token", TOKEN.into()),
+        ("api_url", sim.url().into()),
+        ("devices", map(&[("old", old)])),
+    ]);
+    let h = H::start(Tree(map(&[("connections", map(&[("acc", conn)]))]))).await;
+    wait("asked as a tunnel", || {
+        let asked = sim.requests();
+        asked
+            .iter()
+            .any(|r| r.ends_with("/cfd_tunnel/f70ff985-a4ef-4643-bbbc-4a0ed4fc8415"))
+    })
+    .await;
+    h.stop().await;
+}

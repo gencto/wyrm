@@ -1,0 +1,41 @@
+# ADR 0081 — Brokers and people over Cloudflare Mesh
+
+**Status:** proposed · 2026-12-27, link `cloudflare` built 2026-12-27 (tested against a simulated API, never yet with a real account). Follows ADR 0080 (the tunnel) and ADR 0007/0015 (peer brokers over QUIC).
+
+## Context
+
+The owner asked for free network solutions of Cloudflare before more ways to publish data. The tunnel of ADR 0080 leads one public name to one gateway, needs a domain, and lets Cloudflare read what passes. It does not connect brokers: an upstream site still needs an address that the plant can reach.
+
+[Cloudflare Mesh](https://developers.cloudflare.com/mesh/) (the former WARP Connector) is a private network through Cloudflare: each node and each person's device gets an address of its own (`100.96.0.0/12` by default), and any of them can open TCP, UDP and ICMP to any other. Everyone connects **out**, so NAT and 4G are no obstacle. A node can also lead to the network behind it. The free plan takes 50 nodes and 50 people.
+
+What passes is our own TLS: brokers speak QUIC with mTLS, Studio and the other clients TLS with the site's CA pinned. Cloudflare sees who talks to whom and how much, not what.
+
+## Decision
+
+1. **Mesh is a network, not a transport of WYRM.** Nothing in the broker knows of it. A peer or gateway is reached at its Mesh address as at any other, with the same certificates and the same rules. `tls_names` names the address, and `gateway.tls: "site_ca"` takes it up by itself.
+2. **The link `cloudflare` keeps the account's side.** A second device kind, `mesh_node`, beside `tunnel` (the first kind, so devices kept before need no change), with the same points. Actions:
+   - connection: `create_mesh_node {name}`, `list_mesh_nodes`;
+   - node: `connector_token`, `read_routes`, `open_route {network, comment}`, `close_route {network}`.
+3. **A route is a private IPv4 network only**, at most a /8 inside the three private blocks. A public one or `0.0.0.0/0` would pull the traffic of everyone in the Mesh to this plant. A network that leads elsewhere is not taken over: Cloudflare refuses it, and a node's `close_route` touches its own routes only.
+4. **The link does not run or configure Cloudflare's client.** The person starts it with the token, as `cloudflared` in ADR 0080. It needs root and takes over routes and DNS of its host; a link process has neither the rights nor the business.
+5. **The link does not change settings of the account** (enrolment, device profile, proxy). They hold for everyone in the organisation. The dashboard's own wizard sets them; the guide says which.
+
+## Rejected
+
+- **Zenoh through `cloudflared`.** Its private networks are opened from a person's device towards the site, never from the site, and each side would need the client anyway.
+- **An own relay (rendezvous, TURN) for brokers.** A service to run and pay for, for what Mesh gives.
+- **A Mesh address as a point.** Cloudflare's API tells it to a person's log-in, not to an API token. The guide says where the host shows it.
+
+## Consequences
+
+- Everyone enrolled in the organisation reaches every node and every network behind it, unless a Gateway network policy says otherwise. Our own ports still ask for a certificate or a log-in; a PLC behind a route asks for nothing.
+- Without Cloudflare the sites do not reach each other. Each broker goes on alone, as with any broken peer link.
+- All traffic goes through Cloudflare, also between two hosts of one room. Hosts of one network use their local addresses.
+- Nodes run on Debian, Ubuntu, RHEL and Fedora (amd64, arm64) or as a container. Our OpenWrt board images and armv7 cannot be one; another host of the plant can, with a route.
+- Mesh is a beta of Cloudflare.
+- Threats: T18 in `docs/security/threats.md`.
+
+## Open
+
+- A run on a real account: two brokers over 4G, what QUIC does under Mesh's MTU of 1280 (its first packets are at most 1228 bytes with headers), and the delay.
+- Access to one device for a limited time, closed by itself.

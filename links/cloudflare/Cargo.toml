@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-cloudflare"
-description = "WYRM Cloudflare Tunnel connector on the driver framework (ADR 0004, 0080)"
+description = "WYRM Cloudflare Tunnel and Mesh connector on the driver framework (ADR 0004, 0080, 0081)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -50,7 +50,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
 name = "cloudflare"
-description = "Cloudflare Tunnel: publish the gateway without a public address, tunnel state as points"
+description = "Cloudflare Tunnel and Mesh: the gateway on a public name, sites connected without a public address, state as points"
 bin = "wyrm-link-cloudflare"
 features = ["process"]
 
