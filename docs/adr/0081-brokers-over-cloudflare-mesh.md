@@ -37,7 +37,7 @@ What passes is our own TLS: brokers speak QUIC with mTLS, Studio and the other c
 
 ## Open
 
-- Traffic over a real Mesh (the API side was run on a real account on 2026-12-27, `links/cloudflare/tests/live.rs`: tunnel, name, node, routes, an access that closed by itself after 5 minutes): two brokers over 4G.
+- Two sites behind two mobile networks, and days instead of minutes: one node was at home in what follows.
 
 ## Tried on 2026-12-28
 
@@ -48,6 +48,19 @@ Two `wyrmd` of one build, each in the network of a `cloudflare/mesh` container: 
 - 1000 points at 1 Hz read from above for 11 s: every point gave the same count, none missing.
 - `wyr bench list` of a small node of the lower site: p50 45 ms, p95 133 ms, p99 209 ms (100 times).
 - The lower node taken off the Mesh for 16 s: values stopped above, the lower broker ran on, and they were back 4 s after the node was.
+
+Then the Mac moved to a phone's 4G, the Pi stayed at home with no port open. The Mesh and the peer connection came back by themselves. A client on the Mac used the gateway on the Pi over the Mesh, so a value of the lower site went Mac → Pi → Mac:
+
+| | home Wi-Fi | 4G |
+|---|---|---|
+| `ping` to the Pi, average | 31–37 ms | 183–374 ms |
+| new TLS connection and `/api/info`, p50 / max | 410 / 431 ms | 934 / 989 ms |
+| `meta` of the upper site | 81 / 117 ms | 171 / 228 ms |
+| `meta` of the lower site | 170 / 351 ms | 361 / 526 ms |
+| `set` on the lower site | 168 / 285 ms | 396 / 523 ms |
+| age of a value, p50 / p95 / max | 0.19 / 0.37 / 0.42 s | 0.37 / 0.65 / 0.90 s |
+
+1000 points at 1 Hz for 25 s came whole in both: every point 25–26 times at home and 26–27 on 4G, the longest silence 0.9 s.
 
 ## Amendment 2026-12-27 — access for a limited time
 
