@@ -1,6 +1,6 @@
-// Find on this network end to end (the macOS app, ADR 0050 §2): a wyrmd
-// whose gateway listens off loopback with TLS announces `_wyrm._tcp`; the
-// log-in page finds it, shows its CA code and pins it.
+// The brokers found on this network, end to end (the macOS app, ADR 0050
+// §2): a wyrmd whose gateway listens off loopback with TLS announces
+// `_wyrm._tcp`; the log-in page finds it, shows its CA code and pins it.
 //
 //   cd studio/app && flutter test integration_test/discover_test.dart \
 //     -d macos --dart-define=WYRM_DISCOVER_SITE=lab
@@ -66,7 +66,12 @@ void main() {
     await runEnv(await Environment.dev());
     await settle(tester, 2500);
 
-    await tester.tap(find.text('Find on this network'));
+    // The page opens on the list of brokers, which looks around by itself;
+    // a broker used before stands in its place.
+    final change = find.text('Change');
+    if (change.evaluate().isNotEmpty) {
+      await tester.tap(change.first);
+    }
     await settle(tester, 9500);
     await shot(tester, '19_discover_after_browse');
     if (find.text(site).evaluate().isEmpty && probe.isNotEmpty) {
@@ -102,10 +107,10 @@ void main() {
       await shot(tester, '22_discover_trusted');
     }
     expect(find.textContaining('pinned on this computer'), findsWidgets);
-    // The probe of the log-in page goes through the pin too: the status
-    // line keeps `picked from this network`, not `No answer from`.
+    // The probe of the log-in page goes through the pin too: the broker's
+    // card says it answered.
     await settle(tester, 2000);
-    expect(find.textContaining('picked from this network'), findsOneWidget);
-    expect(find.textContaining('No answer from'), findsNothing);
+    expect(find.textContaining('answered in'), findsOneWidget);
+    expect(find.textContaining('no answer'), findsNothing);
   }, skip: site.isEmpty);
 }

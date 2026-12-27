@@ -368,6 +368,25 @@ void main() {
       ]);
     });
 
+    test('identity: the address of the gateway behind a tunnel', () {
+      VMap me(Map<String, Value> more) => VMap({
+        'sub': const VStr('olena'),
+        'roles': VArray([const VStr('operator')]),
+        'grants': VArray([]),
+        'max': const VStr('write'),
+        'exp': const VInt(1000),
+        'site': const VStr('plant'),
+        ...more,
+      });
+      expect(GatewayIdentity.fromValue(me({})).tunnel, isNull);
+      expect(
+        GatewayIdentity.fromValue(
+          me({'tunnel': const VStr('https://plant.example.com')}),
+        ).tunnel,
+        'https://plant.example.com',
+      );
+    });
+
     test('identity: levels by name (the gateway) or by code', () {
       final me = GatewayIdentity.fromValue(
         VMap({

@@ -17,16 +17,17 @@ final class SsoButtonVm extends Equatable {
   const SsoButtonVm({
     required this.id,
     required this.label,
-    required this.icon,
+    this.icon,
     this.down = false,
     this.busy = false,
-    this.tall = false,
     this.note,
   });
 
   final String id;
   final String label;
-  final AppIcon icon;
+
+  /// The provider's mark; null for none.
+  final AppIcon? icon;
 
   /// The gateway cannot reach this provider: the button is drawn off.
   final bool down;
@@ -34,19 +35,16 @@ final class SsoButtonVm extends Equatable {
   /// The sign-in is starting.
   final bool busy;
 
-  /// 56 high: the only way in (board `SignInSsoOnly`).
-  final bool tall;
-
   /// The coral line under the button (`plant cannot reach …`).
   final String? note;
 
   @override
-  List<Object?> get props => [id, label, icon, down, busy, tall, note];
+  List<Object?> get props => [id, label, icon, down, busy, note];
 }
 
 /// The company sign-in button of boards `SignIn`, `SignInSsoOnly` and
 /// `SignInIdpDown`: a light surface (`text1`) with the provider's mark and
-/// the label 15/600 in `ground0`, 50 high (56 when [SsoButtonVm.tall]),
+/// the label 15/600 in `ground0`, as high as a field,
 /// radius 10. Off ([SsoButtonVm.down], or no [onPressed]): transparent,
 /// bordered `line1`, the ink `text4`. The note sits under it in `badText`.
 class SsoButton extends StatelessWidget {
@@ -75,7 +73,7 @@ class SsoButton extends StatelessWidget {
         child: InkWell(
           onTap: off || vm.busy ? null : onPressed,
           child: SizedBox(
-            height: vm.tall ? AppSizes.ssoButtonTall : AppSizes.tallButton,
+            height: AppSizes.fieldButton,
             child: Padding(
               padding: Insets.button,
               child: Row(
@@ -84,8 +82,8 @@ class SsoButton extends StatelessWidget {
                 children: [
                   if (vm.busy)
                     ArcSpinner(color: ink)
-                  else
-                    AppIconView(vm.icon, size: IconSizes.lg, color: ink),
+                  else if (vm.icon case final icon?)
+                    AppIconView(icon, size: IconSizes.lg, color: ink),
                   Flexible(
                     child: Text(
                       vm.label,

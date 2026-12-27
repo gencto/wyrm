@@ -500,6 +500,16 @@ abstract class GatewayIdentity with _$GatewayIdentity {
     /// The project this session is cut to (ADR 0078); null for every other
     /// session.
     ViewerScope? viewer,
+
+    /// `https://<name>` of this gateway behind Cloudflare Tunnel (ADR 0080):
+    /// the same gateway at a second address. Told to a person's session
+    /// only; null without a tunnel and from an older gateway.
+    String? tunnel,
+
+    /// The code of the CA of this gateway's certificate, told with [tunnel]:
+    /// through the tunnel no client sees that certificate. Null from a
+    /// gateway without TLS and from an older one.
+    String? caFp,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -536,6 +546,8 @@ abstract class GatewayIdentity with _$GatewayIdentity {
               'GatewayIdentity.viewer',
             )
           : null,
+      tunnel: m.strOrNull('tunnel'),
+      caFp: m.strOrNull('ca_fp'),
     );
   }
 }

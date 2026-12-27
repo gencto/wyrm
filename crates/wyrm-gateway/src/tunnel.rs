@@ -83,6 +83,11 @@ pub struct AccessConfig {
 }
 
 impl TunnelConfig {
+    /// The origin a browser or Studio reaches this gateway at from the internet.
+    pub fn origin(&self) -> String {
+        format!("https://{}", self.hostname)
+    }
+
     /// What the gateway refuses to open with.
     pub fn validate(&self) -> Result<(), Error> {
         let bad = |m: String| Err(Error::Config(format!("tunnel: {m}")));

@@ -12,9 +12,8 @@ import '../theme/typography.dart';
 /// accounts, side by side in equal parts. Its items are data: the gateway
 /// names its directories, and the page words the local one.
 ///
-/// A track `ground2` bordered `line1`, radius 10, padding 3; a kind 34
-/// high, radius 8, 13 — the chosen one on `line2` in `text1` 600, the
-/// others in `text4`.
+/// A track `ground2` bordered `line2`, radius 10, padding 4; a kind 44
+/// high, radius 8, 13 in `text2` — the chosen one in ember on `emberTint`.
 class KindSwitchFormField extends StatelessWidget {
   const KindSwitchFormField({required this.vm, super.key});
 
@@ -29,7 +28,7 @@ class KindSwitchFormField extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.ground2,
         borderRadius: Radii.card,
-        border: .all(color: c.line1),
+        border: .all(color: c.line2),
       ),
       child: Row(
         spacing: AppSpacing.kinds,
@@ -67,9 +66,12 @@ class _Kind extends StatelessWidget {
       selected: selected,
       enabled: onTap != null,
       child: Material(
-        color: selected ? c.line2 : Colors.transparent,
+        color: selected ? c.emberTint : Colors.transparent,
         clipBehavior: .antiAlias,
-        shape: const RoundedRectangleBorder(borderRadius: Radii.control),
+        shape: RoundedRectangleBorder(
+          borderRadius: Radii.control,
+          side: selected ? BorderSide(color: c.emberLine) : .none,
+        ),
         child: InkWell(
           onTap: selected ? null : onTap,
           child: Container(
@@ -83,8 +85,7 @@ class _Kind extends StatelessWidget {
               style: TextStyle(
                 fontFamily: AppFonts.sans,
                 fontSize: FontSizes.md,
-                fontWeight: selected ? .w600 : .w400,
-                color: selected ? c.text1 : c.text4,
+                color: selected ? c.emberSoft : c.text2,
               ),
             ),
           ),

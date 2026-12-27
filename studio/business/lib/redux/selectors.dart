@@ -58,6 +58,7 @@ import 'package:models/install_step.dart';
 import 'package:models/install_target.dart';
 import 'package:models/json_value.dart';
 import 'package:models/key_kind.dart';
+import 'package:models/known_broker.dart';
 import 'package:models/known_link.dart';
 import 'package:models/library_off.dart';
 import 'package:models/link_direction.dart';
@@ -71,6 +72,7 @@ import 'package:models/links_tab.dart';
 import 'package:models/live_set.dart';
 import 'package:models/live_value.dart';
 import 'package:models/lock_error.dart';
+import 'package:models/log_in_step.dart';
 import 'package:models/log_level.dart';
 import 'package:models/log_line.dart';
 import 'package:models/log_read_error.dart';
@@ -180,6 +182,7 @@ import '../common/memo.dart';
 import '../wyrm/approval.dart';
 import '../wyrm/assistant_view.dart';
 import '../wyrm/backup_plan.dart';
+import '../wyrm/broker_addresses.dart';
 import '../wyrm/catalog.dart';
 import '../wyrm/context_keys.dart';
 import '../wyrm/decode/agent_params.dart';
@@ -2179,35 +2182,26 @@ extension type SelectLogin(AppState _state) {
   IMap<String, String> get gatewayLabels => labelGateways(
     _state.login.recent,
     _state.login.gateway ?? defaultGateway,
+    known: known,
   );
 
   /// The gateway field as a main and a standby (ADR 0036).
   GatewayField get field => GatewayField.of(_state.login.gateway);
 
-  /// The field's main gateway as its chip and the status line name it
-  /// (`gatewayLabel`); what is typed while it is not a URL.
-  String get fieldLabel {
-    final f = field;
-    final uri = f.mainUri;
-    return uri == null ? f.main : gatewayLabels[uri.origin] ?? shortHost(uri);
-  }
+  /// The broker in the field, as its text names it.
+  String get _picked => gateway ?? defaultGateway;
 
-  /// The last probe of the field's main gateway, in milliseconds; null
-  /// before one, -1 without an answer.
-  int? get fieldProbe => switch (field.mainUri) {
-    final u? => _state.login.probes[u.origin],
-    null => null,
-  };
+  /// Its addresses, the most preferred first.
+  List<GatewayAddress> get _addresses => brokerAddresses(_picked, known);
 
-  /// The field's gateway did not answer: the log-in or its probe.
-  bool get down =>
-      _state.login.failure == LoginFailure.unreachable || fieldProbe == -1;
-
-  /// Cloudflare Access hides the field's main gateway.
-  bool get _mainAsked => switch (field.mainUri) {
-    final u? => accessAsks.containsKey(u.origin),
-    null => false,
-  };
+  BrokerLine _line(String text) => brokerLineOf(
+    text,
+    known: known,
+    labels: gatewayLabels,
+    probes: probes,
+    asks: accessAsks,
+    keyed: _state.device.keyed,
+  );
 
   /// Signed in, no offer of a device key waits, the welcome's preload is
   /// over.
@@ -2219,42 +2213,56 @@ extension type SelectLogin(AppState _state) {
   /// The user of the form, as typed.
   String get formUser => (_state.login.user ?? '').trim();
 
-  /// The field's gateway as its dot shows it.
-  FieldState get fieldState => SelectDiscovery(_state).pendingRow != null
-      ? FieldState.trustPending
-      : _mainAsked
-      ? FieldState.accessAsked
-      : down
-      ? FieldState.down
-      : fieldProbe == null
-      ? FieldState.unknown
-      : FieldState.answered;
+  /// The broker in the field, as its card shows it.
+  BrokerLine get broker => _line(_picked);
 
-  /// The status line under the field; null for none.
-  FieldNote? get fieldNote {
-    if (_mainAsked) {
-      // the card under the field says it
-      return null;
-    }
-    final picked = SelectDiscovery(_state).pickedInField;
-    final ms = fieldProbe;
-    return switch ((picked, down, ms)) {
-      (final p?, false, _) => FieldPicked(
-        p.site,
-        withStandby: p.standby != null,
-      ),
-      (_, true, _) => FieldNoAnswer(fieldLabel),
-      (_, false, null) => field.main.isEmpty ? const FieldEmpty() : null,
-      (_, false, final ms?) => FieldAnswered(fieldLabel, ms),
-    };
+  /// The name of the broker in the field: the site it was found as, else
+  /// its label.
+  String get brokerName =>
+      SelectDiscovery(_state).pickedInField?.site ?? broker.label;
+
+  /// What its card says of it: the CA of a found one waits for the check, a
+  /// log-in found nobody, or what the probes said.
+  BrokerReach get brokerReach => SelectDiscovery(_state).pendingRow != null
+      ? BrokerReach.trustPending
+      : failure == LoginFailure.unreachable &&
+            broker.reach != BrokerReach.accessAsked
+      ? BrokerReach.down
+      : broker.reach;
+
+  /// No address of the broker in the field answered: the log-in or the last
+  /// probe.
+  bool get noAnswer {
+    final found = _fieldProbes;
+    return failure == LoginFailure.unreachable ||
+        (found.isNotEmpty && found.every((ms) => ms == -1));
   }
 
-  /// The key here can be tried: the gateway answers and a key is there.
-  bool get keyReady => !down && _state.device.keyId != null;
+  /// The last probes of the broker's addresses, the most preferred first;
+  /// null for one not probed yet.
+  List<int?> get _fieldProbes => [
+    for (final g in _addresses) probes[g.origin],
+  ];
 
-  /// The site of the unlock form's TLS line: the key's site for an
-  /// `https` gateway; null for a plain one.
-  String? get keyTlsSite => field.https ? keySite : null;
+  /// The addresses of the broker in the field, each with why it is silent.
+  List<SilentAddress> get silent =>
+      silentAddressesOf(_picked, known: known, faults: faults);
+
+  /// The step of the page (docs/design/specs/login.md §3): the list until a
+  /// broker is picked, the way while something stands before it or its
+  /// answer is awaited, then the ways to log in.
+  LogInStep get pageStep => choosing
+      ? LogInStep.broker
+      : SelectDiscovery(_state).pendingRow != null ||
+            accessBlocks ||
+            noAnswer ||
+            !_fieldProbes.any((ms) => ms != null && ms >= 0)
+      ? LogInStep.way
+      : LogInStep.signIn;
+
+  /// The key here can be tried: a gateway of the broker answers and a key
+  /// is there.
+  bool get keyReady => !noAnswer && _state.device.keyId != null;
 
   /// The site a device key here is for: the key's own, else the field's
   /// gateway by its short name.
@@ -2263,34 +2271,11 @@ extension type SelectLogin(AppState _state) {
     return _state.device.keySite ?? (uri == null ? field.main : shortHost(uri));
   }
 
-  /// The recent gateways as their chips show them.
-  List<RecentGateway> get recentGateways => recentGatewaysOf(
-    _state.login.recent,
-    gatewayLabels,
-    _state.login.probes,
-    _state.login.gateway ?? defaultGateway,
-  );
-
-  /// What the footer's TLS line says of the field's gateway; null for a
-  /// plain one.
-  TlsLine? get tlsLine {
-    final uri = field.mainUri;
-    final pending = SelectDiscovery(_state).pendingRow;
-    final pin = uri == null ? null : _state.discovery.pins[uri.origin];
-    final short = uri == null ? field.main : shortHost(uri);
-    final site = _state.site;
-    final ours =
-        site.gateway != null &&
-        site.name != null &&
-        site.gateway!.origin == uri?.origin;
-    final https = uri?.isScheme('https') ?? false;
-    return switch ((pending, pin, https)) {
-      (final p?, _, _) => TlsNotTrusted(p.site),
-      (null, final p?, _) => TlsPinned(p.site.isEmpty ? short : p.site),
-      (null, null, true) => TlsCertificate(ours ? site.name! : short),
-      (null, null, false) => null,
-    };
-  }
+  /// The person's own brokers, the last used first.
+  List<BrokerLine> get brokers => [
+    for (final r in recent)
+      if (parseGateways(r).isNotEmpty) _line(r),
+  ];
 
   /// Returns refusal
   RefusalFacts? get refusal => _state.login.refusal;
@@ -2307,7 +2292,7 @@ extension type SelectLogin(AppState _state) {
   /// The gateway of the field that Cloudflare Access hides, and what Access
   /// waits for (ADR 0080); the first when both ask, null for none.
   AccessAsked? get accessAsked {
-    for (final g in parseGateways(_state.login.gateway ?? defaultGateway)) {
+    for (final g in _addresses) {
       if (accessAsks[g.origin] case final ask?) {
         return AccessAsked(origin: g.origin, host: g.uri.host, ask: ask);
       }
@@ -2317,7 +2302,16 @@ extension type SelectLogin(AppState _state) {
 
   /// Access hides the field's gateway and nothing else of it answers: no
   /// key and no password reaches it before the token does.
-  bool get accessBlocks => accessAsked != null && down;
+  bool get accessBlocks => accessAsked != null && noAnswer;
+
+  /// The page shows the list of brokers.
+  bool get choosing => _state.login.choosing;
+
+  /// What log-ins taught of the brokers, by the origin of the main gateway
+  IMap<String, KnownBroker> get known => _state.login.known;
+
+  /// Why a gateway did not answer its last probe, by origin
+  IMap<String, AnswerFault> get faults => _state.login.faults;
 }
 
 extension type SelectSession(AppState _state) {
@@ -3833,19 +3827,15 @@ extension type SelectDevice(AppState _state) {
     return after && d.available;
   }
 
-  /// The footer names the key (`Key in … · added …`), not the TLS line:
-  /// a key that still stands.
-  bool get keyShown =>
-      _state.device.keyId != null &&
-      _state.device.stage != UnlockStage.changed &&
-      _state.device.stage != UnlockStage.signedOut;
-
   /// When the key last unlocked; null for none (a password log-in).
   DateTime? get lastUsedAt =>
       _state.device.keyId == null ? null : momentOf(_state.device.lastUsed);
 
   /// Returns keyMethod
   String? get keyMethod => _state.device.keyMethod;
+
+  /// The brokers this computer holds a key for, by origin
+  ISet<String> get keyed => _state.device.keyed;
 }
 
 extension type SelectDiscovery(AppState _state) {
@@ -3924,13 +3914,12 @@ extension type SelectDiscovery(AppState _state) {
     null => '',
   };
 
-  /// The found rows at [now], usable first, then by site.
-  List<FoundRow> rowsAt(DateTime now) => foundRowsAt(
+  /// The brokers found that are not in the person's list, usable first, then
+  /// by site.
+  List<FoundRow> get rows => foundRowsOf(
     _state.discovery.found.values,
     recent: _state.login.recent,
-    pins: _state.discovery.pins,
-    picked: _state.discovery.picked,
-    now: now,
+    known: _state.login.known,
   );
 
   /// The range *Probe a range* uses: what was typed, else the /24 around

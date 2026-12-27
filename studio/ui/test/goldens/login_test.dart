@@ -52,6 +52,18 @@ void main() {
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('$name.png'));
   }
 
+  testWidgets(
+    'login, the brokers',
+    (t) => shoot(t, 'login_broker', login(stage: 'broker')),
+  );
+  testWidgets(
+    'login, the broker is asked',
+    (t) => shoot(t, 'login_checking', login(stage: 'checking')),
+  );
+  testWidgets(
+    'login behind Cloudflare Access',
+    (t) => shoot(t, 'login_access', login(stage: 'access')),
+  );
   testWidgets('login idle', (t) => shoot(t, 'login_idle', login()));
   testWidgets(
     'login signing at step 2',

@@ -1071,6 +1071,17 @@ async fn me(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
     // read from the directory on the way), never to an MCP token
     if p.is_person() {
         st.gw.my_attrs(&p.name).await.insert_into(&mut doc);
+        // the gateway's address from the internet (ADR 0080, amendment 2026-12-27): only
+        // somebody it knows learns that the two addresses are one gateway
+        if let Some(origin) = st.gw.tunnel_origin() {
+            doc.insert("tunnel".to_owned(), Value::Str(origin));
+            // what a client compares with the CA it pinned for the main address: a gateway
+            // that only passes a session on has another one
+            if let Some(ca) = st.gw.presented_ca() {
+                let code = crate::devices::ca_fingerprint(ca);
+                doc.insert("ca_fp".to_owned(), Value::Str(code));
+            }
+        }
     }
     Ok(cbor(StatusCode::OK, &Value::Map(doc)))
 }

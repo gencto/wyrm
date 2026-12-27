@@ -133,7 +133,6 @@ void main() {
     UnlockForm form, {
     FallbackWhy? fallback,
     String user = 'olena.k',
-    String host = 'plant.corp.example:8446',
   }) => UnlockData(
     form: form,
     fallback: fallback,
@@ -142,15 +141,8 @@ void main() {
     site: 'plant',
     user: user,
     role: 'engineer',
-    host: host,
-    withStandby: false,
-    down: false,
     passwordEveryDays: 30,
-    keyShown: true,
-    keyAdded: DateTime(2026, 12, 3),
-    // told as an age: a fixed date would change the frame with the clock
-    lastUsed: DateTime.now().subtract(const Duration(hours: 2, minutes: 5)),
-    version: '1.0',
+    lastUsed: PastDay(DateTime(2026, 12, 7, 8, 12), daysAgo: 0),
     via: 'Microsoft Entra ID',
     sso: const SsoMethodData(
       id: 'entra',
@@ -175,10 +167,17 @@ void main() {
         t,
         'unlock_welcome_long',
         signIn(
+          broker: const BrokerData(
+            text: 'https://wyrm-gateway-02.plant-kyiv.operations.corp.example:8446',
+            name: 'plant',
+            host: 'wyrm-gateway-02.plant-kyiv.operations.corp.example:8446',
+            way: BrokerWay.other,
+            state: BrokerState.answered,
+            ms: 12,
+          ),
           unlock: oidc(
             UnlockForm.unlock,
             user: 'oleksandra.kovalenko-shevchenko@operations.corp.example',
-            host: 'wyrm-gateway-02.plant-kyiv.operations.corp.example:8446',
           ),
         ),
       );
@@ -236,11 +235,7 @@ void main() {
           site: 'plant',
           user: 'olena.k',
           role: 'engineer',
-          host: 'plant.corp.example:8446',
-          withStandby: false,
-          down: false,
           passwordEveryDays: 7,
-          version: '1.0',
           via: 'Microsoft Entra ID',
           sso: SsoMethodData(
             id: 'entra',

@@ -20,7 +20,7 @@ import 'support/log_in_app.dart';
 /// leave for Studio are in `sign_in_flow_test.dart`, with the router.
 ///
 /// Before a log-in the page names the gateway by its host (`plant:8446`),
-/// as its status line does.
+/// as its broker card does.
 void main() {
   setUpAll(loadFonts);
 
@@ -92,22 +92,16 @@ void main() {
     final app = appWith(const [oidc, ldap]);
     await app.pumpLogIn(t);
 
-    expect(find.text('Continue with Microsoft Entra ID'), findsOneWidget);
+    expect(find.text('Sign in with Microsoft Entra ID'), findsOneWidget);
     expect(find.text('or with a password'), findsOneWidget);
     expect(find.text('CORP user'), findsOneWidget);
-    expect(
-      find.textContaining(
-        'sign-in: Microsoft Entra ID, CORP directory, local administrators',
-      ),
-      findsOneWidget,
-    );
     expect(t.widget<LogInButton>(find.byType(LogInButton)).outlined, isTrue);
 
     await press(t, app, find.text('Local administrator'));
     expect(app.store.state.login.method, localMethod);
-    expect(find.text('Local user'), findsOneWidget);
+    expect(find.text('User'), findsOneWidget);
 
-    await press(t, app, find.text('CORP directory'));
+    await press(t, app, find.text('CORP'));
     expect(app.store.state.login.method, 'corp');
 
     // The directory did not answer: the notice, and the password was
@@ -154,12 +148,12 @@ void main() {
     final app = appWith(const [oidc]);
     await app.pumpLogIn(t);
 
-    expect(t.widget<SsoButton>(find.byType(SsoButton)).vm.tall, isTrue);
+    expect(find.byType(SsoButton), findsOneWidget);
     expect(find.byType(LogInButton), findsNothing);
 
     await press(t, app, find.text('Local administrator account'));
     expect(find.byType(LogInButton), findsOneWidget);
-    expect(find.text('Local user'), findsOneWidget);
+    expect(find.text('User'), findsOneWidget);
     expect(find.text('Local administrator account'), findsNothing);
     expect(t.widget<LogInButton>(find.byType(LogInButton)).outlined, isFalse);
   });

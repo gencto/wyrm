@@ -156,7 +156,7 @@ One PR each, in this order: Links (§7.2) → Add a link (§7.3) → Explorer (�
 ## 5. Connection layer
 
 ### 5.1 Login and session
-`LogInAction` (waiting; not blocking since the log-in page shows its own progress, `studio/docs/design/specs/login.md` §3.6–3.7):
+`LogInAction` (waiting; not blocking since the log-in page shows its own progress, `studio/docs/design/specs/login.md` §3.3):
 0. A timed `GET /api/me` of each gateway until one answers (`WyrmLogin.probe`); none answers → `login.failure` = `unreachable` with the reason. `login.step` follows the page's three steps (0 reaching, 1 checking, 2 reading); a refused password → `login.failure` = `wrong`. Both are thrown as `StudioException`s without a dialog (`withDialog(false)`: a line in Problems, no toast): the page shows them inline. An empty or malformed field is the form's to say under the field; `LogInAction` dispatched without that changes nothing.
 1. `WyrmGateway.login(Uri.parse(gateway), user: user, password: password)`; for several gateways (standby, ADR 0036) `WyrmGateway.loginAny([...])`.
 2. `gw.me()` → `site`, `role` into `SiteState` (`SetGatewayAction` and the fields of phase 2).

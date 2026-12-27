@@ -2,7 +2,9 @@ import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
 import 'package:storage/storage.dart';
 
+import '../../../wyrm/broker_addresses.dart';
 import '../../../wyrm/device_keys.dart';
+import '../../../wyrm/session.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 
@@ -39,7 +41,7 @@ class LoadDeviceAction extends Action with WaitingAction {
       return state.copyWith(device: d.copyWith(stage: UnlockStage.none));
     }
     final record = await records.read(account.origin, account.user);
-    final info = await deps.login.info(account.gateway);
+    final info = await deps.login.info(await _asked(account.gateway));
     final policy = info == null ? d.policy : info.devices;
     d = d.copyWith(
       keyId: record.alias,
@@ -96,6 +98,18 @@ class LoadDeviceAction extends Action with WaitingAction {
       );
     }
     return state.copyWith(device: d.copyWith(stage: UnlockStage.none));
+  }
+
+  /// The address to ask: the main gateway, or the best one that answers for
+  /// a broker with several.
+  Future<GatewayAddress> _asked(GatewayAddress main) async {
+    final addresses = brokerAddresses(login.gateway ?? '', login.known);
+    if (addresses.length < 2) {
+      return main;
+    }
+    final probe = BrokerProbe(deps.login, addresses);
+    await probe.first;
+    return probe.best ?? main;
   }
 }
 

@@ -7,7 +7,6 @@ import 'package:async_redux/async_redux.dart';
 import 'package:business/dependencies.dart';
 import 'package:business/persistor.dart';
 import 'package:business/redux/app_state.dart';
-import 'package:business/redux/clock/actions/tick_clock_action.dart';
 import 'package:business/redux/discovery/actions/choose_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/close_discovery_action.dart';
 import 'package:business/redux/discovery/actions/confirm_trust_action.dart';
@@ -18,6 +17,7 @@ import 'package:business/redux/discovery/actions/trust_gateway_action.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/discovery.dart';
+import 'package:business/wyrm/log_in_page.dart';
 import 'package:business/wyrm/session.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +26,7 @@ import 'package:models/broker_role.dart';
 import 'package:models/ca_pin.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/found_problem.dart';
+import 'package:models/log_in_step.dart';
 import 'package:models/trust_refusal.dart';
 import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -89,7 +90,7 @@ void main() {
           info('plant', ca: plantCa, names: ['10.0.7.10']),
         )
         ..trusted.add('https://10.0.7.10:8446');
-      var now = DateTime.utc(2026, 11, 16, 12);
+      final now = DateTime.utc(2026, 11, 16, 12);
       final s = discoveryStore(
         info: net,
         found: [
@@ -103,16 +104,7 @@ void main() {
       await s.dispatchAndWait(FindGatewaysAction());
       await s.waitAllActions([], completeImmediately: true);
       expect(SelectClock(s.state).now, now);
-      final rows = SelectDiscovery(s.state).rowsAt(SelectClock(s.state).now);
-      expect(rows.single.seen, Duration.zero);
-
-      // a tick 5 s later ages it
-      now = now.add(const Duration(seconds: 5));
-      s.dispatchSync(TickClockAction());
-      expect(
-        SelectDiscovery(s.state).rowsAt(SelectClock(s.state).now).single.seen,
-        const Duration(seconds: 5),
-      );
+      expect(SelectDiscovery(s.state).rows.single.site, 'plant');
     });
 
     test('an active with pair is one row with its standby', () async {
@@ -145,7 +137,6 @@ void main() {
       expect(row.url, 'https://10.0.7.10:8446');
       expect(row.standby, 'https://edge.local:8444');
       expect(row.known, isTrue);
-      expect(tagsOf(row, const []), [FoundTag.activeStandby]);
       expect(s.state.discovery.scanning, isFalse);
       expect(s.state.discovery.ended, isTrue);
       expect(s.state.discovery.network, 'en0');
@@ -184,26 +175,15 @@ void main() {
       expect(again['plant']!.seen, 3);
     });
 
-    test('tags: used before, downstream, new', () {
-      const row = FoundGateway(
-        site: 'line3',
-        url: 'https://10.0.7.31:8446',
-        up: IListConst(['plant']),
-      );
+    test('new is a CA neither pinned nor known by another site', () {
+      const row = FoundGateway(site: 'line3', url: 'https://10.0.7.31:8446');
+      bool fresh(FoundGateway r) =>
+          foundRowsOf([r], recent: const IListConst([])).single.fresh;
 
-      expect(tagsOf(row, ['https://10.0.7.31:8446, https://b:1']), [
-        FoundTag.usedBefore,
-        FoundTag.downstream,
-        FoundTag.fresh,
-      ]);
-      expect(tagsOf(row.copyWith(knownAs: 'plant'), const []), [
-        FoundTag.downstream,
-      ]);
-      expect(
-        tagsOf(row.copyWith(known: true), ['https://10.0.7.31:9999']),
-        [FoundTag.downstream],
-        reason: 'another port is another origin',
-      );
+      expect(fresh(row), isTrue);
+      expect(fresh(row.copyWith(known: true)), isFalse);
+      expect(fresh(row.copyWith(knownAs: 'plant')), isFalse);
+      expect(fresh(row.copyWith(problem: FoundProblem.noCa)), isFalse);
     });
 
     test(
@@ -228,7 +208,6 @@ void main() {
 
         expect(far!.problem, FoundProblem.plainHttp);
         expect(far.url, isNull);
-        expect(tagsOf(far, const []), [FoundTag.plainHttp]);
         expect(near!.problem, isNull);
         expect(near.url, 'http://127.0.0.1:8445');
       },
@@ -471,7 +450,7 @@ void main() {
       final s = await found(net);
       final row = s.state.discovery.found['lab']!;
       expect(row.known, isFalse);
-      expect(tagsOf(row, const []), contains(FoundTag.fresh));
+      expect(SelectDiscovery(s.state).rows.single.fresh, isTrue);
 
       await s.dispatchAndWait(PickFoundGatewayAction('lab'));
       expect(s.state.discovery.trustPending, 'lab');
@@ -502,8 +481,9 @@ void main() {
       final s = await found(lab());
       expect(s.state.discovery.open, isTrue);
 
-      // A new CA: the trust card waits, the panel stays.
+      // A new CA: the trust card waits, the search stays.
       await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(SelectLogin(s.state).pageStep, LogInStep.way);
       expect(s.state.discovery.trustPending, 'lab');
       expect(s.state.discovery.open, isTrue);
 
@@ -512,6 +492,7 @@ void main() {
       expect(s.state.discovery.open, isFalse);
       expect(s.state.discovery.scanning, isFalse);
       expect(s.state.login.gateway, startsWith('https://10.0.7.20:8446'));
+      expect(SelectLogin(s.state).pageStep, LogInStep.signIn);
 
       // A known CA: the pick alone closes it.
       await s.dispatchAndWait(FindGatewaysAction());

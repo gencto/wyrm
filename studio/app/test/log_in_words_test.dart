@@ -7,6 +7,7 @@ import 'package:business/wyrm/session.dart';
 import 'package:device_key/testing.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/change_op.dart';
@@ -75,7 +76,7 @@ void main() {
     await a.leave(t);
   }
 
-  group('the password form', () {
+  group('the steps', () {
     testWidgets('answered', (t) => logIn(t, 'form'), variant: mac);
     testWidgets(
       'answered, uk',
@@ -83,12 +84,12 @@ void main() {
       variant: mac,
     );
     testWidgets(
-      'the field empty',
+      'no broker known, the address empty',
       (t) => logIn(t, 'empty', before: (a) => a.copyWith.login(gateway: '')),
       variant: mac,
     );
     testWidgets(
-      'the field never written: the demo gateway as its hint',
+      'no broker known: the list, the demo gateway as its address',
       (t) => logIn(t, 'default', before: (a) => a),
       variant: mac,
     );
@@ -226,14 +227,18 @@ void main() {
   });
 
   group('the unlock forms', () {
-    /// Enrolled two hours ago, the key last used then.
+    // By a clock of its own: the words say the day and the time.
+    final now = DateTime(2026, 11, 3, 14, 12);
+    final lastUsed =
+        now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+
+    /// The key last used two hours ago.
     Future<void> enrolled(WidgetTester t, LogInApp a) async {
       await a.enroll(t);
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       a.put(
         (s) => s.copyWith.device(
           added: DateTime(2026, 11, 3, 10).millisecondsSinceEpoch ~/ 1000,
-          lastUsed: now - 2 * 3600,
+          lastUsed: lastUsed,
         ),
       );
     }
@@ -249,7 +254,7 @@ void main() {
       FakeAnswer answer = FakeAnswer.cancelled,
       bool shown = true,
     }) async {
-      final app = LogInApp();
+      final app = LogInApp(clock: () => now);
       await logIn(
         t,
         name,
@@ -262,7 +267,7 @@ void main() {
         after: (a) {
           final s = a.copyWith.device(
             added: DateTime(2026, 11, 3, 10).millisecondsSinceEpoch ~/ 1000,
-            lastUsed: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 7200,
+            lastUsed: lastUsed,
           );
           if (!shown) {
             return s;
@@ -307,7 +312,7 @@ void main() {
       variant: mac,
     );
     testWidgets(
-      'Use the password: the fallback without a notice',
+      'the fallback without a notice',
       (t) => unlockForm(
         t,
         'fallback plain',
@@ -456,7 +461,7 @@ void main() {
         ),
       );
       await app.pumpLogIn(t, locale: locale);
-      await t.tap(find.text(_findLabel(locale)));
+      await t.tap(find.text(S.current.brokerChange));
       await app.settle(t);
       await then?.call(t);
       await app.settle(t);
@@ -475,7 +480,8 @@ void main() {
       variant: mac,
     );
     testWidgets('looking', (t) async {
-      final app = LogInApp()..put(form);
+      final app = LogInApp()
+        ..put((a) => form(a).copyWith.login(choosing: true));
       await app.pumpLogIn(t);
       app.put(
         (a) => a.copyWith.discovery(
@@ -505,6 +511,8 @@ void main() {
         'nothing',
         app: LogInApp(),
         then: (t) async {
+          await t.tap(find.text(S.current.discoverWhy));
+          await t.pump();
           final fields = find.descendant(
             of: find.byType(RangeProbe),
             matching: find.byType(EditableText),
@@ -522,6 +530,8 @@ void main() {
         'nothing malformed',
         app: LogInApp(),
         then: (t) async {
+          await t.tap(find.text(S.current.discoverWhy));
+          await t.pump();
           final fields = find.descendant(
             of: find.byType(RangeProbe),
             matching: find.byType(EditableText),
@@ -533,7 +543,13 @@ void main() {
     );
     testWidgets(
       'nothing found, uk',
-      (t) => openFind(t, 'nothing uk', app: LogInApp(), locale: uk),
+      (t) => openFind(
+        t,
+        'nothing uk',
+        app: LogInApp(),
+        locale: uk,
+        then: (t) => t.tap(find.text(S.current.discoverWhy)),
+      ),
       variant: mac,
     );
     for (final (name, locale) in [
@@ -739,8 +755,3 @@ void main() {
     );
   });
 }
-
-/// The tooltip of *Find on this network* in [locale].
-String _findLabel(Locale locale) => locale.languageCode == 'uk'
-    ? 'Знайти в цій мережі'
-    : 'Find on this network';

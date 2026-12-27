@@ -63,12 +63,8 @@ abstract final class AppSizes {
   /// The width of a dialog that shows a log or a history.
   static const double logDialog = 480;
 
-  /// The height of the log-in and unlock buttons.
+  /// The button of the device key's offer.
   static const double tallButton = 50;
-
-  /// The company sign-in button where it is the only way in (board
-  /// `SignInSsoOnly`).
-  static const double ssoButtonTall = 56;
 
   /// The buttons of the card *Finish signing in in your browser* (board
   /// `SignInWaiting`).
@@ -78,7 +74,7 @@ abstract final class AppSizes {
   static const double waitingSpinner = 22;
 
   /// One kind of account in the log-in form's switch (board `SignIn`).
-  static const double kindSegment = 34;
+  static const double kindSegment = 44;
 
   /// The message of a request for access: three lines (board
   /// `SignInNoRole`).
@@ -107,14 +103,22 @@ abstract final class AppSizes {
   /// The top band of the log-in page that drags the window.
   static const double windowDrag = 40;
 
-  /// The form panel beside the hero, and while *Find on this network* or
-  /// the trust card is open (the boards *Discover…*: 40 more).
+  /// The form panel beside the hero, and the form's widest in it.
   static const double logInPanel = 520;
-  static const double logInPanelFinding = 560;
+  static const double logInForm = 440;
 
-  /// The form's widest, and while finding.
-  static const double logInForm = 420;
-  static const double logInFormFinding = 460;
+  /// A broker's row and its card, at least.
+  static const double brokerRow = 62;
+
+  /// An underlined text button, at least.
+  static const double textLink = 44;
+
+  /// The spinner beside *On this network*, and a reason's dot.
+  static const double scanSpinner = 14;
+  static const double bullet = 6;
+
+  /// The bar over the name of a step of the page.
+  static const double stepBar = 3;
 
   /// The hero above the form, below 1080 and below 700 px wide.
   static const double heroStacked = 420;

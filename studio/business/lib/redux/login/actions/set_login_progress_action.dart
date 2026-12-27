@@ -1,11 +1,11 @@
-import 'package:fast_immutable_collections/fast_immutable_collections.dart';
-import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/session.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
+import '../models/login_state.dart';
 
 /// Moves the log-in on: the step it is at (0 reaching the gateway, 1 checking
 /// the user and the password, 2 reading the role and the sites) and, when it
@@ -16,8 +16,7 @@ class SetLoginProgressAction extends Action {
     this.failure,
     this.reason,
     this.facts,
-    this.probes = const {},
-    this.accessAsks,
+    this.found = const {},
   });
 
   final int step;
@@ -30,19 +29,35 @@ class SetLoginProgressAction extends Action {
   /// hosts, the IdP's host, the clashing name).
   final RefusalFacts? facts;
 
-  /// Probe results to add to `login.probes` (milliseconds, -1 no answer).
-  final Map<String, int> probes;
-
-  /// The gateways that Cloudflare Access hides, when the probes said.
-  final IMap<String, AccessTokenAsk>? accessAsks;
+  /// What the probes of this log-in found, by origin.
+  final Map<String, GatewayProbe> found;
 
   @override
-  AppState reduce() => state.copyWith.login(
-    step: step,
-    failure: failure,
-    reason: reason,
-    refusal: facts,
-    probes: state.login.probes.addAll(probes.lock),
-    accessAsks: accessAsks ?? state.login.accessAsks,
+  AppState reduce() => state.copyWith(
+    login: probedLogin(state.login, found).copyWith(
+      step: step,
+      failure: failure,
+      reason: reason,
+      refusal: facts,
+    ),
   );
 }
+
+/// [login] with what the probes [found] by origin: how long each took (-1
+/// for no answer), why it did not answer, and whether Cloudflare Access
+/// asks for a token in its place. One that answered asks no more.
+LoginState probedLogin(LoginState login, Map<String, GatewayProbe> found) =>
+    found.entries.fold(login, (l, e) {
+      final MapEntry(key: origin, value: p) = e;
+      final why = p.why;
+      return l.copyWith(
+        probes: l.probes.add(origin, p.ms ?? -1),
+        faults: why == null
+            ? l.faults.remove(origin)
+            : l.faults.add(origin, why),
+        accessAsks: switch (why) {
+          AnswerFaultAccess(:final ask) => l.accessAsks.add(origin, ask),
+          _ => l.accessAsks.remove(origin),
+        },
+      );
+    });

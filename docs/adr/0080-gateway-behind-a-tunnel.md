@@ -107,3 +107,19 @@ With `without_access: true` the gateway's own log-in is what stands against the 
 **Claude's cloud connector** cannot send headers of our choosing. `access.mcp_without_access: true` (off by default, refused without `gateway.mcp`) lets exactly what Anthropic's servers call through without an assertion: the three metadata documents, `/oauth/register`, `/oauth/token` and `/mcp`. Each checks what it needs itself (a bearer per request, a single-use code with PKCE). `/oauth/authorize` and the company sign-in pages stay behind Access, since the person opens them in a browser: so nobody gets a token without passing Access once. The same paths need a *Bypass* application at Cloudflare.
 
 Rejected: a list of open paths in the configuration (one wrong entry opens `/api/login`); Cloudflare's *Managed OAuth*, which would stand in for the gateway's own OAuth server and does not know its users.
+
+## Amendment 2026-12-27 — one broker, two addresses
+
+Owner decision: in Studio a broker is one card, and Studio picks the local address or Cloudflare by itself, with one device key for both.
+
+**The gateway tells its second address.** `GET /api/me` of a person's session carries `tunnel: "https://<gateway.tunnel.hostname>"`, and with TLS on `ca_fp`, the code of the CA of its certificate. `/api/info` does not: whoever finds a gateway on a network has no use for its public name before a log-in, and an unauthenticated answer must not make Studio send a password to a name it did not know.
+
+**Studio joins them after a log-in.** It learns the tunnel's address only from a logged-in session at an address it already holds for that broker, and takes only one `https` origin without credentials in it. A session that came through the tunnel adds no local address. The records of the broker (the CA pin, the device key, the Access token, the recent list) are kept under its main address; those made earlier at the tunnel's address move there once the address is proven.
+
+**The proof.** A gateway may name an address that is another's, by mistake too. So Studio shows the session just opened on the main address to the tunnel's address: the same gateway knows it, and answers `/api/me` with the same user, the same site, that address, and the `ca_fp` of the CA Studio pinned for the main address. The session alone is no proof: a gateway in between that was given the password can log in at the other broker itself and pass that session on. It cannot have the other broker's CA pinned for its own address, since its certificate does not chain to it. An address without a pinned CA, and a gateway that tells no `ca_fp`, prove nothing. Until then the tunnel's address is only one more way to this broker: nothing kept under that address moves, and typing it picks no other card. The proof is asked for at a log-in on the main address until it is given (two requests, 2 s each at most), and then kept with the broker.
+
+**Device keys.** The signed message names an origin. A gateway with a tunnel accepts its main origins and the tunnel's for the same device record, so a key made at home signs through Cloudflare. A key is still good for this gateway alone.
+
+**What a person should know.** All addresses are asked at once, in the order main, standby, tunnel. Away from the plant the password therefore passes through Cloudflare, which can read it (§ Consequences). The card says `through Cloudflare` before anything is typed; a device key or the company sign-in gives Cloudflare no password.
+
+Rejected: matching the two addresses by the CA before a log-in (Cloudflare ends the TLS, so nothing proves it); the tunnel's address in `/api/info` or in the DNS-SD record.

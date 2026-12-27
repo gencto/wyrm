@@ -123,19 +123,21 @@ void main() {
   ) async {
     final app = LogInApp()
       ..put(
-        (a) => a.copyWith.login(gateway: '$gw, $standbyGw', user: user),
+        (a) => a.copyWith.login(
+          gateway: '$gw, $standbyGw',
+          user: user,
+          choosing: true,
+        ),
       );
     await app.pumpLogIn(t);
-    await t.tap(find.text(S.current.standbyIs('edge.local:8446')));
-    await app.settle(t);
     expect(shown(t, 'Standby gateway'), standbyGw);
 
-    await t.enterText(input('Gateway'), '');
+    await t.enterText(input(S.current.brokerAddress), '');
     await app.settle(t);
 
-    expect(shown(t, 'Gateway'), isEmpty);
+    expect(shown(t, S.current.brokerAddress), isEmpty);
     expect(shown(t, 'Standby gateway'), standbyGw);
-    expect(required('Gateway'), findsOneWidget);
+    expect(required(S.current.brokerAddress), findsOneWidget);
     await app.leave(t);
   }, variant: mac);
 

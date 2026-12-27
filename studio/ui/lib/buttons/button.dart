@@ -94,7 +94,8 @@ class Button extends StatelessWidget {
 
   final ButtonSize size;
 
-  /// The label's size; 14 everywhere but in a dense toolbar.
+  /// The label's size; 14 everywhere but in a dense toolbar. A button as
+  /// high as a field ([ButtonSize.field]) writes 15, as the field does.
   final FontSize fontSize;
 
   /// The label's weight; the variant's own when null (600 primary, 500
@@ -122,6 +123,9 @@ class Button extends StatelessWidget {
       .danger => (c.badTint, c.badText, c.badLine),
     };
     final height = size.height;
+    // Beside a boxed field it is drawn as one: its corners, its text.
+    final field = size == .field;
+    final radius = field ? Radii.card : Radii.button;
     final iconOnly = label.isEmpty && icon != null;
     final fg = enabled ? foreground : c.muted;
     final child = Row(
@@ -142,9 +146,14 @@ class Button extends StatelessWidget {
               overflow: .ellipsis,
               style: TextStyle(
                 fontFamily: AppFonts.sans,
-                fontSize: fontSize,
+                fontSize: field ? FontSizes.xl : fontSize,
                 fontWeight:
-                    fontWeight ?? (_variant == .primary ? .w600 : .w500),
+                    fontWeight ??
+                    (_variant == .primary
+                        ? .w600
+                        : field
+                        ? .w400
+                        : .w500),
                 color: fg,
               ),
             ),
@@ -156,13 +165,13 @@ class Button extends StatelessWidget {
           ? background
           : (_variant == .primary ? c.ground4 : Colors.transparent),
       shape: RoundedRectangleBorder(
-        borderRadius: Radii.button,
+        borderRadius: radius,
         side: BorderSide(color: enabled ? border : c.line1),
       ),
       child: InkWell(
         onTap: onPressed,
         autofocus: autofocus,
-        borderRadius: Radii.button,
+        borderRadius: radius,
         hoverColor: c.text1.withValues(alpha: 0.05),
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -203,7 +212,10 @@ enum ButtonSize {
   toolbar(40),
 
   /// A commit button, 44.
-  commit(44);
+  commit(44),
+
+  /// Beside a boxed field, as high as its box.
+  field(AppSizes.fieldButton);
 
   const ButtonSize(this.height);
 

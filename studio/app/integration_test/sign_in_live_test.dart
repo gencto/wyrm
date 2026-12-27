@@ -32,6 +32,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
 import 'live_support.dart';
+import 'log_in_support.dart';
 
 // ignore: do_not_use_environment, a test parameter.
 const gateway = String.fromEnvironment('WYRM_GATEWAY');
@@ -101,14 +102,13 @@ void main() {
     // 1. The gateway: found on this network, its CA code checked once and
     // pinned (ADR 0050 §2.3); the probe then reads /api/info.
     await shot(tester, 's00_start');
-    final away = find.text('Another account or gateway');
+    final away = find.text('Change');
     if (away.evaluate().isNotEmpty) {
       await tester.tap(away.first);
       await settle(tester);
     }
     await until(tester, find.byType(EditableText), seconds: 30);
     final host = Uri.parse(gateway);
-    await tester.tap(find.text('Find on this network'));
     await settle(tester, 9500);
     if (find.text(site).evaluate().isEmpty) {
       final range = find.byWidgetPredicate(
@@ -136,13 +136,11 @@ void main() {
       await tester.tap(find.textContaining('It matches'));
       await settle(tester, 4000);
     }
-    final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(0), gateway);
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await settle(tester, 5000);
+    await typeBroker(tester, gateway);
+    await settle(tester, 2000);
     await shot(tester, 's01_gateway');
     // The pick (or the trust) closed the found list: the full form shows.
-    await until(tester, find.text('Continue with $oidcLabel'));
+    await until(tester, find.text('Sign in with $oidcLabel'));
     await shot(tester, 's02_methods');
 
     // 2. LDAP with a mapped group: the role comes from the directory.
@@ -150,8 +148,8 @@ void main() {
       await tester.tap(find.text('$ldapLabel directory').first);
       await settle(tester, 800);
       final f = find.byType(EditableText);
-      await tester.enterText(f.at(1), user);
-      await tester.enterText(f.at(2), password);
+      await tester.enterText(f.at(0), user);
+      await tester.enterText(f.at(1), password);
       await settle(tester, 300);
       await tester.tap(find.text('Log in').last, warnIfMissed: false);
     }
@@ -168,7 +166,7 @@ void main() {
     await logOut();
 
     // 3. LDAP without a role: ask, an admin gives one, the app goes on.
-    await until(tester, find.text('Continue with $oidcLabel'));
+    await until(tester, find.text('Sign in with $oidcLabel'));
     await ldapLogIn(ldapNoRole);
     await until(tester, find.textContaining('You have no role'), seconds: 30);
     await shot(tester, 's05_no_role');
@@ -195,8 +193,8 @@ void main() {
 
     // 4. OpenID Connect: the button, the browser, back by the scheme.
     Future<void> oidcLogIn(String user) async {
-      await until(tester, find.text('Continue with $oidcLabel'));
-      await tester.tap(find.text('Continue with $oidcLabel'));
+      await until(tester, find.text('Sign in with $oidcLabel'));
+      await tester.tap(find.text('Sign in with $oidcLabel'));
       await until(tester, find.text('Finish signing in in your browser'));
       await shot(tester, 's08_sso_waiting_$user');
       final url = store.state.ssoAttempt.url;
@@ -227,12 +225,12 @@ void main() {
     await settle(tester, 3000);
 
     // 6. The local administrator (admins_only) opens Access › Sign-in.
-    await until(tester, find.text('Continue with $oidcLabel'));
+    await until(tester, find.text('Sign in with $oidcLabel'));
     await tester.tap(find.text('Local administrator').first);
     await settle(tester, 800);
     final f = find.byType(EditableText);
-    await tester.enterText(f.at(1), 'admin');
-    await tester.enterText(f.at(2), adminPassword);
+    await tester.enterText(f.at(0), 'admin');
+    await tester.enterText(f.at(1), adminPassword);
     await tester.tap(find.text('Log in').last, warnIfMissed: false);
     for (var i = 0; i < 60 && store.state.session.token == null; i++) {
       await settle(tester, 500);

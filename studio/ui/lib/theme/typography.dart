@@ -410,9 +410,6 @@ abstract final class Trackings {
   static const heroHeadline = Tracking._(-0.8);
   static const heroHeadlineSmall = Tracking._(-0.56);
 
-  /// The groups of a CA code.
-  static const caCode = Tracking._(1.2);
-
   /// The dots of a hidden secret in a boxed field.
   static const hiddenSecret = Tracking._(3);
 

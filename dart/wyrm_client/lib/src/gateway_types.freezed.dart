@@ -2117,7 +2117,13 @@ mixin _$GatewayIdentity {
  Map<String, IdentityAttr> get attrs;/// When they were read, seconds since the Unix epoch.
  int? get attrsAt; AttrState get attrsState;/// The project this session is cut to (ADR 0078); null for every other
 /// session.
- ViewerScope? get viewer;
+ ViewerScope? get viewer;/// `https://<name>` of this gateway behind Cloudflare Tunnel (ADR 0080):
+/// the same gateway at a second address. Told to a person's session
+/// only; null without a tunnel and from an older gateway.
+ String? get tunnel;/// The code of the CA of this gateway's certificate, told with [tunnel]:
+/// through the tunnel no client sees that certificate. Null from a
+/// gateway without TLS and from an older one.
+ String? get caFp;
 /// Create a copy of GatewayIdentity
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2129,20 +2135,20 @@ $GatewayIdentityCopyWith<GatewayIdentity> get copyWith => _$GatewayIdentityCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as GatewayIdentity;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayIdentity&&(identical(other.sub, _this.sub) || other.sub == _this.sub)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.grants, _this.grants)&&(identical(other.max, _this.max) || other.max == _this.max)&&(identical(other.exp, _this.exp) || other.exp == _this.exp)&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&(identical(other.sourceKind, _this.sourceKind) || other.sourceKind == _this.sourceKind)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.groupRoles, _this.groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _this.byHand)&&(identical(other.reach, _this.reach) || other.reach == _this.reach)&&(identical(other.admin, _this.admin) || other.admin == _this.admin)&&const DeepCollectionEquality().equals(other.attrs, _this.attrs)&&(identical(other.attrsAt, _this.attrsAt) || other.attrsAt == _this.attrsAt)&&(identical(other.attrsState, _this.attrsState) || other.attrsState == _this.attrsState)&&(identical(other.viewer, _this.viewer) || other.viewer == _this.viewer));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GatewayIdentity&&(identical(other.sub, _this.sub) || other.sub == _this.sub)&&const DeepCollectionEquality().equals(other.roles, _this.roles)&&const DeepCollectionEquality().equals(other.grants, _this.grants)&&(identical(other.max, _this.max) || other.max == _this.max)&&(identical(other.exp, _this.exp) || other.exp == _this.exp)&&(identical(other.site, _this.site) || other.site == _this.site)&&(identical(other.source, _this.source) || other.source == _this.source)&&(identical(other.sourceLabel, _this.sourceLabel) || other.sourceLabel == _this.sourceLabel)&&(identical(other.sourceKind, _this.sourceKind) || other.sourceKind == _this.sourceKind)&&const DeepCollectionEquality().equals(other.groups, _this.groups)&&const DeepCollectionEquality().equals(other.groupRoles, _this.groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _this.byHand)&&(identical(other.reach, _this.reach) || other.reach == _this.reach)&&(identical(other.admin, _this.admin) || other.admin == _this.admin)&&const DeepCollectionEquality().equals(other.attrs, _this.attrs)&&(identical(other.attrsAt, _this.attrsAt) || other.attrsAt == _this.attrsAt)&&(identical(other.attrsState, _this.attrsState) || other.attrsState == _this.attrsState)&&(identical(other.viewer, _this.viewer) || other.viewer == _this.viewer)&&(identical(other.tunnel, _this.tunnel) || other.tunnel == _this.tunnel)&&(identical(other.caFp, _this.caFp) || other.caFp == _this.caFp));
 }
 
 
 @override
 int get hashCode {
   final _this = this as GatewayIdentity;
-  return Object.hash(runtimeType,_this.sub,const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.grants),_this.max,_this.exp,_this.site,_this.source,_this.sourceLabel,_this.sourceKind,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.groupRoles),const DeepCollectionEquality().hash(_this.byHand),_this.reach,_this.admin,const DeepCollectionEquality().hash(_this.attrs),_this.attrsAt,_this.attrsState,_this.viewer);
+  return Object.hashAll([runtimeType,_this.sub,const DeepCollectionEquality().hash(_this.roles),const DeepCollectionEquality().hash(_this.grants),_this.max,_this.exp,_this.site,_this.source,_this.sourceLabel,_this.sourceKind,const DeepCollectionEquality().hash(_this.groups),const DeepCollectionEquality().hash(_this.groupRoles),const DeepCollectionEquality().hash(_this.byHand),_this.reach,_this.admin,const DeepCollectionEquality().hash(_this.attrs),_this.attrsAt,_this.attrsState,_this.viewer,_this.tunnel,_this.caFp]);
 }
 
 @override
 String toString() {
   final _this = this as GatewayIdentity;
-  return 'GatewayIdentity(sub: ${_this.sub}, roles: ${_this.roles}, grants: ${_this.grants}, max: ${_this.max}, exp: ${_this.exp}, site: ${_this.site}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, sourceKind: ${_this.sourceKind}, groups: ${_this.groups}, groupRoles: ${_this.groupRoles}, byHand: ${_this.byHand}, reach: ${_this.reach}, admin: ${_this.admin}, attrs: ${_this.attrs}, attrsAt: ${_this.attrsAt}, attrsState: ${_this.attrsState}, viewer: ${_this.viewer})';
+  return 'GatewayIdentity(sub: ${_this.sub}, roles: ${_this.roles}, grants: ${_this.grants}, max: ${_this.max}, exp: ${_this.exp}, site: ${_this.site}, source: ${_this.source}, sourceLabel: ${_this.sourceLabel}, sourceKind: ${_this.sourceKind}, groups: ${_this.groups}, groupRoles: ${_this.groupRoles}, byHand: ${_this.byHand}, reach: ${_this.reach}, admin: ${_this.admin}, attrs: ${_this.attrs}, attrsAt: ${_this.attrsAt}, attrsState: ${_this.attrsState}, viewer: ${_this.viewer}, tunnel: ${_this.tunnel}, caFp: ${_this.caFp})';
 }
 
 
@@ -2153,7 +2159,7 @@ abstract mixin class $GatewayIdentityCopyWith<$Res>  {
   factory $GatewayIdentityCopyWith(GatewayIdentity value, $Res Function(GatewayIdentity) _then) = _$GatewayIdentityCopyWithImpl;
 @useResult
 $Res call({
- String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, String? sourceKind, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState, ViewerScope? viewer
+ String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, String? sourceKind, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState, ViewerScope? viewer, String? tunnel, String? caFp
 });
 
 
@@ -2170,7 +2176,7 @@ class _$GatewayIdentityCopyWithImpl<$Res>
 
 /// Create a copy of GatewayIdentity
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,Object? viewer = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,Object? viewer = freezed,Object? tunnel = freezed,Object? caFp = freezed,}) {
   return _then(GatewayIdentity(
 sub: null == sub ? _self.sub : sub // ignore: cast_nullable_to_non_nullable
 as String,roles: null == roles ? _self.roles : roles // ignore: cast_nullable_to_non_nullable
@@ -2190,7 +2196,9 @@ as bool?,attrs: null == attrs ? _self.attrs : attrs // ignore: cast_nullable_to_
 as Map<String, IdentityAttr>,attrsAt: freezed == attrsAt ? _self.attrsAt : attrsAt // ignore: cast_nullable_to_non_nullable
 as int?,attrsState: null == attrsState ? _self.attrsState : attrsState // ignore: cast_nullable_to_non_nullable
 as AttrState,viewer: freezed == viewer ? _self.viewer : viewer // ignore: cast_nullable_to_non_nullable
-as ViewerScope?,
+as ViewerScope?,tunnel: freezed == tunnel ? _self.tunnel : tunnel // ignore: cast_nullable_to_non_nullable
+as String?,caFp: freezed == caFp ? _self.caFp : caFp // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 /// Create a copy of GatewayIdentity
@@ -2299,10 +2307,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState,  ViewerScope? viewer)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState,  ViewerScope? viewer,  String? tunnel,  String? caFp)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GatewayIdentity() when $default != null:
-return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState,_that.viewer);case _:
+return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState,_that.viewer,_that.tunnel,_that.caFp);case _:
   return orElse();
 
 }
@@ -2320,10 +2328,10 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState,  ViewerScope? viewer)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState,  ViewerScope? viewer,  String? tunnel,  String? caFp)  $default,) {final _that = this;
 switch (_that) {
 case _GatewayIdentity():
-return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState,_that.viewer);case _:
+return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState,_that.viewer,_that.tunnel,_that.caFp);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2340,10 +2348,10 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState,  ViewerScope? viewer)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String sub,  List<String> roles,  List<Grant> grants,  Perm max,  int exp,  String site,  String? source,  String? sourceLabel,  String? sourceKind,  List<String> groups,  List<String> groupRoles,  List<HandRole> byHand,  SessionReach? reach,  bool? admin,  Map<String, IdentityAttr> attrs,  int? attrsAt,  AttrState attrsState,  ViewerScope? viewer,  String? tunnel,  String? caFp)?  $default,) {final _that = this;
 switch (_that) {
 case _GatewayIdentity() when $default != null:
-return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState,_that.viewer);case _:
+return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.site,_that.source,_that.sourceLabel,_that.sourceKind,_that.groups,_that.groupRoles,_that.byHand,_that.reach,_that.admin,_that.attrs,_that.attrsAt,_that.attrsState,_that.viewer,_that.tunnel,_that.caFp);case _:
   return null;
 
 }
@@ -2355,7 +2363,7 @@ return $default(_that.sub,_that.roles,_that.grants,_that.max,_that.exp,_that.sit
 
 
 class _GatewayIdentity extends GatewayIdentity {
-  const _GatewayIdentity({required this.sub, required  List<String> roles, required  List<Grant> grants, required this.max, required this.exp, required this.site, this.source, this.sourceLabel, this.sourceKind,  List<String> groups = const <String>[],  List<String> groupRoles = const <String>[],  List<HandRole> byHand = const <HandRole>[], this.reach, this.admin,  Map<String, IdentityAttr> attrs = const <String, IdentityAttr>{}, this.attrsAt, this.attrsState = AttrState.none, this.viewer}): _roles = roles,_grants = grants,_groups = groups,_groupRoles = groupRoles,_byHand = byHand,_attrs = attrs,super._();
+  const _GatewayIdentity({required this.sub, required  List<String> roles, required  List<Grant> grants, required this.max, required this.exp, required this.site, this.source, this.sourceLabel, this.sourceKind,  List<String> groups = const <String>[],  List<String> groupRoles = const <String>[],  List<HandRole> byHand = const <HandRole>[], this.reach, this.admin,  Map<String, IdentityAttr> attrs = const <String, IdentityAttr>{}, this.attrsAt, this.attrsState = AttrState.none, this.viewer, this.tunnel, this.caFp}): _roles = roles,_grants = grants,_groups = groups,_groupRoles = groupRoles,_byHand = byHand,_attrs = attrs,super._();
   
 
 /// `user:<name>` (or `user:<name>@<site>` below an upstream).
@@ -2437,6 +2445,14 @@ class _GatewayIdentity extends GatewayIdentity {
 /// The project this session is cut to (ADR 0078); null for every other
 /// session.
 @override final  ViewerScope? viewer;
+/// `https://<name>` of this gateway behind Cloudflare Tunnel (ADR 0080):
+/// the same gateway at a second address. Told to a person's session
+/// only; null without a tunnel and from an older gateway.
+@override final  String? tunnel;
+/// The code of the CA of this gateway's certificate, told with [tunnel]:
+/// through the tunnel no client sees that certificate. Null from a
+/// gateway without TLS and from an older one.
+@override final  String? caFp;
 
 /// Create a copy of GatewayIdentity
 /// with the given fields replaced by the non-null parameter values.
@@ -2448,18 +2464,18 @@ _$GatewayIdentityCopyWith<_GatewayIdentity> get copyWith => __$GatewayIdentityCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayIdentity&&(identical(other.sub, sub) || other.sub == sub)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.grants, _grants)&&(identical(other.max, max) || other.max == max)&&(identical(other.exp, exp) || other.exp == exp)&&(identical(other.site, site) || other.site == site)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&(identical(other.sourceKind, sourceKind) || other.sourceKind == sourceKind)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.groupRoles, _groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _byHand)&&(identical(other.reach, reach) || other.reach == reach)&&(identical(other.admin, admin) || other.admin == admin)&&const DeepCollectionEquality().equals(other.attrs, _attrs)&&(identical(other.attrsAt, attrsAt) || other.attrsAt == attrsAt)&&(identical(other.attrsState, attrsState) || other.attrsState == attrsState)&&(identical(other.viewer, viewer) || other.viewer == viewer));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GatewayIdentity&&(identical(other.sub, sub) || other.sub == sub)&&const DeepCollectionEquality().equals(other.roles, _roles)&&const DeepCollectionEquality().equals(other.grants, _grants)&&(identical(other.max, max) || other.max == max)&&(identical(other.exp, exp) || other.exp == exp)&&(identical(other.site, site) || other.site == site)&&(identical(other.source, source) || other.source == source)&&(identical(other.sourceLabel, sourceLabel) || other.sourceLabel == sourceLabel)&&(identical(other.sourceKind, sourceKind) || other.sourceKind == sourceKind)&&const DeepCollectionEquality().equals(other.groups, _groups)&&const DeepCollectionEquality().equals(other.groupRoles, _groupRoles)&&const DeepCollectionEquality().equals(other.byHand, _byHand)&&(identical(other.reach, reach) || other.reach == reach)&&(identical(other.admin, admin) || other.admin == admin)&&const DeepCollectionEquality().equals(other.attrs, _attrs)&&(identical(other.attrsAt, attrsAt) || other.attrsAt == attrsAt)&&(identical(other.attrsState, attrsState) || other.attrsState == attrsState)&&(identical(other.viewer, viewer) || other.viewer == viewer)&&(identical(other.tunnel, tunnel) || other.tunnel == tunnel)&&(identical(other.caFp, caFp) || other.caFp == caFp));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,sub,const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_grants),max,exp,site,source,sourceLabel,sourceKind,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_groupRoles),const DeepCollectionEquality().hash(_byHand),reach,admin,const DeepCollectionEquality().hash(_attrs),attrsAt,attrsState,viewer);
+    return Object.hashAll([runtimeType,sub,const DeepCollectionEquality().hash(_roles),const DeepCollectionEquality().hash(_grants),max,exp,site,source,sourceLabel,sourceKind,const DeepCollectionEquality().hash(_groups),const DeepCollectionEquality().hash(_groupRoles),const DeepCollectionEquality().hash(_byHand),reach,admin,const DeepCollectionEquality().hash(_attrs),attrsAt,attrsState,viewer,tunnel,caFp]);
 }
 
 @override
 String toString() {
-    return 'GatewayIdentity(sub: $sub, roles: $roles, grants: $grants, max: $max, exp: $exp, site: $site, source: $source, sourceLabel: $sourceLabel, sourceKind: $sourceKind, groups: $groups, groupRoles: $groupRoles, byHand: $byHand, reach: $reach, admin: $admin, attrs: $attrs, attrsAt: $attrsAt, attrsState: $attrsState, viewer: $viewer)';
+    return 'GatewayIdentity(sub: $sub, roles: $roles, grants: $grants, max: $max, exp: $exp, site: $site, source: $source, sourceLabel: $sourceLabel, sourceKind: $sourceKind, groups: $groups, groupRoles: $groupRoles, byHand: $byHand, reach: $reach, admin: $admin, attrs: $attrs, attrsAt: $attrsAt, attrsState: $attrsState, viewer: $viewer, tunnel: $tunnel, caFp: $caFp)';
 }
 
 
@@ -2470,7 +2486,7 @@ abstract mixin class _$GatewayIdentityCopyWith<$Res> implements $GatewayIdentity
   factory _$GatewayIdentityCopyWith(_GatewayIdentity value, $Res Function(_GatewayIdentity) _then) = __$GatewayIdentityCopyWithImpl;
 @override @useResult
 $Res call({
- String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, String? sourceKind, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState, ViewerScope? viewer
+ String sub, List<String> roles, List<Grant> grants, Perm max, int exp, String site, String? source, String? sourceLabel, String? sourceKind, List<String> groups, List<String> groupRoles, List<HandRole> byHand, SessionReach? reach, bool? admin, Map<String, IdentityAttr> attrs, int? attrsAt, AttrState attrsState, ViewerScope? viewer, String? tunnel, String? caFp
 });
 
 
@@ -2487,7 +2503,7 @@ class __$GatewayIdentityCopyWithImpl<$Res>
 
 /// Create a copy of GatewayIdentity
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,Object? viewer = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? sub = null,Object? roles = null,Object? grants = null,Object? max = null,Object? exp = null,Object? site = null,Object? source = freezed,Object? sourceLabel = freezed,Object? sourceKind = freezed,Object? groups = null,Object? groupRoles = null,Object? byHand = null,Object? reach = freezed,Object? admin = freezed,Object? attrs = null,Object? attrsAt = freezed,Object? attrsState = null,Object? viewer = freezed,Object? tunnel = freezed,Object? caFp = freezed,}) {
   return _then(_GatewayIdentity(
 sub: null == sub ? _self.sub : sub // ignore: cast_nullable_to_non_nullable
 as String,roles: null == roles ? _self._roles : roles // ignore: cast_nullable_to_non_nullable
@@ -2507,7 +2523,9 @@ as bool?,attrs: null == attrs ? _self._attrs : attrs // ignore: cast_nullable_to
 as Map<String, IdentityAttr>,attrsAt: freezed == attrsAt ? _self.attrsAt : attrsAt // ignore: cast_nullable_to_non_nullable
 as int?,attrsState: null == attrsState ? _self.attrsState : attrsState // ignore: cast_nullable_to_non_nullable
 as AttrState,viewer: freezed == viewer ? _self.viewer : viewer // ignore: cast_nullable_to_non_nullable
-as ViewerScope?,
+as ViewerScope?,tunnel: freezed == tunnel ? _self.tunnel : tunnel // ignore: cast_nullable_to_non_nullable
+as String?,caFp: freezed == caFp ? _self.caFp : caFp // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

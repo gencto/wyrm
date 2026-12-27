@@ -6,9 +6,7 @@ import '../buttons/button.dart';
 import '../inputs/boxed_form_field.dart';
 import '../models/value_changed.dart';
 import '../theme/extensions/colors.dart';
-import '../theme/radii.dart';
-import '../theme/spacing.dart';
-import '../theme/typography.dart';
+import 'way_card.dart';
 
 /// What the card says besides its two fields.
 enum AccessTokenNote {
@@ -35,7 +33,6 @@ final class AccessTokenCardVm extends Equatable {
     required this.host,
     this.note = AccessTokenNote.none,
     this.busy = false,
-    this.blocks = false,
   });
 
   final String host;
@@ -44,12 +41,8 @@ final class AccessTokenCardVm extends Equatable {
   /// The gateway is being asked with the token.
   final bool busy;
 
-  /// No other gateway of the field answers: until the token passes, the
-  /// page offers no way to sign in.
-  final bool blocks;
-
   @override
-  List<Object?> get props => [host, note, busy, blocks];
+  List<Object?> get props => [host, note, busy];
 }
 
 /// A service token as it was typed. Its [toString] leaves both texts out.
@@ -63,10 +56,10 @@ final class AccessTokenDraft {
   String toString() => 'AccessTokenDraft';
 }
 
-/// The amber card under the gateway field when Cloudflare Access answered in
-/// the gateway's place (docs/design/specs/login.md §6): why, the client ID
-/// and the secret of a service token, and `Keep and try again`; beside it
-/// `Forget the token` once Access refused the kept one.
+/// The amber card of a broker behind Cloudflare Access
+/// (docs/design/specs/login.md §6): whose token it is, the client ID and the
+/// secret, and `Keep and go on`; beside it `Forget the token` once Access
+/// refused the kept one.
 ///
 /// The two texts are the card's own draft: they leave with [onKeep] only.
 class AccessTokenCard extends StatefulWidget {
@@ -86,6 +79,9 @@ class AccessTokenCard extends StatefulWidget {
 }
 
 class _AccessTokenCardState extends State<AccessTokenCard> {
+  /// How every client ID ends.
+  static const _idHint = '….access';
+
   String? _id;
   String? _secret;
 
@@ -98,93 +94,51 @@ class _AccessTokenCardState extends State<AccessTokenCard> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
     final s = S.current;
     final vm = widget.vm;
-    final small = TextStyle(
-      fontSize: FontSizes.sm,
-      height: LineHeights.body,
-      color: c.text4,
-    );
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      child: Container(
-        padding: Insets.notice,
-        decoration: BoxDecoration(
-          color: c.noticeFill,
-          borderRadius: Radii.panel,
-          border: .all(color: c.noticeLine),
+    final prose = WayCard.prose(context);
+    return WayCard(
+      title: s.accessTokenTitle,
+      actions: [
+        Button.primary(
+          label: s.accessTokenKeep,
+          onPressed: _keep,
+          size: .field,
         ),
-        child: Column(
-          crossAxisAlignment: .stretch,
-          spacing: AppSpacing.md,
-          children: [
-            Text(
-              s.accessTokenTitle(vm.host),
-              style: TextStyle(fontSize: FontSizes.lg, color: c.warn),
-            ),
-            Text(
-              s.accessTokenWhy,
-              style: TextStyle(
-                fontSize: FontSizes.md,
-                height: LineHeights.body,
-                color: c.text2,
-              ),
-            ),
-            BoxedFormField(
-              vm: FieldVm(
-                value: _id,
-                onChanged: (v) => setState(() => _id = v),
-                enabled: !vm.busy,
-              ),
-              label: s.accessTokenId,
-              mono: true,
-              textInputAction: .next,
-            ),
-            BoxedFormField(
-              vm: FieldVm(
-                value: _secret,
-                onChanged: (v) => setState(() => _secret = v),
-                enabled: !vm.busy,
-              ),
-              label: s.accessTokenSecret,
-              obscure: true,
-              textInputAction: .done,
-              onSubmitted: (_) => _keep?.call(),
-            ),
-            if (vm.note.text case final wrong?)
-              Text(
-                wrong,
-                style: TextStyle(
-                  fontSize: FontSizes.md,
-                  height: LineHeights.body,
-                  color: c.badText,
-                ),
-              ),
-            Text(s.accessTokenKept(vm.host), style: small),
-            Row(
-              spacing: AppSpacing.signInWays,
-              children: [
-                Expanded(
-                  child: Button.primary(
-                    label: s.accessTokenKeep,
-                    onPressed: _keep,
-                    expand: true,
-                    size: .commit,
-                  ),
-                ),
-                if (vm.note == AccessTokenNote.refused)
-                  Button.secondary(
-                    label: s.accessTokenForget,
-                    onPressed: vm.busy ? null : widget.onForget,
-                    size: .commit,
-                  ),
-              ],
-            ),
-          ],
+        if (vm.note == AccessTokenNote.refused)
+          Button.secondary(
+            label: s.accessTokenForget,
+            onPressed: vm.busy ? null : widget.onForget,
+            size: .field,
+          ),
+      ],
+      children: [
+        Text(s.accessTokenWhy, style: prose),
+        BoxedFormField(
+          vm: FieldVm(
+            value: _id,
+            onChanged: (v) => setState(() => _id = v),
+            enabled: !vm.busy,
+          ),
+          label: s.accessTokenId,
+          mono: true,
+          hint: _idHint,
+          textInputAction: .next,
         ),
-      ),
+        BoxedFormField(
+          vm: FieldVm(
+            value: _secret,
+            onChanged: (v) => setState(() => _secret = v),
+            enabled: !vm.busy,
+          ),
+          label: s.accessTokenSecret,
+          obscure: true,
+          textInputAction: .done,
+          onSubmitted: (_) => _keep?.call(),
+        ),
+        if (vm.note.text case final wrong?)
+          Text(wrong, style: prose.copyWith(color: context.colors.badText)),
+      ],
     );
   }
 }

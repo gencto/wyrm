@@ -126,6 +126,10 @@ impl Env {
             access,
         });
         cfg.mcp = mcp;
+        Self::run(cfg).await
+    }
+
+    async fn run(cfg: GatewayConfig) -> Self {
         let gw = Gateway::open(cfg, b"test state key").unwrap();
         let audit = Arc::new(Mutex::new(Vec::new()));
         let sink = audit.clone();
@@ -293,6 +297,35 @@ async fn access_vouches_for_every_request_on_the_tunnel_only() {
     env.stop().await;
 }
 
+/// Studio learns that two addresses are one gateway from a session, and from nothing else: an
+/// answer anybody can give would let a stranger's address into a known broker (ADR 0080,
+/// amendment 2026-12-27).
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_logged_in_person_learns_the_tunnels_address() {
+    let env = Env::start("own-address", None).await;
+    let (st, v) = http(env.lan, "GET", "/api/info", None, &[]).await;
+    assert_eq!((st, field(&v, "tunnel")), (200, None), "{v:?}");
+    for at in [env.lan, env.tunnel] {
+        let (st, v) = http(at, "POST", "/api/login", login("root", PW), &[]).await;
+        assert_eq!((st, field(&v, "tunnel")), (200, None), "{v:?}");
+        let Some(Value::Str(session)) = field(&v, "session") else {
+            panic!("no session: {v:?}");
+        };
+        let bearer = format!("Bearer {session}");
+        // the session is good at the other address too: that is how Studio tells one gateway
+        // at two addresses from a stranger's name
+        for me in [env.lan, env.tunnel] {
+            let (st, v) = http(me, "GET", "/api/me", None, &[("Authorization", &bearer)]).await;
+            assert_eq!(st, 200, "{v:?}");
+            assert_eq!(
+                field(&v, "tunnel"),
+                Some(&Value::from("https://plant.example.com"))
+            );
+        }
+    }
+    env.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_that_does_not_answer_lets_nobody_in() {
     // a port nobody listens on
@@ -363,6 +396,44 @@ async fn a_client_counts_at_the_address_cloudflare_names() {
     assert_eq!(
         (st, code(&v)),
         (403, Some(&Value::from("setup_local_only"))),
+        "{v:?}"
+    );
+    env.stop().await;
+}
+
+/// The code of the CA a client pinned for the main address, through the tunnel: to a logged-in
+/// person only (`/api/info` there leaves the CA out).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_logged_in_person_learns_the_ca_through_the_tunnel() {
+    let dir = temp_dir("ca");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let (cert, key) = (dir.join("gw.crt"), dir.join("gw.key"));
+    std::fs::write(&cert, ck.cert.pem()).unwrap();
+    std::fs::write(&key, ck.signing_key.serialize_pem()).unwrap();
+    let mut cfg = GatewayConfig::new(SITE, dir.join("state"), "127.0.0.1:0".parse().unwrap());
+    cfg.tls = Some((cert, key));
+    cfg.info.ca = Some(ck.cert.der().to_vec());
+    cfg.tunnel = Some(TunnelConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        hostname: "plant.example.com".into(),
+        access: None,
+    });
+    let env = Env::run(cfg).await;
+    let (st, v) = http(env.tunnel, "GET", "/api/info", None, &[]).await;
+    assert_eq!((st, field(&v, "ca_fp")), (200, None), "{v:?}");
+    let (st, v) = http(env.tunnel, "POST", "/api/login", login("root", PW), &[]).await;
+    assert_eq!((st, field(&v, "ca_fp")), (200, None), "{v:?}");
+    let Some(Value::Str(session)) = field(&v, "session") else {
+        panic!("no session: {v:?}");
+    };
+    let bearer = format!("Bearer {session}");
+    let auth = [("Authorization", bearer.as_str())];
+    let (st, v) = http(env.tunnel, "GET", "/api/me", None, &auth).await;
+    let code = wyrm_gateway::devices::ca_fingerprint(ck.cert.der());
+    assert_eq!(
+        (st, field(&v, "ca_fp")),
+        (200, Some(&Value::from(code.as_str()))),
         "{v:?}"
     );
     env.stop().await;

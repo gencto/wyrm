@@ -945,8 +945,9 @@ impl Gateway {
         }
     }
 
-    /// The DER of the CA `/api/info` presents as `ca`: the broker's, while TLS is on.
-    fn presented_ca(&self) -> Option<&[u8]> {
+    /// The DER of the CA `/api/info` presents as `ca`, and whose code `/api/me` tells with the
+    /// tunnel's address: the broker's, while TLS is on.
+    pub(crate) fn presented_ca(&self) -> Option<&[u8]> {
         self.cfg
             .info
             .ca

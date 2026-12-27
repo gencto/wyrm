@@ -1,7 +1,6 @@
 import '../../app_state.dart';
 import '../../common/action.dart';
-import '../../login/actions/probe_gateway_action.dart';
-import 'close_discovery_action.dart';
+import '../../login/actions/choose_gateway_action.dart';
 import 'trust_gateway_action.dart';
 
 /// *It matches · trust `<site>`* on the trust card (ADR 0050 §2.3): the CA
@@ -17,8 +16,7 @@ class ConfirmTrustAction extends Action {
     }
     final status = await dispatchAndWait(TrustGatewayAction(pending));
     if (status.isCompletedOk && discovery.trustPending == null) {
-      dispatchSync(CloseDiscoveryAction());
-      await dispatchAndWait(ProbeGatewayAction());
+      await dispatchAndWait(ChooseGatewayAction());
     }
     return null;
   }

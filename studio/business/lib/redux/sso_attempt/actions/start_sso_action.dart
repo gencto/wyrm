@@ -5,9 +5,9 @@ import 'package:models/login_failure.dart';
 import 'package:models/sso_step.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/broker_addresses.dart';
 import '../../../wyrm/device_keys.dart';
 import '../../../wyrm/failures.dart';
-import '../../../wyrm/session.dart';
 import '../../../wyrm/sign_in.dart';
 import '../../../wyrm/sso.dart';
 import '../../app_state.dart';
@@ -55,7 +55,10 @@ class StartSsoAction extends Action with WaitingAction {
     final test = purpose != SsoPurpose.login;
     final gateway = test
         ? null
-        : parseGateways(login.gateway ?? '').firstOrNull;
+        : answeredOf(
+            brokerAddresses(login.gateway ?? '', login.known),
+            login.probes,
+          );
     final session = deps.session;
     if (test ? session == null : gateway == null) {
       return null;

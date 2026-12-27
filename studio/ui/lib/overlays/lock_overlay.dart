@@ -7,7 +7,6 @@ import '../buttons/sso_button.dart';
 import '../buttons/unlock_button.dart';
 import '../containers/rise.dart';
 import '../containers/unlock_offer.dart' show OfferButton;
-import '../containers/unlock_panel.dart' show LockGlyph;
 import '../indicators/biometric_icon.dart';
 import '../inputs/boxed_form_field.dart';
 import '../models/value_changed.dart';
@@ -361,7 +360,7 @@ class _LockCardState extends State<_LockCard> {
             children: [
               CustomPaint(
                 size: const Size.square(22),
-                painter: LockGlyph(c.text4),
+                painter: _LockGlyph(c.text4),
               ),
               Column(
                 spacing: 6,
@@ -489,4 +488,39 @@ class _LockCardState extends State<_LockCard> {
       ),
     );
   }
+}
+
+/// The boards' lock: `M6 11h12v9H6z M8 11V7a4 4 0 0 1 8 0v4`, stroke 2.
+class _LockGlyph extends CustomPainter {
+  _LockGlyph(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 24;
+    canvas
+      ..save()
+      ..scale(k)
+      ..drawPath(
+        Path()
+          ..addRect(const Rect.fromLTWH(6, 11, 12, 9))
+          ..moveTo(8, 11)
+          ..lineTo(8, 7)
+          ..arcToPoint(
+            const Offset(16, 7),
+            radius: const Radius.circular(AppRadii.chip),
+          )
+          ..lineTo(16, 11),
+        Paint()
+          ..color = color
+          ..style = .stroke
+          ..strokeWidth = 2
+          ..strokeCap = .round,
+      )
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_LockGlyph old) => old.color != color;
 }

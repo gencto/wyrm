@@ -7,9 +7,8 @@ import '../alerts/access_token_card.dart';
 import '../alerts/trust_card.dart';
 import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
-import '../buttons/found_gateway_row.dart';
-import '../buttons/recent_chip.dart';
 import '../buttons/sso_button.dart';
+import '../containers/broker_card.dart';
 import '../containers/discover_panel.dart';
 import '../containers/no_role_panel.dart';
 import '../containers/sso_waiting_card.dart';
@@ -17,7 +16,6 @@ import '../containers/unlock_offer.dart';
 import '../containers/unlock_panel.dart';
 import '../containers/welcome_panel.dart';
 import '../indicators/biometric_icon.dart';
-import '../models/gateway_note.dart';
 import '../models/group_names.dart';
 import '../models/tone.dart';
 import '../models/value_changed.dart';
@@ -29,25 +27,21 @@ import 'log_in_page.dart';
 /// unlock-discover.md); [LogInScreen] words it.
 final class LogInScreenVm extends Equatable {
   const LogInScreenVm({
+    required this.stage,
+    required this.broker,
     required this.gateway,
     required this.user,
     required this.password,
     required this.remember,
     required this.reEnable,
-    required this.version,
-    required this.fieldLabel,
     this.window = const WindowBarVm(),
     this.standby,
     this.busy = false,
-    this.reach = Tone.neutral,
-    this.note,
-    this.checking = false,
-    this.recent = const [],
+    this.brokers = const [],
+    this.fixedGateway = false,
     this.step = 0,
     this.wrong = false,
     this.unreachable,
-    this.tls,
-    this.standbyHost,
     this.welcome,
     this.offer,
     this.unlock,
@@ -61,6 +55,14 @@ final class LogInScreenVm extends Equatable {
 
   final WindowBarVm window;
 
+  /// The step the page is at, the broker picked and the person's own ones.
+  final LogInStage stage;
+  final BrokerData broker;
+  final List<BrokerData> brokers;
+
+  /// Studio is served by its gateway: there is no broker to pick.
+  final bool fixedGateway;
+
   /// The main gateway and the standby (null hides `Add a standby
   /// gateway`).
   final FieldVm<String?> gateway;
@@ -72,31 +74,13 @@ final class LogInScreenVm extends Equatable {
   final FieldVm<bool> remember;
   final FieldVm<bool> reEnable;
 
-  /// Studio's version, in the footer.
-  final String version;
-
   /// A log-in is in flight.
   final bool busy;
-
-  /// The field's dot.
-  final Tone reach;
-
-  /// The status line under the field.
-  final GatewayNote? note;
-  final bool checking;
-  final List<RecentGatewayData> recent;
-
-  /// The field's gateway as the first sign-in step names it.
-  final String fieldLabel;
 
   /// The running step of a log-in, 0-based.
   final int step;
   final bool wrong;
   final UnreachableData? unreachable;
-  final TlsNote? tls;
-
-  /// The standby's `host:port` once one is set.
-  final String? standbyHost;
   final WelcomeData? welcome;
   final OfferData? offer;
   final UnlockData? unlock;
@@ -119,24 +103,20 @@ final class LogInScreenVm extends Equatable {
   @override
   List<Object?> get props => [
     window,
+    stage,
+    broker,
+    brokers,
+    fixedGateway,
     gateway,
     standby,
     user,
     password,
     remember,
     reEnable,
-    version,
     busy,
-    reach,
-    note,
-    checking,
-    recent,
-    fieldLabel,
     step,
     wrong,
     unreachable,
-    tls,
-    standbyHost,
     welcome,
     offer,
     unlock,
@@ -156,16 +136,13 @@ class LogInScreen extends StatelessWidget {
   const LogInScreen({
     required this.vm,
     required this.onLogIn,
-    required this.onGatewayLeave,
-    required this.onRecent,
+    required this.onGateway,
     required this.onLookAgain,
     required this.onPick,
     required this.onProbe,
-    required this.onCancelTrust,
     required this.onOfferUse,
     required this.onOfferNotNow,
     required this.onOfferDontAsk,
-    required this.onUsePassword,
     required this.onAnotherAccount,
     required this.onSso,
     required this.onKind,
@@ -175,8 +152,7 @@ class LogInScreen extends StatelessWidget {
     required this.onKeepAccess,
     required this.onForgetAccess,
     this.onSsoAgain,
-    this.onUseStandby,
-    this.onFind,
+    this.onChange,
     this.onOpenSettings,
     this.onTrust,
     this.onUnlock,
@@ -192,12 +168,13 @@ class LogInScreen extends StatelessWidget {
 
   final LogInScreenVm vm;
   final VoidCallback onLogIn;
-  final VoidCallback onGatewayLeave;
 
-  /// A recent chip: its gateway text.
-  final ValueChanged<String> onRecent;
-  final VoidCallback? onUseStandby;
-  final VoidCallback? onFind;
+  /// A broker was picked: its [BrokerData.text], or null for the address
+  /// typed and for the same one again.
+  final ValueChanged<String?> onGateway;
+
+  /// Back to the list of brokers; null while a log-in is in flight.
+  final VoidCallback? onChange;
   final VoidCallback onLookAgain;
 
   /// A found row: its site.
@@ -205,15 +182,13 @@ class LogInScreen extends StatelessWidget {
   final VoidCallback onProbe;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onTrust;
-  final VoidCallback onCancelTrust;
   final VoidCallback onOfferUse;
   final VoidCallback onOfferNotNow;
   final VoidCallback onOfferDontAsk;
 
-  /// The round button; null while the key cannot be tried.
+  /// The unlock button; null while the key cannot be tried.
   final VoidCallback? onUnlock;
   final VoidCallback? onAutoUnlock;
-  final VoidCallback onUsePassword;
   final VoidCallback onAnotherAccount;
 
   /// A company sign-in button: its method's id.
@@ -231,7 +206,7 @@ class LogInScreen extends StatelessWidget {
   final ValueChanged<String> onAskAccess;
   final VoidCallback onSignOut;
 
-  /// `Keep and try again` and `Forget the token` of [LogInScreenVm.access].
+  /// `Keep and go on` and `Forget the token` of [LogInScreenVm.access].
   final ValueChanged<AccessTokenDraft> onKeepAccess;
   final VoidCallback onForgetAccess;
 
@@ -244,6 +219,12 @@ class LogInScreen extends StatelessWidget {
       null => null,
     };
     return LogInPage(
+      stage: vm.stage,
+      broker: _picked(vm.broker),
+      brokers: [for (final b in vm.brokers) _broker(b)],
+      onGateway: onGateway,
+      onChange: onChange,
+      fixedGateway: vm.fixedGateway,
       window: vm.window,
       gateway: vm.gateway,
       // The user and the password must be there: the screen asks for them
@@ -259,9 +240,6 @@ class LogInScreen extends StatelessWidget {
         value: p.value,
         onChanged: p.onChanged,
         validator: requiredFieldError,
-        // Beside the user field there is no room under the password: the
-        // sign-in form says it under both.
-        error: vm.wrong && signIn == null ? s.wrongPassword : null,
         enabled: p.enabled,
       ),
       signIn: signIn,
@@ -284,46 +262,26 @@ class LogInScreen extends StatelessWidget {
       onForgetAccess: onForgetAccess,
       isWaiting: vm.busy,
       onPressedLogIn: onLogIn,
-      // The board shows the language in use, not a switcher (owner decision
-      // 2026-11-08, docs/design/specs/login.md §3.8).
-      version: _version(vm.version),
       standby: vm.standby,
-      gatewayTone: vm.reach,
-      gatewayNote: vm.note,
-      checking: vm.checking,
-      onGatewayLeave: onGatewayLeave,
-      recent: [
-        for (final r in vm.recent)
-          RecentChipVm(
-            id: r.text,
-            label: r.label,
-            tone: r.reach.tone,
-            current: r.current,
-          ),
-      ],
-      onRecent: onRecent,
       remember: vm.remember,
       steps: [
-        s.stepReaching(vm.fieldLabel),
+        s.stepReaching(vm.broker.name),
         s.stepChecking,
         s.stepReading,
       ],
       step: vm.step,
       wrong: vm.wrong,
+      // Beside the user field there is no room under the password.
+      refusal: vm.wrong ? s.wrongPassword : null,
       unreachable: switch (vm.unreachable) {
         final u? => UnreachableAlertVm(
-          detail: [u.gateway, ?u.reason?.words].join(' · '),
+          title: s.noAnswerFrom(u.site),
+          addresses: [
+            for (final a in u.addresses)
+              SilentAddressVm(a.host, why: a.why?.words),
+          ],
           advice: s.unreachableAdvice,
-          standby: u.standby,
         ),
-        null => null,
-      },
-      onRetry: onLogIn,
-      onUseStandby: onUseStandby,
-      tls: vm.tls?.text,
-      tlsTone: vm.tls?.tone ?? Tone.good,
-      standbyLabel: switch (vm.standbyHost) {
-        final h? => s.standbyIs(h),
         null => null,
       },
       welcome: switch (vm.welcome) {
@@ -331,7 +289,6 @@ class LogInScreen extends StatelessWidget {
         null => null,
       },
       gatewayHint: gatewayHint,
-      onFind: onFind,
       discover: switch (vm.discover) {
         final d? => _discover(d),
         null => null,
@@ -345,7 +302,6 @@ class LogInScreen extends StatelessWidget {
         null => null,
       },
       onTrust: onTrust,
-      onCancelTrust: onCancelTrust,
       offer: switch (vm.offer) {
         final o? => _offer(o),
         null => null,
@@ -360,13 +316,35 @@ class LogInScreen extends StatelessWidget {
       reEnable: vm.reEnable,
       onUnlock: onUnlock,
       onAutoUnlock: onAutoUnlock,
-      onUsePassword: onUsePassword,
       onAnotherAccount: onAnotherAccount,
     );
   }
 
-  static String _version(String version) =>
-      S.current.studioVersion(version, S.current.languageName);
+  /// A row of the person's own brokers: the way to it, and at its right
+  /// what opens it or what it waits for.
+  static BrokerVm _broker(BrokerData b) {
+    final (note, tone) = switch ((b.state, b.keyed)) {
+      (BrokerState.behindAccess, _) => (S.current.brokerNeedsToken, Tone.warn),
+      (BrokerState.down, _) || (_, null) => (null, Tone.neutral),
+      (_, final method?) => (method.label, Tone.ember),
+    };
+    return BrokerVm(
+      id: b.text,
+      name: b.name,
+      detail: b.line,
+      tone: b.state.tone,
+      note: note,
+      noteTone: tone,
+    );
+  }
+
+  /// The broker picked.
+  static BrokerVm _picked(BrokerData b) => BrokerVm(
+    id: b.text,
+    name: b.name,
+    detail: b.pickedLine,
+    tone: b.state.tone,
+  );
 
   /// `a`, `a and b`, `a, b and c`.
   static String _list(List<String> items) => switch (items) {
@@ -403,7 +381,7 @@ class LogInScreen extends StatelessWidget {
       for (final x in d.directories)
         ChoiceItemVm<String?>(
           value: x.id,
-          label: s.signInDirectoryOf(x.label),
+          label: x.label,
         ),
       if (local)
         ChoiceItemVm<String?>(
@@ -416,11 +394,9 @@ class LogInScreen extends StatelessWidget {
         for (final m in d.sso)
           SsoButtonVm(
             id: m.id,
-            label: s.signInContinueWith(m.label),
-            icon: m.icon,
+            label: s.signInThrough(m.label),
             down: m.problem == SsoProblem.idpDown,
             busy: m.busy,
-            tall: !form,
             note: switch (m.problem) {
               null => null,
               SsoProblem.idpDown =>
@@ -437,16 +413,8 @@ class LogInScreen extends StatelessWidget {
           ),
       ].lock,
       form: form,
-      note: vm.note is GatewayAnswered
-          ? s.signInNote(
-              [
-                for (final m in d.sso) m.label,
-                for (final x in d.directories) s.signInDirectoryOf(x.label),
-                if (local && admins) s.signInNoteLocalAdmins,
-                if (local && !admins) s.signInNoteLocal,
-              ].join(', '),
-            )
-          : null,
+      lead: form || d.sso.length > 1 ? s.signInLead : s.signInLeadCompany,
+      browserNote: form || d.sso.isEmpty ? null : s.signInBrowserNote,
       divider: form && d.sso.isNotEmpty ? s.signInOrPassword : null,
       kinds: form && (d.sso.isNotEmpty || kinds.length > 1)
           ? ChoiceVm<String?>(
@@ -468,14 +436,7 @@ class LogInScreen extends StatelessWidget {
         ),
         _ => null,
       },
-      userLabel: chosen == null
-          ? s.signInLocalUser
-          : s.signInUserOf(chosen.label),
-      hint: chosen != null
-          ? s.signInHintDirectory
-          : admins
-          ? s.signInHintLocalAdmins(d.site)
-          : s.signInHintLocal(d.site),
+      userLabel: chosen == null ? null : s.signInUserOf(chosen.label),
       refusal: switch (d.refusal) {
         LocalNotAllowed() =>
           s.signInLocalNotAllowed(d.site) +
@@ -747,38 +708,21 @@ class LogInScreen extends StatelessWidget {
       ),
       UnlockForm.unlock || UnlockForm.checking => null,
     };
-    final footer = switch ((u.keyShown, u.tlsSite)) {
-      (true, _) => s.unlockKeyIn(
-        u.os.store,
-        switch (u.keyAdded) {
-          final added? => Formats.shortDate(added),
-          null => '',
-        },
-      ),
-      (false, final site?) => s.tlsCertificateOf(site),
-      (false, null) => '',
-    };
     final role = u.role;
     final last = switch (u.lastUsed) {
-      final at? => s.unlockLastUsed(
-        name,
-        Formats.ago(at, nowWord: s.unlockAgoNow),
-      ),
+      final at? => s.unlockLastAt(at.moment),
       null => s.unlockLastPassword,
     };
     // An OpenID Connect account has no password here: where the card would
     // ask for one, the method's button shows (company-signin.md §1).
     final sso = bio ? null : u.sso;
     return UnlockPanelVm(
-      title: bio ? s.unlockWelcomeBack : s.logIn,
-      subtitle: bio ? s.unlockToOpen(u.site) : s.unlockLogInTo(u.site),
+      title: bio ? s.unlockWelcomeBack : s.logInStepSignIn,
+      lead: s.unlockLead,
       notice: notice,
       account: UnlockAccountVm(
-        initials: _initials(u.user),
-        user: u.user,
-        role: role == null ? '' : s.unlockRoleOn(role, u.site),
-        host: u.withStandby ? s.unlockPlusStandby(u.host) : u.host,
-        tone: u.down ? Tone.bad : Tone.good,
+        initial: _initials(u.user).substring(0, 1),
+        user: [u.user, if (role != null && role.isNotEmpty) role].join(' · '),
         last: switch ((u.via, u.lastUsed, u.sso)) {
           // a key never used, of an account with no password here
           (final via?, null, _?) => s.unlockViaOnly(via),
@@ -790,8 +734,7 @@ class LogInScreen extends StatelessWidget {
       sso: switch (sso) {
         final m? => SsoButtonVm(
           id: m.id,
-          label: s.signInContinueWith(m.label),
-          icon: m.icon,
+          label: s.signInThrough(m.label),
           down: m.problem == SsoProblem.idpDown,
           busy: m.busy,
           note: switch (m.problem) {
@@ -804,21 +747,12 @@ class LogInScreen extends StatelessWidget {
         ),
         null => null,
       },
-      glyph: glyph,
-      unlockLabel: s.unlockWith(name),
-      note: u.form == UnlockForm.checking
-          ? s.unlockChecking(u.site)
-          : s.unlockOrEnter,
+      unlockLabel: s.unlockOpenWith(name),
+      checkingLabel: s.unlockChecking(u.site),
       checking: u.form == UnlockForm.checking,
       passwordLabel: s.unlockPasswordFor(u.user),
       reEnable: u.reEnable ? s.unlockReEnable(name) : null,
-      usePassword: switch (u.sso) {
-        final m? => s.unlockUseSso(m.label),
-        null => s.unlockUsePassword,
-      },
       another: s.unlockAnother,
-      footer: footer,
-      version: _version(u.version),
     );
   }
 
@@ -910,7 +844,7 @@ class LogInScreen extends StatelessWidget {
     final port = d.port.value ?? '';
     final n = d.rows.length;
     return DiscoverPanelVm(
-      title: d.scanning
+      status: d.scanning
           ? (d.probing
                 ? s.discoverProbing(range, port)
                 : s.discoverLooking(where))
@@ -923,7 +857,7 @@ class LogInScreen extends StatelessWidget {
       rows: [for (final r in d.rows) _row(r)],
       none: d.ended && d.rows.isEmpty
           ? DiscoverNoneVm(
-              title: s.discoverNoneTitle(where),
+              title: s.discoverNothing,
               reasons: [
                 DiscoverReasonVm(s.whyMulticast),
                 DiscoverReasonVm(
@@ -948,37 +882,21 @@ class LogInScreen extends StatelessWidget {
     );
   }
 
-  static FoundGatewayRowVm _row(FoundRowData r) {
-    final s = S.current;
+  static BrokerVm _row(FoundRowData r) {
     final problem = r.problem;
-    final seen = r.seen.inSeconds;
-    return FoundGatewayRowVm(
+    return BrokerVm(
       id: r.site,
-      site: r.site,
-      tags: [for (final t in r.tags) FoundTagVm(t.label(r.up), t.tone)],
-      hosts: switch (r.standbyHost) {
-        final h? => s.hostsWithStandby(r.host, h),
-        null => r.host,
-      },
-      note: switch (problem) {
-        final p? => p.text(r.detail, why: r.why),
-        null => [
-          if (r.version case final v?) s.noteWyrmd(v),
-          r.ca.text,
-        ].join(' · '),
-      },
-      noteTone: problem != null
-          ? Tone.bad
-          : r.fresh
-          ? Tone.warn
-          : Tone.neutral,
-      dot: problem != null
-          ? Tone.bad
-          : r.fresh
-          ? Tone.warn
-          : Tone.good,
-      seen: seen < 2 ? s.seenNow : s.seenAgo('$seen'),
-      selected: r.selected,
+      name: r.site,
+      detail: [
+        r.host,
+        if (problem != null)
+          problem.text(r.detail, why: r.why)
+        else if (r.version case final v?)
+          S.current.noteWyrmd(v),
+      ].join(' · '),
+      tone: problem == null ? Tone.good : Tone.bad,
+      note: problem == null && r.fresh ? S.current.tagNew : null,
+      noteTone: Tone.warn,
       enabled: r.enabled,
     );
   }
@@ -987,12 +905,9 @@ class LogInScreen extends StatelessWidget {
   static TrustCardVm _trust(TrustData t) {
     final s = S.current;
     return TrustCardVm(
-      title: s.trustTitle(t.site),
-      why: s.trustWhy(t.site),
       code: t.code,
       where: s.trustWhere(fingerprintCommand),
       command: fingerprintCommand,
-      trust: s.trustMatches(t.site),
       refused: switch (t.refused) {
         null => null,
         TrustRefused.changed => s.trustRefusedChanged,

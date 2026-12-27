@@ -9,13 +9,13 @@ import 'package:models/unlock_refusal.dart';
 import 'package:models/unlock_stage.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
+import '../../../wyrm/broker_addresses.dart';
 import '../../../wyrm/device_keys.dart';
 import '../../../wyrm/failures.dart';
 import '../../../wyrm/session.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../login/actions/log_in_action.dart';
-import '../../login/actions/probe_gateway_action.dart';
 import '../../login/actions/set_login_progress_action.dart';
 import '../../session/actions/log_out_action.dart';
 import 'load_device_action.dart';
@@ -106,7 +106,7 @@ class UnlockWithDeviceAction extends Action with NonReentrant, WaitingAction {
           stage: UnlockStage.none,
         );
       }
-      final gateway = await _reachable(account.gateway);
+      final gateway = await _reachable();
       final session = await deps.login.openWithDevice(
         gateway,
         site: site,
@@ -167,36 +167,26 @@ class UnlockWithDeviceAction extends Action with NonReentrant, WaitingAction {
     }
   }
 
-  /// The first gateway of the field that answers a probe; none → the
+  /// The best address of the broker that answers a probe; none → the
   /// unreachable state, without a prompt.
-  Future<GatewayAddress> _reachable(GatewayAddress first) async {
-    final gateways = parseGateways(login.gateway ?? '');
-    final probes = <String, int>{};
-    final found = <String, GatewayProbe>{};
-    GatewayProbe? last;
-    for (final g in gateways.isEmpty ? [first] : gateways) {
-      last = await deps.login.probe(g);
-      probes[gatewayKey(g)] = last.ms ?? -1;
-      found[gatewayKey(g)] = last;
-      if (last.answered) {
-        dispatchSync(
-          SetLoginProgressAction(
-            probes: probes,
-            accessAsks: accessAsksWith(login.accessAsks, found),
-          ),
-        );
-        return g;
-      }
-    }
+  Future<GatewayAddress> _reachable() async {
+    final probe = BrokerProbe(
+      deps.login,
+      brokerAddresses(login.gateway ?? '', login.known),
+    );
+    await probe.first;
+    final best = probe.best;
     dispatchSync(
       SetLoginProgressAction(
-        failure: LoginFailure.unreachable,
-        reason: last?.why,
-        probes: probes,
-        accessAsks: accessAsksWith(login.accessAsks, found),
+        failure: best == null ? LoginFailure.unreachable : null,
+        reason: best == null ? probe.found.values.firstOrNull?.why : null,
+        found: {...probe.found},
       ),
     );
-    throw const _Unreachable();
+    if (best == null) {
+      throw const _Unreachable();
+    }
+    return best;
   }
 
   Future<void> _used(String origin, String user, {String? role}) async {

@@ -3,12 +3,17 @@ import 'package:models/answer_fault.dart';
 import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/grant.dart';
+import 'package:models/known_broker.dart';
 import 'package:models/login_failure.dart';
 import 'package:models/sign_in_method_kind.dart';
+import 'package:storage/storage.dart';
 import 'package:wyrm_client/wyrm_client.dart' hide Grant;
 
 import '../../../wyrm/answers.dart';
+import '../../../wyrm/broker_addresses.dart';
+import '../../../wyrm/device_keys.dart';
 import '../../../wyrm/failures.dart';
+import '../../../wyrm/log_in_page.dart';
 import '../../../wyrm/session.dart';
 import '../../../wyrm/sign_in.dart';
 import '../../../wyrm/sso.dart';
@@ -17,7 +22,7 @@ import '../../common/action.dart';
 import '../../site/actions/restore_answers_action.dart';
 import '../../site/models/site_state.dart';
 import '../../sso_attempt/models/sso_attempt_state.dart';
-import 'probe_gateway_action.dart';
+import '../models/login_state.dart';
 import 'set_login_progress_action.dart';
 
 /// Logs in to a WYRM user gateway (docs/studio.md §5.1).
@@ -59,32 +64,26 @@ class LogInAction extends Action with WaitingAction {
       return state;
     }
 
-    // 1. Reaching: the first gateway that answers a probe; the others are
-    //    tried by `loginAny` in their turn too.
+    // 1. Reaching: the best address of the broker that answers a probe goes
+    //    first; the others stay for `loginAny` and for a later reconnect.
     dispatchSync(SetLoginProgressAction());
-    final probes = <String, int>{};
-    final found = <String, GatewayProbe>{};
-    GatewayProbe? last;
-    for (final g in gateways) {
-      last = await deps.login.probe(g);
-      probes[gatewayKey(g)] = last.ms ?? -1;
-      found[gatewayKey(g)] = last;
-      if (last.answered) {
-        break;
-      }
-    }
-    if (last != null && !last.answered) {
+    final probe = BrokerProbe(
+      deps.login,
+      brokerAddresses(login.gateway!, login.known),
+    );
+    await probe.first;
+    if (probe.best == null) {
+      final why = probe.found[gateways.first.origin]?.why;
       dispatchSync(
         SetLoginProgressAction(
           failure: LoginFailure.unreachable,
-          reason: last.why,
-          probes: probes,
-          accessAsks: accessAsksWith(login.accessAsks, found),
+          reason: why,
+          found: probe.found,
         ),
       );
       throw StudioException.hinted(
         ErrorKind.reach,
-        ErrorHint.noAnswer(last.why ?? const AnswerFault.timedOut()),
+        ErrorHint.noAnswer(why ?? const AnswerFault.timedOut()),
         call: const .deed(.logIn),
         thing: gateways.first.text,
       ).withDialog(false);
@@ -93,7 +92,7 @@ class LogInAction extends Action with WaitingAction {
     // 2. Checking the user and the password. A device key of this user here
     // is named, so the gateway notes it saw the password (ADR 0050
     // decision 6: `password_due` clears without a new key).
-    dispatchSync(SetLoginProgressAction(step: 1, probes: probes));
+    dispatchSync(SetLoginProgressAction(step: 1, found: {...probe.found}));
     final record = await deps.deviceRecords.read(gateways.first.origin, user);
     // The switch's choice (ADR 0060): `local`, or an LDAP method's id;
     // none on a gateway without company sign-in, which picks by the name.
@@ -101,7 +100,7 @@ class LogInAction extends Action with WaitingAction {
     final SignedIn signedIn;
     try {
       signedIn = await deps.login.open(
-        gateways,
+        probe.order,
         user: user,
         password: password,
         device: record.usable ? record.deviceId : null,
@@ -151,7 +150,7 @@ class LogInAction extends Action with WaitingAction {
         failure: null,
         reason: null,
         refusal: null,
-        recent: remembered(state.login.recent, login.gateway!),
+        recent: remembered(opened.login.recent, login.gateway!),
         // The welcome's preload starts from its first step.
         preload: 0,
         preloadLate: const IListConst([]),
@@ -187,7 +186,8 @@ String? signInKindOf(AppState state) {
 /// The state after a sign-in by password or by the browser: with a role,
 /// as [openedSession]; without one, the session is kept aside
 /// (`deps.roleless`) and `session.noRole` shows the no-role screen. Both
-/// remember [method] as the kind of account last used on [gateway].
+/// remember [method] as the kind of account last used on the broker, by its
+/// main gateway.
 Future<AppState> signedInState(
   Action a,
   SignedIn signedIn, {
@@ -195,7 +195,8 @@ Future<AppState> signedInState(
   required GatewayAddress gateway,
   required String method,
 }) async {
-  final lastKind = a.state.session.lastKind.add(gateway.origin, method);
+  final main = parseGateways(a.login.gateway ?? '').firstOrNull ?? gateway;
+  final lastKind = a.state.session.lastKind.add(main.origin, method);
   switch (signedIn) {
     case SignedInSession(:final session):
       final opened = await openedSession(a, session, user, gateway);
@@ -275,8 +276,23 @@ Future<AppState> openedSession(
       subject,
     ),
   );
+  final proven = await _provenTunnel(a, session, me, user);
+  if (proven) {
+    await _moveKey(
+      a,
+      from: _otherAddress(a.state.login, session.base, me.tunnel),
+      user: user.isEmpty ? userNameOf(subject) : user,
+    );
+  }
   final opened = a.state.copyWith(
     ssoAttempt: const SsoAttemptState(),
+    login: learned(
+      a.state.login,
+      session.base,
+      me,
+      at: nowS(),
+      proven: proven,
+    ),
     // what the log-in page read of the gateway (its sign-in methods, the
     // kinds of account used last) stays; an account without a role has one
     session: a.state.session.copyWith(
@@ -314,11 +330,126 @@ Future<AppState> openedSession(
   return RestoreAnswersAction.applied(a.deps, opened, me.site);
 }
 
-/// [gateway] in front of [recent], once, and at most five: the gateways that
-/// logged in, newest first (docs/design/specs/login.md §6).
+/// [gateway] in front of [recent], and at most five: the brokers that logged
+/// in, newest first (docs/design/specs/login.md §6). A broker is there once:
+/// one with the same main gateway is replaced, its standby with it.
 IList<String> remembered(IList<String> recent, String gateway) {
   final g = gateway.trim();
-  return [g, ...recent.where((r) => r != g)].take(5).toIList();
+  final main = parseGateways(g).firstOrNull?.origin;
+  return [
+    g,
+    for (final r in recent)
+      if (r != g && parseGateways(r).firstOrNull?.origin != main) r,
+  ].take(5).toIList();
+}
+
+/// [login] with what the session on [base] said of the broker in the field
+/// ([me]): its site and its address behind Cloudflare Tunnel (ADR 0080,
+/// amendment 2026-12-27). Only a session teaches it, and only one on an
+/// address this broker is already known by: what a stranger's gateway
+/// claims never joins a broker's card. An entry of [LoginState.recent] that
+/// was this tunnel address goes once it is [proven] to be the same broker: a
+/// gateway may name an address that is another's.
+LoginState learned(
+  LoginState login,
+  GatewayAddress base,
+  GatewayIdentity me, {
+  required int at,
+  required bool proven,
+}) {
+  final field = login.gateway ?? '';
+  final main = parseGateways(field).firstOrNull;
+  final ours = brokerAddresses(
+    field,
+    login.known,
+  ).any((g) => g.origin == base.origin);
+  if (main == null || !ours || onWeb) {
+    return login;
+  }
+  final before = login.known[main.origin]?.tunnel;
+  final tunnel =
+      _tunnelOf(me.tunnel) ?? (before == base.origin ? before : null);
+  bool same(String? origin) =>
+      proven && origin == tunnel && origin != main.origin;
+  return login.copyWith(
+    recent: login.recent
+        .where((r) => !same(parseGateways(r).firstOrNull?.origin))
+        .toIList(),
+    known: login.known
+        .removeWhere((origin, _) => same(origin))
+        .add(
+          main.origin,
+          KnownBroker(
+            site: me.site,
+            tunnel: tunnel,
+            proven: proven && tunnel != null,
+            at: at,
+          ),
+        ),
+  );
+}
+
+/// The tunnel's address that [me] names is this broker's for certain: proven
+/// before, or the session of the [user] typed (empty after a company
+/// sign-in), opened on the main gateway, is good there too, and the gateway
+/// there has the CA pinned for the main one. Without a pin nothing is proven.
+Future<bool> _provenTunnel(
+  Action a,
+  WyrmSession session,
+  GatewayIdentity me,
+  String user,
+) async {
+  final login = a.state.login;
+  final main = parseGateways(login.gateway ?? '').firstOrNull?.origin;
+  final before = main == null ? null : login.known[main];
+  final told = _tunnelOf(me.tunnel);
+  if (before != null &&
+      before.proven &&
+      before.tunnel == (told ?? session.base.origin)) {
+    return true;
+  }
+  final other = gatewayOf(told ?? '');
+  final pin = a.state.discovery.pins[session.base.origin];
+  if (onWeb || other == null || pin == null || session.base.origin != main) {
+    return false;
+  }
+  String name(String of) => userNameOf(of).toLowerCase();
+  return (user.isEmpty || name(user) == name(me.sub)) &&
+      await a.deps.login.isSameGateway(session, me, other, ca: pin.code);
+}
+
+/// The origin in [told], or null when it is no `https` address.
+String? _tunnelOf(String? told) => switch (parseGateways(told ?? '')) {
+  [final g] when g.uri.isScheme('https') => g.origin,
+  _ => null,
+};
+
+/// The other address the broker in the field was used by before Studio knew
+/// they are one: its tunnel's, when the session is on the main gateway.
+String? _otherAddress(LoginState login, GatewayAddress base, String? told) {
+  final main = parseGateways(login.gateway ?? '').firstOrNull?.origin;
+  final tunnel = _tunnelOf(told);
+  return main == base.origin && tunnel != main ? tunnel : null;
+}
+
+/// The device key [user] made at the address [from] serves the broker in
+/// the field from now on, unless it has one: the gateway takes a signature
+/// for either of its addresses (ADR 0080), so one key does for both.
+Future<void> _moveKey(
+  Action a, {
+  required String? from,
+  required String user,
+}) async {
+  final main = parseGateways(a.login.gateway ?? '').firstOrNull?.origin;
+  if (from == null || main == null) {
+    return;
+  }
+  final records = a.deps.deviceRecords;
+  final record = await records.read(from, user);
+  if (record.usable && !(await records.read(main, user)).usable) {
+    await records.write(main, user, record);
+    await records.write(from, user, const DeviceRecord());
+  }
 }
 
 /// The log-in threw something that is no refusal of the gateway's

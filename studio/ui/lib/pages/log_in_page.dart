@@ -7,10 +7,12 @@ import '../alerts/access_token_card.dart';
 import '../alerts/trust_card.dart';
 import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
-import '../buttons/find_network_button.dart';
+import '../alerts/way_card.dart';
+import '../buttons/button.dart';
 import '../buttons/log_in_button.dart';
-import '../buttons/recent_chip.dart';
 import '../buttons/sso_button.dart';
+import '../buttons/text_link.dart';
+import '../containers/broker_card.dart';
 import '../containers/discover_panel.dart';
 import '../containers/login_hero.dart';
 import '../containers/no_role_panel.dart';
@@ -23,56 +25,50 @@ import '../containers/welcome_panel.dart';
 import '../forms/base_form.dart';
 import '../indicators/arc_spinner.dart';
 import '../indicators/login_steps.dart';
-import '../indicators/status_dot.dart';
+import '../indicators/step_bar.dart';
+import '../indicators/step_title.dart';
 import '../inputs/boxed_form_field.dart';
 import '../inputs/check_row.dart';
 import '../inputs/kind_switch_form_field.dart';
-import '../models/gateway_note.dart';
-import '../models/tone.dart';
 import '../models/value_changed.dart';
 import '../shell/window_bar.dart';
 import '../theme/extensions/colors.dart';
 import '../theme/motion.dart';
-import '../theme/radii.dart';
 import '../theme/sizes.dart';
 import '../theme/spacing.dart';
 import '../theme/typography.dart';
+import 'log_in_data.dart';
 
-/// Log in to a WYRM user gateway: its URL, the user and the password
-/// (docs/design/specs/login.md, boards `Login`, `LoginSigning`, `LoginWrong`,
-/// `LoginUnreachable`, `LoginWelcome`).
+/// Log in to a WYRM user gateway in three steps
+/// (docs/design/specs/login.md §3): the broker, the way to it — only while
+/// something stands there — and the ways to log in it allows.
 ///
-/// The living hero on the left, the form on the right (stacked below 1080 px
-/// wide). A gateway has users made by an administrator, so there is no
+/// The living hero on the left, the steps on the right (stacked below
+/// 1080 px wide). A gateway has users made by an administrator, so there is no
 /// registration and no password reset here (docs/studio.md, phase 1).
 class LogInPage extends StatefulWidget {
   const LogInPage({
+    required this.stage,
+    required this.broker,
     required this.gateway,
     required this.user,
     required this.password,
     required this.isWaiting,
     required this.onPressedLogIn,
-    required this.version,
     this.standby,
-    this.gatewayTone = Tone.neutral,
-    this.gatewayNote,
-    this.checking = false,
-    this.onGatewayLeave,
-    this.recent = const [],
-    this.onRecent,
+    this.brokers = const [],
+    this.onGateway,
+    this.onChange,
+    this.fixedGateway = false,
     this.remember,
     this.steps = const [],
     this.step = 0,
     this.wrong = false,
+    this.refusal,
     this.unreachable,
-    this.onRetry,
-    this.onUseStandby,
-    this.tls,
-    this.standbyLabel,
     this.welcome,
     this.window = const WindowBarVm(),
     this.gatewayHint,
-    this.onFind,
     this.discover,
     this.onLookAgain,
     this.onPick,
@@ -80,7 +76,6 @@ class LogInPage extends StatefulWidget {
     this.onOpenSettings,
     this.trust,
     this.onTrust,
-    this.onCancelTrust,
     this.offer,
     this.onOfferUse,
     this.onOfferNotNow,
@@ -89,9 +84,7 @@ class LogInPage extends StatefulWidget {
     this.reEnable,
     this.onUnlock,
     this.onAutoUnlock,
-    this.onUsePassword,
     this.onAnotherAccount,
-    this.tlsTone = Tone.good,
     this.signIn,
     this.onSso,
     this.onLocalAccount,
@@ -107,7 +100,26 @@ class LogInPage extends StatefulWidget {
     super.key,
   });
 
-  /// The company sign-in of the gateway in the field (company-signin.md
+  /// The step the page is at (login.md §3).
+  final LogInStage stage;
+
+  /// The broker picked, over the steps that follow the list.
+  final BrokerVm broker;
+
+  /// The person's own brokers, the last used first.
+  final List<BrokerVm> brokers;
+
+  /// A broker was picked: its [BrokerVm.id], or null for the address in
+  /// [gateway] (`Next`, and `Try again`).
+  final ValueChanged<String?>? onGateway;
+
+  /// Back to the list; null while a log-in is in flight.
+  final VoidCallback? onChange;
+
+  /// The page is served by its gateway: there is no broker to pick.
+  final bool fixedGateway;
+
+  /// The company sign-in of the broker picked (company-signin.md
   /// §1, boards `SignIn`, `SignInSsoOnly`, `SignInLdapDown`,
   /// `SignInIdpDown`); null: the form of `login.md`.
   final SignInFormVm? signIn;
@@ -135,12 +147,12 @@ class LogInPage extends StatefulWidget {
   final VoidCallback? onSignOut;
 
   /// Cloudflare Access answered in the gateway's place (ADR 0080): the card
-  /// of its service token, in place of the recent chips.
+  /// of its service token.
   final AccessTokenCardVm? access;
   final ValueChanged<AccessTokenDraft>? onKeepAccess;
   final VoidCallback? onForgetAccess;
 
-  /// The main gateway URL (the first of the comma list).
+  /// The address of a broker (the first of the comma list).
   final FieldVm<String?> gateway;
   final FieldVm<String?> user;
   final FieldVm<String?> password;
@@ -149,33 +161,9 @@ class LogInPage extends StatefulWidget {
   final bool isWaiting;
   final VoidCallback onPressedLogIn;
 
-  /// `Studio <version> · <language>` at the footer's right, resolved. The
-  /// board has no language or theme switchers on this page (owner decision
-  /// 2026-11-08, docs/design/specs/login.md §3.8).
-  final String version;
-
   /// The standby gateway URL (the second of the comma list); null hides
-  /// `Add a standby gateway`.
+  /// `Add a standby gateway`, which shows once an address is typed.
   final FieldVm<String?>? standby;
-
-  /// The gateway's last probe: good (answered), bad (no answer), neutral.
-  final Tone gatewayTone;
-
-  /// The status line: `<label> · answered in <n> ms`, `No answer from
-  /// <label>`, a picked row or the hint; its text is said here.
-  final GatewayNote? gatewayNote;
-
-  /// The gateway is being probed: the spinner in the field.
-  final bool checking;
-
-  /// The gateway field lost the focus: probe it.
-  final VoidCallback? onGatewayLeave;
-
-  /// The recent gateways, newest first.
-  final List<RecentChipVm> recent;
-
-  /// A recent chip was tapped: its [RecentChipVm.id].
-  final ValueChanged<String>? onRecent;
 
   /// `Remember the gateway and user on this computer`.
   final FieldVm<bool>? remember;
@@ -190,17 +178,12 @@ class LogInPage extends StatefulWidget {
   /// the shake, the message and the focus back in the password.
   final bool wrong;
 
-  /// The gateway did not answer: the alert above the form.
+  /// What the gateway said of the log-in, under the two fields; that of
+  /// [signIn] wins.
+  final String? refusal;
+
+  /// No address of the broker answered: the alert of the way.
   final UnreachableAlertVm? unreachable;
-  final VoidCallback? onRetry;
-  final VoidCallback? onUseStandby;
-
-  /// `TLS · certificate of the <site> CA` for an `https` gateway, resolved.
-  final String? tls;
-
-  /// `Standby: <host:port>` once one is set; null shows
-  /// `Add a standby gateway`.
-  final String? standbyLabel;
 
   /// Logged in, the tree is opening: the welcome in place of the form.
   final WelcomePanelVm? welcome;
@@ -212,12 +195,9 @@ class LogInPage extends StatefulWidget {
   /// The gateway field's placeholder.
   final String? gatewayHint;
 
-  /// `Find on this network` beside the gateway field toggles the panel
-  /// (docs/design/specs/unlock-discover.md §4); null hides the button.
-  final VoidCallback? onFind;
-
-  /// The panel of found gateways, in place of the recent chips; null while
-  /// it is closed.
+  /// The brokers found on this network
+  /// (docs/design/specs/unlock-discover.md §4), in the list; null where
+  /// Studio cannot search.
   final DiscoverPanelVm? discover;
   final VoidCallback? onLookAgain;
 
@@ -226,15 +206,9 @@ class LogInPage extends StatefulWidget {
   final VoidCallback? onProbe;
   final VoidCallback? onOpenSettings;
 
-  /// The certificate check of a found gateway, in place of the panel; the
-  /// form below is dimmed until it is answered.
+  /// The certificate check of a found gateway, on the way to it.
   final TrustCardVm? trust;
   final VoidCallback? onTrust;
-  final VoidCallback? onCancelTrust;
-
-  /// The lock of the footer's TLS line: good, or warn while the CA is not
-  /// trusted yet.
-  final Tone tlsTone;
 
   /// After a password login: `Unlock with <name> next time?` (board
   /// `UnlockOffer`) in place of the form, before the welcome.
@@ -249,13 +223,12 @@ class LogInPage extends StatefulWidget {
   final UnlockPanelVm? unlock;
   final FieldVm<bool>? reEnable;
 
-  /// The round button and Enter; null while the key cannot be tried.
+  /// The unlock button and Enter; null while the key cannot be tried.
   final VoidCallback? onUnlock;
 
   /// The page's own prompt, once, when the window has or gets the focus
   /// (unlock-discover.md §2); the business side makes it once.
   final VoidCallback? onAutoUnlock;
-  final VoidCallback? onUsePassword;
   final VoidCallback? onAnotherAccount;
 
   @override
@@ -361,14 +334,7 @@ class _LogInPageState extends State<LogInPage> {
             Expanded(
               child: LoginHero(underButtons: widget.window.leading > 0),
             ),
-            // The boards *Discover…* give the form 40 more while the panel
-            // or the trust card is open (560, content 460).
-            SizedBox(
-              width: _finding
-                  ? AppSizes.logInPanelFinding
-                  : AppSizes.logInPanel,
-              child: _panel(context),
-            ),
+            SizedBox(width: AppSizes.logInPanel, child: _panel(context)),
           ],
         );
       }
@@ -397,7 +363,7 @@ class _LogInPageState extends State<LogInPage> {
     },
   );
 
-  /// The form panel: padding 40 × 32, the content centred, at most 420 wide.
+  /// The form panel: padding 32, the content centred, at most 440 wide.
   Widget _panel(BuildContext context) => LayoutBuilder(
     builder: (context, box) => SingleChildScrollView(
       child: ConstrainedBox(
@@ -411,12 +377,10 @@ class _LogInPageState extends State<LogInPage> {
     padding: Insets.logInForm,
     child: Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: _finding ? AppSizes.logInFormFinding : AppSizes.logInForm,
-        ),
+        constraints: const BoxConstraints(maxWidth: AppSizes.logInForm),
         child: AnimatedSwitcher(
           duration: reduceMotion(context) ? .zero : Motion.fadeOut,
-          child: switch ((widget.welcome, widget.offer, widget.unlock)) {
+          child: switch ((widget.welcome, widget.offer, widget.stage)) {
             (final vm?, _, _) => Rise(
               key: const ValueKey('welcome'),
               child: WelcomePanel(vm: vm),
@@ -433,7 +397,6 @@ class _LogInPageState extends State<LogInPage> {
             (null, null, _) when widget.noRole != null => KeyedSubtree(
               key: const ValueKey('noRole'),
               child: _aside(
-                context,
                 NoRolePanel(
                   vm: widget.noRole!,
                   onAsk: widget.onAskAccess ?? (_) {},
@@ -444,7 +407,6 @@ class _LogInPageState extends State<LogInPage> {
             (null, null, _) when widget.ssoWait != null => KeyedSubtree(
               key: const ValueKey('ssoWait'),
               child: _aside(
-                context,
                 SsoWaitingCard(
                   vm: widget.ssoWait!,
                   onAgain: widget.onSsoAgain,
@@ -452,27 +414,34 @@ class _LogInPageState extends State<LogInPage> {
                 ),
               ),
             ),
-            (null, null, final unlock?) => KeyedSubtree(
+            (null, null, LogInStage.broker) => KeyedSubtree(
+              key: const ValueKey('broker'),
+              child: _stepped(_brokers(context)),
+            ),
+            (null, null, LogInStage.way) => KeyedSubtree(
+              key: const ValueKey('way'),
+              child: _stepped(_way(context)),
+            ),
+            (null, null, _) when widget.unlock != null => KeyedSubtree(
               key: const ValueKey('unlock'),
-              child: UnlockPanel(
-                vm: unlock,
-                passwordField: widget.password,
-                reEnableField: widget.reEnable,
-                onUnlock: widget.onUnlock,
-                onLogIn: widget.onPressedLogIn,
-                onAnother: widget.onAnotherAccount ?? () {},
-                onUsePassword: widget.onUsePassword,
-                onSso: widget.onSso,
-                busy: widget.isWaiting,
-                wrong: widget.wrong,
-                unreachable: widget.unreachable,
-                onRetry: widget.onRetry,
-                onUseStandby: widget.onUseStandby,
+              child: _stepped(
+                UnlockPanel(
+                  vm: widget.unlock!,
+                  broker: _broker(),
+                  passwordField: widget.password,
+                  reEnableField: widget.reEnable,
+                  onUnlock: widget.onUnlock,
+                  onLogIn: widget.onPressedLogIn,
+                  onAnother: widget.onAnotherAccount ?? () {},
+                  onSso: widget.onSso,
+                  busy: widget.isWaiting,
+                  wrong: widget.wrong,
+                ),
               ),
             ),
             _ => KeyedSubtree(
               key: const ValueKey('form'),
-              child: _fields(context),
+              child: _stepped(_fields(context)),
             ),
           },
         ),
@@ -490,127 +459,243 @@ class _LogInPageState extends State<LogInPage> {
           }
         }
 
+        final signIn = widget.signIn;
         return Column(
           crossAxisAlignment: .stretch,
-          spacing: 22,
+          spacing: AppSpacing.logInBlocks,
           children: [
-            _title(context),
-            if (widget.unreachable case final alert? when !_blocked)
-              Rise(
-                child: UnreachableAlert(
-                  vm: alert,
-                  onRetry: widget.onRetry ?? submit,
-                  onStandby: widget.onUseStandby,
-                ),
+            Rise(
+              child: StepTitle(
+                title: S.current.logInStepSignIn,
+                lead: signIn?.lead ?? S.current.signInLead,
               ),
-            Column(
-              crossAxisAlignment: .stretch,
-              spacing: 16,
-              children: [
-                Rise(order: 1, child: _gateway(context)),
-                if (_finding)
-                  Rise(
-                    order: 2,
-                    child: Opacity(
-                      opacity: widget.trust == null ? 1 : .4,
-                      child: Column(
-                        crossAxisAlignment: .stretch,
-                        spacing: 16,
-                        children: [
-                          // While the panel is open the form is the
-                          // board's compact one: user and password side by
-                          // side, Remember out of the way.
-                          Row(
-                            crossAxisAlignment: .start,
-                            spacing: 12,
-                            children: [
-                              Expanded(child: _user()),
-                              Expanded(child: _password(submit)),
-                            ],
-                          ),
-                          LogInButton(onPressed: submit, busy: busy),
-                          if (busy && widget.steps.isNotEmpty)
-                            LoginSteps(
-                              steps: widget.steps,
-                              current: widget.step,
-                            ),
-                        ],
-                      ),
-                    ),
-                  )
-                else if (_blocked)
-                  const SizedBox.shrink()
-                else if (widget.signIn case final signIn?)
-                  ..._signIn(context, signIn, submit)
-                else ...[
-                  Rise(order: 2, child: _user()),
-                  Rise(order: 3, child: _password(submit)),
-                  if (widget.remember case final remember?)
-                    Rise(
-                      order: 4,
-                      child: CheckRow(
-                        vm: remember,
-                        label: S.current.rememberGatewayAndUser,
-                      ),
-                    ),
-                  Rise(
-                    order: 4,
-                    child: LogInButton(onPressed: submit, busy: busy),
-                  ),
-                  if (busy && widget.steps.isNotEmpty)
-                    LoginSteps(steps: widget.steps, current: widget.step),
-                ],
-              ],
             ),
-            Rise(order: 4, child: _footer(context)),
+            Rise(order: 1, child: _broker()),
+            if (signIn != null)
+              ..._signIn(context, signIn, submit)
+            else
+              Rise(order: 2, child: _account(context, submit)),
           ],
         );
       },
     );
   }
 
-  /// `Log in` and its lead.
-  Widget _title(BuildContext context) {
-    final c = context.colors;
-    return Rise(
-      child: Column(
-        crossAxisAlignment: .start,
-        spacing: AppSpacing.cardLines,
-        children: [
-          Text(
-            S.current.logIn,
-            style: TextStyle(
-              fontSize: FontSizes.pageTitle,
-              fontWeight: .w600,
-              letterSpacing: Trackings.pageTitle,
-              color: c.text1,
+  /// [step] under the bar of the three steps; a page served by its gateway
+  /// has no list to come from, so no bar either.
+  Widget _stepped(Widget step) => widget.fixedGateway
+      ? step
+      : Column(
+          crossAxisAlignment: .stretch,
+          spacing: AppSpacing.logInStep,
+          children: [
+            StepBar(
+              steps: [for (final s in LogInStage.values) s.label],
+              current: widget.stage.index,
             ),
-          ),
-          Text(
-            S.current.logInLead,
-            style: TextStyle(fontSize: FontSizes.lg, color: c.text3),
-          ),
-        ],
-      ),
+            step,
+          ],
+        );
+
+  /// The title, the broker and [child] in place of the fields: a browser
+  /// sign-in that is waiting, an account without a role.
+  Widget _aside(Widget child) => _stepped(
+    Column(
+      crossAxisAlignment: .stretch,
+      spacing: AppSpacing.logInBlocks,
+      children: [
+        Rise(child: StepTitle(title: S.current.logInStepSignIn)),
+        Rise(order: 1, child: BrokerCard(vm: widget.broker)),
+        Rise(order: 1, child: child),
+      ],
+    ),
+  );
+
+  /// The broker picked, with `Change`.
+  Widget _broker() => BrokerCard(
+    vm: widget.broker,
+    onChange: widget.fixedGateway ? null : widget.onChange,
+  );
+
+  static bool _filled(FieldVm<String?> f) => f.value?.isNotEmpty ?? false;
+
+  void _pick(String? gateway) => widget.onGateway?.call(gateway);
+
+  /// The first step: the person's own brokers, those found on the network,
+  /// another address.
+  Widget _brokers(BuildContext context) {
+    final c = context.colors;
+    final s = S.current;
+    return BaseForm(
+      builder: (context, form) {
+        void next() {
+          if (form.validateAndSave()) {
+            _pick(null);
+          }
+        }
+
+        return Column(
+          crossAxisAlignment: .stretch,
+          spacing: AppSpacing.logInBlocks,
+          children: [
+            Rise(
+              child: StepTitle(title: s.brokerTitle, lead: s.brokerLead),
+            ),
+            if (widget.brokers.isNotEmpty)
+              Rise(
+                order: 1,
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  spacing: AppSpacing.sm,
+                  children: [
+                    SizedBox(
+                      height: AppSizes.textLink,
+                      child: Align(
+                        alignment: .centerLeft,
+                        child: Text(
+                          s.yourBrokers,
+                          style: TextStyle(
+                            fontSize: FontSizes.md,
+                            color: c.text4,
+                          ),
+                        ),
+                      ),
+                    ),
+                    for (final b in widget.brokers)
+                      BrokerRow(
+                        key: ValueKey(b.id),
+                        vm: b,
+                        onTap: () => _pick(b.id),
+                      ),
+                  ],
+                ),
+              ),
+            if (widget.discover case final d?)
+              Rise(
+                order: 2,
+                child: DiscoverPanel(
+                  vm: d,
+                  onLookAgain: widget.onLookAgain ?? () {},
+                  onPick: widget.onPick ?? (_) {},
+                  onProbe: widget.onProbe ?? () {},
+                  onOpenSettings: widget.onOpenSettings,
+                ),
+              ),
+            Rise(
+              order: 3,
+              child: BoxedFormField(
+                vm: widget.gateway,
+                label: s.brokerAddress,
+                mono: true,
+                keyboardType: .url,
+                autofillHints: const [AutofillHints.url],
+                textInputAction: .done,
+                onSubmitted: (_) => next(),
+                hint: widget.gatewayHint,
+                beside: Button.secondary(
+                  label: s.brokerNext,
+                  onPressed: next,
+                  size: .field,
+                ),
+              ),
+            ),
+            if (widget.standby case final standby?
+                when _filled(widget.gateway) || _filled(standby))
+              if (_standbyOpen || _filled(standby))
+                BoxedFormField(
+                  vm: standby,
+                  label: s.standbyGateway,
+                  mono: true,
+                  keyboardType: .url,
+                  textInputAction: .done,
+                  onSubmitted: (_) => next(),
+                  hint: widget.gatewayHint,
+                )
+              else
+                Align(
+                  alignment: .centerLeft,
+                  child: TextLink(
+                    label: s.addStandby,
+                    onTap: () => setState(() => _standbyOpen = true),
+                  ),
+                ),
+          ],
+        );
+      },
     );
   }
 
-  /// The title, [child] in place of the fields, and the footer: a browser
-  /// sign-in that is waiting, an account without a role.
-  Widget _aside(BuildContext context, Widget child) => Column(
-    crossAxisAlignment: .stretch,
-    spacing: AppSpacing.logInBlocks,
-    children: [
-      _title(context),
-      Rise(order: 1, child: child),
-      Rise(order: 2, child: _footer(context)),
-    ],
+  /// The second step: what stands between Studio and the broker picked.
+  Widget _way(BuildContext context) {
+    final c = context.colors;
+    final s = S.current;
+    final (title, lead, body) = switch ((
+      widget.trust,
+      widget.access,
+      widget.unreachable,
+    )) {
+      (final t?, _, _) => (
+        s.wayTrustTitle,
+        s.wayTrustLead,
+        TrustCard(
+          vm: t,
+          onTrust: widget.onTrust ?? () {},
+          onCancel: widget.onChange ?? () {},
+        ),
+      ),
+      (null, final a?, _) => (s.wayAccessTitle, s.wayAccessLead, _access(a)),
+      (null, null, final u?) => (
+        s.wayDownTitle,
+        s.wayDownLead,
+        UnreachableAlert(
+          vm: u,
+          onRetry: () => _pick(null),
+          onAnother: widget.fixedGateway ? null : widget.onChange,
+        ),
+      ),
+      (null, null, null) => (
+        s.wayCheckingTitle,
+        s.wayCheckingLead,
+        Center(
+          child: ArcSpinner(
+            color: c.ember,
+            size: AppSizes.waitingSpinner,
+            label: s.wayCheckingTitle,
+          ),
+        ),
+      ),
+    };
+    return Column(
+      crossAxisAlignment: .stretch,
+      spacing: AppSpacing.logInBlocks,
+      children: [
+        Rise(
+          child: StepTitle(title: title, lead: lead),
+        ),
+        Rise(order: 1, child: _broker()),
+        Rise(order: 1, child: body),
+        if (widget.trust == null && widget.access != null)
+          Rise(
+            order: 2,
+            child: Text(s.wayAccessNote, style: WayCard.prose(context)),
+          ),
+      ],
+    );
+  }
+
+  Widget _access(AccessTokenCardVm vm) => AccessTokenCard(
+    // another gateway's card starts with empty fields
+    key: ValueKey(vm.host),
+    vm: vm,
+    onKeep: widget.onKeepAccess ?? (_) {},
+    onForget: widget.onForgetAccess ?? () {},
   );
 
-  /// The company sign-in under the gateway (company-signin.md §1): its
+  /// The company sign-in of the broker (company-signin.md §1): its
   /// buttons, then, where a password is a way in, the divider, the kinds
-  /// of account, the notice of a directory that did not answer, user and
-  /// password side by side, the hint, a refusal and `Log in`.
+  /// of account, the notice of a directory that did not answer and the
+  /// account; where it is not, what the browser does and the link to the
+  /// local accounts.
   List<Widget> _signIn(
     BuildContext context,
     SignInFormVm vm,
@@ -642,95 +727,82 @@ class _LogInPageState extends State<LogInPage> {
             ],
           ),
         ),
+      if (vm.browserNote case final note?)
+        Rise(order: 2, child: Text(note, style: WayCard.prose(context))),
       if (vm.divider case final or?)
         Rise(
           order: 2,
           child: Row(
             spacing: AppSpacing.signInMark,
             children: [
-              Expanded(child: Divider(color: c.line1)),
+              Expanded(child: Divider(color: c.line2)),
               Text(or, style: small),
-              Expanded(child: Divider(color: c.line1)),
+              Expanded(child: Divider(color: c.line2)),
             ],
           ),
         ),
       if (vm.kinds case final kinds?)
         Rise(order: 3, child: KindSwitchFormField(vm: kinds)),
       if (vm.notice case final notice?) UnlockNotice(vm: notice),
-      if (vm.form)
-        Rise(
-          order: 3,
-          child: Column(
-            crossAxisAlignment: .stretch,
-            spacing: AppSpacing.logInFields,
-            children: [
-              Row(
-                crossAxisAlignment: .start,
-                spacing: AppSpacing.signInMark,
-                children: [
-                  Expanded(child: _user(vm.userLabel)),
-                  Expanded(child: _password(submit)),
-                ],
-              ),
-              if (vm.hint case final hint?) Text(hint, style: small),
-              if (vm.refusal case final refusal?)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    refusal,
-                    style: TextStyle(
-                      fontSize: FontSizes.md,
-                      height: LineHeights.body,
-                      color: c.badText,
-                    ),
-                  ),
-                ),
-              if (widget.remember case final remember?)
-                CheckRow(
-                  vm: remember,
-                  label: S.current.rememberGatewayAndUser,
-                ),
-              LogInButton(onPressed: submit, busy: busy, outlined: vm.outlined),
-              if (busy && widget.steps.isNotEmpty)
-                LoginSteps(steps: widget.steps, current: widget.step),
-            ],
-          ),
-        ),
+      if (vm.form) Rise(order: 3, child: _account(context, submit, vm)),
       if (vm.localLink case final link?)
         Rise(
           order: 3,
-          child: Center(
-            child: InkWell(
+          child: Align(
+            alignment: .centerLeft,
+            child: TextLink(
+              label: link,
               onTap: busy ? null : widget.onLocalAccount,
-              child: Padding(
-                padding: Insets.textLink,
-                child: Text(
-                  link,
-                  style: TextStyle(
-                    fontSize: FontSizes.md,
-                    color: c.text2,
-                    decoration: .underline,
-                    decorationColor: c.text2,
-                  ),
-                ),
-              ),
             ),
           ),
         ),
       if (vm.newer case final newer?)
-        Rise(
-          order: 3,
-          child: Text(newer, textAlign: .center, style: small),
-        ),
+        Rise(order: 3, child: Text(newer, style: small)),
     ];
   }
 
-  /// Cloudflare Access hides the gateway: its ways to sign in are not known
-  /// yet, so the page offers none of them.
-  bool get _blocked => widget.access?.blocks ?? false;
-
-  /// The panel or the trust card is open.
-  bool get _finding => widget.discover != null || widget.trust != null;
+  /// The user and the password side by side, a refusal, `Remember` and
+  /// `Log in`.
+  Widget _account(
+    BuildContext context,
+    VoidCallback submit, [
+    SignInFormVm? vm,
+  ]) {
+    final busy = widget.isWaiting;
+    return Column(
+      crossAxisAlignment: .stretch,
+      spacing: AppSpacing.logInBlocks,
+      children: [
+        Row(
+          crossAxisAlignment: .start,
+          spacing: AppSpacing.signInMark,
+          children: [
+            Expanded(child: _user(vm?.userLabel)),
+            Expanded(child: _password(submit)),
+          ],
+        ),
+        if (vm?.refusal ?? widget.refusal case final refusal?)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              refusal,
+              style: WayCard.prose(
+                context,
+              ).copyWith(color: context.colors.badText),
+            ),
+          ),
+        if (widget.remember case final remember?)
+          CheckRow(vm: remember, label: S.current.rememberGatewayAndUser),
+        LogInButton(
+          onPressed: submit,
+          busy: busy,
+          outlined: vm?.outlined ?? false,
+        ),
+        if (busy && widget.steps.isNotEmpty)
+          LoginSteps(steps: widget.steps, current: widget.step),
+      ],
+    );
+  }
 
   Widget _user([String? label]) => BoxedFormField(
     vm: widget.user,
@@ -753,168 +825,6 @@ class _LogInPageState extends State<LogInPage> {
       onSubmitted: (_) => submit(),
     ),
   );
-
-  Widget _gateway(BuildContext context) {
-    final c = context.colors;
-    final dot = switch (widget.gatewayTone) {
-      .good => c.good,
-      .bad => c.bad,
-      .warn => c.warn,
-      _ => c.muted,
-    };
-    final bad = widget.gatewayTone == .bad;
-    final warn = widget.gatewayTone == .warn;
-    return Column(
-      crossAxisAlignment: .stretch,
-      spacing: 8,
-      children: [
-        BoxedFormField(
-          vm: widget.gateway,
-          label: S.current.gateway,
-          mono: true,
-          alert: widget.unreachable != null,
-          keyboardType: .url,
-          autofillHints: const [AutofillHints.url],
-          textInputAction: .next,
-          onLeave: widget.onGatewayLeave,
-          hint: widget.gatewayHint,
-          border: warn ? c.noticeLine : null,
-          leading: StatusDot(
-            color: dot,
-            halo: widget.gatewayTone == .neutral ? 0 : 4,
-          ),
-          beside: widget.onFind == null
-              ? null
-              : FindNetworkButton(
-                  onPressed: widget.onFind,
-                  open: widget.discover != null,
-                ),
-          trailing: widget.checking
-              ? ArcSpinner(
-                  color: c.text4,
-                  label: S.current.checkingGateway,
-                )
-              : null,
-        ),
-        if (widget.gatewayNote case final note?)
-          Text(
-            [note.text, ?widget.signIn?.note].join(' · '),
-            style: TextStyle(
-              fontSize: FontSizes.sm,
-              color: bad ? c.badText : c.text4,
-            ),
-          ),
-        if (widget.trust case final t?)
-          Padding(
-            padding: Insets.underGateway,
-            child: TrustCard(
-              vm: t,
-              onTrust: widget.onTrust ?? () {},
-              onCancel: widget.onCancelTrust ?? () {},
-            ),
-          )
-        else if (widget.discover case final d?)
-          Padding(
-            padding: Insets.underGateway,
-            child: DiscoverPanel(
-              vm: d,
-              onLookAgain: widget.onLookAgain ?? () {},
-              onPick: widget.onPick ?? (_) {},
-              onProbe: widget.onProbe ?? () {},
-              onOpenSettings: widget.onOpenSettings,
-            ),
-          )
-        else if (widget.access case final a?)
-          Padding(
-            padding: Insets.underGateway,
-            child: AccessTokenCard(
-              // another gateway's card starts with empty fields
-              key: ValueKey(a.host),
-              vm: a,
-              onKeep: widget.onKeepAccess ?? (_) {},
-              onForget: widget.onForgetAccess ?? () {},
-            ),
-          )
-        else if (widget.recent.isNotEmpty)
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final r in widget.recent)
-                RecentChip(
-                  vm: r,
-                  onTap: widget.onRecent == null
-                      ? null
-                      : () => widget.onRecent!(r.id),
-                ),
-            ],
-          ),
-        if (_standbyOpen && widget.standby != null)
-          BoxedFormField(
-            vm: widget.standby!,
-            label: S.current.standbyGateway,
-            mono: true,
-            keyboardType: .url,
-            onLeave: widget.onGatewayLeave,
-            leading: StatusDot(color: c.muted, halo: 4),
-          ),
-      ],
-    );
-  }
-
-  Widget _footer(BuildContext context) {
-    final c = context.colors;
-    final note = TextStyle(fontSize: FontSizes.sm, color: c.text4);
-    return Container(
-      padding: Insets.footer,
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: c.ground3)),
-      ),
-      child: Column(
-        crossAxisAlignment: .stretch,
-        spacing: 8,
-        children: [
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: .center,
-            children: [
-              if (widget.tls case final tls?)
-                Row(
-                  mainAxisSize: .min,
-                  spacing: 6,
-                  children: [
-                    CustomPaint(
-                      size: const Size.square(13),
-                      painter: _Lock(
-                        widget.tlsTone == .warn ? c.warn : c.good,
-                      ),
-                    ),
-                    Text(tls, style: note),
-                  ],
-                ),
-              if (widget.standby != null)
-                InkWell(
-                  onTap: () => setState(() => _standbyOpen = !_standbyOpen),
-                  child: Text(
-                    widget.standbyLabel ?? S.current.addStandby,
-                    style: note.copyWith(
-                      color: c.text2,
-                      decoration: .underline,
-                      decorationColor: c.text2,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          Align(
-            alignment: .centerRight,
-            child: Text(widget.version, style: note),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// The company sign-in of the log-in form, worded (company-signin.md §1).
@@ -922,12 +832,12 @@ final class SignInFormVm extends Equatable {
   const SignInFormVm({
     required this.sso,
     required this.form,
-    this.note,
+    required this.lead,
+    this.browserNote,
     this.divider,
     this.kinds,
     this.notice,
     this.userLabel,
-    this.hint,
     this.refusal,
     this.outlined = false,
     this.localLink,
@@ -940,8 +850,11 @@ final class SignInFormVm extends Equatable {
   /// A password is a way in here: the fields and `Log in` show.
   final bool form;
 
-  /// After the gateway's status line: `sign-in: Entra ID, CORP directory`.
-  final String? note;
+  /// Under the title: how many ways there are.
+  final String lead;
+
+  /// What a press of the only button does; null beside a form.
+  final String? browserNote;
 
   /// `or with a password`, between the buttons and the form.
   final String? divider;
@@ -955,9 +868,6 @@ final class SignInFormVm extends Equatable {
 
   /// The user field's label (`CORP user`); the plain one when null.
   final String? userLabel;
-
-  /// What to type, under the fields.
-  final String? hint;
 
   /// Why the gateway did not take the log-in, in coral under the fields.
   final String? refusal;
@@ -977,50 +887,15 @@ final class SignInFormVm extends Equatable {
   List<Object?> get props => [
     sso,
     form,
-    note,
+    lead,
+    browserNote,
     divider,
     kinds,
     notice,
     userLabel,
-    hint,
     refusal,
     outlined,
     localLink,
     newer,
   ];
-}
-
-/// The board's lock: `M6 11h12v9H6z M8 11V7a4 4 0 0 1 8 0v4`, stroke 2.
-class _Lock extends CustomPainter {
-  _Lock(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final k = size.width / 24;
-    canvas
-      ..save()
-      ..scale(k)
-      ..drawPath(
-        Path()
-          ..addRect(const Rect.fromLTWH(6, 11, 12, 9))
-          ..moveTo(8, 11)
-          ..lineTo(8, 7)
-          ..arcToPoint(
-            const Offset(16, 7),
-            radius: const Radius.circular(AppRadii.chip),
-          )
-          ..lineTo(16, 11),
-        Paint()
-          ..color = color
-          ..style = .stroke
-          ..strokeWidth = 2
-          ..strokeCap = .round,
-      )
-      ..restore();
-  }
-
-  @override
-  bool shouldRepaint(_Lock old) => old.color != color;
 }

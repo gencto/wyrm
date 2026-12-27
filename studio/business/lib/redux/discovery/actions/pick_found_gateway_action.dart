@@ -3,7 +3,7 @@ import '../../common/action.dart';
 import 'trust_gateway_action.dart';
 
 /// A found row was picked: the gateway field gets its URL and its standby
-/// (`main, standby`), and the status line says where it came from. A row
+/// (`main, standby`), and the page leaves the list. A row
 /// whose CA this computer does not know opens the trust card first; one
 /// signed by a CA already pinned for another site is trusted at once, as
 /// the person checked that CA before (a refusal opens the card with the
@@ -29,6 +29,7 @@ class PickFoundGatewayAction extends Action {
     return state.copyWith(
       login: state.login.copyWith(
         gateway: [url, ?row.standby].join(', '),
+        choosing: false,
         failure: null,
         reason: null,
       ),

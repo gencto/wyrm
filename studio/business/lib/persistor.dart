@@ -2,6 +2,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/ca_pin.dart';
+import 'package:models/known_broker.dart';
 import 'package:models/panel_slot.dart';
 import 'package:storage/storage.dart';
 
@@ -54,6 +55,12 @@ class AppPersistor extends Persistor<AppState> {
   /// per gateway, its origin, a space, the sign-in method's id.
   static const _lastKindKey = 'lastKind';
 
+  /// What log-ins taught of the brokers in the recent list (`KnownBroker`):
+  /// one line per broker, the origin of its main gateway, when, the origin
+  /// behind Cloudflare Tunnel (`-` for none), `1` when that one is proven,
+  /// the site.
+  static const _knownKey = 'knownBrokers';
+
   /// One storage key per side panel. Spelled out rather than taken from
   /// `PanelSlot.name`, so renaming a slot does not drop what users stored.
   static const Map<PanelSlot, String> _panelKeys = {
@@ -91,6 +98,7 @@ class AppPersistor extends Persistor<AppState> {
     final recent = await _cleaned(_recentKey);
     final remember = await _storage.get<bool>(_rememberKey);
     final lastKind = _kinds(await _storage.get<String>(_lastKindKey));
+    final known = _brokers(await _storage.get<String>(_knownKey));
     final pins = await PinnedCas(_storage).read();
     // The projects are written where they are saved (`SaveViewProjectAction`),
     // never by the persistor; it only reads their list at the start.
@@ -118,6 +126,7 @@ class AppPersistor extends Persistor<AppState> {
         recent == null &&
         remember == null &&
         lastKind.isEmpty &&
+        known.isEmpty &&
         pins.isEmpty &&
         projects.isEmpty &&
         inbox.next == 1 &&
@@ -137,6 +146,7 @@ class AppPersistor extends Persistor<AppState> {
         user: user,
         recent: _lines(recent),
         remember: remember ?? true,
+        known: known,
       ),
       session: SessionState(lastKind: lastKind),
       discovery: DiscoveryState(
@@ -226,6 +236,11 @@ class AppPersistor extends Persistor<AppState> {
       kept ? _kindLines(lastPersistedState?.session.lastKind) : null,
       now.remember ? _kindLines(newState.session.lastKind) : null,
     );
+    await _putOrDelete(
+      _knownKey,
+      kept ? _brokerLines(before) : null,
+      now.remember ? _brokerLines(now) : null,
+    );
 
     final pins = newState.discovery.pins;
     if (lastPersistedState?.discovery.pins != pins) {
@@ -308,6 +323,37 @@ class AppPersistor extends Persistor<AppState> {
       if (l.split(' ') case [final origin, final method]) origin: method,
   }.lock;
 
+  /// Only the brokers of the recent list: one that left it is forgotten. A
+  /// site is the gateway's own word: one that would leave its line is not
+  /// kept.
+  static String? _brokerLines(LoginState? login) {
+    final lines = [
+      for (final r in login?.recent ?? const <String>[])
+        if (parseGateways(r).firstOrNull?.origin case final origin?)
+          if (login?.known[origin] case final b?
+              when !b.site.contains(RegExp(r'[\r\n]')))
+            '$origin ${b.at} ${b.tunnel ?? '-'} ${b.proven ? 1 : 0} ${b.site}',
+    ];
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+
+  static IMap<String, KnownBroker> _brokers(String? text) => {
+    for (final l in _lines(text))
+      if (l.split(' ') case [
+        final origin,
+        final at,
+        final tunnel,
+        final proven,
+        ...final site,
+      ])
+        origin: KnownBroker(
+          site: site.join(' '),
+          tunnel: tunnel == '-' ? null : tunnel,
+          proven: proven == '1',
+          at: int.tryParse(at) ?? 0,
+        ),
+  }.lock;
+
   Future<void> _putOrDelete(String key, String? before, String? now) async {
     if (before == now) {
       return;
@@ -324,6 +370,7 @@ class AppPersistor extends Persistor<AppState> {
     _storage.delete(_recentKey),
     _storage.delete(_rememberKey),
     _storage.delete(_lastKindKey),
+    _storage.delete(_knownKey),
     _storage.delete(_legacyTokenKey),
     _storage.delete(PinnedCas.key),
     for (final key in _panelKeys.values) _storage.delete(key),

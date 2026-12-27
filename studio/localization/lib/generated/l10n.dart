@@ -5560,11 +5560,364 @@ class S {
     );
   }
 
-  /// `to a broker’s gateway. Your role there decides what you can change.`
-  String get logInLead {
+  /// `Broker`
+  String get logInStepBroker {
+    return Intl.message('Broker', name: 'logInStepBroker', desc: '', args: []);
+  }
+
+  /// `Way`
+  String get logInStepWay {
+    return Intl.message('Way', name: 'logInStepWay', desc: '', args: []);
+  }
+
+  /// `Log in`
+  String get logInStepSignIn {
+    return Intl.message('Log in', name: 'logInStepSignIn', desc: '', args: []);
+  }
+
+  /// `Where do you log in?`
+  String get brokerTitle {
     return Intl.message(
-      'to a broker’s gateway. Your role there decides what you can change.',
-      name: 'logInLead',
+      'Where do you log in?',
+      name: 'brokerTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick a broker. Its ways to log in show once it answers.`
+  String get brokerLead {
+    return Intl.message(
+      'Pick a broker. Its ways to log in show once it answers.',
+      name: 'brokerLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your brokers`
+  String get yourBrokers {
+    return Intl.message(
+      'Your brokers',
+      name: 'yourBrokers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Another address`
+  String get brokerAddress {
+    return Intl.message(
+      'Another address',
+      name: 'brokerAddress',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Next`
+  String get brokerNext {
+    return Intl.message('Next', name: 'brokerNext', desc: '', args: []);
+  }
+
+  /// `needs a token`
+  String get brokerNeedsToken {
+    return Intl.message(
+      'needs a token',
+      name: 'brokerNeedsToken',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{ms} ms`
+  String brokerMs(int ms) {
+    return Intl.message('$ms ms', name: 'brokerMs', desc: '', args: [ms]);
+  }
+
+  /// `no answer · last here {day}`
+  String brokerDownSeen(String day) {
+    return Intl.message(
+      'no answer · last here $day',
+      name: 'brokerDownSeen',
+      desc: '',
+      args: [day],
+    );
+  }
+
+  /// `{n, plural, =1{one address} =2{two addresses} other{{n} addresses}}`
+  String brokerAddresses(int n) {
+    return Intl.plural(
+      n,
+      one: 'one address',
+      two: 'two addresses',
+      other: '$n addresses',
+      name: 'brokerAddresses',
+      desc: '',
+      args: [n],
+    );
+  }
+
+  /// `local network`
+  String get wayLocal {
+    return Intl.message('local network', name: 'wayLocal', desc: '', args: []);
+  }
+
+  /// `through Cloudflare`
+  String get wayCloudflare {
+    return Intl.message(
+      'through Cloudflare',
+      name: 'wayCloudflare',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `today`
+  String get dayToday {
+    return Intl.message('today', name: 'dayToday', desc: '', args: []);
+  }
+
+  /// `yesterday`
+  String get dayYesterday {
+    return Intl.message('yesterday', name: 'dayYesterday', desc: '', args: []);
+  }
+
+  /// `{day} at {clock}`
+  String dayAt(String day, String clock) {
+    return Intl.message(
+      '$day at $clock',
+      name: 'dayAt',
+      desc: '',
+      args: [day, clock],
+    );
+  }
+
+  /// `This is your first log-in to this broker.`
+  String get wayTrustLead {
+    return Intl.message(
+      'This is your first log-in to this broker.',
+      name: 'wayTrustLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker is behind Cloudflare Access.`
+  String get wayAccessLead {
+    return Intl.message(
+      'The broker is behind Cloudflare Access.',
+      name: 'wayAccessLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Every address it has was asked.`
+  String get wayDownLead {
+    return Intl.message(
+      'Every address it has was asked.',
+      name: 'wayDownLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `It does not match`
+  String get trustDiffers {
+    return Intl.message(
+      'It does not match',
+      name: 'trustDiffers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No answer from {site}`
+  String noAnswerFrom(String site) {
+    return Intl.message(
+      'No answer from $site',
+      name: 'noAnswerFrom',
+      desc: '',
+      args: [site],
+    );
+  }
+
+  /// `On this network`
+  String get onThisNetwork {
+    return Intl.message(
+      'On this network',
+      name: 'onThisNetwork',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Why?`
+  String get discoverWhy {
+    return Intl.message('Why?', name: 'discoverWhy', desc: '', args: []);
+  }
+
+  /// `The ways this broker allows.`
+  String get signInLead {
+    return Intl.message(
+      'The ways this broker allows.',
+      name: 'signInLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This broker has one way in: your company.`
+  String get signInLeadCompany {
+    return Intl.message(
+      'This broker has one way in: your company.',
+      name: 'signInLeadCompany',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your browser opens. Studio never sees your company password.`
+  String get signInBrowserNote {
+    return Intl.message(
+      'Your browser opens. Studio never sees your company password.',
+      name: 'signInBrowserNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sign in with {label}`
+  String signInThrough(String label) {
+    return Intl.message(
+      'Sign in with $label',
+      name: 'signInThrough',
+      desc: '',
+      args: [label],
+    );
+  }
+
+  /// `All that is left is to confirm it is you.`
+  String get unlockLead {
+    return Intl.message(
+      'All that is left is to confirm it is you.',
+      name: 'unlockLead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open with {name}`
+  String unlockOpenWith(String name) {
+    return Intl.message(
+      'Open with $name',
+      name: 'unlockOpenWith',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `last {moment}`
+  String unlockLastAt(String moment) {
+    return Intl.message(
+      'last $moment',
+      name: 'unlockLastAt',
+      desc: '',
+      args: [moment],
+    );
+  }
+
+  /// `Change`
+  String get brokerChange {
+    return Intl.message('Change', name: 'brokerChange', desc: '', args: []);
+  }
+
+  /// `Another broker`
+  String get brokerAnother {
+    return Intl.message(
+      'Another broker',
+      name: 'brokerAnother',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `checking…`
+  String get brokerChecking {
+    return Intl.message(
+      'checking…',
+      name: 'brokerChecking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `through Cloudflare Access`
+  String get brokerBehindAccess {
+    return Intl.message(
+      'through Cloudflare Access',
+      name: 'brokerBehindAccess',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Check the certificate`
+  String get wayTrustTitle {
+    return Intl.message(
+      'Check the certificate',
+      name: 'wayTrustTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `A pass is needed`
+  String get wayAccessTitle {
+    return Intl.message(
+      'A pass is needed',
+      name: 'wayAccessTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This is a pass to the address, not your log-in. Studio asks for your account next.`
+  String get wayAccessNote {
+    return Intl.message(
+      'This is a pass to the address, not your log-in. Studio asks for your account next.',
+      name: 'wayAccessNote',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The broker does not answer`
+  String get wayDownTitle {
+    return Intl.message(
+      'The broker does not answer',
+      name: 'wayDownTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Asking the broker`
+  String get wayCheckingTitle {
+    return Intl.message(
+      'Asking the broker',
+      name: 'wayCheckingTitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Its ways to log in show once it answers.`
+  String get wayCheckingLead {
+    return Intl.message(
+      'Its ways to log in show once it answers.',
+      name: 'wayCheckingLead',
       desc: '',
       args: [],
     );
@@ -5630,31 +5983,11 @@ class S {
     );
   }
 
-  /// `Can’t reach this gateway`
-  String get cantReachGateway {
-    return Intl.message(
-      'Can’t reach this gateway',
-      name: 'cantReachGateway',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `The broker may be restarting or this computer is on another network.`
+  /// `The broker may be restarting, or this computer is on another network.`
   String get unreachableAdvice {
     return Intl.message(
-      'The broker may be restarting or this computer is on another network.',
+      'The broker may be restarting, or this computer is on another network.',
       name: 'unreachableAdvice',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `Its standby answers at`
-  String get standbyAnswersAt {
-    return Intl.message(
-      'Its standby answers at',
-      name: 'standbyAnswersAt',
       desc: '',
       args: [],
     );
@@ -5665,26 +5998,6 @@ class S {
     return Intl.message('Try again', name: 'tryAgain', desc: '', args: []);
   }
 
-  /// `Use the standby`
-  String get useStandby {
-    return Intl.message(
-      'Use the standby',
-      name: 'useStandby',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `TLS · certificate of the {site} CA`
-  String tlsCertificateOf(Object site) {
-    return Intl.message(
-      'TLS · certificate of the $site CA',
-      name: 'tlsCertificateOf',
-      desc: '',
-      args: [site],
-    );
-  }
-
   /// `Add a standby gateway`
   String get addStandby {
     return Intl.message(
@@ -5692,16 +6005,6 @@ class S {
       name: 'addStandby',
       desc: '',
       args: [],
-    );
-  }
-
-  /// `Standby: {host}`
-  String standbyIs(Object host) {
-    return Intl.message(
-      'Standby: $host',
-      name: 'standbyIs',
-      desc: '',
-      args: [host],
     );
   }
 
@@ -5715,46 +6018,11 @@ class S {
     );
   }
 
-  /// `Studio {version} · {language}`
-  String studioVersion(Object version, Object language) {
+  /// `no answer`
+  String get gatewayNoAnswer {
     return Intl.message(
-      'Studio $version · $language',
-      name: 'studioVersion',
-      desc: '',
-      args: [version, language],
-    );
-  }
-
-  /// `English`
-  String get languageName {
-    return Intl.message('English', name: 'languageName', desc: '', args: []);
-  }
-
-  /// `{host} · answered in {ms} ms`
-  String gatewayAnswered(Object host, Object ms) {
-    return Intl.message(
-      '$host · answered in $ms ms',
-      name: 'gatewayAnswered',
-      desc: '',
-      args: [host, ms],
-    );
-  }
-
-  /// `No answer from {host}`
-  String gatewayNoAnswer(Object host) {
-    return Intl.message(
-      'No answer from $host',
+      'no answer',
       name: 'gatewayNoAnswer',
-      desc: '',
-      args: [host],
-    );
-  }
-
-  /// `Checking the gateway`
-  String get checkingGateway {
-    return Intl.message(
-      'Checking the gateway',
-      name: 'checkingGateway',
       desc: '',
       args: [],
     );
@@ -15282,26 +15550,6 @@ class S {
     );
   }
 
-  /// `Find on this network`
-  String get findOnNetwork {
-    return Intl.message(
-      'Find on this network',
-      name: 'findOnNetwork',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `Gateways on this network`
-  String get discoverPanel {
-    return Intl.message(
-      'Gateways on this network',
-      name: 'discoverPanel',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Looking on {where}…`
   String discoverLooking(Object where) {
     return Intl.message(
@@ -15361,23 +15609,13 @@ class S {
     return Intl.message('Look again', name: 'lookAgain', desc: '', args: []);
   }
 
-  /// `Nothing found`
+  /// `Nothing new found.`
   String get discoverNothing {
     return Intl.message(
-      'Nothing found',
+      'Nothing new found.',
       name: 'discoverNothing',
       desc: '',
       args: [],
-    );
-  }
-
-  /// `No gateway answered on {where} in 8 s`
-  String discoverNoneTitle(Object where) {
-    return Intl.message(
-      'No gateway answered on $where in 8 s',
-      name: 'discoverNoneTitle',
-      desc: '',
-      args: [where],
     );
   }
 
@@ -15536,54 +15774,9 @@ class S {
     );
   }
 
-  /// `used before`
-  String get tagUsedBefore {
-    return Intl.message(
-      'used before',
-      name: 'tagUsedBefore',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `active + standby`
-  String get tagActiveStandby {
-    return Intl.message(
-      'active + standby',
-      name: 'tagActiveStandby',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `downstream of {up}`
-  String tagDownstreamOf(Object up) {
-    return Intl.message(
-      'downstream of $up',
-      name: 'tagDownstreamOf',
-      desc: '',
-      args: [up],
-    );
-  }
-
   /// `new`
   String get tagNew {
     return Intl.message('new', name: 'tagNew', desc: '', args: []);
-  }
-
-  /// `plain http`
-  String get tagPlainHttp {
-    return Intl.message('plain http', name: 'tagPlainHttp', desc: '', args: []);
-  }
-
-  /// `{main} · standby {standby}`
-  String hostsWithStandby(Object main, Object standby) {
-    return Intl.message(
-      '$main · standby $standby',
-      name: 'hostsWithStandby',
-      desc: '',
-      args: [main, standby],
-    );
   }
 
   /// `wyrmd {version}`
@@ -15593,56 +15786,6 @@ class S {
       name: 'noteWyrmd',
       desc: '',
       args: [version],
-    );
-  }
-
-  /// `certificate of the {site} CA, pinned`
-  String notePinned(Object site) {
-    return Intl.message(
-      'certificate of the $site CA, pinned',
-      name: 'notePinned',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `certificate trusted by this computer`
-  String get noteTrusted {
-    return Intl.message(
-      'certificate trusted by this computer',
-      name: 'noteTrusted',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `signed by the {site} CA (known)`
-  String noteKnownAs(Object site) {
-    return Intl.message(
-      'signed by the $site CA (known)',
-      name: 'noteKnownAs',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `its own CA · check the code before you trust it`
-  String get noteNew {
-    return Intl.message(
-      'its own CA · check the code before you trust it',
-      name: 'noteNew',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `plain http on this computer`
-  String get notePlain {
-    return Intl.message(
-      'plain http on this computer',
-      name: 'notePlain',
-      desc: '',
-      args: [],
     );
   }
 
@@ -15716,84 +15859,29 @@ class S {
     );
   }
 
-  /// `now`
-  String get seenNow {
-    return Intl.message('now', name: 'seenNow', desc: '', args: []);
-  }
-
-  /// `{s} s`
-  String seenAgo(Object s) {
-    return Intl.message('$s s', name: 'seenAgo', desc: '', args: [s]);
-  }
-
-  /// `{site} · picked from this network`
-  String pickedFrom(Object site) {
+  /// `Compare the code with the broker`
+  String get trustTitle {
     return Intl.message(
-      '$site · picked from this network',
-      name: 'pickedFrom',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `{site} · picked from this network · standby filled in`
-  String pickedWithStandby(Object site) {
-    return Intl.message(
-      '$site · picked from this network · standby filled in',
-      name: 'pickedWithStandby',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `Type the address, or find one on this network.`
-  String get typeOrFind {
-    return Intl.message(
-      'Type the address, or find one on this network.',
-      name: 'typeOrFind',
+      'Compare the code with the broker',
+      name: 'trustTitle',
       desc: '',
       args: [],
     );
   }
 
-  /// `First time on {site} · check its certificate`
-  String trustTitle(Object site) {
-    return Intl.message(
-      'First time on $site · check its certificate',
-      name: 'trustTitle',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `{site}’s gateway uses its own CA, which this computer does not know. Compare the code with the one on the broker before you trust it; anyone on this network can announce a name.`
-  String trustWhy(Object site) {
-    return Intl.message(
-      '$site’s gateway uses its own CA, which this computer does not know. Compare the code with the one on the broker before you trust it; anyone on this network can announce a name.',
-      name: 'trustWhy',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `On the broker: System › Gateway › Certificate code, or {command} on its host.`
+  /// `On the broker itself, the command {command} shows it. You are asked only once.`
   String trustWhere(Object command) {
     return Intl.message(
-      'On the broker: System › Gateway › Certificate code, or $command on its host.',
+      'On the broker itself, the command $command shows it. You are asked only once.',
       name: 'trustWhere',
       desc: '',
       args: [command],
     );
   }
 
-  /// `It matches · trust {site}`
-  String trustMatches(Object site) {
-    return Intl.message(
-      'It matches · trust $site',
-      name: 'trustMatches',
-      desc: '',
-      args: [site],
-    );
+  /// `It matches`
+  String get trustMatches {
+    return Intl.message('It matches', name: 'trustMatches', desc: '', args: []);
   }
 
   /// `CA code`
@@ -15838,26 +15926,6 @@ class S {
       name: 'trustRefusedNoAnswer',
       desc: '',
       args: [],
-    );
-  }
-
-  /// `TLS · {site} CA, not trusted yet`
-  String tlsNotTrusted(Object site) {
-    return Intl.message(
-      'TLS · $site CA, not trusted yet',
-      name: 'tlsNotTrusted',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `TLS · {site} CA, pinned on this computer`
-  String tlsPinned(Object site) {
-    return Intl.message(
-      'TLS · $site CA, pinned on this computer',
-      name: 'tlsPinned',
-      desc: '',
-      args: [site],
     );
   }
 
@@ -16041,56 +16109,6 @@ class S {
     );
   }
 
-  /// `Unlock to open the tree of {site}.`
-  String unlockToOpen(Object site) {
-    return Intl.message(
-      'Unlock to open the tree of $site.',
-      name: 'unlockToOpen',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `to {site}’s gateway.`
-  String unlockLogInTo(Object site) {
-    return Intl.message(
-      'to $site’s gateway.',
-      name: 'unlockLogInTo',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `· {role} on {site}`
-  String unlockRoleOn(Object role, Object site) {
-    return Intl.message(
-      '· $role on $site',
-      name: 'unlockRoleOn',
-      desc: '',
-      args: [role, site],
-    );
-  }
-
-  /// `{host} + standby`
-  String unlockPlusStandby(Object host) {
-    return Intl.message(
-      '$host + standby',
-      name: 'unlockPlusStandby',
-      desc: '',
-      args: [host],
-    );
-  }
-
-  /// `{name} · {when}`
-  String unlockLastUsed(Object name, Object when) {
-    return Intl.message(
-      '$name · $when',
-      name: 'unlockLastUsed',
-      desc: '',
-      args: [name, when],
-    );
-  }
-
   /// `password`
   String get unlockLastPassword {
     return Intl.message(
@@ -16108,16 +16126,6 @@ class S {
       name: 'unlockWith',
       desc: '',
       args: [name],
-    );
-  }
-
-  /// `Or press Enter`
-  String get unlockOrEnter {
-    return Intl.message(
-      'Or press Enter',
-      name: 'unlockOrEnter',
-      desc: '',
-      args: [],
     );
   }
 
@@ -16141,23 +16149,13 @@ class S {
     );
   }
 
-  /// `Another account or gateway`
+  /// `Another way to log in`
   String get unlockAnother {
     return Intl.message(
-      'Another account or gateway',
+      'Another way to log in',
       name: 'unlockAnother',
       desc: '',
       args: [],
-    );
-  }
-
-  /// `Key in {store} · added {date}`
-  String unlockKeyIn(Object store, Object date) {
-    return Intl.message(
-      'Key in $store · added $date',
-      name: 'unlockKeyIn',
-      desc: '',
-      args: [store, date],
     );
   }
 
@@ -18618,20 +18616,20 @@ class S {
     );
   }
 
-  /// `Cloudflare Access is in front of {host}`
-  String accessTokenTitle(String host) {
+  /// `Access service token`
+  String get accessTokenTitle {
     return Intl.message(
-      'Cloudflare Access is in front of $host',
+      'Access service token',
       name: 'accessTokenTitle',
       desc: '',
-      args: [host],
+      args: [],
     );
   }
 
-  /// `Studio passes it with a service token. Make one in Cloudflare Zero Trust and add it to a Service Auth policy of this application.`
+  /// `Your Cloudflare administrator gives you one. Studio keeps the token on this computer and does not ask again.`
   String get accessTokenWhy {
     return Intl.message(
-      'Studio passes it with a service token. Make one in Cloudflare Zero Trust and add it to a Service Auth policy of this application.',
+      'Your Cloudflare administrator gives you one. Studio keeps the token on this computer and does not ask again.',
       name: 'accessTokenWhy',
       desc: '',
       args: [],
@@ -18673,20 +18671,10 @@ class S {
     );
   }
 
-  /// `Kept in a file only you can read on this computer, and sent to {host} alone.`
-  String accessTokenKept(String host) {
-    return Intl.message(
-      'Kept in a file only you can read on this computer, and sent to $host alone.',
-      name: 'accessTokenKept',
-      desc: '',
-      args: [host],
-    );
-  }
-
-  /// `Keep and try again`
+  /// `Keep and go on`
   String get accessTokenKeep {
     return Intl.message(
-      'Keep and try again',
+      'Keep and go on',
       name: 'accessTokenKeep',
       desc: '',
       args: [],
@@ -18703,10 +18691,10 @@ class S {
     );
   }
 
-  /// `no network route`
+  /// `not on this network`
   String get answerNoRoute {
     return Intl.message(
-      'no network route',
+      'not on this network',
       name: 'answerNoRoute',
       desc: '',
       args: [],
@@ -23228,36 +23216,6 @@ class S {
     );
   }
 
-  /// `sign-in: {methods}`
-  String signInNote(Object methods) {
-    return Intl.message(
-      'sign-in: $methods',
-      name: 'signInNote',
-      desc: '',
-      args: [methods],
-    );
-  }
-
-  /// `local accounts`
-  String get signInNoteLocal {
-    return Intl.message(
-      'local accounts',
-      name: 'signInNoteLocal',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `local administrators`
-  String get signInNoteLocalAdmins {
-    return Intl.message(
-      'local administrators',
-      name: 'signInNoteLocalAdmins',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Continue with {label}`
   String signInContinueWith(Object label) {
     return Intl.message(
@@ -23278,14 +23236,9 @@ class S {
     );
   }
 
-  /// `Local account`
+  /// `Local`
   String get signInKindLocal {
-    return Intl.message(
-      'Local account',
-      name: 'signInKindLocal',
-      desc: '',
-      args: [],
-    );
+    return Intl.message('Local', name: 'signInKindLocal', desc: '', args: []);
   }
 
   /// `Local administrator`
@@ -23305,46 +23258,6 @@ class S {
       name: 'signInUserOf',
       desc: '',
       args: [label],
-    );
-  }
-
-  /// `Local user`
-  String get signInLocalUser {
-    return Intl.message(
-      'Local user',
-      name: 'signInLocalUser',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `Your Windows sign-in name, with or without the domain.`
-  String get signInHintDirectory {
-    return Intl.message(
-      'Your Windows sign-in name, with or without the domain.',
-      name: 'signInHintDirectory',
-      desc: '',
-      args: [],
-    );
-  }
-
-  /// `An account that an administrator of {site} made on this gateway.`
-  String signInHintLocal(Object site) {
-    return Intl.message(
-      'An account that an administrator of $site made on this gateway.',
-      name: 'signInHintLocal',
-      desc: '',
-      args: [site],
-    );
-  }
-
-  /// `Only administrators of {site} have local accounts (sign-in: local admins only). Use it when the company sign-in cannot be reached.`
-  String signInHintLocalAdmins(Object site) {
-    return Intl.message(
-      'Only administrators of $site have local accounts (sign-in: local admins only). Use it when the company sign-in cannot be reached.',
-      name: 'signInHintLocalAdmins',
-      desc: '',
-      args: [site],
     );
   }
 

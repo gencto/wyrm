@@ -655,6 +655,11 @@ impl Gateway {
         &self.cfg.devices
     }
 
+    /// The gateway's own address behind Cloudflare Tunnel; `None` without a tunnel (ADR 0080).
+    pub(crate) fn tunnel_origin(&self) -> Option<String> {
+        self.cfg.tunnel.as_ref().map(crate::TunnelConfig::origin)
+    }
+
     /// May a device sign for `origin` on this gateway (see [`DevicePolicy::origins`]).
     pub(crate) fn origin_allowed(&self, origin: &str) -> bool {
         let Some(o) = Origin::parse(origin) else {

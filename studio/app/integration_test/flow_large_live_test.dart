@@ -23,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ui/flows/flow_block_view.dart';
 import 'package:ui/flows/flow_canvas.dart';
 
+import 'log_in_support.dart';
+
 // ignore: do_not_use_environment, a test parameter.
 const gateway = String.fromEnvironment('WYRM_GATEWAY');
 // ignore: do_not_use_environment, a test parameter.
@@ -64,14 +66,13 @@ void main() {
     // screens test); asking the window manager waits for a foreground
     // window that a run from the terminal may never get.
     await settle(tester, 2500);
-    final fields = find.byType(EditableText);
     final store = AppStore.of(
       tester.element(find.byType(Router<Object>).first),
     );
     debugPrint('live: login page');
-    await tester.enterText(fields.at(0), gateway);
-    await tester.enterText(fields.at(1), 'admin');
-    await tester.enterText(fields.at(2), password);
+    final fields = await pickBroker(tester, gateway);
+    await tester.enterText(fields.at(0), 'admin');
+    await tester.enterText(fields.at(1), password);
     for (var i = 0; i < 4 && store.state.session.token == null; i++) {
       await tester.tap(find.text('Log in').last, warnIfMissed: false);
       await settle(tester, 3000);

@@ -1,10 +1,11 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
-import 'package:models/ca_pin.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/found_problem.dart';
+import 'package:models/known_broker.dart';
 
+import 'broker_addresses.dart';
 import 'discovery.dart';
 import 'gateway_label.dart';
 import 'session.dart';
@@ -44,21 +45,6 @@ final class GatewayField {
   Uri? get standbyUri =>
       standby == null ? null : parseGateways(standby!).firstOrNull?.uri;
 
-  /// `host:port` of the main gateway; what is typed while it is not a URL.
-  String get mainHost => switch (mainUri) {
-    final u? => hostPort(u),
-    null => main,
-  };
-
-  /// `host:port` of the standby; null without one.
-  String? get standbyHost => switch (standbyUri) {
-    final u? => hostPort(u),
-    null => null,
-  };
-
-  /// The main gateway speaks TLS.
-  bool get https => mainUri?.isScheme('https') ?? false;
-
   /// The field with [main] in place of the main gateway.
   String withMain(String? main) => _pair(main, standby);
 
@@ -72,210 +58,172 @@ final class GatewayField {
       standby == null || standby.isEmpty
       ? main ?? ''
       : '${main ?? ''}, $standby';
-
-  /// The standby first: *Use the standby*.
-  String get swapped => _join(standby, main);
-
-  static String _join(String? a, String? b) => [
-    if (a != null && a.isNotEmpty) a,
-    if (b != null && b.isNotEmpty) b,
-  ].join(', ');
 }
 
 /// `host:port` of [uri], as the page writes a gateway's address.
 String hostPort(Uri uri) => '${uri.host}:${uri.port}';
 
-/// What the last probe of a gateway found.
-enum GatewayReach {
+/// What is known of a gateway before a log-in, as its dot shows it.
+enum BrokerReach {
   /// Not probed yet.
   unknown,
 
-  /// It answered.
-  answered,
-
-  /// It did not answer.
-  down,
-}
-
-/// The reach of a probe kept in `login.probes` (milliseconds, -1 for no
-/// answer); [GatewayReach.unknown] for none.
-GatewayReach reachOf(int? ms) => switch (ms) {
-  null => GatewayReach.unknown,
-  -1 => GatewayReach.down,
-  _ => GatewayReach.answered,
-};
-
-/// The state of the field's gateway, as its dot shows it.
-enum FieldState {
   /// A picked row's CA waits for the person's check.
   trustPending,
 
   /// Cloudflare Access hides it: the page asks for a service token.
   accessAsked,
 
-  /// It did not answer.
-  down,
-
-  /// Not probed yet.
-  unknown,
-
   /// It answered.
   answered,
+
+  /// It did not answer.
+  down,
 }
 
-/// The status line under the gateway field (login.md §3.2).
-sealed class FieldNote {
-  const FieldNote();
+/// The way to a broker, as its line names it.
+enum BrokerRoute {
+  /// An address of this computer or of a private network.
+  local,
+
+  /// Its address behind Cloudflare Tunnel (ADR 0080).
+  cloudflare,
+
+  /// Another address: the line shows it.
+  other,
 }
 
-/// `<label> · answered in <ms> ms`.
-final class FieldAnswered extends FieldNote {
-  const FieldAnswered(this.label, this.ms);
-  final String label;
-  final int ms;
-}
-
-/// `No answer from <label>`.
-final class FieldNoAnswer extends FieldNote {
-  const FieldNoAnswer(this.label);
-  final String label;
-}
-
-/// `<site> · picked from this network` (with its standby filled in).
-final class FieldPicked extends FieldNote {
-  const FieldPicked(this.site, {required this.withStandby});
-  final String site;
-  final bool withStandby;
-}
-
-/// The field is empty: type an address or find one.
-final class FieldEmpty extends FieldNote {
-  const FieldEmpty();
-}
-
-/// A recent gateway as its chip shows it.
-final class RecentGateway {
-  const RecentGateway({
+/// A broker as the log-in page shows it: a row of the person's own, and the
+/// card of the one picked.
+final class BrokerLine {
+  const BrokerLine({
     required this.text,
     required this.label,
+    required this.host,
+    required this.addresses,
+    required this.route,
     required this.reach,
-    required this.current,
+    required this.ms,
+    required this.seen,
+    required this.keyed,
   });
 
-  /// The field's text the chip puts back.
+  /// The field's text that names it: its gateway and its standby.
   final String text;
 
-  /// Its label among the others (`gatewayLabel`).
+  /// Its site when Studio knows it, else its label among the others
+  /// (`gatewayLabel`).
   final String label;
-  final GatewayReach reach;
 
-  /// The field holds it.
-  final bool current;
+  /// The host of the address that speaks for it, with the port unless it is
+  /// the scheme's own.
+  final String host;
+
+  /// How many addresses it has.
+  final int addresses;
+  final BrokerRoute route;
+  final BrokerReach reach;
+
+  /// How long its last answer took, in milliseconds; null without one.
+  final int? ms;
+
+  /// When a log-in last succeeded; null when none is known.
+  final DateTime? seen;
+
+  /// This computer holds a device key of the person for it.
+  final bool keyed;
 }
 
-/// The recent gateways of [recent] as chips: [labels] by origin, [probes]
-/// by origin, and the [field]'s text to mark the current one.
-List<RecentGateway> recentGatewaysOf(
-  IList<String> recent,
-  IMap<String, String> labels,
-  IMap<String, int> probes,
-  String field,
-) => [
-  for (final r in recent)
-    if (parseGateways(r).firstOrNull case final u?)
-      RecentGateway(
-        text: r,
-        label: labels[u.origin] ?? shortHost(u.uri),
-        reach: reachOf(probes[u.origin]),
-        current: r == field.trim(),
-      ),
+/// The broker [text] names as the page shows it: the address that speaks
+/// for it is the one that would be used ([answeredOf]), or the one that
+/// Cloudflare Access hides while none answers.
+BrokerLine brokerLineOf(
+  String text, {
+  required IMap<String, KnownBroker> known,
+  required IMap<String, String> labels,
+  required IMap<String, int> probes,
+  required IMap<String, AccessTokenAsk> asks,
+  required ISet<String> keyed,
+}) {
+  final addresses = brokerAddresses(text, known);
+  final main = addresses.firstOrNull;
+  final broker = main == null ? null : known[main.origin];
+  final best = answeredOf(addresses, probes);
+  final asked = addresses.where((g) => asks.containsKey(g.origin)).firstOrNull;
+  final ms = best == null ? null : probes[best.origin];
+  final answered = ms != null && ms >= 0;
+  final silent = addresses.every((g) => probes[g.origin] == -1);
+  final speaks = answered ? best : asked ?? best;
+  return BrokerLine(
+    text: text,
+    label: main == null ? text : labels[main.origin] ?? shortHost(main.uri),
+    host: speaks == null ? text : _hostOf(speaks.uri),
+    addresses: addresses.length,
+    route: switch (speaks) {
+      null => BrokerRoute.other,
+      final g when g.origin == broker?.tunnel => BrokerRoute.cloudflare,
+      final g when isLocalAddress(g.uri) => BrokerRoute.local,
+      _ => BrokerRoute.other,
+    },
+    reach: answered
+        ? BrokerReach.answered
+        : !silent || main == null
+        ? BrokerReach.unknown
+        : asked != null
+        ? BrokerReach.accessAsked
+        : BrokerReach.down,
+    ms: answered ? ms : null,
+    seen: broker == null || broker.at <= 0
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(broker.at * 1000),
+    keyed: keyed.contains(main?.origin),
+  );
+}
+
+String _hostOf(Uri uri) => uri.hasPort ? hostPort(uri) : uri.host;
+
+/// An address of a broker that did not answer, and why.
+final class SilentAddress {
+  const SilentAddress({required this.host, required this.why});
+
+  final String host;
+  final AnswerFault? why;
+}
+
+/// The addresses of the broker in the field [text], each with why it is
+/// silent ([faults], by origin).
+List<SilentAddress> silentAddressesOf(
+  String text, {
+  required IMap<String, KnownBroker> known,
+  required IMap<String, AnswerFault> faults,
+}) => [
+  for (final g in brokerAddresses(text, known))
+    SilentAddress(host: _hostOf(g.uri), why: faults[g.origin]),
 ];
 
-/// What the footer's TLS line says of the field's gateway.
-sealed class TlsLine {
-  const TlsLine();
-}
-
-/// The CA of the picked row [site] is not trusted yet.
-final class TlsNotTrusted extends TlsLine {
-  const TlsNotTrusted(this.site);
-  final String site;
-}
-
-/// Its CA is pinned, for [site].
-final class TlsPinned extends TlsLine {
-  const TlsPinned(this.site);
-  final String site;
-}
-
-/// An `https` gateway: the certificate of [site]'s CA.
-final class TlsCertificate extends TlsLine {
-  const TlsCertificate(this.site);
-  final String site;
-}
-
-/// What is known of a found row's CA (its note after the version).
-sealed class FoundKnown {
-  const FoundKnown();
-}
-
-/// Plain HTTP on this computer: no CA at all.
-final class FoundPlain extends FoundKnown {
-  const FoundPlain();
-}
-
-/// Its CA is pinned, for [site].
-final class FoundPinned extends FoundKnown {
-  const FoundPinned(this.site);
-  final String site;
-}
-
-/// This computer trusts its certificate.
-final class FoundTrusted extends FoundKnown {
-  const FoundTrusted();
-}
-
-/// Signed by the CA pinned for [site].
-final class FoundKnownAs extends FoundKnown {
-  const FoundKnownAs(this.site);
-  final String site;
-}
-
-/// Its own CA, not known here: check the code first.
-final class FoundFresh extends FoundKnown {
-  const FoundFresh();
-}
-
-/// A found gateway as its row in *Find on this network* shows it.
+/// A broker found on this network that is none of the person's own.
 final class FoundRow {
   const FoundRow({
     required this.site,
-    required this.tags,
     required this.host,
-    required this.standbyHost,
     required this.version,
-    required this.known,
+    required this.fresh,
     required this.problem,
     required this.detail,
     required this.why,
-    required this.up,
-    required this.seen,
-    required this.selected,
     required this.enabled,
   });
 
   final String site;
-  final List<FoundTag> tags;
 
   /// `host:port` of the host that answered (the site when none did).
   final String host;
 
-  /// `host:port` of its standby, when it has one.
-  final String? standbyHost;
-
   /// The wyrmd version, when it said.
   final String? version;
-  final FoundKnown known;
+
+  /// A CA not known here: its code is checked first.
+  final bool fresh;
 
   /// Why it cannot be picked, with its [detail]; null when it can.
   final FoundProblem? problem;
@@ -284,31 +232,25 @@ final class FoundRow {
   /// Why `/api/info` gave nothing, when that is the problem.
   final AnswerFault? why;
 
-  /// The sites it is a downstream of.
-  final List<String> up;
-
-  /// How long ago it was last seen, in whole seconds.
-  final Duration seen;
-
-  /// It is the row picked.
-  final bool selected;
-
   /// It can be picked.
   final bool enabled;
-
-  /// A CA not known here: the row is marked new.
-  bool get fresh => tags.contains(FoundTag.fresh);
 }
 
-/// The rows of [found] at [now], usable first, then by site.
-List<FoundRow> foundRowsAt(
+String? _originOf(String? url) => parseGateways(url ?? '').firstOrNull?.origin;
+
+/// The rows of [found] that are none of the person's own brokers
+/// ([recent], with what is [known] of them), usable first, then by site.
+List<FoundRow> foundRowsOf(
   Iterable<FoundGateway> found, {
   required IList<String> recent,
-  required IMap<String, CaPin> pins,
-  required String? picked,
-  required DateTime now,
+  IMap<String, KnownBroker> known = const IMapConst({}),
 }) {
-  final rows = found.toList()
+  final proven = known.where((_, b) => b.proven);
+  final own = {
+    for (final r in recent)
+      for (final g in brokerAddresses(r, proven)) g.origin,
+  };
+  final rows = found.where((r) => !own.contains(_originOf(r.url))).toList()
     ..sort((a, b) {
       final ua = a.problem == null ? 0 : 1;
       final ub = b.problem == null ? 0 : 1;
@@ -316,44 +258,17 @@ List<FoundRow> foundRowsAt(
     });
   return [
     for (final r in rows)
-      _rowOf(r, recent: recent, pins: pins, picked: picked, now: now),
-  ];
-}
-
-FoundRow _rowOf(
-  FoundGateway r, {
-  required IList<String> recent,
-  required IMap<String, CaPin> pins,
-  required String? picked,
-  required DateTime now,
-}) {
-  final standby = r.standby == null ? null : Uri.tryParse(r.standby!);
-  final url = r.url == null ? null : Uri.tryParse(r.url!);
-  final pinned = url == null ? null : pins[url.origin];
-  final seen = now.millisecondsSinceEpoch - r.seen;
-  return FoundRow(
-    site: r.site,
-    tags: tagsOf(r, recent),
-    host: r.hosts.isEmpty ? r.site : r.hosts.first,
-    standbyHost: standby == null ? null : hostPort(standby),
-    version: r.version == null || r.version!.isEmpty ? null : r.version,
-    known: switch (r) {
-      _ when !r.tls => const FoundPlain(),
-      _ when pinned != null => FoundPinned(
-        pinned.site.isEmpty ? r.site : pinned.site,
+      FoundRow(
+        site: r.site,
+        host: r.hosts.isEmpty ? r.site : r.hosts.first,
+        version: r.version == null || r.version!.isEmpty ? null : r.version,
+        fresh: r.tls && !r.known && r.knownAs == null && r.problem == null,
+        problem: r.problem,
+        detail: r.detail ?? '',
+        why: r.why,
+        enabled: r.problem == null && r.url != null,
       ),
-      _ when r.known => const FoundTrusted(),
-      FoundGateway(:final knownAs?) => FoundKnownAs(knownAs),
-      _ => const FoundFresh(),
-    },
-    problem: r.problem,
-    detail: r.detail ?? '',
-    why: r.why,
-    up: r.up.toList(),
-    seen: Duration(seconds: seen < 0 ? 0 : seen ~/ 1000),
-    selected: picked == r.site,
-    enabled: r.problem == null && r.url != null,
-  );
+  ];
 }
 
 /// The port *Probe a range* uses until one is typed: the port of the

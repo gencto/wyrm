@@ -8,14 +8,14 @@ Broker side: **ADR 0060** (proposed). This spec adds to `login.md` and `unlock-d
 
 ## 1. Log-in page
 
-The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`login.md` §6) before anything is shown below the gateway field. The status line under the field lists the methods: `plant · answered in 12 ms · sign-in: Entra ID, CORP directory, local administrators`.
+The page is built from `/api/info` `sign_in[]` and `local`, read by the probe (`login.md` §6) before any way to log in is shown (`login.md` §3.3): the page shows the ways this broker allows, not a list of their names.
 
 | `/api/info` | What the form shows | Board |
 |---|---|---|
 | no methods, `local: on` | the form of `login.md`, unchanged | `Login` |
-| OIDC method(s) + LDAP, `admins_only` | one button per OIDC method (light surface, provider mark, 50 high), divider `or with a password`, a two-way switch `<LDAP label>` / `Local administrator`, user + password, `Log in` (outlined while an OIDC button is the main way) | `SignIn` |
+| OIDC method(s) + LDAP, `admins_only` | one button per OIDC method (light surface, `Sign in with <label>`, 46 high), divider `or with a password`, a two-way switch `<LDAP label>` / `Local administrator`, user + password, `Log in` (outlined while an OIDC button is the main way) | `SignIn` |
 | LDAP only | switch + form; `Log in` primary | — |
-| OIDC only, `admins_only` | the OIDC button 56 high, and a link `Local administrator account` that opens the form for local accounts only | `SignInSsoOnly` |
+| OIDC only, `admins_only` | the OIDC button, the line `Your browser opens. Studio never sees your company password.`, and a link `Local administrator account` that opens the form for local accounts only | `SignInSsoOnly` |
 | `local: off` | no local tab, no link | — |
 | `local` of a newer gateway, a mode this Studio does not know | as `local: on`: the local form stays offered and nothing is said of administrators; the gateway enforces its rule, and its refusal shows as below | — |
 

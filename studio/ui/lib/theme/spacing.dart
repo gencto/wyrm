@@ -91,12 +91,18 @@ abstract final class AppSpacing {
   static const double signInWays = 10;
 
   /// Between the kinds of account in the log-in form's switch.
-  static const double kinds = 2;
+  static const double kinds = 4;
 
-  /// Between the blocks of the log-in form (board `Login`: 22) and its
+  /// Between the blocks of the log-in form (18) and its
   /// fields (16), the lines of a sign-in card (6), the account card's
   /// lines (3) and the form's fields and hint (14).
-  static const double logInBlocks = 22;
+  static const double logInBlocks = 18;
+
+  /// Between the bar of the steps and a step.
+  static const double logInStep = 20;
+
+  /// Between a broker's dot, its lines and `Change`.
+  static const double broker = 14;
   static const double logInFields = 14;
   static const double cardLines = 6;
   static const double accountLines = 3;
@@ -546,11 +552,8 @@ abstract final class Insets {
 
   // ---- the log-in page, the unlock, the lock and the step-up ----
 
-  /// Around the log-in form, in its panel (login.md §1: 40 × 32).
-  static const logInForm = EdgeInsets.symmetric(
-    horizontal: AppSpacing.xl,
-    vertical: 40,
-  );
+  /// Around the log-in form, in its panel (login.md §1).
+  static const logInForm = EdgeInsets.all(AppSpacing.xl);
 
   /// Around the welcome while the tree opens.
   static const welcome = EdgeInsets.symmetric(vertical: 40);
@@ -561,12 +564,12 @@ abstract final class Insets {
   /// Beside the hero's logo mark.
   static const heroMark = EdgeInsets.only(right: 1);
 
-  /// Above the trust card or the panel of found gateways, under the
-  /// gateway field's status line.
-  static const underGateway = EdgeInsets.only(top: 12);
+  /// Inside a broker's row, and its card with `Change` at the right.
+  static const brokerRow = EdgeInsets.symmetric(horizontal: 14, vertical: 9);
+  static const brokerCard = EdgeInsets.fromLTRB(14, 8, 8, 8);
 
-  /// Above a footer's text, under its rule (the log-in form, the unlock).
-  static const footer = EdgeInsets.only(top: 14);
+  /// At the sides of an underlined text button.
+  static const linkSides = EdgeInsets.symmetric(horizontal: 4);
 
   /// Beside the label of a button of a fixed height (the alert's buttons,
   /// *Find on this network*, *Probe*).
@@ -577,7 +580,7 @@ abstract final class Insets {
   static const signInCard = EdgeInsets.all(20);
 
   /// Around the kinds of account in the log-in form's switch.
-  static const kindTrack = EdgeInsets.all(3);
+  static const kindTrack = EdgeInsets.all(4);
 
   /// Inside the message box of a request for access.
   static const messageBox = EdgeInsets.symmetric(horizontal: 12, vertical: 10);
@@ -585,29 +588,11 @@ abstract final class Insets {
   /// Beside the label of a quiet button of a card (`Cancel`, `Sign out`).
   static const cardButton = EdgeInsets.symmetric(horizontal: AppSpacing.md);
 
-  /// Inside the box of the CA code on the trust card.
-  static const caCode = EdgeInsets.all(12);
-
   /// Inside the panel of found gateways, and the step-up's device row.
   static const panelBox = EdgeInsets.all(14);
 
   /// Above a bullet's dot, to sit on the first line of its text.
   static const bulletDot = EdgeInsets.only(top: 7);
-
-  /// Above *Probe a range instead*, under the reasons.
-  static const probeRange = EdgeInsets.only(top: 10);
-
-  /// Inside a tag of a found gateway.
-  static const foundTag = EdgeInsets.symmetric(horizontal: 7, vertical: 1);
-
-  /// Above and below the round unlock button and its lines.
-  static const unlockButton = EdgeInsets.symmetric(vertical: 6);
-
-  /// Inside the account card of the unlock.
-  static const accountCard = EdgeInsets.symmetric(
-    horizontal: AppSpacing.md,
-    vertical: 14,
-  );
 
   /// The step-up dialog: its head, the box of changes, a row under them
   /// (the password, the device), the gap above its foot and the foot.

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ui/alerts/unlock_notice.dart';
+import 'package:ui/containers/broker_card.dart';
 import 'package:ui/containers/identity_attrs.dart';
 import 'package:ui/containers/unlock_offer.dart';
 import 'package:ui/containers/unlock_panel.dart';
@@ -26,57 +27,52 @@ void _none(Object? _) {}
 
 FieldVm<String?> _field(String? v) => FieldVm(value: v, onChanged: _none);
 
-const _version = 'Studio 1.0 · English';
-
 /// The log-in page with [unlock] or [offer] in place of the form.
 Widget _page({UnlockPanelVm? unlock, UnlockOfferVm? offer}) => LogInPage(
+  stage: LogInStage.signIn,
+  broker: const BrokerVm(
+    id: 'https://plant.local:8446, https://edge.local:8444',
+    name: 'plant',
+    detail: 'local network · 12 ms',
+    tone: Tone.good,
+  ),
+  onChange: () {},
   gateway: _field('https://plant.local:8446'),
   user: _field('olena'),
   password: _field('correct-horse'),
   isWaiting: false,
   onPressedLogIn: () {},
-  version: _version,
   unlock: unlock,
   reEnable: const FieldVm(value: true, onChanged: _none),
   onUnlock: () {},
-  onUsePassword: () {},
   onAnotherAccount: () {},
   offer: offer,
 );
 
 const _account = UnlockAccountVm(
-  initials: 'OL',
-  user: 'olena',
-  role: '· engineer on plant',
-  host: 'plant.local:8446 + standby',
-  last: 'Touch ID · 2 h ago',
+  initial: 'O',
+  user: 'olena · engineer',
+  last: 'last today at 08:12',
 );
 
 UnlockPanelVm _panel({
   String title = 'Log in',
-  String subtitle = 'to plant’s gateway.',
   UnlockNoticeVm? notice,
   bool password = true,
   String? reEnable = 'Turn Touch ID on again after I log in',
-  String footer = 'TLS · certificate of the plant CA',
-  BiometricGlyph glyph = BiometricGlyph.finger,
   String name = 'Touch ID',
   UnlockAccountVm account = _account,
 }) => UnlockPanelVm(
   title: title,
-  subtitle: subtitle,
+  lead: 'All that is left is to confirm it is you.',
   notice: notice,
   account: account,
   password: password,
-  glyph: glyph,
-  unlockLabel: 'Unlock with $name',
-  note: 'Or press Enter',
+  unlockLabel: 'Open with $name',
+  checkingLabel: 'Checking the key with plant…',
   passwordLabel: 'Password for olena',
   reEnable: reEnable,
-  usePassword: 'Use the password',
-  another: 'Another account or gateway',
-  footer: footer,
-  version: _version,
+  another: 'Another way to log in',
 );
 
 /// Board `Unlock` (and the page under `UnlockPrompt`, `UnlockWindows`).
@@ -86,20 +82,8 @@ Widget unlock({String platform = 'mac'}) {
   return _page(
     unlock: _panel(
       title: 'Welcome back',
-      subtitle: 'Unlock to open the tree of plant.',
       password: false,
-      glyph: windows ? BiometricGlyph.face : BiometricGlyph.finger,
       name: name,
-      account: UnlockAccountVm(
-        initials: 'OL',
-        user: 'olena',
-        role: '· engineer on plant',
-        host: 'plant.local:8446 + standby',
-        last: '$name · 2 h ago',
-      ),
-      footer: windows
-          ? 'Key in this PC’s TPM · added 3 Nov'
-          : 'Key in this Mac’s Secure Enclave · added 3 Nov',
     ),
   );
 }
@@ -150,7 +134,6 @@ Widget fallback() => _page(
       text: 'Log in with the password. Touch ID stays on for the next time.',
     ),
     reEnable: null,
-    footer: 'Key in this Mac’s Secure Enclave · added 3 Nov',
   ),
 );
 
@@ -190,13 +173,10 @@ Widget linux() => _page(
       tone: Tone.neutral,
     ),
     reEnable: null,
-    glyph: BiometricGlyph.key,
     name: 'biometrics',
     account: const UnlockAccountVm(
-      initials: 'OL',
-      user: 'olena',
-      role: '· engineer on plant',
-      host: 'plant.local:8446 + standby',
+      initial: 'O',
+      user: 'olena · engineer',
       last: 'password',
     ),
   ),
