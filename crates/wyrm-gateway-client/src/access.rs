@@ -76,7 +76,7 @@ impl AccessToken {
 }
 
 /// Why an answer is a refusal of Cloudflare Access and not one of the gateway's own: a
-/// redirect to its log-in page, its page instead of CBOR, or the gateway's
+/// redirect to its log-in page, a refusal without the CBOR every one of a gateway has, or its
 /// `access_required` (Access let the request through without vouching for it).
 pub(crate) fn refusal(status: u16, head: &str, body: &Value, token: bool) -> Option<Error> {
     let header = |name: &str| {
@@ -89,7 +89,8 @@ pub(crate) fn refusal(status: u16, head: &str, body: &Value, token: bool) -> Opt
         300..=399 => header("location").is_some_and(|l| l.contains("/cdn-cgi/access/")),
         401 | 403 => {
             decode::code(body).as_deref() == Some("access_required")
-                || (*body == Value::Null && header("cf-ray").is_some())
+                || (header("cf-ray").is_some()
+                    && header("content-type") != Some("application/cbor"))
         }
         _ => false,
     };
@@ -152,10 +153,18 @@ mod tests {
         assert!(!is(302, "HTTP/1.1 302 Found\r\nLocation: /x", &Value::Null));
         let cf = "HTTP/1.1 403 Forbidden\r\nCF-RAY: 1-FRA";
         assert!(is(403, cf, &Value::Null));
+        // as a real application answers (2026-12-27): a page in chunks, and the size of the
+        // first one reads as a CBOR number
+        let real = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html;charset=UTF-8\r\n\
+                    Server: cloudflare\r\nCF-RAY: 1-FRA\r\nCf-Access-Domain: plant.example.com";
+        assert!(is(403, real, &Value::UInt(10)));
+        assert!(is(401, real, &Value::UInt(10)));
         let coded = |c: &str| Value::Map([("code".to_owned(), Value::from(c))].into());
         assert!(is(403, "HTTP/1.1 403 Forbidden", &coded("access_required")));
         // the gateway's own answers pass through Cloudflare too
-        assert!(!is(403, cf, &coded("account_disabled")));
+        let own = "HTTP/1.1 403 Forbidden\r\ncontent-type: application/cbor\r\nCF-RAY: 1-FRA";
+        assert!(!is(403, own, &coded("account_disabled")));
+        assert!(!is(401, own, &Value::Null));
         assert!(!is(401, "HTTP/1.1 401 Unauthorized", &Value::Null));
     }
 }
