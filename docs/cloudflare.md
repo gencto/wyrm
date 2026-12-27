@@ -20,8 +20,9 @@ limits: [ADR 0080](adr/0080-gateway-behind-a-tunnel.md).
 **Read this first.** TLS ends at Cloudflare: Cloudflare can read the
 passwords, session tokens and values that go through the tunnel. If that is
 not acceptable, use Mesh (section 6) or a VPN. The link and the gateway's side are tested against
-simulators, and what the link asks of Cloudflare with a real account and a real
-`cloudflared`; not yet a client through Access.
+simulators, and on 2026-12-27 with a real account, a real `cloudflared`, and Studio and
+`wyr` through Access with a service token. Claude's connector (section 4) and
+Mesh (section 6) have not run on a real account yet.
 
 For the tunnel you need a domain on Cloudflare and a host that can reach the internet on
 port 7844 (UDP, or TCP). The zone needs a certificate at Cloudflare for the name: *SSL/TLS ▸

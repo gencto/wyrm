@@ -94,7 +94,7 @@ With `without_access: true` the gateway's own log-in is what stands against the 
 
 ## Open
 
-- A client through Access on a real account. What the link asks of the API was run on one on 2026-12-27 (`links/cloudflare/tests/live.rs`), and `cloudflared` 2026.12.2 on a Raspberry Pi 4 ran the tunnel of a broker (four connections, `healthy`).
+- Claude's cloud connector past Access on a real account, a browser through Access's own log-in page, and a session of days. Run on a real account on 2026-12-27: what the link asks of the API (`links/cloudflare/tests/live.rs`), `cloudflared` 2026.12.2 on a Raspberry Pi 4 with a broker's tunnel, and `wyr` and Studio through Access with a service token. That run found two faults, both corrected: `wyr` took the page of Access for a wrong password, and Studio's WebSocket went without the token at an address without a port.
 
 ## Amendment 2026-12-26 — clients pass Access
 
