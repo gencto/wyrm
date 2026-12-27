@@ -505,6 +505,11 @@ abstract class GatewayIdentity with _$GatewayIdentity {
     /// the same gateway at a second address. Told to a person's session
     /// only; null without a tunnel and from an older gateway.
     String? tunnel,
+
+    /// The code of the CA of this gateway's certificate, told with [tunnel]:
+    /// through the tunnel no client sees that certificate. Null from a
+    /// gateway without TLS and from an older one.
+    String? caFp,
   }) = _GatewayIdentity;
 
   factory GatewayIdentity.fromValue(Value v) {
@@ -542,6 +547,7 @@ abstract class GatewayIdentity with _$GatewayIdentity {
             )
           : null,
       tunnel: m.strOrNull('tunnel'),
+      caFp: m.strOrNull('ca_fp'),
     );
   }
 }

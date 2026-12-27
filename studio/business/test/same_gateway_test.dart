@@ -10,10 +10,16 @@ import 'package:wyrm_client/wyrm_client.dart';
 /// A gateway that knows the session `good` as [who]; its other address is
 /// [tunnel]. With [away] it sends every caller there instead.
 final class _Gateway {
-  _Gateway({this.who = 'user:olena', this.knows = 'good', this.away});
+  _Gateway({
+    this.who = 'user:olena',
+    this.knows = 'good',
+    this.ca = 'c0de',
+    this.away,
+  });
 
   final String who;
   final String knows;
+  final String? ca;
   final String? away;
   String? tunnel;
   late final HttpServer server;
@@ -58,6 +64,7 @@ final class _Gateway {
           'exp': const VInt(4102444800),
           'site': const VStr('plant'),
           if (tunnel case final t?) 'tunnel': VStr(t),
+          if (ca case final c?) 'ca_fp': VStr(c),
         }).toCbor(),
       );
     } else {
@@ -88,6 +95,7 @@ void main() {
       session,
       await session.identity(),
       other.address,
+      ca: 'c0de',
     );
   }
 
@@ -101,6 +109,9 @@ void main() {
     for (final other in [
       _Gateway(knows: 'another'),
       _Gateway(who: 'user:bohdan'),
+      // the main address passed on a session it opened here itself
+      _Gateway(ca: 'beef'),
+      _Gateway(ca: null),
     ]) {
       await other.start();
       expect(await proven(other), isFalse);

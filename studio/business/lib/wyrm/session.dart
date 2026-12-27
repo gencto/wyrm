@@ -390,13 +390,17 @@ abstract interface class WyrmLogin {
   Future<GatewayProbe> probe(GatewayAddress gateway, {Duration timeout});
 
   /// Whether [other] is the gateway of [session], whose identity is [me]:
-  /// it knows that very session, as the same user of the same site, and
-  /// names [other] as its own address (ADR 0080). What a gateway says of
-  /// itself is no proof. No answer within [timeout] is false. Never throws.
+  /// it knows that very session, as the same user of the same site, names
+  /// [other] as its own address, and has the CA of the code [ca], the one
+  /// pinned for the session's own address (ADR 0080). The session alone
+  /// proves nothing: a gateway in between can log in at [other] itself and
+  /// pass that session on, but it has a CA of its own. No answer within
+  /// [timeout] is false. Never throws.
   Future<bool> isSameGateway(
     WyrmSession session,
     GatewayIdentity me,
     GatewayAddress other, {
+    required String ca,
     Duration timeout,
   });
 }
@@ -660,6 +664,7 @@ final class GatewayLogin implements WyrmLogin {
     WyrmSession session,
     GatewayIdentity me,
     GatewayAddress other, {
+    required String ca,
     Duration timeout = const Duration(seconds: 2),
   }) async {
     final held = handoffOf(session)?.held;
@@ -677,6 +682,7 @@ final class GatewayLogin implements WyrmLogin {
       final there = await gw.identity().timeout(timeout);
       return there.sub == me.sub &&
           there.site == me.site &&
+          there.caFp?.toLowerCase() == ca &&
           gatewayOf(there.tunnel ?? '')?.origin == other.origin;
     } on Object {
       return false;

@@ -15,6 +15,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
+import 'package:models/ca_pin.dart';
 import 'package:models/found_gateway.dart';
 import 'package:models/known_broker.dart';
 import 'package:storage/storage.dart';
@@ -69,13 +70,22 @@ void main() {
     required String gateway,
     List<String> recent = const [],
     IMap<String, KnownBroker> known = const IMapConst({}),
-  }) => AppState.initial().copyWith.login(
-    gateway: gateway,
-    user: 'olena',
-    password: 'typed',
-    recent: recent.lock,
-    known: known,
-  );
+    bool pinned = true,
+  }) => AppState.initial().copyWith
+      .login(
+        gateway: gateway,
+        user: 'olena',
+        password: 'typed',
+        recent: recent.lock,
+        known: known,
+      )
+      .copyWith
+      .discovery(
+        pins: IMap({
+          if (pinned)
+            _plant: const CaPin(origin: _plant, ca: 'AA==', code: 'c0de'),
+        }),
+      );
 
   List<String> addresses(String text) => [
     for (final g in brokerAddresses(text, both)) g.origin,
@@ -215,10 +225,12 @@ void main() {
       const DeviceRecord(site: 'other', deviceId: 'd1', alias: 'k1'),
     );
     const other = KnownBroker(site: 'other', at: 1);
-    for (final (user, same) in [
-      ('olena', <String>{}),
+    for (final (user, same, pinned) in [
+      ('olena', <String>{}, true),
       // a session there of somebody else proves nothing
-      ('bohdan', {_cloud}),
+      ('bohdan', {_cloud}, true),
+      // and nothing does without a CA to compare
+      ('olena', {_cloud}, false),
     ]) {
       final s = fakeStore(
         login: FakeLogin(session: _session(_plant, tunnel: _cloud))
@@ -228,6 +240,7 @@ void main() {
           gateway: _plant,
           recent: [_plant, _cloud],
           known: {_cloud: other}.lock,
+          pinned: pinned,
         ).copyWith.login(user: user),
       );
       await s.dispatchAndWait(LogInAction());

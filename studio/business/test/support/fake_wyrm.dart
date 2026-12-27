@@ -1081,6 +1081,7 @@ class FakeLogin implements WyrmLogin {
     WyrmSession session,
     GatewayIdentity me,
     GatewayAddress other, {
+    required String ca,
     Duration timeout = const Duration(seconds: 2),
   }) async => same.contains(other.origin);
   List<Uri>? gateways;

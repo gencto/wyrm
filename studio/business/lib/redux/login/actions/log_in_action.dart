@@ -391,7 +391,8 @@ LoginState learned(
 
 /// The tunnel's address that [me] names is this broker's for certain: proven
 /// before, or the session of the [user] typed (empty after a company
-/// sign-in), opened on the main gateway, is good there too.
+/// sign-in), opened on the main gateway, is good there too, and the gateway
+/// there has the CA pinned for the main one. Without a pin nothing is proven.
 Future<bool> _provenTunnel(
   Action a,
   WyrmSession session,
@@ -408,13 +409,13 @@ Future<bool> _provenTunnel(
     return true;
   }
   final other = gatewayOf(told ?? '');
-  if (onWeb || other == null || session.base.origin != main) {
+  final pin = a.state.discovery.pins[session.base.origin];
+  if (onWeb || other == null || pin == null || session.base.origin != main) {
     return false;
   }
   String name(String of) => userNameOf(of).toLowerCase();
   return (user.isEmpty || name(user) == name(me.sub)) &&
-      (other.origin == main ||
-          await a.deps.login.isSameGateway(session, me, other));
+      await a.deps.login.isSameGateway(session, me, other, ca: pin.code);
 }
 
 /// The origin in [told], or null when it is no `https` address.
