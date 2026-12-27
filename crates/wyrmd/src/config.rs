@@ -410,7 +410,12 @@ impl Config {
                 d.policy()?;
             }
             if let Some(t) = &g.tunnel {
-                t.config()?;
+                let t = t.config()?;
+                if g.mcp.is_none() && t.access.is_some_and(|a| a.mcp_without_access) {
+                    return Err(
+                        "gateway.tunnel.access.mcp_without_access: needs gateway.mcp".into(),
+                    );
+                }
             }
         }
         for id in cfg.links.keys() {

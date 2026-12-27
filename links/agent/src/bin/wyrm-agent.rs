@@ -16,7 +16,8 @@ use wyrm_mcp::json::json_to_value;
     about = "Work on WYRM brokers through a gateway: read, change, run plans"
 )]
 struct Args {
-    /// The gateway, `http://host:port`; it reaches the sites below its own.
+    /// The gateway, `http://host:port`; it reaches the sites below its own. Behind
+    /// Cloudflare Access the service token comes from WYR_ACCESS_ID and WYR_ACCESS_SECRET.
     #[arg(long, default_value = "http://127.0.0.1:8445", env = "WYR_GATEWAY")]
     gateway: String,
     #[arg(long, default_value = "admin", env = "WYR_GATEWAY_USER")]
@@ -137,7 +138,8 @@ async fn main_r(a: Args) -> Result<bool, String> {
     let password = std::env::var("WYR_GATEWAY_PASSWORD")
         .map_err(|_| "set WYR_GATEWAY_PASSWORD to the user's password".to_owned())?;
     let ep = wyrm_gateway_client::Endpoint::parse(&a.gateway, a.gateway_ca.as_deref())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .with_access(wyrm_gateway_client::AccessToken::from_env().map_err(|e| e.to_string())?);
     let c = cli::connect_at(ep, &a.user, &password).await?;
     match a.cmd {
         Cmd::Tree { key, depth } => cli::tree(&c, &key, depth.clamp(1, 8))

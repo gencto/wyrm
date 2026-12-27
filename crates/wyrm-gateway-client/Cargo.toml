@@ -18,6 +18,7 @@ tracing.workspace = true
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 webpki-roots.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

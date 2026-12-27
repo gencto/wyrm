@@ -264,7 +264,8 @@ enum Cmd {
     },
     /// Run probe scenarios through a gateway as one of its users: actions,
     /// the node callbacks they cause and values (links/probe). The
-    /// password comes from WYR_GATEWAY_PASSWORD or stdin.
+    /// password comes from WYR_GATEWAY_PASSWORD or stdin; behind Cloudflare
+    /// Access the service token from WYR_ACCESS_ID and WYR_ACCESS_SECRET.
     Probe {
         /// Built-in scenarios (history, storage, tokens, dataflows,
         /// scheduler, dql, modbus); none: all of them.
@@ -532,7 +533,8 @@ async fn probe(
             })
             .collect::<Result<_, _>>()?,
     };
-    let endpoint = wyrm_gateway_client::Endpoint::parse(gateway, gateway_ca)?;
+    let endpoint = wyrm_gateway_client::Endpoint::parse(gateway, gateway_ca)?
+        .with_access(wyrm_gateway_client::AccessToken::from_env()?);
     let gw = wyrm_gateway_client::Gateway::login_at(endpoint, user, &password).await?;
     let mut failed = 0;
     for text in texts {

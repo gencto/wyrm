@@ -1,6 +1,6 @@
 # ADR 0080 — The gateway behind a tunnel
 
-**Status:** proposed · 2026-12-25, gateway and link `cloudflare` built 2026-12-25 (tested against a team of Cloudflare Access and a Cloudflare API simulated in the test process, never yet with a real account). Touches ADR 0009 (gateway trust), ADR 0050 (device keys, `/api/info`), ADR 0051 (setup code), ADR 0060 (company sign-in), ADR 0078 (addresses named by a known server).
+**Status:** proposed · 2026-12-25, gateway and link `cloudflare` built 2026-12-25 (tested against a team of Cloudflare Access and a Cloudflare API simulated in the test process, never yet with a real account); amendment 2026-12-26 (clients pass Access). Touches ADR 0009 (gateway trust), ADR 0050 (device keys, `/api/info`), ADR 0051 (setup code), ADR 0060 (company sign-in), ADR 0078 (addresses named by a known server).
 
 ## Context
 
@@ -74,10 +74,10 @@ It ships as a package (ADR 0073); a place in the feature set `full` is a decisio
 | client | through Access | without Access |
 |---|---|---|
 | a browser (a published view, OAuth pages) | yes, after the team's log-in | yes |
-| Studio, `wyr`, `wyrm-mcp` | **no**: they send no Access credentials | yes |
-| Claude's cloud connector (`/mcp`) | **no** | yes |
+| Studio, `wyr`, `wyrm-mcp`, `wyrm-agent` | yes, with a service token (amendment 2026-12-26) | yes |
+| Claude's cloud connector (`/mcp`) | **no**; its paths can be let past (amendment 2026-12-26) | yes |
 
-So a site that wants Studio or Claude through the tunnel needs `without_access: true` today. Then the gateway's own log-in is what stands against the internet: the limiter, `gateway.devices.step_up`, and company sign-in with a second factor.
+With `without_access: true` the gateway's own log-in is what stands against the internet: the limiter, `gateway.devices.step_up`, and company sign-in with a second factor.
 
 ## Rejected
 
@@ -94,6 +94,16 @@ So a site that wants Studio or Claude through the tunnel needs `without_access: 
 
 ## Open
 
-- Access service tokens in Studio, `wyr` and `wyrm-mcp` (two headers on every request), so that `without_access` is needed for Claude only.
-- `access` per path, so that `/mcp` can be open while everything else asks for Access.
 - A run on a real account.
+
+## Amendment 2026-12-26 — clients pass Access
+
+**Service tokens.** A program shows Access a service token: `CF-Access-Client-Id` and `CF-Access-Client-Secret` on every request, the WebSocket's upgrade included. Access lets it through under a *Service Auth* policy and the gateway gets the usual signed assertion, so §2 stays as it is. The token opens the door; who somebody is, the gateway asks as before.
+
+- `wyrm-gateway-client` (`access.rs`) for `wyr probe`, `wyrm-mcp` and `wyrm-agent`: `WYR_ACCESS_ID` and `WYR_ACCESS_SECRET`, never an argument. The Claude Desktop extension has two settings for them.
+- Studio (`business/lib/wyrm/access_token.dart`): the log-in page's probe tells Access's answer from the gateway's (a redirect to `/cdn-cgi/access/`, or a refusal by Cloudflare without the CBOR of ours) and asks for the token. It is kept per gateway in a file only the person can read, as Studio's other keys are, and never in the state or the settings. A preview window gets it with the session.
+- It is sent over `https` to its own origin only, and a request that carries it follows no redirect: Dart's client would take the headers along.
+
+**Claude's cloud connector** cannot send headers of our choosing. `access.mcp_without_access: true` (off by default, refused without `gateway.mcp`) lets exactly what Anthropic's servers call through without an assertion: the three metadata documents, `/oauth/register`, `/oauth/token` and `/mcp`. Each checks what it needs itself (a bearer per request, a single-use code with PKCE). `/oauth/authorize` and the company sign-in pages stay behind Access, since the person opens them in a browser: so nobody gets a token without passing Access once. The same paths need a *Bypass* application at Cloudflare.
+
+Rejected: a list of open paths in the configuration (one wrong entry opens `/api/login`); Cloudflare's *Managed OAuth*, which would stand in for the gateway's own OAuth server and does not know its users.

@@ -77,7 +77,7 @@ sequenceDiagram
     UI->>VM: onGatewayLeave()
     VM->>A1: dispatch
     Note over A1: WaitingAction · async
-    A1->>ST: copyWith(login.probes)
+    A1->>ST: copyWith(login.probes, login.accessAsks)
 ```
 
 ## onRecent
@@ -528,6 +528,44 @@ sequenceDiagram
     A1->>ST: copyWith(session.noRole, session.account, session.accountMethod, session.groups, session.access, session.accessFailed)
 ```
 
+## onKeepAccess
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as KeepAccessTokenAction
+    participant ST as AppState
+
+    User->>UI: onKeepAccess
+    UI->>VM: onKeepAccess()
+    VM->>A1: dispatch
+    Note over A1: WaitingAction · async
+    A1->>ST: copyWith(login.accessAsks)
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+    A1->>ST: dispatchAndWait(LoadDeviceAction)
+```
+
+## onForgetAccess
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as LogInPage
+    participant VM as LogInPageConnector
+    participant A1 as ForgetAccessTokenAction
+    participant ST as AppState
+
+    User->>UI: onForgetAccess
+    UI->>VM: onForgetAccess()
+    VM->>A1: dispatch
+    Note over A1: async
+    A1->>ST: dispatchAndWait(ProbeGatewayAction)
+```
+
 _Not drawn — these files dispatch outside any interaction:_
 
 - `LogInPageConnector` — 1 dispatch
@@ -536,7 +574,7 @@ _Not drawn — these files dispatch outside any interaction:_
 | --- | --- | --- |
 | `screen` | `SetMainGatewayAction`, `SetStandbyGatewayAction`, `SetUserAction`, `SetPasswordAction`, `SetRememberAction`, `SetReEnableAction`, `SetRangeAction`, `SetRangePortAction` | `login`, `login.user`, `login.password`, `login.remember`, `device.reEnable`, `discovery.range`, `discovery.rangePort` |
 | `onLogIn` | `EnterStudioAction` | — |
-| `onGatewayLeave` | `ProbeGatewayAction` | `login.probes` |
+| `onGatewayLeave` | `ProbeGatewayAction` | `login.probes, login.accessAsks` |
 | `onRecent` | `PickRecentGatewayAction` | — |
 | `onUseStandby` | `EnterStudioAction` | — |
 | `onFind` | `ToggleDiscoveryAction` | — |
@@ -561,6 +599,8 @@ _Not drawn — these files dispatch outside any interaction:_
 | `onAskAccess` | `AskAccessAction` | `session.access, session.accessFailed` |
 | `onArrived` | `EnterStudioAction.arrived` | — |
 | `onSignOut` | `LeaveNoRoleAction` | `session.noRole, session.account, session.accountMethod, session.groups, session.access, session.accessFailed` |
+| `onKeepAccess` | `KeepAccessTokenAction` | `login.accessAsks` |
+| `onForgetAccess` | `ForgetAccessTokenAction` | — |
 
 `?` marks a dispatch that only runs under a condition.
 

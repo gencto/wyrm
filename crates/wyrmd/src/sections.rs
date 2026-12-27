@@ -300,6 +300,10 @@ pub struct GatewayTunnelAccessSection {
     pub team_url: String,
     /// The AUD tags of the applications that may let a request through.
     pub audiences: Vec<String>,
+    /// `true`: Claude's cloud connector (`gateway.mcp`) works through the tunnel. What its
+    /// servers call passes without Access; the sign-in page stays behind it.
+    #[serde(default)]
+    pub mcp_without_access: bool,
 }
 
 fn default_tunnel_listen() -> std::net::SocketAddr {
@@ -322,6 +326,7 @@ impl GatewayTunnelSection {
             access: self.access.as_ref().map(|a| wyrm_gateway::AccessConfig {
                 team_url: a.team_url.clone(),
                 audiences: a.audiences.clone(),
+                mcp_without_access: a.mcp_without_access,
             }),
         };
         cfg.validate().map_err(|e| format!("gateway: {e}"))?;

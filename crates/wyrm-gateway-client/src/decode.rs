@@ -45,6 +45,12 @@ pub(crate) fn refusal(v: Value) -> Result<Refusal, DecodeError> {
     })
 }
 
+/// The `code` of a refusal a client acts on; `None` for an answer without one.
+pub(crate) fn code(v: &Value) -> Option<String> {
+    let mut r = Record::new(v.clone()).ok()?;
+    r.opt("code").ok()?
+}
+
 /// The answer of `POST /api/invoke`: its `result`, `None` for none or `null`.
 pub(crate) fn invoked(v: Value) -> Result<Option<Value>, DecodeError> {
     Ok(Record::new(v)?.any("result"))

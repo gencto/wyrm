@@ -172,12 +172,19 @@ class UnlockWithDeviceAction extends Action with NonReentrant, WaitingAction {
   Future<GatewayAddress> _reachable(GatewayAddress first) async {
     final gateways = parseGateways(login.gateway ?? '');
     final probes = <String, int>{};
+    final found = <String, GatewayProbe>{};
     GatewayProbe? last;
     for (final g in gateways.isEmpty ? [first] : gateways) {
       last = await deps.login.probe(g);
       probes[gatewayKey(g)] = last.ms ?? -1;
+      found[gatewayKey(g)] = last;
       if (last.answered) {
-        dispatchSync(SetLoginProgressAction(probes: probes));
+        dispatchSync(
+          SetLoginProgressAction(
+            probes: probes,
+            accessAsks: accessAsksWith(login.accessAsks, found),
+          ),
+        );
         return g;
       }
     }
@@ -186,6 +193,7 @@ class UnlockWithDeviceAction extends Action with NonReentrant, WaitingAction {
         failure: LoginFailure.unreachable,
         reason: last?.why,
         probes: probes,
+        accessAsks: accessAsksWith(login.accessAsks, found),
       ),
     );
     throw const _Unreachable();

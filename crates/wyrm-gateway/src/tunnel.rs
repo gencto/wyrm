@@ -30,6 +30,21 @@ const ASSERTION: &str = "cf-access-jwt-assertion";
 const CONNECTING_IP: &str = "cf-connecting-ip";
 /// The path a new broker's first admin is made at.
 const SETUP_PATH: &str = "/api/setup";
+wyrm_core::name_enum! {
+    /// What a remote MCP client calls itself (ADR 0041 stage B): the metadata, its
+    /// registration, the token exchange and the endpoint, each with a check of its own.
+    /// `/oauth/authorize` is not here: a person opens it in a browser, which can pass
+    /// Access.
+    enum McpPath as "path of a remote MCP client" without codec {
+        Resource => "/.well-known/oauth-protected-resource",
+        McpResource => "/.well-known/oauth-protected-resource/mcp",
+        AuthServer => "/.well-known/oauth-authorization-server",
+        Register => "/oauth/register",
+        Token => "/oauth/token",
+        Mcp => "/mcp",
+    }
+}
+
 /// Keys older than this are read again (Access rotates them every 6 weeks and keeps the
 /// one before for 7 days).
 const KEYS_TTL_S: u64 = 3600;
@@ -62,6 +77,9 @@ pub struct AccessConfig {
     pub team_url: String,
     /// The AUD tags of the applications that may let a request through.
     pub audiences: Vec<String>,
+    /// Let what Claude's servers call (`McpPath`) through without an assertion: they
+    /// cannot pass Access. The sign-in page stays behind it.
+    pub mcp_without_access: bool,
 }
 
 impl TunnelConfig {
@@ -277,6 +295,9 @@ impl Gateway {
         let Some(a) = self.cfg.tunnel.as_ref().and_then(|t| t.access.as_ref()) else {
             return Ok(());
         };
+        if a.mcp_without_access && McpPath::from_name(path).is_some() {
+            return Ok(());
+        }
         let r = self.tunnel.admits(a, headers).await;
         if let Err(NotAdmitted::Assertion(why)) = &r {
             debug!(%why, path, "gateway: refused on the tunnel");
@@ -296,6 +317,7 @@ mod tests {
             access: Some(AccessConfig {
                 team_url: "https://acme.cloudflareaccess.com".into(),
                 audiences: vec!["aud1".into()],
+                mcp_without_access: false,
             }),
         }
     }

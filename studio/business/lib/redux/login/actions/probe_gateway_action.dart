@@ -1,4 +1,6 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/access_token_ask.dart';
+import 'package:models/answer_fault.dart';
 import 'package:models/sign_in_method_kind.dart';
 import 'package:wyrm_client/wyrm_client.dart';
 
@@ -37,6 +39,9 @@ class ProbeGatewayAction extends Action with WaitingAction {
     for (final (i, p) in found.indexed) {
       probes = probes.add(gatewayKey(gateways[i]), p.ms ?? -1);
     }
+    final asks = accessAsksWith(login.accessAsks, {
+      for (final (i, p) in found.indexed) gatewayKey(gateways[i]): p,
+    });
     GatewayInfo? info;
     for (final (i, p) in found.indexed) {
       if (p.answered) {
@@ -47,10 +52,10 @@ class ProbeGatewayAction extends Action with WaitingAction {
     // The field moved on while this read ran: its answer is of another
     // gateway.
     if (parseGateways(login.gateway ?? '').firstOrNull != gateways.first) {
-      return state.copyWith.login(probes: probes);
+      return state.copyWith.login(probes: probes, accessAsks: asks);
     }
     return state.copyWith(
-      login: state.login.copyWith(probes: probes),
+      login: state.login.copyWith(probes: probes, accessAsks: asks),
       session: state.session.copyWith(
         signInMethods: [
           for (final o in info?.signIn ?? const <SignInOption>[])
@@ -66,3 +71,16 @@ class ProbeGatewayAction extends Action with WaitingAction {
 
 /// The key of a gateway in `login.probes`: its origin, `scheme://host:port`.
 String gatewayKey(GatewayAddress gateway) => gateway.origin;
+
+/// [asks] after the probes [found] by origin: a gateway behind Cloudflare
+/// Access asks for its token, one that answered asks no more.
+IMap<String, AccessTokenAsk> accessAsksWith(
+  IMap<String, AccessTokenAsk> asks,
+  Map<String, GatewayProbe> found,
+) => found.entries.fold(
+  asks,
+  (all, e) => switch (e.value.why) {
+    AnswerFaultAccess(:final ask) => all.add(e.key, ask),
+    _ => all.remove(e.key),
+  },
+);

@@ -170,6 +170,8 @@ Widget signIn({
     onSsoAgain: () => taps?.reopened++,
     onSsoCancel: () => taps?.cancelled++,
     onAskAccess: (m) => taps?.asked.add(m),
+    onKeepAccess: (_) {},
+    onForgetAccess: () {},
     onSignOut: () => taps?.signedOut++,
   );
 }

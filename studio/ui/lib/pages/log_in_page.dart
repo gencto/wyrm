@@ -3,6 +3,7 @@ import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:localization/localization.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../alerts/access_token_card.dart';
 import '../alerts/trust_card.dart';
 import '../alerts/unlock_notice.dart';
 import '../alerts/unreachable_alert.dart';
@@ -100,6 +101,9 @@ class LogInPage extends StatefulWidget {
     this.noRole,
     this.onAskAccess,
     this.onSignOut,
+    this.access,
+    this.onKeepAccess,
+    this.onForgetAccess,
     super.key,
   });
 
@@ -129,6 +133,12 @@ class LogInPage extends StatefulWidget {
   /// `Ask for access`: the message as typed.
   final ValueChanged<String>? onAskAccess;
   final VoidCallback? onSignOut;
+
+  /// Cloudflare Access answered in the gateway's place (ADR 0080): the card
+  /// of its service token, in place of the recent chips.
+  final AccessTokenCardVm? access;
+  final ValueChanged<AccessTokenDraft>? onKeepAccess;
+  final VoidCallback? onForgetAccess;
 
   /// The main gateway URL (the first of the comma list).
   final FieldVm<String?> gateway;
@@ -485,7 +495,7 @@ class _LogInPageState extends State<LogInPage> {
           spacing: 22,
           children: [
             _title(context),
-            if (widget.unreachable case final alert?)
+            if (widget.unreachable case final alert? when !_blocked)
               Rise(
                 child: UnreachableAlert(
                   vm: alert,
@@ -528,6 +538,8 @@ class _LogInPageState extends State<LogInPage> {
                       ),
                     ),
                   )
+                else if (_blocked)
+                  const SizedBox.shrink()
                 else if (widget.signIn case final signIn?)
                   ..._signIn(context, signIn, submit)
                 else ...[
@@ -713,6 +725,10 @@ class _LogInPageState extends State<LogInPage> {
     ];
   }
 
+  /// Cloudflare Access hides the gateway: its ways to sign in are not known
+  /// yet, so the page offers none of them.
+  bool get _blocked => widget.access?.blocks ?? false;
+
   /// The panel or the trust card is open.
   bool get _finding => widget.discover != null || widget.trust != null;
 
@@ -806,6 +822,17 @@ class _LogInPageState extends State<LogInPage> {
               onPick: widget.onPick ?? (_) {},
               onProbe: widget.onProbe ?? () {},
               onOpenSettings: widget.onOpenSettings,
+            ),
+          )
+        else if (widget.access case final a?)
+          Padding(
+            padding: Insets.underGateway,
+            child: AccessTokenCard(
+              // another gateway's card starts with empty fields
+              key: ValueKey(a.host),
+              vm: a,
+              onKeep: widget.onKeepAccess ?? (_) {},
+              onForget: widget.onForgetAccess ?? () {},
             ),
           )
         else if (widget.recent.isNotEmpty)

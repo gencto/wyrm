@@ -1,6 +1,7 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:models/access_tab.dart';
+import 'package:models/access_token_ask.dart';
 import 'package:models/action_answer.dart';
 import 'package:models/agent_config.dart';
 import 'package:models/agent_task.dart';
@@ -258,6 +259,7 @@ import 'links/actions/retrieve_links_action.dart';
 import 'links/actions/rollback_link_params_action.dart';
 import 'links/actions/start_link_action.dart';
 import 'links/actions/stop_link_action.dart';
+import 'login/actions/keep_access_token_action.dart';
 import 'login/actions/log_in_action.dart';
 import 'login/actions/probe_gateway_action.dart';
 import 'nodes/actions/open_node_menu_action.dart';
@@ -456,6 +458,9 @@ extension WaitingFor on Waiting {
 
   /// `LogInAction` is in flight.
   bool get logIn => on<LogInAction>();
+
+  /// `KeepAccessTokenAction` is in flight.
+  bool get keepAccessToken => on<KeepAccessTokenAction>();
 
   /// `ProbeGatewayAction` is in flight.
   bool get probeGateway => on<ProbeGatewayAction>();
@@ -2198,12 +2203,27 @@ extension type SelectLogin(AppState _state) {
   bool get down =>
       _state.login.failure == LoginFailure.unreachable || fieldProbe == -1;
 
+  /// Cloudflare Access hides the field's main gateway.
+  bool get _mainAsked => switch (field.mainUri) {
+    final u? => accessAsks.containsKey(u.origin),
+    null => false,
+  };
+
+  /// Signed in, no offer of a device key waits, the welcome's preload is
+  /// over.
+  bool get settled =>
+      SelectSession(_state).isAvailable &&
+      _state.device.stage != UnlockStage.offer &&
+      preload == 0;
+
   /// The user of the form, as typed.
   String get formUser => (_state.login.user ?? '').trim();
 
   /// The field's gateway as its dot shows it.
   FieldState get fieldState => SelectDiscovery(_state).pendingRow != null
       ? FieldState.trustPending
+      : _mainAsked
+      ? FieldState.accessAsked
       : down
       ? FieldState.down
       : fieldProbe == null
@@ -2212,6 +2232,10 @@ extension type SelectLogin(AppState _state) {
 
   /// The status line under the field; null for none.
   FieldNote? get fieldNote {
+    if (_mainAsked) {
+      // the card under the field says it
+      return null;
+    }
     final picked = SelectDiscovery(_state).pickedInField;
     final ms = fieldProbe;
     return switch ((picked, down, ms)) {
@@ -2276,6 +2300,24 @@ extension type SelectLogin(AppState _state) {
 
   /// Returns preloadSteps
   IList<PreloadStep> get preloadSteps => _state.login.preloadSteps;
+
+  /// Returns accessAsks
+  IMap<String, AccessTokenAsk> get accessAsks => _state.login.accessAsks;
+
+  /// The gateway of the field that Cloudflare Access hides, and what Access
+  /// waits for (ADR 0080); the first when both ask, null for none.
+  AccessAsked? get accessAsked {
+    for (final g in parseGateways(_state.login.gateway ?? defaultGateway)) {
+      if (accessAsks[g.origin] case final ask?) {
+        return AccessAsked(origin: g.origin, host: g.uri.host, ask: ask);
+      }
+    }
+    return null;
+  }
+
+  /// Access hides the field's gateway and nothing else of it answers: no
+  /// key and no password reaches it before the token does.
+  bool get accessBlocks => accessAsked != null && down;
 }
 
 extension type SelectSession(AppState _state) {

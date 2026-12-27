@@ -1,4 +1,5 @@
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
+import 'package:models/access_token_ask.dart';
 import 'package:models/answer_fault.dart';
 import 'package:models/login_failure.dart';
 import 'package:wyrm_client/wyrm_client.dart';
@@ -16,6 +17,7 @@ class SetLoginProgressAction extends Action {
     this.reason,
     this.facts,
     this.probes = const {},
+    this.accessAsks,
   });
 
   final int step;
@@ -31,6 +33,9 @@ class SetLoginProgressAction extends Action {
   /// Probe results to add to `login.probes` (milliseconds, -1 no answer).
   final Map<String, int> probes;
 
+  /// The gateways that Cloudflare Access hides, when the probes said.
+  final IMap<String, AccessTokenAsk>? accessAsks;
+
   @override
   AppState reduce() => state.copyWith.login(
     step: step,
@@ -38,5 +43,6 @@ class SetLoginProgressAction extends Action {
     reason: reason,
     refusal: facts,
     probes: state.login.probes.addAll(probes.lock),
+    accessAsks: accessAsks ?? state.login.accessAsks,
   );
 }

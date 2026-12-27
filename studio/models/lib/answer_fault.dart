@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'access_token_ask.dart';
+
 part 'answer_fault.freezed.dart';
 
 /// Why a gateway gave nothing Studio can use (its `/api/info`, the probe
@@ -27,6 +29,9 @@ sealed class AnswerFault with _$AnswerFault {
 
   /// No route to the host.
   const factory AnswerFault.noRoute() = AnswerFaultNoRoute;
+
+  /// Cloudflare Access answered in the gateway's place (ADR 0080).
+  const factory AnswerFault.access(AccessTokenAsk ask) = AnswerFaultAccess;
 
   /// An HTTP status that is not 200.
   const factory AnswerFault.http(int code) = AnswerFaultHttp;

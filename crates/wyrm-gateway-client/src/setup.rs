@@ -235,6 +235,7 @@ pub async fn begin(url: &str, code: &str) -> Result<Pending, SetupError> {
             rustls::pki_types::ServerName::try_from(bare.clone())
                 .map_err(|e| SetupError::Url(format!("gateway url: {e}")))?,
         )),
+        access: None,
     };
     let (st, info) = http_with(&any, "/api/info", None, None, crate::REQUEST_TIMEOUT).await?;
     if st != 200 {
@@ -254,6 +255,7 @@ pub async fn begin(url: &str, code: &str) -> Result<Pending, SetupError> {
             tokio_rustls::TlsConnector::from(Arc::new(pinned_config(&offer.ca_der)?)),
             server,
         )),
+        access: None,
     };
     let (st, again) = http_with(&ep, "/api/info", None, None, crate::REQUEST_TIMEOUT).await?;
     if st != 200 {
