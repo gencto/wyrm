@@ -94,7 +94,7 @@ With `without_access: true` the gateway's own log-in is what stands against the 
 
 ## Open
 
-- A run on a real account.
+- A run with `cloudflared` and Access on a real account. What the link asks of the API was run on one on 2026-12-27 (`links/cloudflare/tests/live.rs`).
 
 ## Amendment 2026-12-26 — clients pass Access
 

@@ -37,7 +37,7 @@ What passes is our own TLS: brokers speak QUIC with mTLS, Studio and the other c
 
 ## Open
 
-- A run on a real account: two brokers over 4G, what QUIC does under Mesh's MTU of 1280 (its first packets are at most 1228 bytes with headers), and the delay.
+- Traffic over a real Mesh (the API side was run on a real account on 2026-12-27, `links/cloudflare/tests/live.rs`: tunnel, name, node, routes, an access that closed by itself after 5 minutes): two brokers over 4G, what QUIC does under Mesh's MTU of 1280 (its first packets are at most 1228 bytes with headers), and the delay.
 
 ## Amendment 2026-12-27 — access for a limited time
 
