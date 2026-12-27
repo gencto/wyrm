@@ -581,6 +581,38 @@ void main() {
       }
     });
 
+    test('a CA known from another site takes no pinned origin over without '
+        'the person', () async {
+      const origin = 'https://10.0.7.20:8446';
+      const other = 'https://10.0.7.99:8446';
+      final s = discoveryStore(
+        info: lab(),
+        found: [announce('lab', '10.0.7.20')],
+        initial: AppState.initial().copyWith.discovery(
+          pins: {
+            origin: plantPin(origin),
+            other: CaPin(
+              origin: other,
+              site: 'spare',
+              ca: base64Encode(labCa),
+              code: labCode,
+            ),
+          }.lock,
+        ),
+      );
+      await s.dispatchAndWait(FindGatewaysAction());
+      await s.waitAllActions([], completeImmediately: true);
+      expect(s.state.discovery.found['lab']!.knownAs, isNull);
+
+      await s.dispatchAndWait(ChooseFoundGatewayAction('lab'));
+      expect(s.state.discovery.trustPending, 'lab');
+      expect(s.state.discovery.pins[origin]!.code, plantCode);
+
+      // The code compared: the new CA is the person's word.
+      await s.dispatchAndWait(ConfirmTrustAction());
+      expect(s.state.discovery.pins[origin]!.code, labCode);
+    });
+
     test('a certificate that names a pinned host replaces no pin', () async {
       const named = 'https://plant.local:8446';
       final s = discoveryStore(

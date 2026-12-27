@@ -632,7 +632,10 @@ Future<FoundGateway?> checkFound(
   }
   final known =
       strict && (trust.pinOf(reach.url) != null || reach.connectTo == null);
-  final other = known
+  // An origin pinned to another CA is not taken over by a CA known from
+  // another site: `knownAs` trusts without asking, so the person compares.
+  final pinned = trust.pinOf(reach.url);
+  final other = known || (pinned != null && pinned.code != code)
       ? null
       : trust.pins.values
             .where((p) => p.code == code && p.origin != reach.url.origin)
