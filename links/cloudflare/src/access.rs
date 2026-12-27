@@ -53,7 +53,7 @@ pub async fn sweep(api: Api, every: Duration) {
     loop {
         tick.tick().await;
         if let Err(e) = close_due(&api).await {
-            tracing::warn!("routes that are due were not closed, the next try follows: {e}");
+            tracing::warn!("routes that are due were not looked for, the next try follows: {e}");
         }
     }
 }
@@ -61,9 +61,14 @@ pub async fn sweep(api: Api, every: Duration) {
 async fn close_due(api: &Api) -> Result<(), ApiError> {
     let now = this_second();
     for n in api.networks(None).await? {
-        if until(&n).is_some_and(|end| end <= now) {
-            api.delete_network(&n.id).await?;
-            tracing::info!("access to {} ended", address(&n.network));
+        if until(&n).is_none_or(|end| end > now) {
+            continue;
+        }
+        let address = address(&n.network);
+        // one that stays must not keep the others open
+        match api.delete_network(&n.id).await {
+            Ok(()) => tracing::info!("access to {address} ended"),
+            Err(e) => tracing::warn!("access to {address} is due and still open: {e}"),
         }
     }
     Ok(())

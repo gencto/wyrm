@@ -345,6 +345,25 @@ async fn a_device_kept_before_there_were_kinds_is_a_tunnel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_way_that_does_not_close_keeps_no_other_open() {
+    let sim = Sim::start("127.0.0.1:0").await.unwrap();
+    let h = start(&sim).await;
+    publish(&h, &[]).await.unwrap();
+    wait("tunnel", || state(&h, DEV).as_deref() == Some("connected")).await;
+    for a in ["192.168.10.5", "192.168.10.6"] {
+        let args = map(&[("address", a.into())]);
+        invoke(&h, DEV, "open_access", args).await.unwrap();
+        let ended = "WYRM access until 2026-12-27T00:00:00Z";
+        sim.comment(&format!("{a}/32"), Some(ended)).unwrap();
+    }
+    sim.fail_once("DELETE", "");
+    invoke(&h, "acc", "restart", map(&[])).await.unwrap();
+    wait("the other closed", || sim.networks().len() == 1).await;
+    assert!(sim.comment("192.168.10.5/32", None).is_some());
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn access_to_one_address_ends_by_itself() {
     const PLC: &str = "192.168.10.5";
     const NET: &str = "192.168.10.5/32";

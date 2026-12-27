@@ -47,17 +47,18 @@ impl SimTunnel {
         v
     }
 
-    /// One connector with four connections while it runs.
+    /// One connector with four connections while it runs, and one it lost.
     fn connectors(&self) -> Json {
         if !self.running {
             return json!([]);
         }
         let conn = |colo: &str| {
             json!({ "colo_name": colo, "client_version": "2026.11.1", "origin_ip": "203.0.113.7",
-                    "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z" })
+                    "is_pending_reconnect": colo == "ams01", "opened_at": "2026-12-25T07:00:00Z" })
         };
         json!([{ "version": "2026.11.1", "arch": "linux_arm64",
-                 "conns": [conn("waw01"), conn("fra03"), conn("waw01"), conn("fra08")] }])
+                 "conns": [conn("waw01"), conn("fra03"), conn("waw01"), conn("fra08"),
+                          conn("ams01")] }])
     }
 }
 
