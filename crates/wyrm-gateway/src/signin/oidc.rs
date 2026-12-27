@@ -121,10 +121,12 @@ pub(crate) struct Providers {
     missed: Mutex<HashMap<String, u64>>,
 }
 
-/// The error an IdP's answer names, bounded for a message.
+/// The error an IdP's answer names, bounded for a message: in its body (RFC 6749 §5.2), or in
+/// a redirect to the client, as Cloudflare Access answers a code it does not take.
 fn idp_error(a: &web::Answer) -> String {
     let e = decode::json_as::<TokenAnswer>(&a.json)
         .error
+        .or_else(|| a.redirect_error.clone())
         .unwrap_or_else(|| format!("HTTP {}", a.status));
     e.chars().filter(|c| !c.is_control()).take(80).collect()
 }
@@ -495,8 +497,14 @@ fn step(step: &'static str, at: Instant, r: Result<String, String>) -> Step {
 
 /// Does the token endpoint know this client and its secret (ADR 0060 §7, step 2)? A
 /// `client_credentials` grant, or the answer to a code that does not exist: `invalid_grant`
-/// (and `unauthorized_client`) come only after the client authenticated.
-async fn prove_secret(p: &Provider, m: &Oidc, secret: &str) -> Result<String, String> {
+/// (and `unauthorized_client`) come only after the client authenticated. The code goes with
+/// the method's own `redirect_uri`: an IdP may refuse another one before it looks at the secret.
+async fn prove_secret(
+    p: &Provider,
+    m: &Oidc,
+    secret: &str,
+    redirect_uri: &str,
+) -> Result<String, String> {
     let host = web::host_of(&p.token_endpoint);
     let down = |e: web::Unreachable| e.to_string();
     let a = token_call(p, m, secret, &[("grant_type", "client_credentials")])
@@ -514,7 +522,7 @@ async fn prove_secret(p: &Provider, m: &Oidc, secret: &str) -> Result<String, St
     let dummy = [
         ("grant_type", "authorization_code"),
         ("code", "wyrm-test-no-such-code"),
-        ("redirect_uri", "http://127.0.0.1/none"),
+        ("redirect_uri", redirect_uri),
         (
             "code_verifier",
             "wyrm-test-wyrm-test-wyrm-test-wyrm-test-wyrm",
@@ -560,7 +568,10 @@ pub(crate) async fn test(
     };
     let at = Instant::now();
     match secret {
-        Some(s) => out.push(step("client_secret", at, prove_secret(&p, m, s).await)),
+        Some(s) => {
+            let r = prove_secret(&p, m, s, redirect_uri).await;
+            out.push(step("client_secret", at, r));
+        }
         None => out.push(step(
             "client_secret",
             at,

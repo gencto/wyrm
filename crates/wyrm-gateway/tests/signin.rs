@@ -1179,6 +1179,9 @@ struct Idp {
     name: String,
     groups: Vec<String>,
     refuse_refresh: bool,
+    /// Refuse a code as Cloudflare Access does (seen 2026-12-27): `invalid_request` for a
+    /// redirect URI other than this one, else a redirect to it with the `error`.
+    like_access: Option<String>,
     /// Sign the next ID token with this nonce instead of the request's (a replay).
     force_nonce: Option<String>,
     refreshes: u32,
@@ -1246,6 +1249,16 @@ async fn idp_token(
     let field = |k: &str| f.get(k).cloned().unwrap_or_default();
     match field("grant_type").as_str() {
         "authorization_code" => {
+            if let Some(registered) = idp.like_access.clone() {
+                if field("redirect_uri") != registered {
+                    return refuse("invalid_request");
+                }
+                if !idp.codes.contains_key(&field("code")) {
+                    use axum::response::IntoResponse;
+                    let to = format!("{registered}?error=invalid_grant&error_description=x%20y");
+                    return (StatusCode::FOUND, [("location", to)]).into_response();
+                }
+            }
             // single use
             let Some((challenge, nonce, redirect)) = idp.codes.remove(&field("code")) else {
                 return refuse("invalid_grant");
@@ -1298,6 +1311,7 @@ async fn idp() -> (Shared, tokio::task::JoinHandle<()>) {
         name: "Olena.K@corp.example".into(),
         groups: vec!["ot-operators".into()],
         refuse_refresh: false,
+        like_access: None,
         force_nonce: None,
         refreshes: 0,
         key_reads: 0,
@@ -1755,23 +1769,27 @@ async fn oidc_signs_in_through_the_browser() {
         .await;
     assert_eq!(r.status, 401);
 
-    // the method's own test: discovery, keys, the secret
-    let t = env
-        .call(
-            "POST",
-            "/api/sign-in/methods/entra/test",
-            Some(&admin),
-            Some(map([])),
-        )
-        .await;
-    assert_eq!(t.status, 200, "{:?}", t.body);
-    let Value::Array(steps) = get(&t.body, "steps") else {
-        panic!()
-    };
-    assert!(
-        !steps.is_empty() && steps.iter().all(|s| text(s, "state") != "failed"),
-        "{steps:?}"
-    );
+    // the method's own test: discovery, keys, the secret; also with an IdP that names its
+    // error in a redirect
+    for like_access in [None, Some(text(&ms[0], "redirect_uri").to_owned())] {
+        idp.lock().unwrap().like_access = like_access;
+        let t = env
+            .call(
+                "POST",
+                "/api/sign-in/methods/entra/test",
+                Some(&admin),
+                Some(map([])),
+            )
+            .await;
+        assert_eq!(t.status, 200, "{:?}", t.body);
+        let Value::Array(steps) = get(&t.body, "steps") else {
+            panic!()
+        };
+        assert!(
+            !steps.is_empty() && steps.iter().all(|s| text(s, "state") != "failed"),
+            "{steps:?}"
+        );
+    }
 
     // the IdP down: said as such, with nothing checked
     server.abort();

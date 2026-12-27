@@ -45,12 +45,15 @@ pub(crate) struct Answer {
     pub json: serde_json::Value,
     /// The media type of the body, lower case, without parameters.
     pub media: Option<String>,
+    /// The `error` of the address a redirect names. It is read, never followed.
+    pub redirect_error: Option<String>,
 }
 
 /// An answer as bytes.
 struct Raw {
     status: u16,
     media: Option<String>,
+    redirect_error: Option<String>,
     body: Bytes,
 }
 
@@ -69,6 +72,15 @@ pub(crate) enum Send<'a> {
         fields: &'a [(&'a str, &'a str)],
         basic: Option<(&'a str, &'a str)>,
     },
+}
+
+/// The `error` parameter of the address `location`.
+fn error_param(location: &str) -> Option<String> {
+    let query = location.split_once('?')?.1.split('#').next()?;
+    serde_urlencoded::from_str::<Vec<(String, String)>>(query)
+        .ok()?
+        .into_iter()
+        .find_map(|(k, v)| (k == "error").then_some(v))
 }
 
 /// The host of `url`, for messages.
@@ -167,6 +179,11 @@ where
         .get(hyper::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(';').next().unwrap_or(v).trim().to_ascii_lowercase());
+    let redirect_error = resp
+        .headers()
+        .get(hyper::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(error_param);
     let body = Limited::new(resp.into_body(), ask.max)
         .collect()
         .await
@@ -184,6 +201,7 @@ where
     Ok(Raw {
         status,
         media,
+        redirect_error,
         body,
     })
 }
@@ -282,6 +300,7 @@ pub(crate) async fn call(
             status: raw.status,
             json: serde_json::from_slice(&raw.body).unwrap_or(serde_json::Value::Null),
             media: raw.media,
+            redirect_error: raw.redirect_error,
         }),
         Err(Failed::Unreachable(e)) => Err(e),
         Err(Failed::TooLarge) => Err(Unreachable {

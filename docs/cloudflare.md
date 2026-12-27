@@ -104,6 +104,40 @@ A token expires, after a year unless you chose otherwise. Renew it in the
 dashboard, or make a new one and enter it again. To shut one computer out,
 delete its token.
 
+### People sign in with Cloudflare too
+
+Access can be the OpenID Connect provider of the gateway's company sign-in
+([operations.md](operations.md), "Company sign-in"). The person then proves who
+they are once: Access keeps that sign-in in the browser, and the return to the
+gateway passes the application on the public name without another question.
+
+1. Give the *self-hosted* application on the public name a second policy: action
+   *Allow*, with the people who may sign in. The browser comes back through this
+   name, and a *Service Auth* policy lets no person through.
+2. Make a *SaaS* application of the kind *OIDC* with the same *Allow* policy.
+   Turn PKCE and refresh tokens on, take the scopes `openid`, `email` and
+   `profile` (`groups` too when your identity provider sends them), and add the
+   redirect URL `https://<public name>/api/sso/access/callback`.
+3. Add the method:
+
+   ```json5
+   gateway: {
+     public_url: "https://plant.example.com",
+     sign_in: { methods: [
+       { id: "access", kind: "oidc", label: "Cloudflare",
+         issuer: "https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client id>",
+         client_id: "<client id>", client_secret_file: "/etc/wyrm/access.secret",
+         scopes: ["openid", "email", "profile"], name_claim: "email" },
+     ] },
+   }
+   ```
+
+The user's name is the part of the address before `@`. A one-time code by e-mail
+gives no groups, so a new person has no role: they ask for access, and an
+administrator gives one. A new OIDC application answers after a minute or so;
+until then its discovery address says `invalid_client`. Studio still needs the
+service token of section 3 for its own requests.
+
 ## 4. Claude's cloud connector
 
 Anthropic's servers call the connector, and they cannot send a service token.
