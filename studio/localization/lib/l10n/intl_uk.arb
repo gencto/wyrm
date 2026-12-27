@@ -2116,6 +2116,7 @@
     "refusalPasswordRequired": "він спершу просить пароль",
     "refusalTooManyDevices": "у цього користувача забагато пристроїв",
     "refusalBadPassword": "пароль неправильний",
+    "refusalOriginNotAllowed": "відмикання пристроєм працює лише за власною адресою і портом шлюзу",
     "lockRefused": "Шлюз відмовив: {reason}.",
     "securityMenu": "Безпека",
     "securityTitle": "Безпека",

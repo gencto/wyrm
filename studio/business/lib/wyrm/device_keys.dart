@@ -183,7 +183,9 @@ UnlockRefusal? unlockRefusalOf(WyrmException e) => switch (e.refusal) {
   GatewayRefusal.confirmRequired ||
   GatewayRefusal.passwordRequired ||
   GatewayRefusal.tooManyDevices ||
-  GatewayRefusal.badPassword => null,
+  GatewayRefusal.badPassword ||
+  // the address is not the gateway's own: the key itself is good
+  GatewayRefusal.originNotAllowed => null,
   // A bare 401 (unknown device, bad signature, a nonce out of time) has no
   // code: the gateway does not take this key (decision 1 of ADR 0050). A
   // code this client does not know is not about the key.
@@ -226,6 +228,7 @@ RefusalCode refusalCodeOf(GatewayRefusal r) => switch (r) {
   GatewayRefusal.passwordRequired => .passwordRequired,
   GatewayRefusal.tooManyDevices => .tooManyDevices,
   GatewayRefusal.badPassword => .badPassword,
+  GatewayRefusal.originNotAllowed => .originNotAllowed,
 };
 
 /// Why the lock stays on after the gateway refused [e]: the password, a

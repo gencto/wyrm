@@ -773,6 +773,15 @@ impl Gateway {
         Refused::Bare
     }
 
+    /// A good signature for an address this gateway does not serve (a relay, or a forwarded
+    /// port): counted and recorded as a bare refusal, but with its code, as only the holder of
+    /// the key gets here.
+    fn foreign_origin(&self, device: &str, user: &str, ip: ClientAddr) -> Refused {
+        const CODE: &str = "origin_not_allowed";
+        let _ = self.bare(device, Some(user), ip, CODE);
+        Refused::Code(CODE)
+    }
+
     /// Spend a nonce: a refused one is a bare refusal (counted), a full table is `busy`
     /// (not counted: no fault of the caller).
     fn spend(
@@ -866,8 +875,11 @@ impl Gateway {
         };
         let msg = register_message(&self.cfg.site, origin, &p.name, nonce, public_key);
         self.spend(nonce, &ours, now, "(new)", Some(&p.name), ip)?;
-        if !self.origin_allowed(origin) || !alg.verify(&key, &msg, signature) {
+        if !alg.verify(&key, &msg, signature) {
             return Err(self.bare("(new)", Some(&p.name), ip, "bad_registration"));
+        }
+        if !self.origin_allowed(origin) {
+            return Err(self.foreign_origin("(new)", &p.name, ip));
         }
         let mut raw = [0u8; 16];
         crate::rng::fill(&mut raw)?;
@@ -932,8 +944,11 @@ impl Gateway {
             return Err(self.bare(device, None, ip, "unknown_device"));
         };
         let msg = login_message(&self.cfg.site, origin, &d.user, device, nonce);
-        if !self.origin_allowed(origin) || !d.alg.verify(&d.public_key, &msg, signature) {
+        if !d.alg.verify(&d.public_key, &msg, signature) {
             return Err(self.bare(device, Some(&d.user), ip, "bad_signature"));
+        }
+        if !self.origin_allowed(origin) {
+            return Err(self.foreign_origin(device, &d.user, ip));
         }
         // a good signature from a known key: the refusals that say why
         let user = self.user(&d.user);
@@ -1036,8 +1051,11 @@ impl Gateway {
             _ => return Err(self.bare(device, Some(&p.name), ip, "unknown_device")),
         };
         let msg = confirm_message(&self.cfg.site, origin, &p.name, device, nonce, request);
-        if !self.origin_allowed(origin) || !d.alg.verify(&d.public_key, &msg, signature) {
+        if !d.alg.verify(&d.public_key, &msg, signature) {
             return Err(self.bare(device, Some(&p.name), ip, "bad_signature"));
+        }
+        if !self.origin_allowed(origin) {
+            return Err(self.foreign_origin(device, &p.name, ip));
         }
         if !self.cfg.devices.enabled {
             return Err(Refused::Code("devices_off"));

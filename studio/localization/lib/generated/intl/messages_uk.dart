@@ -5008,6 +5008,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "refusalDevicesOff": MessageLookupByLibrary.simpleMessage(
       "відмикання пристроєм на цьому шлюзі вимкнено",
     ),
+    "refusalOriginNotAllowed": MessageLookupByLibrary.simpleMessage(
+      "відмикання пристроєм працює лише за власною адресою і портом шлюзу",
+    ),
     "refusalPasswordChanged": MessageLookupByLibrary.simpleMessage(
       "пароль змінено",
     ),

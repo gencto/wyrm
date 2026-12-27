@@ -111,7 +111,8 @@ enum GatewayRefusal implements WireName {
   confirmRequired('confirm_required'),
   passwordRequired('password_required'),
   tooManyDevices('too_many_devices'),
-  badPassword('bad_password');
+  badPassword('bad_password'),
+  originNotAllowed('origin_not_allowed');
 
   @override
   final String wire;

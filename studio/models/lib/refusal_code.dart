@@ -10,4 +10,5 @@ enum RefusalCode {
   passwordRequired,
   tooManyDevices,
   badPassword,
+  originNotAllowed,
 }

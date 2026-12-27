@@ -346,6 +346,16 @@ void main() {
   });
 
   group('problems', () {
+    test('an action that a log-out overtook tells nobody', () async {
+      final s = fakeStore();
+      await depsOf(s).detach();
+      final status = await s.dispatchAndWait(_LateAction());
+      expect(status.isCompletedOk, isFalse);
+      expect(status.originalError, isA<StudioException>());
+      expect(s.getAndRemoveFirstError(), isNull);
+      expect(s.state.problems.items, isEmpty);
+    });
+
     StudioError err(
       String key, {
       Status st = Status.timeout,
@@ -625,4 +635,13 @@ void main() {
       expect(await settings.get<int>('themeMode'), 1);
     });
   });
+}
+
+/// Reaches for the broker when the session is gone.
+class _LateAction extends Action {
+  @override
+  Future<AppState?> reduce() async {
+    await deps.wyrm.meta('wy/central/downstream');
+    return null;
+  }
 }

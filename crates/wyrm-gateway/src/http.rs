@@ -412,6 +412,10 @@ impl From<Refused> for ApiError {
                     "password_required" => "log in with the password first",
                     "too_many_devices" => "this user has as many devices as the gateway allows",
                     "bad_password" => "wrong password",
+                    "origin_not_allowed" => {
+                        "device keys work only at the gateway's own address: a name of its \
+                         certificate on its own port, or one of gateway.devices.origins"
+                    }
                     _ => "refused",
                 },
             ),

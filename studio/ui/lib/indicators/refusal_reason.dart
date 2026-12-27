@@ -11,7 +11,8 @@ enum RefusalReason {
   confirmRequired,
   passwordRequired,
   tooManyDevices,
-  badPassword;
+  badPassword,
+  originNotAllowed;
 
   String get text => switch (this) {
     deviceRemoved => S.current.refusalDeviceRemoved,
@@ -22,5 +23,6 @@ enum RefusalReason {
     passwordRequired => S.current.refusalPasswordRequired,
     tooManyDevices => S.current.refusalTooManyDevices,
     badPassword => S.current.refusalBadPassword,
+    originNotAllowed => S.current.refusalOriginNotAllowed,
   };
 }

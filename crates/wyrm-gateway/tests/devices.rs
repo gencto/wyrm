@@ -757,10 +757,19 @@ async fn replays_and_forgeries_are_refused() {
         401
     );
     // signed for an origin this gateway does not serve (a relay)
-    let (st, _) = env
+    let (st, v) = env
         .device_login_as(&k3, &id3, "olena", "https://evil.example", None)
         .await;
-    assert_eq!(st, 401, "foreign origin");
+    assert_eq!(
+        (st, code(&v).as_deref()),
+        (403, Some("origin_not_allowed")),
+        "foreign origin, told to the holder of the key"
+    );
+    // without that key it says no more than any other bad request
+    let (st, v) = env
+        .device_login_as(&Key::p256(), &id3, "olena", "https://evil.example", None)
+        .await;
+    assert_eq!((st, code(&v)), (401, None));
     // a session of a device cannot register another one (no fresh password)
     let (_, v) = env.device_login(&key, &id, "olena").await;
     let dev = text(&v, "session");
@@ -778,7 +787,12 @@ async fn replays_and_forgeries_are_refused() {
     assert!(limited, "rate limit");
     assert_eq!(env.device_login(&key, &id, "olena").await.0, 429);
     let a = env.audit();
-    for why in ["bad_nonce", "bad_signature", "rate_limited"] {
+    for why in [
+        "bad_nonce",
+        "bad_signature",
+        "origin_not_allowed",
+        "rate_limited",
+    ] {
         assert!(
             a.iter()
                 .any(|e| matches!(e, AuditEvent::DeviceRefused { code, .. } if *code == why)),
@@ -1080,10 +1094,10 @@ async fn a_standby_accepts_a_device_of_the_active() {
         .await;
     assert_eq!(st, 200, "{v:?}");
     // an origin outside the list is not served
-    let (st, _) = standby
+    let (st, v) = standby
         .device_login_as(&key, &id, "olena", &standby.origin(), None)
         .await;
-    assert_eq!(st, 401);
+    assert_eq!((st, code(&v).as_deref()), (403, Some("origin_not_allowed")));
     standby.stop().await;
 }
 

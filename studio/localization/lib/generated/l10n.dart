@@ -16931,6 +16931,16 @@ class S {
     );
   }
 
+  /// `device unlock works only at the gateway’s own address and port`
+  String get refusalOriginNotAllowed {
+    return Intl.message(
+      'device unlock works only at the gateway’s own address and port',
+      name: 'refusalOriginNotAllowed',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `The gateway refused: {reason}.`
   String lockRefused(Object reason) {
     return Intl.message(

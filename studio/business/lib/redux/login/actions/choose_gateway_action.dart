@@ -3,6 +3,7 @@ import '../../../wyrm/gateway_label.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import '../../device/actions/load_device_action.dart';
+import '../../discovery/actions/check_typed_gateway_action.dart';
 import '../../discovery/actions/close_discovery_action.dart';
 import 'probe_gateway_action.dart';
 import 'set_gateway_action.dart';
@@ -13,7 +14,8 @@ import 'set_gateway_action.dart';
 /// page leaves the list, the broker is asked afresh — what an earlier probe
 /// found is dropped, so the page waits for this answer — and the device
 /// unlock of the user is read
-/// for it, side by side.
+/// for it, side by side. One whose certificate is not trusted yet goes to
+/// the trust card (`CheckTypedGatewayAction`).
 class ChooseGatewayAction extends Action {
   ChooseGatewayAction([this.gateway]);
 
@@ -38,6 +40,7 @@ class ChooseGatewayAction extends Action {
       dispatchAndWait(ProbeGatewayAction()),
       dispatchAndWait(LoadDeviceAction()),
     ]);
+    await dispatchAndWait(CheckTypedGatewayAction());
     return null;
   }
 }

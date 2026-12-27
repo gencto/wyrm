@@ -4951,6 +4951,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "refusalDevicesOff": MessageLookupByLibrary.simpleMessage(
       "unlocking with a device is off on this gateway",
     ),
+    "refusalOriginNotAllowed": MessageLookupByLibrary.simpleMessage(
+      "device unlock works only at the gateway’s own address and port",
+    ),
     "refusalPasswordChanged": MessageLookupByLibrary.simpleMessage(
       "the password changed",
     ),

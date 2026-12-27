@@ -370,7 +370,7 @@ pub enum AuditEvent {
     },
     /// A device request refused: `code` is the refusal code, or for a bare refusal what was
     /// wrong (`unknown_device`, `bad_signature`, `bad_nonce`, `bad_registration`,
-    /// `rate_limited`). `user` when the device is known.
+    /// `rate_limited`; `origin_not_allowed` is both). `user` when the device is known.
     DeviceRefused {
         user: Option<String>,
         device: String,

@@ -2125,6 +2125,7 @@
     "refusalPasswordRequired": "it asks for the password first",
     "refusalTooManyDevices": "this user has too many devices",
     "refusalBadPassword": "the password is wrong",
+    "refusalOriginNotAllowed": "device unlock works only at the gateway’s own address and port",
     "lockRefused": "The gateway refused: {reason}.",
     "securityMenu": "Security",
     "securityTitle": "Security",

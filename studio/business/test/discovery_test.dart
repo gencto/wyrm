@@ -14,6 +14,7 @@ import 'package:business/redux/discovery/actions/find_gateways_action.dart';
 import 'package:business/redux/discovery/actions/pick_found_gateway_action.dart';
 import 'package:business/redux/discovery/actions/probe_range_action.dart';
 import 'package:business/redux/discovery/actions/trust_gateway_action.dart';
+import 'package:business/redux/login/actions/choose_gateway_action.dart';
 import 'package:business/redux/session/actions/log_out_action.dart';
 import 'package:business/wyrm/device_keys.dart';
 import 'package:business/wyrm/discovery.dart';
@@ -503,6 +504,65 @@ void main() {
       expect(s.state.discovery.open, isFalse);
     });
 
+    test('an address typed asks for the trust of its CA too, and is asked '
+        'again under the pin', () async {
+      const origin = 'https://10.0.7.20:8446';
+      final login = _OwnCa();
+      final s = discoveryStore(info: lab(), login: login);
+      login.trusted = () => s.state.discovery.pins.containsKey(origin);
+
+      await s.dispatchAndWait(ChooseGatewayAction('10.0.7.20:8446'));
+      expect(s.state.discovery.trustPending, 'lab');
+      expect(SelectDiscovery(s.state).pendingCode, codeGroups(labCode));
+      expect(SelectLogin(s.state).pageStep, LogInStep.way);
+      expect(s.state.discovery.pins, isEmpty);
+
+      await s.dispatchAndWait(ConfirmTrustAction());
+      expect(s.state.discovery.pins.keys, contains(origin));
+      expect(s.state.login.gateway, startsWith(origin));
+      expect(SelectLogin(s.state).pageStep, LogInStep.signIn);
+    });
+
+    test('another CA at an address already trusted stays refused', () async {
+      const origin = 'https://10.0.7.20:8446';
+      final net = lab();
+      final s = discoveryStore(
+        info: net,
+        login: _OwnCa(),
+        initial: AppState.initial().copyWith.discovery(
+          pins: {
+            origin: CaPin(
+              origin: origin,
+              site: 'lab',
+              ca: base64Encode(plantCa),
+              code: plantCode,
+            ),
+          }.lock,
+        ),
+      );
+
+      await s.dispatchAndWait(ChooseGatewayAction(origin));
+
+      expect(s.state.discovery.trustPending, isNull);
+      expect(s.state.login.reason, const AnswerFault.untrusted());
+      expect(net.unverified, isEmpty);
+    });
+
+    test('a broker that only does not answer asks for no trust', () async {
+      final net = lab();
+      final s = discoveryStore(
+        info: net,
+        login: FakeLogin(
+          answer: const GatewayProbe.noAnswer(AnswerFault.timedOut()),
+        ),
+      );
+
+      await s.dispatchAndWait(ChooseGatewayAction('10.0.7.20:8446'));
+
+      expect(s.state.discovery.trustPending, isNull);
+      expect(net.unverified, isEmpty);
+    });
+
     test('a ca_fp that changed before the trust is refused', () async {
       final net = lab();
       final s = await found(net);
@@ -897,12 +957,13 @@ Store<AppState> discoveryStore({
   List<Announcement> found = const [],
   AppState? initial,
   Clock? clock,
+  WyrmLogin? login,
 }) => Store<AppState>(
   initialState: initial ?? AppState.initial(),
   dependencies: (s) => AppDependencies(
     s,
     InMemoryKeyValueStorage(),
-    login: FakeLogin(),
+    login: login ?? FakeLogin(),
     clock: clock ?? DateTime.now,
     gatewayInfo: info ?? FakeInfo(),
     browser: FakeBrowser(found),
@@ -910,3 +971,13 @@ Store<AppState> discoveryStore({
     prompts: const PlainPrompts(),
   ),
 );
+
+/// A gateway of its own CA: its certificate is trusted once [trusted] says so.
+final class _OwnCa extends FakeLogin {
+  bool Function() trusted = () => false;
+
+  @override
+  GatewayProbe get answer => trusted()
+      ? const GatewayProbe.answered(12)
+      : const GatewayProbe.noAnswer(AnswerFault.untrusted());
+}

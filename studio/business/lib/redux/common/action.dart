@@ -2,6 +2,7 @@ import 'package:async_redux/async_redux.dart';
 import 'package:flutter/foundation.dart' show mustCallSuper, protected;
 import 'package:logging/logging.dart';
 
+import 'package:models/error_hint.dart';
 import 'package:models/studio_error.dart';
 
 import '../../dependencies.dart';
@@ -70,6 +71,13 @@ abstract class Action extends ReduxAction<AppState> with Selectors {
     }
     final thrown = studioExceptionOf(wrapped, stackTrace, step: stepName);
     final e = thrown.error;
+    if (e.hint is ErrorHintNotConnected) {
+      // The session ended under this action (a log-out, a sign-out
+      // everywhere) or it came after: the log-in page is what the person
+      // asked for, and there is nothing to tell. The dispatch still fails.
+      _log.info('$runtimeType: no session any more, its failure is dropped');
+      return null;
+    }
     final filled = e.copyWith(
       id: e.id == 0 ? nextErrorId() : e.id,
       at: e.at ?? DateTime.now(),

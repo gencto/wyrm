@@ -256,6 +256,7 @@ extension RefusalCodeReason on RefusalCode {
     RefusalCode.passwordRequired => .passwordRequired,
     RefusalCode.tooManyDevices => .tooManyDevices,
     RefusalCode.badPassword => .badPassword,
+    RefusalCode.originNotAllowed => .originNotAllowed,
   };
 }
 

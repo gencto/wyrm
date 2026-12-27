@@ -294,8 +294,8 @@ class AppDependencies {
   WyrmSession? get rawSession => _session;
 
   /// The broker API of the session (docs/studio.md §5.3). Throws a `reach`
-  /// error when nobody is logged in, so an action dispatched after a log out
-  /// fails visibly instead of with a null error.
+  /// error when nobody is logged in: an action that a log out overtook fails
+  /// with it, and `Action.wrapError` shows it to nobody.
   WyrmApi get wyrm =>
       _guarded?.api ??
       (throw StudioException(

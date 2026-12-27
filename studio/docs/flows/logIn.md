@@ -81,6 +81,7 @@ sequenceDiagram
     A1->>ST: dispatchSync(_Chosen)
     A1->>ST: dispatchAndWait(ProbeGatewayAction)
     A1->>ST: dispatchAndWait(LoadDeviceAction)
+    A1->>ST: dispatchAndWait(CheckTypedGatewayAction)
 ```
 
 ## onChange

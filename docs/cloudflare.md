@@ -267,7 +267,7 @@ else differs from a local network.
 `https://100.96.0.7:8445`. With `gateway.tls: "site_ca"` the certificate takes
 the new address by itself within half a minute; with a certificate of your own
 it must name it. Search in the network does not find the broker there: type
-the address.
+the address, and compare the code Studio shows (`wyrmd ca fingerprint` on the host).
 
 **A network behind a node.** *Open route* on the node with a private IPv4
 network (`192.168.10.0/24`) or one address (`192.168.10.5`) lets everyone in the
