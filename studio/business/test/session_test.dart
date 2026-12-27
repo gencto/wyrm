@@ -61,7 +61,7 @@ void main() {
 
       expect(login.gateways, [
         Uri.parse('http://a:8445'),
-        Uri.parse('http://b:8445'),
+        Uri.parse('https://b:8445'),
       ]);
     });
 
@@ -122,6 +122,25 @@ void main() {
         [for (final g in parseGateways('https://g.example:8445')) g.uri],
         [
           Uri.parse('https://g.example:8445'),
+        ],
+      );
+      // a gateway serves plain HTTP on loopback alone; at a public name
+      // behind Cloudflare `http` is a redirect, no answer of a gateway
+      expect(
+        [
+          for (final g in parseGateways(
+            'plant.example.com, 10.0.7.5:8445, plant:8446, localhost:8445, '
+            '[::1]:8445, http://plant:80',
+          ))
+            '${g.uri}',
+        ],
+        [
+          'https://plant.example.com',
+          'https://10.0.7.5:8445',
+          'https://plant:8446',
+          'http://localhost:8445',
+          'http://[::1]:8445',
+          'http://plant',
         ],
       );
       expect(parseGateways('ftp://x, '), isEmpty);

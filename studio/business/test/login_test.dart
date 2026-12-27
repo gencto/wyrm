@@ -224,7 +224,7 @@ void main() {
 
       expect(s.state.login.probes.unlock, {
         'http://a:8445': 12,
-        'http://b:8446': 12,
+        'https://b:8446': 12,
       });
 
       final down = fakeStore(

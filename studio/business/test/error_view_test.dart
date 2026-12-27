@@ -301,7 +301,7 @@ void main() {
     expect(parseGateways('https://olena:gw-pass@plant.local:8445'), isEmpty);
     expect(
       [for (final g in parseGateways('http://a:8445, b:8446')) g.text],
-      ['http://a:8445', 'http://b:8446'],
+      ['http://a:8445', 'https://b:8446'],
     );
     expect(gatewayProblemOf('http://a:8445, b:8446'), isNull);
     expect(gatewayProblemOf('  '), GatewayFieldProblem.empty);

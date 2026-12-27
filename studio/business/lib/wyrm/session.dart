@@ -953,25 +953,34 @@ final class _GatewaySignIn implements SignInCalls {
   Future<void> signOutUser(String name) => _gw.signOutUser(name);
 }
 
-/// One part of the gateway field as a URL: a URL without a scheme gets
-/// `http://`; null when it is no `http`/`https` URL with a host.
-Uri? _urlOf(String part) => switch (Uri.tryParse(
-  part.contains('://') ? part : 'http://$part',
-)) {
-  final u?
-      when u.host.isNotEmpty && (u.isScheme('http') || u.isScheme('https')) =>
-    u,
-  _ => null,
-};
+/// One part of the gateway field as a URL; null when it is no `http`/`https`
+/// URL with a host. A part without a scheme gets `https://`, and `http://`
+/// on this computer: a gateway serves plain HTTP on loopback alone.
+Uri? _urlOf(String part) {
+  final typed = part.contains('://');
+  final url = Uri.tryParse(typed ? part : 'https://$part');
+  if (url == null ||
+      url.host.isEmpty ||
+      !(url.isScheme('http') || url.isScheme('https'))) {
+    return null;
+  }
+  return typed || !_isLoopback(url.host) ? url : Uri.tryParse('http://$part');
+}
+
+bool _isLoopback(String host) =>
+    host == 'localhost' ||
+    host.endsWith('.localhost') ||
+    (InternetAddress.tryParse(host)?.isLoopback ?? false);
 
 /// The parts of the gateway field, trimmed, none empty.
 Iterable<String> _partsOf(String text) =>
     text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty);
 
 /// Splits the gateway field into addresses: one, or several separated by
-/// commas for a site with a standby broker (ADR 0036). A URL without a
-/// scheme gets `http://`. A part that is no URL, or that holds
-/// `user:password@` ([gatewayProblemOf] says so), gives no address.
+/// commas for a site with a standby broker (ADR 0036). A part without a
+/// scheme gets `https://`, on this computer `http://`. A part that is no
+/// URL, or that holds `user:password@` ([gatewayProblemOf] says so), gives
+/// no address.
 List<GatewayAddress> parseGateways(String text) => [
   for (final part in _partsOf(text))
     if (_urlOf(part) case final u? when u.userInfo.isEmpty) GatewayAddress._(u),
