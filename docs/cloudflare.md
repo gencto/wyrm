@@ -21,8 +21,8 @@ limits: [ADR 0080](adr/0080-gateway-behind-a-tunnel.md).
 passwords, session tokens and values that go through the tunnel. If that is
 not acceptable, use Mesh (section 6) or a VPN. The link and the gateway's side are tested against
 simulators, and on 2026-12-27 with a real account, a real `cloudflared`, and Studio and
-`wyr` through Access with a service token. Claude's connector (section 4) and
-Mesh (section 6) have not run on a real account yet.
+`wyr` through Access with a service token, Claude's connector (section 4) too.
+Two brokers ran over a real Mesh (section 6) on 2026-12-28.
 
 For the tunnel you need a domain on Cloudflare and a host that can reach the internet on
 port 7844 (UDP, or TCP). The zone needs a certificate at Cloudflare for the name: *SSL/TLS ▸
@@ -238,6 +238,19 @@ every node, so set a Gateway network policy when not all of them may.
    sudo warp-cli --accept-tos connector new <token> && sudo warp-cli --accept-tos connect
    ip -4 addr show CloudflareWARP     # the host's address in the Mesh
    ```
+
+**Take the smallest network in the split tunnels.** `100.96.0.0/12` ends at
+`100.111.255.255`. Some providers have their DNS in it (`100.100.0.1`), and
+Tailscale its own (`100.100.100.100`): with the whole range in the profile those
+names stop resolving. Our nodes got addresses in `100.96.0.0/16`, and a profile
+in Include mode with that network alone was enough.
+
+**In a container** the host keeps its DNS and routes, also beside Tailscale, and
+a distribution without a package can be a node (Ubuntu 26.10 could not install
+`cloudflare-mesh`). The image is `cloudflare/mesh`, with `NET_ADMIN`, `NET_RAW`,
+`/dev/net/tun` and the token in `MESH_NODE_TOKEN`. Only the container is in the
+Mesh, so the broker shares its network:
+`--network container:<the node>` in Docker and Podman.
 
 **Two brokers.** On the upper broker (say `100.96.0.7`) in `wyrmd.json5`:
 

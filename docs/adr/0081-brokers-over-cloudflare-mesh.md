@@ -37,7 +37,17 @@ What passes is our own TLS: brokers speak QUIC with mTLS, Studio and the other c
 
 ## Open
 
-- Traffic over a real Mesh (the API side was run on a real account on 2026-12-27, `links/cloudflare/tests/live.rs`: tunnel, name, node, routes, an access that closed by itself after 5 minutes): two brokers over 4G, what QUIC does under Mesh's MTU of 1280 (its first packets are at most 1228 bytes with headers), and the delay.
+- Traffic over a real Mesh (the API side was run on a real account on 2026-12-27, `links/cloudflare/tests/live.rs`: tunnel, name, node, routes, an access that closed by itself after 5 minutes): two brokers over 4G.
+
+## Tried on 2026-12-28
+
+Two `wyrmd` of one build, each in the network of a `cloudflare/mesh` container: the upper on a Raspberry Pi 4, the lower on a Mac, both in one home network (Wi-Fi). Enrolment on 7450 and the peer connection on 7449 went over the Mesh addresses with no change of the broker; `gateway.tls: "site_ca"` took the address up by itself.
+
+- Interface MTU 1300; QUIC held.
+- `ping` 31–37 ms on average, none of 35 lost; to the same Pi in the local network 24 ms on average (5 pings).
+- 1000 points at 1 Hz read from above for 11 s: every point gave the same count, none missing.
+- `wyr bench list` of a small node of the lower site: p50 45 ms, p95 133 ms, p99 209 ms (100 times).
+- The lower node taken off the Mesh for 16 s: values stopped above, the lower broker ran on, and they were back 4 s after the node was.
 
 ## Amendment 2026-12-27 — access for a limited time
 
