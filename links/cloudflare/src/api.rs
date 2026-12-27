@@ -5,7 +5,7 @@
 //! request whole within the connection's timeout, answers at most [`MAX_BODY`]. The token
 //! goes in a header only; errors name the method and the path, never a header or a body.
 
-use crate::decode::{self, AnswerError, Record, Route, Tunnel};
+use crate::decode::{self, AnswerError, Connection, Record, Route, Tunnel};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Method, StatusCode};
@@ -207,6 +207,13 @@ impl Api {
             .call(Method::GET, &format!("{}/{id}", self.tunnels_path()), None)
             .await?;
         decode::tunnel(&v).map_err(|e| answer("the tunnel", e))
+    }
+
+    /// The open connections of the tunnel's connectors.
+    pub async fn connections(&self, id: &str) -> Result<Vec<Connection>, ApiError> {
+        let path = format!("{}/{id}/connections", self.tunnels_path());
+        let v = self.call(Method::GET, &path, None).await?;
+        decode::connections(&v).map_err(|e| answer("the tunnel's connections", e))
     }
 
     pub async fn routes(&self, id: &str) -> Result<Vec<Route>, ApiError> {

@@ -187,8 +187,10 @@ A device has `tunnel_id` and `ping_s` (60). A point has `field` and `poll_s`
 | `connector_version` | the version of `cloudflared` |
 
 An alarm on `tunnel_status` ([alarm.md](alarm.md)) says when the way in is
-gone. All points of a tunnel take one request per poll; Cloudflare allows an
-API token 1200 requests in 5 minutes.
+gone. A poll of a tunnel takes at most two requests, whatever its points: one
+for the tunnel, one for its connections (`connections`, `locations`,
+`origin_ip`, `connector_version`); Cloudflare allows an API token 1200 requests
+in 5 minutes.
 
 ## 7. When it does not work
 

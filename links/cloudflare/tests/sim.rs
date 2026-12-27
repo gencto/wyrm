@@ -146,7 +146,6 @@ async fn a_gateway_is_published_and_its_tunnel_watched() {
         panic!("{list:?}")
     };
     assert_eq!(get(&rows[0], "status"), &Value::from("healthy"));
-    assert_eq!(get(&rows[0], "connections"), &Value::UInt(4));
     let routes = invoke(&h, DEV, "read_routes", map(&[])).await.unwrap();
     assert!(
         matches!(&routes, Value::Array(r) if r.len() == 2),
@@ -155,7 +154,12 @@ async fn a_gateway_is_published_and_its_tunnel_watched() {
     // a restart polls at once
     invoke(&h, DEV, "restart", map(&[])).await.unwrap();
     wait("healthy", || last("tunnel_status") == Some(Value::UInt(2))).await;
+    wait("connections", || {
+        last("connections") == Some(Value::UInt(4))
+    })
+    .await;
     assert_eq!(last("locations"), Some(Value::from("fra03, fra08, waw01")));
+    assert_eq!(last("origin_ip"), Some(Value::from("203.0.113.7")));
     assert_eq!(last("connector_version"), Some(Value::from("2026.11.1")));
 
     // the tunnel deleted at Cloudflare: its device says so, the account stays

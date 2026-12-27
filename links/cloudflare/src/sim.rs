@@ -32,26 +32,32 @@ struct SimTunnel {
 }
 
 impl SimTunnel {
+    /// As Cloudflare since 2026-10-05: no connections in it.
     fn shown(&self) -> Json {
-        let conn = |colo: &str| {
-            json!({ "colo_name": colo, "client_version": "2026.11.1", "origin_ip": "203.0.113.7",
-                    "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z" })
-        };
         let mut v = json!({
             "id": self.id, "name": self.name, "config_src": self.config_src,
-            "status": "inactive", "connections": [], "conns_active_at": null,
+            "status": "inactive", "conns_active_at": null,
         });
         if let (true, Json::Object(m)) = (self.running, &mut v) {
             m.extend([
                 ("status".to_owned(), json!("healthy")),
                 ("conns_active_at".to_owned(), json!("2026-12-25T07:00:00Z")),
-                (
-                    "connections".to_owned(),
-                    json!([conn("waw01"), conn("fra03"), conn("waw01"), conn("fra08")]),
-                ),
             ]);
         }
         v
+    }
+
+    /// One connector with four connections while it runs.
+    fn connectors(&self) -> Json {
+        if !self.running {
+            return json!([]);
+        }
+        let conn = |colo: &str| {
+            json!({ "colo_name": colo, "client_version": "2026.11.1", "origin_ip": "203.0.113.7",
+                    "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z" })
+        };
+        json!([{ "version": "2026.11.1", "arch": "linux_arm64",
+                 "conns": [conn("waw01"), conn("fra03"), conn("waw01"), conn("fra08")] }])
     }
 }
 
@@ -304,6 +310,7 @@ fn answer(req: &Request, s: &mut State) -> (u16, Json) {
             };
             match (method, rest) {
                 ("GET", []) => ok(t.shown()),
+                ("GET", ["connections"]) => ok(t.connectors()),
                 ("GET", ["token"]) => ok(json!(format!("connector-token-of-{id}"))),
                 ("GET", ["configurations"]) => ok(json!({ "tunnel_id": id, "config": t.config })),
                 ("PUT", ["configurations"]) => {
