@@ -20,11 +20,13 @@ limits: [ADR 0080](adr/0080-gateway-behind-a-tunnel.md).
 **Read this first.** TLS ends at Cloudflare: Cloudflare can read the
 passwords, session tokens and values that go through the tunnel. If that is
 not acceptable, use Mesh (section 6) or a VPN. The link and the gateway's side are tested against
-simulators, and what the link asks of Cloudflare with a real account; not yet
-with a real connector.
+simulators, and what the link asks of Cloudflare with a real account and a real
+`cloudflared`; not yet a client through Access.
 
 For the tunnel you need a domain on Cloudflare and a host that can reach the internet on
-port 7844 (UDP, or TCP).
+port 7844 (UDP, or TCP). The zone needs a certificate at Cloudflare for the name: *SSL/TLS ▸
+Edge Certificates ▸ Universal SSL* covers the domain and one level below it
+(`plant.example.com`, not `a.plant.example.com`).
 
 ## 1. Which clients work
 
@@ -301,6 +303,7 @@ in 5 minutes.
 | Claude cannot connect, and `/mcp` shows a log-in page of Cloudflare | the *Bypass* application of section 4 is missing or has another path |
 | `503` `access_unreachable` | the gateway cannot read `<team_url>/cdn-cgi/access/certs`: DNS, firewall or a wrong team |
 | `403` `setup_local_only` | make the first admin on the plant network |
+| the TLS handshake fails while the tunnel is `healthy` | Cloudflare has no certificate for the name: Universal SSL is off in the zone, not issued yet, or the name is more than one level below the domain |
 | Cloudflare's error 502 | `cloudflared` runs, and nothing listens on the port: is `gateway.tunnel` set |
 | Cloudflare's error 1033 | the tunnel has no connector: start `cloudflared` |
 | a Mesh node is `healthy` and its address does not answer | the settings of section 6 step 1, UDP in the proxy, or the host's firewall |

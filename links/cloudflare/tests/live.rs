@@ -157,3 +157,42 @@ async fn a_real_account() {
     .await;
     h.stop().await;
 }
+
+/// The same names; `CLOUDFLARE_LIVE_HOST` is published here and stays. Somebody starts
+/// `cloudflared` with the tunnel's token within ten minutes and stops it after "healthy".
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Cloudflare account and a connector started by hand"]
+async fn a_real_connector() {
+    let var = |n: &str| std::env::var(format!("CLOUDFLARE_LIVE_{n}")).ok();
+    let (Some(account), Some(zone), Some(token), Some(host)) =
+        (var("ACCOUNT"), var("ZONE"), var("TOKEN"), var("HOST"))
+    else {
+        panic!("name the account: see the top of this file")
+    };
+    let conn = map(&[("account_id", account.into()), ("api_token", token.into())]);
+    let h = H::start(Tree(map(&[("connections", map(&[("acc", conn)]))]))).await;
+    wait("account connected", 30, || connected(&h, "acc")).await;
+    let args = [("hostname", host.as_str().into()), ("zone_id", zone.into())];
+    let r = invoke(&h, "acc", "publish_gateway", &args).await.unwrap();
+    println!("created: {:?}", get(&r, "created"));
+    let Value::Str(device) = get(&r, "device") else {
+        panic!("no device: {r:?}")
+    };
+    let dev = format!("acc/{device}");
+    wait("tunnel connected", 30, || connected(&h, &dev)).await;
+    invoke(&h, &dev, "create_points", &[]).await.unwrap();
+    let last = |p: &str| h.ctx().last(&format!("{dev}/tunnel/{p}")).map(|s| s.v);
+    let four = || matches!(last("connections"), Some(Value::UInt(4)));
+    wait("four connections", 600, four).await;
+    for p in [
+        "tunnel_status",
+        "locations",
+        "connected_since",
+        "connector_version",
+    ] {
+        println!("{p} = {:?}", last(p));
+    }
+    // an address is a person's or a plant's: only that there is one
+    assert!(matches!(last("origin_ip"), Some(Value::Str(s)) if !s.is_empty()));
+    h.stop().await;
+}
