@@ -11,27 +11,31 @@
 //!   adds the tunnel as a device. It never changes what it did not make ([`api::Api::publish`]).
 //! * `create_mesh_node` (config) makes a node of the Mesh and adds it as a device; its
 //!   `open_route` / `close_route` (config) lead a private network to it.
+//! * `open_access` / `close_access` (config) lead one private address to a tunnel or node for
+//!   a limited time ([`access`]).
 //! * `connector_token` (config) answers with the token the connector runs with. The link
 //!   keeps it nowhere.
 //! * `list_tunnels`, `list_mesh_nodes` (config), `read_routes` (read), `create_points` (config).
 //!
 //! The link runs no connector: `cloudflared` or the Mesh client is a service of its own,
-//! so a crash of it or of the broker leaves the other alone. At most two requests per device
+//! so a crash of it or of the broker leaves the other alone. At most three requests per device
 //! and poll period (default 30 s); an account's API takes 1200 requests in 5 minutes.
 
 #![forbid(unsafe_code)]
 
+pub mod access;
 pub mod api;
 pub mod decode;
 #[cfg(feature = "sim")]
 pub mod sim;
 
 use api::{Api, ApiError, Connector};
-use decode::{Connection, Tunnel, TunnelStatus};
+use decode::{Connection, Network, Tunnel, TunnelStatus};
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::named::Named;
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
@@ -56,6 +60,8 @@ const CREATE_MESH_NODE: &str = "create_mesh_node";
 const LIST_MESH_NODES: &str = "list_mesh_nodes";
 const OPEN_ROUTE: &str = "open_route";
 const CLOSE_ROUTE: &str = "close_route";
+const OPEN_ACCESS: &str = "open_access";
+const CLOSE_ACCESS: &str = "close_access";
 const READ_ROUTES: &str = "read_routes";
 const CREATE_POINTS: &str = "create_points";
 /// Bound on an action of several requests.
@@ -282,6 +288,8 @@ wyrm_core::name_enum! {
         OriginIp => "origin_ip",
         /// The version of `cloudflared`, or of a node's client.
         ConnectorVersion => "connector_version",
+        /// The addresses `open_access` opened, each with its end; empty when none is.
+        OpenAccess => "open_access",
     }
 }
 
@@ -297,20 +305,40 @@ pub struct Point {
 /// An answer several points of one poll share.
 type Shared<T> = Result<T, DriverError>;
 
+/// What a poll asked, each a request of its own.
+struct Answers {
+    tunnel: Shared<Tunnel>,
+    open: Shared<Vec<Connection>>,
+    networks: Shared<Vec<Network>>,
+}
+
+/// The request that tells a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Tunnel,
+    Connections,
+    Networks,
+}
+
 /// In place of an answer that no point of the poll needs.
 fn unasked() -> DriverError {
     DriverError::Point("not asked".into())
 }
 
 impl Field {
-    /// Told by the tunnel itself; the others by its connections, a request of their own.
-    fn of_tunnel(self) -> bool {
-        matches!(self, Field::Status | Field::ConnectedSince)
+    fn ask(self) -> Ask {
+        match self {
+            Field::Status | Field::ConnectedSince => Ask::Tunnel,
+            Field::Connections | Field::Locations | Field::OriginIp | Field::ConnectorVersion => {
+                Ask::Connections
+            }
+            Field::OpenAccess => Ask::Networks,
+        }
     }
 
-    fn of(self, t: &Shared<Tunnel>, open: &Shared<Vec<Connection>>) -> Result<Value, DriverError> {
-        let tunnel = || t.as_ref().map_err(Clone::clone);
-        let open = || open.as_ref().map_err(Clone::clone);
+    fn of(self, a: &Answers) -> Result<Value, DriverError> {
+        let tunnel = || a.tunnel.as_ref().map_err(Clone::clone);
+        let open = || a.open.as_ref().map_err(Clone::clone);
         // of the connections, without repeats, in one order
         let each = |f: fn(&Connection) -> &str| {
             let set: std::collections::BTreeSet<&str> =
@@ -331,6 +359,10 @@ impl Field {
             Field::Locations => each(|c| &c.colo),
             Field::OriginIp => each(|c| &c.origin_ip),
             Field::ConnectorVersion => each(|c| &c.version),
+            Field::OpenAccess => {
+                let all = a.networks.as_ref().map_err(Clone::clone)?;
+                Ok(Value::Str(access::shown(all)))
+            }
         }
     }
 }
@@ -537,28 +569,107 @@ async fn open_route(api: Api, node: String, a: OpenRoute) -> Result<Value, LinkE
     if comment.chars().count() > MAX_COMMENT || comment.chars().any(char::is_control) {
         return Err(bad("comment", format!("at most {MAX_COMMENT} characters")));
     }
-    let created = api
-        .add_network(&node, &network, &comment)
-        .await
-        .map_err(link_error)?;
+    let there = api.network(&node, &network).await.map_err(link_error)?;
+    if let Some(end) = there.as_ref().and_then(access::until) {
+        return Err(bad(
+            "network",
+            format!("open until {end}: close that access first"),
+        ));
+    }
+    if there.is_none() {
+        api.add_network(&node, &network, &comment)
+            .await
+            .map_err(link_error)?;
+    }
     Ok(Value::Map(BTreeMap::from([
         ("network".into(), Value::Str(network)),
-        ("created".into(), Value::Bool(created)),
+        ("created".into(), Value::Bool(there.is_none())),
     ])))
 }
 
 async fn close_route(api: Api, node: String, a: CloseRoute) -> Result<Value, LinkError> {
-    // as Cloudflare tells it, also a network this link would not add
-    let removed = api
-        .remove_network(&node, &a.network)
-        .await
-        .map_err(link_error)?;
-    if !removed {
-        return Err(LinkError::new(
-            Status::NotFound,
-            format!("{} does not lead to this node", a.network),
-        ));
+    // as Cloudflare tells it, also a network this link would not open
+    let there = api.network(&node, &a.network).await.map_err(link_error)?;
+    let Some(n) = there else {
+        return Err(LinkError::not_found(format!(
+            "a route of {} here",
+            a.network
+        )));
+    };
+    api.delete_network(&n.id).await.map_err(link_error)?;
+    Ok(Value::Null)
+}
+
+/// `open_access`.
+#[derive(Args)]
+struct OpenAccess {
+    #[param(
+        display = "Address",
+        trim,
+        nonempty,
+        placeholder = "192.168.10.5",
+        desc = "The private IPv4 address of one device that the connector's host reaches."
+    )]
+    address: String,
+    #[param(
+        display = "Minutes",
+        default = 60,
+        min = 5,
+        max = 1440,
+        desc = "Then the way closes by itself. Again for an open one: from now on."
+    )]
+    minutes: u64,
+}
+
+/// `close_access`.
+#[derive(Args)]
+struct CloseAccess {
+    #[param(display = "Address", trim, nonempty, placeholder = "192.168.10.5")]
+    address: String,
+}
+
+/// One private address as a network.
+fn one_address(text: &str) -> Result<String, LinkError> {
+    let addr: Option<Ipv4Addr> = text.parse().ok();
+    addr.filter(Ipv4Addr::is_private)
+        .map(|a| format!("{a}/32"))
+        .ok_or_else(|| bad("address", "one private IPv4 address (192.168.10.5)"))
+}
+
+async fn open_access(api: Api, to: String, a: OpenAccess) -> Result<Value, LinkError> {
+    let network = one_address(&a.address)?;
+    let end = access::this_second()
+        .checked_add(Duration::from_secs(a.minutes.saturating_mul(60)))
+        .map_err(|e| bad("minutes", e))?;
+    let mark = access::mark(end);
+    match api.network(&to, &network).await.map_err(link_error)? {
+        None => api.add_network(&to, &network, &mark).await,
+        Some(n) if access::until(&n).is_some() => api.comment_network(&n.id, &mark).await,
+        // an end would close what somebody opened for good
+        Some(_) => {
+            return Err(bad(
+                "address",
+                "it is open without an end: close that route first",
+            ))
+        }
     }
+    .map_err(link_error)?;
+    Ok(Value::Map(BTreeMap::from([
+        ("address".into(), Value::Str(a.address)),
+        ("until".into(), Value::Str(end.to_string())),
+    ])))
+}
+
+async fn close_access(api: Api, to: String, a: CloseAccess) -> Result<Value, LinkError> {
+    let network = one_address(&a.address)?;
+    let there = api.network(&to, &network).await.map_err(link_error)?;
+    let Some(n) = there.filter(|n| access::until(n).is_some()) else {
+        return Err(LinkError::not_found(format!(
+            "an open access to {}",
+            a.address
+        )));
+    };
+    api.delete_network(&n.id).await.map_err(link_error)?;
     Ok(Value::Null)
 }
 
@@ -582,7 +693,7 @@ async fn read_routes(api: Api, of: Connector, id: String) -> Result<Value, LinkE
                 .collect()
         }
         Connector::Mesh => {
-            let all = api.networks(&id).await.map_err(link_error)?;
+            let all = api.networks(Some(&id)).await.map_err(link_error)?;
             all.into_iter()
                 .map(|n| row(vec![("network", n.network), ("comment", n.comment)]))
                 .collect()
@@ -673,6 +784,8 @@ pub struct Transport {
     api: Api,
     added: mpsc::Sender<Added>,
     arrived: mpsc::Receiver<Added>,
+    /// [`access::sweep`]; it ends with the connection.
+    _sweep: JoinSet<()>,
 }
 
 /// A tunnel or Mesh node an action made, on its way to become a device.
@@ -691,7 +804,7 @@ impl Driver for CloudflareDriver {
     type Dev = Dev;
     type Point = Point;
     type Transport = Transport;
-    /// At most two requests answer every point of a tunnel.
+    /// At most three requests answer every point of a tunnel.
     type Plan = Vec<(PointId, Field)>;
 
     const FOLDERS: bool = true;
@@ -710,10 +823,13 @@ impl Driver for CloudflareDriver {
         .map_err(failed)?;
         api.check().await.map_err(failed)?;
         let (added, arrived) = mpsc::channel(ARRIVALS);
+        let mut sweep = JoinSet::new();
+        sweep.spawn(access::sweep(api.clone(), access::SWEEP));
         Ok(Transport {
             api,
             added,
             arrived,
+            _sweep: sweep,
         })
     }
 
@@ -735,22 +851,34 @@ impl Driver for CloudflareDriver {
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
         let (of, id) = dev.at();
         let api = &t.api;
+        let asked = |ask: Ask| plan.iter().any(|(_, f)| f.ask() == ask);
         let tunnel = async {
-            if !plan.iter().any(|(_, f)| f.of_tunnel()) {
+            if !asked(Ask::Tunnel) {
                 return Err(unasked());
             }
             api.tunnel(of, id).await.map_err(driver_error)
         };
         let open = async {
-            if plan.iter().all(|(_, f)| f.of_tunnel()) {
+            if !asked(Ask::Connections) {
                 return Err(unasked());
             }
             api.connections(of, id).await.map_err(driver_error)
         };
-        // beside each other: both within the one bound of a poll
-        let (tunnel, open) = tokio::join!(tunnel, open);
+        let networks = async {
+            if !asked(Ask::Networks) {
+                return Err(unasked());
+            }
+            api.networks(Some(id)).await.map_err(driver_error)
+        };
+        // beside each other: all within the one bound of a poll
+        let (tunnel, open, networks) = tokio::join!(tunnel, open, networks);
+        let answers = Answers {
+            tunnel,
+            open,
+            networks,
+        };
         plan.iter()
-            .map(|(id, f)| (id.clone(), f.of(&tunnel, &open)))
+            .map(|(id, f)| (id.clone(), f.of(&answers)))
             .collect()
     }
 
@@ -773,7 +901,8 @@ impl Driver for CloudflareDriver {
             Field::Locations
             | Field::ConnectedSince
             | Field::OriginIp
-            | Field::ConnectorVersion => NodeMeta::leaf(TypeCode::String),
+            | Field::ConnectorVersion
+            | Field::OpenAccess => NodeMeta::leaf(TypeCode::String),
         };
         m.writable(Writable::Never)
     }
@@ -867,6 +996,21 @@ impl Driver for CloudflareDriver {
                             .display("Read routes")
                             .timeout_ms(ACTION_MS)
                             .result(list()),
+                    ),
+                    (
+                        OPEN_ACCESS,
+                        OpenAccess::action()
+                            .level(Perm::Config)
+                            .display("Open access")
+                            .timeout_ms(ACTION_MS)
+                            .result(map()),
+                    ),
+                    (
+                        CLOSE_ACCESS,
+                        CloseAccess::action()
+                            .level(Perm::Config)
+                            .display("Close access")
+                            .timeout_ms(ACTION_MS),
                     ),
                 ];
                 if kind == MESH_NODE {
@@ -976,6 +1120,12 @@ fn device_action(api: Api, of: Connector, id: String, action: &str, args: Value)
         (_, READ_ROUTES) => <()>::decode(args)
             .map_err(LinkError::from)
             .map(|()| -> Later { Box::pin(read_routes(api, of, id)) }),
+        (_, OPEN_ACCESS) => OpenAccess::decode(args)
+            .map_err(LinkError::from)
+            .map(|a| -> Later { Box::pin(open_access(api, id, a)) }),
+        (_, CLOSE_ACCESS) => CloseAccess::decode(args)
+            .map_err(LinkError::from)
+            .map(|a| -> Later { Box::pin(close_access(api, id, a)) }),
         (Connector::Mesh, OPEN_ROUTE) => OpenRoute::decode(args)
             .map_err(LinkError::from)
             .map(|a| -> Later { Box::pin(open_route(api, id, a)) }),
@@ -1083,19 +1233,20 @@ mod tests {
 
     #[test]
     fn a_state_cloudflare_adds_later_is_an_error_of_its_point() {
-        let t = |status: &str| {
-            Ok(Tunnel {
+        let t = |status: &str| Answers {
+            tunnel: Ok(Tunnel {
                 id: String::new(),
                 name: String::new(),
                 status: status.into(),
                 remote_config: true,
                 connected_since: String::new(),
-            })
+            }),
+            open: Err(unasked()),
+            networks: Err(unasked()),
         };
-        let none = Ok(Vec::new());
-        assert_eq!(Field::Status.of(&t("healthy"), &none), Ok(Value::UInt(2)));
+        assert_eq!(Field::Status.of(&t("healthy")), Ok(Value::UInt(2)));
         assert!(matches!(
-            Field::Status.of(&t("sleepy"), &none),
+            Field::Status.of(&t("sleepy")),
             Err(DriverError::Point(_))
         ));
     }

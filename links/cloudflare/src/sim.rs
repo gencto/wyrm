@@ -169,6 +169,16 @@ impl Sim {
         }
     }
 
+    /// The comment of a network, changed as in the dashboard when `to` is given.
+    pub fn comment(&self, network: &str, to: Option<&str>) -> Option<String> {
+        let mut s = lock(&self.state);
+        let n = s.networks.iter_mut().find(|n| n.network == network)?;
+        if let Some(to) = to {
+            n.comment = to.to_owned();
+        }
+        Some(n.comment.clone())
+    }
+
     /// The networks of the Mesh: `(network, node id)`.
     pub fn networks(&self) -> Vec<(String, String)> {
         let s = lock(&self.state);
@@ -415,6 +425,13 @@ fn network(method: &str, rest: &[&str], body: &Json, s: &mut State) -> (u16, Jso
             let made = shown(&n);
             s.networks.push(n);
             ok(made)
+        }
+        ("PATCH", [id]) => {
+            let Some(n) = s.networks.iter_mut().find(|n| n.id == *id) else {
+                return refused(404, 1000, "Route not found");
+            };
+            n.comment = text(body, "comment");
+            ok(shown(n))
         }
         ("DELETE", [id]) => {
             let before = s.networks.len();

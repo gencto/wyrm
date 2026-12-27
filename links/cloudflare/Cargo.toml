@@ -38,6 +38,8 @@ rustls-pki-types = { workspace = true, features = ["std"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 rustls-native-certs.workspace = true
 serde_json.workspace = true
+jiff = { workspace = true, features = ["std"] }
+tracing.workspace = true
 clap = { workspace = true, optional = true }
 
 [dev-dependencies]

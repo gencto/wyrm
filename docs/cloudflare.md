@@ -223,7 +223,33 @@ for `100.96.0.0/12` to it unless the node is the router, and the network must be
 the split tunnels of the clients. Two sites with the same network cannot both
 be led there.
 
-## 7. The tree
+## 7. Open the way to one device for a while
+
+For a vendor's program (a PLC, a drive, a panel) that must reach the device
+itself. It works through a tunnel or a Mesh node, whose host must reach the
+device.
+
+Once, in the Cloudflare dashboard: the engineer is enrolled and has the
+Cloudflare One Client, the proxy is on for TCP and UDP, and the split tunnels
+send the plant's addresses to the client. They lead nowhere until a way is
+open. The API token needs Account ▸ Cloudflare One Networks ▸ Edit.
+
+1. On the device (tunnel or node) run *Open access* with the address
+   (`192.168.10.5`) and the minutes, 5 to 1440.
+2. The engineer connects to that address as on the plant network.
+3. The way closes at the end of the time, at most half a minute later. *Open
+   access* again sets a new end from now, *Close access* ends it at once.
+
+The point `open_access` shows what is open and until when; the audit has who
+opened it. While it is open, everyone enrolled in your organisation can reach
+the address, unless a Gateway network policy says who may.
+
+The end stands in the route's comment in the dashboard (`WYRM access until
+…`). Change that comment and WYRM no longer closes the route. WYRM closes it
+only while a link `cloudflare` of this account runs: do not stop the link or
+remove the connection while a way is open.
+
+## 8. The tree
 
 ```
 downstream/<link>/
@@ -232,6 +258,7 @@ downstream/<link>/
     ▸ Create mesh node, ▸ List mesh nodes    (config)
     <device>                Add Tunnel, or Add Mesh node
       ▸ Show connector token (config), ▸ Read routes (read)
+      ▸ Open access, ▸ Close access (config) one address for a while
       ▸ Open route, ▸ Close route (config)   a Mesh node's
       ▸ Create points (config)   adds the folder `tunnel` with every point
       <point>               Add Point
@@ -255,14 +282,15 @@ A tunnel has `tunnel_id`, a Mesh node `node_id`, and both `ping_s` (60). A point
 | `connected_since` | time in UTC, empty without a connection |
 | `origin_ip` | the public address `cloudflared` or the node comes from |
 | `connector_version` | the version of `cloudflared` or of the node's client |
+| `open_access` | addresses open for a while, each with its end; empty when none is |
 
 An alarm on `tunnel_status` ([alarm.md](alarm.md)) says when the way in is
-gone. A poll of a tunnel takes at most two requests, whatever its points: one
+gone. A poll of a tunnel takes at most three requests, whatever its points: one
 for the tunnel, one for its connections (`connections`, `locations`,
-`origin_ip`, `connector_version`); Cloudflare allows an API token 1200 requests
+`origin_ip`, `connector_version`), one for `open_access`; Cloudflare allows an API token 1200 requests
 in 5 minutes.
 
-## 8. When it does not work
+## 9. When it does not work
 
 | what you see | why |
 |---|---|
@@ -281,7 +309,7 @@ in 5 minutes.
 People's own addresses are in the audit (` via=tunnel` at the end) and in the
 log-in limit.
 
-## 9. End it
+## 10. End it
 
 Stop `cloudflared` or take `gateway.tunnel` out of `wyrmd.json5`: either
 closes the tunnel at once (the second with a restart). A Mesh node ends with

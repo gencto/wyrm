@@ -248,6 +248,11 @@ pub fn new_network(network: &str, node: &str, comment: &str) -> Json {
     json!({ "network": network, "tunnel_id": node, "comment": comment })
 }
 
+/// The body that changes a network's comment.
+pub fn new_comment(comment: &str) -> Json {
+    json!({ "comment": comment })
+}
+
 /// The body that sets a tunnel's one route.
 pub fn one_route(r: &Route) -> Json {
     json!({ "config": { "ingress": [
