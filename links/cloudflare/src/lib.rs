@@ -25,7 +25,7 @@ pub mod decode;
 pub mod sim;
 
 use api::{Api, ApiError};
-use decode::{Tunnel, TunnelStatus};
+use decode::{Connection, Tunnel, TunnelStatus};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -216,25 +216,44 @@ pub struct Point {
     pub poll_s: f64,
 }
 
+/// An answer several points of one poll share.
+type Shared<T> = Result<T, DriverError>;
+
+/// In place of an answer that no point of the poll needs.
+fn unasked() -> DriverError {
+    DriverError::Point("not asked".into())
+}
+
 impl Field {
-    fn of(self, t: &Tunnel) -> Result<Value, DriverError> {
-        let open = || t.connections.iter().filter(|c| !c.pending);
+    /// Told by the tunnel itself; the others by its connections, a request of their own.
+    fn of_tunnel(self) -> bool {
+        matches!(self, Field::Status | Field::ConnectedSince)
+    }
+
+    fn of(self, t: &Shared<Tunnel>, open: &Shared<Vec<Connection>>) -> Result<Value, DriverError> {
+        let tunnel = || t.as_ref().map_err(Clone::clone);
+        let open = || open.as_ref().map_err(Clone::clone);
         // of the connections, without repeats, in one order
-        let each = |f: fn(&decode::Connection) -> &str| {
+        let each = |f: fn(&Connection) -> &str| {
             let set: std::collections::BTreeSet<&str> =
-                open().map(f).filter(|s| !s.is_empty()).collect();
-            Value::Str(set.into_iter().collect::<Vec<_>>().join(", "))
+                open()?.iter().map(f).filter(|s| !s.is_empty()).collect();
+            Ok(Value::Str(set.into_iter().collect::<Vec<_>>().join(", ")))
         };
-        Ok(match self {
-            Field::Status => TunnelStatus::from_name(&t.status)
-                .map(|s| Value::UInt(u64::try_from(s.index()).unwrap_or(u64::MAX)))
-                .ok_or_else(|| DriverError::Point(format!("unknown state {:?}", t.status)))?,
-            Field::Connections => Value::UInt(u64::try_from(open().count()).unwrap_or(u64::MAX)),
+        match self {
+            Field::Status => {
+                let status = &tunnel()?.status;
+                TunnelStatus::from_name(status)
+                    .map(|s| Value::UInt(u64::try_from(s.index()).unwrap_or(u64::MAX)))
+                    .ok_or_else(|| DriverError::Point(format!("unknown state {status:?}")))
+            }
+            Field::ConnectedSince => Ok(Value::Str(tunnel()?.connected_since.clone())),
+            Field::Connections => Ok(Value::UInt(
+                u64::try_from(open()?.len()).unwrap_or(u64::MAX),
+            )),
             Field::Locations => each(|c| &c.colo),
-            Field::ConnectedSince => Value::Str(t.connected_since.clone()),
             Field::OriginIp => each(|c| &c.origin_ip),
             Field::ConnectorVersion => each(|c| &c.version),
-        })
+        }
     }
 }
 
@@ -337,15 +356,10 @@ async fn publish_gateway(
 }
 
 fn tunnel_row(t: Tunnel) -> Value {
-    let open = t.connections.iter().filter(|c| !c.pending).count();
     Value::Map(BTreeMap::from([
         ("id".into(), Value::Str(t.id)),
         ("name".into(), Value::Str(t.name)),
         ("status".into(), Value::Str(t.status)),
-        (
-            "connections".into(),
-            Value::UInt(u64::try_from(open).unwrap_or(u64::MAX)),
-        ),
         ("remote_config".into(), Value::Bool(t.remote_config)),
     ]))
 }
@@ -427,7 +441,7 @@ impl Driver for CloudflareDriver {
     type Dev = Dev;
     type Point = Point;
     type Transport = Transport;
-    /// One request answers every point of a tunnel.
+    /// At most two requests answer every point of a tunnel.
     type Plan = Vec<(PointId, Field)>;
 
     const FOLDERS: bool = true;
@@ -468,12 +482,24 @@ impl Driver for CloudflareDriver {
         dev: &Dev,
         plan: &Self::Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
-        let read = t.api.tunnel(&dev.0.tunnel_id).await.map_err(driver_error);
+        let id = &dev.0.tunnel_id;
+        let api = &t.api;
+        let tunnel = async {
+            if !plan.iter().any(|(_, f)| f.of_tunnel()) {
+                return Err(unasked());
+            }
+            api.tunnel(id).await.map_err(driver_error)
+        };
+        let open = async {
+            if plan.iter().all(|(_, f)| f.of_tunnel()) {
+                return Err(unasked());
+            }
+            api.connections(id).await.map_err(driver_error)
+        };
+        // beside each other: both within the one bound of a poll
+        let (tunnel, open) = tokio::join!(tunnel, open);
         plan.iter()
-            .map(|(id, f)| {
-                let v = read.as_ref().map_err(Clone::clone).and_then(|t| f.of(t));
-                (id.clone(), v)
-            })
+            .map(|(id, f)| (id.clone(), f.of(&tunnel, &open)))
             .collect()
     }
 
@@ -723,17 +749,19 @@ mod tests {
 
     #[test]
     fn a_state_cloudflare_adds_later_is_an_error_of_its_point() {
-        let t = |status: &str| Tunnel {
-            id: String::new(),
-            name: String::new(),
-            status: status.into(),
-            remote_config: true,
-            connected_since: String::new(),
-            connections: Vec::new(),
+        let t = |status: &str| {
+            Ok(Tunnel {
+                id: String::new(),
+                name: String::new(),
+                status: status.into(),
+                remote_config: true,
+                connected_since: String::new(),
+            })
         };
-        assert_eq!(Field::Status.of(&t("healthy")), Ok(Value::UInt(2)));
+        let none = Ok(Vec::new());
+        assert_eq!(Field::Status.of(&t("healthy"), &none), Ok(Value::UInt(2)));
         assert!(matches!(
-            Field::Status.of(&t("sleepy")),
+            Field::Status.of(&t("sleepy"), &none),
             Err(DriverError::Point(_))
         ));
     }

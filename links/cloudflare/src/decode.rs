@@ -41,7 +41,6 @@ pub struct Tunnel {
     pub remote_config: bool,
     /// Since when it has a connection (RFC 3339), empty without one.
     pub connected_since: String,
-    pub connections: Vec<Connection>,
 }
 
 /// One connection of a tunnel's connector.
@@ -53,8 +52,6 @@ pub struct Connection {
     pub origin_ip: String,
     /// The version of `cloudflared`.
     pub version: String,
-    /// Lost, and not opened again yet.
-    pub pending: bool,
 }
 
 /// One route of a tunnel.
@@ -139,16 +136,23 @@ pub fn tunnel(v: &Json) -> Result<Tunnel, AnswerError> {
         status: text(v, "status"),
         remote_config: flag(v, "remote_config") || text(v, "config_src") == "cloudflare",
         connected_since: text(v, "conns_active_at"),
-        connections: rows(v, "connections")
-            .iter()
-            .map(|c| Connection {
-                colo: text(c, "colo_name"),
-                origin_ip: text(c, "origin_ip"),
-                version: text(c, "client_version"),
-                pending: flag(c, "is_pending_reconnect"),
-            })
-            .collect(),
     })
+}
+
+/// The open connections of a tunnel, of every `cloudflared` that runs it. They have a
+/// request of their own: a tunnel's own answer carries none since 2026-10-05.
+pub fn connections(v: &Json) -> Result<Vec<Connection>, AnswerError> {
+    let connectors = v
+        .as_array()
+        .ok_or(AnswerError::Missing("list of connectors"))?;
+    let all = connectors.iter().flat_map(|c| rows(c, "conns"));
+    Ok(all
+        .map(|c| Connection {
+            colo: text(c, "colo_name"),
+            origin_ip: text(c, "origin_ip"),
+            version: text(c, "client_version"),
+        })
+        .collect())
 }
 
 /// A list of tunnels.
@@ -235,19 +239,32 @@ mod tests {
             "id": "f70ff985-a4ef-4643-bbbc-4a0ed4fc8415",
             "account_tag": "699d98642c564d2e855e9661899b7252",
             "config_src": "cloudflare", "name": "plant", "remote_config": true,
-            "status": "healthy", "conns_active_at": "2026-12-25T07:00:00Z",
-            "connections": [
-              {"client_id": "x", "client_version": "2026.11.1", "colo_name": "fra03",
-               "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z",
-               "origin_ip": "203.0.113.7"},
-              {"client_version": "2026.11.1", "colo_name": "waw01",
-               "is_pending_reconnect": true, "origin_ip": "203.0.113.7"}]}}"#;
+            "status": "healthy", "conns_active_at": "2026-12-25T07:00:00Z"}}"#;
         let t = tunnel(&result(body).unwrap()).unwrap();
         assert_eq!((t.name.as_str(), t.status.as_str()), ("plant", "healthy"));
         assert!(t.remote_config);
-        assert_eq!(t.connections.len(), 2);
-        assert!(t.connections[1].pending);
         assert_eq!(t.connected_since, "2026-12-25T07:00:00Z");
+    }
+
+    #[test]
+    fn the_connections_of_every_connector_of_a_tunnel() {
+        // the shape of the example in Cloudflare's API reference, two connectors
+        let body = br#"{"success": true, "errors": [], "messages": [], "result": [
+            {"id": "1bedc50d-42b3-473c-b108-ff3d10c0d925", "arch": "linux_amd64",
+             "config_version": 0, "features": ["ha-origin"], "version": "2026.11.1",
+             "run_at": "2026-12-25T07:00:00Z",
+             "conns": [{"client_id": "x", "client_version": "2026.11.1", "colo_name": "FRA",
+               "is_pending_reconnect": false, "opened_at": "2026-12-25T07:00:00Z",
+               "origin_ip": "203.0.113.7"}]},
+            {"conns": [{"client_version": "2026.10.0", "origin_ip": "203.0.113.8"}]},
+            {"id": "one without connections"}],
+            "result_info": {"count": 3, "page": 1, "per_page": 20, "total_count": 3}}"#;
+        let all = connections(&result(body).unwrap()).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[0].colo.as_str(), all[1].colo.as_str()), ("FRA", ""));
+        assert_eq!(all[1].version, "2026.10.0");
+        assert_eq!(connections(&json!([])), Ok(Vec::new()));
+        assert!(connections(&json!(null)).is_err());
     }
 
     #[test]
