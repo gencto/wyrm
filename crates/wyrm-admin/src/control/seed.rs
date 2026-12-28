@@ -198,6 +198,8 @@ impl Admin {
         let marker = data.join(SEED_DONE);
         if marker.symlink_metadata().is_ok() {
             debug!("seed: done before ({})", marker.display());
+            // a router rebuild may have ended the run right after its marker
+            progress_over(&data.join(SEED_PROGRESS));
             return;
         }
         let read = {
@@ -265,13 +267,7 @@ impl Admin {
             return;
         }
         info!("seed: done, {} links ({})", links.len(), marker.display());
-        // the marker says all of it now
-        if let Err(e) = std::fs::remove_file(&progress_path).or_else(wyrm_core::files::gone_ok) {
-            warn!(
-                "seed: {}: {e}; it stays, the marker is in force",
-                progress_path.display()
-            );
-        }
+        progress_over(&progress_path);
     }
 
     /// One entry of the seed, its outcome recorded in `progress`. Stops
@@ -365,6 +361,16 @@ impl Admin {
         tokio::task::spawn_blocking(move || read_zip(&dir, &name))
             .await
             .map_err(SeedError::Join)?
+    }
+}
+
+/// Remove the progress file at `path`: the marker says all of it now.
+fn progress_over(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path).or_else(wyrm_core::files::gone_ok) {
+        warn!(
+            "seed: {}: {e}; it stays, the marker is in force",
+            path.display()
+        );
     }
 }
 
