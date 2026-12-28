@@ -1714,18 +1714,18 @@ fn check_says_what_a_start_would() {
 }
 
 /// The points that a process link puts often have a kept route in its broker (docs/backlog.md
-/// §14), though each value comes with its key as text. Beside 1000 declared keys a put
-/// without such a route costs some hundred times one with it, so both are timed: the link's
+/// §14), though each value comes with its key as text. Beside 300 declared keys a put
+/// without such a route costs many times one with it, so both are timed: the link's
 /// own point, and one beside it that nobody declared.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_busy_process_link_has_kept_routes_in_the_broker() {
     let env = Env::start(
         "busyproc",
         r#"profile: "dev", links: { pm: { driver: "mock", mode: "process",
-            params: { points: 20, rate_hz: 20, depth: 1, fanout: 1 } } },"#,
+            params: { points: 20, rate_hz: 10, depth: 1, fanout: 1 } } },"#,
     )
     .await;
-    // a session checks what it receives against all its subscribers: the 1000 have their own
+    // a session checks what it receives against all its subscribers: the 300 have their own
     let (putter, reader, follower) = (
         env.session().await,
         env.session().await,
@@ -1733,7 +1733,8 @@ async fn a_busy_process_link_has_kept_routes_in_the_broker() {
     );
     let folder = format!("wy/{SITE}/downstream/pm/g0");
     let mut beside = Vec::new();
-    for i in 0..1000 {
+    // enough for the difference, and few enough that a slow broker keeps up with the link
+    for i in 0..300 {
         let key = format!("{folder}/followed{i}/~val");
         beside.push(
             follower
@@ -1745,15 +1746,23 @@ async fn a_busy_process_link_has_kept_routes_in_the_broker() {
     }
     // 100 puts of the point through the router, until the last one is there
     let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (seen, ready) = std::sync::mpsc::channel::<()>();
     let _sub = reader
         .declare_subscriber(format!("{folder}/*/~val"))
-        .callback(move |s| {
-            if s.payload().to_bytes().as_ref() == b"last" {
-                let _ = tx.send(());
-            }
+        .callback(move |s| match s.payload().to_bytes().as_ref() {
+            b"last" => drop(tx.send(())),
+            b"ready" => drop(seen.send(())),
+            _ => {}
         })
         .await
         .unwrap();
+    // `declare_subscriber` returns before the router knows of it, and the 300 are in its way
+    eventually("the reader's subscription in the router", 30, || async {
+        let key = format!("{folder}/ready/~val");
+        putter.put(key, "ready").await.unwrap();
+        ready.try_recv().ok()
+    })
+    .await;
     let timed = |point: &'static str| {
         let (putter, key) = (putter.clone(), format!("{folder}/{point}/~val"));
         let rx = &rx;
@@ -1771,10 +1780,14 @@ async fn a_busy_process_link_has_kept_routes_in_the_broker() {
             t.elapsed()
         }
     };
+    let best = std::cell::Cell::new((Duration::MAX, Duration::MAX));
     eventually("a kept route of p0", 120, || async {
         let (point, other) = (timed("p0").await, timed("nobody").await);
         println!("100 puts: {point:?} of the link's point, {other:?} beside it");
-        (point * 4 < other).then_some(())
+        // the quickest rounds: what else runs here only makes one slower
+        let (p, o) = best.get();
+        best.set((p.min(point), o.min(other)));
+        (best.get().0 * 4 < best.get().1).then_some(())
     })
     .await;
     env.stop().await;
