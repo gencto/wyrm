@@ -1,6 +1,7 @@
 //! `LinkCtx`: the driver's only handle to the tree and the bus.
 
 use crate::error::{LinkError, Result};
+use crate::keys::{Keys, PutKey};
 use crate::support::{Metrics, SecretStore};
 use crate::tree::{Changed, NodeTree};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,6 +15,7 @@ use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_VAL};
 use wyrm_core::meta::ActionMeta;
 use wyrm_core::{Attachment, NodeMeta, Quality, Sample, Value};
 use zenoh::bytes::ZBytes;
+use zenoh::key_expr::KeyExpr;
 use zenoh::liveliness::LivelinessToken;
 use zenoh::pubsub::Publisher;
 use zenoh::qos::{CongestionControl, Priority};
@@ -352,6 +354,9 @@ pub(crate) struct Inner {
     /// ([`LinkCtx::after_val_put`]).
     removals: AtomicU64,
     parents: Arc<Parents>,
+    /// The declared keys of busy folders; `None`: this link declares none
+    /// ([`HostState::declare_busy`]).
+    keys: Option<Mutex<Keys>>,
     #[cfg(feature = "advanced")]
     reliable: Mutex<HashMap<String, Arc<zenoh_ext::AdvancedPublisher<'static>>>>,
     /// Set by `LinkHandle::stop`/drop; every mutation then fails with `closed`.
@@ -418,6 +423,8 @@ pub(crate) struct HostState {
     pub data_dir: Option<PathBuf>,
     pub grants: Vec<(String, wyrm_core::Perm)>,
     pub driver_timeout: std::time::Duration,
+    /// [`crate::LinkConfig::declare_busy`].
+    pub declare_busy: bool,
 }
 
 /// Cheap to clone; all clones share one tree.
@@ -457,6 +464,7 @@ impl LinkCtx {
             answers: tokio::sync::RwLock::new(()),
             removals: AtomicU64::new(0),
             parents: parents.clone(),
+            keys: host.declare_busy.then(Mutex::default),
             #[cfg(feature = "advanced")]
             reliable: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
@@ -578,6 +586,9 @@ impl LinkCtx {
             .clear();
         #[cfg(feature = "advanced")]
         self.reliable().clear();
+        // taken out under the lock, dropped after it
+        let keys = self.keys().map(|mut k| std::mem::take(&mut *k));
+        drop(keys);
         // a stopped link puts and deletes nothing more: the flusher ends
         {
             let mut st = self.0.parents.state();
@@ -770,6 +781,9 @@ impl LinkCtx {
                     rel.remove(p);
                 }
             }
+            // taken out under the lock, dropped after it
+            let keys = self.keys().map(|mut k| k.removed(&removed));
+            drop(keys);
             {
                 let mut st = parents.state();
                 for p in &removed {
@@ -980,10 +994,14 @@ impl LinkCtx {
                 return Ok(());
             }
         }
+        let key = match self.declared_key(path).await {
+            Some(k) => k,
+            None => KeyExpr::try_from(self.key(path, SUFFIX_VAL))?,
+        };
         let mut put = self
             .0
             .session
-            .put(self.key(path, SUFFIX_VAL), payload)
+            .put(key, payload)
             .priority(Priority::Data)
             .congestion_control(CongestionControl::Drop);
         // TODO(zenoh-unstable): Reliability per `cfg.qos` (default BestEffort).
@@ -994,6 +1012,46 @@ impl LinkCtx {
         Metrics::inc(&self.0.metrics.samples_out);
         self.after_val_put(path, removals).await;
         Ok(())
+    }
+
+    fn keys(&self) -> Option<std::sync::MutexGuard<'_, Keys>> {
+        let keys = self.0.keys.as_ref()?;
+        Some(keys.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// The declared key of `path`'s `~val` when its folder is busy ([`crate::keys`]); this put
+    /// may be the one that declares it.
+    async fn declared_key(&self, path: &str) -> Option<KeyExpr<'static>> {
+        let children = |f: &str| self.tree().get(f).map_or(0, |n| n.children.len());
+        let put = self.keys()?.for_put(path, Instant::now(), children);
+        match put {
+            PutKey::Declared(k) => return Some(k),
+            PutKey::Text => return None,
+            PutKey::Declare => {}
+        }
+        let key = self
+            .0
+            .session
+            .declare_keyexpr(self.key(path, SUFFIX_VAL))
+            .await
+            .inspect_err(|e| debug!(%path, "the point's key is not declared: {e}"))
+            .ok();
+        // `close` and `remove_node` take the keys after they closed the link or took the node
+        // out of the tree: a key kept here while both still stand is seen by them
+        let old = {
+            let mut keys = self.keys()?;
+            let there = !self.is_closed() && self.has_node(path);
+            keys.declared(path, key.clone().filter(|_| there))
+        };
+        drop(old);
+        key
+    }
+
+    /// How many points have a declared key ([`crate::keys`]).
+    #[cfg(feature = "harness")]
+    #[doc(hidden)]
+    pub fn declared_keys(&self) -> usize {
+        self.keys().map_or(0, |k| k.len())
     }
 
     /// After a `~val` put of `path` made when `removals` removals were

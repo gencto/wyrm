@@ -109,8 +109,8 @@ systemd-run --unit wyrm-max --collect -p ExecStopPost='/bin/systemctl start wyrm
 ```
 
 It stops broker `pi`, runs a broker of its own per case (site `max`, data removed afterwards)
-and starts `pi` again. Cases: `mock-10k`, `mock-20k`, `mock-50k`, `mock-wide`, one per link,
-`a+b` for links together, `all`. The columns are explained in the script; the figures of
+and starts `pi` again. Cases: `mock-1k`, `mock-10k`, `mock-20k`, `mock-50k`, `mock-wide`, one per link,
+`a+b` for links together, `+dql` for a DQL query beside them, `all`. The columns are explained in the script; the figures of
 2026-12-28 are in `docs/backlog.md` §14.
 
 Broker `pi` itself holds the largest point sets of seven links beside its 41 links (connections

@@ -571,6 +571,7 @@ async fn serve(
     }
     let cfg = parse(&hello.params)?;
     let mut lcfg = LinkConfig::new(env.site.clone(), env.link.clone());
+    lcfg.declare_busy = false;
     lcfg.admin_keys = hello.admin_keys;
     lcfg.limited_keys = hello.limited_keys;
     lcfg.grants = hello.grants;
