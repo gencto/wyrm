@@ -410,13 +410,14 @@ pub struct Brought {
 /// This is the fetch that no person asked for. The index is read with its signature
 /// (`<index>.sig`, by one of `keys`: the release keys of this build and `updates.keys`), and
 /// each package must have the SHA-256 the index names. An index older than one this host has
-/// read is not taken (`data_dir/links.seen`).
+/// read is not taken (`data_dir/links.seen`). `came` hears of each package as it comes.
 pub async fn bring(
     index: &str,
     keys: &[VerifyingKey],
     needs: &Needs,
     data_dir: &Path,
     within: Duration,
+    mut came: impl FnMut(),
 ) -> Result<Brought, BringError> {
     let until = tokio::time::Instant::now() + within;
     let mut out = Brought::default();
@@ -449,6 +450,7 @@ pub async fn bring(
                 match r {
                     Ok(()) => {
                         out.came.insert(name);
+                        came();
                     }
                     Err(e) => {
                         out.failed.insert(name, e);
@@ -663,13 +665,14 @@ impl Control {
         }
     }
 
-    /// The packages of the broker's own apps ([`ControlConfig::package_apps`]), from files.
-    fn install_apps(&self) -> Settled {
+    /// The packages of the broker's own apps ([`ControlConfig::package_apps`]), from files. At
+    /// a start (`follows`) the file here is the version; while the broker runs one that is
+    /// installed stays, as the files beside the binary may be those of the next version.
+    fn install_apps(&self, follows: bool) -> Settled {
         let files = self.package_files();
         let mut out = Settled::default();
         for app in &self.cfg.package_apps {
-            // the app is the broker's: the file beside this binary is its version
-            out.add(app, &self.install_file(&files, app, least_of(app), true));
+            out.add(app, &self.install_file(&files, app, least_of(app), follows));
         }
         out
     }
@@ -701,7 +704,7 @@ impl Control {
     /// links of the file as they run. A package that does not install is logged: its links
     /// fail, the broker starts.
     pub fn provide_packages(&self, config: Vec<ConfigLink>) -> Vec<ConfigLink> {
-        self.install_apps();
+        self.install_apps(true);
         self.install_needed(&self.package_files(), &config);
         self.move_links();
         config.into_iter().map(|l| self.on_package(l)).collect()
@@ -939,25 +942,31 @@ impl Control {
         self.fetch_tries.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// The packages that have a file here, installed, and the links on them.
+    /// The packages that have a file here, installed, and the links on them. A rebuild of the
+    /// router waits for it.
     async fn settle(self: &Arc<Self>) -> Settled {
         let ctl = Arc::clone(self);
-        tokio::task::spawn_blocking(move || ctl.install_apps().and(ctl.move_links()))
-            .await
-            .unwrap_or_else(|e| {
-                warn!("packages not installed: {e}");
-                Settled {
-                    changed: false,
-                    failed: true,
-                }
-            })
+        let failed = Settled {
+            changed: false,
+            failed: true,
+        };
+        tokio::task::spawn_blocking(move || match ctl.busy() {
+            Ok(_busy) => ctl.install_apps(false).and(ctl.move_links()),
+            // the next router goes on
+            Err(_) => failed,
+        })
+        .await
+        .unwrap_or_else(|e| {
+            warn!("packages not installed: {e}");
+            failed
+        })
     }
 }
 
-/// Fetches the packages the links and the broker's own apps miss from
-/// [`ControlConfig::missing_from`] and moves the links onto them; the router is built again
-/// for those that moved, and for the apps. One that is not to be
-/// had is tried again, ever more seldom. Ends when nothing is missing.
+/// Installs the packages that have a file here and moves the links onto them, fetches those
+/// the links and the broker's own apps miss from [`ControlConfig::missing_from`], each
+/// installed as it comes, and has the router built again for them. What is not to be had or
+/// was not installed is tried again, ever more seldom. Ends when nothing is missing.
 pub(super) async fn bring_missing(ctl: Arc<Control>) {
     let asked = Arc::clone(&ctl);
     bring_and(ctl, move || {
@@ -968,12 +977,17 @@ pub(super) async fn bring_missing(ctl: Arc<Control>) {
 
 /// [`bring_missing`], with `reload` to ask for the rebuild.
 async fn bring_and(ctl: Arc<Control>, reload: impl Fn()) {
-    let Some(index) = ctl.cfg.missing_from.clone() else {
-        return;
-    };
     loop {
-        let needs = ctl.missing_now().await;
-        if needs.is_empty() {
+        // also what a task before this one fetched, or an install that failed
+        let settled = ctl.settle().await;
+        if settled.changed {
+            reload();
+        }
+        let from = match &ctl.cfg.missing_from {
+            Some(index) => Some((index, ctl.missing_now().await)).filter(|(_, n)| !n.is_empty()),
+            None => None,
+        };
+        if from.is_none() && !settled.failed {
             *ctl.tries() = Tries::default();
             return;
         }
@@ -981,9 +995,8 @@ async fn bring_and(ctl: Arc<Control>, reload: impl Fn()) {
         if let Some(at) = next {
             tokio::time::sleep_until(at).await;
         }
-        let came = fetch_round(&ctl, &index, &needs).await;
-        if came && ctl.settle().await.changed {
-            reload();
+        if let Some((index, needs)) = from {
+            fetch_round(&ctl, index, &needs, &reload).await;
         }
         let mut tries = ctl.tries();
         tries.failures = tries.failures.saturating_add(1);
@@ -992,29 +1005,55 @@ async fn bring_and(ctl: Arc<Control>, reload: impl Fn()) {
     }
 }
 
-/// One round of fetches of `needs`; `true` when something came. The first round in vain says
-/// why.
-async fn fetch_round(ctl: &Control, index: &str, needs: &Needs) -> bool {
+/// The rebuild for a package waits this long for the next ones: it cuts off the fetches that
+/// still run (they go on where they were).
+const GATHER: Duration = Duration::from_secs(10);
+
+/// One round of fetches of `needs`, each package installed as it comes. The first round in
+/// vain says why.
+async fn fetch_round(ctl: &Arc<Control>, index: &str, needs: &Needs, reload: &impl Fn()) {
     let dir = &ctl.cfg.data_dir;
     let first = ctl.tries().failures == 0;
-    match bring(index, &ctl.cfg.updates.keys, needs, dir, FETCH_ROUND).await {
-        Ok(b) => {
-            for (package, e) in &b.failed {
-                if first {
-                    warn!(package, "{e}; trying again");
+    let (tx, mut came) = mpsc::unbounded_channel();
+    let tell = move || {
+        // the receiver lives as long as the fetch
+        if tx.send(()).is_err() {
+            debug!("a package came after its round");
+        }
+    };
+    let keys = &ctl.cfg.updates.keys;
+    let mut fetch = std::pin::pin!(bring(index, keys, needs, dir, FETCH_ROUND, tell));
+    let mut due: Option<tokio::time::Instant> = None;
+    let brought = loop {
+        let at = due.unwrap_or_else(tokio::time::Instant::now);
+        tokio::select! {
+            r = &mut fetch => break r,
+            Some(()) = came.recv() => {
+                if ctl.settle().await.changed {
+                    due.get_or_insert_with(|| tokio::time::Instant::now() + GATHER);
                 }
             }
-            !b.came.is_empty()
-        }
-        Err(e) => {
-            if first {
-                warn!(
-                    "{e}; trying again. Or {} and start the broker again",
-                    by_hand(needs, dir)
-                );
+            () = tokio::time::sleep_until(at), if due.is_some() => {
+                due = None;
+                reload();
             }
-            false
         }
+    };
+    // what came with the end of the round
+    if ctl.settle().await.changed || due.is_some() {
+        reload();
+    }
+    match brought {
+        Ok(b) => {
+            for (package, e) in b.failed.iter().filter(|_| first) {
+                warn!(package, "{e}; trying again");
+            }
+        }
+        Err(e) if first => warn!(
+            "{e}; trying again. Or {} and start the broker again",
+            by_hand(needs, dir)
+        ),
+        Err(_) => {}
     }
 }
 
@@ -1353,6 +1392,7 @@ mod tests {
         let hits = Arc::new(Mutex::new(Vec::new()));
         let seen = hits.clone();
         tokio::spawn(async move {
+            let mut held = Vec::new();
             while let Ok((mut c, _)) = l.accept().await {
                 let mut head = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
@@ -1360,6 +1400,11 @@ mod tests {
                 }
                 let head = String::from_utf8(head).unwrap();
                 let path = head.split(' ').nth(1).unwrap();
+                if path == "/never.zip" {
+                    // held open without an answer
+                    held.push(c);
+                    continue;
+                }
                 seen.lock().unwrap().push(path.to_owned());
                 let (status, body) = files
                     .iter()
@@ -1469,7 +1514,15 @@ mod tests {
         let dir = &ctl.cfg.data_dir;
         let keys = [signer(1).verifying_key()];
         let ask = async |file: &str| {
-            let r = bring(&format!("{base}/{file}"), &keys, &of("modbus"), dir, WITHIN).await;
+            let r = bring(
+                &format!("{base}/{file}"),
+                &keys,
+                &of("modbus"),
+                dir,
+                WITHIN,
+                || {},
+            )
+            .await;
             wyrm_core::files::discard_dir(&dir.join(PACKAGE_FILES));
             r.map(|b| b.came.len())
         };
@@ -1517,7 +1570,9 @@ mod tests {
         let dir = ctl.cfg.data_dir.clone();
         let keys = &ctl.cfg.updates.keys;
         let ask = async |url: &str, package| {
-            let mut b = bring(url, keys, &of(package), &dir, WITHIN).await.unwrap();
+            let mut b = bring(url, keys, &of(package), &dir, WITHIN, || {})
+                .await
+                .unwrap();
             assert!(b.came.is_empty(), "{b:?}");
             b.failed.remove(package).unwrap()
         };
@@ -1609,6 +1664,95 @@ mod tests {
         }
     }
 
+    /// A package is installed and its link moved while another one still comes.
+    #[tokio::test]
+    async fn a_package_is_installed_as_it_comes() {
+        let zip = package("modbus", least_of("modbus").unwrap());
+        let mut list: serde_json::Value =
+            serde_json::from_slice(&index(&wyrm_core::hex::sha256_hex(&zip))).unwrap();
+        let mut slow = list[0].clone();
+        slow["name"] = "snmp".into();
+        slow["version"] = least_of("snmp").into();
+        slow["assets"][packages::platform()]["url"] = "never.zip".into();
+        list.as_array_mut().unwrap().push(slow);
+        let list = list.to_string().into_bytes();
+        let base = served(vec![
+            ("/i.json.sig", signed(&list, 1)),
+            ("/i.json", list),
+            ("/m.zip", zip),
+        ])
+        .await;
+        let ctl = control_tweaked("provide-each", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+            c.missing_from = Some(format!("{base}/i.json"));
+            c.updates.keys = vec![signer(1).verifying_key()];
+        });
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        ctl.apply(Op::Install(stored("k", "snmp"))).unwrap();
+        let task = tokio::spawn(bring_and(ctl.clone(), || {}));
+        // sooner than a fetch without an answer is given up
+        moves(&ctl, "plc", IDLE / 2).await;
+        assert_eq!(ctl.registry().links["k"].driver, "snmp");
+        assert_eq!(ctl.tries().failures, 0, "the round goes on");
+        task.abort();
+    }
+
+    /// A file that is here is installed at the start of the task, without a repository, and an
+    /// install that failed is tried again.
+    #[tokio::test]
+    async fn a_file_that_is_here_is_installed_and_tried_again() {
+        let ctl = control_tweaked("provide-again", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        let v = least_of("modbus").unwrap();
+        put(&ctl, &format!("modbus-{v}.zip"), &package("modbus", v));
+        // a file where the packages go: nothing can be installed
+        let root = ctl.packages_root();
+        wyrm_core::files::discard_dir(&root);
+        std::fs::write(&root, b"").unwrap();
+        let reloads = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let r = reloads.clone();
+        let task = tokio::spawn(bring_and(ctl.clone(), move || {
+            r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        let until = std::time::Instant::now() + WITHIN;
+        while ctl.tries().failures == 0 {
+            assert!(std::time::Instant::now() < until, "no try");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(ctl.registry().links["plc"].driver, "modbus");
+        std::fs::remove_file(&root).unwrap();
+        moves(&ctl, "plc", WITHIN).await;
+        // and then it ends
+        tokio::time::timeout(WITHIN, task).await.unwrap().unwrap();
+        assert_eq!(reloads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(ctl.tries().failures, 0);
+    }
+
+    /// While the broker runs, a newer file of its app is not taken: it is for the next start.
+    #[tokio::test]
+    async fn an_app_does_not_change_while_the_broker_runs() {
+        let ctl = control_tweaked("provide-running", |c| c.package_apps = vec!["scheduler"]);
+        let has = || ctl.registry().packages["scheduler"].version.clone();
+        put(&ctl, "scheduler.zip", &package("scheduler", "1.0.0"));
+        assert!(ctl.settle().await.changed);
+        put(&ctl, "scheduler.zip", &package("scheduler", "1.1.0"));
+        assert_eq!(ctl.settle().await, Settled::default());
+        assert_eq!(has(), "1.0.0");
+        ctl.provide_packages(Vec::new());
+        assert_eq!(has(), "1.1.0");
+    }
+
+    /// Waits until the link `id` is on its package.
+    async fn moves(ctl: &Control, id: &str, within: Duration) {
+        let until = std::time::Instant::now() + within;
+        while !ctl.registry().links[id].driver.starts_with("pkg:") {
+            assert!(std::time::Instant::now() < until, "{id} did not move");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// The index is read with its signature: by a key that is pinned, over these bytes, as a
     /// links index. Nothing is fetched otherwise.
     #[tokio::test]
@@ -1632,7 +1776,15 @@ mod tests {
         let dir = &ctl.cfg.data_dir;
         let keys = [signer(1).verifying_key()];
         let ask = async |file: &str, keys: &[VerifyingKey]| {
-            bring(&format!("{base}/{file}"), keys, &of("modbus"), dir, WITHIN).await
+            bring(
+                &format!("{base}/{file}"),
+                keys,
+                &of("modbus"),
+                dir,
+                WITHIN,
+                || {},
+            )
+            .await
         };
         let none = ask("none.json", &keys).await;
         assert!(matches!(none, Err(BringError::NoSignature(_))), "{none:?}");
@@ -1732,7 +1884,7 @@ mod tests {
         let keys = [signer(1).verifying_key()];
         let mut needs = of("modbus");
         needs.extend(of("snmp"));
-        let cut = bring(&url, &keys, &needs, dir, Duration::from_secs(2))
+        let cut = bring(&url, &keys, &needs, dir, Duration::from_secs(2), || {})
             .await
             .unwrap();
         assert!(cut.came.is_empty(), "{cut:?}");
@@ -1744,7 +1896,9 @@ mod tests {
             .filter(|e| e.as_ref().unwrap().metadata().unwrap().len() > 0)
             .count();
         assert_eq!(kept, 2, "what came is kept");
-        let whole = bring(&url, &keys, &needs, dir, WITHIN).await.unwrap();
+        let whole = bring(&url, &keys, &needs, dir, WITHIN, || {})
+            .await
+            .unwrap();
         assert!(whole.came.iter().eq(names.iter()), "{whole:?}");
         for n in names {
             assert!(ctl.package_files().read(n, least_of(n)).is_some(), "{n}");

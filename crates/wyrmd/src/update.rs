@@ -328,7 +328,7 @@ pub async fn bring_packages(
     let why = match &index {
         None => "packages.repository is empty".to_owned(),
         Some(index) => {
-            match providers::bring(index, &keys, &still, &cfg.data_dir, within).await {
+            match providers::bring(index, &keys, &still, &cfg.data_dir, within, || {}).await {
                 Err(e) => e.to_string(),
                 Ok(b) => {
                     // asked again: what came counts when it is a file this version takes
