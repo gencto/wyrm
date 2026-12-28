@@ -95,6 +95,8 @@ ARG SIMS="modbus snmp mikrotik"
 ARG JOBS=2
 # One target directory for every platform: cargo keeps each target apart under it and shares
 # the build scripts and proc-macros of the host; `locked` runs one platform's build at a time.
+# LINKS and SIMS may be empty: `process` and `bin` are features of the links and the simulators, and
+# cargo refuses a feature that no chosen package has.
 # Features by their plain names: `wyrm-link-x/process` means the dev-dependency that a link has on
 # itself, and its binary is then refused.
 # hadolint ignore=SC1091,SC2086
@@ -104,13 +106,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     . /etc/wyrm-build; \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
       -p wyrmd --bin wyrmd --no-default-features --features release; \
-    pkgs="-p wyr -p wyrm-link-agent"; bins="--bin wyr --bin wyrm-agent"; \
-    for l in $LINKS; do pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; done; \
+    pkgs="-p wyr -p wyrm-link-agent"; bins="--bin wyr --bin wyrm-agent"; feats=cli; \
+    for l in $LINKS; do pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; feats=cli,process; done; \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
-      $pkgs $bins --features cli,process; \
+      $pkgs $bins --features "$feats"; \
     pkgs=""; bins=""; \
     for s in $SIMS; do pkgs="$pkgs -p wyrm-link-$s"; bins="$bins --bin wyrm-$s-sim"; done; \
-    CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
+    [ -z "$pkgs" ] || CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
       $pkgs $bins --features bin; \
     o="/target/$TRIPLE/release"; \
     mkdir -p /out; \
