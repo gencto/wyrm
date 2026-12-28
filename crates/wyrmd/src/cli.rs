@@ -265,6 +265,9 @@ pub fn main(test: Option<crate::update::TestBuild>) -> Result<ExitCode, Error> {
     // Text on stdout as before, plus the ring and level behind sys/get_log
     // and sys/log_level.
     wyrm_admin::logs::install();
+    if !wyrm_malloc::return_large_buffers() {
+        tracing::debug!("the allocator keeps large buffers");
+    }
     if matches!(args.cmd, Some(Cmd::Link { .. })) {
         // Before the runtime: no_new_privs reaches only threads created
         // after it (wyrm_link_sdk::limits).

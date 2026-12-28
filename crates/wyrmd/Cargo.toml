@@ -76,6 +76,7 @@ required-features = ["test-next"]
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk = { workspace = true, features = ["advanced", "process"] }
 wyrm-admin.workspace = true
+wyrm-malloc.workspace = true
 wyrm-state.workspace = true
 wyrm-flow.workspace = true
 wyrm-storage.workspace = true
