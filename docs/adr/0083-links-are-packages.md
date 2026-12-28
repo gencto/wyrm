@@ -112,7 +112,9 @@ is installed already does not count, and neither does an older file or an
 older entry of a repository: the link would lose what the driver of the broker
 before could do. The newer file then replaces the installed package, also for
 the links that run from it already. The directory of the version it replaced
-stays, since an update of the broker back may name it again.
+stays, since an update of the broker back may name it again. As with an update
+by a person, each link gets a restore point first, the kept version says whether
+the store format changes, and a process that runs is started again.
 
 A link that is on its package keeps the version it has, whatever the manifest
 says: an operator who went back to an older package is not overruled at the
@@ -129,6 +131,17 @@ are as before. For the third the broker reads the index with its signature:
 its own (`wyrm-links-index-v1`). Without a valid signature it fetches nothing by
 itself, and the log, `sys/not_running` and `wyrmd check` name the
 package files to put into `data_dir/package-files`.
+
+Every package is installed, and its links moved, as it comes: at the start of
+each router for the files that are there, then with each download. The router is
+built again for what changed, at most every ten seconds while a round runs. A
+package that this broker cannot run (`min_broker`, `wyrm_link`) is not
+downloaded. A try that failed is repeated after 5 s, and ever later up to 5 min;
+a rebuild of the router does not start that again. A zip is removed from
+`package-files` once its package is installed from it.
+
+A backup that names a driver which was built in (`modbus`) is restored onto the
+package of that driver, as a new link is.
 
 The links release signs its index in the environment `wyrmd-release`
 (`packaging/links/release-workflow.yml`). Until a signed index is published, an
@@ -174,7 +187,10 @@ be signed for that tag, and does not sign when a newer tag is there. Two
 variables of the environment `wyrmd-release` are the owner's:
 `LINKS_INDEX_FIRST` is the one tag that may start the sequence (`none`
 otherwise), and `LINKS_INDEX_MIN_SEQUENCE` is a number the next sequence must
-be above. The job ends when one it needs is empty.
+be above. The job ends when one it needs is empty. An index that has a package
+no more is signed only when `--drop` names it. A tag whose build failed has no
+signed index: `LINKS_INDEX_AFTER` names the older tag to go on from, and the job
+ends when a tag that is passed over has one.
 
 **One key for both.** The links index is signed by the release key, not by a
 key of its own. Both are signed in the same environment by the same reviewer,
@@ -200,6 +216,9 @@ of a container has neither the check nor the trial: the guides ask for a backup
 and for the packages first. The start does not hold back the links that have
 their packages until every package is here: one missing file would then stop
 all of them.
+
+**Not done here.** An expiry of the signed statement, and the port race of the
+loopback listener (its port is looked for before the router opens it).
 
 *If wrong:* a link goes back into the release by one name in the feature
 `release`; a link that has moved stays on its package and works with either
