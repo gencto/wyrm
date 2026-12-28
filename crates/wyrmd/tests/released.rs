@@ -97,6 +97,62 @@ fn a_check_of_a_released_broker_names_what_is_missing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The backup of a link with a driver that was built in is restored onto the package of that
+/// driver, as a new link and over the link it was made of.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_with_a_built_in_driver_is_restored_onto_its_package() {
+    let dir = temp_dir("released-restore");
+    let fields = format!(
+        r#"{NO_APPS} packages: {{ repository: "" }}, links: {{ plc: {{ driver: "modbus" }} }},"#
+    );
+    // no package yet: the stored driver is `modbus`, as an older broker wrote it
+    let env = Env::start_in(&dir, &fields).await;
+    let c = env.client().await;
+    let links = format!("wy/{SITE}/sys/links");
+    let made = c
+        .invoke_one(&format!("{links}/plc"), "backup", args_map(&[]))
+        .await
+        .unwrap();
+    let id = backup_id(made);
+    backup_done(&env, &id).await;
+    let file = download_backup(&c, &id, 16 << 20).await;
+    let restore = async |c: &wyrm_client::WyrmClient| {
+        let args = args_map(&[("file", Value::Bytes(file.clone())), ("id", "copy".into())]);
+        install_outcome(c.invoke_one(&links, "install_backup", args).await.unwrap())
+    };
+    let (ok, said) = restore(&c).await;
+    assert!(
+        !ok && said.contains("runs from the package modbus"),
+        "{said}"
+    );
+    drop(c);
+    env.stop().await;
+
+    let least = &wyrm_admin::official::embedded()
+        .by_driver("modbus")
+        .unwrap()
+        .version;
+    let files = dir.join("package-files");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(
+        files.join("modbus.zip"),
+        driver_package("modbus", least, "", "modbus"),
+    )
+    .unwrap();
+    let env = Env::start_in(&dir, &fields).await;
+    let c = slow_client(&env).await;
+    for what in ["installed", "replaced"] {
+        let (ok, said) = restore(&c).await;
+        assert!(ok && said.contains(&format!("link copy {what}")), "{said}");
+        let def = env.ctl.registry().links["copy"].clone();
+        assert_eq!(
+            (def.driver.as_str(), def.mode.name()),
+            ("pkg:modbus", "process")
+        );
+    }
+    env.stop().await;
+}
+
 /// Answers each GET of `files` (path, body) on loopback, 404 for the rest; its base URL.
 fn served(files: Vec<(&'static str, Vec<u8>)>) -> String {
     use std::io::{BufRead as _, Write as _};

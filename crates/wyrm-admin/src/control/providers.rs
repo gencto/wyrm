@@ -990,6 +990,23 @@ impl Control {
         Ok(true)
     }
 
+    /// The link `def` of a backup as it runs here: on the package of its driver where this
+    /// build does not have it, in the mode of that package.
+    pub(super) fn onto_package(&self, def: &mut LinkDef) -> Result<(), LinkError> {
+        if def.mode == Mode::External {
+            return Ok(());
+        }
+        let Some(p) = package_of(&self.host.drivers(), &def.driver) else {
+            return Ok(());
+        };
+        self.require_package(&def.driver)?;
+        if let Some(mode) = self.package_mode(p, None) {
+            def.driver = format!("{}{p}", packages::DRIVER_PREFIX);
+            def.mode = mode;
+        }
+        Ok(())
+    }
+
     /// A link of `wyrmd.json5` as it runs: on the installed package of its driver, or as it
     /// is written.
     fn on_package(&self, l: ConfigLink) -> ConfigLink {
@@ -1439,7 +1456,13 @@ mod tests {
     /// whether the store format changes; a process that runs is started again on the new one.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_replaced_version_has_restore_points() {
-        let ctl = control_tweaked("provide-points", |c| {
+        replaced_version("provide-points", 1).await;
+        replaced_version("provide-points-state", 2).await;
+    }
+
+    /// A version that writes store format `state` replaces one that writes 1.
+    async fn replaced_version(name: &str, state: u32) {
+        let ctl = control_tweaked(name, |c| {
             c.link_endpoint = Some("tls/127.0.0.1:1".into());
         });
         let least = least_of("modbus").unwrap();
@@ -1474,13 +1497,13 @@ mod tests {
         };
         runs("0.0.1\n").await;
         ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
-        put(&ctl, "modbus-1.zip", &zip(least, 2));
+        put(&ctl, "modbus-1.zip", &zip(least, state));
         assert!(ctl.settle().await.changed);
         let now = ctl.registry().packages["modbus"].clone();
         let previous = now.previous.unwrap();
         assert_eq!(
             (now.version.as_str(), previous.changes_state),
-            (least, true)
+            (least, state != 1)
         );
         assert_eq!(previous.points.len(), 1);
         assert_eq!(previous.points[0].0, "old");
