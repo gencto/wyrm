@@ -1066,8 +1066,11 @@ host), `process` (one package per host of `hosts`: `linux-aarch64`,
 built with `wyr repo build --zig`, which runs `cargo zigbuild`). It holds no URLs and no hashes: CI adds
 them when it publishes.
 
-**Use it on a broker.** It is off by default: a broker fetches nothing
-until you set the repository.
+**Use it on a broker.** A released broker reads the official index without a
+setting, since its links are packages (ADR 0083): at its start and then every
+hour, or after 5 s to 5 min when a read failed. A development build with links
+of its own reads it only when it is set, or when a link that is here lacks its
+package. `repository: ""` turns every fetch off.
 
 ```json5
 packages: { repository: "official" },
@@ -1116,17 +1119,29 @@ version, kind, protocol or host, and a form or host with no zip
 
 **Release.** Push a tag `links-v<anything>`. The workflow
 `packaging/links/release-workflow.yml` (copied to
-`.github/workflows/links-release.yml`) builds every form on GitHub runners,
-publishes the zips, `links-index.json`, `official.json` and `SHA256SUMS` as
-release `<tag>`, and replaces the one asset of release `links-index`. The
+`.github/workflows/`) builds every form on GitHub runners, signs the index in
+the environment `wyrmd-release` (`packaging/wyrmd/README.md`, "Links first"),
+publishes the zips, `links-index.json`, `links-index.json.sig`,
+`official.json` and `SHA256SUMS` as release `<tag>`, and replaces the two
+assets of release `links-index`. The
 index of a release names the files of that release, so a broker that read
 the index just before the next release still installs matching files.
 
 **Trust.** The index is fetched over HTTPS from github.com and every zip is
-checked against its SHA-256. The broker checks no signature: whoever can
-write release assets of the repository can change what brokers install. The
-install still shows the network and grants a package asks for before it runs
-anything (§13).
+checked against its SHA-256. An install that a person starts (*from
+Repository*) checks no signature; it shows the network and grants a package
+asks for before it runs anything (§13).
+
+A broker also fetches packages by itself: for a link or an app whose driver
+its build does not carry, at a start or in the check before an update (ADR
+0083). For that it reads the index with its signature: `<index>.sig`, Ed25519
+over `wyrm-links-index-v1\n` and the bytes of the index, by a release key built
+into the broker or one of `updates.keys`. It takes the version that the
+manifest of the broker names, or a newer one. Without a valid signature it
+fetches nothing by itself, and the log and `wyrmd check --state` name the files
+to put into `data_dir/package-files`. An index of your own is signed with
+`WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index index.json`, and the
+public key goes into `updates.keys` of each broker.
 
 **Provenance.** Since the release after `links-v2026.11.12`, the workflow
 attests every zip and `links-index.json` (GitHub build provenance, SLSA): the
@@ -1156,7 +1171,8 @@ link root with `attr.check`, and clients ask only links that have it. A WASM com
 - **Who can install:** users with `config` on `wy/<site>/sys/**`. Each
   install and removal is in the audit journal (`sys/audit`) with the user,
   the package SHA-256 and the source.
-- **No signing** (owner decision, as in DSA). A process package is code that
+- **No signing of packages** (owner decision, as in DSA). What the broker
+  fetches by itself comes from a signed index (§12a, Trust). A process package is code that
   runs on the broker host as the broker's user, limited by rlimits, its own
   data directory and the ACL of its own branch and its grants. Install only
   packages you trust, and read the grants an install lists.

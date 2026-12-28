@@ -1465,6 +1465,42 @@ async fn external_mode_reports_only() {
 /// The release tooling (`wyrmd release …`) makes what a broker reads, and
 /// signs nothing it did not check: `release index` adds to the published
 /// index only when that index, every entry of it and the new release
+/// `release sign --links-index` and `release verify --links-index`: the index of a links
+/// release has a signature of its own kind, beside it.
+#[test]
+fn a_links_index_is_signed_and_checked() {
+    let d = temp_dir("links-index");
+    let public = hex::encode(release_key().verifying_key().to_bytes());
+    let file = d.join("links-index.json");
+    std::fs::write(&file, "[]").unwrap();
+    let tool = |args: &[&str]| {
+        let out = Command::new(this_bin())
+            .arg("release")
+            .args(args)
+            .arg(&file)
+            .env_clear()
+            .env("WYRMD_RELEASE_KEY", hex::encode(RELEASE_SEED))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned()
+            + String::from_utf8_lossy(&out.stdout).as_ref();
+        (out.status.success(), said)
+    };
+    let verify = ["verify", "--links-index", "--key", public.as_str()];
+    assert!(!tool(&verify).0, "no signature yet");
+    let (ok, said) = tool(&["sign", "--links-index"]);
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&verify);
+    assert!(ok && said.contains("ok: 0 packages"), "{said}");
+    // it is no signature of a releases index, and one of those is none of this
+    assert!(!tool(&["verify", "--index", "--key", &public]).0);
+    assert!(tool(&["sign", "--index"]).0);
+    assert!(!tool(&verify).0);
+    // what is no links index is not signed as one
+    std::fs::write(&file, "{}").unwrap();
+    assert!(!tool(&["sign", "--links-index"]).0);
+}
+
 /// verify, and when it holds every release that exists.
 #[test]
 fn release_index_refuses_what_does_not_verify() {

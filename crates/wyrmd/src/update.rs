@@ -302,20 +302,18 @@ pub async fn bring_packages(cfg: &Config, dir: &Path) -> Result<(), Error> {
         return Ok(());
     }
     let index = cfg.packages.missing_from();
+    let keys = release::pinned_keys(&cfg.updates.keys).map_err(said)?;
     let brought = match &index {
-        Some(index) => providers::bring(index, &missing, &cfg.data_dir)
+        Some(index) => providers::bring(index, &keys, &missing, &cfg.data_dir)
             .await
             .map_err(|e| e.to_string()),
         None => Err("packages.repository is empty".to_owned()),
     };
     brought.map_err(|e| {
-        // the version that runs shows the end of this text: the files come last
-        let files: Vec<String> = missing.keys().map(|p| providers::file_of(p)).collect();
         format!(
             "this version runs links from packages. Some are missing and were not fetched: {e}. \
-             Put these files, or newer ones, into {} and update again: {}",
-            cfg.data_dir.join(providers::PACKAGE_FILES).display(),
-            files.join(", "),
+             To update, {}",
+            providers::by_hand(&missing, &cfg.data_dir)
         )
         .into()
     })
@@ -870,12 +868,15 @@ pub enum ReleaseCmd {
         #[arg(long)]
         key: Vec<String>,
     },
-    /// Sign FILE (a release document, or an index with --index) with the
+    /// Sign FILE (a release document, an index with --index, or the
+    /// links-index.json of a links release with --links-index) with the
     /// seed in WYRMD_RELEASE_KEY; writes FILE.sig.
     Sign {
         file: PathBuf,
         #[arg(long)]
         index: bool,
+        #[arg(long, conflicts_with = "index")]
+        links_index: bool,
     },
     /// Check FILE against FILE.sig with the keys built into this binary and
     /// the ones given; with --channel, FILE is a channel file (it holds its
@@ -884,6 +885,8 @@ pub enum ReleaseCmd {
         file: PathBuf,
         #[arg(long)]
         index: bool,
+        #[arg(long, conflicts_with_all = ["index", "channel"])]
+        links_index: bool,
         #[arg(long)]
         channel: bool,
         #[arg(long)]
@@ -1013,15 +1016,26 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
                 checked.releases.len()
             );
         }
-        ReleaseCmd::Sign { file, index } => {
-            let (out, public) = sign_file(&file, index)?;
+        ReleaseCmd::Sign {
+            file,
+            index,
+            links_index,
+        } => {
+            let (out, public) = sign_file(&file, Signs::of(index, links_index))?;
             println!("{} (public key {public})", out.display());
         }
+        ReleaseCmd::Verify {
+            file,
+            links_index: true,
+            key,
+            ..
+        } => println!("{}", verify_links_index(&file, &key)?),
         ReleaseCmd::Verify {
             file,
             index,
             channel,
             key,
+            ..
         } => println!("{}", verify_file(&file, index, channel, &key)?),
     }
     Ok(())
@@ -1164,9 +1178,27 @@ fn index_to_add_to(
     })
 }
 
+/// What `release sign` signs: each kind of document has a signature of its own.
+#[derive(Clone, Copy)]
+enum Signs {
+    Release,
+    Index,
+    LinksIndex,
+}
+
+impl Signs {
+    fn of(index: bool, links_index: bool) -> Self {
+        match (index, links_index) {
+            (_, true) => Self::LinksIndex,
+            (true, false) => Self::Index,
+            (false, false) => Self::Release,
+        }
+    }
+}
+
 /// `release sign`: `file` signed with the seed in [`RELEASE_KEY_ENV`] into `file.sig`. The
 /// signature's path and the public key, in hex.
-fn sign_file(file: &Path, index: bool) -> Result<(PathBuf, String), Error> {
+fn sign_file(file: &Path, what: Signs) -> Result<(PathBuf, String), Error> {
     use ed25519_dalek::SigningKey;
     let seed = zeroize::Zeroizing::new(
         std::env::var(RELEASE_KEY_ENV).map_err(|_| format!("{RELEASE_KEY_ENV} is not set"))?,
@@ -1179,15 +1211,34 @@ fn sign_file(file: &Path, index: bool) -> Result<(PathBuf, String), Error> {
     );
     let key = SigningKey::from_bytes(&raw);
     let bytes = read(file)?;
-    let sig = if index {
-        release::sign_index(&bytes, &key)
-    } else {
-        release::sign_release(&bytes, &key)
+    let sig = match what {
+        Signs::Release => release::sign_release(&bytes, &key),
+        Signs::Index => release::sign_index(&bytes, &key),
+        Signs::LinksIndex => {
+            links_in(file, &bytes)?;
+            release::sign_links_index(&bytes, &key)
+        }
     };
     let out = sig_path(file);
     std::fs::write(&out, format!("{sig}\n"))?;
     let public = hex::encode(key.verifying_key().to_bytes());
     Ok((out, public))
+}
+
+/// How many packages the links index `bytes` of `file` names.
+fn links_in(file: &Path, bytes: &[u8]) -> Result<usize, Error> {
+    let list =
+        wyrm_admin::packages::parse_index(bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(list.len())
+}
+
+/// `release verify --links-index`: the index of a links release with its signature.
+fn verify_links_index(file: &Path, key: &[String]) -> Result<String, Error> {
+    let keys = release::pinned_keys(key).map_err(said)?;
+    let bytes = read(file)?;
+    let sig = String::from_utf8(read(&sig_path(file))?).map_err(|_| "signature: not text")?;
+    release::check_links_index(&bytes, &sig, &keys).map_err(said)?;
+    Ok(format!("ok: {} packages", links_in(file, &bytes)?))
 }
 
 /// `release verify`: what `file` (a release, an index or a channel file) holds, once it

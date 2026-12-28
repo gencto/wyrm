@@ -43,8 +43,8 @@ is installed.
 
 A package that is nowhere stops only its links. The log names the package and
 where its file goes, and the broker fetches it from the repository in the
-background (SHA-256 of the index), then moves the link and builds the router
-again.
+background (an index with its signature, "Amended 2026-12-28"), then moves the
+link and builds the router again.
 
 ### 2. An update asks before it switches
 
@@ -118,6 +118,22 @@ A link that is on its package keeps the version it has, whatever the manifest
 says: an operator who went back to an older package is not overruled at the
 next start. Of several files of one package the newest is taken, by the
 numbers of the version in its manifest.
+
+### What the broker fetches by itself
+
+A package can come in three ways: a person installs it, a person puts its file
+beside the binary or into `data_dir/package-files`, or the broker fetches it by
+itself (at a start, in the background, in `wyrmd check --state`). The first two
+are as before. For the third the broker reads the index with its signature:
+`<index>.sig`, by a key of `RELEASE_KEYS` or `updates.keys`, over a domain of
+its own (`wyrm-links-index-v1`). The key and the format of the signature are
+those of the broker's releases. Without a valid signature it fetches nothing by
+itself, and the log, `sys/update_hint` and `wyrmd check --state` name the
+package files to put into `data_dir/package-files`.
+
+The links release signs its index in the environment `wyrmd-release`
+(`packaging/links/release-workflow.yml`). Until a signed index is published, an
+update from 0.4.3 needs the package files in place.
 
 *If wrong:* a link goes back into the release by one name in the feature
 `release`; a link that has moved stays on its package and works with either

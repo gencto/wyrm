@@ -389,6 +389,21 @@ pub fn sign_index(bytes: &[u8], key: &SigningKey) -> String {
     hex::encode(key.sign(&signed_message(DOMAIN_INDEX, bytes)).to_bytes())
 }
 
+/// Sign the index of a links release (hex, one line).
+pub fn sign_links_index(bytes: &[u8], key: &SigningKey) -> String {
+    hex::encode(key.sign(&signed_message(DOMAIN_LINKS, bytes)).to_bytes())
+}
+
+/// The index of a links release (`links-index.json`, its bytes as they were read) is signed
+/// by one of `keys`. The caller parses these same bytes after it.
+pub fn check_links_index(
+    bytes: &[u8],
+    signature: &str,
+    keys: &[VerifyingKey],
+) -> Result<(), ReleaseError> {
+    verify(DOMAIN_LINKS, bytes, signature, keys)
+}
+
 /// A release document: the signature first, then its bounds.
 pub fn read_release(
     bytes: &[u8],

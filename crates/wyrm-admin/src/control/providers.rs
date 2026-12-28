@@ -12,10 +12,12 @@
 //!
 //! A package that is nowhere stops only its links: they say what is missing, and the
 //! repository brings it ([`bring_missing`]). An update of the broker
-//! asks before it switches versions ([`missing`], `wyrmd check --state`).
+//! asks before it switches versions ([`missing`], `wyrmd check --state`). Both read the index
+//! with its signature ([`bring`]).
 
 use super::*;
 use crate::packages::{PackageError, MAX_ZIP};
+use crate::release;
 use std::io::Read as _;
 use wyrm_link_sdk::package::{PackageForm, RepoEntry};
 
@@ -256,6 +258,11 @@ pub fn missing(
 pub enum BringError {
     #[error("repository index: {0}")]
     Index(String),
+    /// `<index>.sig` was not read.
+    #[error("repository index: its signature (.sig): {0}")]
+    NoSignature(#[source] crate::fetch::FetchError),
+    #[error("repository index: {0}")]
+    NotSigned(#[source] release::ReleaseError),
     #[error("package {0}: not in the repository")]
     NotListed(String),
     #[error("package {package}: the repository has {version}, {least} or newer is needed")]
@@ -300,16 +307,49 @@ async fn fetch_entry(index: &str, entry: &RepoEntry) -> Result<Vec<u8>, BringErr
     Ok(zip)
 }
 
+/// Where the signature of the index at `url` is: `.sig` after its path.
+fn sig_url(url: &str) -> String {
+    match url.split_once('?') {
+        Some((path, query)) => format!("{path}.sig?{query}"),
+        None => format!("{url}.sig"),
+    }
+}
+
+/// The index at `url`, signed by one of `keys` ([`release::check_links_index`]).
+async fn signed_index(url: &str, keys: &[VerifyingKey]) -> Result<Vec<RepoEntry>, BringError> {
+    let wait = Duration::from_secs(15);
+    let sig_at = sig_url(url);
+    let (bytes, sig) = tokio::join!(
+        crate::fetch::get(url, packages::MAX_INDEX, wait),
+        crate::fetch::get(&sig_at, MAX_SIGNATURE, wait),
+    );
+    let bytes = bytes.map_err(|e| BringError::Index(e.to_string()))?;
+    let sig = sig.map_err(BringError::NoSignature)?;
+    // what is no text holds no signature, and is refused as such
+    release::check_links_index(&bytes, &String::from_utf8_lossy(&sig), keys)
+        .map_err(BringError::NotSigned)?;
+    packages::parse_index(&bytes).map_err(|e| BringError::Index(e.to_string()))
+}
+
+/// Largest signature file: a few lines of 128 hex digits.
+const MAX_SIGNATURE: usize = 4096;
+
 /// Fetch the packages `needs` of the repository `index` into `data_dir/package-files`. One
 /// that is there already is not fetched again, so an attempt that was cut off goes on.
-pub async fn bring(index: &str, needs: &Needs, data_dir: &Path) -> Result<(), BringError> {
+///
+/// This is the fetch that no person asked for. The index is read with its signature
+/// (`<index>.sig`, by one of `keys`: the release keys of this build and `updates.keys`), and
+/// each package must have the SHA-256 the index names.
+pub async fn bring(
+    index: &str,
+    keys: &[VerifyingKey],
+    needs: &Needs,
+    data_dir: &Path,
+) -> Result<(), BringError> {
     if needs.is_empty() {
         return Ok(());
     }
-    let bytes = crate::fetch::get(index, packages::MAX_INDEX, Duration::from_secs(15))
-        .await
-        .map_err(|e| BringError::Index(e.to_string()))?;
-    let list = packages::parse_index(&bytes).map_err(|e| BringError::Index(e.to_string()))?;
+    let list = signed_index(index, keys).await?;
     let dir = data_dir.join(PACKAGE_FILES);
     let write = |path: &Path, source| BringError::Write {
         path: path.to_owned(),
@@ -336,6 +376,17 @@ pub async fn bring(index: &str, needs: &Needs, data_dir: &Path) -> Result<(), Br
         info!(package = name, version = %entry.version, "package fetched");
     }
     Ok(())
+}
+
+/// What to do by hand for the packages of `needs`, the files last: an update shows the end of
+/// a long text.
+pub fn by_hand(needs: &Needs, data_dir: &Path) -> String {
+    let files: Vec<String> = needs.keys().map(|p| file_of(p)).collect();
+    format!(
+        "put these files, or newer ones, into {}: {}",
+        data_dir.join(PACKAGE_FILES).display(),
+        files.join(", ")
+    )
 }
 
 /// What a link says whose driver has no package here.
@@ -573,11 +624,17 @@ pub(super) async fn bring_missing(ctl: Arc<Control>) {
             return;
         }
         let mut brought = false;
-        for need in needs {
-            match bring(&index, &Needs::from([need]), &ctl.cfg.data_dir).await {
+        let dir = &ctl.cfg.data_dir;
+        for (package, need) in needs {
+            let one = Needs::from([(package, need)]);
+            match bring(&index, &ctl.cfg.updates.keys, &one, dir).await {
                 Ok(()) => brought = true,
-                Err(e) if failures == 0 => warn!("{e}; trying again"),
-                Err(e) => debug!("{e}"),
+                Err(e) if failures == 0 => warn!(
+                    package,
+                    "{e}; trying again. Or {} and start the broker again",
+                    by_hand(&one, dir)
+                ),
+                Err(e) => debug!(package, "{e}"),
             }
         }
         if brought {
@@ -914,7 +971,7 @@ mod tests {
 
     fn index(sha: &str) -> Vec<u8> {
         serde_json::json!([{
-            "name": "modbus", "version": "1.0.0", "description": "",
+            "name": "modbus", "version": least_of("modbus"), "description": "",
             "kind": "process", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
             "assets": { packages::platform(): { "url": "m.zip", "sha256": sha } },
         }])
@@ -922,15 +979,26 @@ mod tests {
         .into_bytes()
     }
 
+    fn signer(n: u8) -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[n; 32])
+    }
+
+    fn signed(index: &[u8], by: u8) -> Vec<u8> {
+        release::sign_links_index(index, &signer(by)).into_bytes()
+    }
+
     /// The package a stored link misses comes from the repository, and the link moves; bytes
     /// the index does not name are refused.
     #[tokio::test]
     async fn a_missing_package_is_fetched_and_its_link_moved() {
-        let zip = package("modbus", "1.0.0");
+        let zip = package("modbus", least_of("modbus").unwrap());
         let sha = wyrm_core::hex::sha256_hex(&zip);
+        let (good, bad) = (index(&sha), index(&"0".repeat(64)));
         let base = served(vec![
-            ("/good.json", index(&sha)),
-            ("/bad.json", index(&"0".repeat(64))),
+            ("/good.json.sig", signed(&good, 1)),
+            ("/good.json", good),
+            ("/bad.json.sig", signed(&bad, 1)),
+            ("/bad.json", bad),
             ("/m.zip", zip),
         ])
         .await;
@@ -939,12 +1007,14 @@ mod tests {
         let ctl = control_tweaked("provide-fetch", |c| {
             c.link_endpoint = Some("tls/127.0.0.1:1".into());
             c.missing_from = from;
+            c.updates.keys = vec![signer(1).verifying_key()];
         });
         ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
         let dir = ctl.cfg.data_dir.clone();
-        let bad = bring(&format!("{base}/bad.json"), &of("modbus"), &dir).await;
+        let keys = &ctl.cfg.updates.keys;
+        let bad = bring(&format!("{base}/bad.json"), keys, &of("modbus"), &dir).await;
         assert!(matches!(bad, Err(BringError::Sha(_))), "{bad:?}");
-        let none = bring(&good, &of("snmp"), &dir).await;
+        let none = bring(&good, keys, &of("snmp"), &dir).await;
         assert!(matches!(none, Err(BringError::NotListed(_))), "{none:?}");
         assert!(ctl.missing_now().await.keys().eq(["modbus"].iter()));
         let task = tokio::spawn(bring_missing(ctl.clone()));
@@ -955,5 +1025,55 @@ mod tests {
         }
         task.abort();
         assert!(ctl.missing_now().await.is_empty());
+    }
+
+    /// The index is read with its signature: by a key that is pinned, over these bytes, as a
+    /// links index. Nothing is fetched otherwise.
+    #[tokio::test]
+    async fn the_index_is_read_with_its_signature() {
+        let zip = package("modbus", least_of("modbus").unwrap());
+        let list = index(&wyrm_core::hex::sha256_hex(&zip));
+        let mut changed = list.clone();
+        changed.push(b' ');
+        let releases = release::sign_index(&list, &signer(1)).into_bytes();
+        let base = served(vec![
+            ("/good.json", list.clone()),
+            ("/good.json.sig", signed(&list, 1)),
+            ("/none.json", list.clone()),
+            ("/other.json", list.clone()),
+            ("/other.json.sig", signed(&list, 2)),
+            ("/changed.json", changed),
+            ("/changed.json.sig", signed(&list, 1)),
+            ("/releases.json", list.clone()),
+            ("/releases.json.sig", releases),
+            ("/m.zip", zip),
+        ])
+        .await;
+        let ctl = control_hosted("provide-signed", Arc::new(Has(&[])));
+        let dir = &ctl.cfg.data_dir;
+        let keys = [signer(1).verifying_key()];
+        let ask = async |file: &str, keys: &[VerifyingKey]| {
+            bring(&format!("{base}/{file}"), keys, &of("modbus"), dir).await
+        };
+        let none = ask("none.json", &keys).await;
+        assert!(matches!(none, Err(BringError::NoSignature(_))), "{none:?}");
+        for file in ["other.json", "changed.json", "releases.json"] {
+            let r = ask(file, &keys).await;
+            assert!(matches!(r, Err(BringError::NotSigned(_))), "{file}: {r:?}");
+        }
+        let no_key = ask("good.json", &[]).await;
+        assert!(
+            matches!(no_key, Err(BringError::NotSigned(_))),
+            "{no_key:?}"
+        );
+        assert!(ctl.package_files().read("modbus", None).is_none());
+        ask("good.json", &keys).await.unwrap();
+        assert!(ctl.package_files().read("modbus", None).is_some());
+    }
+
+    #[test]
+    fn the_signature_is_beside_the_index() {
+        assert_eq!(sig_url("https://h/i.json"), "https://h/i.json.sig");
+        assert_eq!(sig_url("https://h/i.json?v=1"), "https://h/i.json.sig?v=1");
     }
 }

@@ -149,6 +149,32 @@ A released broker carries no links (ADR 0083): an update fetches the packages
 of the links a site has from `links-index`. So release the links of a version
 (`links-v…`, `packaging/links`) before its broker.
 
+A broker that fetches a package by itself reads the index with its signature:
+`links-index.json.sig` beside `links-index.json`, Ed25519 (hex) over
+`wyrm-links-index-v1\n` and the bytes of the index, by the release key. Until
+a signed index is published, that fetch is off: an update from 0.4.3 then needs
+the package files in place first (`docs/operations.md` §2, "The packages of an
+update").
+
+The job `sign` of `packaging/links/release-workflow.yml` makes the signature.
+It runs in the environment `wyrmd-release` with the secret
+`WYRMD_RELEASE_KEY`, as the job `sign` of the broker's release does: it makes
+the index again from the packages that were built, compares it, signs it and
+checks the signature. Once, by hand:
+
+1. Copy `packaging/links/release-workflow.yml` over the workflow of the links
+   release in `.github/workflows/`.
+2. In the environment `wyrmd-release`, let tags `links-v*` deploy to it.
+
+By hand, for an index that is published already:
+
+```bash
+gh release download links-index --pattern links-index.json
+WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index links-index.json
+wyrmd release verify --links-index links-index.json --key <public key>
+gh release upload links-index links-index.json.sig --clobber
+```
+
 ## The release key
 
 1. Make it once, on a computer that is not a build host:

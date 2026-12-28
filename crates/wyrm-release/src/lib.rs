@@ -84,6 +84,7 @@ pub const REPLICATION_PROTOCOL: u32 = 1;
 
 const DOMAIN_RELEASE: &[u8] = b"wyrmd-release-v1\n";
 const DOMAIN_INDEX: &[u8] = b"wyrmd-releases-v1\n";
+const DOMAIN_LINKS: &[u8] = b"wyrm-links-index-v1\n";
 
 /// The WYRM release keys built into this binary (Ed25519 public keys, hex).
 /// A broker trusts them beside the keys of `updates.keys` in `wyrmd.json5`

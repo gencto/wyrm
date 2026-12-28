@@ -713,6 +713,12 @@ fn a_release_is_read_only_under_a_pinned_key() {
         ));
     }
     // several lines: one good one is enough (a key being rotated)
+    // the index of a links release is another document, too
+    check_links_index(&bytes, &sign_links_index(&bytes, &key(1)), &pinned).unwrap();
+    for other in [&sig, &sign_links_index(&bytes, &key(2))] {
+        let e = check_links_index(&bytes, other, &pinned).unwrap_err();
+        assert!(matches!(e, ReleaseError::NotSigned), "{e}");
+    }
     let two = format!("{}\n{sig}\n", sign_release(&bytes, &key(2)));
     assert!(read_release(&bytes, &two, &pinned).is_ok());
     // too large, before the signature is looked at

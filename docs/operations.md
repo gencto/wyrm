@@ -1697,7 +1697,7 @@ warm standby: see "Warm standby" in section 2.
 
 `packages: { repository: "official" }` (ADR 0043, docs/links.md §12a) makes
 the broker fetch the official index from github.com at each start and
-rebuild. A released broker does so without the setting (ADR 0083: its
+rebuild, and then every hour. A released broker does so without the setting (ADR 0083: its
 links are packages); `packages: { repository: "" }` turns it off, and
 packages then come from files. A broker that cannot reach github.com logs
 `repository index: …` and starts as usual. For a site without internet
@@ -1709,9 +1709,16 @@ access, mirror one release on a host that the broker reaches:
 2. Check the files: `(cd mirror && sha256sum -c SHA256SUMS)`.
 3. Write an index with relative URLs:
    `wyr repo index --manifest mirror/official.json --zips mirror --out mirror/index.json`.
-4. Copy `mirror/` to a web server on the plant network. Serve it over HTTPS,
+4. Sign the index, so that brokers fetch from it by themselves too (a link
+   or an app whose package is missing, an update). Make a key once with
+   `wyrmd release keygen` and put its public key into `updates.keys` of each
+   broker. Then:
+   `WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index mirror/index.json`.
+   It writes `mirror/index.json.sig`. Without it the mirror serves *Install
+   Link ▸ from Repository* only.
+5. Copy `mirror/` to a web server on the plant network. Serve it over HTTPS,
    or over HTTP on the broker host itself (plain HTTP only to loopback).
-5. Set `packages: { repository: "https://<mirror>/index.json" }` and restart
+6. Set `packages: { repository: "https://<mirror>/index.json" }` and restart
    the broker.
 
 The broker checks every zip against the SHA-256 of the mirror's index, as
