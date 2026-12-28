@@ -27,8 +27,9 @@ that driver: its component where it has one (the platform links), else its
 process package. At a start, before `wyrmd.json5` is applied
 (`crates/wyrm-admin/src/control/providers.rs`):
 
-1. the package is installed from a file when it is not installed: beside the
-   broker's binary, then `data_dir/package-files`;
+1. the package is installed from a file when it is not installed, or is older
+   than the manifest names: beside the broker's binary, then
+   `data_dir/package-files`;
 2. the stored link becomes a link of the package (`Op::SetLinkPackage`,
    registry SCHEMA 23). Its id, params, secrets, grants, history of params and
    data directory stay, so the tree, the watches and the rights do too. A link
@@ -98,6 +99,25 @@ each token check in a thread's arena, 122 MB after 16 links. `wyrm-malloc` fixes
 - **A bridge for an update from a version before this one without internet:**
   put the package files into `data_dir/package-files` first
   (`docs/operations.md` §2).
+
+## Amended 2026-12-28
+
+Rules added in the review of the change, before its first release.
+
+### Which version of a package replaces a driver
+
+The official manifest compiled into the broker names one version of each
+package. A link moves onto that version or a newer one. An older package that
+is installed already does not count, and neither does an older file or an
+older entry of a repository: the link would lose what the driver of the broker
+before could do. The newer file then replaces the installed package, also for
+the links that run from it already. The directory of the version it replaced
+stays, since an update of the broker back may name it again.
+
+A link that is on its package keeps the version it has, whatever the manifest
+says: an operator who went back to an older package is not overruled at the
+next start. Of several files of one package the newest is taken, by the
+numbers of the version in its manifest.
 
 *If wrong:* a link goes back into the release by one name in the feature
 `release`; a link that has moved stays on its package and works with either

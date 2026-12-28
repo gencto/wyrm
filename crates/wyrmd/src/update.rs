@@ -302,27 +302,20 @@ pub async fn bring_packages(cfg: &Config, dir: &Path) -> Result<(), Error> {
         return Ok(());
     }
     let index = cfg.packages.missing_from();
-    let names: Vec<&str> = missing.keys().copied().collect();
     let brought = match &index {
-        Some(index) => providers::bring(index, &names, &cfg.data_dir)
+        Some(index) => providers::bring(index, &missing, &cfg.data_dir)
             .await
             .map_err(|e| e.to_string()),
         None => Err("packages.repository is empty".to_owned()),
     };
     brought.map_err(|e| {
-        let wants: Vec<String> = missing
-            .iter()
-            .map(|(p, links)| {
-                let links: Vec<&str> = links.iter().map(String::as_str).collect();
-                format!("{p} (for {})", links.join(", "))
-            })
-            .collect();
+        // the version that runs shows the end of this text: the files come last
+        let files: Vec<String> = missing.keys().map(|p| providers::file_of(p)).collect();
         format!(
-            "this version runs links from packages, and these are missing: {}. They were not \
-                 fetched: {e}. Put their zip files for {} into {} and update again",
-            wants.join("; "),
-            wyrm_admin::packages::platform(),
-            cfg.data_dir.join(providers::PACKAGE_FILES).display()
+            "this version runs links from packages. Some are missing and were not fetched: {e}. \
+             Put these files, or newer ones, into {} and update again: {}",
+            cfg.data_dir.join(providers::PACKAGE_FILES).display(),
+            files.join(", "),
         )
         .into()
     })

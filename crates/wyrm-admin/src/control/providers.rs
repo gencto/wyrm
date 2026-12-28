@@ -4,8 +4,8 @@
 //! of that driver runs it. At a start, before `wyrmd.json5` is applied:
 //!
 //! 1. [`needed`] says which packages the links ask for, by the official manifest;
-//! 2. one that is not installed is installed from a file ([`PackageFiles`]: beside the
-//!    broker's binary, then `data_dir/package-files`);
+//! 2. one that is not installed, or is older than that manifest names, is installed from a
+//!    file ([`PackageFiles`]: beside the broker's binary, then `data_dir/package-files`);
 //! 3. every stored link on such a driver becomes a link of the package, with its id, its
 //!    params, its data and its grants ([`Op::SetLinkPackage`]). A link that ran inside the
 //!    broker and has a process package gets a token and a certificate.
@@ -17,7 +17,7 @@
 use super::*;
 use crate::packages::{PackageError, MAX_ZIP};
 use std::io::Read as _;
-use wyrm_link_sdk::package::RepoEntry;
+use wyrm_link_sdk::package::{PackageForm, RepoEntry};
 
 /// Below `data_dir`: package files an operator or an update put there.
 pub const PACKAGE_FILES: &str = "package-files";
@@ -79,8 +79,8 @@ impl PackageFiles {
     }
 
     /// The newest file here that is package `name` and runs on this host, by the version its
-    /// manifest names; of two with one version the first.
-    fn read(&self, name: &str) -> Option<PackageFile> {
+    /// manifest names; of two with one version the first. Nothing older than `least`.
+    fn read(&self, name: &str, least: Option<&str>) -> Option<PackageFile> {
         let mut best: Option<PackageFile> = None;
         for path in self.all(name) {
             let Some(file) = read_file(name, path) else {
@@ -93,7 +93,7 @@ impl PackageFiles {
                 best = Some(file);
             }
         }
-        best
+        best.filter(|f| at_least(&f.version, least))
     }
 }
 
@@ -147,44 +147,107 @@ fn package_named(driver: &str) -> Option<&'static str> {
     forms.wasm.as_deref().or(forms.process.as_deref())
 }
 
-/// The packages that `links` (id, driver, mode) need and the ids that need each.
-pub fn needed<'a>(
+/// The version the official manifest names for `package`.
+fn least_of(package: &str) -> Option<&'static str> {
+    let (link, _) = crate::official::embedded().by_package(package)?;
+    Some(&link.version)
+}
+
+/// The file of `package` that a links release has for this host.
+pub fn file_of(package: &str) -> String {
+    match crate::official::embedded().by_package(package) {
+        Some((l, PackageForm::Process)) => {
+            format!("{package}-{}-{}.zip", l.version, packages::platform())
+        }
+        Some((l, _)) => format!("{package}-{}.zip", l.version),
+        None => format!("{package}.zip"),
+    }
+}
+
+/// What is needed of one package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Need {
+    /// This version or a newer one: the driver a build lost is not replaced by an older one.
+    /// `None`: its links run from the package already, on whatever version is installed.
+    pub least: Option<&'static str>,
+    /// The links that need it; for an app of the broker's own its name.
+    pub links: BTreeSet<String>,
+}
+
+impl Need {
+    fn met_by(&self, version: &str) -> bool {
+        at_least(version, self.least)
+    }
+}
+
+fn at_least(version: &str, least: Option<&str>) -> bool {
+    least.is_none_or(|l| wyrm_link_sdk::official::version_at_least(version, l))
+}
+
+/// Packages by name.
+pub type Needs = BTreeMap<&'static str, Need>;
+
+/// `true` for a link of `wyrmd.json5` that `reg` has on the package of its driver.
+fn moved(reg: &Registry, l: &ConfigLink) -> bool {
+    package_named(&l.driver).is_some_and(|p| {
+        reg.links
+            .get(&l.id)
+            .and_then(|d| d.driver.strip_prefix(packages::DRIVER_PREFIX))
+            == Some(p)
+    })
+}
+
+/// The packages that the links of `reg` and of `wyrmd.json5` need, and `apps`, the broker's
+/// own, each under its name.
+pub fn needed(
     drivers: &[&str],
-    links: impl Iterator<Item = (&'a str, &'a str, Mode)>,
-) -> BTreeMap<&'static str, BTreeSet<String>> {
-    let mut out: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
-    for (id, driver, mode) in links {
-        if mode == Mode::External {
-            continue;
+    reg: &Registry,
+    config: &[ConfigLink],
+    apps: &[&'static str],
+) -> Needs {
+    let stored = reg
+        .links
+        .values()
+        .filter(|d| d.mode != Mode::External)
+        .filter_map(|d| Some((package_of(drivers, &d.driver)?, d.id.as_str(), false)));
+    let configured = config
+        .iter()
+        .filter(|l| l.mode != Mode::External)
+        .filter_map(|l| {
+            Some((
+                package_of(drivers, &l.driver)?,
+                l.id.as_str(),
+                moved(reg, l),
+            ))
+        });
+    let own = apps.iter().map(|a| (*a, *a, false));
+    let mut out = Needs::new();
+    for (package, id, moved) in stored.chain(configured).chain(own) {
+        let need = out.entry(package).or_default();
+        if !moved {
+            need.least = least_of(package);
         }
-        if let Some(p) = package_of(drivers, driver) {
-            out.entry(p).or_default().insert(id.to_owned());
-        }
+        need.links.insert(id.to_owned());
     }
     out
 }
 
-/// [`needed`] by the links of `reg` and of `wyrmd.json5`, less what is installed and what
-/// has a file here. `apps` are the broker's own, each needed under its name.
+/// [`needed`] less what is installed and what has a file here.
 pub fn missing(
     drivers: &[&str],
     reg: &Registry,
     config: &[ConfigLink],
     apps: &[&'static str],
     files: &PackageFiles,
-) -> BTreeMap<&'static str, BTreeSet<String>> {
-    let stored = reg
-        .links
-        .values()
-        .map(|d| (d.id.as_str(), d.driver.as_str(), d.mode));
-    let configured = config
-        .iter()
-        .map(|l| (l.id.as_str(), l.driver.as_str(), l.mode));
-    let mut out = needed(drivers, stored.chain(configured));
-    for app in apps {
-        out.entry(app).or_default().insert((*app).to_owned());
-    }
-    out.retain(|p, _| !reg.packages.contains_key(*p) && files.read(p).is_none());
+) -> Needs {
+    let mut out = needed(drivers, reg, config, apps);
+    out.retain(|p, need| {
+        let installed = reg
+            .packages
+            .get(*p)
+            .is_some_and(|d| need.met_by(&d.version));
+        !installed && files.read(p, need.least).is_none()
+    });
     out
 }
 
@@ -195,6 +258,12 @@ pub enum BringError {
     Index(String),
     #[error("package {0}: not in the repository")]
     NotListed(String),
+    #[error("package {package}: the repository has {version}, {least} or newer is needed")]
+    TooOld {
+        package: String,
+        version: String,
+        least: &'static str,
+    },
     #[error("package {package}: no build for this host ({host})")]
     NoBuild { package: String, host: String },
     #[error("package {package}: {why}")]
@@ -231,10 +300,10 @@ async fn fetch_entry(index: &str, entry: &RepoEntry) -> Result<Vec<u8>, BringErr
     Ok(zip)
 }
 
-/// Fetch the packages `names` of the repository `index` into `data_dir/package-files`. One
+/// Fetch the packages `needs` of the repository `index` into `data_dir/package-files`. One
 /// that is there already is not fetched again, so an attempt that was cut off goes on.
-pub async fn bring(index: &str, names: &[&str], data_dir: &Path) -> Result<(), BringError> {
-    if names.is_empty() {
+pub async fn bring(index: &str, needs: &Needs, data_dir: &Path) -> Result<(), BringError> {
+    if needs.is_empty() {
         return Ok(());
     }
     let bytes = crate::fetch::get(index, packages::MAX_INDEX, Duration::from_secs(15))
@@ -247,11 +316,18 @@ pub async fn bring(index: &str, names: &[&str], data_dir: &Path) -> Result<(), B
         source,
     };
     std::fs::create_dir_all(&dir).map_err(|e| write(&dir, e))?;
-    for name in names {
+    for (name, need) in needs {
         let entry = list
             .iter()
             .find(|e| e.name == *name)
             .ok_or_else(|| BringError::NotListed((*name).to_owned()))?;
+        if let Some(least) = need.least.filter(|_| !need.met_by(&entry.version)) {
+            return Err(BringError::TooOld {
+                package: entry.name.clone(),
+                version: entry.version.clone(),
+                least,
+            });
+        }
         let zip = fetch_entry(index, entry).await?;
         let to = dir.join(format!("{name}-{}.zip", entry.version));
         let part = dir.join(format!(".{name}.part"));
@@ -265,9 +341,9 @@ pub async fn bring(index: &str, names: &[&str], data_dir: &Path) -> Result<(), B
 /// What a link says whose driver has no package here.
 fn not_here(driver: &str, package: &str, dir: &Path) -> String {
     format!(
-        "driver {driver} runs from the package {package}, which is not installed: put \
-         {package}-<version>-{host}.zip into {dir} and start the broker again",
-        host = packages::platform(),
+        "driver {driver} runs from the package {package}, which is not installed or too old: \
+         put {file} or a newer one into {dir} and start the broker again",
+        file = file_of(package),
         dir = dir.display(),
     )
 }
@@ -278,10 +354,10 @@ impl Control {
         PackageFiles::of(&self.cfg.link_exe, &self.cfg.data_dir)
     }
 
-    /// The package that would run `driver` and is not installed.
+    /// The package that would run `driver` and is not installed, or only an older one.
     fn missing_package(&self, driver: &str) -> Option<&'static str> {
         package_of(&self.host.drivers(), driver)
-            .filter(|p| !self.registry().packages.contains_key(*p))
+            .filter(|p| self.package_mode(p, least_of(p)).is_none())
     }
 
     /// Refuses a link whose driver has no package here, in words that say what to do.
@@ -303,37 +379,23 @@ impl Control {
         let files = self.package_files();
         for app in apps {
             // the app is the broker's: the file beside this binary is its version
-            if let Err(e) = self.install_file(&files, app, true) {
+            if let Err(e) = self.install_file(&files, app, least_of(app), true) {
                 error!(package = app, "not installed: {e}");
             }
         }
-        let drivers = self.host.drivers();
-        let configured = needed(
-            &drivers,
-            config
-                .iter()
-                .map(|l| (l.id.as_str(), l.driver.as_str(), l.mode)),
-        );
-        self.install_needed(&files, configured.into_keys());
+        self.install_needed(&files, &config);
         self.move_links();
         config.into_iter().map(|l| self.on_package(l)).collect()
     }
 
     /// The packages of the stored links, from files, then the links onto them.
     fn move_links(&self) {
+        self.install_needed(&self.package_files(), &[]);
         let drivers = self.host.drivers();
-        let reg = self.registry();
-        let stored = needed(
-            &drivers,
-            reg.links
-                .values()
-                .map(|d| (d.id.as_str(), d.driver.as_str(), d.mode)),
-        );
-        if stored.is_empty() {
-            return;
-        }
-        self.install_needed(&self.package_files(), stored.into_keys());
-        for d in reg.links.values().filter(|d| d.mode != Mode::External) {
+        for d in self.registry().links.values() {
+            if d.mode == Mode::External {
+                continue;
+            }
             let Some(package) = package_of(&drivers, &d.driver) else {
                 continue;
             };
@@ -343,21 +405,24 @@ impl Control {
         }
     }
 
-    fn install_needed(&self, files: &PackageFiles, names: impl Iterator<Item = &'static str>) {
-        for name in names {
-            if let Err(e) = self.install_file(files, name, false) {
+    /// The packages of the stored links and of `config`, from files.
+    fn install_needed(&self, files: &PackageFiles, config: &[ConfigLink]) {
+        for (name, need) in needed(&self.host.drivers(), &self.registry(), config, &[]) {
+            if let Err(e) = self.install_file(files, name, need.least, false) {
                 error!(package = name, "not installed: {e}");
             }
         }
     }
 
-    /// Install package `name` from its file, if there is one. One that is installed stays,
-    /// unless its files are gone, or it `follows` the file (an app of the broker's own) and
-    /// the file is no older.
+    /// Install package `name` from its file, if there is one of version `least` or newer. One
+    /// that is installed stays, unless it is older than `least`, its files are gone, or it
+    /// `follows` the file (an app of the broker's own) and the file is no older. What it
+    /// replaces keeps its directory: an update of the broker back may name it again.
     fn install_file(
         &self,
         files: &PackageFiles,
         name: &str,
+        least: Option<&str>,
         follows: bool,
     ) -> Result<(), InstallError> {
         let root = self.packages_root();
@@ -368,10 +433,13 @@ impl Control {
             .get(name)
             .filter(|p| packages::dir(&root, p).join(&p.entry).is_file())
             .cloned();
-        if installed.is_some() && !follows {
+        let met = installed
+            .as_ref()
+            .is_some_and(|p| at_least(&p.version, least));
+        if met && !follows {
             return Ok(());
         }
-        let Some(PackageFile { path, version, zip }) = files.read(name) else {
+        let Some(PackageFile { path, version, zip }) = files.read(name, least) else {
             return Ok(());
         };
         if installed.is_some_and(|p| {
@@ -406,15 +474,17 @@ impl Control {
         Ok(())
     }
 
-    /// How the installed package `name` runs its links.
-    fn package_mode(&self, name: &str) -> Option<Mode> {
-        self.registry().packages.get(name).map(|p| p.kind.mode())
+    /// How the installed package `name`, of version `least` or newer, runs its links.
+    fn package_mode(&self, name: &str, least: Option<&str>) -> Option<Mode> {
+        let reg = self.registry();
+        let p = reg.packages.get(name)?;
+        at_least(&p.version, least).then(|| p.kind.mode())
     }
 
     /// The stored link `d` onto the installed package `name`; nothing when it is not
-    /// installed.
+    /// installed, or older than the driver it replaces.
     fn move_link(&self, d: &LinkDef, name: &str) -> Result<(), LinkError> {
-        let Some(mode) = self.package_mode(name) else {
+        let Some(mode) = self.package_mode(name, least_of(name)) else {
             return Ok(());
         };
         let internal = |e: String| LinkError::internal(e);
@@ -460,14 +530,12 @@ impl Control {
             return l;
         }
         // one that was moved stays on its package, also with a build that has the driver
-        let moved = package_named(&l.driver).filter(|p| {
-            let runs = format!("{}{p}", packages::DRIVER_PREFIX);
-            let reg = self.registry();
-            reg.links.get(&l.id).is_some_and(|d| d.driver == runs)
-        });
-        let on = package_of(&self.host.drivers(), &l.driver)
-            .or(moved)
-            .and_then(|p| Some((p, self.package_mode(p)?)));
+        let on = if moved(&self.registry(), &l) {
+            package_named(&l.driver).map(|p| (p, None))
+        } else {
+            package_of(&self.host.drivers(), &l.driver).map(|p| (p, least_of(p)))
+        };
+        let on = on.and_then(|(p, least)| Some((p, self.package_mode(p, least)?)));
         match on {
             Some((package, mode)) => ConfigLink {
                 driver: format!("{}{package}", packages::DRIVER_PREFIX),
@@ -479,14 +547,12 @@ impl Control {
     }
 
     /// The packages the stored links miss and that have no file here.
-    async fn missing_now(self: &Arc<Self>) -> Vec<&'static str> {
+    async fn missing_now(self: &Arc<Self>) -> Needs {
         let ctl = Arc::clone(self);
         // reads package files
         tokio::task::spawn_blocking(move || {
             let files = ctl.package_files();
             missing(&ctl.host.drivers(), &ctl.registry(), &[], &[], &files)
-                .into_keys()
-                .collect()
         })
         .await
         .unwrap_or_default()
@@ -502,13 +568,13 @@ pub(super) async fn bring_missing(ctl: Arc<Control>) {
     };
     let mut failures = 0u32;
     loop {
-        let names = ctl.missing_now().await;
-        if names.is_empty() {
+        let needs = ctl.missing_now().await;
+        if needs.is_empty() {
             return;
         }
         let mut brought = false;
-        for name in names {
-            match bring(&index, &[name], &ctl.cfg.data_dir).await {
+        for need in needs {
+            match bring(&index, &Needs::from([need]), &ctl.cfg.data_dir).await {
                 Ok(()) => brought = true,
                 Err(e) if failures == 0 => warn!("{e}; trying again"),
                 Err(e) => debug!("{e}"),
@@ -593,6 +659,15 @@ mod tests {
         }
     }
 
+    /// The need of a link `plc` for `package`.
+    fn of(package: &'static str) -> Needs {
+        let need = Need {
+            least: least_of(package),
+            links: ["plc".to_owned()].into(),
+        };
+        Needs::from([(package, need)])
+    }
+
     fn config(id: &str, driver: &str) -> ConfigLink {
         ConfigLink {
             id: id.into(),
@@ -625,7 +700,7 @@ mod tests {
             put(&ctl, &format!("modbus-{v}.zip"), &package("modbus", v));
         }
         assert_eq!(
-            ctl.package_files().read("modbus").unwrap().version,
+            ctl.package_files().read("modbus", None).unwrap().version,
             "0.10.0"
         );
     }
@@ -661,6 +736,52 @@ mod tests {
         assert!(ctl.apply(Op::RemovePackage("modbus".into())).is_err());
     }
 
+    /// An installed package older than the manifest names does not replace the driver a build
+    /// lost: the newer file does, for the stored link and the one of the config.
+    #[test]
+    fn an_older_package_does_not_replace_the_driver() {
+        let ctl = control_tweaked("provide-older", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        let least = least_of("modbus").unwrap();
+        put(&ctl, "modbus.zip", &package("modbus", "0.0.1"));
+        ctl.install_file(&ctl.package_files(), "modbus", None, false)
+            .unwrap();
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        let ask = || {
+            missing(
+                &[],
+                &ctl.registry(),
+                &[config("c", "modbus")],
+                &[],
+                &ctl.package_files(),
+            )
+        };
+        assert_eq!(ask()["modbus"].least, Some(least));
+        let l = ctl.provide_packages(vec![config("c", "modbus")], &[]);
+        assert_eq!(l[0].driver, "modbus");
+        assert_eq!(ctl.registry().links["plc"].driver, "modbus");
+        ctl.require_package("modbus").unwrap_err();
+        // the version of the manifest beside it is taken
+        put(&ctl, "modbus-new.zip", b"");
+        put(&ctl, "modbus-1.zip", &package("modbus", least));
+        assert!(ask().is_empty());
+        let l = ctl.provide_packages(vec![config("c", "modbus")], &[]);
+        assert_eq!(l[0].driver, "pkg:modbus");
+        assert_eq!(ctl.registry().links["plc"].driver, "pkg:modbus");
+        assert_eq!(ctl.registry().packages["modbus"].version, least);
+        // a link that is on its package keeps the version an operator gave it
+        ctl.bootstrap(&l).unwrap();
+        put(&ctl, "modbus-1.zip", &package("modbus", "0.0.2"));
+        let mut back = ctl.registry().packages["modbus"].clone();
+        back.version = "0.0.1".into();
+        ctl.apply(Op::PutPackage(back)).unwrap();
+        assert!(ask().is_empty());
+        let l = ctl.provide_packages(vec![config("c", "modbus")], &[]);
+        assert_eq!(l[0].driver, "pkg:modbus");
+        assert_eq!(ctl.registry().packages["modbus"].version, "0.0.1");
+    }
+
     /// A link of `wyrmd.json5` runs from the package, and a later start does not take it back.
     #[test]
     fn a_link_of_the_config_runs_from_the_package() {
@@ -688,7 +809,8 @@ mod tests {
         assert_eq!(ctl.registry().links["plc"].driver, "modbus");
         let e = ctl.require_package("modbus").unwrap_err();
         assert!(
-            e.message.contains("package modbus, which is not installed"),
+            e.message
+                .contains("package modbus, which is not installed or too old: put modbus-"),
             "{}",
             e.message
         );
@@ -712,7 +834,7 @@ mod tests {
         let ask = |config: &[ConfigLink]| {
             missing(&["mqtt"], &ctl.registry(), config, &["dql"], &files)
                 .into_iter()
-                .map(|(p, l)| format!("{p}:{}", l.into_iter().collect::<Vec<_>>().join(",")))
+                .map(|(p, n)| format!("{p}:{}", n.links.into_iter().collect::<Vec<_>>().join(",")))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -754,7 +876,7 @@ mod tests {
         def.origin = Origin::Config;
         def.token_hash = "x".into();
         put(&ctl, "modbus.zip", &package("modbus", "1.0.0"));
-        ctl.install_file(&ctl.package_files(), "modbus", false)
+        ctl.install_file(&ctl.package_files(), "modbus", None, false)
             .unwrap();
         ctl.apply(Op::Install(def)).unwrap();
         let l = ctl.on_package(config("plc", "modbus"));
@@ -820,11 +942,11 @@ mod tests {
         });
         ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
         let dir = ctl.cfg.data_dir.clone();
-        let bad = bring(&format!("{base}/bad.json"), &["modbus"], &dir).await;
+        let bad = bring(&format!("{base}/bad.json"), &of("modbus"), &dir).await;
         assert!(matches!(bad, Err(BringError::Sha(_))), "{bad:?}");
-        let none = bring(&good, &["snmp"], &dir).await;
+        let none = bring(&good, &of("snmp"), &dir).await;
         assert!(matches!(none, Err(BringError::NotListed(_))), "{none:?}");
-        assert_eq!(ctl.missing_now().await, ["modbus"]);
+        assert!(ctl.missing_now().await.keys().eq(["modbus"].iter()));
         let task = tokio::spawn(bring_missing(ctl.clone()));
         let until = std::time::Instant::now() + Duration::from_secs(20);
         while ctl.registry().links["plc"].driver != "pkg:modbus" {
