@@ -17,7 +17,7 @@ dependencies:
   file_picker: ^13.6.3
   flutter:
     sdk: flutter
-  flutter_lucide: ^1.94.0
+  flutter_lucide: ^1.96.0
   flutter_svg: ^2.6.0
   genui: ^0.10.4
   image_picker: ^1.2.4
