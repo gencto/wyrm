@@ -402,6 +402,10 @@ pub struct LinksStatement {
     pub created: String,
     /// SHA-256 (hex) of the bytes of the index.
     pub sha256: String,
+    /// The tag of the links release it belongs to (`links-v…`); empty for an index of no
+    /// release, as a mirror's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tag: String,
 }
 
 /// The file beside the index (`links-index.json.sig`).
@@ -416,11 +420,12 @@ pub struct LinksSignature {
 /// Largest file with the signature of a links index.
 pub const MAX_LINKS_SIGNATURE: usize = 4096;
 
-/// The signature file of the links index `bytes`.
+/// The signature file of the links index `bytes` of release `tag`.
 pub fn sign_links_index(
     bytes: &[u8],
     sequence: u64,
     created: &str,
+    tag: &str,
     key: &SigningKey,
 ) -> Result<Vec<u8>, ReleaseError> {
     let statement = serde_json::to_string(&LinksStatement {
@@ -428,6 +433,7 @@ pub fn sign_links_index(
         sequence,
         created: created.to_owned(),
         sha256: wyrm_core::hex::sha256_hex(bytes),
+        tag: tag.to_owned(),
     })
     .map_err(ReleaseError::Encode)?;
     let signature = hex::encode(

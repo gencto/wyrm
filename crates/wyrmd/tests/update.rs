@@ -1568,6 +1568,42 @@ fn a_links_index_is_signed_after_the_published_one() {
         "{said}"
     );
     assert!(!d.join("c.json.sig").exists());
+    // of the release it is said to be of, and above the number that is given
+    write("d.json", &[("modbus", "0.4.11")]);
+    let next = |more: &[&str]| {
+        let mut args = vec![
+            "sign",
+            "--links-index",
+            "--from",
+            "b.json",
+            "--key",
+            &public,
+        ];
+        args.extend_from_slice(more);
+        tool(&[&args[..], &["d.json"]].concat())
+    };
+    let (ok, said) = next(&["--from-tag", "links-v1"]);
+    assert!(!ok && said.contains("links-v1"), "{said}");
+    let (ok, said) = next(&["--above", "3"]);
+    assert!(!ok && said.contains("not above 3"), "{said}");
+    let (ok, said) = next(&["--above", "2", "--tag", "links-v2"]);
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&["verify", "--links-index", "--key", &public, "d.json"]);
+    assert!(
+        ok && said.contains("sequence 3, 1 packages, links-v2"),
+        "{said}"
+    );
+    write("e.json", &[("modbus", "0.4.11")]);
+    let from = [
+        "sign",
+        "--links-index",
+        "--from",
+        "d.json",
+        "--key",
+        &public,
+    ];
+    let (ok, said) = tool(&[&from[..], &["--from-tag", "links-v2", "e.json"]].concat());
+    assert!(ok, "{said}");
     // the published index is not the one that was signed
     write("b.json", &[("modbus", "0.4.1")]);
     let (ok, said) = sign("c.json", "b.json");

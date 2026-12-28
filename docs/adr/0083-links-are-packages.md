@@ -156,8 +156,12 @@ to a restore. Both raise the number of the host and never lower it.
 The sequence belongs to the content. `wyrmd release sign --links-index --from
 <index>` checks the index that is published now against its signature, refuses
 an index that has a lower version of any package, and signs the next number.
-`--new` starts at 1. The links workflow takes the index of the newest
-`links-v*` release for it and does not sign for an older tag.
+`--new` starts at 1. The statement also names the tag of the release. The
+links workflow takes the index of the newest earlier tag `links-v*`, which must
+be signed for that tag, and does not sign when a newer tag is there. Two
+variables of the environment `wyrmd-release` are the owner's:
+`LINKS_INDEX_FIRST` starts the sequence, and `LINKS_INDEX_MIN_SEQUENCE` is a
+number the next sequence must be above.
 
 **One key for both.** The links index is signed by the release key, not by a
 key of its own. Both are signed in the same environment by the same reviewer,

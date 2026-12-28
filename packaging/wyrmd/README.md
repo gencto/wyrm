@@ -154,14 +154,15 @@ A broker that fetches a package by itself reads the index with its signature:
 `links-index.json.sig` beside `links-index.json`. The index stays the array
 that brokers of 0.4.3 read, so the signature file holds what orders it:
 `{statement, signature}`. `statement` is the text `{wyrm_links_index,
-sequence, created, sha256}` with the SHA-256 of the index, `signature` is
+sequence, created, sha256, tag}` with the SHA-256 of the index and the tag of
+its release, `signature` is
 Ed25519 (hex) over `wyrm-links-index-v1\n` and that text, by the release key.
 A broker keeps the highest `sequence` it has read (`data_dir/links.seen`) and
 takes no index with a lower one. `release sign --links-index --from <index>`
 gives the next number: it checks the index that is published now against its
 signature and refuses to sign when a package of it would get a lower version.
-`--new` signs the first index. Until
-a signed index is published, that fetch is off: an update from 0.4.3 then needs
+`--from-tag` names the release that index must be of, `--above` a number the
+new sequence must be above. `--new` signs the first index. Until a signed index is published, that fetch is off: an update from 0.4.3 then needs
 the package files in place first (`docs/operations.md` §2, "The packages of an
 update").
 
@@ -169,29 +170,39 @@ The job `sign` of `packaging/links/release-workflow.yml` makes the signature.
 It runs in the environment `wyrmd-release` with the secret
 `WYRMD_RELEASE_KEY`, as the job `sign` of the broker's release does: it makes
 the index again from the packages that were built, compares it, signs it as the
-next one after the index of the newest `links-v*` release, and checks the
-signature. It does not sign when its tag is older than that release. Once, by hand:
+next one after the index of the newest earlier tag `links-v*`, and checks the
+signature. It does not sign when a newer tag is there, or when the release of
+that earlier tag has no signed index: finish that release, or delete its tag.
+Once, by hand:
 
 1. Copy `packaging/links/release-workflow.yml` over the workflow of the links
    release in `.github/workflows/`.
 2. Limit the environment `wyrmd-release` to the tags `links-v*` and `wyrmd-v*`
    (Settings ▸ Environments ▸ Deployment branches and tags ▸ Selected).
+3. Set the variable `LINKS_INDEX_FIRST` to `true` in that environment
+   (Settings ▸ Environments ▸ `wyrmd-release` ▸ Environment variables, not a
+   repository variable). The next links release then signs the first index,
+   with sequence 1. **Delete the variable after that release**: while it is
+   set, each release signs sequence 1 again.
+4. After each release, or from time to time, set the variable
+   `LINKS_INDEX_MIN_SEQUENCE` of the environment to the sequence that was
+   signed (`wyrmd release verify --links-index` prints it). The job then signs
+   only a higher one. Without the variable this is not checked.
 
 The jobs `sign` and `publish` run for a pushed tag `links-v*` only, and that
 tag names the release; a run started by hand builds the packages and keeps
 them as artifacts. A tag run restores no build cache.
 
-By hand, for an index that is published already (the first one; a later one
-takes `--from <index before it>` in place of `--new`). Upload the
-signature to the `links-v*` release of that index too: the next run reads it
-there:
+The first index can also be signed by hand, for a release that is published
+already; `LINKS_INDEX_FIRST` is then not needed. The next run reads the
+signature in the `links-v*` release, a broker in `links-index`:
 
 ```bash
-gh release download links-index --pattern links-index.json
-WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index --new links-index.json
+gh release download links-v<version> --pattern links-index.json
+WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index --new --tag links-v<version> links-index.json
 wyrmd release verify --links-index links-index.json --key <public key>
-gh release upload links-index links-index.json.sig --clobber
 gh release upload links-v<version> links-index.json.sig
+gh release upload links-index links-index.json links-index.json.sig --clobber
 ```
 
 ## The release key

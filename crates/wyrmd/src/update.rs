@@ -906,6 +906,16 @@ pub enum ReleaseCmd {
         /// FILE.sig exists.
         #[arg(long, requires = "links_index")]
         new: bool,
+        /// With --links-index: the tag of the links release FILE belongs to; it is signed
+        /// with the index.
+        #[arg(long, default_value = "", requires = "links_index")]
+        tag: String,
+        /// With --from: the published index must be the one signed for this tag.
+        #[arg(long, requires = "from")]
+        from_tag: Option<String>,
+        /// With --links-index: refuse a sequence that is not above this one.
+        #[arg(long, requires = "links_index")]
+        above: Option<u64>,
         /// With --from: a public key besides the ones built into this binary.
         #[arg(long, requires = "from")]
         key: Vec<String>,
@@ -1057,14 +1067,41 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
             links_index,
             from,
             new,
+            tag,
+            from_tag,
+            above,
             key,
             created,
         } => {
             let what = match (index, links_index) {
-                (_, true) => Signs::LinksIndex {
-                    sequence: links_sequence(&file, from.as_deref(), new, &key)?,
-                    created,
-                },
+                (_, true) => {
+                    let before = match (&from, new) {
+                        (None, false) => {
+                            return Err(
+                                "--from <published index>, or --new for the first one".into()
+                            )
+                        }
+                        (None, true) => None,
+                        (Some(index), _) => Some(Published {
+                            index,
+                            tag: from_tag.as_deref(),
+                            key: &key,
+                        }),
+                    };
+                    let sequence = links_sequence(&file, before.as_ref())?;
+                    if let Some(n) = above.filter(|n| sequence <= *n) {
+                        return Err(format!(
+                            "{}: not signed, sequence {sequence} is not above {n}",
+                            file.display()
+                        )
+                        .into());
+                    }
+                    Signs::LinksIndex {
+                        sequence,
+                        created,
+                        tag,
+                    }
+                }
                 (true, false) => Signs::Index,
                 (false, false) => Signs::Release,
             };
@@ -1229,7 +1266,11 @@ fn index_to_add_to(
 enum Signs {
     Release,
     Index,
-    LinksIndex { sequence: u64, created: String },
+    LinksIndex {
+        sequence: u64,
+        created: String,
+        tag: String,
+    },
 }
 
 /// `release sign`: `file` signed with the seed in [`RELEASE_KEY_ENV`] into `file.sig`. The
@@ -1250,9 +1291,11 @@ fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
     let sig = match what {
         Signs::Release => release::sign_release(&bytes, &key).into_bytes(),
         Signs::Index => release::sign_index(&bytes, &key).into_bytes(),
-        Signs::LinksIndex { sequence, created } => {
-            release::sign_links_index(&bytes, *sequence, created, &key).map_err(said)?
-        }
+        Signs::LinksIndex {
+            sequence,
+            created,
+            tag,
+        } => release::sign_links_index(&bytes, *sequence, created, tag, &key).map_err(said)?,
     };
     let out = sig_path(file);
     std::fs::write(&out, [&sig[..], b"\n"].concat())?;
@@ -1265,29 +1308,39 @@ fn links_in(file: &Path, bytes: &[u8]) -> Result<Vec<wyrm_admin::packages::RepoE
     Ok(wyrm_admin::packages::parse_index(bytes).map_err(|e| format!("{}: {e}", file.display()))?)
 }
 
+/// The links index that is published now (`release sign --links-index --from`).
+struct Published<'a> {
+    index: &'a Path,
+    /// The release it must have been signed for.
+    tag: Option<&'a str>,
+    key: &'a [String],
+}
+
 /// `release sign --links-index`: the sequence of the links index `file`, one above that of the
-/// published one (`from`, checked), or 1 with `new`. Refused when `file` has a package of the
-/// published index in a lower version.
-fn links_sequence(
-    file: &Path,
-    from: Option<&Path>,
-    new: bool,
-    key: &[String],
-) -> Result<u64, Error> {
+/// published one (`from`, checked), or 1 for the first. Refused when `file` has a package of
+/// the published index in a lower version.
+fn links_sequence(file: &Path, from: Option<&Published>) -> Result<u64, Error> {
     let next = links_in(file, &read(file)?)?;
-    let from = match (from, new) {
-        (None, false) => return Err("--from <published index>, or --new for the first one".into()),
-        (None, true) if sig_path(file).exists() => {
+    let Some(from) = from else {
+        let sig = sig_path(file);
+        if sig.exists() {
             return Err(format!(
                 "{} exists: --new signs the first index and replaces no signature",
-                sig_path(file).display()
+                sig.display()
             )
-            .into())
+            .into());
         }
-        (None, true) => return Ok(1),
-        (Some(from), _) => from,
+        return Ok(1);
     };
-    let (said, before) = checked_links(from, key)?;
+    let (said, before) = checked_links(from.index, from.key)?;
+    if let Some(tag) = from.tag.filter(|t| *t != said.tag) {
+        return Err(format!(
+            "{}: signed for release {:?}, not for {tag:?}",
+            from.index.display(),
+            said.tag
+        )
+        .into());
+    }
     let lower: Vec<String> = before
         .iter()
         .filter_map(|b| {
@@ -1308,7 +1361,7 @@ fn links_sequence(
     }
     said.sequence
         .checked_add(1)
-        .ok_or_else(|| format!("{}: no sequence is left", from.display()).into())
+        .ok_or_else(|| format!("{}: no sequence is left", from.index.display()).into())
 }
 
 /// The links index `file`, checked against its signature.
@@ -1332,11 +1385,11 @@ fn checked_links(
 /// `release verify --links-index`: the index of a links release with its signature.
 fn verify_links_index(file: &Path, key: &[String]) -> Result<String, Error> {
     let (i, packages) = checked_links(file, key)?;
-    Ok(format!(
-        "ok: sequence {}, {} packages",
-        i.sequence,
-        packages.len()
-    ))
+    let mut out = format!("ok: sequence {}, {} packages", i.sequence, packages.len());
+    if !i.tag.is_empty() {
+        out += &format!(", {}", i.tag);
+    }
+    Ok(out)
 }
 
 /// `release verify`: what `file` (a release, an index or a channel file) holds, once it

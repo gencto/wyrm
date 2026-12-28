@@ -779,12 +779,13 @@ fn an_index_names_the_latest_build_of_a_target() {
 fn a_links_index_is_checked_with_its_signature() {
     let pinned = [key(1).verifying_key()];
     let index = b"[]";
-    let file = sign_links_index(index, 7, "2026-12-28", &key(1)).unwrap();
+    let file = sign_links_index(index, 7, "2026-12-28", "links-v2", &key(1)).unwrap();
     let said = check_links_index(index, &file, &pinned).unwrap();
     assert_eq!((said.sequence, said.created.as_str()), (7, "2026-12-28"));
+    assert_eq!(said.tag, "links-v2");
     let e = check_links_index(b"[ ]", &file, &pinned).unwrap_err();
     assert!(matches!(e, ReleaseError::OtherLinksIndex), "{e}");
-    let other = sign_links_index(index, 7, "", &key(2)).unwrap();
+    let other = sign_links_index(index, 7, "", "", &key(2)).unwrap();
     // a statement that was changed, and one signed as a releases index
     let raised = String::from_utf8(file.clone())
         .unwrap()
@@ -799,7 +800,7 @@ fn a_links_index_is_checked_with_its_signature() {
     }
     let e = check_links_index(index, &file, &[]).unwrap_err();
     assert!(matches!(e, ReleaseError::NoPinnedKey), "{e}");
-    let zero = sign_links_index(index, 0, "", &key(1)).unwrap();
+    let zero = sign_links_index(index, 0, "", "", &key(1)).unwrap();
     assert!(check_links_index(index, &zero, &pinned).is_err());
 }
 

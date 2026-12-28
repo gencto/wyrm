@@ -1255,7 +1255,7 @@ mod tests {
     }
 
     fn signed(index: &[u8], by: u8) -> Vec<u8> {
-        release::sign_links_index(index, 5, "", &signer(by)).unwrap()
+        release::sign_links_index(index, 5, "", "", &signer(by)).unwrap()
     }
 
     /// An index signed before one that this host has read is not taken; the same one is.
@@ -1263,7 +1263,7 @@ mod tests {
     async fn an_older_index_is_not_taken_after_a_newer_one() {
         let zip = package("modbus", least_of("modbus").unwrap());
         let list = index(&wyrm_core::hex::sha256_hex(&zip));
-        let by = |n| release::sign_links_index(&list, n, "", &signer(1)).unwrap();
+        let by = |n| release::sign_links_index(&list, n, "", "", &signer(1)).unwrap();
         let base = served(vec![
             ("/old.json", list.clone()),
             ("/old.json.sig", by(6)),
