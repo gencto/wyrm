@@ -1641,12 +1641,15 @@ A standby pair needs the files on **both** hosts: `package-files` is not
 replicated, and each host checks its own update. Put them on the standby first,
 as it is updated first.
 
-A link runs from its package from then on. The broker removes a zip from
-`package-files` once its package is installed, and a download that nobody went
-on with after seven days. When you go back to the backup of an older version
-and update again, put the files there again. After the start
-`sys/not_running` names what still has no package; it is empty when nothing is
-missing.
+A link runs from its package from then on. When the file replaces an older
+installed version, each link of it gets a restore point, and a process that runs
+is started again on the new version, as with an update by a person.
+
+The broker removes a zip from `package-files` once its package is installed,
+and a download that nobody went on with after seven days. When you go back to
+the backup of an older version and update again, put the files there again.
+After the start `sys/not_running` names what still has no package; it is empty
+when nothing is missing.
 
 #### An update by hand, and in a container
 
