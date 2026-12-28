@@ -719,10 +719,24 @@ fn write_seen(data_dir: &Path, file: &str, sequence: u64) -> Result<(), ReleaseE
     Ok(())
 }
 
+/// The highest sequence of a links index this host has read, as [`seen_sequence`] says that
+/// of the releases index.
+pub fn links_seen(data_dir: &Path) -> Result<u64, ReleaseError> {
+    seen_in(data_dir.join(LINKS_SEEN_FILE))
+}
+
+/// [`raise_seen`] of the links index.
+pub fn raise_links_seen(data_dir: &Path, sequence: u64) -> Result<(), ReleaseError> {
+    if sequence > links_seen(data_dir)? {
+        note_links(data_dir, sequence)?;
+    }
+    Ok(())
+}
+
 /// Take the links index of sequence `sequence`, as [`note_sequence`] takes a releases index:
 /// the highest one read is in a file of its own ([`LINKS_SEEN_FILE`]).
 pub fn note_links(data_dir: &Path, sequence: u64) -> Result<(), ReleaseError> {
-    let seen = seen_in(data_dir.join(LINKS_SEEN_FILE))?;
+    let seen = links_seen(data_dir)?;
     if sequence < seen {
         return Err(ReleaseError::LinksWentBack { sequence, seen });
     }

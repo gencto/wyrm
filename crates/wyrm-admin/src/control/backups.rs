@@ -1433,10 +1433,15 @@ impl Control {
             std::fs::remove_dir_all(&dest).map_err(|e| FileError::new(&dest, e))?;
         }
         s.files.sort_by(|a, b| a.path.cmp(&b.path));
-        // what this host has read of the releases index: a restore never goes below it
+        // what this host has read of the releases index and of the links index: a restore never
+        // goes below them
         if let Ok(seen @ 1..) = crate::release::seen_sequence(d) {
             s.info
                 .insert(crate::release::SEEN_NAME.to_owned(), seen.into());
+        }
+        if let Ok(seen @ 1..) = crate::release::links_seen(d) {
+            s.info
+                .insert(crate::release::LINKS_SEEN_NAME.to_owned(), seen.into());
         }
         Ok(s)
     }

@@ -55,7 +55,8 @@
 //! has served (`hello` carries it).
 //!
 //! Every `wal/state` page also carries `update_seen`, the highest sequence of a
-//! releases index the active has read (ADR 0048); the standby raises its own to it.
+//! releases index the active has read (ADR 0048), and `links_seen`, that of a links index
+//! (ADR 0083); the standby raises its own to them.
 
 use super::seed::{SEED_DONE, SEED_PROGRESS};
 use super::*;
@@ -707,6 +708,10 @@ impl Control {
                             if let Ok(seen) = crate::release::seen_sequence(d) {
                                 m.insert(crate::release::SEEN_NAME.to_owned(), Value::UInt(seen));
                             }
+                            if let Ok(seen) = crate::release::links_seen(d) {
+                                let name = crate::release::LINKS_SEEN_NAME;
+                                m.insert(name.to_owned(), Value::UInt(seen));
+                            }
                         }
                         Value::Map(m)
                     }
@@ -1028,6 +1033,21 @@ mod tests {
         assert!(!is_file_name("state.key"));
         assert!(!is_file_name("links/plc1/key"));
         assert_ne!(file_key(b"a"), file_key(b"b"));
+    }
+
+    /// The registry page carries what the active has read of the links index.
+    #[test]
+    fn the_registry_page_carries_the_links_sequence() {
+        let ctl = crate::control::tests::control("repl-links-seen", false, |_| {});
+        let seen = |ctl: &Control| match ctl.replication_answer("wal/state/0/1", &[0; 32]) {
+            Value::Map(m) => m.get(crate::release::LINKS_SEEN_NAME).cloned(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(seen(&ctl), Some(Value::UInt(0)));
+        crate::release::note_links(&ctl.cfg.data_dir, 7).unwrap();
+        assert_eq!(seen(&ctl), Some(Value::UInt(7)));
+        std::fs::write(ctl.cfg.data_dir.join(crate::release::LINKS_SEEN_FILE), "x").unwrap();
+        assert_eq!(seen(&ctl), None);
     }
 
     /// The registry page carries what the active has read of the releases index.

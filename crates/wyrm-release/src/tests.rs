@@ -928,6 +928,32 @@ fn an_older_index_than_one_read_is_refused() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The links index has a sequence of its own (`links.seen`): the highest one read stays, and
+/// another host's raises it and never lowers it.
+#[test]
+fn the_links_sequence_is_raised_and_never_lowered() {
+    let d = scratch("links-seen");
+    assert_eq!(links_seen(&d).unwrap(), 0);
+    note_links(&d, 9).unwrap();
+    note_links(&d, 9).unwrap();
+    let e = note_links(&d, 8).unwrap_err();
+    assert!(matches!(
+        e,
+        ReleaseError::LinksWentBack {
+            sequence: 8,
+            seen: 9
+        }
+    ));
+    raise_links_seen(&d, 4).unwrap();
+    assert_eq!(links_seen(&d).unwrap(), 9);
+    raise_links_seen(&d, 12).unwrap();
+    assert_eq!(links_seen(&d).unwrap(), 12);
+    assert_eq!(seen_sequence(&d).unwrap(), 0, "a number of its own");
+    std::fs::write(d.join(LINKS_SEEN_FILE), "x").unwrap();
+    let e = note_links(&d, 20).unwrap_err();
+    assert!(e.to_string().contains(LINKS_SEEN_FILE), "{e}");
+}
+
 /// `update.seen` that is there and cannot be told refuses every index
 /// (issue 184): only a host that has no file starts at 0.
 #[test]

@@ -73,6 +73,8 @@ pub const LINKS_SEEN_FILE: &str = "links.seen";
 /// The name under which that sequence goes to another host of the site: in the standby's
 /// registry page and in the `control` section of a broker backup ([`raise_seen`]).
 pub const SEEN_NAME: &str = "update_seen";
+/// [`SEEN_NAME`] of the links index: what [`LINKS_SEEN_FILE`] holds ([`raise_links_seen`]).
+pub const LINKS_SEEN_NAME: &str = "links_seen";
 /// In a version directory: the signed release document the version came
 /// from, and its signature. An archive may not hold files of these names.
 pub const RELEASE_DOC: &str = "release.json";

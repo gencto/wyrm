@@ -520,6 +520,9 @@ async fn sync_wals(
                 if let Some(n) = decode::update_seen_of(&answer) {
                     term.saw_index(n);
                 }
+                if let Some(n) = decode::links_seen_of(&answer) {
+                    term.saw_links(n);
+                }
             }
             let page = replication::parse_page(answer).map_err(SyncError::BadPage)?;
             if page.chain != s.follower.chain() {
@@ -564,6 +567,8 @@ struct Term {
     known: u64,
     /// The highest sequence of a releases index the active's pages carried.
     index: u64,
+    /// That of a links index.
+    links: u64,
 }
 
 impl Term {
@@ -572,6 +577,7 @@ impl Term {
             data_dir: data_dir.to_owned(),
             known: replication::read_term(data_dir),
             index: 0,
+            links: 0,
         }
     }
 
@@ -598,6 +604,17 @@ impl Term {
             tracing::warn!("standby: {e}");
         }
         self.index = n;
+    }
+
+    /// [`Term::saw_index`] of the links index (`links.seen`).
+    fn saw_links(&mut self, n: u64) {
+        if n <= self.links {
+            return;
+        }
+        if let Err(e) = wyrm_admin::release::raise_links_seen(&self.data_dir, n) {
+            tracing::warn!("standby: {e}");
+        }
+        self.links = n;
     }
 
     /// Take the next term for a promotion and keep it before the daemon
@@ -1804,6 +1821,13 @@ mod tests {
         assert_eq!(seen(), 4);
         Term::load(&d).saw_index(3);
         assert_eq!(seen(), 4);
+        // and so does its `links.seen`
+        let links = || wyrm_admin::release::links_seen(&d).unwrap();
+        t.saw_links(6);
+        t.saw_links(2);
+        assert_eq!(links(), 6);
+        Term::load(&d).saw_links(5);
+        assert_eq!((links(), seen()), (6, 4));
     }
 
     #[test]
