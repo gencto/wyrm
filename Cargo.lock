@@ -8143,6 +8143,7 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-sdk",
+ "wyrm-net",
  "x509-parser",
  "zeroize",
 ]
@@ -8283,6 +8284,7 @@ dependencies = [
  "wyrm-link-webdav",
  "wyrm-link-wmbus",
  "wyrm-malloc",
+ "wyrm-net",
  "wyrm-state",
  "wyrm-storage",
  "wyrm-uplink",

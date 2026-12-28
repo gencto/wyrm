@@ -69,6 +69,10 @@ pub struct LinkConfig {
     /// no storage of a link's values. Off for a host whose values a storage holds (the
     /// admin's `sys`) and in the test harness, whose tests bring their own stand-in storage.
     pub answer_val: bool,
+    /// Declare the keys of points in busy folders (default), so that the router keeps the
+    /// routes of their values. Not in a link of its own process: its session's router holds
+    /// that link only, and the broker gets the key as text anyway.
+    pub declare_busy: bool,
     pub secrets: SecretStore,
     /// Key prefix override (`wy/<site>/sys` for the admin). Default:
     /// `wy/<site>/downstream/<link>`.
@@ -124,6 +128,7 @@ impl LinkConfig {
             limited_keys: Vec::new(),
             driver_timeout: Duration::from_secs(5),
             answer_val: true,
+            declare_busy: true,
             secrets: SecretStore::default(),
             root: None,
             open_actions: Vec::new(),
@@ -407,6 +412,7 @@ pub(crate) async fn spawn_kind(
             data_dir: cfg.data_dir,
             grants: cfg.grants,
             driver_timeout: cfg.driver_timeout,
+            declare_busy: cfg.declare_busy,
         },
     );
     let (qtx, qrx) = mpsc::channel::<Query>(QUERY_DEPTH);

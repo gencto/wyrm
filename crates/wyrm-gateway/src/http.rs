@@ -220,14 +220,15 @@ impl Drop for AbortOnDrop {
 pub(crate) fn tls_config(cert: &[u8], key: &[u8]) -> crate::Result<rustls::ServerConfig> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+    use wyrm_net::tls::pem_why;
     let bad = |what: &str, e: &dyn std::fmt::Display| Error::Config(format!("tls {what}: {e}"));
     let certs = CertificateDer::pem_slice_iter(cert)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| bad("certificate", &e))?;
+        .map_err(|e| bad("certificate", &pem_why(&e)))?;
     if certs.is_empty() {
         return Err(bad("certificate", &"no certificate in the PEM"));
     }
-    let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| bad("key", &e))?;
+    let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| bad("key", &pem_why(&e)))?;
     let provider = Arc::new(wyrm_core::tls::provider());
     let mut c = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

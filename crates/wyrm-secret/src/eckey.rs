@@ -30,7 +30,7 @@ pub enum EcKeyError {
     #[error("no key made: the random source failed")]
     Generate,
     #[error("not a PKCS#8 private key in PEM: {0}")]
-    Pem(String),
+    Pem(&'static str),
     #[error("not an ECDSA P-384 or P-256 key: {0}")]
     Rejected(String),
     #[error("no signature made: the random source failed")]
@@ -91,7 +91,7 @@ impl EcKey {
     /// The key of a `PRIVATE KEY` PEM block (what [`Self::pem`] and rcgen write).
     pub fn from_pem(pem: &str) -> Result<Self, EcKeyError> {
         let der = PrivatePkcs8KeyDer::from_pem_slice(pem.as_bytes())
-            .map_err(|e| EcKeyError::Pem(e.to_string()))?;
+            .map_err(|e| EcKeyError::Pem(wyrm_net::tls::pem_why(&e)))?;
         Self::from_pkcs8(der.secret_pkcs8_der())
     }
 
@@ -208,6 +208,11 @@ mod tests {
             EcKey::from_pem("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"),
             Err(EcKeyError::Pem(_))
         ));
+        let one_line = EcKey::generate().unwrap().pem().replace('\n', " ");
+        assert_eq!(
+            EcKey::from_pem(&one_line).err().unwrap(),
+            EcKeyError::Pem("a section has no END line")
+        );
         let ed = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
         assert!(matches!(
             EcKey::from_pem(&ed.serialize_pem()),

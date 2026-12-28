@@ -2,6 +2,8 @@
 //! tree values. `serde_json` is used here only, at the MQTT payload edge;
 //! the WYRM wire stays CBOR.
 
+use std::cell::OnceCell;
+
 use wyrm_core::Value;
 use wyrm_link_sdk::driver::ParamEnum;
 use wyrm_link_sdk::ParamEnum;
@@ -115,25 +117,42 @@ fn from_json(j: &serde_json::Value, kind: Kind) -> Result<Value, PayloadError> {
     coerce(v, kind)
 }
 
-/// Decode one message payload for a point.
-pub fn decode(
-    payload: &[u8],
-    format: Format,
-    pointer: &str,
-    kind: Kind,
-) -> Result<Value, PayloadError> {
-    match format {
-        Format::Raw => {
-            let text = std::str::from_utf8(payload).map_err(PayloadError::Utf8)?;
-            coerce(Value::Str(text.to_owned()), kind)
+/// One message for all the points that read it: its JSON is parsed once, by the first point
+/// that needs it (100 points on one topic parsed it 100 times, docs/backlog.md §14).
+pub struct Message<'a> {
+    payload: &'a [u8],
+    json: OnceCell<Result<serde_json::Value, PayloadError>>,
+}
+
+impl<'a> Message<'a> {
+    pub fn new(payload: &'a [u8]) -> Self {
+        Self {
+            payload,
+            json: OnceCell::new(),
         }
-        Format::Json => {
-            let doc: serde_json::Value =
-                serde_json::from_slice(payload).map_err(|e| PayloadError::Json(e.to_string()))?;
-            let j = doc
-                .pointer(pointer)
-                .ok_or_else(|| PayloadError::Pointer(pointer.to_owned()))?;
-            from_json(j, kind)
+    }
+
+    /// The value of a point.
+    pub fn decode(&self, format: Format, pointer: &str, kind: Kind) -> Result<Value, PayloadError> {
+        match format {
+            Format::Raw => {
+                let text = std::str::from_utf8(self.payload).map_err(PayloadError::Utf8)?;
+                coerce(Value::Str(text.to_owned()), kind)
+            }
+            Format::Json => {
+                let doc = self
+                    .json
+                    .get_or_init(|| {
+                        serde_json::from_slice(self.payload)
+                            .map_err(|e| PayloadError::Json(e.to_string()))
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let j = doc
+                    .pointer(pointer)
+                    .ok_or_else(|| PayloadError::Pointer(pointer.to_owned()))?;
+                from_json(j, kind)
+            }
         }
     }
 }
@@ -189,6 +208,33 @@ pub fn encode(v: &Value, format: Format, pointer: &str) -> Result<Vec<u8>, Paylo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode(p: &[u8], f: Format, pointer: &str, k: Kind) -> Result<Value, PayloadError> {
+        Message::new(p).decode(f, pointer, k)
+    }
+
+    /// Points of one message see its document and its error alike, whoever reads first.
+    #[test]
+    fn one_message_for_many_points() {
+        let m = Message::new(br#"{"a":1,"b":"on"}"#);
+        assert!(m.decode(Format::Json, "/none", Kind::Number).is_err());
+        assert_eq!(
+            m.decode(Format::Json, "/a", Kind::Number),
+            Ok(Value::UInt(1))
+        );
+        assert_eq!(
+            m.decode(Format::Json, "/b", Kind::Bool),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            m.decode(Format::Raw, "", Kind::String),
+            Ok(Value::from(r#"{"a":1,"b":"on"}"#))
+        );
+        let bad = Message::new(b"{");
+        let first = bad.decode(Format::Json, "/a", Kind::Number);
+        assert!(matches!(first, Err(PayloadError::Json(_))));
+        assert_eq!(bad.decode(Format::Json, "/b", Kind::Bool), first);
+    }
 
     #[test]
     fn raw_text() {

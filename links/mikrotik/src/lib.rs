@@ -504,7 +504,7 @@ fn roots(pem: &str) -> wyrm_link_sdk::Result<rustls::RootCertStore> {
     use rustls_pki_types::CertificateDer;
     let mut roots = rustls::RootCertStore::empty();
     for cert in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-        let cert = cert.map_err(|e| bad("ca_pem", e))?;
+        let cert = cert.map_err(|_e| bad("ca_pem", "not readable as PEM"))?;
         roots.add(cert).map_err(|e| bad("ca_pem", e))?;
     }
     if roots.is_empty() {

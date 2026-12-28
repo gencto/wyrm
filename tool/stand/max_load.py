@@ -12,7 +12,9 @@ data in a temporary directory, one link), measures it and starts `pi` again:
 
 A link publishes a value only when it changed, so half of the points of a link read an address
 that moves. A case `a+b` runs links together, `all` every one. One reader falls behind when the
-board is full, so `read_s` of such a case says little. `connections <link>` prints the
+board is full, so `read_s` of such a case says little. With `+dql` one stored DQL query follows
+every number of the broker, and `dql_ms` is how long an action of that link takes meanwhile
+(`busy`: refused, its event queue is full). `connections <link>` prints the
 connections of a case as JSON (for `pi`'s own file).
 """
 import json, os, pathlib, secrets, shutil, subprocess, sys, tempfile, threading, time, urllib.request
@@ -125,7 +127,7 @@ SIMS = {
     "can": "wyrm-can-sim --listen 127.0.0.1:20020 --peer 127.0.0.1:20021",
 }
 LINKS = {f.__name__: f for f in (modbus, s7, opcua, bacnet, snmp, enip, http, prometheus, mqtt, iec104, dnp3, dlms, knx, can)}
-MOCK = {"mock-10k": (1000, 10), "mock-20k": (2000, 10), "mock-50k": (5000, 10), "mock-wide": (10000, 1)}
+MOCK = {"mock-1k": (1000, 1), "mock-10k": (1000, 10), "mock-20k": (2000, 10), "mock-50k": (5000, 10), "mock-wide": (10000, 1)}
 
 
 def links_of(case):
@@ -232,13 +234,23 @@ def counters(links, env):
     return time.monotonic(), sum(agent("get", f"{n}/requests") for n in nodes), sum(agent("get", f"{n}/errors") for n in nodes)
 
 
+def dql(env, action, args):
+    """Milliseconds of one action of the DQL link, or what it was refused with."""
+    t = time.monotonic()
+    r = subprocess.run([AGENT, "--gateway", f"http://127.0.0.1:{GATEWAY}", "invoke", "wy/max/downstream/dql", action,
+                        json.dumps(args)], env=env, capture_output=True, text=True)
+    return round(1000 * (time.monotonic() - t)) if r.returncode == 0 else "busy" if "busy" in r.stderr + r.stdout else (r.stderr or r.stdout)[-200:].strip()
+
+
 def case(name, binary, seconds):
-    links = links_of(name)
+    query = "dql" in name.split("+")
+    links = links_of("+".join(n for n in name.split("+") if n != "dql"))
     d = pathlib.Path(tempfile.mkdtemp(prefix="wyrm-max-", dir="/var/lib"))
     cfg = d / "wyrmd.json5"
     cfg.write_text(json.dumps({
         "site": "max", "profile": "prod", "data_dir": str(d / "data"), "listen": [f"tcp/127.0.0.1:{ZENOH}"],
-        "admin_keys": [], "gateway": {"listen": f"127.0.0.1:{GATEWAY}", "admin_user": "admin"}, "links": links}))
+        "admin_keys": [], "gateway": {"listen": f"127.0.0.1:{GATEWAY}", "admin_user": "admin"}, "links": links,
+        "dql": {"enabled": query}}))
     # the directory and the config stay root's: the broker's user writes only below `data`
     (d / "data").mkdir(mode=0o700)
     shutil.chown(d / "data", "wyrm", "wyrm")
@@ -265,13 +277,16 @@ def case(name, binary, seconds):
         start = time.monotonic() - t0
         if p.poll() is not None:
             return {"case": name, "error": "the broker ended; another process answers on its port"}
+        if query:
+            dql(env, "add_query", {"id": "all", "text": "list wy/max/downstream/** | where type == 'number' | subscribe | option max_rows=5000"})
         curve = settle(p.pid)
         t, asked, failed = counters(links, env)
         own, sim, _ = cpu(p.pid, seconds)
         t2, asked2, failed2 = counters(links, env)
+        took = dql(env, "run", {"text": "list wy/max/downstream/mock"}) if query else "-"
         own2, _, (total, keys) = cpu(p.pid, 0, lambda: watch("wy/max/downstream/**", seconds, env))
         rss = next(int(l.split()[1]) for l in pathlib.Path(f"/proc/{p.pid}/status").read_text().splitlines() if l.startswith("VmRSS"))
-        return {"case": name, "points": count(links), "start_s": round(start, 1), "settle": curve, "cpu": round(own), "sims_cpu": round(sim),
+        return {"case": name, "dql_ms": took, "points": count(links), "start_s": round(start, 1), "settle": curve, "cpu": round(own), "sims_cpu": round(sim),
                 "requests_s": round((asked2 - asked) / (t2 - t), 1), "errors": failed2 - failed,
                 "read_s": round((total - keys) / seconds), "cpu_read": round(own2), "rss_mib": rss // 1024,
                 "warnings": sum(1 for l in open(log.name) if " WARN " in l or " ERROR " in l)}
@@ -294,7 +309,7 @@ def run(binary, names, seconds=8):
                               stderr=subprocess.DEVNULL) for a in SIMS.values()]
     stop = threading.Event()
     threading.Thread(target=feed, args=(stop,), daemon=True).start()
-    head = ("case", "points", "start_s", "settle", "cpu", "sims_cpu", "requests_s", "errors", "read_s", "cpu_read", "rss_mib", "warnings")
+    head = ("case", "points", "start_s", "settle", "cpu", "sims_cpu", "requests_s", "errors", "read_s", "cpu_read", "rss_mib", "warnings", "dql_ms")
     print(*head, sep="\t", flush=True)
     try:
         with open(RESULTS / f"max-{time.strftime('%Y-%m-%dT%H%M%SZ', time.gmtime())}.jsonl", "w") as out:

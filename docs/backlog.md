@@ -2495,22 +2495,55 @@ full it falls behind, so no rate is given for `all`.
 What the figures show:
 
 1. *The links together cost more than their sum* (`all` 251–260 against about 165;
-   `opcua+mock-10k` 90 against 55; `opcua+modbus` 64, its sum). The driver framework puts a value
+   `opcua+mock-10k` 90 against 55; `opcua+modbus` 64, its sum). The driver framework put a value
    by key string (`LinkCtx::update_sample`), and Zenoh 1.10 keeps the route of declared keys only:
-   for any other it walks its resource tree on every put (`Resource::get_matches`), all children
-   of every node beside the path included. A sibling with 1 000 declared points (`mock` declares a
-   publisher each) adds about 35 µs to every value of the other links. `perf` of `all` has about
-   two thirds of the time under that walk (read from the instructions; the binary is stripped).
-   Candidate: a publisher declared lazily for points that change often. Declaring all of them at
-   the start is no answer: `mock-wide` takes 21 s to start.
+   for any other it walks its resource tree on every put (`Resource::get_matches`).
 2. *A query over the whole tree is paid per value.* Broker `pi` at slower OPC UA (1 s) took 319 %
    with the DQL link and 100 % without it; it held two stored queries over `downstream/**` and one
    left behind by a failed probe. With these points at 2 s, and two such leftovers, the DQL link's
    event queue was full and its actions answered `busy`; at 5 s the bursts still fill it for a
-   moment, and `probe-dql` fails. Not looked into: whether the time goes to the queries or to
-   delivering the values to the link.
-3. *MQTT parses the whole JSON payload for every point* (`links/mqtt/src/payload.rs`): 100 points
-   on one topic parse it 100 times. Candidate: parse once per message.
+   moment, and `probe-dql` fails.
+3. *MQTT parses the whole JSON payload for every point*: 100 points on one topic parsed it 100
+   times.
+
+**The three limits fixed (2026-12-28).** Same board and script, the build before the fixes
+(e3b7f592) against the one with all three; CPU in % of one core:
+
+| Case | before | after | one reader, before | after |
+|---|---|---|---|---|
+| `mock-10k` / `-50k` / `mock-wide` (declared keys already) | 6 / 19 / 4 | 6 / 18 / 3 | 17 / 56 / 31 | 16 / 54 / 28 |
+| `opcua` | 49 | **13** | 63 | 23 |
+| `opcua+mock-10k` | 91 | **16** | 110 | 34 |
+| `opcua+modbus` | 66 | **27** | 84 | 40 |
+| `mqtt` | 54 | **7** | 59 | 13 |
+| `all`, two runs | 261 / 259 | **63 / 64** | 292 / 287 | 86 / 85 |
+| `mock-1k` (1 000 values/s) with one DQL query of 1 000 rows | 102 | **14** | 106 | 19 |
+
+One reader of `all` now gets 29 900 samples/s (before: 4 850–5 050, it fell behind). An action of
+the DQL link beside that query takes 143 ms instead of 777.
+
+1. *Routes: `wyrm_link_sdk`'s `keys.rs`.* A put of an undeclared key costs about 32 µs on the
+   board, of a declared one about 3. But a declared key makes its undeclared siblings dearer (M4
+   Max: 4 µs alone, 220–300 µs beside 1 000 declared keys of the same folder, 0.75–1 ms beside
+   3 000), and the declarations of a folder of n points cost n². So the rule is per folder: once
+   its puts within a minute reach n²/100 (at least 3 000, about 50/s), each point is declared by
+   its next put. Folders with more than 2 000 children declare nothing; links in a process of
+   their own neither. *Tried and dropped:* no declared key at all, also not in `mock`:
+   `mock-50k` went from 19 to 100 % and its reader got a twentieth of the samples.
+2. *DQL: `Engine::next_wake_us`* went through every row of the table to find one without a value,
+   after every sample, twice, and for ever when none was missing: 491 µs a sample at 5 000 rows on
+   the M4 Max. The missing keys are now a set kept as rows and samples come: 3.3 µs.
+3. *MQTT:* `payload::Message` parses a message once per poll for all its points.
+
+Still open:
+
+- *DQL takes one value per event*, and each event is a round trip between the link's task and its
+  engine thread. At 10 000 values/s that thread is full in both builds (`mock-10k+dql` 125 %);
+  values are then merged per point, not lost. Candidate: several values in one event.
+- An undeclared key beside many declared ones stays dear: the `~meta` puts and the reads of a busy
+  folder's nodes, and the unwatched points of a folder whose others the historian follows (each
+  follow is a declared key too).
+- `probe-dql` on broker `pi` was not run again: that broker still has the build of 5b2c65eb.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 

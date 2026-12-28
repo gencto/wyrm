@@ -13,7 +13,7 @@
 //!   write goes out only when they change from it, one in flight per row and sink, at most one
 //!   per `throttle_ms`; a failed one is counted, not retried.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ::cel::Context;
 use wyrm_core::decode::borrowed;
@@ -199,6 +199,9 @@ pub struct Engine {
     /// value key → rows that read it
     deps: HashMap<String, BTreeSet<(usize, String)>>,
     row_keys: HashMap<(usize, String), Vec<String>>,
+    /// The value keys that rows of the table read and no sample came for: kept as rows and
+    /// samples come and go, since [`Engine::next_wake_us`] asks after every sample.
+    missing: HashSet<String>,
     table: BTreeMap<String, Vec<(String, Value)>>,
     columns: Vec<String>,
     dirty: bool,
@@ -371,6 +374,7 @@ impl Engine {
             values: HashMap::new(),
             deps: HashMap::new(),
             row_keys: HashMap::new(),
+            missing: HashSet::new(),
             table: BTreeMap::new(),
             columns: Vec::new(),
             dirty: true,
@@ -669,7 +673,49 @@ impl Engine {
         }
     }
 
+    /// The row `key` is new in the table: its keys without a sample are missing.
+    fn row_in(&mut self, key: &str) {
+        let last = self.plan.segments.len() - 1;
+        for k in self
+            .row_keys
+            .get(&(last, key.to_owned()))
+            .into_iter()
+            .flatten()
+        {
+            if !self.values.contains_key(k) {
+                self.missing.insert(k.clone());
+            }
+        }
+    }
+
+    /// The row `key` left the table: its keys are missing only if another row reads them.
+    fn row_out(&mut self, key: &str) {
+        if self.missing.is_empty() {
+            return;
+        }
+        let last = self.plan.segments.len() - 1;
+        for k in self
+            .row_keys
+            .get(&(last, key.to_owned()))
+            .into_iter()
+            .flatten()
+        {
+            let read = self.deps.get(k).is_some_and(|rows| {
+                rows.iter()
+                    .any(|(seg, row)| *seg == last && self.table.contains_key(row))
+            });
+            if !read {
+                self.missing.remove(k);
+            }
+        }
+    }
+
     fn row_gone(&mut self, seg: usize, key: &str, now: u64, out: &mut Vec<Effect>) {
+        let last = seg + 1 == self.plan.segments.len();
+        let shown = last && self.table.remove(key).is_some();
+        if shown {
+            self.row_out(key);
+        }
         if let Some(keys) = self.row_keys.remove(&(seg, key.to_owned())) {
             for k in keys {
                 if let Some(d) = self.deps.get_mut(&k) {
@@ -680,8 +726,8 @@ impl Engine {
                 }
             }
         }
-        if seg + 1 == self.plan.segments.len() {
-            if self.table.remove(key).is_some() {
+        if last {
+            if shown {
                 self.dirty = true;
                 self.refill(now, out);
             }
@@ -725,8 +771,10 @@ impl Engine {
             return;
         }
         let wanted = self.deps.contains_key(key);
-        if wanted || self.values.contains_key(key) || self.values.len() < self.limits.max_cache {
-            self.values.insert(key.to_owned(), sample);
+        let keep =
+            wanted || self.values.contains_key(key) || self.values.len() < self.limits.max_cache;
+        if keep && self.values.insert(key.to_owned(), sample).is_none() {
+            self.missing.remove(key);
         }
         if let Some(rows) = self.deps.get(key).cloned() {
             self.begin();
@@ -926,7 +974,9 @@ impl Engine {
                         }
                     }
                     if self.table.get(key) != Some(&cols) {
-                        self.table.insert(key.to_owned(), cols);
+                        if self.table.insert(key.to_owned(), cols).is_none() {
+                            self.row_in(key);
+                        }
                         self.dirty = true;
                     }
                     for (i, r) in sinks {
@@ -935,6 +985,7 @@ impl Engine {
                 }
                 None => {
                     if self.table.remove(key).is_some() {
+                        self.row_out(key);
                         self.dirty = true;
                         self.refill(now, out);
                     }
@@ -1096,12 +1147,7 @@ impl Engine {
 
     /// A row of the table reads a value key no sample came for.
     fn missing_values(&self) -> bool {
-        let last = self.plan.segments.len() - 1;
-        self.row_keys.iter().any(|((seg, row), keys)| {
-            *seg == last
-                && self.table.contains_key(row)
-                && keys.iter().any(|k| !self.values.contains_key(k))
-        })
+        !self.missing.is_empty()
     }
 
     /// When [`Engine::tick`] has work: rows waiting for budget (at once), a throttled call or

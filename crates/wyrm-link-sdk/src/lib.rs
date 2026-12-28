@@ -20,6 +20,7 @@ pub mod feed;
 pub mod guard;
 #[cfg(feature = "harness")]
 pub mod harness;
+mod keys;
 pub mod limits;
 pub mod link;
 #[cfg(feature = "package")]
