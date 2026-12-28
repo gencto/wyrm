@@ -1147,13 +1147,14 @@ async fn ask_answer_plan_partial_approve_prove_done() {
     assert_eq!(plan_len(&doc), 5);
     let hash = field(&doc, "plan_hash").expect("plan_hash");
     // the plan is a plan of `wyrm-agent run` as it stands (ADR 0049 §6)
-    let as_run = wyrm_mcp::gw::parse_plan(&wyrm_mcp::json::value_to_json(get(&doc, "plan")))
-        .expect("a wyrm-agent run plan");
-    assert!(matches!(as_run[0], wyrm_mcp::gw::Step::Set { .. }));
-    assert!(matches!(as_run[1], wyrm_mcp::gw::Step::Wait { .. }));
+    let as_run =
+        wyrm_mcp_core::gw::parse_plan(&wyrm_mcp_core::json::value_to_json(get(&doc, "plan")))
+            .expect("a wyrm-agent run plan");
+    assert!(matches!(as_run[0], wyrm_mcp_core::gw::Step::Set { .. }));
+    assert!(matches!(as_run[1], wyrm_mcp_core::gw::Step::Wait { .. }));
     assert!(matches!(
         &as_run[2],
-        wyrm_mcp::gw::Step::Expect { test: wyrm_mcp::gw::Test::Equals(v), .. } if v == &json!(7)
+        wyrm_mcp_core::gw::Step::Expect { test: wyrm_mcp_core::gw::Test::Equals(v), .. } if v == &json!(7)
     ));
     let step = plan_step(&doc, 0);
     // the plan is in the `wyrm-agent run` format
@@ -3087,7 +3088,7 @@ async fn an_agent_of_one_flow_reads_no_other() {
             &flows,
             "deploy",
             wyrm_client::deploy_args(
-                wyrm_mcp::json::json_to_value(&secret).unwrap(),
+                wyrm_mcp_core::json::json_to_value(&secret).unwrap(),
                 &BTreeMap::new(),
             ),
         )

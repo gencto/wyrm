@@ -136,7 +136,7 @@ impl DraftSaid {
 // ---- the model's tools (but `draft`) ----
 
 fn input(j: &Json) -> Result<Record, DecodeError> {
-    match wyrm_mcp::json::json_to_value(j) {
+    match wyrm_mcp_core::json::json_to_value(j) {
         Ok(v) => Record::new(v),
         Err(_bad_bytes) => Err(DecodeError::new("", Fault::Type("a map of names"))),
     }
@@ -239,7 +239,7 @@ pub(super) fn result(op: StudioOp, from: usize, v: Value) -> Result<Answer, Deco
     match op {
         StudioOp::Projects => match &v {
             Value::Array(p) if p.len() <= MAX_PROJECTS => {
-                Ok(Answer::Projects(wyrm_mcp::json::value_to_json(&v)))
+                Ok(Answer::Projects(wyrm_mcp_core::json::value_to_json(&v)))
             }
             _ => Err(DecodeError::new(
                 "result",
@@ -306,7 +306,7 @@ fn draft_answer(mut r: Record) -> Result<Answer, DecodeError> {
     if ok && id.is_none() {
         return Err(wrong(&r, "id", "a draft's id, at most 64 bytes"));
     }
-    let faults = r.list("faults", |_, v| Ok(wyrm_mcp::json::value_to_json(&v)))?;
+    let faults = r.list("faults", |_, v| Ok(wyrm_mcp_core::json::value_to_json(&v)))?;
     let more = r.or::<usize>("more", 0)?;
     Ok(Answer::Draft {
         told: told(id.as_deref(), faults, more),
@@ -632,7 +632,7 @@ mod tests {
     }
 
     fn map(j: &Json) -> BTreeMap<String, Value> {
-        match wyrm_mcp::json::json_to_value(j).unwrap() {
+        match wyrm_mcp_core::json::json_to_value(j).unwrap() {
             Value::Map(m) => m,
             v => panic!("{v:?}"),
         }
@@ -778,7 +778,7 @@ mod tests {
                 let n = usize::try_from(r["to"].as_u64().unwrap()).unwrap();
                 r["text"] = "x".repeat(n).into();
             }
-            let v = wyrm_mcp::json::json_to_value(&r).unwrap();
+            let v = wyrm_mcp_core::json::json_to_value(&r).unwrap();
             result(op, 0, v).unwrap();
         }
     }
@@ -790,7 +790,7 @@ mod tests {
             result(
                 StudioOp::Read,
                 from,
-                wyrm_mcp::json::json_to_value(j).unwrap(),
+                wyrm_mcp_core::json::json_to_value(j).unwrap(),
             )
         };
         assert_eq!(
@@ -828,7 +828,7 @@ mod tests {
     fn many_faults_are_counted_not_cut() {
         let faults = vec![json!({"level": "bad", "text": "x"}); 43];
         let r = json!({"ok": false, "faults": faults});
-        let v = wyrm_mcp::json::json_to_value(&r).unwrap();
+        let v = wyrm_mcp_core::json::json_to_value(&r).unwrap();
         let Answer::Draft { id: None, told } = result(StudioOp::Draft, 0, v).unwrap() else {
             panic!("not refused");
         };

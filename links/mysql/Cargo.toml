@@ -27,6 +27,7 @@ wasm = ["dep:wyrm-link-guest"]
 wyrm-core.workspace = true
 wyrm-link-api.workspace = true
 wyrm-history-sync.workspace = true
+wyrm-link-net.workspace = true
 # mysql_native_password (SHA-1) and caching_sha2_password (SHA-256); pure Rust, wasm32
 sha1.workspace = true
 sha2.workspace = true
@@ -36,7 +37,7 @@ wyrm-link-portable = { workspace = true, optional = true }
 
 [dev-dependencies]
 wyrm-link-portable.workspace = true
-wyrm-history-sync = { workspace = true, features = ["testkit"] }
+wyrm-link-net = { workspace = true, features = ["testkit"] }
 
 # `wyr link pack` (ADR 0021, 0023): a WASM package; the same code packs as a
 # process with `--kind process`. The password goes in with Set Password.

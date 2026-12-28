@@ -11,7 +11,7 @@ pub(crate) enum ToolError {
     #[error(transparent)]
     Input(#[from] DecodeError),
     #[error("the input: {0}")]
-    Value(#[from] wyrm_mcp::json::JsonError),
+    Value(#[from] wyrm_mcp_core::json::JsonError),
     #[error("the contract with Studio: {0}")]
     Contract(#[from] serde_json::Error),
     #[error(

@@ -1,0 +1,25 @@
+[package]
+name = "wyrm-link-net"
+description = "HTTP/1.1, SCRAM-SHA-256 and SigV4 for WYRM's portable links, over the connections of their host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# `testkit::TcpHost` for the links' tests
+testkit = []
+
+[dependencies]
+# Only crates that build for wasm32-unknown-unknown: a portable link runs as a WASM component too.
+wyrm-core.workspace = true
+thiserror.workspace = true
+wyrm-link-api.workspace = true
+# SCRAM-SHA-256 and SigV4 (pure Rust: build for wasm32)
+hmac.workspace = true
+base64.workspace = true
+
+[lints]
+workspace = true

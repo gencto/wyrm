@@ -5,8 +5,8 @@
 use wyrm_core::args::{ArgValue, Fault};
 use wyrm_core::decode::{DecodeError, Record};
 
-use crate::http::{loopback, TargetUrlError};
 use crate::Map;
+use wyrm_link_net::http::{loopback, TargetUrlError};
 
 /// The wait for the target when `timeout_ms` is absent.
 pub const DEFAULT_TIMEOUT_MS: u32 = 10_000;

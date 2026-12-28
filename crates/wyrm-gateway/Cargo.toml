@@ -11,7 +11,7 @@ authors.workspace = true
 [features]
 default = ["mcp"]
 # The remote MCP endpoint `/mcp` (ADR 0041 stage B); the OAuth server is always built.
-mcp = ["dep:rmcp", "dep:wyrm-mcp", "dep:wyrm-gateway-client", "dep:tokio-tungstenite"]
+mcp = ["dep:rmcp", "dep:wyrm-mcp-core", "dep:wyrm-gateway-client", "dep:tokio-tungstenite"]
 # `ws::testkit`: the value path of one `subscribe` with no socket and no session, for its
 # own tests and measurements (tests/frame_path.rs). Dev only: no product crate turns it on.
 testkit = ["wyrm-client/testkit"]
@@ -54,7 +54,7 @@ http-body-util.workspace = true
 bytes.workspace = true
 tokio-rustls = { workspace = true, features = ["ring"] }
 rmcp = { workspace = true, optional = true, features = ["server", "transport-streamable-http-server"] }
-wyrm-mcp = { workspace = true, optional = true, features = ["gateway"] }
+wyrm-mcp-core = { workspace = true, optional = true, features = ["gateway"] }
 wyrm-gateway-client = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 

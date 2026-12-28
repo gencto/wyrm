@@ -16,8 +16,9 @@ use bson::{doc, get, num, Doc, B};
 use std::collections::HashMap;
 use wyrm_core::Value;
 use wyrm_history_sync::params::Instead;
-use wyrm_history_sync::{scram, Map, ParamError, Params, Row, SyncApp, Target, TargetError};
+use wyrm_history_sync::{Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::{ConnId, Host};
+use wyrm_link_net::scram;
 
 /// The app: `Portable<MongoSync>` embedded or as a process, `export!(MongoSync)` in WASM.
 pub type MongoSync = SyncApp<Mongo>;

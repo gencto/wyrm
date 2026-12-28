@@ -18,7 +18,7 @@ testkit = []
 wyrm-core.workspace = true
 wyrm-link-api.workspace = true
 # The bounded HTTP/1.1 client over the host's TCP/TLS.
-wyrm-history-sync.workspace = true
+wyrm-link-net.workspace = true
 # JSON bodies of the chat APIs (the WYRM wire stays CBOR, principle 5).
 serde_json.workspace = true
 thiserror.workspace = true

@@ -15,11 +15,11 @@
 
 use std::collections::HashMap;
 use wyrm_core::Value;
-use wyrm_history_sync::http::loopback;
 use wyrm_history_sync::params::Instead;
-use wyrm_history_sync::scram;
 use wyrm_history_sync::{Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::{ConnId, Host, Level};
+use wyrm_link_net::http::loopback;
+use wyrm_link_net::scram;
 
 /// The app: `Portable<PgSync>` embedded or as a process, `export!(PgSync)` in WASM.
 pub type PgSync = SyncApp<Pg>;

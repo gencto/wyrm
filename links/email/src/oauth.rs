@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde_json::json;
 use wyrm_core::weburl::percent_encode;
-use wyrm_history_sync::http::Client as HttpClient;
 use wyrm_link_api::Host;
+use wyrm_link_net::http::Client as HttpClient;
 use wyrm_messenger::api::{Fail, Session};
 use wyrm_messenger::model::parse_api;
 

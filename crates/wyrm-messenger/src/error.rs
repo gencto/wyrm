@@ -155,7 +155,7 @@ pub enum ModelError {
     NotAMap(&'static str),
 
     // the API endpoint
-    /// The URL does not parse (the text of `wyrm_history_sync::http::parse_url`).
+    /// The URL does not parse (the text of `wyrm_link_net::http::parse_url`).
     #[error("api_url: {0}")]
     ApiUrl(String),
     #[error("api_url: https only (http only to loopback, for a local Bot API server)")]

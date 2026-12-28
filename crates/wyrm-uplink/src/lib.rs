@@ -34,11 +34,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use wyrm_core::args::ArgValue;
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
-pub use wyrm_history_sync::http::Client as HttpClient;
-use wyrm_history_sync::sigv4;
 use wyrm_link_api::{
     App, AppError, ConnId, Host, Level, ListChange, ReqId, Rights, SubId, TimerId, Who,
 };
+pub use wyrm_link_net::http::Client as HttpClient;
+use wyrm_link_net::sigv4;
 
 use platform::{json_sample, FieldError};
 pub use platform::{Ctx, Def, Field, Leaf, Login, Platform, Transport, Ups, Will};

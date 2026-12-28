@@ -7038,7 +7038,7 @@ dependencies = [
  "wyrm-link-agent",
  "wyrm-link-mock",
  "wyrm-link-sdk",
- "wyrm-mcp",
+ "wyrm-mcp-core",
  "wyrm-net",
  "wyrm-state",
  "x509-parser",
@@ -7083,11 +7083,10 @@ dependencies = [
 name = "wyrm-history-sync"
 version = "0.4.3"
 dependencies = [
- "base64 0.22.1",
- "hmac 0.12.1",
  "thiserror 2.0.21",
  "wyrm-core",
  "wyrm-link-api",
+ "wyrm-link-net",
 ]
 
 [[package]]
@@ -7140,7 +7139,7 @@ dependencies = [
  "wyrm-gateway-client",
  "wyrm-link-mock",
  "wyrm-link-sdk",
- "wyrm-mcp",
+ "wyrm-mcp-core",
  "wyrm-net",
  "wyrm-state",
  "zenoh",
@@ -7281,6 +7280,7 @@ dependencies = [
  "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
 ]
@@ -7292,9 +7292,9 @@ dependencies = [
  "base64 0.22.1",
  "serde_json",
  "wyrm-core",
- "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
  "wyrm-messenger",
@@ -7399,6 +7399,7 @@ dependencies = [
  "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
 ]
@@ -7527,6 +7528,7 @@ dependencies = [
  "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
 ]
@@ -7561,8 +7563,20 @@ dependencies = [
  "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-net"
+version = "0.4.3"
+dependencies = [
+ "base64 0.22.1",
+ "hmac 0.12.1",
+ "thiserror 2.0.21",
+ "wyrm-core",
+ "wyrm-link-api",
 ]
 
 [[package]]
@@ -7618,6 +7632,7 @@ dependencies = [
  "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
 ]
@@ -7808,9 +7823,9 @@ version = "0.4.3"
 dependencies = [
  "serde_json",
  "wyrm-core",
- "wyrm-history-sync",
  "wyrm-link-api",
  "wyrm-link-guest",
+ "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
  "wyrm-uplink",
@@ -7985,7 +8000,27 @@ dependencies = [
  "wyrm-gateway-client",
  "wyrm-link-mock",
  "wyrm-link-sdk",
+ "wyrm-mcp-core",
  "zenoh",
+ "zeroize",
+]
+
+[[package]]
+name = "wyrm-mcp-core"
+version = "0.4.3"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "rmcp",
+ "rmcp-macros",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wyrm-core",
+ "wyrm-gateway-client",
  "zeroize",
 ]
 
@@ -7996,8 +8031,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "wyrm-core",
- "wyrm-history-sync",
  "wyrm-link-api",
+ "wyrm-link-net",
 ]
 
 [[package]]
@@ -8068,8 +8103,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "wyrm-core",
- "wyrm-history-sync",
  "wyrm-link-api",
+ "wyrm-link-net",
 ]
 
 [[package]]

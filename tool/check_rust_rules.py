@@ -6,6 +6,7 @@ zero. A count that went down must be written down at once (`--lower`): the
 check fails on a count above and on a count below its baseline, so a fixed
 hit cannot be spent again by the next change. Two kinds of rules:
 
+* D1, who may depend on whom (ADR 0082): never baselined;
 * patterns C1..C14 and the counted exceptions A1..A6, read from the source
   (non-test code: `tests/`, `benches/`, `examples/` and `#[cfg(test)]` items
   are left out);
@@ -435,7 +436,7 @@ C3_OPEN: dict[tuple[str, str], str] = {
     ("crates/wyrm-flow/src/blocks/date.rs", "Range.previous"): "a range text like `Range.next`: a name, a relative range or `<date>/<date>`",
     ("crates/wyrm-flow/src/catalog.rs", "Param.display"): "a label for people; the doc gives two examples",
     ("crates/wyrm-flow/src/scope.rs", "Read.param"): "the name of a node type's parameter as its catalog entry declares it (125 types, each with its own names); the doc gives two examples",
-    ("tools/wyrm-mcp/src/gateway.rs", "TreeParams.path"): "a node key; the doc gives examples for the model that calls the tool",
+    ("crates/wyrm-mcp-core/src/gateway.rs", "TreeParams.path"): "a node key; the doc gives examples for the model that calls the tool",
     ("links/agent/src/lib.rs", "AgentParams.agent_key_ref"): "the name of a secret; `raw or hex` is the form of the secret's bytes",
     ("links/agent/src/lib.rs", "Question.id"): "a question's id, numbered per task (`q<n>`); the doc gives two examples",
     ("links/agent/src/tools.rs", "Suggestion.id"): "a suggestion's id, numbered per task (`s<n>`); the doc gives two examples",
@@ -2057,6 +2058,40 @@ def measure_clippy(lines) -> dict[str, dict[str, int]]:
     return out
 
 
+# ---------- D1: who may depend on whom (ADR 0082) ----------
+
+# The core of one feature's links: a dependency of `links/*` only.
+FAMILY_CORES = {"wyrm-history-sync", "wyrm-messenger", "wyrm-uplink", "wyrm-filestore"}
+# `wyrmd` checks the params of its built-in file stores with the core's `validate`.
+FAMILY_ALLOWED = {("crates/wyrmd", "wyrm-filestore")}
+
+
+def dependency_faults(root: Path) -> list[str]:
+    """Every dependency (not a dev one) of `crates/*` or `links/*` on a crate of `tools/*`, and
+    of `crates/*` on the core of a link family."""
+    workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
+    where = {n: d.get("path", "") for n, d in workspace["dependencies"].items() if isinstance(d, dict)}
+    faults = []
+    for member in workspace["members"]:
+        if not member.startswith(("crates/", "links/")):
+            continue
+        manifest = tomllib.loads((root / member / "Cargo.toml").read_text())
+        tables = [manifest, *manifest.get("target", {}).values()]
+        for name, dep in ((n, d) for t in tables for n, d in t.get("dependencies", {}).items()):
+            path = where.get(name, "")
+            if isinstance(dep, dict) and "path" in dep:
+                path = os.path.relpath((root / member / dep["path"]).resolve(), root.resolve())
+            if path.startswith("tools/"):
+                faults.append(f"{member} depends on the tool {path}")
+            if (
+                name in FAMILY_CORES
+                and member.startswith("crates/")
+                and (member, name) not in FAMILY_ALLOWED
+            ):
+                faults.append(f"{member} depends on {name}, the core of one feature's links")
+    return faults
+
+
 # ---------- baseline ----------
 
 
@@ -2079,6 +2114,11 @@ def main(argv: list[str]) -> int:
         sys.stderr.write("rust rules: a pattern no longer counts its probes\n")
         for b in broken:
             sys.stderr.write(f"  {b}\n")
+        return 1
+    if faults := dependency_faults(ROOT):
+        sys.stderr.write("rust rules: D1, a dependency the wrong way (docs/adr/0082)\n")
+        for f in faults:
+            sys.stderr.write(f"  {f}\n")
         return 1
     if "--show" in argv:
         measure_patterns(argv[argv.index("--show") + 1])

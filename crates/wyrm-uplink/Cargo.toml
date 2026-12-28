@@ -20,7 +20,7 @@ thiserror = { workspace = true }
 wyrm-core.workspace = true
 wyrm-link-api.workspace = true
 # The bounded HTTP/1.1 client over the host's TCP/TLS, and UTC text of a time.
-wyrm-history-sync.workspace = true
+wyrm-link-net.workspace = true
 # JSON payloads for the platforms (the WYRM wire stays CBOR, principle 5).
 serde_json.workspace = true
 # Bytes of a value in JSON.

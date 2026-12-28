@@ -867,6 +867,13 @@ convention for every `thiserror` type of the workspace:
 
 ---
 
+## 14. A dependency goes one way
+
+`crates/*` and `links/*` do not depend on `tools/*`, and the core of a link
+family (`wyrm-history-sync`, `wyrm-messenger`, `wyrm-uplink`, `wyrm-filestore`)
+is a dependency of `links/*` only (ADR 0082). Code that two sides need is a
+crate of its own. A dev-dependency is free. Checked as D1, with no baseline.
+
 ## Before you call a Rust change done
 
 1. `cargo fmt --all`

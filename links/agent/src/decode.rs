@@ -320,7 +320,7 @@ impl ExpectTest {
 
 /// The input of a tool call as a record. Binary values come as `{"$bytes": "<base64>"}`.
 fn input(j: &Json) -> Result<Record, DecodeError> {
-    match wyrm_mcp::json::json_to_value(j) {
+    match wyrm_mcp_core::json::json_to_value(j) {
         Ok(v) => Record::new(v),
         // the one way a JSON value is no value: a `$bytes` that is no base64 text
         Err(_bad_bytes) => Err(DecodeError::new(

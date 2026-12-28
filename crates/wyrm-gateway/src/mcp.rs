@@ -1,5 +1,5 @@
 //! The remote MCP endpoint `/mcp` (ADR 0041 stage B): streamable HTTP, a bearer from the
-//! gateway's own OAuth server ([`crate::oauth`]), and the tools of `wyrm_mcp::gateway` run
+//! gateway's own OAuth server ([`crate::oauth`]), and the tools of `wyrm_mcp_core::gateway` run
 //! in process over the WebSocket protocol handler, through a pipe instead of a socket.
 //!
 //! Every request is authenticated on its own: the bearer is checked (MAC, expiry, the user's
@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use wyrm_gateway_client::{Conn, Me};
-use wyrm_mcp::gateway::{Backend, BoxFuture, GatewayMcp, Session, SessionError};
+use wyrm_mcp_core::gateway::{Backend, BoxFuture, GatewayMcp, Session, SessionError};
 
 /// Pipes kept at once (one per live access token).
 const PIPES_MAX: usize = 256;

@@ -29,7 +29,7 @@ serde_json.workspace = true
 wyrm-core.workspace = true
 base64.workspace = true
 # The token endpoint of XOAUTH2: the bounded HTTP/1.1 client over the host's TCP/TLS.
-wyrm-history-sync.workspace = true
+wyrm-link-net.workspace = true
 wyrm-link-guest = { workspace = true, optional = true }
 wyrm-link-sdk = { workspace = true, optional = true }
 wyrm-link-portable = { workspace = true, optional = true }

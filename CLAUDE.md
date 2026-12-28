@@ -24,7 +24,7 @@ Each directory below has its own `CLAUDE.md` with its decisions, limits and trap
 | Layer | Directories |
 |---|---|
 | Wire types, codec, URLs, TLS provider | `crates/wyrm-core` |
-| Outbound network of every native client (addresses, TLS, dial, HTTP/1.1) | `crates/wyrm-net` |
+| Shared clients (ADR 0082) | `crates/wyrm-net` (native: addresses, TLS, dial, HTTP/1.1), `crates/wyrm-link-net` (portable: HTTP/1.1, SCRAM, SigV4), `crates/wyrm-mcp-core` |
 | Requester API | `crates/wyrm-client`, `crates/wyrm-ffi` (C ABI), `dart/` |
 | Native links | `crates/wyrm-link-sdk` (raw layer and the driver framework, ADR 0004), `crates/wyrm-link-sdk-derive` |
 | Portable links (native or WASM) | `crates/wyrm-link-api`, `crates/wyrm-link-portable`, `crates/wyrm-link-guest`, `crates/wyrm-wasm-host`, `links/wasm` |

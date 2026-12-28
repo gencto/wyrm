@@ -126,11 +126,11 @@ pub enum ProposeError {
         cause: wyrm_client::ClientError,
     },
     #[error(transparent)]
-    Level(#[from] wyrm_mcp::check::LevelError),
+    Level(#[from] wyrm_mcp_core::check::LevelError),
     #[error(transparent)]
-    NotTheValue(#[from] wyrm_mcp::check::ValueError),
+    NotTheValue(#[from] wyrm_mcp_core::check::ValueError),
     #[error(transparent)]
-    Args(#[from] wyrm_mcp::check::ArgsError),
+    Args(#[from] wyrm_mcp_core::check::ArgsError),
     /// A person's approval would be asked after waits longer than it lasts.
     #[error(
         "this step needs a person's approval, and an approval is good for a few minutes \
@@ -210,7 +210,7 @@ pub enum ProofError {
     #[error("proof for {key}: {cause}")]
     Token {
         key: String,
-        cause: wyrm_mcp::check::ApprovalError,
+        cause: wyrm_mcp_core::check::ApprovalError,
     },
     #[error("the proof for {key} is from {have:?}; it must come from the approver {want:?}")]
     Subject {

@@ -59,9 +59,9 @@
     "tools/wyr/src/admin.rs": 2,
     "tools/wyr/src/dev.rs": 1,
     "tools/wyr/src/pack.rs": 7,
-    "tools/wyrm-mcp/src/check.rs": 1,
-    "tools/wyrm-mcp/src/gateway.rs": 1,
-    "tools/wyrm-mcp/src/json.rs": 1,
+    "crates/wyrm-mcp-core/src/check.rs": 1,
+    "crates/wyrm-mcp-core/src/gateway.rs": 1,
+    "crates/wyrm-mcp-core/src/json.rs": 1,
     "tools/wyrm-mcp/src/main.rs": 3
   },
   "C5-string-error": {
@@ -108,7 +108,7 @@
     "links/telegram/src/lib.rs": 1,
     "tools/wyr/src/pack.rs": 2,
     "tools/wyr/src/scaffold.rs": 5,
-    "tools/wyrm-mcp/src/gateway.rs": 1,
+    "crates/wyrm-mcp-core/src/gateway.rs": 1,
     "tools/wyrm-mcp/src/main.rs": 1
   },
   "C7-selector-format": {
@@ -174,7 +174,7 @@
     "crates/wyrm-flow/src/script.rs": 2,
     "crates/wyrm-gateway/src/devices.rs": 3,
     "crates/wyrm-gateway/src/session.rs": 1,
-    "crates/wyrm-history-sync/src/testkit.rs": 1,
+    "crates/wyrm-link-net/src/testkit.rs": 1,
     "crates/wyrm-link-guest/src/lib.rs": 1,
     "crates/wyrm-link-sdk/src/driver/framework/owner.rs": 1,
     "crates/wyrm-link-sdk/src/harness.rs": 1,
@@ -246,7 +246,7 @@
     "links/agent/src/tools.rs": 1,
     "links/prometheus/src/expo.rs": 1,
     "links/wasm/src/lib.rs": 1,
-    "tools/wyrm-mcp/src/gateway.rs": 1
+    "crates/wyrm-mcp-core/src/gateway.rs": 1
   },
   "A5-library-rng": {
     "links/opcua/src/pki.rs": 1
@@ -293,7 +293,7 @@
     "links/s7/src/addr.rs": 1,
     "links/scheduler/src/lib.rs": 1,
     "tools/wyr/src/admin.rs": 1,
-    "tools/wyrm-mcp/src/check.rs": 1,
+    "crates/wyrm-mcp-core/src/check.rs": 1,
     "tools/wyrm-mcp/src/server.rs": 2
   },
   "clippy::cast_sign_loss": {
@@ -316,7 +316,7 @@
     "crates/wyrm-flow/src/blocks/tables.rs": 2,
     "crates/wyrm-flow/src/nodes.rs": 3,
     "crates/wyrm-flow/src/readers.rs": 2,
-    "crates/wyrm-history-sync/src/sigv4.rs": 1,
+    "crates/wyrm-link-net/src/sigv4.rs": 1,
     "crates/wyrm-history/src/store.rs": 1,
     "links/alarm/src/lib.rs": 1,
     "links/alarm/src/wake.rs": 1,
@@ -338,7 +338,7 @@
     "crates/wyrm-flow/src/blocks/math.rs": 10,
     "crates/wyrm-flow/src/blocks/tables.rs": 4,
     "crates/wyrm-flow/src/readers.rs": 2,
-    "crates/wyrm-history-sync/src/sigv4.rs": 1,
+    "crates/wyrm-link-net/src/sigv4.rs": 1,
     "crates/wyrm-link-sdk/src/tree.rs": 2,
     "crates/wyrm-messenger/src/lib.rs": 6,
     "crates/wyrm-messenger/src/render.rs": 9,
@@ -414,7 +414,7 @@
     "tools/wyr/src/query.rs": 4,
     "tools/wyr/src/replay.rs": 2,
     "tools/wyr/src/sim.rs": 1,
-    "tools/wyrm-mcp/src/gw.rs": 4,
+    "crates/wyrm-mcp-core/src/gw.rs": 4,
     "tools/wyrm-mcp/src/main.rs": 1
   },
   "clippy::map_err_ignore": {
@@ -439,7 +439,7 @@
     "crates/wyrm-gateway/src/http.rs": 3,
     "crates/wyrm-gateway/src/lib.rs": 1,
     "crates/wyrm-gateway/src/ws.rs": 1,
-    "crates/wyrm-history-sync/src/scram.rs": 1,
+    "crates/wyrm-link-net/src/scram.rs": 1,
     "crates/wyrm-history/src/query.rs": 3,
     "crates/wyrm-link-api/src/net.rs": 2,
     "crates/wyrm-link-portable/src/services.rs": 2,
@@ -477,7 +477,7 @@
     "tools/wyr/src/flow.rs": 1,
     "tools/wyr/src/main.rs": 2,
     "tools/wyr/src/sim.rs": 1,
-    "tools/wyrm-mcp/src/check.rs": 2,
+    "crates/wyrm-mcp-core/src/check.rs": 2,
     "tools/wyrm-mcp/src/main.rs": 2,
     "tools/wyrm-mcp/src/server.rs": 1
   },
