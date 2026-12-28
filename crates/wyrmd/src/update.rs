@@ -905,32 +905,8 @@ pub enum ReleaseCmd {
         index: bool,
         #[arg(long, conflicts_with = "index")]
         links_index: bool,
-        /// With --links-index: the index that is published now, with its
-        /// signature beside it (<from>.sig). It must verify, and FILE must
-        /// have no package in a lower version. FILE gets the next sequence:
-        /// a broker takes no index with a lower one than it has read.
-        #[arg(long, requires = "links_index", conflicts_with = "new")]
-        from: Option<PathBuf>,
-        /// With --links-index: the first index (sequence 1); refused when
-        /// FILE.sig exists.
-        #[arg(long, requires = "links_index")]
-        new: bool,
-        /// With --links-index: the tag of the links release FILE belongs to; it is signed
-        /// with the index.
-        #[arg(long, default_value = "", requires = "links_index")]
-        tag: String,
-        /// With --from: the published index must be the one signed for this tag.
-        #[arg(long, requires = "from")]
-        from_tag: Option<String>,
-        /// With --links-index: refuse a sequence that is not above this one.
-        #[arg(long, requires = "links_index")]
-        above: Option<u64>,
-        /// With --from: a public key besides the ones built into this binary.
-        #[arg(long, requires = "from")]
-        key: Vec<String>,
-        /// With --links-index: YYYY-MM-DD.
-        #[arg(long, default_value = "", requires = "links_index")]
-        created: String,
+        #[command(flatten)]
+        links: LinksSign,
     },
     /// Check FILE against FILE.sig with the keys built into this binary and
     /// the ones given; with --channel, FILE is a channel file (it holds its
@@ -939,13 +915,74 @@ pub enum ReleaseCmd {
         file: PathBuf,
         #[arg(long)]
         index: bool,
-        #[arg(long, conflicts_with_all = ["index", "channel"])]
+        #[arg(long, conflicts_with = "index")]
         links_index: bool,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "links_index")]
         channel: bool,
         #[arg(long)]
         key: Vec<String>,
     },
+}
+
+/// What `release sign --links-index` takes besides the file.
+#[derive(clap::Args, Debug)]
+pub struct LinksSign {
+    /// With --links-index: the index that is published now, with its
+    /// signature beside it (<from>.sig). It must verify, and FILE must
+    /// have no package in a lower version. FILE gets the next sequence:
+    /// a broker takes no index with a lower one than it has read.
+    #[arg(long, requires = "links_index", conflicts_with = "new")]
+    from: Option<PathBuf>,
+    /// With --links-index: the first index (sequence 1); refused when
+    /// FILE.sig exists.
+    #[arg(long, requires = "links_index")]
+    new: bool,
+    /// With --links-index: the tag of the links release FILE belongs to; it is signed
+    /// with the index.
+    #[arg(long, default_value = "", requires = "links_index")]
+    tag: String,
+    /// With --from: the published index must be the one signed for this tag.
+    #[arg(long, requires = "from")]
+    from_tag: Option<String>,
+    /// With --links-index: refuse a sequence that is not above this one.
+    #[arg(long, requires = "links_index")]
+    above: Option<u64>,
+    /// With --from: a public key besides the ones built into this binary.
+    #[arg(long = "key", value_name = "PUBLIC", requires = "from")]
+    public: Vec<String>,
+    /// With --links-index: YYYY-MM-DD.
+    #[arg(long, default_value = "", requires = "links_index")]
+    created: String,
+}
+
+impl LinksSign {
+    /// What signs `file`: refused where its sequence cannot be told or is not above `--above`.
+    fn of(self, file: &Path) -> Result<Signs, Error> {
+        let before = match (&self.from, self.new) {
+            (None, false) => {
+                return Err("--from <published index>, or --new for the first one".into())
+            }
+            (None, true) => None,
+            (Some(index), _) => Some(Published {
+                index,
+                tag: self.from_tag.as_deref(),
+                public: &self.public,
+            }),
+        };
+        let sequence = links_sequence(file, before.as_ref())?;
+        if let Some(n) = self.above.filter(|n| sequence <= *n) {
+            return Err(format!(
+                "{}: not signed, sequence {sequence} is not above {n}",
+                file.display()
+            )
+            .into());
+        }
+        Ok(Signs::LinksIndex {
+            sequence,
+            created: self.created,
+            tag: self.tag,
+        })
+    }
 }
 
 /// The environment variable `release sign` reads the seed from (hex).
@@ -1074,43 +1111,10 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
             file,
             index,
             links_index,
-            from,
-            new,
-            tag,
-            from_tag,
-            above,
-            key,
-            created,
+            links,
         } => {
             let what = match (index, links_index) {
-                (_, true) => {
-                    let before = match (&from, new) {
-                        (None, false) => {
-                            return Err(
-                                "--from <published index>, or --new for the first one".into()
-                            )
-                        }
-                        (None, true) => None,
-                        (Some(index), _) => Some(Published {
-                            index,
-                            tag: from_tag.as_deref(),
-                            key: &key,
-                        }),
-                    };
-                    let sequence = links_sequence(&file, before.as_ref())?;
-                    if let Some(n) = above.filter(|n| sequence <= *n) {
-                        return Err(format!(
-                            "{}: not signed, sequence {sequence} is not above {n}",
-                            file.display()
-                        )
-                        .into());
-                    }
-                    Signs::LinksIndex {
-                        sequence,
-                        created,
-                        tag,
-                    }
-                }
+                (_, true) => links.of(&file)?,
                 (true, false) => Signs::Index,
                 (false, false) => Signs::Release,
             };
@@ -1297,7 +1301,7 @@ fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
     );
     let key = SigningKey::from_bytes(&raw);
     let bytes = read(file)?;
-    let sig = match what {
+    let mut sig = match what {
         Signs::Release => release::sign_release(&bytes, &key).into_bytes(),
         Signs::Index => release::sign_index(&bytes, &key).into_bytes(),
         Signs::LinksIndex {
@@ -1307,7 +1311,8 @@ fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
         } => release::sign_links_index(&bytes, *sequence, created, tag, &key).map_err(said)?,
     };
     let out = sig_path(file);
-    std::fs::write(&out, [&sig[..], b"\n"].concat())?;
+    sig.push(b'\n');
+    std::fs::write(&out, sig)?;
     let public = hex::encode(key.verifying_key().to_bytes());
     Ok((out, public))
 }
@@ -1322,7 +1327,7 @@ struct Published<'a> {
     index: &'a Path,
     /// The release it must have been signed for.
     tag: Option<&'a str>,
-    key: &'a [String],
+    public: &'a [String],
 }
 
 /// `release sign --links-index`: the sequence of the links index `file`, one above that of the
@@ -1341,7 +1346,7 @@ fn links_sequence(file: &Path, from: Option<&Published>) -> Result<u64, Error> {
         }
         return Ok(1);
     };
-    let (said, before) = checked_links(from.index, from.key)?;
+    let (said, before) = checked_links(from.index, from.public)?;
     if let Some(tag) = from.tag.filter(|t| *t != said.tag) {
         return Err(format!(
             "{}: signed for release {:?}, not for {tag:?}",

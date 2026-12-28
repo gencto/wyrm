@@ -551,7 +551,8 @@ async fn fetch_into(d: Download, dir: &Path) -> Result<(), BringError> {
             .and_then(wyrm_core::hex::sha256_reader)
             .map_err(|e| written(&part, e))?;
         if wyrm_core::hex::encode(sum) != d.sha256 {
-            wyrm_core::files::discard(&part);
+            // the next try starts from nothing
+            f.set_len(0).map_err(|e| written(&part, e))?;
             return Err(BringError::Sha(name.to_owned()));
         }
         f.sync_all().map_err(|e| written(&part, e))?;
@@ -1252,7 +1253,7 @@ mod tests {
     #[test]
     fn a_check_names_what_has_no_package() {
         let d = std::env::temp_dir().join(format!("wyrm-not-here-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        wyrm_core::files::discard_dir(&d);
         std::fs::create_dir_all(d.join("packages/dql/9.9.9")).unwrap();
         let said = not_here_yet(
             &["quick"],
@@ -1264,7 +1265,7 @@ mod tests {
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[0].starts_with("alarm ") && said[0].contains(&file_of("alarm")));
         assert!(said[1].starts_with("plc ") && said[1].contains(&file_of("modbus")));
-        let _ = std::fs::remove_dir_all(&d);
+        wyrm_core::files::discard_dir(&d);
     }
 
     /// An app of the broker's own that has no package is told with what to do, fetched as the
