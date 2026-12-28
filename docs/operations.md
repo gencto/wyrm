@@ -1600,7 +1600,7 @@ version runs on. The answer ends with the names of the files:
 this version runs links from packages. Some are missing and were not fetched:
 repository index: its signature (.sig): HTTP 404. What came is kept: the same
 update again goes on. Or put these files, or newer ones, into
-/var/lib/wyrm/package-files: alarm-0.4.4.zip, modbus-0.4.4-linux-aarch64.zip
+/var/lib/wyrm/package-files: modbus-0.4.4-linux-aarch64.zip, snmp-0.4.4-linux-aarch64.zip
 ```
 
 1. Get the names. Run the update once and read the end of the refusal. For an
@@ -1819,7 +1819,10 @@ it does for the official one.
   it before a restart with a changed file. With
   `--state <dir>` it also opens every control-plane store of a copy of a
   `data_dir` with this binary (what a broker does with a newer version
-  before it updates to it); it never opens the live `data_dir`.
+  before it updates to it), and fetches missing packages: one that stays
+  missing, or a link that is not stopped and whose driver is nowhere, is an
+  error there (exit code 1). It never opens the stores of the live
+  `data_dir`.
 - `wyrmd release-info`: what this binary is (version, target, the SCHEMA
   of each store, the replication protocol).
 - `wyrmd -c … verify`: every control-plane store offline (broker stopped).

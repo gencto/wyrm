@@ -139,12 +139,24 @@ impl Env {
 
     /// Like `start_in`, on the given `tcp/` and `tls/` ports (from `free_port`).
     pub async fn start_on(dir: &std::path::Path, extra: &str, port: u16, tls: u16) -> Self {
+        Self::start_with_tls(dir, extra, port, tls, "").await
+    }
+
+    /// Like `start_on`; `tls_config` is what the `tls/` listener has behind its address
+    /// (`#listen_certificate_file=…`).
+    pub async fn start_with_tls(
+        dir: &std::path::Path,
+        extra: &str,
+        port: u16,
+        tls: u16,
+        tls_config: &str,
+    ) -> Self {
         let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
         let text = format!(
             r#"{{
                 site: "{SITE}",
                 data_dir: "{}",
-                listen: ["tcp/127.0.0.1:{port}", "tls/127.0.0.1:{tls}"],
+                listen: ["tcp/127.0.0.1:{port}", "tls/127.0.0.1:{tls}{tls_config}"],
                 admin_keys: ["{}"],
                 metrics_interval_ms: 200,
                 {extra}

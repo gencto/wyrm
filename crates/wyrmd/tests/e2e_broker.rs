@@ -340,6 +340,38 @@ async fn a_process_link_connects_to_a_broker_of_another_name() {
     env.stop().await;
 }
 
+/// The only `tls/` listener has a certificate of another CA, without the loopback address:
+/// a process link connects all the same, to a listener the broker opens for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_link_connects_beside_a_listener_with_its_own_certificate() {
+    let dir = temp_dir("own-cert");
+    let theirs = dir.join("theirs");
+    let pki = wyrm_admin::secret::Pki::open_or_create(&theirs).unwrap();
+    let names = ["broker.plant".to_owned()];
+    let own = pki
+        .issue("broker.plant", &names, true, &theirs, "own")
+        .unwrap();
+    let env = Env::start_with_tls(
+        &dir.join("data"),
+        r#"links: { m: { driver: "mockdev", mode: "process" } },"#,
+        free_port(),
+        free_port(),
+        &format!(
+            "#listen_certificate_file={};listen_private_key_file={}",
+            own.cert.display(),
+            own.key.display()
+        ),
+    )
+    .await;
+    let c = env.client().await;
+    let state = format!("wy/{SITE}/sys/links/m/state");
+    eventually("m connected", 20, || async {
+        (last_val(&c, &state).await == Some(Value::UInt(2))).then_some(())
+    })
+    .await;
+    env.stop().await;
+}
+
 /// Wiki iteration 2, criterion 1: the same modbus driver as a supervised process.
 #[tokio::test(flavor = "multi_thread")]
 async fn modbus_as_process() {

@@ -1386,6 +1386,13 @@ mod tests {
         };
         let bad = ask(&format!("{base}/bad.json"), "modbus").await;
         assert!(matches!(bad, BringError::Sha(_)), "{bad:?}");
+        // nothing of it stays to go on from
+        let parts = std::fs::read_dir(dir.join(PACKAGE_FILES)).unwrap();
+        let parts: Vec<_> = parts.map(|e| e.unwrap()).collect();
+        let part = parts
+            .iter()
+            .find(|e| e.file_name().to_string_lossy().ends_with(".part"));
+        assert_eq!(part.unwrap().metadata().unwrap().len(), 0);
         let none = ask(&good, "snmp").await;
         assert!(matches!(none, BringError::NotListed(_)), "{none:?}");
         assert!(ctl.missing_now().await.keys().eq(["modbus"].iter()));

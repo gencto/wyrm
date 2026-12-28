@@ -490,7 +490,11 @@ impl Config {
         let free = LINK_PORTS.cycle().skip(from).take(n).find(|p| {
             // of the listeners of this very config, too
             let taken = format!(":{p}");
-            !self.listen.iter().any(|e| e.ends_with(&taken))
+            !self
+                .listen
+                .iter()
+                .filter_map(|e| e.split(['?', '#']).next())
+                .any(|e| e.ends_with(&taken))
                 && std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, *p)).is_ok()
         });
         match free {
