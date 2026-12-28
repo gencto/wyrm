@@ -160,7 +160,8 @@ Ed25519 (hex) over `wyrm-links-index-v1\n` and that text, by the release key.
 A broker keeps the highest `sequence` it has read (`data_dir/links.seen`) and
 takes no index with a lower one. `release sign --links-index --from <index>`
 gives the next number: it checks the index that is published now against its
-signature and refuses to sign when a package of it would get a lower version.
+signature and refuses to sign when a package of it would get a lower version,
+or is gone without being named with `--drop <package>`.
 `--from-tag` names the release that index must be of, `--above` a number the
 new sequence must be above. `--new` signs the first index. Until a signed index is published, that fetch is off: an update from 0.4.3 then needs
 the package files in place first (`docs/operations.md` §2, "The packages of an
@@ -172,18 +173,19 @@ It runs in the environment `wyrmd-release` with the secret
 the index again from the packages that were built, compares it, signs it as the
 next one after the index of the newest earlier tag `links-v*`, and checks the
 signature. It does not sign when a newer tag is there, or when the release of
-that earlier tag has no signed index: sign the index of that release by hand
-(below), or run the workflow of that tag again. Once, by hand:
+that earlier tag has no signed index ("A links tag without a signed index"
+below). Once, by hand:
 
-1. Copy `packaging/links/release-workflow.yml` over the workflow of the links
-   release in `.github/workflows/`.
+1. Copy `packaging/links/release-workflow.yml` over
+   `.github/workflows/release-workflow.yml`, the live workflow of the links
+   release. Add no second file: both would run for a tag `links-v*`.
 2. Limit the environment `wyrmd-release` to the tags `links-v*` and `wyrmd-v*`
    (Settings ▸ Environments ▸ Deployment branches and tags ▸ Selected).
 3. Add a ruleset for tags (Settings ▸ Rules ▸ Rulesets ▸ New tag ruleset) with
    the targets `links-v*` and `wyrmd-v*` and the rules *Restrict deletions*,
    *Restrict updates* and *Block force pushes*: a tag of a release stays where
    it is.
-4. Set two variables in the environment `wyrmd-release` (Settings ▸
+4. Set the first two of these variables in the environment `wyrmd-release` (Settings ▸
    Environments ▸ `wyrmd-release` ▸ Environment variables). They live there and
    nowhere else, and they are never deleted, only changed. Where the environment
    has no variable GitHub gives the job the repository's one of that name: so
@@ -196,6 +198,11 @@ that earlier tag has no signed index: sign the index of that release by hand
      sequence. It starts one only when there is no earlier tag `links-v*` and no
      signed index. This repository has earlier tags: keep `none` and sign the
      first index by hand, as below.
+   - `LINKS_INDEX_AFTER`: empty; for one release the tag to go on from ("A links
+     tag without a signed index" below).
+   - `LINKS_INDEX_DROPS`: empty; for one release the packages, with spaces
+     between them, that the index has no more. The job signs only when exactly
+     these are gone. Empty it after that release.
 
 The jobs `sign` and `publish` run for a pushed tag `links-v*` only, and that
 tag names the release; a run started by hand builds the packages and keeps
@@ -213,6 +220,19 @@ wyrmd release verify --links-index links-index.json --key <public key>
 gh release upload links-v<version> links-index.json.sig
 gh release upload links-index links-index.json links-index.json.sig --clobber
 ```
+
+### A links tag without a signed index
+
+A tag whose build failed has no signed index. While it is the newest tag, run
+its workflow again. When a newer tag is wanted, go past it. The tag stays:
+
+1. In the environment `wyrmd-release` set `LINKS_INDEX_AFTER` to the newest tag
+   whose release has `links-index.json.sig`.
+2. Push the new tag, or run its workflow again, and approve the job `sign`. It
+   goes on from the index of the named tag. It stops when a tag after that one
+   has a signed index.
+3. Set `LINKS_INDEX_MIN_SEQUENCE` as after each links release, and empty
+   `LINKS_INDEX_AFTER`.
 
 ## The release key
 
