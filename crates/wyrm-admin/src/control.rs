@@ -54,6 +54,7 @@ use zenoh::Session;
 mod actions;
 pub mod backups;
 pub mod broker_update;
+pub mod providers;
 pub mod replication;
 pub mod restore;
 pub mod restore_broker;
@@ -166,6 +167,9 @@ pub struct ControlConfig {
     /// 0011), as DSA's `linkRepositoryUrl`; already resolved
     /// ([`crate::official::repository_url`], ADR 0043).
     pub repository: Option<String>,
+    /// The index that brings the package of a link whose driver this build does not have
+    /// (ADR 0083): `repository`, or the official one where none is set; `None`: never.
+    pub missing_from: Option<String>,
     /// The embedded scheduler runs ([`SCHEDULER_LINK`], ADR 0022): its keys
     /// are made at attach and every link trusts its requester key.
     pub scheduler: bool,

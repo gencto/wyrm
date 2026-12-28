@@ -234,5 +234,6 @@ modbus was 14.3, s7 13.9 and snmp 14.0 MiB.
 
 About 13.5 MiB of every link is the shared base: Zenoh with TLS and QUIC, tokio, rustls/ring
 and the link SDK; a protocol adds 0.2-5 MiB (OPC UA the most). The broker carries the WASM
-runtime (wasmtime), the flow engine, the gateway and every built-in driver.
+runtime (wasmtime), the flow engine and the gateway; its links are packages (ADR 0083), and
+`scheduler`, `dql` and `alarm` lie beside it as WASM packages.
 

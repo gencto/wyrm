@@ -326,6 +326,7 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
                 for line in crate::update::check_state(&dir)? {
                     println!("{line}");
                 }
+                crate::update::bring_packages(&cfg, &dir).await?;
             }
             let wrong = crate::embedded::check_links(&cfg)?;
             for w in &wrong {

@@ -186,7 +186,10 @@ Notes:
   repository; a link in its own container is `genctouk/wyrm-link-<name>`
   (`deploy/docker/README.md`). To update, change the tag and run
   `docker compose pull && docker compose up -d` (updates mode `external`,
-  "A broker that updates itself" below).
+  "A broker that updates itself" below). The image carries no links (ADR
+  0083): the first start of a new version fetches the packages of the links
+  that are there, or takes them from `data_dir/package-files`; until then
+  those links do not run, and the log names each package.
 
 ### The self-check (exit code 70)
 
@@ -1468,7 +1471,15 @@ site name). It answers at once; follow `sys/update_state` and
 3. The new binary is asked what it is (`wyrmd release-info`) and run
    against a copy of the control plane
    (`wyrmd -c <config> check --state <copy>`). It runs with an empty
-   environment. The live `data_dir` is not touched.
+   environment. The live `data_dir` is not touched. The new binary also
+   looks for the packages it needs: a released broker carries no links, so
+   each link whose driver was built in runs from its package (ADR 0083).
+   Missing ones are fetched from `packages.repository` (the official
+   index when it is not set) into `data_dir/package-files` and checked
+   against their SHA-256. When one cannot be had, the update is refused
+   and names it; the running version stays. Without internet put the files
+   there first (`modbus-<version>-<host>.zip` from the links release, or a
+   component `uplink-mqtt-<version>.zip`), then update.
 4. A backup of the control plane is made (`sys/backups`, kind
    `pre-update`, sealed for this broker, kept while a rollback is
    possible).
@@ -1686,7 +1697,9 @@ warm standby: see "Warm standby" in section 2.
 
 `packages: { repository: "official" }` (ADR 0043, docs/links.md §12a) makes
 the broker fetch the official index from github.com at each start and
-rebuild. It is off by default. A broker that cannot reach github.com logs
+rebuild. A released broker does so without the setting (ADR 0083: its
+links are packages); `packages: { repository: "" }` turns it off, and
+packages then come from files. A broker that cannot reach github.com logs
 `repository index: …` and starts as usual. For a site without internet
 access, mirror one release on a host that the broker reaches:
 

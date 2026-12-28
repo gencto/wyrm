@@ -9,10 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-# Which links this binary carries (ADR 0073). The usual build has all of them. A smaller
-# one names its own: `--no-default-features --features "system modbus mqtt"`. A link left
-# out is still installed as a package where the host needs it.
+# Which links this binary carries (ADR 0073, 0083). A released broker carries none:
+# `--no-default-features --features release`; its links are packages, and so are its own apps
+# (`wyrmd release pack --with`). The default has all of them, for the tests and development.
 default = ["full"]
+# What a released broker has besides the core: `agent`, whose key every link trusts.
+release = ["agent"]
 full = ["system", "protocols", "filestores", "uplink", "agent", "mock", "portable-echo"]
 # the apps that are the broker's own behaviour, embedded at reserved ids
 system = ["scheduler", "dql", "alarm"]

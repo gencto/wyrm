@@ -143,6 +143,12 @@ the tagged source without a build cache, has no write access to the
 repository and is the only job with the key (environment
 `wyrmd-release`: require a reviewer). The job that publishes has no key.
 
+## Links first
+
+A released broker carries no links (ADR 0083): an update fetches the packages
+of the links a site has from `links-index`. So release the links of a version
+(`links-v…`, `packaging/links`) before its broker.
+
 ## The release key
 
 1. Make it once, on a computer that is not a build host:
@@ -165,8 +171,10 @@ repository and is the only job with the key (environment
 ## By hand (no workflow)
 
 ```bash
-cargo build --release -p wyrmd
-target/release/wyrmd release pack dist            # the archive and what it is
+cargo build --release -p wyrmd --no-default-features --features release
+# the broker's own apps travel in the archive (ADR 0083)
+cargo run --release -p wyr -- repo build --form wasm --out apps --only scheduler --only dql --only alarm
+target/release/wyrmd release pack dist $(printf -- '--with %s ' apps/*.zip)   # the archive and what it is
 target/release/wyrmd release doc dist --date 2026-11-13
 WYRMD_RELEASE_KEY=<seed> target/release/wyrmd release sign dist/wyrmd-0.2.0.release.json
 target/release/wyrmd release verify dist/wyrmd-0.2.0.release.json --key <public key>

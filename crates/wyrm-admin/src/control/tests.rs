@@ -290,6 +290,7 @@ fn control_on(
         anchor_dir: None,
         anchor_init: false,
         repository: None,
+        missing_from: None,
         scheduler,
         dql: scheduler,
         alarm: scheduler,

@@ -1539,3 +1539,46 @@ fn a_gateway_tunnel_names_its_access_or_says_that_it_has_none() {
     let t = cfg.gateway.unwrap().tunnel.unwrap().config().unwrap();
     assert!(t.access.unwrap().mcp_without_access);
 }
+
+/// ADR 0083: process links find a `tls/` listener without one in the config; one that is
+/// there stays the only one.
+#[test]
+fn process_links_always_have_a_listener() {
+    let of = |text: &str| {
+        let mut c = Config::from_json5(text).unwrap();
+        c.listen_for_links();
+        c
+    };
+    let c = of(r#"{ site: "s" }"#);
+    assert_eq!(c.listen.len(), 2);
+    let ep = c.link_endpoint().unwrap();
+    let port: u16 = ep.strip_prefix("tls/127.0.0.1:").unwrap().parse().unwrap();
+    assert!((17447..27447).contains(&port), "{ep}");
+    let c = of(r#"{ site: "s", listen: ["tls/0.0.0.0:7448"] }"#);
+    assert_eq!(c.listen, ["tls/0.0.0.0:7448"]);
+}
+
+/// ADR 0083: which index brings packages, by what the setting says and what the build has.
+#[test]
+fn the_package_index_by_setting() {
+    let of = |packages: &str| {
+        let c =
+            Config::from_json5(&format!("{{ site: \"s\", packages: {{ {packages} }} }}")).unwrap();
+        (c.packages.index(), c.packages.missing_from())
+    };
+    let official = Some(wyrm_admin::official::embedded().index_url());
+    let offered = official
+        .clone()
+        .filter(|_| !crate::embedded::carries_links());
+    assert_eq!(of(""), (offered, official.clone()));
+    assert_eq!(
+        of(r#"repository: "official""#),
+        (official.clone(), official)
+    );
+    assert_eq!(of(r#"repository: """#), (None, None));
+    let own = Some("https://m.example/index.json".to_owned());
+    assert_eq!(
+        of(r#"repository: "https://m.example/index.json""#),
+        (own.clone(), own)
+    );
+}

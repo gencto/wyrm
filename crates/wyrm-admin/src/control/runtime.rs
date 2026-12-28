@@ -121,11 +121,16 @@ pub fn check_config_links(
         if l.driver == AGENT_DRIVER && l.mode == Mode::External {
             return Err(format!("{}: agent links cannot be external", l.id).into());
         }
-        if !host.drivers().contains(&l.driver.as_str()) && l.mode != Mode::External {
+        let drivers = host.drivers();
+        let built_in = drivers.contains(&l.driver.as_str());
+        // a package's link: its params are checked where it starts
+        let packaged = l.driver.starts_with(packages::DRIVER_PREFIX)
+            || providers::package_of(&drivers, &l.driver).is_some();
+        if !built_in && !packaged && l.mode != Mode::External {
             return Err(format!("{}: driver {} is not compiled in", l.id, l.driver).into());
         }
         crate::secrets::lint_params(&l.params, &format!("links.{}.params", l.id))?;
-        if l.mode != Mode::External {
+        if built_in && l.mode != Mode::External {
             host.validate(&l.driver, &l.params)
                 .map_err(|e| format!("links.{}: {e}", l.id))?;
         }
@@ -334,6 +339,10 @@ impl Control {
             }
         };
         let cert = self.link_cert(&def.id).ok()?;
+        if let Err(e) = self.require_package(&def.driver) {
+            warn!(link = %def.id, "{}", e.message);
+            return None;
+        }
         // A package link runs the package's entry with its args (ADR 0011);
         // a built-in driver runs as `<wyrmd> link <driver>`.
         let (exe, argv) = match def.driver.strip_prefix(packages::DRIVER_PREFIX) {
@@ -541,6 +550,7 @@ impl Control {
             tokio::spawn(watch_audit(self.clone(), ctx.clone())),
             tokio::spawn(serve_profiles(self.clone(), session.clone())),
             tokio::spawn(load_repository(self.clone(), ctx.clone())),
+            tokio::spawn(providers::bring_missing(self.clone())),
             tokio::spawn(updates::keep(self.clone(), ctx.clone())),
             tokio::spawn(updates::resume(self.clone(), ctx.clone(), embedded.clone())),
             tokio::spawn(enroll_upstreams(self.clone(), ctx.clone())),

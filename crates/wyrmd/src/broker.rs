@@ -33,10 +33,58 @@ where
     Ok(Box::new(embedded::Running(h)))
 }
 
+/// An app of the broker's own that runs from its package (ADR 0083). Its component is
+/// compiled first, so it starts in a task and the broker goes on; one that does not start is
+/// logged, with the package that is missing.
+#[cfg(not(all(feature = "scheduler", feature = "dql", feature = "alarm")))]
+fn app_of_package(
+    name: &'static str,
+    session: &Session,
+    lcfg: LinkConfig,
+    pcfg: wyrm_link_portable::PortableConfig,
+) -> Box<dyn RunningLink> {
+    let pcfg = wyrm_link_portable::PortableConfig {
+        component: Some(name.to_owned()),
+        ..pcfg
+    };
+    let session = session.clone();
+    Box::new(Starts(tokio::spawn(async move {
+        if wyrm_link_wasm::package_world(name).is_none() {
+            tracing::warn!(
+                package = name,
+                "not started: its package is not installed (a release carries {name}-<version>.zip \
+                 beside the binary)"
+            );
+            return None;
+        }
+        match wyrm_link_sdk::spawn::<wyrm_link_wasm::App>(session, lcfg, pcfg).await {
+            Ok(h) => Some(h),
+            Err(e) => {
+                tracing::error!(package = name, "not started: {}", e.message);
+                None
+            }
+        }
+    })))
+}
+
+/// An app that starts in a task: a stop waits for the start, then stops what came up.
+#[cfg(not(all(feature = "scheduler", feature = "dql", feature = "alarm")))]
+struct Starts(tokio::task::JoinHandle<Option<LinkHandle<wyrm_link_wasm::App>>>);
+
+#[cfg(not(all(feature = "scheduler", feature = "dql", feature = "alarm")))]
+impl RunningLink for Starts {
+    fn stop(self: Box<Self>) -> wyrm_admin::control::BoxFut<'static, ()> {
+        Box::pin(async move {
+            if let Ok(Some(h)) = self.0.await {
+                h.stop().await;
+            }
+        })
+    }
+}
+
 /// What the embedded alarm link may reach (ADR 0034): `read` on this site's `downstream`,
 /// `dataflows` and `storage`. It writes nothing. Never `sys`, never other sites (D4 of ADR
 /// 0025 left for later).
-#[cfg(feature = "alarm")]
 fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
     use wyrm_gateway::reach::Section;
     [Section::Downstream, Section::Dataflows, Section::Storage]
@@ -48,7 +96,6 @@ fn alarm_grants(site: &str) -> Vec<(String, wyrm_core::Perm)> {
 /// What the embedded DQL link may reach (ADR 0025): `read` on this site's `downstream`,
 /// `dataflows`, `storage` and `upstream` and on the sections of every downstream site this one
 /// reads (ADR 0007, 0018; D4), `write` on this site's `downstream` for its sinks. Never `sys`.
-#[cfg(feature = "dql")]
 pub(super) fn dql_grants(
     site: &str,
     peers: &wyrm_admin::acl::Peers,
@@ -75,7 +122,6 @@ pub(super) fn dql_grants(
 
 /// The zone of schedules added without one (ruling 3): the system's IANA
 /// zone when the scheduler knows it, else UTC.
-#[cfg(feature = "scheduler")]
 fn system_zone() -> String {
     jiff::tz::TimeZone::system()
         .iana_name()
@@ -208,7 +254,6 @@ impl Embed<'_> {
     /// its writes with its own key, which links trust at write on
     /// `downstream` (made by the admin at attach; without it the broker
     /// runs without the scheduler, R22).
-    #[cfg(feature = "scheduler")]
     pub(super) async fn scheduler(&self) -> Result<Box<dyn RunningLink>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         let site_down = format!("wy/{}/downstream", cfg.site);
@@ -221,7 +266,11 @@ impl Embed<'_> {
                     store_mb: cfg.scheduler.store_mb,
                     ..wyrm_link_portable::PortableConfig::default()
                 };
-                app::<wyrm_link_scheduler::Scheduler>(self.session, lcfg, pcfg).await
+                #[cfg(feature = "scheduler")]
+                let up = app::<wyrm_link_scheduler::Scheduler>(self.session, lcfg, pcfg).await;
+                #[cfg(not(feature = "scheduler"))]
+                let up = Ok(app_of_package("scheduler", self.session, lcfg, pcfg));
+                up
             }
             Err(e) => Err(e),
         }
@@ -230,7 +279,6 @@ impl Embed<'_> {
     /// The DQL link (ADR 0025): as the scheduler. It reads this site's sections and the
     /// sections other sites let this one read (ADR 0018, D4), and writes only its sinks,
     /// signed with its own key, which links trust at write on `downstream`.
-    #[cfg(feature = "dql")]
     pub(super) async fn dql(&self) -> Result<Box<dyn RunningLink>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         match ctl.embedded_link_config(DQL_LINK, dql_grants(&cfg.site, &ctl.peers())) {
@@ -239,7 +287,11 @@ impl Embed<'_> {
                     store_mb: cfg.dql.store_mb,
                     ..wyrm_link_portable::PortableConfig::default()
                 };
-                app::<wyrm_link_dql::Dql>(self.session, lcfg, pcfg).await
+                #[cfg(feature = "dql")]
+                let up = app::<wyrm_link_dql::Dql>(self.session, lcfg, pcfg).await;
+                #[cfg(not(feature = "dql"))]
+                let up = Ok(app_of_package("dql", self.session, lcfg, pcfg));
+                up
             }
             Err(e) => Err(e),
         }
@@ -247,7 +299,6 @@ impl Embed<'_> {
 
     /// The alarm link (ADR 0034): as the scheduler; it only reads, so its key is trusted
     /// by nobody.
-    #[cfg(feature = "alarm")]
     pub(super) async fn alarm(&self) -> Result<Box<dyn RunningLink>, LinkError> {
         let (cfg, ctl) = (self.cfg, self.ctl);
         match ctl.embedded_link_config(ALARM_LINK, alarm_grants(&cfg.site)) {
@@ -263,32 +314,14 @@ impl Embed<'_> {
                     store_mb: cfg.alarm.store_mb,
                     ..wyrm_link_portable::PortableConfig::default()
                 };
-                app::<wyrm_link_alarm::Alarm>(self.session, lcfg, pcfg).await
+                #[cfg(feature = "alarm")]
+                let up = app::<wyrm_link_alarm::Alarm>(self.session, lcfg, pcfg).await;
+                #[cfg(not(feature = "alarm"))]
+                let up = Ok(app_of_package("alarm", self.session, lcfg, pcfg));
+                up
             }
             Err(e) => Err(e),
         }
-    }
-
-    /// An embedded app this build was made without (ADR 0073): the daemon never switches it
-    /// on, so this is only what a caller reads if it asks all the same.
-    #[cfg(not(all(feature = "scheduler", feature = "dql", feature = "alarm")))]
-    fn not_built(name: &str) -> LinkError {
-        LinkError::invalid_parameter(format!("{name}: not in this build of wyrmd"))
-    }
-
-    #[cfg(not(feature = "scheduler"))]
-    pub(super) async fn scheduler(&self) -> Result<Box<dyn RunningLink>, LinkError> {
-        Err(Self::not_built("scheduler"))
-    }
-
-    #[cfg(not(feature = "dql"))]
-    pub(super) async fn dql(&self) -> Result<Box<dyn RunningLink>, LinkError> {
-        Err(Self::not_built("dql"))
-    }
-
-    #[cfg(not(feature = "alarm"))]
-    pub(super) async fn alarm(&self) -> Result<Box<dyn RunningLink>, LinkError> {
-        Err(Self::not_built("alarm"))
     }
 
     /// The scheduler, the DQL link and the alarm link, in this order, each one where its

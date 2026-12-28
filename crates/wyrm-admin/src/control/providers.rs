@@ -1,0 +1,814 @@
+//! Packages for the drivers this build does not have (ADR 0083).
+//!
+//! `wyrmd` carries no protocol of its own: a link names a driver (`modbus`) and the package
+//! of that driver runs it. At a start, before `wyrmd.json5` is applied:
+//!
+//! 1. [`needed`] says which packages the links ask for, by the official manifest;
+//! 2. one that is not installed is installed from a file ([`PackageFiles`]: beside the
+//!    broker's binary, then `data_dir/package-files`);
+//! 3. every stored link on such a driver becomes a link of the package, with its id, its
+//!    params, its data and its grants ([`Op::SetLinkPackage`]). A link that ran inside the
+//!    broker and has a process package gets a token and a certificate.
+//!
+//! A package that is nowhere stops only its links: they say what is missing, and the
+//! repository brings it ([`bring_missing`]). An update of the broker
+//! asks before it switches versions ([`missing`], `wyrmd check --state`).
+
+use super::*;
+use crate::packages::{PackageError, MAX_ZIP};
+use std::io::Read as _;
+use wyrm_link_sdk::package::RepoEntry;
+
+/// Below `data_dir`: package files an operator or an update put there.
+pub const PACKAGE_FILES: &str = "package-files";
+
+/// A package file that was read.
+struct PackageFile {
+    path: PathBuf,
+    version: String,
+    zip: Vec<u8>,
+}
+
+/// Where package files are looked for, in this order.
+#[derive(Debug, Clone, Default)]
+pub struct PackageFiles(Vec<PathBuf>);
+
+/// `true` for a file of package `name`: `<name>.zip` or, as a release names it,
+/// `<name>-<version>[-<host>].zip`.
+fn is_file_of(file: &str, name: &str) -> bool {
+    let Some(rest) = file
+        .strip_suffix(".zip")
+        .and_then(|stem| stem.strip_prefix(name))
+    else {
+        return false;
+    };
+    // `uplink-mqtt-process-1.0.0` is no file of `uplink-mqtt`
+    rest.is_empty()
+        || rest
+            .strip_prefix('-')
+            .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+impl PackageFiles {
+    /// Beside the binary `exe`, then below `data_dir`.
+    pub fn of(exe: &Path, data_dir: &Path) -> Self {
+        let beside = exe.parent().map(Path::to_owned);
+        Self(
+            beside
+                .into_iter()
+                .chain([data_dir.join(PACKAGE_FILES)])
+                .collect(),
+        )
+    }
+
+    /// Every file of package `name`, the first directory first and in it the last name (a
+    /// newer version of one package) first.
+    fn all(&self, name: &str) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for dir in &self.0 {
+            let mut here: Vec<String> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|f| is_file_of(f, name))
+                .collect();
+            here.sort_by(|a, b| b.cmp(a));
+            out.extend(here.into_iter().map(|f| dir.join(f)));
+        }
+        out
+    }
+
+    /// A file here that is package `name` and runs on this host, with its version and bytes.
+    fn read(&self, name: &str) -> Option<PackageFile> {
+        self.all(name).into_iter().find_map(|path| {
+            let zip = match read_zip(&path) {
+                Ok(z) => z,
+                Err(e) => {
+                    warn!(file = %path.display(), "package file: {e}");
+                    return None;
+                }
+            };
+            match packages::runs_here(&zip) {
+                Ok((def, version)) if def == name => Some(PackageFile { path, version, zip }),
+                Ok((other, _)) => {
+                    warn!(file = %path.display(), "package file: it is package {other}, not {name}");
+                    None
+                }
+                Err(e) => {
+                    warn!(file = %path.display(), "package file: {e}");
+                    None
+                }
+            }
+        })
+    }
+}
+
+/// A package file, never larger than a package may be.
+fn read_zip(path: &Path) -> Result<Vec<u8>, PackageError> {
+    let fault = |source| PackageError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut zip = Vec::new();
+    std::fs::File::open(path)
+        .map_err(fault)?
+        .take(MAX_ZIP as u64 + 1)
+        .read_to_end(&mut zip)
+        .map_err(fault)?;
+    if zip.len() > MAX_ZIP {
+        return Err(PackageError::ZipTooLarge(MAX_ZIP >> 20));
+    }
+    Ok(zip)
+}
+
+/// The package that runs `driver` where the build (`drivers`) does not have it: what the
+/// official manifest names for it, the component before the process. `None`: the build has
+/// it, it is a package's own (`pkg:…`), or nothing official has that name.
+pub fn package_of(drivers: &[&str], driver: &str) -> Option<&'static str> {
+    if drivers.contains(&driver) {
+        return None;
+    }
+    package_named(driver)
+}
+
+/// The official package that is `driver`, whatever the build has.
+fn package_named(driver: &str) -> Option<&'static str> {
+    let forms = &crate::official::embedded().by_driver(driver)?.forms;
+    forms.wasm.as_deref().or(forms.process.as_deref())
+}
+
+/// The packages that `links` (id, driver, mode) need and the ids that need each.
+pub fn needed<'a>(
+    drivers: &[&str],
+    links: impl Iterator<Item = (&'a str, &'a str, Mode)>,
+) -> BTreeMap<&'static str, BTreeSet<String>> {
+    let mut out: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
+    for (id, driver, mode) in links {
+        if mode == Mode::External {
+            continue;
+        }
+        if let Some(p) = package_of(drivers, driver) {
+            out.entry(p).or_default().insert(id.to_owned());
+        }
+    }
+    out
+}
+
+/// [`needed`] by the links of `reg` and of `wyrmd.json5`, less what is installed and what
+/// has a file here. `apps` are the broker's own, each needed under its name.
+pub fn missing(
+    drivers: &[&str],
+    reg: &Registry,
+    config: &[ConfigLink],
+    apps: &[&'static str],
+    files: &PackageFiles,
+) -> BTreeMap<&'static str, BTreeSet<String>> {
+    let stored = reg
+        .links
+        .values()
+        .map(|d| (d.id.as_str(), d.driver.as_str(), d.mode));
+    let configured = config
+        .iter()
+        .map(|l| (l.id.as_str(), l.driver.as_str(), l.mode));
+    let mut out = needed(drivers, stored.chain(configured));
+    for app in apps {
+        out.entry(app).or_default().insert((*app).to_owned());
+    }
+    out.retain(|p, _| !reg.packages.contains_key(*p) && files.read(p).is_none());
+    out
+}
+
+/// Why a package was not fetched from a repository.
+#[derive(Debug, thiserror::Error)]
+pub enum BringError {
+    #[error("repository index: {0}")]
+    Index(String),
+    #[error("package {0}: not in the repository")]
+    NotListed(String),
+    #[error("package {package}: no build for this host ({host})")]
+    NoBuild { package: String, host: String },
+    #[error("package {package}: {why}")]
+    Fetch { package: String, why: String },
+    #[error("package {0}: SHA-256 differs from the repository's")]
+    Sha(String),
+    #[error("{}: {source}", .path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// The zip of `entry` for this host, which must match its SHA-256.
+async fn fetch_entry(index: &str, entry: &RepoEntry) -> Result<Vec<u8>, BringError> {
+    let package = || entry.name.clone();
+    let host = packages::platform();
+    let a = entry.asset(&host).ok_or_else(|| BringError::NoBuild {
+        package: package(),
+        host: host.clone(),
+    })?;
+    let fetch = |why: String| BringError::Fetch {
+        package: package(),
+        why,
+    };
+    let url = wyrm_link_sdk::package::resolve(index, &a.url).map_err(|e| fetch(e.to_string()))?;
+    let zip = crate::fetch::get(&url, MAX_ZIP, FETCH_TIMEOUT)
+        .await
+        .map_err(|e| fetch(e.to_string()))?;
+    if !wyrm_core::hex::sha256_hex(&zip).eq_ignore_ascii_case(&a.sha256) {
+        return Err(BringError::Sha(package()));
+    }
+    Ok(zip)
+}
+
+/// Fetch the packages `names` of the repository `index` into `data_dir/package-files`. One
+/// that is there already is not fetched again, so an attempt that was cut off goes on.
+pub async fn bring(index: &str, names: &[&str], data_dir: &Path) -> Result<(), BringError> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let bytes = crate::fetch::get(index, packages::MAX_INDEX, Duration::from_secs(15))
+        .await
+        .map_err(|e| BringError::Index(e.to_string()))?;
+    let list = packages::parse_index(&bytes).map_err(|e| BringError::Index(e.to_string()))?;
+    let dir = data_dir.join(PACKAGE_FILES);
+    let write = |path: &Path, source| BringError::Write {
+        path: path.to_owned(),
+        source,
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| write(&dir, e))?;
+    for name in names {
+        let entry = list
+            .iter()
+            .find(|e| e.name == *name)
+            .ok_or_else(|| BringError::NotListed((*name).to_owned()))?;
+        let zip = fetch_entry(index, entry).await?;
+        let to = dir.join(format!("{name}-{}.zip", entry.version));
+        let part = dir.join(format!(".{name}.part"));
+        std::fs::write(&part, zip).map_err(|e| write(&part, e))?;
+        std::fs::rename(&part, &to).map_err(|e| write(&to, e))?;
+        info!(package = name, version = %entry.version, "package fetched");
+    }
+    Ok(())
+}
+
+/// What a link says whose driver has no package here.
+fn not_here(driver: &str, package: &str, dir: &Path) -> String {
+    format!(
+        "driver {driver} runs from the package {package}, which is not installed: put \
+         {package}-<version>-{host}.zip into {dir} and start the broker again",
+        host = packages::platform(),
+        dir = dir.display(),
+    )
+}
+
+impl Control {
+    /// The files of packages for this broker.
+    fn package_files(&self) -> PackageFiles {
+        PackageFiles::of(&self.cfg.link_exe, &self.cfg.data_dir)
+    }
+
+    /// The package that would run `driver` and is not installed.
+    fn missing_package(&self, driver: &str) -> Option<&'static str> {
+        package_of(&self.host.drivers(), driver)
+            .filter(|p| !self.registry().packages.contains_key(*p))
+    }
+
+    /// Refuses a link whose driver has no package here, in words that say what to do.
+    pub(super) fn require_package(&self, driver: &str) -> Result<(), LinkError> {
+        match self.missing_package(driver) {
+            Some(p) => Err(LinkError::new(
+                Status::NotFound,
+                not_here(driver, p, &self.cfg.data_dir.join(PACKAGE_FILES)),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// At a start, before `wyrmd.json5` is applied: the packages of the broker's own `apps`
+    /// and of the links, installed from files; stored links moved onto them. Returns the
+    /// links of the file as they run. A package that does not install is logged: its links
+    /// fail, the broker starts.
+    pub fn provide_packages(&self, config: Vec<ConfigLink>, apps: &[&str]) -> Vec<ConfigLink> {
+        let files = self.package_files();
+        for app in apps {
+            // the app is the broker's: the file beside this binary is its version
+            if let Err(e) = self.install_file(&files, app, true) {
+                error!(package = app, "not installed: {e}");
+            }
+        }
+        let drivers = self.host.drivers();
+        let configured = needed(
+            &drivers,
+            config
+                .iter()
+                .map(|l| (l.id.as_str(), l.driver.as_str(), l.mode)),
+        );
+        self.install_needed(&files, configured.into_keys());
+        self.move_links();
+        config.into_iter().map(|l| self.on_package(l)).collect()
+    }
+
+    /// The packages of the stored links, from files, then the links onto them.
+    fn move_links(&self) {
+        let drivers = self.host.drivers();
+        let reg = self.registry();
+        let stored = needed(
+            &drivers,
+            reg.links
+                .values()
+                .map(|d| (d.id.as_str(), d.driver.as_str(), d.mode)),
+        );
+        if stored.is_empty() {
+            return;
+        }
+        self.install_needed(&self.package_files(), stored.into_keys());
+        for d in reg.links.values().filter(|d| d.mode != Mode::External) {
+            let Some(package) = package_of(&drivers, &d.driver) else {
+                continue;
+            };
+            if let Err(e) = self.move_link(d, package) {
+                error!(link = %d.id, package, "not moved onto its package: {}", e.message);
+            }
+        }
+    }
+
+    fn install_needed(&self, files: &PackageFiles, names: impl Iterator<Item = &'static str>) {
+        for name in names {
+            if let Err(e) = self.install_file(files, name, false) {
+                error!(package = name, "not installed: {e}");
+            }
+        }
+    }
+
+    /// Install package `name` from its file, if there is one. One that is installed stays,
+    /// unless its files are gone, or it `follows` the file (an app of the broker's own) and
+    /// the file is no older.
+    fn install_file(
+        &self,
+        files: &PackageFiles,
+        name: &str,
+        follows: bool,
+    ) -> Result<(), InstallError> {
+        let root = self.packages_root();
+        // a registry an update back restored may name files a newer version replaced
+        let installed = self
+            .registry()
+            .packages
+            .get(name)
+            .filter(|p| packages::dir(&root, p).join(&p.entry).is_file())
+            .cloned();
+        if installed.is_some() && !follows {
+            return Ok(());
+        }
+        let Some(PackageFile { path, version, zip }) = files.read(name) else {
+            return Ok(());
+        };
+        if installed.is_some_and(|p| {
+            p.sha256 == wyrm_core::hex::sha256_hex(&zip)
+                || !wyrm_link_sdk::official::version_at_least(&version, &p.version)
+        }) {
+            return Ok(());
+        }
+        let source = format!("file {}", path.display());
+        let unpacked = packages::unpack(&zip, &root, &source, now_s())?;
+        let def = unpacked.def.clone();
+        let detail = install_detail(&def, unpacked.app.as_ref());
+        // what an install that ended before its registry record left, or this version with
+        // other bytes
+        let to = packages::dir(&root, &def);
+        crate::nofollow::remove_any(&to)
+            .map_err(|e| InstallError::Left(backups::FileError::new(&to, e)))?;
+        unpacked.commit(&root)?;
+        if def.kind == PackageKind::Wasm {
+            self.publish_component(&def)?;
+        }
+        self.apply(Op::PutPackage(def.clone()))
+            .map_err(InstallError::Registry)?;
+        self.record(
+            "system",
+            AuditOp::PackageInstall,
+            &def.name,
+            Status::Ok,
+            &detail,
+        );
+        info!(package = %def.name, version = %def.version, "package installed from {}", path.display());
+        Ok(())
+    }
+
+    /// How the installed package `name` runs its links.
+    fn package_mode(&self, name: &str) -> Option<Mode> {
+        self.registry().packages.get(name).map(|p| p.kind.mode())
+    }
+
+    /// The stored link `d` onto the installed package `name`; nothing when it is not
+    /// installed.
+    fn move_link(&self, d: &LinkDef, name: &str) -> Result<(), LinkError> {
+        let Some(mode) = self.package_mode(name) else {
+            return Ok(());
+        };
+        let internal = |e: String| LinkError::internal(e);
+        let token_hash = if mode.is_remote() && d.token_hash.is_empty() {
+            if self.cfg.link_endpoint.is_none() {
+                return Err(LinkError::not_supported(
+                    "process mode needs a tls/ listener",
+                ));
+            }
+            self.new_token_for(&d.id, mode)?.0
+        } else {
+            d.token_hash.clone()
+        };
+        if mode.is_remote() {
+            self.link_cert(&d.id).map_err(|e| internal(e.to_string()))?;
+        }
+        self.apply(Op::SetLinkPackage {
+            id: d.id.clone(),
+            package: name.to_owned(),
+            mode,
+            token_hash,
+        })
+        .map_err(|e| internal(e.to_string()))?;
+        self.record(
+            "system",
+            AuditOp::Update,
+            &d.id,
+            Status::Ok,
+            &format!(
+                "driver {} runs from package {name} ({})",
+                d.driver,
+                mode.name()
+            ),
+        );
+        info!(link = %d.id, driver = %d.driver, package = name, mode = mode.name(), "link moved onto its package");
+        Ok(())
+    }
+
+    /// A link of `wyrmd.json5` as it runs: on the installed package of its driver, or as it
+    /// is written.
+    fn on_package(&self, l: ConfigLink) -> ConfigLink {
+        if l.mode == Mode::External {
+            return l;
+        }
+        // one that was moved stays on its package, also with a build that has the driver
+        let moved = package_named(&l.driver).filter(|p| {
+            let runs = format!("{}{p}", packages::DRIVER_PREFIX);
+            let reg = self.registry();
+            reg.links.get(&l.id).is_some_and(|d| d.driver == runs)
+        });
+        let on = package_of(&self.host.drivers(), &l.driver)
+            .or(moved)
+            .and_then(|p| Some((p, self.package_mode(p)?)));
+        match on {
+            Some((package, mode)) => ConfigLink {
+                driver: format!("{}{package}", packages::DRIVER_PREFIX),
+                mode,
+                ..l
+            },
+            None => l,
+        }
+    }
+
+    /// The packages the stored links miss and that have no file here.
+    async fn missing_now(self: &Arc<Self>) -> Vec<&'static str> {
+        let ctl = Arc::clone(self);
+        // reads package files
+        tokio::task::spawn_blocking(move || {
+            let files = ctl.package_files();
+            missing(&ctl.host.drivers(), &ctl.registry(), &[], &[], &files)
+                .into_keys()
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+}
+
+/// Fetches the packages the links miss from [`ControlConfig::missing_from`] and moves the
+/// links onto them; the router is built again for those that moved. One that is not to be
+/// had is tried again, ever more seldom. Ends when nothing is missing.
+pub(super) async fn bring_missing(ctl: Arc<Control>) {
+    let Some(index) = ctl.cfg.missing_from.clone() else {
+        return;
+    };
+    let mut failures = 0u32;
+    loop {
+        let names = ctl.missing_now().await;
+        if names.is_empty() {
+            return;
+        }
+        let mut brought = false;
+        for name in names {
+            match bring(&index, &[name], &ctl.cfg.data_dir).await {
+                Ok(()) => brought = true,
+                Err(e) if failures == 0 => warn!("{e}; trying again"),
+                Err(e) => debug!("{e}"),
+            }
+        }
+        if brought {
+            let mover = Arc::clone(&ctl);
+            if let Err(e) = tokio::task::spawn_blocking(move || mover.move_links()).await {
+                warn!("links not moved onto their packages: {e}");
+            }
+            ctl.schedule_reload(Rebuild::Links, "packages of links");
+        }
+        failures = failures.saturating_add(1);
+        tokio::time::sleep(install::repository_retry(failures)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{control_hosted, control_tweaked};
+    use super::*;
+    use crate::packages::tests::zip_of;
+
+    struct Has(&'static [&'static str]);
+
+    impl EmbeddedHost for Has {
+        fn drivers(&self) -> Vec<&'static str> {
+            self.0.to_vec()
+        }
+        fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn start(
+            &self,
+            _: Session,
+            _: LinkConfig,
+            _: String,
+            _: Value,
+        ) -> BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>> {
+            Box::pin(async { Err(LinkError::internal("not here")) })
+        }
+    }
+
+    fn package(name: &str, version: &str) -> Vec<u8> {
+        let m = serde_json::json!({
+            "name": name, "version": version, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+            "kind": "process", "entries": { packages::platform(): "bin/run" },
+        });
+        zip_of(&[
+            (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+            ("bin/run", version.as_bytes(), 0o755),
+        ])
+    }
+
+    fn put(ctl: &Control, file: &str, zip: &[u8]) {
+        let dir = ctl.cfg.data_dir.join(PACKAGE_FILES);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), zip).unwrap();
+    }
+
+    fn stored(id: &str, driver: &str) -> LinkDef {
+        LinkDef {
+            id: id.into(),
+            driver: driver.into(),
+            mode: Mode::Embedded,
+            params: encode_params(&Value::Map(
+                [("k".to_owned(), Value::UInt(7))].into_iter().collect(),
+            ))
+            .unwrap(),
+            token_hash: String::new(),
+            rev: 4,
+            origin: Origin::Runtime,
+            created: 1,
+            display: Some("Boiler".into()),
+            granted: None,
+            log_level: None,
+            grants: vec![crate::registry::LinkGrant::new(
+                "wy/s/storage/x",
+                Perm::Read,
+            )],
+        }
+    }
+
+    fn config(id: &str, driver: &str) -> ConfigLink {
+        ConfigLink {
+            id: id.into(),
+            driver: driver.into(),
+            mode: Mode::Embedded,
+            params: Value::Map(Default::default()),
+        }
+    }
+
+    #[test]
+    fn a_file_is_of_its_package_alone() {
+        for (file, name, is) in [
+            ("modbus.zip", "modbus", true),
+            ("modbus-0.4.3-linux-x86_64.zip", "modbus", true),
+            ("alarm-0.4.3.zip", "alarm", true),
+            ("alarm-process-0.4.3-linux-x86_64.zip", "alarm", false),
+            ("modbusx.zip", "modbus", false),
+            ("modbus-0.4.3.zip.part", "modbus", false),
+            ("wyrmd", "modbus", false),
+        ] {
+            assert_eq!(is_file_of(file, name), is, "{file} {name}");
+        }
+    }
+
+    /// The driver a build lost: its stored link runs from the package and keeps what it is.
+    #[test]
+    fn a_stored_link_moves_onto_the_package_of_its_driver() {
+        let ctl = control_tweaked("provide-move", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        let old = stored("plc", "modbus");
+        ctl.apply(Op::Install(old.clone())).unwrap();
+        put(&ctl, "modbus-1.0.0-x.zip", &package("modbus", "1.0.0"));
+        ctl.provide_packages(Vec::new(), &[]);
+        let new = ctl.registry().links["plc"].clone();
+        assert_eq!(
+            (new.driver.as_str(), new.mode),
+            ("pkg:modbus", Mode::Process)
+        );
+        assert!(!new.token_hash.is_empty());
+        let kept = LinkDef {
+            driver: old.driver.clone(),
+            mode: old.mode,
+            token_hash: String::new(),
+            ..new.clone()
+        };
+        assert_eq!(kept, old);
+        assert!(ctl.link_dir("plc").unwrap().join("token").is_file());
+        // again: nothing changes, the token stays
+        ctl.provide_packages(Vec::new(), &[]);
+        assert_eq!(ctl.registry().links["plc"], new);
+        // the package is held as any package of a link
+        assert!(ctl.apply(Op::RemovePackage("modbus".into())).is_err());
+    }
+
+    /// A link of `wyrmd.json5` runs from the package, and a later start does not take it back.
+    #[test]
+    fn a_link_of_the_config_runs_from_the_package() {
+        let ctl = control_tweaked("provide-config", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        put(&ctl, "modbus.zip", &package("modbus", "1.0.0"));
+        for _ in 0..2 {
+            let links = ctl.provide_packages(vec![config("plc", "modbus")], &[]);
+            ctl.bootstrap(&links).unwrap();
+            let d = ctl.registry().links["plc"].clone();
+            assert_eq!(
+                (d.driver.as_str(), d.mode, d.rev),
+                ("pkg:modbus", Mode::Process, 1)
+            );
+        }
+    }
+
+    /// Without the package the broker starts, the link stays as it is and says what it needs.
+    #[test]
+    fn a_missing_package_holds_only_its_link() {
+        let ctl = control_hosted("provide-missing", Arc::new(Has(&["quick"])));
+        let links = ctl.provide_packages(vec![config("plc", "modbus"), config("q", "quick")], &[]);
+        ctl.bootstrap(&links).unwrap();
+        assert_eq!(ctl.registry().links["plc"].driver, "modbus");
+        let e = ctl.require_package("modbus").unwrap_err();
+        assert!(
+            e.message.contains("package modbus, which is not installed"),
+            "{}",
+            e.message
+        );
+        ctl.require_package("quick").unwrap();
+        ctl.require_package("pkg:any").unwrap();
+        // a name nothing official has is still refused
+        let e = ctl
+            .bootstrap(&[config("z", "nothing")])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("driver nothing is not compiled in"), "{e}");
+    }
+
+    #[test]
+    fn missing_names_the_packages_and_who_needs_them() {
+        let ctl = control_hosted("provide-names", Arc::new(Has(&["mqtt"])));
+        for (id, driver) in [("a", "modbus"), ("b", "modbus"), ("c", "mqtt")] {
+            ctl.apply(Op::Install(stored(id, driver))).unwrap();
+        }
+        let files = ctl.package_files();
+        let ask = |config: &[ConfigLink]| {
+            missing(&["mqtt"], &ctl.registry(), config, &["dql"], &files)
+                .into_iter()
+                .map(|(p, l)| format!("{p}:{}", l.into_iter().collect::<Vec<_>>().join(",")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ask(&[config("d", "uplink-mqtt")]),
+            ["dql:dql", "modbus:a,b", "uplink-mqtt:d"]
+        );
+        // a file of another host or another package does not count
+        put(&ctl, "modbus.zip", &package("snmp", "1.0.0"));
+        assert_eq!(ask(&[]), ["dql:dql", "modbus:a,b"]);
+        put(&ctl, "modbus.zip", &package("modbus", "1.0.0"));
+        assert_eq!(ask(&[]), ["dql:dql"]);
+    }
+
+    /// An app of the broker's own follows the file beside the binary, never backwards; the
+    /// package of a link stays until someone updates it.
+    #[test]
+    fn an_own_app_follows_its_file() {
+        let ctl = control_hosted("provide-app", Arc::new(Has(&[])));
+        let has = |v: &str| {
+            assert_eq!(ctl.registry().packages["scheduler"].version, v);
+        };
+        for (file, installed) in [("1.0.0", "1.0.0"), ("1.1.0", "1.1.0"), ("1.0.5", "1.1.0")] {
+            put(&ctl, "scheduler.zip", &package("scheduler", file));
+            ctl.provide_packages(Vec::new(), &["scheduler"]);
+            has(installed);
+        }
+        // its files are gone (an update back removed them): the file here brings its own
+        std::fs::remove_dir_all(ctl.packages_root()).unwrap();
+        ctl.provide_packages(Vec::new(), &["scheduler"]);
+        has("1.0.5");
+    }
+
+    /// An update back to a build that has the driver leaves the link on its package.
+    #[test]
+    fn a_build_with_the_driver_leaves_a_moved_link() {
+        let ctl = control_hosted("provide-back", Arc::new(Has(&["modbus"])));
+        let mut def = stored("plc", "pkg:modbus");
+        def.mode = Mode::Process;
+        def.origin = Origin::Config;
+        def.token_hash = "x".into();
+        put(&ctl, "modbus.zip", &package("modbus", "1.0.0"));
+        ctl.install_file(&ctl.package_files(), "modbus", false)
+            .unwrap();
+        ctl.apply(Op::Install(def)).unwrap();
+        let l = ctl.on_package(config("plc", "modbus"));
+        assert_eq!((l.driver.as_str(), l.mode), ("pkg:modbus", Mode::Process));
+        assert_eq!(ctl.on_package(config("new", "modbus")).driver, "modbus");
+    }
+
+    /// Answers each GET of `files` (path, body) and 404 for the rest.
+    async fn served(files: Vec<(&'static str, Vec<u8>)>) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(c.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap();
+                let path = head.split(' ').nth(1).unwrap();
+                let (status, body) = files
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map_or(("404 Not Found", &[][..]), |(_, b)| ("200 OK", &b[..]));
+                let head = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                c.write_all(head.as_bytes()).await.unwrap();
+                c.write_all(body).await.unwrap();
+            }
+        });
+        base
+    }
+
+    fn index(sha: &str) -> Vec<u8> {
+        serde_json::json!([{
+            "name": "modbus", "version": "1.0.0", "description": "",
+            "kind": "process", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+            "assets": { packages::platform(): { "url": "m.zip", "sha256": sha } },
+        }])
+        .to_string()
+        .into_bytes()
+    }
+
+    /// The package a stored link misses comes from the repository, and the link moves; bytes
+    /// the index does not name are refused.
+    #[tokio::test]
+    async fn a_missing_package_is_fetched_and_its_link_moved() {
+        let zip = package("modbus", "1.0.0");
+        let sha = wyrm_core::hex::sha256_hex(&zip);
+        let base = served(vec![
+            ("/good.json", index(&sha)),
+            ("/bad.json", index(&"0".repeat(64))),
+            ("/m.zip", zip),
+        ])
+        .await;
+        let good = format!("{base}/good.json");
+        let from = Some(good.clone());
+        let ctl = control_tweaked("provide-fetch", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+            c.missing_from = from;
+        });
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        let dir = ctl.cfg.data_dir.clone();
+        let bad = bring(&format!("{base}/bad.json"), &["modbus"], &dir).await;
+        assert!(matches!(bad, Err(BringError::Sha(_))), "{bad:?}");
+        let none = bring(&good, &["snmp"], &dir).await;
+        assert!(matches!(none, Err(BringError::NotListed(_))), "{none:?}");
+        assert_eq!(ctl.missing_now().await, ["modbus"]);
+        let task = tokio::spawn(bring_missing(ctl.clone()));
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while ctl.registry().links["plc"].driver != "pkg:modbus" {
+            assert!(std::time::Instant::now() < until, "the link did not move");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        task.abort();
+        assert!(ctl.missing_now().await.is_empty());
+    }
+}

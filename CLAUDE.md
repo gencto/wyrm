@@ -24,13 +24,14 @@ Each directory below has its own `CLAUDE.md` with its decisions, limits and trap
 | Layer | Directories |
 |---|---|
 | Wire types, codec, URLs, TLS provider | `crates/wyrm-core` |
+| The C allocator's one setting | `crates/wyrm-malloc` |
 | Shared clients (ADR 0082) | `crates/wyrm-net` (native: addresses, TLS, dial, HTTP/1.1), `crates/wyrm-link-net` (portable: HTTP/1.1, SCRAM, SigV4), `crates/wyrm-mcp-core` |
 | Requester API | `crates/wyrm-client`, `crates/wyrm-ffi` (C ABI), `dart/` |
 | Native links | `crates/wyrm-link-sdk` (raw layer and the driver framework, ADR 0004), `crates/wyrm-link-sdk-derive` |
 | Portable links (native or WASM) | `crates/wyrm-link-api`, `crates/wyrm-link-portable`, `crates/wyrm-link-guest`, `crates/wyrm-wasm-host`, `links/wasm` |
 | Cores of link families | `crates/wyrm-messenger`, `crates/wyrm-uplink`, `crates/wyrm-history-sync`, `crates/wyrm-filestore` |
 | Broker services | `crates/wyrm-state` (WAL, snapshot), `crates/wyrm-admin` (control plane), `crates/wyrm-gateway` (users), `crates/wyrm-flow`, `crates/wyrm-history`, `crates/wyrm-storage`, `crates/wyrm-schedule`, `crates/wyrm-dql` |
-| The binary | `crates/wyrmd`: router, plugins and the links of the build (one cargo feature per link, ADR 0073) |
+| The binary | `crates/wyrmd`: router, plugins and the links of the build (one cargo feature per link, ADR 0073; a released broker has none, its links are packages, ADR 0083) |
 | Protocol links | `links/{mock,modbus,mqtt,opcua,bacnet,snmp,s7,enip,lorawan,knx,dnp3,iec104,dlms,mbus,wmbus,can,http,prometheus,mikrotik,cloudflare}` |
 | System links | `links/{scheduler,alarm,dql,agent,probe}` |
 | Platforms, chats, databases, files | `links/uplink-*`, `links/{telegram,slack,email,webhook,teams}`, `links/{mongodb,mysql,postgres,influxdb,dynamodb}`, `links/{s3,gdrive,webdav,localfs}` |

@@ -26,6 +26,9 @@ use wyrm_wasm_host::ComponentWorld;
 pub use wyrm_link_sdk::package::{platform, RepoEntry, MANIFEST, MAX_INDEX, MAX_ZIP};
 pub(crate) const MAX_UNPACKED: u64 = 256 << 20;
 const MAX_FILES: usize = 1000;
+/// A manifest is read up to this size where only its name and hosts are asked for.
+const MAX_MANIFEST: u64 = 1 << 20;
+
 /// Driver name of a link that runs a package: `pkg:<package>`.
 pub const DRIVER_PREFIX: &str = "pkg:";
 
@@ -473,6 +476,25 @@ fn check_net(caps: &Capabilities) -> Result<(), PackageError> {
     wyrm_wasm_host::NetPolicy::parse(&caps.net.join(","))
         .map(|_| ())
         .map_err(|e| PackageError::Net(e.to_string()))
+}
+
+/// The name and version of the package `zip` is, when it is one that runs on this host: its manifest
+/// alone is read.
+pub fn runs_here(zip: &[u8]) -> Result<(String, String), PackageError> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip)).map_err(PackageError::Zip)?;
+    let f = archive.by_name(MANIFEST).map_err(PackageError::Zip)?;
+    let mut text = String::new();
+    f.take(MAX_MANIFEST)
+        .read_to_string(&mut text)
+        .map_err(PackageError::NoManifest)?;
+    let m: Manifest = serde_json::from_str(&text).map_err(PackageError::ManifestJson)?;
+    m.check()
+        .map_err(|e| PackageError::Manifest(e.to_string()))?;
+    let here = platform();
+    if m.kind == PackageForm::Process && !m.entries.contains_key(&here) {
+        return Err(PackageError::NoEntryForHost(here));
+    }
+    Ok((m.name, m.version))
 }
 
 /// Unpack `zip` into a new temp directory under `root` and check it: size

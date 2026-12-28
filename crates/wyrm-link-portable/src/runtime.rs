@@ -1393,7 +1393,7 @@ where
     }
 
     async fn start(mut cfg: PortableConfig, ctx: LinkCtx) -> wyrm_link_sdk::Result<Self> {
-        if <E as MakeEngine>::PLACE {
+        if <E as MakeEngine>::PLACE || cfg.place {
             // the host's word, over whatever the link's params say (`App::PLACE`)
             let own = format!(
                 "{}/{}/downstream/{}",

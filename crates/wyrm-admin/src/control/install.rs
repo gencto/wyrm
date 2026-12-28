@@ -289,6 +289,14 @@ impl Admin {
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
         let compiled = ctl.host.drivers().contains(&driver.as_str());
+        // a driver this build does not have runs from its package (ADR 0083)
+        let driver = match providers::package_of(&ctl.host.drivers(), &driver) {
+            Some(p) if mode != Some(Mode::External) => {
+                ctl.require_package(&driver)?;
+                format!("{}{p}", packages::DRIVER_PREFIX)
+            }
+            _ => driver,
+        };
         // `pkg:<name>`: an installed package (ADR 0011); process packages
         // run as process links, never embedded.
         let package = match driver.strip_prefix(packages::DRIVER_PREFIX) {
@@ -300,22 +308,16 @@ impl Admin {
             })?),
             None => None,
         };
-        // process packages run as process links; wasm packages in the
-        // broker's space (ADR 0011)
-        let package_mode = |p: &PackageDef| match p.kind {
-            PackageKind::Process => Mode::Process,
-            PackageKind::Wasm => Mode::Embedded,
-        };
         let mode = match mode {
             Some(m) => m,
             None => match &package {
-                Some(p) => package_mode(p),
+                Some(p) => p.kind.mode(),
                 None if compiled => Mode::Embedded,
                 None => Mode::External,
             },
         };
         if let Some(p) = &package {
-            if mode != package_mode(p) {
+            if mode != p.kind.mode() {
                 return Err(LinkError::invalid_parameter(format!(
                     "package {} runs as {} links",
                     p.name,

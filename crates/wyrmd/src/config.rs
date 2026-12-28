@@ -219,6 +219,10 @@ pub struct LinkSection {
     pub params: serde_json::Value,
 }
 
+/// Loopback ports for process links where `listen` has no `tls/` endpoint: below the ports a
+/// system gives to outgoing connections, so one stays free between two routers.
+const LINK_PORTS: std::ops::Range<u16> = 17447..27447;
+
 fn default_listen() -> Vec<String> {
     vec!["tcp/127.0.0.1:7447".into()]
 }
@@ -456,6 +460,53 @@ impl Config {
             ep.replace("/0.0.0.0:", "/127.0.0.1:")
                 .replace("/[::]:", "/127.0.0.1:"),
         )
+    }
+
+    /// Process links connect to a `tls/` listener. A config without one gets it on loopback,
+    /// on a free port of [`LINK_PORTS`], for as long as the broker runs (ADR 0083).
+    /// With none free the config stays as it is: such links do not start and say so.
+    pub(super) fn listen_for_links(&mut self) {
+        if self.link_endpoint().is_some() {
+            return;
+        }
+        // from a random one, so brokers of one host that start together do not meet
+        let mut at = [0u8; 2];
+        let _ = wyrm_core::rand::fill(&mut at);
+        let n = LINK_PORTS.len();
+        let from = usize::from(u16::from_le_bytes(at)) % n;
+        let free = LINK_PORTS.cycle().skip(from).take(n).find(|p| {
+            // of the listeners of this very config, too
+            let taken = format!(":{p}");
+            !self.listen.iter().any(|e| e.ends_with(&taken))
+                && std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, *p)).is_ok()
+        });
+        match free {
+            Some(p) => self.listen.push(format!("tls/127.0.0.1:{p}")),
+            None => tracing::warn!("no free port for process links: add a tls/ listener"),
+        }
+    }
+
+    /// The apps of the broker's own that are switched on and run from their packages: this
+    /// build does not have them compiled in.
+    pub(super) fn package_apps(&self) -> Vec<&'static str> {
+        let on = |app: &&str| match *app {
+            "scheduler" => self.scheduler.enabled,
+            "dql" => self.dql.enabled,
+            _ => self.alarm.enabled,
+        };
+        Self::unbuilt_apps().into_iter().filter(on).collect()
+    }
+
+    /// Every app of the broker's own that this build runs from its package.
+    pub(super) fn unbuilt_apps() -> Vec<&'static str> {
+        [
+            ("scheduler", cfg!(feature = "scheduler")),
+            ("dql", cfg!(feature = "dql")),
+            ("alarm", cfg!(feature = "alarm")),
+        ]
+        .into_iter()
+        .filter_map(|(name, built_in)| (!built_in).then_some(name))
+        .collect()
     }
 
     pub(super) fn config_links(&self) -> Vec<ConfigLink> {

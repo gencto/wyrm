@@ -24,7 +24,7 @@ manifest and its index).
 
 | Mode | Where the code runs | Where the code comes from | Isolation | Typical use |
 |---|---|---|---|---|
-| `embedded` | in the broker process | a driver built into `wyrmd` | none: same process | the built-in drivers |
+| `embedded` | in the broker process | a **WASM package**, or a driver built into `wyrmd` (a development build; a released broker has only `agent`, ADR 0083) | none: same process | the built-in drivers |
 | `process` | a child process the broker starts and watches | a built-in driver (`wyrmd link <driver>`) or a **process package** | own process, mTLS identity, ACL on its own branch, rlimits, cleared environment | your own driver in Rust |
 | WASM | in the broker process, in a sandbox | a **WASM package** or one component (`.wasm`) | WebAssembly sandbox: no files, no WASI, only the imports of its world (an app also gets the host's clock, timers and its store), only the TCP addresses you list, fuel, memory and time limits | small protocol drivers, computed points, portable links (section 9) |
 | `external` | on another machine | anything that speaks the link protocol with a certificate from the broker's CA | mTLS identity, ACL on its own branch | gateways and devices in the field |
@@ -1010,8 +1010,9 @@ before the first read.
 
 ## 12. Repository
 
-Set `packages: { repository: "https://…/index.json" }` in `wyrmd.json5` (as
-DSA's `linkRepositoryUrl`). The index is a JSON array, one entry per
+A released broker reads the official repository (§12a). For another one set
+`packages: { repository: "https://…/index.json" }` in `wyrmd.json5` (as
+DSA's `linkRepositoryUrl`); an empty `""` turns it off. The index is a JSON array, one entry per
 package (ADR 0021):
 
 ```json

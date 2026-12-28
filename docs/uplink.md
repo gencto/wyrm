@@ -57,7 +57,7 @@ upstream goes in with Set Password too.
 | Form | Rights and network |
 |---|---|
 | Driver `uplink-<platform>` (in `wyrmd`, or `wyrmd link uplink-<platform>` as a process) | reads what its grants name; `net` from the link's params; the host tells the app its site, its own key and its allowlist |
-| WASM package `uplink-<platform>` | as the driver; `net` from the package's capabilities or the link's params. A WASM component is not told its place: put `site` and `own` (`wy/<site>/downstream/<id>`) into the link's params (`sys/links/<id> ▸ update`) |
+| WASM package `uplink-<platform>` | as the driver; `net` from the package's capabilities or the link's params; the broker tells the component its site, its own key and its allowlist (`place` in `links/official.json`) |
 | Process package `uplink-<platform>-process` | as the driver |
 
 **A platform link reads its own site.** A grant names `wy/{site}/downstream`, `dataflows` or

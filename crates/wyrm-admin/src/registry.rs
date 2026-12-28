@@ -637,6 +637,20 @@ pub enum Op {
         #[n(1)]
         stopped: bool,
     },
+    /// A link on a driver of the build goes onto the installed package of that driver
+    /// (ADR 0083): its params, grants and data stay, so `rev` does too.
+    #[n(42)]
+    SetLinkPackage {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        package: String,
+        #[n(2)]
+        mode: Mode,
+        /// Of the link's token; empty for an embedded link.
+        #[n(3)]
+        token_hash: String,
+    },
 }
 
 /// At most this many signing sites per upstream site, and keys per site.
@@ -712,6 +726,14 @@ impl PackageKind {
         match self {
             PackageKind::Process => "process",
             PackageKind::Wasm => "wasm",
+        }
+    }
+
+    /// How its links run (ADR 0011): a component in the broker's space.
+    pub fn mode(self) -> Mode {
+        match self {
+            PackageKind::Process => Mode::Process,
+            PackageKind::Wasm => Mode::Embedded,
         }
     }
 }
@@ -1361,6 +1383,34 @@ impl Registry {
         Ok(())
     }
 
+    /// `Op::SetLinkPackage`: the link `id` runs from the installed `package`.
+    fn set_link_package(
+        &mut self,
+        id: &str,
+        package: &str,
+        mode: Mode,
+        token_hash: &str,
+    ) -> Result<(), String> {
+        let p = self
+            .packages
+            .get(package)
+            .ok_or_else(|| format!("no package {package}"))?;
+        if mode != p.kind.mode() {
+            return Err(format!("package {package} runs as {} links", p.kind.name()));
+        }
+        if mode.is_remote() && token_hash.is_empty() {
+            return Err(format!("{} link needs a token", mode.name()));
+        }
+        let def = self
+            .links
+            .get_mut(id)
+            .ok_or_else(|| format!("no link {id}"))?;
+        def.driver = format!("{}{package}", crate::packages::DRIVER_PREFIX);
+        def.mode = mode;
+        token_hash.clone_into(&mut def.token_hash);
+        Ok(())
+    }
+
     /// `Op::Quarantine`: an unknown CN seen once more.
     fn quarantine_seen(&mut self, cn: &str, seen: u64) -> Result<(), String> {
         match broker_site(cn) {
@@ -1924,8 +1974,9 @@ impl wyrm_state::State for Registry {
     // 19: history sinks and `keep_after_sync_days` (ADR 0026);
     // 20: `PackageDef::{state, previous, last_update}` (ADR 0048);
     // 21: `PeerDef::allow_flow_config`, `flow_config_signers` (ADR 0075);
-    // 22: `stopped`
-    const SCHEMA: u32 = 22;
+    // 22: `stopped`; 23: `SetLinkPackage` (ADR 0083): an older build does not have the
+    // package's driver name of such a link, so an update back restores its own registry
+    const SCHEMA: u32 = 23;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -2002,6 +2053,12 @@ impl wyrm_state::State for Registry {
                 h.keep_free_mib = *keep_free_mib;
                 h.retention_days = *retention_days;
             }
+            Op::SetLinkPackage {
+                id,
+                package,
+                mode,
+                token_hash,
+            } => self.set_link_package(id, package, *mode, token_hash)?,
             Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
             Op::PutPackage(def) => {

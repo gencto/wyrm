@@ -154,6 +154,11 @@ builtin! {
         wyrm_link_portable::Portable<wyrm_link_uplink_homeassistant::HomeAssistantLink>, portable;
 }
 
+/// This build has links of its own, besides `agent` (a released broker has none, ADR 0083).
+pub(super) fn carries_links() -> bool {
+    builtin_names().iter().any(|n| *n != "agent")
+}
+
 /// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
 /// `wyrmd link <driver>`, and the two that every build has: `wasm` and `app`, embedded only,
 /// which run the components of `wasm` packages.
@@ -272,6 +277,13 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
     }
     let mut m = r.rest();
     m.insert("component".into(), own);
+    // an official app that is told its place by the native host is told it here too
+    if wyrm_admin::official::embedded()
+        .by_package(name)
+        .is_some_and(|(l, _)| l.place)
+    {
+        m.insert("place".into(), Value::Bool(true));
+    }
     Ok(Value::Map(m))
 }
 
@@ -280,7 +292,8 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
 /// Links edited at runtime keep their own tree and are not looked at.
 pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
     let links = cfg.config_links();
-    wyrm_admin::control::check_config_links(&Drivers, &links, cfg.link_endpoint().is_some())?;
+    // a start gives process links their listener (`Config::listen_for_links`)
+    wyrm_admin::control::check_config_links(&Drivers, &links, true)?;
     let mut wrong = Vec::new();
     for l in links.iter().filter(|l| l.mode != Mode::External) {
         if let Some(r) = builtin_check(&l.driver, &l.params) {

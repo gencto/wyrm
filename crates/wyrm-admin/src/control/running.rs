@@ -107,6 +107,7 @@ impl Running {
         def: &LinkDef,
     ) -> Result<(), LinkError> {
         let id = def.id.as_str();
+        ctl.require_package(&def.driver)?;
         {
             let mut s = self.state();
             if s.links.contains_key(id) {

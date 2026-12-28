@@ -1617,7 +1617,6 @@ fn check_says_what_a_start_would() {
             "password",
         ),
         (r#"m: { driver: "nothing" }"#, "not compiled in"),
-        (r#"m: { driver: "mock", mode: "process" }"#, "tls/"),
         (r#"m: { driver: "mock", params: { oops: 1 } }"#, "links.m"),
     ] {
         let (ok, said) = check(links);

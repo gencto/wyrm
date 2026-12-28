@@ -1,0 +1,104 @@
+# ADR 0083 — A released broker carries no links
+
+- **Status:** accepted, built for the release and the Docker images; board images keep their build (see "Not done here") · 2026-12-28
+- **Asked by:** the owner, 2026-12-28: how a new link joins the broker without making it bigger; all links leave the broker; each protocol is a package of its own.
+- **Touches:** ADR 0073 (what a build carries; this replaces its decision that the release is `full`), ADR 0011, 0012 and 0043 (packages, official links), ADR 0022, 0025 and 0034 (scheduler, DQL, alarm), ADR 0048 (the broker's update), ADR 0074 (platform links).
+
+## Context
+
+ADR 0073 let a build choose its links, but the release still had all of them:
+104 MB, of which about 40 MB were links, and every new link added to every
+broker. A package was the second way to run a link, not the way.
+
+## Decision
+
+**A link is a package.** The released `wyrmd` is built with
+`--no-default-features --features release`: the core and `agent`. A new link
+adds nothing to it. The tests and the development build keep `full`.
+
+`agent` stays built in. Its key is trusted by every link of the site (ADR
+0033), so it is part of the broker's trust and has no package form.
+
+### 1. An existing link moves onto its package by itself
+
+A stored link names a driver (`modbus`). When this build does not have it, the
+official manifest (`links/official.json`, compiled in) names the package of
+that driver: its component where it has one (the platform links), else its
+process package. At a start, before `wyrmd.json5` is applied
+(`crates/wyrm-admin/src/control/providers.rs`):
+
+1. the package is installed from a file when it is not installed: beside the
+   broker's binary, then `data_dir/package-files`;
+2. the stored link becomes a link of the package (`Op::SetLinkPackage`,
+   registry SCHEMA 23). Its id, params, secrets, grants, history of params and
+   data directory stay, so the tree, the watches and the rights do too. A link
+   that ran inside the broker and has a process package gets a token and a
+   certificate;
+3. a link of `wyrmd.json5` is read as a link of the package. The file is not
+   changed, and `driver: "modbus"` stays the way to write it.
+
+`install {driver: "modbus"}` installs a link on the package where the package
+is installed.
+
+A package that is nowhere stops only its links. The log names the package and
+where its file goes, and the broker fetches it from the repository in the
+background (SHA-256 of the index), then moves the link and builds the router
+again.
+
+### 2. An update asks before it switches
+
+The running broker already lets the new binary check a copy of the control
+plane before the switch (`wyrmd check --state`, ADR 0048). That check now
+finds the packages the new version needs, fetches the missing ones into
+`data_dir/package-files`, and refuses the update with their names when one
+cannot be had. The version that runs stays.
+
+### 3. The broker's own apps travel beside it
+
+`scheduler`, `dql` and `alarm` keep their ids, sections, keys and grants. The
+release archive and the Docker image carry them as WASM packages beside the
+binary (0.3 to 0.9 MB each); a start installs the one that is newer than what
+is installed. They start in the background, since a component is compiled
+first. `wyrmd release pack` refuses to pack without them.
+
+### 4. Process links always have a listener
+
+A process link connects over mTLS, and the default `listen` has no `tls/`
+endpoint. The broker adds one on loopback, on a free port from 17447 to
+27446, when the config has none.
+
+### 5. The official repository is the default
+
+A released broker with no `packages.repository` reads the official index:
+without it there would be nothing to install. `repository: ""` turns every
+fetch off; then packages come from files.
+
+## Cost
+
+| | Before | After |
+|---|---|---|
+| Release binary, Linux x86-64 | 104 MB | 64 MB |
+| A new link adds to every broker | 0.25 to 11 MB | 0 |
+| Private memory of one idle process link | (in the broker) 0.1 MB | 3.9 MB |
+| Disk of one installed process package | 0 | about 14 MB |
+
+A site with many protocols pays more in total. One program with all protocols
+would have paid it once; the owner chose a package per protocol, so a site
+installs only what it needs.
+
+Process links also made the broker itself grow: glibc kept the 19 MiB buffer of
+each token check in a thread's arena, 122 MB after 16 links. `wyrm-malloc` fixes the
+`mmap` threshold, and the same broker holds 10.5 MB.
+
+## Not done here
+
+- **Board images** keep the build `board` (ADR 0073 §5): the image builder
+  offers links that must work without a download, and an image needs room for
+  their packages first.
+- **A bridge for an update from a version before this one without internet:**
+  put the package files into `data_dir/package-files` first
+  (`docs/operations.md` §2).
+
+*If wrong:* a link goes back into the release by one name in the feature
+`release`; a link that has moved stays on its package and works with either
+build.

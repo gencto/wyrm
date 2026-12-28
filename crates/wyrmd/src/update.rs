@@ -272,6 +272,62 @@ pub fn check_state(dir: &Path) -> Result<Vec<String>, StateCheckError> {
     Ok(done)
 }
 
+/// `wyrmd check --state <dir>` of an update: the packages this binary needs for the links of
+/// the copy `dir`, of `wyrmd.json5` and for its own apps, fetched into
+/// `data_dir/package-files` where no file is there (ADR 0083). Refused with their names when
+/// one cannot be had, so the version that runs stays.
+pub async fn bring_packages(cfg: &Config, dir: &Path) -> Result<(), Error> {
+    use wyrm_admin::control::providers::{self, PackageFiles};
+    use wyrm_admin::EmbeddedHost;
+    let which = ControlStore::Registry;
+    let reg = if dir.join(which.dir()).is_dir() {
+        let key = crate::read_key(&dir.join(which.key_file()))?;
+        wyrm_state::Store::<wyrm_admin::registry::Registry>::open(dir.join(which.dir()), &key)?
+            .state()
+            .clone()
+    } else {
+        Default::default()
+    };
+    let exe = std::env::current_exe()?;
+    let files = PackageFiles::of(&exe, &cfg.data_dir);
+    let drivers = crate::embedded::Drivers.drivers();
+    let missing = providers::missing(
+        &drivers,
+        &reg,
+        &cfg.config_links(),
+        &cfg.package_apps(),
+        &files,
+    );
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let index = cfg.packages.missing_from();
+    let names: Vec<&str> = missing.keys().copied().collect();
+    let brought = match &index {
+        Some(index) => providers::bring(index, &names, &cfg.data_dir)
+            .await
+            .map_err(|e| e.to_string()),
+        None => Err("packages.repository is empty".to_owned()),
+    };
+    brought.map_err(|e| {
+        let wants: Vec<String> = missing
+            .iter()
+            .map(|(p, links)| {
+                let links: Vec<&str> = links.iter().map(String::as_str).collect();
+                format!("{p} (for {})", links.join(", "))
+            })
+            .collect();
+        format!(
+            "this version runs links from packages, and these are missing: {}. They were not \
+                 fetched: {e}. Put their zip files for {} into {} and update again",
+            wants.join("; "),
+            wyrm_admin::packages::platform(),
+            cfg.data_dir.join(providers::PACKAGE_FILES).display()
+        )
+        .into()
+    })
+}
+
 /// Why a copy of the control plane is not read by this binary
 /// ([`check_state`]).
 #[derive(thiserror::Error)]
@@ -758,7 +814,13 @@ pub enum ReleaseCmd {
     Keygen,
     /// Pack this binary as wyrmd-<version>-<target>.tar.gz in DIR, with
     /// what it is beside it (<archive>.json).
-    Pack { dir: PathBuf },
+    Pack {
+        dir: PathBuf,
+        /// A package that travels beside the binary: each of the broker's own apps (scheduler,
+        /// dql, alarm) that this build does not have compiled in, as its wasm zip.
+        #[arg(long = "with", value_name = "ZIP")]
+        with: Vec<PathBuf>,
+    },
     /// Write wyrmd-<version>.release.json in DIR from the archives packed
     /// there (one per target, all of one version).
     Doc {
@@ -871,8 +933,8 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
                 hex::encode(key.verifying_key().to_bytes())
             );
         }
-        ReleaseCmd::Pack { dir } => {
-            let out = pack_this(&dir)?;
+        ReleaseCmd::Pack { dir, with } => {
+            let out = pack_this(&dir, &with)?;
             println!("{}", out.display());
         }
         ReleaseCmd::Doc {
@@ -978,14 +1040,43 @@ fn read(p: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// `release pack`: this binary packed into `dir`, with the description of the archive
-/// beside it. The archive's path.
-fn pack_this(dir: &Path) -> Result<PathBuf, Error> {
+/// beside it. The archive's path. `with`: the packages of the broker's own apps, every one
+/// that this build runs from its package (ADR 0083); a release without one would lose the
+/// schedules or alarms of each broker it updates.
+fn pack_this(dir: &Path, with: &[PathBuf]) -> Result<PathBuf, Error> {
     let me = release::identity().clone();
+    let mut wants = Config::unbuilt_apps();
+    let mut extras = Vec::new();
+    for path in with {
+        let zip = read(path)?;
+        let (name, _) = wyrm_admin::packages::runs_here(&zip)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if !wants.contains(&name.as_str()) {
+            return Err(format!(
+                "{}: package {name} is no app this build runs from a package",
+                path.display()
+            )
+            .into());
+        }
+        wants.retain(|w| *w != name);
+        extras.push((format!("{name}.zip"), zip));
+    }
+    if !wants.is_empty() {
+        return Err(format!(
+            "--with: the packages of {} are missing (`wyr repo build --form wasm`)",
+            wants.join(", ")
+        )
+        .into());
+    }
+    let extras: Vec<(&str, &[u8])> = extras
+        .iter()
+        .map(|(n, z)| (n.as_str(), z.as_slice()))
+        .collect();
     std::fs::create_dir_all(dir)?;
     let out = dir.join(format!("wyrmd-{}-{}.tar.gz", me.version, me.target));
     let asset = release::pack(
         &std::env::current_exe()?,
-        &[],
+        &extras,
         &out,
         flate2::Compression::best(),
     )
