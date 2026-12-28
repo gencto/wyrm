@@ -139,9 +139,15 @@ so its format stays, and the signature file carries the order: a signed
 statement with the SHA-256 of the index, its date and a `sequence`. A broker
 keeps the highest sequence it has read in `data_dir/links.seen` and takes no
 index with a lower one, as it does with the index of its own releases
-(`update.seen`). The sequence is the time of the signature in seconds: the
-signing job needs no state. Each host counts for itself; the file is not part
-of a backup or of the standby's replication.
+(`update.seen`). The number travels as that one does: the registry page of the
+active carries it to the standby, and the `control` section of a broker backup
+to a restore. Both raise the number of the host and never lower it.
+
+The sequence belongs to the content. `wyrmd release sign --links-index --from
+<index>` checks the index that is published now against its signature, refuses
+an index that has a lower version of any package, and signs the next number.
+`--new` starts at 1. The links workflow takes the index of the newest
+`links-v*` release for it and does not sign for an older tag.
 
 **One key for both.** The links index is signed by the release key, not by a
 key of its own. Both are signed in the same environment by the same reviewer,

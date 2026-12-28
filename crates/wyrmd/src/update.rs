@@ -896,10 +896,19 @@ pub enum ReleaseCmd {
         index: bool,
         #[arg(long, conflicts_with = "index")]
         links_index: bool,
-        /// With --links-index: its sequence. A broker takes no index with a
-        /// lower one than it has read. Default: the time now in seconds.
+        /// With --links-index: the index that is published now, with its
+        /// signature beside it (<from>.sig). It must verify, and FILE must
+        /// have no package in a lower version. FILE gets the next sequence:
+        /// a broker takes no index with a lower one than it has read.
+        #[arg(long, requires = "links_index", conflicts_with = "new")]
+        from: Option<PathBuf>,
+        /// With --links-index: the first index (sequence 1); refused when
+        /// FILE.sig exists.
         #[arg(long, requires = "links_index")]
-        sequence: Option<u64>,
+        new: bool,
+        /// With --from: a public key besides the ones built into this binary.
+        #[arg(long, requires = "from")]
+        key: Vec<String>,
         /// With --links-index: YYYY-MM-DD.
         #[arg(long, default_value = "", requires = "links_index")]
         created: String,
@@ -1046,12 +1055,14 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
             file,
             index,
             links_index,
-            sequence,
+            from,
+            new,
+            key,
             created,
         } => {
             let what = match (index, links_index) {
                 (_, true) => Signs::LinksIndex {
-                    sequence: sequence.unwrap_or_else(wyrm_core::clock::now_s),
+                    sequence: links_sequence(&file, from.as_deref(), new, &key)?,
                     created,
                 },
                 (true, false) => Signs::Index,
@@ -1240,7 +1251,6 @@ fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
         Signs::Release => release::sign_release(&bytes, &key).into_bytes(),
         Signs::Index => release::sign_index(&bytes, &key).into_bytes(),
         Signs::LinksIndex { sequence, created } => {
-            links_in(file, &bytes)?;
             release::sign_links_index(&bytes, *sequence, created, &key).map_err(said)?
         }
     };
@@ -1250,20 +1260,83 @@ fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
     Ok((out, public))
 }
 
-/// How many packages the links index `bytes` of `file` names.
-fn links_in(file: &Path, bytes: &[u8]) -> Result<usize, Error> {
-    let list =
-        wyrm_admin::packages::parse_index(bytes).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(list.len())
+/// The packages the links index `bytes` of `file` names.
+fn links_in(file: &Path, bytes: &[u8]) -> Result<Vec<wyrm_admin::packages::RepoEntry>, Error> {
+    Ok(wyrm_admin::packages::parse_index(bytes).map_err(|e| format!("{}: {e}", file.display()))?)
+}
+
+/// `release sign --links-index`: the sequence of the links index `file`, one above that of the
+/// published one (`from`, checked), or 1 with `new`. Refused when `file` has a package of the
+/// published index in a lower version.
+fn links_sequence(
+    file: &Path,
+    from: Option<&Path>,
+    new: bool,
+    key: &[String],
+) -> Result<u64, Error> {
+    let next = links_in(file, &read(file)?)?;
+    let from = match (from, new) {
+        (None, false) => return Err("--from <published index>, or --new for the first one".into()),
+        (None, true) if sig_path(file).exists() => {
+            return Err(format!(
+                "{} exists: --new signs the first index and replaces no signature",
+                sig_path(file).display()
+            )
+            .into())
+        }
+        (None, true) => return Ok(1),
+        (Some(from), _) => from,
+    };
+    let (said, before) = checked_links(from, key)?;
+    let lower: Vec<String> = before
+        .iter()
+        .filter_map(|b| {
+            let n = next.iter().find(|n| n.name == b.name)?;
+            let lower = !wyrm_link_sdk::official::version_at_least(&n.version, &b.version)
+                || release::newer(&b.version, &n.version);
+            (n.version != b.version && lower)
+                .then(|| format!("{} {} (published: {})", n.name, n.version, b.version))
+        })
+        .collect();
+    if !lower.is_empty() {
+        return Err(format!(
+            "{}: not signed, a lower version than the published index has: {}",
+            file.display(),
+            lower.join(", ")
+        )
+        .into());
+    }
+    said.sequence
+        .checked_add(1)
+        .ok_or_else(|| format!("{}: no sequence is left", from.display()).into())
+}
+
+/// The links index `file`, checked against its signature.
+fn checked_links(
+    file: &Path,
+    key: &[String],
+) -> Result<
+    (
+        release::LinksStatement,
+        Vec<wyrm_admin::packages::RepoEntry>,
+    ),
+    Error,
+> {
+    let keys = release::pinned_keys(key).map_err(said)?;
+    let bytes = read(file)?;
+    let i = release::check_links_index(&bytes, &read(&sig_path(file))?, &keys)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok((i, links_in(file, &bytes)?))
 }
 
 /// `release verify --links-index`: the index of a links release with its signature.
 fn verify_links_index(file: &Path, key: &[String]) -> Result<String, Error> {
-    let keys = release::pinned_keys(key).map_err(said)?;
-    let bytes = read(file)?;
-    let i = release::check_links_index(&bytes, &read(&sig_path(file))?, &keys).map_err(said)?;
-    let packages = links_in(file, &bytes)?;
-    Ok(format!("ok: sequence {}, {packages} packages", i.sequence))
+    let (i, packages) = checked_links(file, key)?;
+    Ok(format!(
+        "ok: sequence {}, {} packages",
+        i.sequence,
+        packages.len()
+    ))
 }
 
 /// `release verify`: what `file` (a release, an index or a channel file) holds, once it

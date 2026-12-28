@@ -1488,17 +1488,90 @@ fn a_links_index_is_signed_and_checked() {
     };
     let verify = ["verify", "--links-index", "--key", public.as_str()];
     assert!(!tool(&verify).0, "no signature yet");
-    let (ok, said) = tool(&["sign", "--links-index", "--sequence", "7"]);
+    let (ok, said) = tool(&["sign", "--links-index", "--new"]);
     assert!(ok, "{said}");
     let (ok, said) = tool(&verify);
-    assert!(ok && said.contains("ok: sequence 7, 0 packages"), "{said}");
+    assert!(ok && said.contains("ok: sequence 1, 0 packages"), "{said}");
     // it is no signature of a releases index, and one of those is none of this
     assert!(!tool(&["verify", "--index", "--key", &public]).0);
     assert!(tool(&["sign", "--index"]).0);
     assert!(!tool(&verify).0);
     // what is no links index is not signed as one
     std::fs::write(&file, "{}").unwrap();
-    assert!(!tool(&["sign", "--links-index"]).0);
+    std::fs::remove_file(d.join("links-index.json.sig")).unwrap();
+    assert!(!tool(&["sign", "--links-index", "--new"]).0);
+}
+
+/// `release sign --links-index --from`: the next sequence after the published index, which must
+/// verify; an index with a lower version of a package is not signed.
+#[test]
+fn a_links_index_is_signed_after_the_published_one() {
+    let d = temp_dir("links-index-from");
+    let public = hex::encode(release_key().verifying_key().to_bytes());
+    let tool = |args: &[&str]| {
+        let out = Command::new(this_bin())
+            .arg("release")
+            .args(args)
+            .current_dir(&d)
+            .env_clear()
+            .env("WYRMD_RELEASE_KEY", hex::encode(RELEASE_SEED))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned()
+            + String::from_utf8_lossy(&out.stdout).as_ref();
+        (out.status.success(), said)
+    };
+    let write = |file: &str, versions: &[(&str, &str)]| {
+        let list: Vec<_> = versions
+            .iter()
+            .map(|(name, version)| {
+                serde_json::json!({
+                    "name": name, "version": version, "description": "",
+                    "url": format!("{name}.zip"), "sha256": "0".repeat(64),
+                })
+            })
+            .collect();
+        std::fs::write(d.join(file), serde_json::to_vec(&list).unwrap()).unwrap();
+    };
+    let sign = |file: &str, from: &str| {
+        tool(&[
+            "sign",
+            "--links-index",
+            "--from",
+            from,
+            "--key",
+            &public,
+            file,
+        ])
+    };
+    write("a.json", &[("modbus", "0.4.9"), ("knx", "0.4.0")]);
+    let (ok, said) = tool(&["sign", "--links-index", "a.json"]);
+    assert!(!ok && said.contains("--new"), "{said}");
+    let (ok, said) = tool(&["sign", "--links-index", "--new", "a.json"]);
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&["sign", "--links-index", "--new", "a.json"]);
+    assert!(!ok && said.contains("exists"), "{said}");
+    // the same and newer versions, a package more
+    write(
+        "b.json",
+        &[("modbus", "0.4.10"), ("knx", "0.4.0"), ("mbus", "0.1.0")],
+    );
+    let (ok, said) = sign("b.json", "a.json");
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&["verify", "--links-index", "--key", &public, "b.json"]);
+    assert!(ok && said.contains("sequence 2, 3 packages"), "{said}");
+    // one package goes back
+    write("c.json", &[("modbus", "0.4.9"), ("knx", "0.5.0")]);
+    let (ok, said) = sign("c.json", "b.json");
+    assert!(
+        !ok && said.contains("modbus 0.4.9 (published: 0.4.10)"),
+        "{said}"
+    );
+    assert!(!d.join("c.json.sig").exists());
+    // the published index is not the one that was signed
+    write("b.json", &[("modbus", "0.4.1")]);
+    let (ok, said) = sign("c.json", "b.json");
+    assert!(!ok && said.contains("b.json"), "{said}");
 }
 
 /// verify, and when it holds every release that exists.

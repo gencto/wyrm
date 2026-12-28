@@ -245,10 +245,47 @@ jobs:
           mkdir signed
           target/release/wyr repo index --zips dist --tag "$TAG" --out signed/links-index.json
           cmp signed/links-index.json made/links-index.json
+      # The index published before this one gives the sequence: that of the newest links release.
+      # Anyone with write access can change a release, so `release sign --from` takes the index only
+      # when its signature verifies, and signs no index that lowers the version of a package. A tag
+      # older than the newest release is not signed. A list that is not read ends the job. Only
+      # while no links release has a signature does this one start the sequence.
+      - id: before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/releases" --paginate --jq '.[] | select(.draft | not)
+            | select(.tag_name | startswith("links-v"))
+            | [.tag_name, any(.assets[]; .name == "links-index.json.sig")] | @tsv' > releases.tsv
+          newest="$(cut -f1 releases.tsv | sort -V | tail -n 1)"
+          if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+            echo "$TAG is older than $newest: not signed"; exit 1
+          fi
+          if grep -q "$(printf '\ttrue$')" releases.tsv; then
+            # fails when the newest release lacks its signature
+            mkdir before
+            gh release download "$newest" --repo "$REPO" --dir before \
+              --pattern links-index.json --pattern links-index.json.sig
+            test -s before/links-index.json && test -s before/links-index.json.sig
+            echo "first=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "first=true" >> "$GITHUB_OUTPUT"
+          fi
       - env:
           WYRMD_RELEASE_KEY: ${{ secrets.WYRMD_RELEASE_KEY }}
+          PUBLIC: ${{ vars.WYRMD_RELEASE_PUBLIC }}
+          FIRST: ${{ steps.before.outputs.first }}
         run: |
-          target/release/wyrmd release sign --links-index --created "$(date -u +%F)" signed/links-index.json
+          set -euo pipefail
+          if [ "$FIRST" = true ]; then
+            after=(--new)
+          else
+            after=(--from before/links-index.json ${PUBLIC:+--key "$PUBLIC"})
+          fi
+          target/release/wyrmd release sign --links-index "${after[@]}" \
+            --created "$(date -u +%F)" signed/links-index.json
       - env:
           PUBLIC: ${{ vars.WYRMD_RELEASE_PUBLIC }}
         run: target/release/wyrmd release verify --links-index signed/links-index.json ${PUBLIC:+--key "$PUBLIC"}

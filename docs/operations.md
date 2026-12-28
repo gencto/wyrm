@@ -1569,6 +1569,12 @@ signed archive brought by hand is still taken. To recover:
    that was put back, and the broker counts from there. Before you
    remove it, check that the channel serves the newest index.
 
+`links.seen` is the same for the index of the link packages that a broker
+fetches by itself (§ "Official links offline"), and it is recovered in the
+same way; `links index: …` or the log names it. The sequence of an index
+belongs to who signs it: when you move a broker from the official index to a
+mirror of your own, or back, remove `links.seen` once.
+
 #### Without a releases index
 
 There is no published index yet. Bring a signed archive:
@@ -1713,8 +1719,10 @@ access, mirror one release on a host that the broker reaches:
    or an app whose package is missing, an update). Make a key once with
    `wyrmd release keygen` and put its public key into `updates.keys` of each
    broker. Then:
-   `WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index mirror/index.json`.
-   It writes `mirror/index.json.sig`. Without it the mirror serves *Install
+   `WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index --new mirror/index.json`.
+   It writes `mirror/index.json.sig`. For the next mirror keep both files and
+   sign with `--from <old index.json> --key <public key>` in place of `--new`:
+   the index gets the next sequence, and a package never a lower version. Without it the mirror serves *Install
    Link ▸ from Repository* only.
 5. Copy `mirror/` to a web server on the plant network. Serve it over HTTPS,
    or over HTTP on the broker host itself (plain HTTP only to loopback).

@@ -1138,12 +1138,13 @@ its build does not carry, at a start or in the check before an update (ADR
 0083). For that it reads the index with its signature: `<index>.sig` names the
 SHA-256, the sequence and the date of the index, signed (Ed25519) by a release
 key built into the broker or one of `updates.keys`. An index with a lower
-sequence than the broker has read (`data_dir/links.seen`) is not taken. It takes the version that the
-manifest of the broker names, or a newer one. Without a valid signature it
+sequence than the broker has read (`data_dir/links.seen`) is not taken. It
+takes the version that the manifest of the broker names, or a newer one. Without a valid signature it
 fetches nothing by itself, and the log and `wyrmd check --state` name the files
 to put into `data_dir/package-files`. An index of your own is signed with
-`WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index index.json`, and the
-public key goes into `updates.keys` of each broker.
+`WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index --new index.json`
+(the next one with `--from <index before it>`), and the public key goes into
+`updates.keys` of each broker.
 
 **Provenance.** Since the release after `links-v2026.11.12`, the workflow
 attests every zip and `links-index.json` (GitHub build provenance, SLSA): the
