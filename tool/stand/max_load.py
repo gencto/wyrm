@@ -8,7 +8,10 @@ data in a temporary directory, one link), measures it and starts `pi` again:
 - `cpu`: wyrmd in % of one core with nobody reading; `sims_cpu`: the simulators beside it;
 - `requests_s`, `errors`: what the link asked its devices, and what failed, in that time;
 - `read_s`: the same broker while one gateway client watches the link: samples it received;
-- `cpu_read`: wyrmd with that client; `rss_mib`: its memory.
+- `cpu_read`: wyrmd with that client; `rss_mib`: its memory;
+- `link_procs`, `links_cpu`, `links_rss_mib`: the links that run as processes of their own
+  (ADR 0083), their CPU in the time of `cpu` and their memory (resident, shared pages counted
+  in each).
 
 A link publishes a value only when it changed, so half of the points of a link read an address
 that moves. A case `a+b` runs links together, `all` every one. One reader falls behind when the
@@ -186,12 +189,36 @@ def sims():
     return out
 
 
+def children(pid):
+    """The processes the broker started: its links that run as processes (ADR 0083)."""
+    out = []
+    for p in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        try:
+            if p.read_text().rsplit(")", 1)[1].split()[1] == str(pid):
+                out.append(p.parent.name)
+        except OSError:
+            pass
+    return out
+
+
+def rss(pid):
+    try:
+        return next(int(l.split()[1]) for l in pathlib.Path(f"/proc/{pid}/status").read_text().splitlines() if l.startswith("VmRSS")) // 1024
+    except (OSError, StopIteration):
+        return 0
+
+
+LINKS_CPU = [0.0]
+
+
 def cpu(pid, seconds, work=None):
-    """% of one core of wyrmd and of the simulators, and what `work` returned."""
-    ids = sims()
-    a, b, t = ticks(pid), sum(map(ticks, ids)), time.monotonic()
+    """% of one core of wyrmd and of the simulators, and what `work` returned. The CPU of the
+    broker's link processes in the same time goes to `LINKS_CPU`."""
+    ids, own = sims(), children(pid)
+    a, b, c, t = ticks(pid), sum(map(ticks, ids)), sum(map(ticks, own)), time.monotonic()
     got = work() if work else time.sleep(seconds)
     dt = time.monotonic() - t
+    LINKS_CPU[0] = 100 * (sum(map(ticks, own)) - c) / HZ / dt
     return 100 * (ticks(pid) - a) / HZ / dt, 100 * (sum(map(ticks, ids)) - b) / HZ / dt, got
 
 
@@ -282,6 +309,7 @@ def case(name, binary, seconds):
         curve = settle(p.pid)
         t, asked, failed = counters(links, env)
         own, sim, _ = cpu(p.pid, seconds)
+        procs, links_cpu = children(p.pid), LINKS_CPU[0]
         t2, asked2, failed2 = counters(links, env)
         took = dql(env, "run", {"text": "list wy/max/downstream/mock"}) if query else "-"
         own2, _, (total, keys) = cpu(p.pid, 0, lambda: watch("wy/max/downstream/**", seconds, env))
@@ -289,6 +317,7 @@ def case(name, binary, seconds):
         return {"case": name, "dql_ms": took, "points": count(links), "start_s": round(start, 1), "settle": curve, "cpu": round(own), "sims_cpu": round(sim),
                 "requests_s": round((asked2 - asked) / (t2 - t), 1), "errors": failed2 - failed,
                 "read_s": round((total - keys) / seconds), "cpu_read": round(own2), "rss_mib": rss // 1024,
+                "link_procs": len(procs), "links_cpu": round(links_cpu), "links_rss_mib": sum(map(globals()["rss"], procs)),
                 "warnings": sum(1 for l in open(log.name) if " WARN " in l or " ERROR " in l)}
     finally:
         p.terminate()
@@ -309,7 +338,7 @@ def run(binary, names, seconds=8):
                               stderr=subprocess.DEVNULL) for a in SIMS.values()]
     stop = threading.Event()
     threading.Thread(target=feed, args=(stop,), daemon=True).start()
-    head = ("case", "points", "start_s", "settle", "cpu", "sims_cpu", "requests_s", "errors", "read_s", "cpu_read", "rss_mib", "warnings", "dql_ms")
+    head = ("case", "points", "start_s", "settle", "cpu", "sims_cpu", "requests_s", "errors", "read_s", "cpu_read", "rss_mib", "warnings", "dql_ms", "link_procs", "links_cpu", "links_rss_mib")
     print(*head, sep="\t", flush=True)
     try:
         with open(RESULTS / f"max-{time.strftime('%Y-%m-%dT%H%M%SZ', time.gmtime())}.jsonl", "w") as out:
