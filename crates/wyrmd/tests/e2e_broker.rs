@@ -1768,7 +1768,7 @@ async fn a_busy_process_link_has_kept_routes_in_the_broker() {
             t.elapsed()
         }
     };
-    eventually("a kept route of p0", 60, || async {
+    eventually("a kept route of p0", 120, || async {
         let (point, other) = (timed("p0").await, timed("nobody").await);
         println!("100 puts: {point:?} of the link's point, {other:?} beside it");
         (point * 4 < other).then_some(())

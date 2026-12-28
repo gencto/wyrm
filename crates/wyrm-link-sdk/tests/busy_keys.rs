@@ -169,6 +169,9 @@ async fn a_link_in_its_own_process_tells_its_busy_points() {
     folder(&ctx, "quiet").await;
     put(&ctx, "quiet", 0..100).await;
     assert_eq!(told(&ctx, 0).await, (Some(Status::Ok.into()), None));
+    // to a broker that has the list of the process before this one: nothing is busy
+    let (_, list) = told(&ctx, 7).await;
+    assert_eq!(list.map(|(_, paths)| paths), Some(Vec::new()));
 
     folder(&ctx, "pubs").await;
     let p = ctx.publisher("pubs/p0").await.unwrap();

@@ -59,7 +59,7 @@ struct Limits {
 }
 
 const LIMITS: Limits = Limits {
-    // 10 000 declarations take a Raspberry Pi 4 about 21 s
+    // 6.3 s to declare on a development Mac, debug build, pauses included; 23 ms to close
     points: 10_000,
     folder: wyrm_link_sdk::WIDEST,
     burst: 10_000,
@@ -577,5 +577,38 @@ mod tests {
         }
         assert!(most <= quick.session, "{most}");
         assert!(opened.load(Ordering::SeqCst) > 1);
+    }
+
+    /// The router forgets a key that left the list, while the session stays: a put beside the
+    /// declared keys of a folder looks at each of them, and is cheap again without them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_key_leaves_the_router() {
+        let all = Arc::new(Semaphore::new(ALL_LINKS));
+        let (mut d, opened) = link(LIMITS, &all);
+        let now = Instant::now();
+        let mut list = points("f", 0, 1000);
+        list.push("stays/p".into());
+        d.take(Answer::Points(1, list), now).await;
+        assert_eq!(d.keys.len(), 1001);
+        let session = d.session.clone().unwrap();
+        let puts = async || {
+            let t = Instant::now();
+            for _ in 0..50 {
+                session
+                    .put("wy/s/downstream/l/f/nobody/~val", "x")
+                    .await
+                    .unwrap();
+            }
+            t.elapsed()
+        };
+        let with = puts().await;
+        d.take(answer(2, &["stays/p"]), now).await;
+        assert_eq!(
+            (held(&d).as_str(), all.available_permits()),
+            ("stays/p", ALL_LINKS - 1)
+        );
+        let without = puts().await;
+        assert!(without * 4 < with, "{without:?} against {with:?}");
+        assert_eq!(opened.load(Ordering::SeqCst), 1, "the same session");
     }
 }
