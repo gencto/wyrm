@@ -531,6 +531,25 @@ fn rows_without_values_refetch_their_subscription() {
     assert_eq!(e.next_wake_us(), None);
 }
 
+/// A key two rows read is missing until no row reads it: a row that goes takes with it only what
+/// it alone waited for.
+#[test]
+fn a_row_that_goes_no_longer_waits_for_its_values() {
+    let mut t = plant();
+    let mut e = t.start("list wy/s/downstream/plc/*/temp | subscribe value ../../name as shared");
+    t.value(&mut e, "wy/s/downstream/plc/ahu1/temp", Value::Int(1));
+    t.value(&mut e, "wy/s/downstream/plc/ahu2/temp", Value::Int(2));
+    // both rows read `plc/name`, which has no value
+    let due = e.next_wake_us();
+    assert!(due.is_some());
+    t.remove(&mut e, "wy/s/downstream/plc/ahu1/temp");
+    assert_eq!(e.rows(), 1);
+    assert_eq!(e.next_wake_us(), due, "the other row still waits");
+    t.remove(&mut e, "wy/s/downstream/plc/ahu2/temp");
+    assert_eq!(e.rows(), 0);
+    assert_eq!(e.next_wake_us(), None);
+}
+
 /// ADR 0025 item 4: a query reads and writes only what its author may.
 #[test]
 fn a_query_stays_within_its_authors_rights() {

@@ -4,7 +4,8 @@
 //! Measured on the wall clock of this process, median of 5 rounds:
 //! 1. **collect**: from `start` until the last list's snapshot is processed and every row is in
 //!    the table (no values yet: columns stay null until samples come);
-//! 2. **per sample**: the cost of one sample on a full table (the row is evaluated again).
+//! 2. **per sample**: the cost of one sample on a full table (the row is evaluated again), with
+//!    the question for the next wake that the link asks after it.
 
 #![allow(
     clippy::unwrap_used,
@@ -73,7 +74,10 @@ fn bench(label: &str, text: &str, folders: usize, per: usize) {
         e.start(0, &mut out);
         run(&mut e, &t, out);
         collect.push(t0.elapsed().as_secs_f64() * 1000.0);
-        assert_eq!(e.rows(), rows.min(5000), "{label}");
+        // a `where` on the value has no rows before the samples
+        if !text.contains("where value") {
+            assert_eq!(e.rows(), rows.min(5000), "{label}");
+        }
         let keys: Vec<String> = (0..folders)
             .flat_map(|i| (0..per).map(move |j| format!("wy/s/downstream/m/f{i}/p{j}")))
             .collect();
@@ -87,6 +91,8 @@ fn bench(label: &str, text: &str, folders: usize, per: usize) {
                 t: k as u64,
             };
             e.on_value(&keys[k % keys.len()], s, 0, &mut out);
+            // the link asks after every event, to arm its timer
+            std::hint::black_box(e.next_wake_us());
             out.clear();
         }
         sample.push(t0.elapsed().as_secs_f64() * 1e9 / n as f64);
@@ -104,17 +110,17 @@ fn main() {
     println!("|---|---|---|---|---|");
     let all =
         "list wy/s/downstream/m/** | where type == 'number' | subscribe | option max_rows=5000";
-    bench("where type + subscribe", all, 1000, 5);
+    bench("where type + subscribe", all, 999, 5);
     bench(
         "+ expression f = value * 1.8 + 32.0",
         &format!("{all} | expression f=\"value * 1.8 + 32.0\""),
-        1000,
+        999,
         5,
     );
     bench(
         "+ where value > 10.0 (after subscribe)",
         &format!("{all} | where value > 10.0"),
-        1000,
+        999,
         5,
     );
     bench("100 folders × 10", all, 100, 10);
