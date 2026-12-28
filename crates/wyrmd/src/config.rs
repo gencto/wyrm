@@ -471,7 +471,9 @@ impl Config {
         }
         // from a random one, so brokers of one host that start together do not meet
         let mut at = [0u8; 2];
-        let _ = wyrm_core::rand::fill(&mut at);
+        if let Err(e) = wyrm_core::rand::fill(&mut at) {
+            tracing::debug!("no random port to start from: {e}");
+        }
         let n = LINK_PORTS.len();
         let from = usize::from(u16::from_le_bytes(at)) % n;
         let free = LINK_PORTS.cycle().skip(from).take(n).find(|p| {
