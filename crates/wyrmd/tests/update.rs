@@ -1610,6 +1610,9 @@ fn a_links_index_is_signed_after_the_published_one() {
     assert!(!ok && said.contains("b.json"), "{said}");
 }
 
+/// The release tooling (`wyrmd release …`) makes what a broker reads, and
+/// signs nothing it did not check: `release index` adds to the published
+/// index only when that index, every entry of it and the new release
 /// verify, and when it holds every release that exists.
 #[test]
 fn release_index_refuses_what_does_not_verify() {
