@@ -2552,11 +2552,12 @@ the DQL link beside that query takes 143 ms instead of 777.
    | a new subscriber `wy/s/downstream/**/p1/~val` | 0.02 ms | 0.8 | 2.2 | 3.5 | 4.9 |
 
    Both grow with the keys, as the router walks what the wildcard matches. 10 000 declarations take
-   about 5 s with their pauses, and the worst put of another session meanwhile was 2 ms.
+   0.6 s with their pauses (5 ms after each 10 ms), and the worst put of another session meanwhile
+   was 0.15 ms. They go quickly on purpose: a folder that is declared in part is the dearest.
    *Taking keys back is dearer than declaring them:* each one goes through the matches of every
    wildcard that covers it, with the router's tables held. A session closed with its 10 000 keys
    took 2.6 s (debug build: 27.7 s), and the puts beside it waited. So keys go one lot of 1 ms at
-   a time with a pause: 40 s for 10 000, worst put 14 ms. At a rebuild the sessions are dropped
+   a time with a pause: 44 s for 10 000, worst put 14 to 25 ms. At a rebuild the sessions are dropped
    after the router is closed: 20 000 keys in 1.5 ms. *The numbers of a session* are 16 bits wide
    in Zenoh 1.10 and counted up only; keys, subscribers and queryables take one each. Everything
    on a session shares one count (`wyrm_client::KeyIds`): keys are declared up to 32 000, then a

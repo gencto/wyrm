@@ -34,8 +34,9 @@ const ASK_EVERY: Duration = Duration::from_secs(10);
 const ASK_SELDOM: Duration = Duration::from_secs(300);
 
 /// How long an answer may take: it comes behind the values that are on the wire already, and a
-/// broker without the kept routes may be seconds behind.
-const ANSWER: Duration = Duration::from_secs(30);
+/// broker without the kept routes may be a minute behind. One that comes later is lost, and the
+/// next question waits as long again. The question of a link that goes ends with its connection.
+const ANSWER: Duration = Duration::from_secs(120);
 
 /// A key that the link names no more is kept so long, also when the link gives no answer. A
 /// link that starts again names its points once they were put often enough, within a minute or
@@ -45,26 +46,38 @@ const KEEP: Duration = Duration::from_secs(300);
 /// Declared points of all links together.
 const ALL_LINKS: usize = 40_000;
 
-/// Keys are declared or taken back in a row for so long; then the router has a pause of
-/// [`PAUSE`] or as long as the lot took. By time, since one undeclaration costs microseconds or
-/// milliseconds: it grows with the keys that the wildcards match.
-const LOT: Duration = Duration::from_millis(1);
+/// Keys are declared in a row for so long, then the router has a [`PAUSE`]. A folder that is
+/// declared in part is the dearest, so there is little of it.
+const DECLARE_LOT: Duration = Duration::from_millis(10);
+
+/// Keys are taken back in a row for so long; then the router has a pause as long as that took,
+/// [`PAUSE`] at least. By time, since one undeclaration costs microseconds or milliseconds: it
+/// grows with the keys that the wildcards match.
+const RELEASE_LOT: Duration = Duration::from_millis(1);
+
 const PAUSE: Duration = Duration::from_millis(5);
 
-/// The lots of one piece of work.
-struct Pace(Instant);
+/// The lots of one piece of work. Made when the work begins: the time before it counts for none.
+struct Pace {
+    since: Instant,
+    lot: Duration,
+}
 
 impl Pace {
-    fn new() -> Self {
-        Self(Instant::now())
+    fn of(lot: Duration) -> Self {
+        Self {
+            since: Instant::now(),
+            lot,
+        }
     }
 
     /// After each key.
     async fn step(&mut self) {
-        let took = self.0.elapsed();
-        if took >= LOT {
-            tokio::time::sleep(PAUSE.max(took)).await;
-            self.0 = Instant::now();
+        let took = self.since.elapsed();
+        if took >= self.lot {
+            let pause = if self.lot == RELEASE_LOT { took } else { PAUSE };
+            tokio::time::sleep(pause.max(PAUSE)).await;
+            self.since = Instant::now();
         }
     }
 }
@@ -309,8 +322,6 @@ struct LinkKeys {
     wait: Duration,
     /// That something of its list is not declared was logged.
     logged: bool,
-    /// Of the declarations.
-    pace: Pace,
     ended: Ended,
 }
 
@@ -349,7 +360,6 @@ impl LinkKeys {
             silent: None,
             wait: ASK_EVERY,
             logged: false,
-            pace: Pace::new(),
             ended,
         }
     }
@@ -362,7 +372,7 @@ impl LinkKeys {
 
     /// Takes back the keys for which `goes` says so, in small lots.
     async fn release(&mut self, mut goes: impl FnMut(&str, &Held) -> bool) {
-        let mut pace = Pace::new();
+        let mut pace = Pace::of(RELEASE_LOT);
         let gone: Vec<Held> = self
             .keys
             .extract_if(|p, h| goes(p, h))
@@ -531,8 +541,9 @@ impl LinkKeys {
         let old = self.session.replace(new);
         self.declared = 0;
         let paths: Vec<String> = self.keys.keys().cloned().collect();
+        let mut pace = Pace::of(DECLARE_LOT);
         for p in paths {
-            let Some(key) = self.key(&p).await else {
+            let Some(key) = self.key(&p, &mut pace).await else {
                 // the old session ends below, and this key with it
                 self.keys.remove(&p);
                 continue;
@@ -557,7 +568,7 @@ impl LinkKeys {
     }
 
     /// Declares the key of the point `p`.
-    async fn key(&mut self, p: &str) -> Option<KeyExpr<'static>> {
+    async fn key(&mut self, p: &str, pace: &mut Pace) -> Option<KeyExpr<'static>> {
         let session = self.session.as_ref()?;
         let key = session
             .declare_keyexpr(format!("{}/{p}/~val", self.root))
@@ -565,7 +576,7 @@ impl LinkKeys {
             .inspect_err(|e| debug!("{}/{p}: the key is not declared: {e}", self.root))
             .ok();
         self.declared += 1;
-        self.pace.step().await;
+        pace.step().await;
         key
     }
 
@@ -573,8 +584,9 @@ impl LinkKeys {
         if self.session.is_none() {
             self.session = self.opened().await;
         }
+        let mut pace = Pace::of(DECLARE_LOT);
         for p in new {
-            let (Some(key), Some(place)) = (self.key(&p).await, places.split(1)) else {
+            let (Some(key), Some(place)) = (self.key(&p, &mut pace).await, places.split(1)) else {
                 return false;
             };
             let held = Held {
@@ -942,8 +954,7 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 1, "the same session");
     }
 
-    /// The keys of a link that is removed go in lots with a pause of several lots between them:
-    /// it takes a multiple of the same work done in a row.
+    /// While the keys of a removed link go, what else runs here has its turn between the lots.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_keys_of_a_removed_link_go_in_lots() {
         const N: usize = 1_000;
@@ -951,30 +962,49 @@ mod tests {
         let rt = router().await;
         let ui = session(&rt).await;
         let _sub = ui.declare_subscriber("wy/s/**").callback(|_| {}).await;
-        let mut times = Vec::new();
-        for paced in [false, true] {
-            let (mut d, _) = link_on(&rt, "l", LIMITS, &all);
-            d.take(Answer::Points(1, points("f", 0, N)), Instant::now())
-                .await;
-            assert_eq!(d.keys.len(), N);
-            let t = Instant::now();
-            if paced {
-                let (end, ended) = oneshot::channel();
-                drop(end);
-                follow_link(ui.clone(), d, ended).await;
-            } else {
-                d.keys.clear();
+        let (mut d, _) = link_on(&rt, "l", LIMITS, &all);
+        d.take(Answer::Points(1, points("f", 0, N)), Instant::now())
+            .await;
+        assert_eq!(d.keys.len(), N);
+        // one task: the turns are those that the release gives
+        let mut turns = 0;
+        let mut release = std::pin::pin!(d.release(|_, _| true));
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut release => break,
+                () = tokio::time::sleep(Duration::from_millis(1)) => turns += 1,
             }
-            times.push(t.elapsed());
-            assert_eq!(all.available_permits(), ALL_LINKS);
         }
-        assert!(times[1] > times[0] * 2, "{times:?}");
+        assert!(turns >= 10, "{turns}");
+        // and a link that is removed goes that way
+        let (end, ended) = oneshot::channel();
+        drop(end);
+        let (mut d, _) = link_on(&rt, "m", LIMITS, &all);
+        d.take(Answer::Points(1, points("f", 0, 9)), Instant::now())
+            .await;
+        follow_link(ui.clone(), d, ended).await;
+        assert_eq!(all.available_permits(), ALL_LINKS);
+    }
+
+    /// The time since the last list is no work: points that come later are declared at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_later_list_does_not_wait() {
+        let all = Arc::new(Semaphore::new(ALL_LINKS));
+        let (mut d, _) = link(LIMITS, &all).await;
+        for n in [1, 100] {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let t = Instant::now();
+            d.take(Answer::Points(n as u64, points("f", 0, n)), t).await;
+            assert_eq!(d.keys.len(), n);
+            assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        }
     }
 
     /// A lot ends by its time, and its pause is no shorter than the lot was.
     #[tokio::test]
     async fn a_lot_has_a_pause_as_long_as_itself() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::of(RELEASE_LOT);
         std::thread::sleep(PAUSE * 3);
         let t = Instant::now();
         pace.step().await;
