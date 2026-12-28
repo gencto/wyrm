@@ -304,24 +304,26 @@ fn sig_url(url: &str) -> String {
     }
 }
 
-/// The index at `url`, signed by one of `keys` ([`release::check_links_index`]).
-async fn signed_index(url: &str, keys: &[VerifyingKey]) -> Result<Vec<RepoEntry>, BringError> {
+/// The index at `url`, signed by one of `keys` ([`release::check_links_index`]) and no older
+/// than one this host has read ([`release::note_links`]).
+async fn signed_index(
+    url: &str,
+    keys: &[VerifyingKey],
+    data_dir: &Path,
+) -> Result<Vec<RepoEntry>, BringError> {
     let wait = Duration::from_secs(15);
     let sig_at = sig_url(url);
     let (bytes, sig) = tokio::join!(
         crate::fetch::get(url, packages::MAX_INDEX, wait),
-        crate::fetch::get(&sig_at, MAX_SIGNATURE, wait),
+        crate::fetch::get(&sig_at, release::MAX_LINKS_SIGNATURE, wait),
     );
     let bytes = bytes.map_err(|e| BringError::Index(e.to_string()))?;
     let sig = sig.map_err(BringError::NoSignature)?;
-    // what is no text holds no signature, and is refused as such
-    release::check_links_index(&bytes, &String::from_utf8_lossy(&sig), keys)
-        .map_err(BringError::NotSigned)?;
-    packages::parse_index(&bytes).map_err(|e| BringError::Index(e.to_string()))
+    let said = release::check_links_index(&bytes, &sig, keys).map_err(BringError::NotSigned)?;
+    let list = packages::parse_index(&bytes).map_err(|e| BringError::Index(e.to_string()))?;
+    release::note_links(data_dir, said.sequence).map_err(BringError::NotSigned)?;
+    Ok(list)
 }
-
-/// Largest signature file: a few lines of 128 hex digits.
-const MAX_SIGNATURE: usize = 4096;
 
 /// How many packages are fetched at a time.
 const AT_A_TIME: usize = 4;
@@ -342,7 +344,8 @@ pub struct Brought {
 ///
 /// This is the fetch that no person asked for. The index is read with its signature
 /// (`<index>.sig`, by one of `keys`: the release keys of this build and `updates.keys`), and
-/// each package must have the SHA-256 the index names.
+/// each package must have the SHA-256 the index names. An index older than one this host has
+/// read is not taken (`data_dir/links.seen`).
 pub async fn bring(
     index: &str,
     keys: &[VerifyingKey],
@@ -355,7 +358,7 @@ pub async fn bring(
     if needs.is_empty() {
         return Ok(out);
     }
-    let list = signed_index(index, keys).await?;
+    let list = signed_index(index, keys, data_dir).await?;
     let dir = data_dir.join(PACKAGE_FILES);
     std::fs::create_dir_all(&dir).map_err(|e| written(&dir, e))?;
     let mut wait = Vec::new();
@@ -1117,7 +1120,47 @@ mod tests {
     }
 
     fn signed(index: &[u8], by: u8) -> Vec<u8> {
-        release::sign_links_index(index, &signer(by)).into_bytes()
+        release::sign_links_index(index, 5, "", &signer(by)).unwrap()
+    }
+
+    /// An index signed before one that this host has read is not taken; the same one is.
+    #[tokio::test]
+    async fn an_older_index_is_not_taken_after_a_newer_one() {
+        let zip = package("modbus", least_of("modbus").unwrap());
+        let list = index(&wyrm_core::hex::sha256_hex(&zip));
+        let by = |n| release::sign_links_index(&list, n, "", &signer(1)).unwrap();
+        let base = served(vec![
+            ("/old.json", list.clone()),
+            ("/old.json.sig", by(6)),
+            ("/new.json", list.clone()),
+            ("/new.json.sig", by(7)),
+            ("/m.zip", zip),
+        ])
+        .await;
+        let ctl = control_hosted("provide-order", Arc::new(Has(&[])));
+        let dir = &ctl.cfg.data_dir;
+        let keys = [signer(1).verifying_key()];
+        let ask = async |file: &str| {
+            let r = bring(&format!("{base}/{file}"), &keys, &of("modbus"), dir, WITHIN).await;
+            wyrm_core::files::discard_dir(&dir.join(PACKAGE_FILES));
+            r.map(|b| b.came.len())
+        };
+        assert_eq!(ask("old.json").await.unwrap(), 1);
+        assert_eq!(ask("new.json").await.unwrap(), 1);
+        let old = ask("old.json").await;
+        assert!(
+            matches!(
+                old,
+                Err(BringError::NotSigned(
+                    release::ReleaseError::LinksWentBack {
+                        sequence: 6,
+                        seen: 7
+                    }
+                ))
+            ),
+            "{old:?}"
+        );
+        assert_eq!(ask("new.json").await.unwrap(), 1);
     }
 
     /// The package a stored link misses comes from the repository, and the link moves; bytes
@@ -1173,7 +1216,6 @@ mod tests {
         let list = index(&wyrm_core::hex::sha256_hex(&zip));
         let mut changed = list.clone();
         changed.push(b' ');
-        let releases = release::sign_index(&list, &signer(1)).into_bytes();
         let base = served(vec![
             ("/good.json", list.clone()),
             ("/good.json.sig", signed(&list, 1)),
@@ -1182,8 +1224,6 @@ mod tests {
             ("/other.json.sig", signed(&list, 2)),
             ("/changed.json", changed),
             ("/changed.json.sig", signed(&list, 1)),
-            ("/releases.json", list.clone()),
-            ("/releases.json.sig", releases),
             ("/m.zip", zip),
         ])
         .await;
@@ -1195,7 +1235,7 @@ mod tests {
         };
         let none = ask("none.json", &keys).await;
         assert!(matches!(none, Err(BringError::NoSignature(_))), "{none:?}");
-        for file in ["other.json", "changed.json", "releases.json"] {
+        for file in ["other.json", "changed.json"] {
             let r = ask(file, &keys).await;
             assert!(matches!(r, Err(BringError::NotSigned(_))), "{file}: {r:?}");
         }

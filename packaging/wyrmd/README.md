@@ -150,8 +150,14 @@ of the links a site has from `links-index`. So release the links of a version
 (`links-v…`, `packaging/links`) before its broker.
 
 A broker that fetches a package by itself reads the index with its signature:
-`links-index.json.sig` beside `links-index.json`, Ed25519 (hex) over
-`wyrm-links-index-v1\n` and the bytes of the index, by the release key. Until
+`links-index.json.sig` beside `links-index.json`. The index stays the array
+that brokers of 0.4.3 read, so the signature file holds what orders it:
+`{statement, signature}`. `statement` is the text `{wyrm_links_index,
+sequence, created, sha256}` with the SHA-256 of the index, `signature` is
+Ed25519 (hex) over `wyrm-links-index-v1\n` and that text, by the release key.
+A broker keeps the highest `sequence` it has read (`data_dir/links.seen`) and
+takes no index with a lower one. `release sign` takes the time in seconds as
+the sequence, so each index that is signed later is higher. Until
 a signed index is published, that fetch is off: an update from 0.4.3 then needs
 the package files in place first (`docs/operations.md` §2, "The packages of an
 update").
@@ -164,7 +170,12 @@ checks the signature. Once, by hand:
 
 1. Copy `packaging/links/release-workflow.yml` over the workflow of the links
    release in `.github/workflows/`.
-2. In the environment `wyrmd-release`, let tags `links-v*` deploy to it.
+2. Limit the environment `wyrmd-release` to the tags `links-v*` and `wyrmd-v*`
+   (Settings ▸ Environments ▸ Deployment branches and tags ▸ Selected).
+
+The jobs `sign` and `publish` run for a pushed tag `links-v*` only, and that
+tag names the release; a run started by hand builds the packages and keeps
+them as artifacts. A tag run restores no build cache.
 
 By hand, for an index that is published already:
 

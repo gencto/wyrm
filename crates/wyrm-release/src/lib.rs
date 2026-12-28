@@ -68,6 +68,8 @@ pub const STATE_FILE: &str = "update.json";
 pub const GUARD_STAMP: &str = "update.guard";
 /// `data_dir/update.seen`: the highest sequence of a releases index read.
 pub const SEEN_FILE: &str = "update.seen";
+/// `data_dir/links.seen`: the highest sequence of a links index read ([`note_links`]).
+pub const LINKS_SEEN_FILE: &str = "links.seen";
 /// The name under which that sequence goes to another host of the site: in the standby's
 /// registry page and in the `control` section of a broker backup ([`raise_seen`]).
 pub const SEEN_NAME: &str = "update_seen";

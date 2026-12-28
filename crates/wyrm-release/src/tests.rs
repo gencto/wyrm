@@ -713,12 +713,6 @@ fn a_release_is_read_only_under_a_pinned_key() {
         ));
     }
     // several lines: one good one is enough (a key being rotated)
-    // the index of a links release is another document, too
-    check_links_index(&bytes, &sign_links_index(&bytes, &key(1)), &pinned).unwrap();
-    for other in [&sig, &sign_links_index(&bytes, &key(2))] {
-        let e = check_links_index(&bytes, other, &pinned).unwrap_err();
-        assert!(matches!(e, ReleaseError::NotSigned), "{e}");
-    }
     let two = format!("{}\n{sig}\n", sign_release(&bytes, &key(2)));
     assert!(read_release(&bytes, &two, &pinned).is_ok());
     // too large, before the signature is looked at
@@ -777,6 +771,36 @@ fn an_index_names_the_latest_build_of_a_target() {
     ));
     // written again it is the same file
     assert_eq!(serde_json::to_vec(&read.to_file().unwrap()).unwrap(), bytes);
+}
+
+/// The index of a links release: signed over its SHA-256, its sequence and its date, by a
+/// pinned key, as a document of its own.
+#[test]
+fn a_links_index_is_checked_with_its_signature() {
+    let pinned = [key(1).verifying_key()];
+    let index = b"[]";
+    let file = sign_links_index(index, 7, "2026-12-28", &key(1)).unwrap();
+    let said = check_links_index(index, &file, &pinned).unwrap();
+    assert_eq!((said.sequence, said.created.as_str()), (7, "2026-12-28"));
+    let e = check_links_index(b"[ ]", &file, &pinned).unwrap_err();
+    assert!(matches!(e, ReleaseError::OtherLinksIndex), "{e}");
+    let other = sign_links_index(index, 7, "", &key(2)).unwrap();
+    // a statement that was changed, and one signed as a releases index
+    let raised = String::from_utf8(file.clone())
+        .unwrap()
+        .replace(":7,", ":8,");
+    assert_ne!(raised.as_bytes(), file);
+    let mut kind: LinksSignature = serde_json::from_slice(&file).unwrap();
+    kind.signature = sign_index(kind.statement.as_bytes(), &key(1));
+    let kind = serde_json::to_vec(&kind).unwrap();
+    for bad in [&other[..], raised.as_bytes(), &kind] {
+        let e = check_links_index(index, bad, &pinned).unwrap_err();
+        assert!(matches!(e, ReleaseError::NotSigned), "{e}");
+    }
+    let e = check_links_index(index, &file, &[]).unwrap_err();
+    assert!(matches!(e, ReleaseError::NoPinnedKey), "{e}");
+    let zero = sign_links_index(index, 0, "", &key(1)).unwrap();
+    assert!(check_links_index(index, &zero, &pinned).is_err());
 }
 
 /// A signature of the list does not make its entries trusted: each

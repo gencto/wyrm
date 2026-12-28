@@ -896,6 +896,13 @@ pub enum ReleaseCmd {
         index: bool,
         #[arg(long, conflicts_with = "index")]
         links_index: bool,
+        /// With --links-index: its sequence. A broker takes no index with a
+        /// lower one than it has read. Default: the time now in seconds.
+        #[arg(long, requires = "links_index")]
+        sequence: Option<u64>,
+        /// With --links-index: YYYY-MM-DD.
+        #[arg(long, default_value = "", requires = "links_index")]
+        created: String,
     },
     /// Check FILE against FILE.sig with the keys built into this binary and
     /// the ones given; with --channel, FILE is a channel file (it holds its
@@ -1039,8 +1046,18 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
             file,
             index,
             links_index,
+            sequence,
+            created,
         } => {
-            let (out, public) = sign_file(&file, Signs::of(index, links_index))?;
+            let what = match (index, links_index) {
+                (_, true) => Signs::LinksIndex {
+                    sequence: sequence.unwrap_or_else(wyrm_core::clock::now_s),
+                    created,
+                },
+                (true, false) => Signs::Index,
+                (false, false) => Signs::Release,
+            };
+            let (out, public) = sign_file(&file, &what)?;
             println!("{} (public key {public})", out.display());
         }
         ReleaseCmd::Verify {
@@ -1198,26 +1215,15 @@ fn index_to_add_to(
 }
 
 /// What `release sign` signs: each kind of document has a signature of its own.
-#[derive(Clone, Copy)]
 enum Signs {
     Release,
     Index,
-    LinksIndex,
-}
-
-impl Signs {
-    fn of(index: bool, links_index: bool) -> Self {
-        match (index, links_index) {
-            (_, true) => Self::LinksIndex,
-            (true, false) => Self::Index,
-            (false, false) => Self::Release,
-        }
-    }
+    LinksIndex { sequence: u64, created: String },
 }
 
 /// `release sign`: `file` signed with the seed in [`RELEASE_KEY_ENV`] into `file.sig`. The
 /// signature's path and the public key, in hex.
-fn sign_file(file: &Path, what: Signs) -> Result<(PathBuf, String), Error> {
+fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
     use ed25519_dalek::SigningKey;
     let seed = zeroize::Zeroizing::new(
         std::env::var(RELEASE_KEY_ENV).map_err(|_| format!("{RELEASE_KEY_ENV} is not set"))?,
@@ -1231,15 +1237,15 @@ fn sign_file(file: &Path, what: Signs) -> Result<(PathBuf, String), Error> {
     let key = SigningKey::from_bytes(&raw);
     let bytes = read(file)?;
     let sig = match what {
-        Signs::Release => release::sign_release(&bytes, &key),
-        Signs::Index => release::sign_index(&bytes, &key),
-        Signs::LinksIndex => {
+        Signs::Release => release::sign_release(&bytes, &key).into_bytes(),
+        Signs::Index => release::sign_index(&bytes, &key).into_bytes(),
+        Signs::LinksIndex { sequence, created } => {
             links_in(file, &bytes)?;
-            release::sign_links_index(&bytes, &key)
+            release::sign_links_index(&bytes, *sequence, created, &key).map_err(said)?
         }
     };
     let out = sig_path(file);
-    std::fs::write(&out, format!("{sig}\n"))?;
+    std::fs::write(&out, [&sig[..], b"\n"].concat())?;
     let public = hex::encode(key.verifying_key().to_bytes());
     Ok((out, public))
 }
@@ -1255,9 +1261,9 @@ fn links_in(file: &Path, bytes: &[u8]) -> Result<usize, Error> {
 fn verify_links_index(file: &Path, key: &[String]) -> Result<String, Error> {
     let keys = release::pinned_keys(key).map_err(said)?;
     let bytes = read(file)?;
-    let sig = String::from_utf8(read(&sig_path(file))?).map_err(|_| "signature: not text")?;
-    release::check_links_index(&bytes, &sig, &keys).map_err(said)?;
-    Ok(format!("ok: {} packages", links_in(file, &bytes)?))
+    let i = release::check_links_index(&bytes, &read(&sig_path(file))?, &keys).map_err(said)?;
+    let packages = links_in(file, &bytes)?;
+    Ok(format!("ok: sequence {}, {packages} packages", i.sequence))
 }
 
 /// `release verify`: what `file` (a release, an index or a channel file) holds, once it

@@ -23,6 +23,8 @@ pub enum Document {
     Release,
     Index,
     Channel,
+    /// What lies beside the index of a links release ([`LinksSignature`]).
+    LinksSignature,
 }
 
 impl std::fmt::Display for Document {
@@ -31,6 +33,7 @@ impl std::fmt::Display for Document {
             Self::Release => "release",
             Self::Index => "index",
             Self::Channel => "channel",
+            Self::LinksSignature => "links index signature",
         })
     }
 }
@@ -140,6 +143,14 @@ pub enum ReleaseError {
          read {seen}): an old index was put back"
     )]
     SequenceWentBack { sequence: u64, seen: u64 },
+    /// The signature beside a links index is of another index.
+    #[error("links index: not the one that was signed")]
+    OtherLinksIndex,
+    /// A validly signed links index older than one this host has read ([`note_links`]).
+    #[error(
+        "the links index is older than one this broker has read (sequence {sequence}, read {seen})"
+    )]
+    LinksWentBack { sequence: u64, seen: u64 },
     /// `update.seen` could not be written.
     #[error(transparent)]
     File(#[from] FileError),

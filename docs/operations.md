@@ -1641,7 +1641,7 @@ Everything the broker owns is under `data_dir`. What cannot be regenerated:
 | `history/`, `storage/` | the historian's day files and index, broker storage | history and stored values gone |
 | `audit/` | the audit journal | the record of who did what |
 | `packages/`, `peers/`, `operators/` | installed link packages (and the previous version of an updated one), certificates issued for downstream brokers, operator certificates | reinstall, reissue |
-| `update.json`, `update.guard`, `update.seen`, `update.aside/` | the state of the broker's own update (ADR 0048 §2), when the guard ran last, the highest sequence of a releases index read, and the control-plane directories a rollback replaced | a rollback of a confirmed update is not possible |
+| `update.json`, `update.guard`, `update.seen`, `links.seen`, `update.aside/` | the state of the broker's own update (ADR 0048 §2), when the guard ran last, the highest sequence of a releases index and of a links index read, and the control-plane directories a rollback replaced | a rollback of a confirmed update is not possible |
 | `restore/<link>/` | restore points of links taken before a package update or a restore from a backup (docs/links.md §5a): link backups (`.wyrm-link`) sealed with a key derived from `secrets.key`, and their `.meta` | a rollback of an update restores no private data |
 
 How to take a backup:

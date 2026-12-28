@@ -126,14 +126,33 @@ beside the binary or into `data_dir/package-files`, or the broker fetches it by
 itself (at a start, in the background, in `wyrmd check --state`). The first two
 are as before. For the third the broker reads the index with its signature:
 `<index>.sig`, by a key of `RELEASE_KEYS` or `updates.keys`, over a domain of
-its own (`wyrm-links-index-v1`). The key and the format of the signature are
-those of the broker's releases. Without a valid signature it fetches nothing by
+its own (`wyrm-links-index-v1`). Without a valid signature it fetches nothing by
 itself, and the log, `sys/update_hint` and `wyrmd check --state` name the
 package files to put into `data_dir/package-files`.
 
 The links release signs its index in the environment `wyrmd-release`
 (`packaging/links/release-workflow.yml`). Until a signed index is published, an
 update from 0.4.3 needs the package files in place.
+
+**The index has an order.** The index is an array that brokers of 0.4.3 read,
+so its format stays, and the signature file carries the order: a signed
+statement with the SHA-256 of the index, its date and a `sequence`. A broker
+keeps the highest sequence it has read in `data_dir/links.seen` and takes no
+index with a lower one, as it does with the index of its own releases
+(`update.seen`). The sequence is the time of the signature in seconds: the
+signing job needs no state. Each host counts for itself; the file is not part
+of a backup or of the standby's replication.
+
+**One key for both.** The links index is signed by the release key, not by a
+key of its own. Both are signed in the same environment by the same reviewer,
+so a second key would be kept in the same place, and a site with keys of its
+own would have to keep two lists. The domains keep the documents apart: a
+signature of one kind is none of another. A second list can be added without a
+change of the format.
+
+**Only a pushed tag signs.** The links workflow signs and publishes for a
+pushed tag `links-v*`; a run started by hand builds only. A tag run compiles
+without a restored build cache.
 
 The check of an update has 100 s: the broker that asks (0.4.3 too) ends it after
 120 s. Four packages are fetched at a time. What is not whole by then stays in

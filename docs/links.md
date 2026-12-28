@@ -1121,7 +1121,8 @@ version, kind, protocol or host, and a form or host with no zip
 `packaging/links/release-workflow.yml` (copied to
 `.github/workflows/`) builds every form on GitHub runners, signs the index in
 the environment `wyrmd-release` (`packaging/wyrmd/README.md`, "Links first"),
-publishes the zips, `links-index.json`, `links-index.json.sig`,
+(for a pushed tag; a run started by hand builds only), publishes the zips,
+`links-index.json`, `links-index.json.sig`,
 `official.json` and `SHA256SUMS` as release `<tag>`, and replaces the two
 assets of release `links-index`. The
 index of a release names the files of that release, so a broker that read
@@ -1134,9 +1135,10 @@ asks for before it runs anything (§13).
 
 A broker also fetches packages by itself: for a link or an app whose driver
 its build does not carry, at a start or in the check before an update (ADR
-0083). For that it reads the index with its signature: `<index>.sig`, Ed25519
-over `wyrm-links-index-v1\n` and the bytes of the index, by a release key built
-into the broker or one of `updates.keys`. It takes the version that the
+0083). For that it reads the index with its signature: `<index>.sig` names the
+SHA-256, the sequence and the date of the index, signed (Ed25519) by a release
+key built into the broker or one of `updates.keys`. An index with a lower
+sequence than the broker has read (`data_dir/links.seen`) is not taken. It takes the version that the
 manifest of the broker names, or a newer one. Without a valid signature it
 fetches nothing by itself, and the log and `wyrmd check --state` name the files
 to put into `data_dir/package-files`. An index of your own is signed with

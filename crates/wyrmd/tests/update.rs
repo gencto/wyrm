@@ -1488,10 +1488,10 @@ fn a_links_index_is_signed_and_checked() {
     };
     let verify = ["verify", "--links-index", "--key", public.as_str()];
     assert!(!tool(&verify).0, "no signature yet");
-    let (ok, said) = tool(&["sign", "--links-index"]);
+    let (ok, said) = tool(&["sign", "--links-index", "--sequence", "7"]);
     assert!(ok, "{said}");
     let (ok, said) = tool(&verify);
-    assert!(ok && said.contains("ok: 0 packages"), "{said}");
+    assert!(ok && said.contains("ok: sequence 7, 0 packages"), "{said}");
     // it is no signature of a releases index, and one of those is none of this
     assert!(!tool(&["verify", "--index", "--key", &public]).0);
     assert!(tool(&["sign", "--index"]).0);

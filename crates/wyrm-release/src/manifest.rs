@@ -389,19 +389,94 @@ pub fn sign_index(bytes: &[u8], key: &SigningKey) -> String {
     hex::encode(key.sign(&signed_message(DOMAIN_INDEX, bytes)).to_bytes())
 }
 
-/// Sign the index of a links release (hex, one line).
-pub fn sign_links_index(bytes: &[u8], key: &SigningKey) -> String {
-    hex::encode(key.sign(&signed_message(DOMAIN_LINKS, bytes)).to_bytes())
+/// What is signed of the index of a links release. The index itself is an array that brokers
+/// of any version read, so its order and its date are here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinksStatement {
+    /// [`FORMAT`].
+    pub wyrm_links_index: u32,
+    /// Higher with every index that is signed: a host takes none below one it has read.
+    pub sequence: u64,
+    /// When it was signed (`YYYY-MM-DD`), for people.
+    #[serde(default)]
+    pub created: String,
+    /// SHA-256 (hex) of the bytes of the index.
+    pub sha256: String,
 }
 
-/// The index of a links release (`links-index.json`, its bytes as they were read) is signed
-/// by one of `keys`. The caller parses these same bytes after it.
+/// The file beside the index (`links-index.json.sig`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinksSignature {
+    /// The text of the [`LinksStatement`] exactly as it was signed.
+    pub statement: String,
+    /// Hex Ed25519 signatures of that text, one a line.
+    pub signature: String,
+}
+
+/// Largest file with the signature of a links index.
+pub const MAX_LINKS_SIGNATURE: usize = 4096;
+
+/// The signature file of the links index `bytes`.
+pub fn sign_links_index(
+    bytes: &[u8],
+    sequence: u64,
+    created: &str,
+    key: &SigningKey,
+) -> Result<Vec<u8>, ReleaseError> {
+    let statement = serde_json::to_string(&LinksStatement {
+        wyrm_links_index: FORMAT,
+        sequence,
+        created: created.to_owned(),
+        sha256: wyrm_core::hex::sha256_hex(bytes),
+    })
+    .map_err(ReleaseError::Encode)?;
+    let signature = hex::encode(
+        key.sign(&signed_message(DOMAIN_LINKS, statement.as_bytes()))
+            .to_bytes(),
+    );
+    serde_json::to_vec(&LinksSignature {
+        statement,
+        signature,
+    })
+    .map_err(ReleaseError::Encode)
+}
+
+/// What one of `keys` signed of the links index `bytes`; `file` is the file beside it. The
+/// caller parses these same bytes, and takes the sequence with [`note_links`].
 pub fn check_links_index(
     bytes: &[u8],
-    signature: &str,
+    file: &[u8],
     keys: &[VerifyingKey],
-) -> Result<(), ReleaseError> {
-    verify(DOMAIN_LINKS, bytes, signature, keys)
+) -> Result<LinksStatement, ReleaseError> {
+    let what = Document::LinksSignature;
+    let json = |source| ReleaseError::Json { what, source };
+    if file.len() > MAX_LINKS_SIGNATURE {
+        return Err(ReleaseError::TooLarge {
+            what,
+            max: MAX_LINKS_SIGNATURE,
+        });
+    }
+    let file: LinksSignature = serde_json::from_slice(file).map_err(json)?;
+    verify(
+        DOMAIN_LINKS,
+        file.statement.as_bytes(),
+        &file.signature,
+        keys,
+    )?;
+    let said: LinksStatement = serde_json::from_str(&file.statement).map_err(json)?;
+    if said.wyrm_links_index != FORMAT {
+        return Err(ReleaseError::Format {
+            what,
+            found: said.wyrm_links_index,
+        });
+    }
+    if said.sequence == 0 || said.created.len() > 32 {
+        return Err(ReleaseError::IndexHeader);
+    }
+    if said.sha256 != wyrm_core::hex::sha256_hex(bytes) {
+        return Err(ReleaseError::OtherLinksIndex);
+    }
+    Ok(said)
 }
 
 /// A release document: the signature first, then its bounds.
@@ -588,7 +663,11 @@ pub fn read_channel(bytes: &[u8], keys: &[VerifyingKey]) -> Result<Index, Releas
 /// cannot be told (not readable, not a plain file, over [`MAX_SEEN`] bytes,
 /// not a `u64`) is an error: taken for 0, it would let any old index in.
 pub fn seen_sequence(data_dir: &Path) -> Result<u64, ReleaseError> {
-    let path = data_dir.join(SEEN_FILE);
+    seen_in(data_dir.join(SEEN_FILE))
+}
+
+/// The sequence in the file at `path`, as [`seen_sequence`] says.
+fn seen_in(path: PathBuf) -> Result<u64, ReleaseError> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         // anything else is said by the read below
@@ -625,12 +704,30 @@ pub fn note_sequence(data_dir: &Path, sequence: u64) -> Result<(), ReleaseError>
         return Err(ReleaseError::SequenceWentBack { sequence, seen });
     }
     if sequence > seen {
-        let path = data_dir.join(SEEN_FILE);
-        wyrm_secret::secret::write_private(&path, sequence.to_string().as_bytes())
-            .map_err(|e| io(&path, e))?;
-        // the rename is not on disk before its directory is: without this a
-        // power loss brings the older number back
-        sync_dir(data_dir)?;
+        write_seen(data_dir, SEEN_FILE, sequence)?;
+    }
+    Ok(())
+}
+
+fn write_seen(data_dir: &Path, file: &str, sequence: u64) -> Result<(), ReleaseError> {
+    let path = data_dir.join(file);
+    wyrm_secret::secret::write_private(&path, sequence.to_string().as_bytes())
+        .map_err(|e| io(&path, e))?;
+    // the rename is not on disk before its directory is: without this a
+    // power loss brings the older number back
+    sync_dir(data_dir)?;
+    Ok(())
+}
+
+/// Take the links index of sequence `sequence`, as [`note_sequence`] takes a releases index:
+/// the highest one read is in a file of its own ([`LINKS_SEEN_FILE`]).
+pub fn note_links(data_dir: &Path, sequence: u64) -> Result<(), ReleaseError> {
+    let seen = seen_in(data_dir.join(LINKS_SEEN_FILE))?;
+    if sequence < seen {
+        return Err(ReleaseError::LinksWentBack { sequence, seen });
+    }
+    if sequence > seen {
+        write_seen(data_dir, LINKS_SEEN_FILE, sequence)?;
     }
     Ok(())
 }
