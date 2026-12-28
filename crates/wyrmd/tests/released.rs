@@ -286,7 +286,12 @@ async fn a_check_of_a_state_refuses_a_package_it_cannot_have() {
     ] {
         let (ok, said) = check_state(&dir, &fields(&repository));
         assert!(!ok && said.contains(why), "{repository}: {said}");
-        assert!(said.contains("modbus"), "{said}");
+        // an update shows the end of what is said, and the names are there
+        let last = format!("Missing for {}: modbus", wyrm_admin::packages::platform());
+        assert!(
+            said.trim_end_matches(['"', '\n']).ends_with(&last),
+            "{said}"
+        );
     }
     let (ok, said) = check_state(&dir, &fields(&format!("{base}/good.json")));
     assert!(ok, "{said}");
