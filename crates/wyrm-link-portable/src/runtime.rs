@@ -44,6 +44,8 @@ use crate::PortableConfig;
 
 /// Events waiting for the engine (values of one subscription coalesce beyond this).
 pub const QUEUE: usize = 256;
+/// Room beyond [`QUEUE`] that values never take: a burst of them refuses no `set` or action.
+pub const REQUEST_ROOM: usize = 64;
 /// Values held aside, one per (subscription, key), while the queue is full; more are dropped.
 /// Three DQL queries of 5 000 rows (one subscription each) collecting at once fit.
 pub const OVERFLOW: usize = 16_384;
@@ -609,7 +611,7 @@ impl Actor {
     fn on_request(&mut self, r: Request) {
         if !matches!(self.state, State::Running) {
             let _ = r.answer.send(Err(busy("the link is restarting")));
-        } else if self.queue.len() >= QUEUE {
+        } else if self.queue.len() >= QUEUE + REQUEST_ROOM {
             let _ = r.answer.send(Err(busy("the link's event queue is full")));
         } else {
             self.queue.push_back(Pending {

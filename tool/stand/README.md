@@ -115,9 +115,8 @@ and starts `pi` again. Cases: `mock-1k`, `mock-10k`, `mock-20k`, `mock-50k`, `mo
 
 Broker `pi` itself holds the largest point sets of seven links beside its 41 links (connections
 `max0`…`max3` of `modbus`, `s7`, `snmp`, `enip`, `http`, `prometheus`, `opcua`: 6 000 points)
-at a period of 5 s: about 180 % of the board's 400 %, so the other test cases have room.
-`probe-dql` fails at this load (`busy`: the values of a poll come in one burst and fill the DQL
-link's event queue). At the periods of `max_load.py` the broker took 357 %.
+at a period of 5 s: about 66 % of the board's 400 % (180 % before 2026-12-28), so the other test
+cases have room. At the periods of `max_load.py` it took 357 % before that day's fixes.
 
 Those of `modbus` and `opcua` were added with the links' `import` action, the others are in
 `wyrmd.json5`. Do not edit the section of `modbus`, `opcua`, `mikrotik` or `wmbus` in that file: a

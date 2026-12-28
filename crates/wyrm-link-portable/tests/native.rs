@@ -809,3 +809,68 @@ async fn actions_per_node_are_bounded() {
     h.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A burst of values that fills the event queue refuses no request: the queue keeps places that
+/// values never take. The newest value still arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_of_values_refuses_no_request() {
+    let dir = data_dir("burst");
+    let d = dir.clone();
+    let own = format!("wy/{SITE}/downstream/echo");
+    let grants = vec![(format!("{own}/**"), Perm::Read)];
+    let h = TestHarness::<Portable<Echo>>::start_with(config(&[]), move |c| {
+        c.data_dir = Some(d);
+        c.secrets
+            .insert(".store_key", Secret::new(STORE_KEY.to_vec()));
+        c.secrets
+            .insert(".requester_key", Secret::new(TEST_KEY_SEED.to_vec()));
+        c.grants = grants;
+        c.driver_timeout = Duration::from_secs(10);
+    })
+    .await;
+    let key = h.key("ticks", "").trim_end_matches('/').to_owned();
+    assert!(key.starts_with("wy/"), "{key}");
+    let args = Value::Map(BTreeMap::from([
+        ("op".to_owned(), str_v("subscribe")),
+        ("key".to_owned(), str_v(&key)),
+    ]));
+    let r = h.invoke("", "call", args, Some(h.ptok(Perm::Write))).await;
+    assert_eq!(status(&r[0].att), Status::Ok, "{:?}", r[0].att.err);
+    let mut lives = false;
+    for t in 1..=100u64 {
+        // a value before the subscriber is there reaches nobody
+        h.ctx().update("ticks", t, Quality::Good, t).await.unwrap();
+        if eventually(Duration::from_millis(50), || last(&h, "seen").is_some()).await {
+            lives = true;
+            break;
+        }
+    }
+    assert!(lives, "the subscription lives");
+    // the engine is held for 3 s; meanwhile more values than the queue takes
+    let r = h
+        .invoke("", "late", empty(), Some(h.ptok(Perm::Write)))
+        .await;
+    assert_eq!(status(&r[0].att), Status::Ok, "{:?}", r[0].att.err);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let burst = 2 * wyrm_link_portable::runtime::QUEUE as u64;
+    for i in 1..=burst {
+        h.ctx()
+            .update("ticks", 1000 + i, Quality::Good, i)
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let att = h.set("n", 5i64, Some(h.ptok(Perm::Write))).await;
+    assert_eq!(status(&att), Status::Ok, "{:?}", att.err);
+    let newest = Some((1000 + burst) as f64);
+    assert!(
+        eventually(Duration::from_secs(5), || last(&h, "seen")
+            .and_then(|v| v.as_f64())
+            == newest)
+        .await,
+        "seen: {:?}",
+        last(&h, "seen")
+    );
+    h.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
