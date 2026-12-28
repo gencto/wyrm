@@ -2465,6 +2465,53 @@ Seen in this run, not explained and not from the fix:
   1 002 470 of 1 000 000 made): the window's edges, the split of `split_loss` is not
   exact there.
 
+**Every polled link at its hardest settings on one Raspberry Pi 4B (2026-12-28).**
+
+`tool/stand/max_load.py`, release build, one broker of its own per case, simulators on the same
+board. CPU in % of one of the four cores, with nobody reading and with one gateway client on
+`downstream/**`. Every second point moves (all points of `mock`, `opcua`, `prometheus`, `mqtt`).
+No request failed in any case. Binary: main 367a513d; the links have not changed since.
+
+| Case | Settings | Start, s | CPU | CPU, one reader | RSS, MiB |
+|---|---|---|---|---|---|
+| `mock-10k` / `-20k` / `-50k` | 1 000 / 2 000 / 5 000 points at 10 Hz | – | 6 / 9 / 19 | 17 / 27 / 57 | 66 / 72 / 97 |
+| `mock-wide` | 10 000 points at 1 Hz | 21.4 | 4 | 31 | 171 |
+| `modbus` | 2 000 points, 100 ms, 399 requests/s | – | 16 | 20 | 134 |
+| `s7` | 500 points, 100 ms | – | 4 | 6 | 109 |
+| `opcua` | 1 000 monitored items, 100 ms | – | 49 | 63 | 144 |
+| `enip` | 500 tags, 100 ms | – | 5 | 7 | 128 |
+| `bacnet` / `snmp` | 500 points, 500 ms | – | 2 / 5 | 4 / 7 | 113 / 90 |
+| `http` | 500 points of 20 requests, 500 ms | 1.4 | 4 | 8 | 76 |
+| `prometheus` | 1 000 series, 1 s | – | 5 | 8 | 139 |
+| `mqtt` | 500 points, 5 000 values/s | – | 54 | 58 | 113 |
+| `can` | 200 signals | – | 12 | 16 | 124 |
+| `iec104` / `dnp3` / `dlms` / `knx` | 600 / 600 / 50 / 200 points; the simulators move about one value a second | – | 0–1 | 2–3 | 120–133 |
+| `all` | the 14 links and `mock-10k`, 9 650 points | 5.5–5.8 | 251–260 | 284–290 | 285–296 |
+| the seven `max*` links in broker `pi` (41 links) | 6 000 points at the periods above | – | 357 | – | 498 |
+
+One reader received 1 157, 8 990 and 12 085 samples/s of `all` in three runs: with the board this
+full it falls behind, so no rate is given for `all`.
+
+What the figures show:
+
+1. *The links together cost more than their sum* (`all` 251–260 against about 165;
+   `opcua+mock-10k` 90 against 55; `opcua+modbus` 64, its sum). The driver framework puts a value
+   by key string (`LinkCtx::update_sample`), and Zenoh 1.10 keeps the route of declared keys only:
+   for any other it walks its resource tree on every put (`Resource::get_matches`), all children
+   of every node beside the path included. A sibling with 1 000 declared points (`mock` declares a
+   publisher each) adds about 35 µs to every value of the other links. `perf` of `all` has about
+   two thirds of the time under that walk (read from the instructions; the binary is stripped).
+   Candidate: a publisher declared lazily for points that change often. Declaring all of them at
+   the start is no answer: `mock-wide` takes 21 s to start.
+2. *A query over the whole tree is paid per value.* Broker `pi` at slower OPC UA (1 s) took 319 %
+   with the DQL link and 100 % without it; it held two stored queries over `downstream/**` and one
+   left behind by a failed probe. With these points at 2 s, and two such leftovers, the DQL link's
+   event queue was full and its actions answered `busy`; at 5 s the bursts still fill it for a
+   moment, and `probe-dql` fails. Not looked into: whether the time goes to the queries or to
+   delivering the values to the link.
+3. *MQTT parses the whole JSON payload for every point* (`links/mqtt/src/payload.rs`): 100 points
+   on one topic parse it 100 times. Candidate: parse once per message.
+
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 
 The historian stays on redb `~4.1` (ADR 0014, note of 2026-12-01). redb 4.2

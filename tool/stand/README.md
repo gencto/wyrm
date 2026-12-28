@@ -22,7 +22,7 @@ what it is) and `components`, each with
 
 | Profile | Holds |
 |---|---|
-| `core` | broker `pi` (the released `wyrmd`, every link), 19 simulators, mosquitto, PostgreSQL, the feeder, Caddy with Studio as a page |
+| `core` | broker `pi` (`wyrmd` from main 5b2c65eb since 2026-12-28, every link), 19 simulators, mosquitto, PostgreSQL, the feeder, Caddy with Studio as a page |
 | `tree` | eleven brokers in five levels above and beside `pi` |
 | `db` | MariaDB and InfluxDB 2 for the history sync links |
 | `ai` | llama.cpp with Qwen2.5 1.5B and broker `ai` (a build from main) whose assistant asks it |
@@ -97,6 +97,32 @@ in first.
 
 A new case: add its row to `cases.json` (and its scenario file), copy both to the board, run it
 by name.
+
+## How much one broker carries
+
+`max_load.py` gives every polled link its hardest settings and measures the broker:
+
+```
+cd /opt/wyrm-stand/ctl
+systemd-run --unit wyrm-max --collect -p ExecStopPost='/bin/systemctl start wyrmd' \
+  -p WorkingDirectory=$PWD python3 max_load.py run /opt/wyrm/current/wyrmd [case…]
+```
+
+It stops broker `pi`, runs a broker of its own per case (site `max`, data removed afterwards)
+and starts `pi` again. Cases: `mock-10k`, `mock-20k`, `mock-50k`, `mock-wide`, one per link,
+`a+b` for links together, `all`. The columns are explained in the script; the figures of
+2026-12-28 are in `docs/backlog.md` §14.
+
+Broker `pi` itself holds the largest point sets of seven links beside its 41 links (connections
+`max0`…`max3` of `modbus`, `s7`, `snmp`, `enip`, `http`, `prometheus`, `opcua`: 6 000 points)
+at a period of 5 s: about 180 % of the board's 400 %, so the other test cases have room.
+`probe-dql` fails at this load (`busy`: the values of a poll come in one burst and fill the DQL
+link's event queue). At the periods of `max_load.py` the broker took 357 %.
+
+Those of `modbus` and `opcua` were added with the links' `import` action, the others are in
+`wyrmd.json5`. Do not edit the section of `modbus`, `opcua`, `mikrotik` or `wmbus` in that file: a
+changed section replaces the link's kept tree, and with it what was added at run time (the
+`served_back/mirror` device that `link-opcua` checks).
 
 ## Adding a component
 
