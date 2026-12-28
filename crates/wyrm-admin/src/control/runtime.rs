@@ -388,8 +388,13 @@ impl Control {
     /// Ask the host for a rebuild of the router: `why`, and the link, site or package
     /// (`what`) it is for. Called when the change is stored.
     pub(super) fn schedule_reload(&self, why: Rebuild, what: &str) {
+        self.schedule_reload_since(why, what, std::time::Instant::now());
+    }
+
+    /// The same for a change that was stored at `at`: a router built since has it.
+    pub(super) fn schedule_reload_since(&self, why: Rebuild, what: &str, at: std::time::Instant) {
         info!(site = %self.cfg.site, reason = why.name(), what, "router rebuild asked for");
-        let (tx, ask) = (self.reload.clone(), RebuildAsk::new(why));
+        let (tx, ask) = (self.reload.clone(), RebuildAsk { why, at });
         tokio::spawn(async move {
             // Let the current reply leave first.
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -476,6 +481,7 @@ impl Control {
             }
         }
         let embedded = Running::default();
+        *self.embedded.lock().unwrap_or_else(|p| p.into_inner()) = embedded.clone();
         let mut lcfg = LinkConfig::new(self.cfg.site.clone(), "admin");
         lcfg.root = Some(format!("wy/{}/sys", self.cfg.site));
         lcfg.admin_keys = self.cfg.admin_keys.clone();

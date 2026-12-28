@@ -168,6 +168,11 @@ impl Running {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn insert(&self, id: &str, link: Box<dyn RunningLink>) {
+        self.state().links.insert(id.to_owned(), link);
+    }
+
     /// Start no more links on this router.
     pub(super) fn close(&self) {
         let mut s = self.state();

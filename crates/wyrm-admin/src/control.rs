@@ -339,6 +339,17 @@ pub struct Control {
     updating: Mutex<BTreeMap<String, updates::Phase>>,
     /// How often packages were looked for in vain ([`providers::bring_missing`]).
     fetch_tries: Mutex<providers::Tries>,
+    /// The registry takes no package.
+    #[cfg(test)]
+    refuses: std::sync::atomic::AtomicBool,
+    /// Package files that are not tried again, by package.
+    failed_installs: Mutex<BTreeMap<String, providers::FailedInstall>>,
+    /// One look at the package files at a time ([`Control::settle`]).
+    settling: Mutex<()>,
+    /// When a package or its links changed, until a rebuild of the router is asked for.
+    unbuilt: Mutex<Option<std::time::Instant>>,
+    /// The embedded links of the router that is up.
+    embedded: Mutex<Running>,
     /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
     /// stops, starts, backs up or replaces such a link meanwhile.
     link_ops: Mutex<BTreeSet<String>>,
@@ -532,6 +543,12 @@ impl Control {
             stop: tokio::sync::Notify::new(),
             updating: Mutex::default(),
             fetch_tries: Mutex::default(),
+            #[cfg(test)]
+            refuses: Default::default(),
+            failed_installs: Mutex::default(),
+            settling: Mutex::default(),
+            unbuilt: Mutex::default(),
+            embedded: Mutex::default(),
             link_ops: Mutex::default(),
             replacing: Default::default(),
             update,
@@ -663,6 +680,11 @@ impl Control {
     }
 
     pub(crate) fn apply(&self, op: Op) -> Result<(), StateError> {
+        #[cfg(test)]
+        if self.refuses.load(std::sync::atomic::Ordering::SeqCst) && matches!(op, Op::PutPackage(_))
+        {
+            return Err(StateError::Rejected("refused by the test".into()));
+        }
         self.store
             .lock()
             .unwrap_or_else(|p| p.into_inner())

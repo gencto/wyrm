@@ -690,6 +690,17 @@ struct Way {
     previous: PreviousDef,
     /// The links whose processes ran.
     ran: Vec<LinkDef>,
+    /// Links in the broker stopped for the copies: the next router starts them.
+    stopped_here: bool,
+}
+
+/// An install that failed after it had copied or stopped links of the package. The same file
+/// is not tried again.
+#[derive(Debug)]
+pub(super) struct FailedInstall {
+    version: String,
+    sha256: String,
+    why: String,
 }
 
 impl Control {
@@ -713,10 +724,44 @@ impl Control {
         match self.missing_package(driver) {
             Some(p) => Err(LinkError::new(
                 Status::NotFound,
-                not_here(driver, p, &self.cfg.data_dir.join(PACKAGE_FILES)),
+                not_here(driver, p, &self.cfg.data_dir.join(PACKAGE_FILES))
+                    + &self.why_not_installed(p),
             )),
             None => Ok(()),
         }
+    }
+
+    fn failed_installs(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, FailedInstall>> {
+        self.failed_installs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The end of a message about `package`: that its file is here and why it does not count.
+    fn why_not_installed(&self, package: &str) -> String {
+        self.failed_installs()
+            .get(package)
+            .map(|f| {
+                format!(
+                    ". The file of {package} {} was not installed: {}. It is tried again when \
+                     another file is there or the broker starts",
+                    f.version, f.why
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// The registry has a change that the router needs and that was not told yet.
+    fn note_change(&self) {
+        *self.unbuilt.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+    }
+
+    /// The time of the change [`Self::note_change`] was told of, once.
+    fn take_change(&self) -> Option<std::time::Instant> {
+        self.unbuilt
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
     }
 
     /// The packages of the broker's own apps ([`ControlConfig::package_apps`]), from files. At
@@ -738,7 +783,8 @@ impl Control {
         let mut out = BTreeMap::new();
         for app in &self.cfg.package_apps {
             if self.package_mode(app, None).is_none() {
-                out.insert((*app).to_owned(), not_here(app, app, &dir));
+                let why = not_here(app, app, &dir) + &self.why_not_installed(app);
+                out.insert((*app).to_owned(), why);
             }
         }
         let reg = self.registry();
@@ -837,12 +883,25 @@ impl Control {
         let Some(PackageFile { path, version, zip }) = files.read(name, least) else {
             return Ok(false);
         };
+        let sha256 = wyrm_core::hex::sha256_hex(&zip);
         if installed.as_ref().is_some_and(|p| {
-            p.sha256 == wyrm_core::hex::sha256_hex(&zip)
-                || !wyrm_link_sdk::official::version_at_least(&version, &p.version)
+            p.sha256 == sha256 || !wyrm_link_sdk::official::version_at_least(&version, &p.version)
         }) {
             return Ok(false);
         }
+        if let Some(f) = self.failed_installs().get(name) {
+            if f.version == version && f.sha256 == sha256 {
+                return Err(InstallError::FailedBefore(f.why.clone()));
+            }
+        }
+        let failed = |e: &InstallError| {
+            let f = FailedInstall {
+                version: version.clone(),
+                sha256: sha256.clone(),
+                why: e.to_string(),
+            };
+            self.failed_installs().insert(name.to_owned(), f);
+        };
         let _claim = self.claim_package(name).map_err(InstallError::Claimed)?;
         let source = format!("file {}", path.display());
         let unpacked = packages::unpack(&zip, &root, &source, now_s())?;
@@ -855,21 +914,32 @@ impl Control {
         crate::nofollow::remove_any(&to)
             .map_err(|e| InstallError::Left(backups::FileError::new(&to, e)))?;
         unpacked.commit(&root)?;
-        let old = installed.filter(|p| !follows && p.version != def.version);
+        let before = installed.filter(|p| p.version != def.version);
+        let old = before.as_ref().filter(|_| !follows);
         let mut ran = Vec::new();
-        if let Some(old) = &old {
-            let way = self.make_way(old, &reads)?;
+        let mut stopped_here = false;
+        if let Some(old) = old {
+            let way = self.make_way(old, &reads).inspect_err(failed)?;
             def.previous = Some(Box::new(way.previous));
-            ran = way.ran;
+            (ran, stopped_here) = (way.ran, way.stopped_here);
         }
-        let put = self.register(&def);
+        let put = self.register(&def).inspect_err(|e| {
+            if old.is_some() {
+                failed(e);
+            }
+            if stopped_here {
+                self.note_change();
+            }
+            self.keep_version(before.as_ref(), &def);
+        });
         if put.is_ok() {
             // a process keeps the program it was started with
             self.stop_processes(&ran);
         }
         self.start_processes(&ran);
         put?;
-        if let Some(old) = &old {
+        self.failed_installs().remove(name);
+        if let Some(old) = old {
             updates::drop_older_version(old, &def, &root);
         }
         self.record(
@@ -886,6 +956,21 @@ impl Control {
         Ok(true)
     }
 
+    /// `new` was not registered: the component of the version `before` is the published one
+    /// again, as an update by a person leaves it, and the files of `new` go.
+    fn keep_version(&self, before: Option<&PackageDef>, new: &PackageDef) {
+        let Some(before) = before else { return };
+        if before.kind == PackageKind::Wasm {
+            if let Err(e) = self.publish_component(before) {
+                error!(package = %before.name, version = %before.version, "its component is not back: {e}");
+            }
+        }
+        let left = packages::dir(&self.packages_root(), new);
+        if let Err(e) = crate::nofollow::remove_any(&left) {
+            warn!(package = %new.name, version = %new.version, "its files stay: {e}");
+        }
+    }
+
     /// `def` as the installed version of its package.
     fn register(&self, def: &PackageDef) -> Result<(), InstallError> {
         if def.kind == PackageKind::Wasm {
@@ -898,7 +983,7 @@ impl Control {
 
     /// Before the version `old` of a package is replaced by one that reads the store formats
     /// `reads`: a restore point of each of its links, as an update by a person takes them.
-    /// Its processes stop for that when the store format changes.
+    /// The links stop for that when the store format changes.
     fn make_way(&self, old: &PackageDef, reads: &[u32]) -> Result<Way, InstallError> {
         let changes_state = !reads.contains(&old.state());
         let links = updates::links_of(self, &old.name);
@@ -907,6 +992,7 @@ impl Control {
             .filter(|l| l.mode == Mode::Process && self.supervisor.state(&l.id).is_some())
             .cloned()
             .collect();
+        let stopped_here = changes_state && self.stop_embedded(&links);
         if changes_state {
             self.stop_processes(&ran);
         }
@@ -925,6 +1011,9 @@ impl Control {
                 Ok(p) => points.push((l.id.clone(), p.id)),
                 Err(source) => {
                     self.start_processes(&ran);
+                    if stopped_here {
+                        self.note_change();
+                    }
                     let link = l.id.clone();
                     let e = updates::TakePointError::Point { link, source };
                     return Err(updates::UpdateError::Point(e).into());
@@ -941,7 +1030,25 @@ impl Control {
                 points,
             },
             ran,
+            stopped_here,
         })
+    }
+
+    /// Stops those of `links` that run in the broker; `true`: there was one. The rebuild of the
+    /// router starts them again. As [`Self::stop_processes`], on a blocking thread.
+    fn stop_embedded(&self, links: &[LinkDef]) -> bool {
+        let running = self
+            .embedded
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let here = running.ids();
+        let mut any = false;
+        for l in links.iter().filter(|l| here.contains(&l.id)) {
+            tokio::runtime::Handle::current().block_on(running.stop(&l.id));
+            any = true;
+        }
+        any
     }
 
     /// Stops the processes of `links`. There are some only while the broker runs, and then
@@ -1081,7 +1188,10 @@ impl Settled {
             Ok(installed) => self.changed |= installed,
             Err(e) => {
                 self.failed = true;
-                error!(package, "not installed: {e}");
+                match e {
+                    InstallError::FailedBefore(_) => debug!(package, "{e}"),
+                    _ => error!(package, "not installed: {e}"),
+                }
             }
         }
     }
@@ -1108,7 +1218,8 @@ impl Control {
     }
 
     /// The packages that have a file here, installed, and the links on them. A rebuild of the
-    /// router waits for it.
+    /// router waits for it, but not for ever: what goes on after that says here what it changed,
+    /// and the task of the next router waits for its end and asks for the rebuild.
     async fn settle(self: &Arc<Self>) -> Settled {
         let ctl = Arc::clone(self);
         let failed = Settled {
@@ -1116,7 +1227,14 @@ impl Control {
             failed: true,
         };
         tokio::task::spawn_blocking(move || match ctl.busy() {
-            Ok(_busy) => ctl.install_apps(false).and(ctl.move_links()),
+            Ok(_busy) => {
+                let _one = ctl.settling.lock().unwrap_or_else(|p| p.into_inner());
+                let settled = ctl.install_apps(false).and(ctl.move_links());
+                if settled.changed {
+                    ctl.note_change();
+                }
+                settled
+            }
             // the next router goes on
             Err(_) => failed,
         })
@@ -1134,19 +1252,19 @@ impl Control {
 /// was not installed is tried again, ever more seldom. Ends when nothing is missing.
 pub(super) async fn bring_missing(ctl: Arc<Control>) {
     let asked = Arc::clone(&ctl);
-    bring_and(ctl, move || {
-        asked.schedule_reload(Rebuild::Links, "packages of links")
+    bring_and(ctl, move |at| {
+        asked.schedule_reload_since(Rebuild::Links, "packages of links", at)
     })
     .await;
 }
 
-/// [`bring_missing`], with `reload` to ask for the rebuild.
-async fn bring_and(ctl: Arc<Control>, reload: impl Fn()) {
+/// [`bring_missing`], with `reload` to ask for the rebuild a change of that time needs.
+async fn bring_and(ctl: Arc<Control>, reload: impl Fn(std::time::Instant)) {
     loop {
         // also what a task before this one fetched, or an install that failed
         let settled = ctl.settle().await;
-        if settled.changed {
-            reload();
+        if let Some(at) = ctl.take_change() {
+            reload(at);
         }
         let from = match &ctl.cfg.missing_from {
             Some(index) => Some((index, ctl.missing_now().await)).filter(|(_, n)| !n.is_empty()),
@@ -1176,7 +1294,12 @@ const GATHER: Duration = Duration::from_secs(10);
 
 /// One round of fetches of `needs`, each package installed as it comes. The first round in
 /// vain says why.
-async fn fetch_round(ctl: &Arc<Control>, index: &str, needs: &Needs, reload: &impl Fn()) {
+async fn fetch_round(
+    ctl: &Arc<Control>,
+    index: &str,
+    needs: &Needs,
+    reload: &impl Fn(std::time::Instant),
+) {
     let dir = &ctl.cfg.data_dir;
     let first = ctl.tries().failures == 0;
     let (tx, mut came) = mpsc::unbounded_channel();
@@ -1200,13 +1323,16 @@ async fn fetch_round(ctl: &Arc<Control>, index: &str, needs: &Needs, reload: &im
             }
             () = tokio::time::sleep_until(at), if due.is_some() => {
                 due = None;
-                reload();
+                if let Some(at) = ctl.take_change() {
+                    reload(at);
+                }
             }
         }
     };
     // what came with the end of the round
-    if ctl.settle().await.changed || due.is_some() {
-        reload();
+    ctl.settle().await;
+    if let Some(at) = ctl.take_change() {
+        reload(at);
     }
     match brought {
         Ok(b) => {
@@ -1942,7 +2068,7 @@ mod tests {
             // three routers one after the other
             for _ in 0..3 {
                 let r = reloads.clone();
-                let task = tokio::spawn(bring_and(ctl.clone(), move || {
+                let task = tokio::spawn(bring_and(ctl.clone(), move |_| {
                     r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }));
                 let until = std::time::Instant::now() + Duration::from_secs(20);
@@ -1956,7 +2082,7 @@ mod tests {
             assert_eq!(count("/i.json"), 1, "{n}: the tries go on, not again");
             // the time of the next try comes
             ctl.tries().next = None;
-            let task = tokio::spawn(bring_and(ctl.clone(), || {}));
+            let task = tokio::spawn(bring_and(ctl.clone(), |_| {}));
             let until = std::time::Instant::now() + Duration::from_secs(20);
             while ctl.tries().failures < 2 {
                 assert!(std::time::Instant::now() < until, "no second try");
@@ -1994,7 +2120,7 @@ mod tests {
         });
         ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
         ctl.apply(Op::Install(stored("k", "snmp"))).unwrap();
-        let task = tokio::spawn(bring_and(ctl.clone(), || {}));
+        let task = tokio::spawn(bring_and(ctl.clone(), |_| {}));
         // sooner than a fetch without an answer is given up
         moves(&ctl, "plc", IDLE / 2).await;
         assert_eq!(ctl.registry().links["k"].driver, "snmp");
@@ -2018,7 +2144,7 @@ mod tests {
         std::fs::write(&root, b"").unwrap();
         let reloads = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let r = reloads.clone();
-        let task = tokio::spawn(bring_and(ctl.clone(), move || {
+        let task = tokio::spawn(bring_and(ctl.clone(), move |_| {
             r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }));
         let until = std::time::Instant::now() + WITHIN;
@@ -2214,5 +2340,189 @@ mod tests {
     fn the_signature_is_beside_the_index() {
         assert_eq!(sig_url("https://h/i.json"), "https://h/i.json.sig");
         assert_eq!(sig_url("https://h/i.json?v=1"), "https://h/i.json.sig?v=1");
+    }
+
+    /// A package of store format `state` with the smallest driver component: an empty instance
+    /// under each name a driver exports, and the version `v` at its end.
+    fn component(v: &str, state: u32) -> Vec<u8> {
+        let m = serde_json::json!({
+            "name": "modbus", "version": v, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+            "kind": "wasm", "entry": "m.wasm", "state": state, "reads_state": [state],
+        });
+        let text = |t: &str| [&[u8::try_from(t.len()).unwrap()], t.as_bytes()].concat();
+        let section =
+            |id: u8, of: Vec<u8>| [vec![id, u8::try_from(of.len()).unwrap()], of].concat();
+        let exports = ["init", "read", "write"]
+            .map(|e| [vec![0], text(e), vec![5, 0, 0]].concat())
+            .concat();
+        let wasm = [
+            b"\0asm\x0d\0\x01\0".to_vec(),
+            section(5, vec![1, 1, 0]),
+            section(11, [vec![3], exports].concat()),
+            section(0, [text("v"), v.into()].concat()),
+        ]
+        .concat();
+        zip_of(&[
+            (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+            ("m.wasm", &wasm, 0o644),
+        ])
+        .unwrap()
+    }
+
+    /// `modbus` 0.0.1 of store format 1 is installed; the links `ids` run from it.
+    fn with_old(name: &str, ids: &[&str]) -> Arc<Control> {
+        let ctl = control_tweaked(name, |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        put(&ctl, "modbus-0.zip", &component("0.0.1", 1));
+        ctl.install_file(&ctl.package_files(), "modbus", None, false)
+            .unwrap();
+        for id in ids {
+            ctl.apply(Op::Install(stored(id, "pkg:modbus"))).unwrap();
+        }
+        ctl
+    }
+
+    /// Is the published component that of version `v`?
+    fn published(ctl: &Control, v: &str) -> bool {
+        std::fs::read(ctl.component_store().join("modbus.wasm"))
+            .unwrap()
+            .ends_with(v.as_bytes())
+    }
+
+    /// A link in the broker, which says that it was stopped.
+    struct Here(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl RunningLink for Here {
+        fn stop(self: Box<Self>) -> BoxFut<'static, ()> {
+            Box::pin(async move {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        }
+    }
+
+    /// The links in the broker stop for their copies when the store format changes, and only
+    /// then; the router is built again for them, also when the install fails.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_store_format_stops_the_links_in_the_broker() {
+        for (state, refuses, stops) in [(1, false, 0), (2, false, 1), (2, true, 1)] {
+            let ctl = with_old(&format!("provide-stops-{state}-{refuses}"), &["old"]);
+            ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+            let stopped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let running = ctl.embedded.lock().unwrap().clone();
+            running.insert("old", Box::new(Here(stopped.clone())));
+            put(
+                &ctl,
+                "modbus-1.zip",
+                &component(least_of("modbus").unwrap(), state),
+            );
+            ctl.refuses
+                .store(refuses, std::sync::atomic::Ordering::SeqCst);
+            let settled = ctl.settle().await;
+            assert_eq!((settled.changed, settled.failed), (!refuses, refuses));
+            assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), stops);
+            assert!(ctl.take_change().is_some());
+        }
+    }
+
+    /// A version that the registry does not take leaves the component of the one before, and
+    /// none of its files.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_version_that_is_not_registered_leaves_the_one_before() {
+        let ctl = with_old("provide-unregistered", &["old"]);
+        let least = least_of("modbus").unwrap();
+        put(&ctl, "modbus-1.zip", &component(least, 1));
+        let install = |ctl: &Arc<Control>| {
+            let (ctl, files) = (ctl.clone(), ctl.package_files());
+            tokio::task::spawn_blocking(move || {
+                ctl.install_file(&files, "modbus", Some(least), false)
+            })
+        };
+        ctl.refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(install(&ctl).await.unwrap().is_err());
+        assert!(published(&ctl, "0.0.1"));
+        assert_eq!(ctl.registry().packages["modbus"].version, "0.0.1");
+        let dir = |v: &str| {
+            let mut def = ctl.registry().packages["modbus"].clone();
+            def.version = v.into();
+            packages::dir(&ctl.packages_root(), &def)
+        };
+        assert!(dir("0.0.1").exists() && !dir(least).exists());
+        // the next start of the broker tries it again
+        ctl.refuses
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        ctl.failed_installs().clear();
+        assert!(install(&ctl).await.unwrap().unwrap());
+        assert!(published(&ctl, least));
+    }
+
+    /// An install that fails half way is not repeated with the same file, and `sys` says so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_install_is_not_repeated_with_the_same_file() {
+        let ctl = with_old("provide-once", &["a", "b"]);
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        let least = least_of("modbus").unwrap();
+        put(&ctl, "modbus-1.zip", &component(least, 2));
+        // the copy of the second link has no place
+        std::fs::create_dir_all(ctl.restore_root()).unwrap();
+        std::fs::write(ctl.restore_root().join("b"), b"").unwrap();
+        let points = || crate::restore_point::list(&ctl.restore_root(), "a").len();
+        for _ in 0..3 {
+            assert!(ctl.settle().await.failed);
+            assert_eq!(points(), 1);
+            // a point is named by its second
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+        let told = ctl.not_running();
+        assert!(
+            told["plc"].contains(&format!("{least} was not installed")),
+            "{told:?}"
+        );
+        assert!(told["plc"].contains("restore point of b"), "{told:?}");
+        // another file of that version
+        std::fs::remove_file(ctl.restore_root().join("b")).unwrap();
+        assert!(ctl.settle().await.failed);
+        put(&ctl, "modbus-1.zip", &component(least, 1));
+        assert!(ctl.settle().await.changed);
+        assert!(ctl.not_running().is_empty());
+    }
+
+    /// An install that a rebuild of the router did not wait for: the task of the next router
+    /// waits for its end and asks for the rebuild it needs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_install_longer_than_its_router_is_not_lost() {
+        let ctl = control_tweaked("provide-long", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        let v = least_of("modbus").unwrap();
+        put(&ctl, &format!("modbus-{v}.zip"), &package("modbus", v));
+        let long = {
+            let ctl = ctl.clone();
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let (held, holds) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let _one = ctl.settling.lock().unwrap();
+                held.send(()).unwrap();
+                rx.recv().ok();
+            });
+            holds.await.unwrap();
+            tx
+        };
+        let old = tokio::spawn(bring_and(ctl.clone(), |_| panic!("the old router is gone")));
+        while ctl.inflight.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        old.abort();
+        assert!(old.await.unwrap_err().is_cancelled());
+        let built = std::time::Instant::now();
+        let (tx, mut asked) = mpsc::unbounded_channel();
+        let next = tokio::spawn(bring_and(ctl.clone(), move |at| tx.send(at).unwrap()));
+        long.send(()).unwrap();
+        let at = tokio::time::timeout(WITHIN, asked.recv()).await.unwrap();
+        assert!(at.unwrap() >= built, "this router does not have the link");
+        next.await.unwrap();
+        assert!(ctl.registry().links["plc"].driver.starts_with("pkg:"));
+        assert!(asked.recv().await.is_none(), "asked once");
     }
 }
