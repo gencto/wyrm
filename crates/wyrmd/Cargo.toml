@@ -74,6 +74,55 @@ name = "wyrmd_next"
 path = "src/bin/wyrmd_next.rs"
 required-features = ["test-next"]
 
+# These suites run the links of a full build; `tests/released.rs` is for a build without them.
+[[test]]
+name = "e2e_backups"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_broker"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_embedded_apps"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_flows"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_gateway_agent"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_history_grants"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_packages"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_peers"
+required-features = ["full"]
+
+[[test]]
+name = "e2e_standby"
+required-features = ["full"]
+
+[[test]]
+name = "image_choices"
+required-features = ["full"]
+
+[[test]]
+name = "perf"
+required-features = ["full"]
+
+[[test]]
+name = "update"
+required-features = ["full"]
+
 [dependencies]
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk = { workspace = true, features = ["advanced", "process"] }
@@ -167,8 +216,9 @@ rustix = { workspace = true, features = ["system"] }
 [dev-dependencies]
 # the MQTT codec of the platform links, for the e2e tests' fake broker
 wyrm-uplink.workspace = true
-# the feature for the tests' second binary (see `[features]`)
-wyrmd = { path = ".", features = ["test-next"] }
+# the feature for the tests' second binary (see `[features]`); without the default features, or a
+# test of a smaller build would have every link
+wyrmd = { path = ".", default-features = false, features = ["test-next"] }
 wyrm-link-modbus = { workspace = true, features = ["sim"] }
 wyrm-link-probe.workspace = true
 wyrm-gateway-client.workspace = true
