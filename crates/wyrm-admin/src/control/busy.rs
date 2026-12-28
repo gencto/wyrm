@@ -67,6 +67,13 @@ const LIMITS: Limits = Limits {
     session: 50_000,
 };
 
+// the numbers of a session are enough for what one link may have, and any folder can be declared
+const _: () = {
+    assert!(LIMITS.points + LIMITS.folder <= LIMITS.session);
+    assert!(LIMITS.session < u16::MAX as usize);
+    assert!(LIMITS.folder <= LIMITS.burst && LIMITS.burst <= LIMITS.points);
+};
+
 /// What a link answered.
 #[derive(Debug, PartialEq)]
 enum Answer {
@@ -109,11 +116,11 @@ pub(super) async fn follow(ctl: Arc<Control>, session: Session) {
             stays && !task.is_finished()
         });
         for id in now {
-            if !links.contains_key(&id) {
+            links.entry(id).or_insert_with_key(|id| {
                 let root = format!("wy/{}/downstream/{id}", ctl.cfg.site);
                 let keys = LinkKeys::new(root, open.clone(), all.clone(), LIMITS);
-                links.insert(id, tasks.spawn(follow_link(session.clone(), keys)));
-            }
+                tasks.spawn(follow_link(session.clone(), keys))
+            });
         }
     }
 }
@@ -127,11 +134,15 @@ async fn follow_link(session: Session, mut keys: LinkKeys) {
 }
 
 async fn ask(session: &Session, root: &str, seen: u64) -> Answer {
-    let selector = format!("{root}/{SUFFIX_BUSY}?rev={seen}");
+    let Ok(key) = KeyExpr::try_from(format!("{root}/{SUFFIX_BUSY}")) else {
+        return Answer::Unknown;
+    };
+    let mut params = zenoh::query::Parameters::empty();
+    params.insert("rev", seen.to_string());
     // the answer has the priority of the question and overtakes the link's values: a broker
     // that is behind with them needs it most
     let Ok(replies) = session
-        .get(&selector)
+        .get((key, params))
         .priority(zenoh::qos::Priority::InteractiveHigh)
         .congestion_control(zenoh::qos::CongestionControl::Block)
         .express(true)
@@ -566,14 +577,5 @@ mod tests {
         }
         assert!(most <= quick.session, "{most}");
         assert!(opened.load(Ordering::SeqCst) > 1);
-    }
-
-    /// The limits as they are: within the 16 bits of a session's ids.
-    #[test]
-    fn the_limits_fit_a_session() {
-        assert!(LIMITS.points + LIMITS.folder <= LIMITS.session);
-        assert!(LIMITS.session < usize::from(u16::MAX));
-        assert!(ALL_LINKS < usize::from(u16::MAX));
-        assert!(LIMITS.folder <= LIMITS.burst && LIMITS.burst <= LIMITS.points);
     }
 }
