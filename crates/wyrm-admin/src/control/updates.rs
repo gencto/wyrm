@@ -570,7 +570,7 @@ fn updated_def(
 
 /// One version is kept: the one before `old` goes (unless it is `def`
 /// again).
-fn drop_older_version(old: &PackageDef, def: &PackageDef, root: &std::path::Path) {
+pub(super) fn drop_older_version(old: &PackageDef, def: &PackageDef, root: &std::path::Path) {
     if let Some(pp) = old.previous.as_deref() {
         if pp.def.version != def.version {
             wyrm_core::files::discard_dir(&packages::dir(root, &pp.def));
@@ -600,7 +600,7 @@ fn register_version(ctl: &Control, def: &PackageDef, new: &PackageDef) -> Result
         .map_err(UpdateError::Registry)
 }
 
-fn links_of(ctl: &Control, name: &str) -> Vec<LinkDef> {
+pub(super) fn links_of(ctl: &Control, name: &str) -> Vec<LinkDef> {
     let driver = package_driver(name);
     ctl.registry()
         .links

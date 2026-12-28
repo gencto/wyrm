@@ -642,6 +642,13 @@ fn not_here(driver: &str, package: &str, dir: &Path) -> String {
     )
 }
 
+/// What makes way for a newer version of a package ([`Control::make_way`]).
+struct Way {
+    previous: PreviousDef,
+    /// The links whose processes ran.
+    ran: Vec<LinkDef>,
+}
+
 impl Control {
     /// The files of packages for this broker.
     fn package_files(&self) -> PackageFiles {
@@ -672,7 +679,7 @@ impl Control {
     /// The packages of the broker's own apps ([`ControlConfig::package_apps`]), from files. At
     /// a start (`follows`) the file here is the version; while the broker runs one that is
     /// installed stays, as the files beside the binary may be those of the next version.
-    fn install_apps(&self, follows: bool) -> Settled {
+    fn install_apps(self: &Arc<Self>, follows: bool) -> Settled {
         let files = self.package_files();
         let mut out = Settled::default();
         for app in &self.cfg.package_apps {
@@ -707,7 +714,7 @@ impl Control {
     /// and of the links, installed from files; stored links moved onto them. Returns the
     /// links of the file as they run. A package that does not install is logged: its links
     /// fail, the broker starts.
-    pub fn provide_packages(&self, config: Vec<ConfigLink>) -> Vec<ConfigLink> {
+    pub fn provide_packages(self: &Arc<Self>, config: Vec<ConfigLink>) -> Vec<ConfigLink> {
         self.install_apps(true);
         self.install_needed(&self.package_files(), &config);
         self.move_links();
@@ -715,7 +722,7 @@ impl Control {
     }
 
     /// The packages of the stored links, from files, then the links onto them.
-    fn move_links(&self) -> Settled {
+    fn move_links(self: &Arc<Self>) -> Settled {
         let mut out = self.install_needed(&self.package_files(), &[]);
         let drivers = self.host.drivers();
         for d in self.registry().links.values() {
@@ -737,7 +744,7 @@ impl Control {
     }
 
     /// The packages of the stored links and of `config`, from files.
-    fn install_needed(&self, files: &PackageFiles, config: &[ConfigLink]) -> Settled {
+    fn install_needed(self: &Arc<Self>, files: &PackageFiles, config: &[ConfigLink]) -> Settled {
         let mut out = Settled::default();
         for (name, need) in needed(&self.host.drivers(), &self.registry(), config, &[]) {
             out.add(name, &self.install_file(files, name, need.least, false));
@@ -750,7 +757,7 @@ impl Control {
     /// `follows` the file (an app of the broker's own) and the file is no older. The version
     /// it replaces is kept as an update of the package keeps it. `true`: it was installed now.
     fn install_file(
-        &self,
+        self: &Arc<Self>,
         files: &PackageFiles,
         name: &str,
         least: Option<&str>,
@@ -779,31 +786,35 @@ impl Control {
         }) {
             return Ok(false);
         }
+        let _claim = self.claim_package(name).map_err(InstallError::Claimed)?;
         let source = format!("file {}", path.display());
         let unpacked = packages::unpack(&zip, &root, &source, now_s())?;
         let mut def = unpacked.def.clone();
         let detail = install_detail(&def, unpacked.app.as_ref());
+        let reads = unpacked.reads_state.clone();
         // what an install that ended before its registry record left, or this version with
         // other bytes
         let to = packages::dir(&root, &def);
         crate::nofollow::remove_any(&to)
             .map_err(|e| InstallError::Left(backups::FileError::new(&to, e)))?;
         unpacked.commit(&root)?;
-        if let Some(old) = installed.filter(|p| !follows && p.version != def.version) {
-            let now = now_s();
-            def.previous = Some(Box::new(PreviousDef {
-                def: old.bare(),
-                keep_until: now + self.keep_previous_s(),
-                replaced: now,
-                changes_state: false,
-                points: Vec::new(),
-            }));
+        let old = installed.filter(|p| !follows && p.version != def.version);
+        let mut ran = Vec::new();
+        if let Some(old) = &old {
+            let way = self.make_way(old, &reads)?;
+            def.previous = Some(Box::new(way.previous));
+            ran = way.ran;
         }
-        if def.kind == PackageKind::Wasm {
-            self.publish_component(&def)?;
+        let put = self.register(&def);
+        if put.is_ok() {
+            // a process keeps the program it was started with
+            self.stop_processes(&ran);
         }
-        self.apply(Op::PutPackage(def.clone()))
-            .map_err(InstallError::Registry)?;
+        self.start_processes(&ran);
+        put?;
+        if let Some(old) = &old {
+            updates::drop_older_version(old, &def, &root);
+        }
         self.record(
             "system",
             AuditOp::PackageInstall,
@@ -813,6 +824,79 @@ impl Control {
         );
         info!(package = %def.name, version = %def.version, "package installed from {}", path.display());
         Ok(true)
+    }
+
+    /// `def` as the installed version of its package.
+    fn register(&self, def: &PackageDef) -> Result<(), InstallError> {
+        if def.kind == PackageKind::Wasm {
+            self.publish_component(def)?;
+        }
+        self.apply(Op::PutPackage(def.clone()))
+            .map(drop)
+            .map_err(InstallError::Registry)
+    }
+
+    /// Before the version `old` of a package is replaced by one that reads the store formats
+    /// `reads`: a restore point of each of its links, as an update by a person takes them.
+    /// Its processes stop for that when the store format changes.
+    fn make_way(&self, old: &PackageDef, reads: &[u32]) -> Result<Way, InstallError> {
+        let changes_state = !reads.contains(&old.state());
+        let links = updates::links_of(self, &old.name);
+        let ran: Vec<LinkDef> = links
+            .iter()
+            .filter(|l| l.mode == Mode::Process && self.supervisor.state(&l.id).is_some())
+            .cloned()
+            .collect();
+        if changes_state {
+            self.stop_processes(&ran);
+        }
+        let mut points = Vec::new();
+        for l in &links {
+            let made = self.restore_point_now(&l.id, &old.name, &old.version, None);
+            let (status, detail) = match &made {
+                Ok(p) => (
+                    Status::Ok,
+                    format!("{} {} {} {} B", p.id, old.name, old.version, p.size),
+                ),
+                Err(e) => (Status::InternalError, e.to_string()),
+            };
+            self.record("system", AuditOp::RestorePoint, &l.id, status, &detail);
+            match made {
+                Ok(p) => points.push((l.id.clone(), p.id)),
+                Err(source) => {
+                    self.start_processes(&ran);
+                    let link = l.id.clone();
+                    let e = updates::TakePointError::Point { link, source };
+                    return Err(updates::UpdateError::Point(e).into());
+                }
+            }
+        }
+        let now = now_s();
+        Ok(Way {
+            previous: PreviousDef {
+                def: old.bare(),
+                keep_until: now + self.keep_previous_s(),
+                replaced: now,
+                changes_state,
+                points,
+            },
+            ran,
+        })
+    }
+
+    /// Stops the processes of `links`. There are some only while the broker runs, and then
+    /// this is on a blocking thread ([`Control::settle`]).
+    fn stop_processes(&self, links: &[LinkDef]) {
+        for l in links {
+            tokio::runtime::Handle::current().block_on(self.supervisor.stop(&l.id));
+        }
+    }
+
+    /// Starts the processes of `links`, each on the installed version of its package.
+    fn start_processes(&self, links: &[LinkDef]) {
+        for spec in links.iter().filter_map(|l| self.proc_spec(l)) {
+            self.supervisor.start(spec);
+        }
     }
 
     /// How the installed package `name`, of version `least` or newer, runs its links.
@@ -1270,6 +1354,62 @@ mod tests {
         let l = ctl.provide_packages(vec![config("c", "modbus")]);
         assert_eq!(l[0].driver, "pkg:modbus");
         assert_eq!(ctl.registry().packages["modbus"].version, "0.0.1");
+    }
+
+    /// The version that a file replaces is kept with restore points of its links, and with
+    /// whether the store format changes; a process that runs is started again on the new one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replaced_version_has_restore_points() {
+        let ctl = control_tweaked("provide-points", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        let least = least_of("modbus").unwrap();
+        let zip = |v: &str, state: u32| {
+            let m = serde_json::json!({
+                "name": "modbus", "version": v, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+                "kind": "process", "entries": { packages::platform(): "run" },
+                "state": state, "reads_state": [state],
+            });
+            let run = format!("#!/bin/sh\necho {v} >> \"$WYRM_DATA_DIR/ran\"\nexec sleep 60\n");
+            zip_of(&[
+                (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+                ("run", run.as_bytes(), 0o755),
+            ])
+            .unwrap()
+        };
+        put(&ctl, "modbus-0.zip", &zip("0.0.1", 1));
+        ctl.install_file(&ctl.package_files(), "modbus", None, false)
+            .unwrap();
+        let mut old = stored("old", "pkg:modbus");
+        old.mode = Mode::Process;
+        old.token_hash = ctl.new_token_for("old", Mode::Process).unwrap().0;
+        ctl.apply(Op::Install(old.clone())).unwrap();
+        ctl.supervisor.start(ctl.proc_spec(&old).unwrap());
+        let ran = ctl.link_dir("old").unwrap().join("data/ran");
+        let runs = async |want: &str| {
+            let until = std::time::Instant::now() + WITHIN;
+            while std::fs::read_to_string(&ran).unwrap_or_default() != want {
+                assert!(std::time::Instant::now() < until, "{want:?} did not run");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        runs("0.0.1\n").await;
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        put(&ctl, "modbus-1.zip", &zip(least, 2));
+        assert!(ctl.settle().await.changed);
+        let now = ctl.registry().packages["modbus"].clone();
+        let previous = now.previous.unwrap();
+        assert_eq!(
+            (now.version.as_str(), previous.changes_state),
+            (least, true)
+        );
+        assert_eq!(previous.points.len(), 1);
+        assert_eq!(previous.points[0].0, "old");
+        assert!(
+            crate::restore_point::file(&ctl.restore_root(), "old", &previous.points[0].1).is_ok()
+        );
+        runs(&format!("0.0.1\n{least}\n")).await;
+        ctl.supervisor.stop_all().await;
     }
 
     /// A link of `wyrmd.json5` runs from the package, and a later start does not take it back.
