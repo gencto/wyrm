@@ -6,7 +6,7 @@
 
 use crate::{Config, Error};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -950,6 +950,10 @@ pub struct LinksSign {
     /// With --from: the published index must be the one signed for this tag.
     #[arg(long, requires = "from")]
     from_tag: Option<String>,
+    /// With --from: a package of the published index that FILE has no more. Without it such an
+    /// index is refused; so is a name that is still in FILE or was never there.
+    #[arg(long = "drop", value_name = "PACKAGE", requires = "from")]
+    dropped: Vec<String>,
     /// With --links-index: refuse a sequence that is not above this one.
     #[arg(long, requires = "links_index")]
     above: Option<u64>,
@@ -973,6 +977,7 @@ impl LinksSign {
                 index,
                 tag: self.from_tag.as_deref(),
                 public: &self.public,
+                dropped: &self.dropped,
             }),
         };
         let sequence = links_sequence(file, before.as_ref())?;
@@ -1334,11 +1339,13 @@ struct Published<'a> {
     /// The release it must have been signed for.
     tag: Option<&'a str>,
     public: &'a [String],
+    /// The packages that the next index has no more.
+    dropped: &'a [String],
 }
 
 /// `release sign --links-index`: the sequence of the links index `file`, one above that of the
 /// published one (`from`, checked), or 1 for the first. Refused when `file` has a package of
-/// the published index in a lower version.
+/// the published index in a lower version, or lacks one that is not said to be dropped.
 fn links_sequence(file: &Path, from: Option<&Published>) -> Result<u64, Error> {
     let next = links_in(file, &read(file)?)?;
     let Some(from) = from else {
@@ -1376,6 +1383,26 @@ fn links_sequence(file: &Path, from: Option<&Published>) -> Result<u64, Error> {
             "{}: not signed, a lower version than the published index has: {}",
             file.display(),
             lower.join(", ")
+        )
+        .into());
+    }
+    let gone: BTreeSet<&str> = before
+        .iter()
+        .map(|b| b.name.as_str())
+        .filter(|b| !next.iter().any(|n| n.name == *b))
+        .collect();
+    let named: BTreeSet<&str> = from.dropped.iter().map(String::as_str).collect();
+    if gone != named {
+        let list = |l: &BTreeSet<&str>| match l.len() {
+            0 => "none".to_owned(),
+            _ => l.iter().copied().collect::<Vec<_>>().join(", "),
+        };
+        return Err(format!(
+            "{}: not signed, packages of the published index that are not in it: {}; named \
+             with --drop: {}",
+            file.display(),
+            list(&gone),
+            list(&named)
         )
         .into());
     }

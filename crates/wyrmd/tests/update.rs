@@ -1581,9 +1581,19 @@ fn a_links_index_is_signed_after_the_published_one() {
     };
     let (ok, said) = next(&["--from-tag", "links-v1"]);
     assert!(!ok && said.contains("links-v1"), "{said}");
-    let (ok, said) = next(&["--above", "3"]);
+    let (ok, said) = next(&["--above", "3", "--drop", "knx", "--drop", "mbus"]);
     assert!(!ok && said.contains("not above 3"), "{said}");
-    let (ok, said) = next(&["--above", "2", "--tag", "links-v2"]);
+    // a package that is gone is named, and nothing else is
+    let last = ["--above", "2", "--tag", "links-v2"];
+    for drop in [
+        &[][..],
+        &["--drop", "knx"],
+        &["--drop", "knx", "--drop", "mbus", "--drop", "modbus"],
+    ] {
+        let (ok, said) = next(&[&last[..], drop].concat());
+        assert!(!ok && said.contains("not in it: knx, mbus"), "{said}");
+    }
+    let (ok, said) = next(&[&last[..], &["--drop", "knx", "--drop", "mbus"]].concat());
     assert!(ok, "{said}");
     let (ok, said) = tool(&["verify", "--links-index", "--key", &public, "d.json"]);
     assert!(
