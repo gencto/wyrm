@@ -1,0 +1,7 @@
+# links/dql
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+## What it is
+
+DQL link (ADR 0025, owner decisions D1–D6 2026-10-30) as a portable App like the scheduler: embedded at `downstream/dql` (`dql: {enabled, store_mb}`, id reserved, own key `link:dql` at write on `downstream`, not trusted by itself; reads own sections + reachable downstream sites), packages `dql` (WASM, world `wyrm:app@0.3.0`; 0.2.0 builds still run) and `dql-process`, `wyr query`; core `crates/wyrm-dql` (pipeline parser with full keys + Zenoh wildcards, DSA `filter`/text conversion, CEL via `cel` 0.15, row engine: lists, subtree subscription per root, sublists, sinks only on a change, never on start); stored and ad-hoc (`run`, TTL) queries, `get_table` filtered by the reader's own `auth`, the live `<q>/table` only with `publish: true` (config) ≤ every `publish_ms`, `collecting`/`ready` + progress; defining = write, sink queries (define, switch on, edit, replace, remove) = effective config, switching one off = write; a query runs with its author's rights (`ptok` claim `auth` on `~act/*` tokens, spec 04 0.2.10, capped by the verifier; kept with the definition; rows/values outside them dropped, sink targets checked when they fire; no `auth` = refused); CEL cost bounded on the AST (no nested macros, ≤ 4 chained, no `+`/literals in a body, no `+` in a range) and at run time (10 000 lookups, 20 ms native); ≤ 700 commands per event; guide `docs/dql.md`

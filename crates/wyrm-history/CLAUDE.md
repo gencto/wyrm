@@ -1,0 +1,11 @@
+# crates/wyrm-history
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+## What it is
+
+Embedded historian: watch groups, redb store (one file per UTC day) in `history/v2` as column blocks of 15 min per series (ADR 0053: `Store::seal` turns the tail into blocks with heads, `Store::fold` answers rollups from block headers, packed journal blocks), Get History + rollups (ADR 0014); change journal per day file (`seq`, reserved in blocks in `index.redb`), sinks `sys/history/sinks/<name>` with `next {after, max}` for the sink's link only, `keep_after_sync_days` (90) (ADR 0026, step 1 of 4)
+
+## The embedded historian
+
+Embedded historian (2026-10-22, ADR 0014, owner decision; D1): `wyrm-history` (`Store` on redb `~4.1`, held there: redb ≥ 4.2 writes composite-type tables 4.1 panics on, so a newer one waits for a one-way history SCHEMA step, ADR 0014 note of 2026-12-01, `docs/backlog.md` §15; `data_dir/history/days/YYYY-MM-DD.redb` + `index.redb`, rows `(series, t)` → CBOR `[v, q]`; `Historian` engine in `Control`, attached per router build, flushed on detach; logging None/Interval/All Data/Point Change; pending cap 200 000) and `wyrm_admin::history` (`sys/history` values, `auto_purge` / `disk_space_remaining` / `retention_days`, watch groups and watches with Get History {timerange, interval, rollup, limit} (level `config`, no Last Written Value mirror), Purge, Unsubscribe [and Purge]; registry `historian`, SCHEMA 12). Guide `docs/history.md`; e2e `history_records_and_answers`. D2 (spec 0.1.10): the historian's queryable answers `~val?history=` (own site's `downstream`/`dataflows`; arrays of `HistRow`, ≤ 5000 per reply; errors as status attachments); rights as `subscribe` (owner decision 2026-10-22, no `history:read` token); `WyrmClient::history`, `wyr values`, gateway op `history` (read on the point), FFI `wyrm_history`, Dart `WyrmApi.history`, explorer "View History" (chart + rows). Broker-held meta overlays (ADR 0016): `sys/overlays/<link>/~val` published by the admin as value keys with no node in `sys` (service data, not browsed; 2026-10-31) (today `attr.history` = watch keys, derived from the watches), merged by the SDK (`LinkConfig.overlays`, `OVERLAY_NAMES`), spec 02 0.2.1 `view=list` key 16 `has_history`; explorer history mark. Not yet: subtree watches, MCP `history` tool.

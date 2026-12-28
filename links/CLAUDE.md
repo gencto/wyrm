@@ -1,0 +1,11 @@
+# links
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+## The first protocol links
+
+links/{mock,modbus,mqtt,opcua,bacnet,dlms}   lib + bin (feature "bin"); modbus and mockdev on the driver framework, bench mock on the raw layer
+
+## `links/official.json`
+
+links/official.json     ✅ official links manifest (ADR 0043): per link id, crate, title, summary, category, version (= crate), `wyrm_link`, `min_broker`, `forms` {builtin, wasm, process}, `hosts`; no URLs/hashes (CI adds them); `wyr repo check|build|index` (`wyrm_link_sdk::official`), index = ADR 0021 format + title/category/link/kind/wyrm_link/min_broker (`RepoEntry` ignores unknown fields), published as release `links-v*` assets + the one asset of release `links-index`; broker opt-in `packages.repository: "official"` (default off), embeds the manifest and publishes `attr.catalog` on `sys/links` ~meta (rows id/code/link/title/summary/category/version/form/official); release workflow `packaging/links/release-workflow.yml` (copy to `.github/workflows/`); tests `official_manifest_matches_the_workspace` (wyr), `official_builtin_forms_are_drivers_of_wyrmd` (wyrmd)

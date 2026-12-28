@@ -1,0 +1,7 @@
+# crates/wyrm-messenger
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+## What it is
+
+Core of the messenger links (ADR 0039, amended 2026-11-08: one link per chat platform): `Messenger<C: Chat>` portable App over a `Platform` description (paths, request bodies, reply classes `Fail`, token/chat/thread checks, `send_raw` allowlist, capabilities `inbound`/`command_buttons`/`blocks`/`per_chat_us`/`bearer`, `poll`/`updates`); bots (`add_bot`, `set_token` sealed, an Edit that moves the endpoint drops it) → `recipients/<r>` (the only chats it writes to) and `templates/<t>` (text/photo/document/location, the platform's formats, `{{var}}`/`{{alias}}` live values escaped for the markup, buttons, own `send`/`preview` with the template's variables as params, author rights kept); ad hoc `send` (write), `send_raw` (config, recipient chats only); queue per bot, 429 hold, plain-text retry on markup errors; on inbound platforms chat users by one-time pairing code (`invite_user` → `/start <code>` in a private chat binds the numeric id; SHA-256 only, 15 min, single use, void if posted in a group, 5 tries/h), `/get` `/set` `/do` within user level+keys ∩ inviter rights ∩ link grants, unknown chats left; feature `testkit` (`SimHost<A>`, fake API); a new messenger = one link crate with one `Platform`, no branch on platform names in the core; guide `docs/messenger.md`

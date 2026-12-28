@@ -1,0 +1,7 @@
+# crates/wyrm-filestore
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+## What it is
+
+File store links on the raw layer (ADR 0027): `Backend` (probe, scan, mkdir, put, get, delete) run as `FileStore<B>`; `add_connection`/`edit` (secrets kept like the framework's `keep_secrets`)/`remove`/`stop`/`start`, sealed in `data_dir/filestore.conns`; `<conn>/{status,error,entries,total_bytes,last_refresh,files/…}`, file leaf = size (B), keys stable (hash for names that are not segments); Refresh (read), Create Folder / Upload File / Delete (write), Download (read); limits `max_entries` ≤ 9000, `max_depth` ≤ 12, uploads ≤ 64 MiB; I/O of actions on own tasks, one tree read and two transfers per connection (`busy` beyond); Stop/Remove/Edit cut actions in flight (`Session::close`); Delete without `recursive` asks the store whether the folder is empty; transfers in parts (ADR 0028): `upload_begin`/`upload_part`/`upload_status`/`upload_commit`/`upload_abort` into a spool file in `data_dir/uploads`, committed in the background by `Backend::put_file` (S3 multipart, Drive resumable, streamed WebDAV PUT, local copy), `download_part` by `Backend::get_range`; parts ≤ 16 MiB, files ≤ `max_file_mib`, one part in memory; files found by real name; `Backend::link_options` = bootstrap params beside `connections` (`store::validate::<B>`); hyper+rustls client, small XML reader, `testkit` scenario
