@@ -642,6 +642,31 @@ fn not_here(driver: &str, package: &str, dir: &Path) -> String {
     )
 }
 
+/// A package file that is not needed any more.
+fn used_up(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path).or_else(wyrm_core::files::gone_ok) {
+        warn!("{}: {e}; it stays", path.display());
+    }
+}
+
+/// How long a download that nobody went on with is kept.
+const PART_KEPT: Duration = Duration::from_secs(7 * 86_400);
+
+/// Removes the downloads in `dir` that were not gone on with for [`PART_KEPT`].
+fn drop_old_parts(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|a| a > PART_KEPT));
+        if old && name.starts_with('.') && name.ends_with(".part") {
+            used_up(&e.path());
+        }
+    }
+}
+
 /// What makes way for a newer version of a package ([`Control::make_way`]).
 struct Way {
     previous: PreviousDef,
@@ -718,7 +743,21 @@ impl Control {
         self.install_apps(true);
         self.install_needed(&self.package_files(), &config);
         self.move_links();
+        self.tidy_package_files();
         config.into_iter().map(|l| self.on_package(l)).collect()
+    }
+
+    /// Removes from `data_dir/package-files` what is installed (an install that ended before it
+    /// did so) and old downloads.
+    fn tidy_package_files(&self) {
+        let dir = self.cfg.data_dir.join(PACKAGE_FILES);
+        drop_old_parts(&dir);
+        let files = PackageFiles(vec![dir]);
+        for (name, p) in &self.registry().packages {
+            for path in files.all(name).iter().filter(|f| is_whole(f, &p.sha256)) {
+                used_up(path);
+            }
+        }
     }
 
     /// The packages of the stored links, from files, then the links onto them.
@@ -823,6 +862,9 @@ impl Control {
             &detail,
         );
         info!(package = %def.name, version = %def.version, "package installed from {}", path.display());
+        if path.starts_with(self.cfg.data_dir.join(PACKAGE_FILES)) {
+            used_up(&path);
+        }
         Ok(true)
     }
 
@@ -1354,6 +1396,43 @@ mod tests {
         let l = ctl.provide_packages(vec![config("c", "modbus")]);
         assert_eq!(l[0].driver, "pkg:modbus");
         assert_eq!(ctl.registry().packages["modbus"].version, "0.0.1");
+    }
+
+    /// A zip goes when its package is installed from it, a download when nobody went on with it.
+    #[test]
+    fn package_files_that_are_used_up_go() {
+        let ctl = control_tweaked("provide-tidy", |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+        });
+        let dir = ctl.cfg.data_dir.join(PACKAGE_FILES);
+        let here = || {
+            let mut l: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            l.sort();
+            l
+        };
+        ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+        let zip = package("modbus", "1.0.0");
+        put(&ctl, "modbus-1.0.0.zip", &zip);
+        put(&ctl, "snmp-1.0.0.zip", &package("snmp", "1.0.0"));
+        put(&ctl, ".new-1.part", b"x");
+        put(&ctl, ".old-1.part", b"x");
+        let long_ago = std::time::SystemTime::now() - PART_KEPT - Duration::from_secs(60);
+        std::fs::File::options()
+            .append(true)
+            .open(dir.join(".old-1.part"))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        ctl.provide_packages(Vec::new());
+        assert_eq!(ctl.registry().links["plc"].driver, "pkg:modbus");
+        assert_eq!(here(), [".new-1.part", "snmp-1.0.0.zip"]);
+        // left by an install that ended before
+        put(&ctl, "modbus-1.0.0.zip", &zip);
+        ctl.provide_packages(Vec::new());
+        assert_eq!(here(), [".new-1.part", "snmp-1.0.0.zip"]);
     }
 
     /// The version that a file replaces is kept with restore points of its links, and with
