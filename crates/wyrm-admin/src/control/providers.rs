@@ -144,6 +144,32 @@ pub fn package_of(drivers: &[&str], driver: &str) -> Option<&'static str> {
     package_named(driver)
 }
 
+/// `true` when nothing runs `driver` here: the build (`drivers`) does not have it, it is no
+/// package's own, and no official package has it.
+pub fn is_unknown(drivers: &[&str], driver: &str) -> bool {
+    !drivers.contains(&driver)
+        && !driver.starts_with(packages::DRIVER_PREFIX)
+        && package_named(driver).is_none()
+}
+
+/// The links of `reg` that would run and whose driver [`is_unknown`], as `id (driver)`.
+pub fn without_driver(drivers: &[&str], reg: &Registry) -> Vec<String> {
+    reg.links
+        .values()
+        .filter(|d| d.mode != Mode::External && !reg.stopped.contains(&d.id))
+        .filter(|d| is_unknown(drivers, &d.driver))
+        .map(|d| format!("{} ({})", d.id, d.driver))
+        .collect()
+}
+
+/// What a link says whose driver [`is_unknown`].
+fn no_driver(driver: &str) -> String {
+    format!(
+        "driver {driver} is not in this build of wyrmd, and no official package has it: remove \
+         the link, or run a build with that driver"
+    )
+}
+
 /// The official package that is `driver`, whatever the build has.
 fn package_named(driver: &str) -> Option<&'static str> {
     let forms = &crate::official::embedded().by_driver(driver)?.forms;
@@ -254,8 +280,9 @@ pub fn missing(
     out
 }
 
-/// What `wyrmd check` says of the packages that the links of `wyrmd.json5` and `apps` need: a
-/// line for each that is not installed below `data_dir` and has no file here. The registry is
+/// What `wyrmd check` says of the links of `wyrmd.json5` and of `apps`: a line for each link
+/// whose driver is in nothing, and for each package they need that is not installed below
+/// `data_dir` and has no file here. The registry is
 /// not opened, so the links in it are not looked at.
 pub fn not_here_yet(
     drivers: &[&str],
@@ -265,7 +292,11 @@ pub fn not_here_yet(
     data_dir: &Path,
 ) -> Vec<String> {
     let files = PackageFiles::of(exe, data_dir);
-    missing(drivers, &Registry::default(), config, apps, &files)
+    let unknown = config
+        .iter()
+        .filter(|l| l.mode != Mode::External && is_unknown(drivers, &l.driver))
+        .map(|l| format!("links.{}: {}", l.id, no_driver(&l.driver)));
+    let packages = missing(drivers, &Registry::default(), config, apps, &files)
         .into_iter()
         .filter(|(p, _)| !data_dir.join("packages").join(p).is_dir())
         .map(|(p, need)| {
@@ -277,8 +308,8 @@ pub fn not_here_yet(
                 file_of(p),
                 data_dir.join(PACKAGE_FILES).display()
             )
-        })
-        .collect()
+        });
+    unknown.chain(packages).collect()
 }
 
 /// Why a package was not fetched from a repository.
@@ -565,8 +596,12 @@ impl Control {
             .filter(|p| self.package_mode(p, least_of(p)).is_none())
     }
 
-    /// Refuses a link whose driver has no package here, in words that say what to do.
+    /// Refuses a link whose driver has no package here or is in nothing, in words that say
+    /// what to do.
     pub(super) fn require_package(&self, driver: &str) -> Result<(), LinkError> {
+        if is_unknown(&self.host.drivers(), driver) {
+            return Err(LinkError::not_supported(no_driver(driver)));
+        }
         match self.missing_package(driver) {
             Some(p) => Err(LinkError::new(
                 Status::NotFound,
@@ -1081,12 +1116,32 @@ mod tests {
         );
         ctl.require_package("quick").unwrap();
         ctl.require_package("pkg:any").unwrap();
-        // a name nothing official has is still refused
-        let e = ctl
-            .bootstrap(&[config("z", "nothing")])
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("driver nothing is not compiled in"), "{e}");
+    }
+
+    /// A link whose driver is in nothing does not run and says so; the broker starts and its
+    /// other links run.
+    #[test]
+    fn an_unknown_driver_holds_only_its_link() {
+        let ctl = control_hosted("provide-unknown", Arc::new(Has(&["quick"])));
+        let links = ctl.provide_packages(vec![config("z", "nothing"), config("q", "quick")]);
+        ctl.bootstrap(&links).unwrap();
+        let told = ctl.not_running();
+        assert_eq!(told.keys().collect::<Vec<_>>(), ["z"]);
+        assert!(told["z"].contains("driver nothing is not in this build"));
+        assert_eq!(without_driver(&["quick"], &ctl.registry()), ["z (nothing)"]);
+        let said = not_here_yet(&["quick"], &links, &[], Path::new("/x"), &ctl.cfg.data_dir);
+        assert!(
+            said.len() == 1 && said[0].starts_with("links.z: "),
+            "{said:?}"
+        );
+        // one that is stopped is no fault
+        ctl.apply(Op::SetLinkStopped {
+            id: "z".into(),
+            stopped: true,
+        })
+        .unwrap();
+        assert!(ctl.not_running().is_empty());
+        assert!(without_driver(&["quick"], &ctl.registry()).is_empty());
     }
 
     #[test]

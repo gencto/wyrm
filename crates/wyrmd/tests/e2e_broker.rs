@@ -1616,7 +1616,6 @@ fn check_says_what_a_start_would() {
             r#"m: { driver: "mock", params: { password: "x" } }"#,
             "password",
         ),
-        (r#"m: { driver: "nothing" }"#, "not compiled in"),
         (r#"m: { driver: "mock", params: { oops: 1 } }"#, "links.m"),
     ] {
         let (ok, said) = check(links);
@@ -1630,6 +1629,10 @@ fn check_says_what_a_start_would() {
             "links.m: c: ",
         ),
         (tree("oops: 1"), "links.m: c/d/p: oops"),
+        (
+            r#"m: { driver: "nothing" }"#.to_owned(),
+            "links.m: driver nothing is not in this build",
+        ),
         (tree(r#"function: "nonsense""#), "links.m: c/d/p: "),
         (
             r#"m: { driver: "mockdev", params: { conections: {} } }"#.to_owned(),

@@ -300,6 +300,15 @@ pub async fn bring_packages(
     let exe = std::env::current_exe()?;
     let files = PackageFiles::of(&exe, &cfg.data_dir);
     let drivers = crate::embedded::Drivers.drivers();
+    // the trial would take the update back: say it before
+    let lost = providers::without_driver(&drivers, &reg);
+    if !lost.is_empty() {
+        return Err(format!(
+            "this version has no driver for these links; stop or remove them before the update: {}",
+            lost.join(", ")
+        )
+        .into());
+    }
     let missing = providers::missing(
         &drivers,
         &reg,

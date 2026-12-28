@@ -161,7 +161,12 @@ messenger and history sync apps check the same.
 - **Built-in drivers** (in `wyrmd`): `mock`, `mockdev` (the mock on the driver
   framework), `modbus`, `mqtt`, `agent`, `wasm`, `app` (a portable link on a
   WASM component, section 9) and `portable-echo` (the example portable link,
-  native). Install them with *from Driver*.
+  native). Install them with *from Driver*. A released `wyrmd` has none of them
+  but `agent`, `wasm` and `app` (ADR 0083): `mockdev`, `modbus` and `mqtt` run
+  from their packages, and `mock` and `portable-echo` are only in a build from
+  the sources. A link of `wyrmd.json5` whose driver is in neither does not start:
+  its state is `failed` and `sys/not_running` says why. The broker and its other
+  links run.
 - **`snmp`** (built in, from Driver): SNMP v2c/v3 poller; guide [snmp.md](snmp.md).
 - **`mikrotik`** (built in, from Driver): MikroTik routers over the RouterOS API (API-SSL); guide [mikrotik.md](mikrotik.md).
 - **`cloudflare`** (package, process): the gateway on a public name through Cloudflare Tunnel, nodes and routes of Cloudflare Mesh between sites, their state as points (ADR 0080, 0081); guide [cloudflare.md](cloudflare.md).

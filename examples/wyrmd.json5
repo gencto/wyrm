@@ -48,9 +48,11 @@
   // always off). memory_mb is applied on Linux only.
   // link_limits: { memory_mb: 1024, open_files: 4096 },
   links: {
-    // Embedded mock connector: wy/local/downstream/mock/**
+    // Embedded mock connector: wy/local/downstream/mock/**. A test driver, only in a build
+    // from the sources (`cargo run -p wyrmd`). A released broker has none: it runs, this link
+    // does not, and sys/not_running says so. Remove the line there.
     mock: { driver: "mock", params: { points: 100, rate_hz: 1, depth: 2, fanout: 4 } },
-    // Modbus TCP as a supervised process (`wyrmd link modbus`), mTLS CN = plc1.
+    // Modbus TCP (a released broker runs it from its package, ADR 0083) as a supervised process (`wyrmd link modbus`), mTLS CN = plc1.
     // Simulator: cargo run -p wyrm-link-modbus --features bin --bin wyrm-modbus-sim
     plc1: {
       driver: "modbus",

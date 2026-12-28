@@ -144,6 +144,11 @@ only when the apps that ran before are back. `update.json` notes them (`apps`);
 `install-layout` takes the app packages beside the binary along, and refuses
 when one is absent.
 
+A link whose driver is in nothing, neither in this build nor in an official
+package (`mock`), is held alone, too: the broker starts, and `sys/not_running`
+and `wyrmd check` name the link. The check before an update (`check --state`)
+refuses for such a link that is not stopped: the trial would lose it.
+
 **The index has an order.** The index is an array that brokers of 0.4.3 read,
 so its format stays, and the signature file carries the order: a signed
 statement with the SHA-256 of the index, its date and a `sequence`. A broker

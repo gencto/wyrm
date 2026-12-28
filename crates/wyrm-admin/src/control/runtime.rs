@@ -121,14 +121,9 @@ pub fn check_config_links(
         if l.driver == AGENT_DRIVER && l.mode == Mode::External {
             return Err(format!("{}: agent links cannot be external", l.id).into());
         }
-        let drivers = host.drivers();
-        let built_in = drivers.contains(&l.driver.as_str());
-        // a package's link: its params are checked where it starts
-        let packaged = l.driver.starts_with(packages::DRIVER_PREFIX)
-            || providers::package_of(&drivers, &l.driver).is_some();
-        if !built_in && !packaged && l.mode != Mode::External {
-            return Err(format!("{}: driver {} is not compiled in", l.id, l.driver).into());
-        }
+        // any other driver is of a package, which checks the params where it starts, or is not
+        // here: that link alone does not run (`Control::not_running`)
+        let built_in = host.drivers().contains(&l.driver.as_str());
         crate::secrets::lint_params(&l.params, &format!("links.{}.params", l.id))?;
         if built_in && l.mode != Mode::External {
             host.validate(&l.driver, &l.params)

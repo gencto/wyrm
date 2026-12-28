@@ -22,6 +22,7 @@
   packages: { repository: "http://127.0.0.1:18070/index.json" },
   links: {
     // A small mock on the central site itself.
+    // Needs a build from the sources (run.sh makes one): a released broker has no `mock`.
     mock: { driver: "mock", params: { points: 6, rate_hz: 1, depth: 1, fanout: 2 } },
     // Platform links (ADR 0035, 0074): the MQTT broker of examples/demo/platforms. One link
     // per platform; an operator grants it what it may read (sys/links/<id> ▸ grant) and adds
