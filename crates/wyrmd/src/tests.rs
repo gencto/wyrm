@@ -1556,6 +1556,15 @@ fn process_links_always_have_a_listener() {
     assert!((17447..27447).contains(&port), "{ep}");
     let c = of(r#"{ site: "s", listen: ["tls/0.0.0.0:7448"] }"#);
     assert_eq!(c.listen, ["tls/0.0.0.0:7448"]);
+    // one with a certificate that is not the site CA's is not for them
+    let own = "tls/0.0.0.0:7448#listen_certificate_file=/c.pem;listen_private_key_file=/k.pem";
+    let c = of(&format!(r#"{{ site: "s", listen: ["{own}"] }}"#));
+    assert_eq!(c.listen.len(), 2);
+    let ep = c.link_endpoint().unwrap();
+    assert!(
+        ep.starts_with("tls/127.0.0.1:") && !ep.contains('#'),
+        "{ep}"
+    );
 }
 
 /// ADR 0083: which index brings packages, by what the setting says and what the build has.

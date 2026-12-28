@@ -149,7 +149,7 @@ pub struct ControlConfig {
     /// Where process links connect (`tls/127.0.0.1:7447`); `None` = no
     /// process mode (it needs mTLS for a per-link ACL).
     pub link_endpoint: Option<String>,
-    /// SANs of the broker certificate.
+    /// SANs of the broker certificate, besides those of [`ControlConfig::server_names`].
     pub tls_names: Vec<String>,
     pub metrics_interval: Duration,
     /// Program that hosts a driver as a process: `<link_exe> link <driver>`.
@@ -192,6 +192,29 @@ pub struct ControlConfig {
     /// The seed directory (`packages.seed_dir`, ADR 0051 §1): link packages
     /// installed on the first start ([`seed`]). `None`: no seed.
     pub seed_dir: Option<PathBuf>,
+}
+
+impl ControlConfig {
+    /// The names of the certificate the broker issues for its own listeners: `tls_names`, and
+    /// always what process links connect to, loopback and the host of `link_endpoint`.
+    pub fn server_names(&self) -> Vec<String> {
+        let mut out = self.tls_names.clone();
+        let host = self.link_endpoint.as_deref().and_then(endpoint_host);
+        for name in ["127.0.0.1"].into_iter().chain(host) {
+            if !out.iter().any(|n| n == name) {
+                out.push(name.to_owned());
+            }
+        }
+        out
+    }
+}
+
+/// The host of a Zenoh endpoint (`tls/10.0.0.1:7447?…#…`), an IPv6 address without brackets.
+fn endpoint_host(endpoint: &str) -> Option<&str> {
+    let (_, address) = endpoint.split_once('/')?;
+    let address = address.split(['?', '#']).next()?;
+    let (host, _) = address.rsplit_once(':')?;
+    Some(host.trim_start_matches('[').trim_end_matches(']'))
 }
 
 /// Role grants of the user gateway, shown and edited from `sys` (Get and

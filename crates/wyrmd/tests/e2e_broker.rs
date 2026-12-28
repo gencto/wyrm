@@ -310,6 +310,36 @@ async fn embedded_modbus_from_json5() {
     env.stop().await;
 }
 
+/// A process link connects over TLS whatever names the site gives its broker: the certificate
+/// always has the address the link dials, also one that was issued without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_link_connects_to_a_broker_of_another_name() {
+    let dir = temp_dir("tls-names");
+    // a certificate of the site CA as an older version issued it
+    let pki_dir = dir.join("pki");
+    let pki = wyrm_admin::secret::Pki::open_or_create(&pki_dir).unwrap();
+    let names = ["broker.plant".to_owned()];
+    let cn = format!("broker:{SITE}");
+    let old = pki
+        .issue(&cn, &names, true, &pki_dir, "broker-server")
+        .unwrap();
+    let before = std::fs::read(&old.cert).unwrap();
+    let env = Env::start_in(
+        &dir,
+        r#"tls_names: ["broker.plant"],
+           links: { m: { driver: "mockdev", mode: "process" } },"#,
+    )
+    .await;
+    let c = env.client().await;
+    let state = format!("wy/{SITE}/sys/links/m/state");
+    eventually("m connected", 20, || async {
+        (last_val(&c, &state).await == Some(Value::UInt(2))).then_some(())
+    })
+    .await;
+    assert_ne!(std::fs::read(&old.cert).unwrap(), before);
+    env.stop().await;
+}
+
 /// Wiki iteration 2, criterion 1: the same modbus driver as a supervised process.
 #[tokio::test(flavor = "multi_thread")]
 async fn modbus_as_process() {

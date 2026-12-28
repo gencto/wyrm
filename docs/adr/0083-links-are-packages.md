@@ -149,6 +149,13 @@ package (`mock`), is held alone, too: the broker starts, and `sys/not_running`
 and `wyrmd check` name the link. The check before an update (`check --state`)
 refuses for such a link that is not stopped: the trial would lose it.
 
+**What a process link connects to.** The certificate the broker issues for its
+`tls/` listeners always names `127.0.0.1` and the host of the listener that
+process links use, besides `tls_names`; one that lacks a name is issued again at
+the start. A listener with a certificate of its own
+(`#listen_certificate_file=…`) is not used for process links, as they trust the
+site CA alone: the broker opens one on loopback for them.
+
 **The index has an order.** The index is an array that brokers of 0.4.3 read,
 so its format stays, and the signature file carries the order: a signed
 statement with the SHA-256 of the index, its date and a `sequence`. A broker

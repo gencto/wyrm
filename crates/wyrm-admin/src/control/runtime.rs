@@ -279,9 +279,13 @@ impl Control {
             let pki_dir = self.cfg.data_dir.join("pki");
             let cn = format!("broker:{}", self.cfg.site);
             // Server side (listeners) and client side (outbound to upstreams).
-            let server =
-                self.pki
-                    .issue(&cn, &self.cfg.tls_names, true, &pki_dir, "broker-server")?;
+            let server = self.pki.issue(
+                &cn,
+                &self.cfg.server_names(),
+                true,
+                &pki_dir,
+                "broker-server",
+            )?;
             let client = self.pki.issue(&cn, &[], false, &pki_dir, "broker-client")?;
             // Every listener, the QUIC broker listener too, trusts our own CA
             // alone (ADR 0015): downstream brokers hold certificates from it.

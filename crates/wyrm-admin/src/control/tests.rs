@@ -1369,3 +1369,31 @@ fn typed_errors_meet_their_status() {
         assert_eq!(m.get("message"), Some(&Value::Str(text)), "{what}");
     }
 }
+
+/// The broker's certificate names what its process links connect to, whatever `tls_names` says.
+#[test]
+fn the_broker_certificate_names_the_link_endpoint() {
+    let names = |endpoint: Option<&str>, tls_names: &[&str]| {
+        let ctl = control_tweaked("server-names", |c| {
+            c.link_endpoint = endpoint.map(str::to_owned);
+            c.tls_names = tls_names.iter().map(|n| (*n).to_owned()).collect();
+        });
+        ctl.cfg.server_names()
+    };
+    assert_eq!(
+        names(None, &["broker.plant"]),
+        ["broker.plant", "127.0.0.1"]
+    );
+    assert_eq!(
+        names(Some("tls/127.0.0.1:7447"), &["127.0.0.1", "localhost"]),
+        ["127.0.0.1", "localhost"]
+    );
+    assert_eq!(
+        names(Some("tls/10.0.0.1:7447#iface=eth0"), &[]),
+        ["127.0.0.1", "10.0.0.1"]
+    );
+    assert_eq!(
+        names(Some("tls/[2001:db8::1]:7447"), &[]),
+        ["127.0.0.1", "2001:db8::1"]
+    );
+}

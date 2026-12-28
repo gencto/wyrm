@@ -546,9 +546,13 @@ impl Control {
             Err(e) => warn!(cert = %name, "renewing: {e}"),
         };
         if due(&pki_dir.join("broker-server.pem")) {
-            let r = self
-                .pki
-                .issue(&cn, &self.cfg.tls_names, true, &pki_dir, "broker-server");
+            let r = self.pki.issue(
+                &cn,
+                &self.cfg.server_names(),
+                true,
+                &pki_dir,
+                "broker-server",
+            );
             note("broker-server".into(), r);
         }
         if due(&pki_dir.join("broker-client.pem")) {

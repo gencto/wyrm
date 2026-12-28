@@ -18,7 +18,8 @@ pub struct Config {
     pub listen: Vec<String>,
     #[serde(default)]
     pub connect: Vec<String>,
-    /// SANs of the broker certificate (for `tls/` listeners).
+    /// SANs of the broker certificate (for `tls/` listeners); `127.0.0.1` and what process
+    /// links connect to are always among them.
     #[serde(default = "default_tls_names")]
     pub tls_names: Vec<String>,
     #[serde(default)]
@@ -453,16 +454,26 @@ impl Config {
                 .any(|e| e.starts_with("tls/") || e.starts_with("quic/"))
     }
 
-    /// Endpoint for process links: the first `tls/` listener, on loopback.
+    /// Endpoint for process links: the first `tls/` listener, on loopback. Not one with a
+    /// certificate of its own (`#listen_certificate…`): a link trusts the site CA alone, whose
+    /// certificate every other listener has.
     pub fn link_endpoint(&self) -> Option<String> {
-        let ep = self.listen.iter().find(|e| e.starts_with("tls/"))?;
+        let own = |e: &str| {
+            e.split_once('#')
+                .is_some_and(|(_, c)| c.contains("listen_certificate"))
+        };
+        let ep = self
+            .listen
+            .iter()
+            .find(|e| e.starts_with("tls/") && !own(e))?;
         Some(
             ep.replace("/0.0.0.0:", "/127.0.0.1:")
                 .replace("/[::]:", "/127.0.0.1:"),
         )
     }
 
-    /// Process links connect to a `tls/` listener. A config without one gets it on loopback,
+    /// Process links connect to a `tls/` listener. A config without one for them
+    /// ([`Config::link_endpoint`]) gets it on loopback,
     /// on a free port of [`LINK_PORTS`], for as long as the broker runs (ADR 0083).
     /// With none free the config stays as it is: such links do not start and say so.
     pub(super) fn listen_for_links(&mut self) {
