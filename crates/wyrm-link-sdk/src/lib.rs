@@ -45,11 +45,12 @@ pub use ed25519_dalek::VerifyingKey;
 pub use error::{LinkError, Result};
 #[cfg(feature = "harness")]
 pub use harness::TestHarness;
-pub use keys::WIDEST;
+pub use keys::{LONGEST_LIST, LONGEST_PATH, MOST_FOLDERS, MOST_TOLD, WIDEST};
 pub use link::{Link, ReplySink};
 pub use params::{Fields, FromParams};
 pub use runtime::{spawn, LinkConfig, LinkHandle};
 pub use support::{Metrics, Secret, SecretBytes, SecretLine, SecretStore};
+pub use wyrm_client::KeyIds;
 /// The clock of value timestamps (µs since the Unix epoch): `wyrm_core::clock::now_us`,
 /// re-exported so that a link needs no direct `wyrm-core` dependency for it. Code inside the
 /// workspace's own crates may use either path; there is no third one.

@@ -568,6 +568,7 @@ impl Broker {
             a.stop().await;
         }
         self.session.close().await?;
+        wyrm_link_sdk::KeyIds::forget_closed();
         self.runtime.close().await?;
         close_left_transports(&self.runtime).await;
         Ok(())

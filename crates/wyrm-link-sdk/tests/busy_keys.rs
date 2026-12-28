@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{Attachment, NodeMeta, Quality, Sample, Status, Value};
 use wyrm_link_sdk::harness::TestHarness;
-use wyrm_link_sdk::{Link, LinkCtx, Result};
+use wyrm_link_sdk::{KeyIds, Link, LinkConfig, LinkCtx, Result};
 
 struct Bare;
 
@@ -168,7 +168,8 @@ async fn a_link_in_its_own_process_tells_its_busy_points() {
     let ctx = h.ctx().clone();
     folder(&ctx, "quiet").await;
     put(&ctx, "quiet", 0..100).await;
-    assert_eq!(told(&ctx, 0).await, (Some(Status::Ok.into()), None));
+    let nothing = (Some(Status::Ok.into()), Some((0, Vec::new())));
+    assert_eq!(told(&ctx, 0).await, nothing, "never \"as before\"");
     // to a broker that has the list of the process before this one: nothing is busy
     let (_, list) = told(&ctx, 7).await;
     assert_eq!(list.map(|(_, paths)| paths), Some(Vec::new()));
@@ -203,5 +204,85 @@ async fn a_link_in_its_own_process_tells_its_busy_points() {
     let h = TestHarness::<Bare>::start_with((), |_| {}).await;
     let (status, list) = told(h.ctx(), 0).await;
     assert_eq!((status, list), (Some(Status::NotSupported.into()), None));
+    h.stop().await;
+}
+
+/// Two links of one session share the ids of its declarations: past the last one a busy folder
+/// is put by text as a whole, and every value arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn values_keep_their_keys_when_the_ids_end() {
+    let h = TestHarness::<Bare>::start_with((), |_| {}).await;
+    let ctx = h.ctx().clone();
+    let session = ctx.client().clone();
+    KeyIds::of(&session).set_taken(KeyIds::FOR_KEYS - POINTS - 6);
+    let cfg = LinkConfig::new(wyrm_link_sdk::harness::SITE, "other");
+    let other = wyrm_link_sdk::spawn::<Bare>(session.clone(), cfg, ())
+        .await
+        .unwrap();
+    folder(other.ctx(), "first").await;
+    put(other.ctx(), "first", 0..PUTS).await;
+    assert_eq!(other.ctx().declared_keys(), POINTS);
+
+    folder(&ctx, "busy").await;
+    let wrong: Arc<Mutex<Vec<String>>> = Arc::default();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (into, n) = (wrong.clone(), count.clone());
+    let _sub = ctx
+        .client()
+        .declare_subscriber(ctx.key("busy", "**/~val"))
+        .callback(move |s| {
+            let v: Sample = wyrm_core::codec::from_slice(&s.payload().to_bytes()).unwrap();
+            let Value::UInt(i) = v.v else { return };
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let of = format!("/busy/p{}/~val", i as usize % POINTS);
+            if !s.key_expr().as_str().ends_with(&of) {
+                into.lock().unwrap().push(s.key_expr().to_string());
+            }
+        })
+        .await
+        .unwrap();
+    put(&ctx, "busy", 0..PUTS).await;
+    assert_eq!(
+        ctx.declared_keys(),
+        0,
+        "five ids are not enough for the folder"
+    );
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), PUTS);
+    assert!(wrong.lock().unwrap().is_empty());
+    // the links go, the session stays, and so does its count
+    other.stop().await;
+    assert!(KeyIds::of(&session).taken() >= KeyIds::FOR_KEYS);
+    let elsewhere = TestHarness::<Bare>::start_with((), |_| {}).await;
+    assert!(KeyIds::of(elsewhere.ctx().client()).taken() < POINTS);
+    elsewhere.stop().await;
+    h.stop().await;
+}
+
+/// Subscriptions take from the count of the session's keys, and near its end the points of a
+/// busy folder are put by text again.
+#[tokio::test(flavor = "multi_thread")]
+async fn subscriptions_and_keys_have_one_count() {
+    let h = TestHarness::<Bare>::start_with((), |_| {}).await;
+    let ctx = h.ctx().clone();
+    folder(&ctx, "f").await;
+    put(&ctx, "f", 0..PUTS).await;
+    assert_eq!(ctx.declared_keys(), POINTS);
+    let ids = KeyIds::of(ctx.client());
+    let client = wyrm_client::WyrmClient::new(ctx.client().clone());
+    let point = ctx.key("f/p1", "");
+    let before = ids.taken();
+    for _ in 0..3 {
+        drop(client.subscribe(&point).await.unwrap());
+    }
+    assert_eq!(ids.taken(), before + 3);
+
+    ids.set_taken(KeyIds::NO_KEYS - 1);
+    put(&ctx, "f", 0..POINTS).await;
+    assert_eq!(ctx.declared_keys(), POINTS);
+    ids.take();
+    let v = client.subscribe(&point).await;
+    put(&ctx, "f", 0..POINTS).await;
+    assert_eq!(ctx.declared_keys(), 0);
+    drop(v);
     h.stop().await;
 }

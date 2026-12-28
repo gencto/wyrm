@@ -27,6 +27,8 @@ tls62351 = ["dep:rustls", "dep:rustls-pki-types", "wyrm-core/tls"]
 wyrm-core = { workspace = true, features = ["ring"] }
 # The addresses a link may reach (`outbound`); TLS and HTTP clients take its features.
 wyrm-net.workspace = true
+# `KeyIds`, the count of a session's declarations, which subscriptions share
+wyrm-client.workspace = true
 zenoh.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net"] }
@@ -51,8 +53,9 @@ nix = { workspace = true, features = ["resource", "process"] }
 
 [dev-dependencies]
 wyrm-link-sdk = { path = ".", features = ["harness", "advanced", "process", "tls62351"] }
-# tests/driver_times.rs: what a subscriber takes of the published samples
-wyrm-client.workspace = true
+# tests/driver_times.rs: what a subscriber takes of the published samples; `testkit`: the
+# numbers a session has taken (tests/busy_keys.rs)
+wyrm-client = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # benches/verify.rs, benches/tree.rs, benches/driver.rs: the counting allocator and the PERF lines
 wyrm-bench.workspace = true

@@ -255,6 +255,7 @@ pub(crate) async fn list(client: WyrmClient, node: String) -> Result<EventStream
     });
     // Subscribe first, snapshot second: nothing between them is lost. The
     // subscribers are not read during the snapshot; the intake holds them.
+    crate::KeyIds::of(s).take();
     let meta_sub = s
         .declare_subscriber(format!("{node}/*/{SUFFIX_META}"))
         .with(intake.feed(
@@ -967,6 +968,7 @@ pub(crate) async fn subscribe(
     // Live first, stored second (no lost update); both into one buffer,
     // newer `t` wins per key and nothing older than what was handed out.
     // The subscriber never waits for anything: live values come from now on.
+    crate::KeyIds::of(s).take();
     let sub = s
         .declare_subscriber(&ke)
         .with(live_feed(&intake, &keep))
@@ -1039,6 +1041,7 @@ pub(crate) async fn subscribe_reliable(
     let queue = Policy::Queue(VecDeque::new());
     let keep: KeyFilter = Arc::new(|_| true);
     let intake = Intake::new(Vals::new(queue, 0, dropped.clone()));
+    crate::KeyIds::of(client.session()).take();
     let sub = client
         .session()
         .declare_subscriber(format!("{pattern}/{SUFFIX_VAL}"))

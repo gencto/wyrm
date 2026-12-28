@@ -1591,3 +1591,34 @@ fn the_package_index_by_setting() {
         (own.clone(), own)
     );
 }
+
+/// The admin, the flow engine and storage run on the broker's one session, and so on one
+/// count of its declarations; the router after it has a new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_services_of_a_broker_share_the_ids_of_their_session() {
+    use wyrm_link_sdk::KeyIds;
+    let dir = std::env::temp_dir().join(format!("wyrmd-key-ids-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = format!(
+        r#"{{ site: "s", data_dir: "{}", listen: ["tcp/127.0.0.1:0"] }}"#,
+        dir.display()
+    );
+    let d = Daemon::open(Config::from_json5(&text).unwrap(), "wyrmd".into()).unwrap();
+    let mut before = None;
+    for _ in 0..2 {
+        let b = Broker::start(&d.cfg, &d.ctl, &d.flows, &d.storage, None, &[])
+            .await
+            .unwrap();
+        let ids = KeyIds::of(b.session());
+        for ctx in [
+            b.admin.as_ref().unwrap().ctx().unwrap(),
+            b.flows.as_ref().unwrap().ctx(),
+            b.storage.as_ref().unwrap().ctx(),
+        ] {
+            assert!(ctx.key_ids() == ids, "{}", ctx.link());
+        }
+        assert!(before.replace(ids.clone()) != Some(ids));
+        b.stop().await.unwrap();
+    }
+    d.ctl.shutdown().await;
+}

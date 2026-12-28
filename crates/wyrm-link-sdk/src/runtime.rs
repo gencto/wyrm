@@ -416,6 +416,7 @@ pub(crate) async fn spawn_kind(
         },
     );
     let (qtx, qrx) = mpsc::channel::<Query>(QUERY_DEPTH);
+    crate::KeyIds::of(&session).take();
     let queryable = session
         .declare_queryable(format!("{}/**", ctx.0.prefix))
         .callback(move |q| {
@@ -869,6 +870,7 @@ async fn follow_profiles(session: Session, site: String, cache: Profiles) {
             .map(str::to_owned)
     };
     let (handler, mut feed) = crate::feed::bounded(PROFILE_FEED);
+    crate::KeyIds::of(&session).take();
     let Ok(_sub) = session
         .declare_subscriber(format!("{prefix}*/~meta"))
         .callback(handler)
