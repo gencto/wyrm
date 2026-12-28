@@ -949,6 +949,11 @@ so the router drops it and tells nobody: the stream would never give an
 event or an error, and a read would answer as if nothing were stored. To
 follow several sites, subscribe once per site (`wy/<site>/downstream/**`).
 
+A pattern below the site but above the links (`wy/<site>/downstream/**`)
+reaches the values of every link, process links too. A raw query of another
+suffix with such a pattern (`wy/<site>/downstream/**/~meta`) does not reach
+a process link: ask each link for its own branch, as `list` and `resolve` do.
+
 A stream made by a client with `with_stored_reads` takes its turn for the
 first stored read in a task of its own, ended with the stream: a stream
 that is not polled holds no turn. `subscribe_filtered`'s `keep` runs
