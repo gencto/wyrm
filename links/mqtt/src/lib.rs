@@ -876,13 +876,17 @@ impl Driver for MqttDriver {
             }
         }
         let s = lock(&t.shared);
+        let mut messages: HashMap<&str, payload::Message<'_>> = HashMap::new();
         let mut out = Vec::new();
         for (id, p) in &plan.points {
             let r = match (dev.kind, p.topic.is_empty()) {
                 (DevKind::Plain, false) => match s.last.get(&p.topic) {
                     // Nothing received yet: no value, no error.
                     None => continue,
-                    Some(body) => payload::decode(body, p.format, &p.pointer, p.kind)
+                    Some(body) => messages
+                        .entry(&p.topic)
+                        .or_insert_with(|| payload::Message::new(body))
+                        .decode(p.format, &p.pointer, p.kind)
                         .map_err(|e| DriverError::Point(e.to_string())),
                 },
                 (DevKind::Sparkplug, true) => {
