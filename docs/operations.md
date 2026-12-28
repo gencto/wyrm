@@ -1594,17 +1594,22 @@ package files in place first.**
 
 The check of an update takes at most 100 s. What is not whole by then stays,
 and the same update again goes on from there. After a refused update the old
-version runs on. The answer ends with the names of the files:
+version runs on. The answer ends with the names of the packages:
 
 ```
-this version runs links from packages. Some are missing and were not fetched:
+… Files: modbus-0.4.4-linux-aarch64.zip, snmp-0.4.4-linux-aarch64.zip. Why:
 repository index: its signature (.sig): HTTP 404. What came is kept: the same
-update again goes on. Or put these files, or newer ones, into
-/var/lib/wyrm/package-files: modbus-0.4.4-linux-aarch64.zip, snmp-0.4.4-linux-aarch64.zip
+update again goes on. Or put the files into /var/lib/wyrm/package-files (their
+full names: wyrmd check --state). Missing for linux-aarch64: modbus snmp
 ```
 
-1. Get the names. Run the update once and read the end of the refusal. For an
-   update by hand ask the new binary, as the broker's user (`$D` is `data_dir`):
+An update shows the last 800 characters of this text: with many packages the
+file names before them are cut off. The file of a package is
+`<package>-<version>-<host>.zip`, or `<package>-<version>.zip` for a component
+that runs on every host. The next step prints the full list.
+
+1. Get the names. For the full list, and for an update by hand, ask the new
+   binary, as the broker's user (`$D` is `data_dir`):
    ```bash
    mkdir /var/tmp/wyrm-copy && cp -a "$D/state" "$D/state.key" /var/tmp/wyrm-copy/
    <new>/wyrmd -c /etc/wyrm/wyrmd.json5 check --state /var/tmp/wyrm-copy
@@ -1628,7 +1633,18 @@ update again goes on. Or put these files, or newer ones, into
    ```
 4. Run the update again.
 
-A link runs from its package from then on. After the start
+A link that is stopped needs its package for the update, too: it is moved like
+the others, so that it can be started later. Only a stopped link whose driver
+is in nothing does not hold up the update.
+
+A standby pair needs the files on **both** hosts: `package-files` is not
+replicated, and each host checks its own update. Put them on the standby first,
+as it is updated first.
+
+A link runs from its package from then on. The broker removes a zip from
+`package-files` once its package is installed, and a download that nobody went
+on with after seven days. When you go back to the backup of an older version
+and update again, put the files there again. After the start
 `sys/not_running` names what still has no package; it is empty when nothing is
 missing.
 
@@ -1674,7 +1690,8 @@ The standby goes first. It runs no router, so the active carries the
 order:
 
 1. Set `updates.mode: "self"`, the same `updates.keys`, the layout and
-   the unit on both hosts.
+   the unit on both hosts. Before the update from 0.4.3 put the link packages
+   into `package-files` on both ("The packages of an update").
 2. On the active, call `update {target: "standby", upload, release,
    signature, confirm_site}`. The standby fetches the archive from the
    active, checks the signature with its own keys, proves the binary and

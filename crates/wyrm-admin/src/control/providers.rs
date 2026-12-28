@@ -621,14 +621,32 @@ async fn fetch_into(d: Download, dir: &Path) -> Result<(), BringError> {
     Ok(())
 }
 
-/// What to do by hand for the packages of `needs`, the files last: an update shows the end of
-/// a long text.
-pub fn by_hand(needs: &Needs, data_dir: &Path) -> String {
+fn files_of(needs: &Needs) -> String {
     let files: Vec<String> = needs.keys().map(|p| file_of(p)).collect();
+    files.join(", ")
+}
+
+/// What to do by hand for the packages of `needs`.
+fn by_hand(needs: &Needs, data_dir: &Path) -> String {
     format!(
         "put these files, or newer ones, into {}: {}",
         data_dir.join(PACKAGE_FILES).display(),
-        files.join(", ")
+        files_of(needs)
+    )
+}
+
+/// Why an update that needs the packages `needs` is refused. The broker that asks shows the
+/// last 800 characters (0.4.3 too), so the short names are at the end and the files before.
+pub fn refusal(why: &str, needs: &Needs, data_dir: &Path) -> String {
+    let names: Vec<&str> = needs.keys().copied().collect();
+    format!(
+        "this version runs links from packages. Some are missing and were not fetched. Files: \
+         {}. Why: {why}. What came is kept: the same update again goes on. Or put the files into \
+         {} (their full names: wyrmd check --state). Missing for {}: {}",
+        files_of(needs),
+        data_dir.join(PACKAGE_FILES).display(),
+        packages::platform(),
+        names.join(" ")
     )
 }
 
@@ -1574,6 +1592,28 @@ mod tests {
         .unwrap();
         assert!(ctl.not_running().is_empty());
         assert!(without_driver(&["quick"], &ctl.registry()).is_empty());
+    }
+
+    /// The end of a refused update that the broker shows names every package there is.
+    #[test]
+    fn the_end_of_a_refusal_names_every_package() {
+        let all: Needs = crate::official::embedded()
+            .links
+            .iter()
+            .filter_map(|l| l.forms.wasm.as_deref().or(l.forms.process.as_deref()))
+            .map(|p| (p, Need::default()))
+            .collect();
+        assert!(all.len() > 20);
+        let dir = Path::new("/var/lib/wyrm");
+        let text = refusal(&"x".repeat(100), &all, dir);
+        let shown: String = text.chars().skip(text.chars().count() - 800).collect();
+        assert!(
+            shown.contains("into /var/lib/wyrm/package-files"),
+            "{shown}"
+        );
+        let names: Vec<&str> = shown.rsplit(": ").next().unwrap().split(' ').collect();
+        assert!(names.iter().eq(all.keys()), "{shown}");
+        assert!(text.contains(&file_of("modbus")));
     }
 
     #[test]

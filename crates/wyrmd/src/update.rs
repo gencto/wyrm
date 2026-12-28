@@ -345,12 +345,7 @@ pub async fn bring_packages(
             }
         }
     };
-    Err(format!(
-        "this version runs links from packages. Some are missing and were not fetched: {why}. \
-         What came is kept: the same update again goes on. Or {}",
-        providers::by_hand(&still, &cfg.data_dir)
-    )
-    .into())
+    Err(providers::refusal(&why, &still, &cfg.data_dir).into())
 }
 
 /// Why a copy of the control plane is not read by this binary
