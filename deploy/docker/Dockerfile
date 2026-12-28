@@ -83,7 +83,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
       --only scheduler --only dql --only alarm; \
     ls -l /out
 
-# ---- build: every binary at once, so dependencies compile once per platform ----------------
+# ---- build: every binary in one stage, so dependencies compile once per platform ----------------
 FROM toolchain AS build
 WORKDIR /src
 COPY . .
@@ -95,6 +95,8 @@ ARG SIMS="modbus snmp mikrotik"
 ARG JOBS=2
 # One target directory for every platform: cargo keeps each target apart under it and shares
 # the build scripts and proc-macros of the host; `locked` runs one platform's build at a time.
+# Features by their plain names: `wyrm-link-x/process` means the dev-dependency that a link has on
+# itself, and its binary is then refused.
 # hadolint ignore=SC1091,SC2086
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/target,id=wyrm-target,sharing=locked \
@@ -103,13 +105,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
       -p wyrmd --bin wyrmd --no-default-features --features release; \
     pkgs="-p wyr -p wyrm-link-agent"; bins="--bin wyr --bin wyrm-agent"; \
-    feats="wyrm-link-agent/cli"; \
-    for l in $LINKS; do \
-      pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; feats="$feats,wyrm-link-$l/process"; \
-    done; \
-    for s in $SIMS; do bins="$bins --bin wyrm-$s-sim"; feats="$feats,wyrm-link-$s/bin"; done; \
+    for l in $LINKS; do pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; done; \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
-      $pkgs $bins --features "$feats"; \
+      $pkgs $bins --features cli,process; \
+    pkgs=""; bins=""; \
+    for s in $SIMS; do pkgs="$pkgs -p wyrm-link-$s"; bins="$bins --bin wyrm-$s-sim"; done; \
+    CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
+      $pkgs $bins --features bin; \
     o="/target/$TRIPLE/release"; \
     mkdir -p /out; \
     cp "$o/wyrmd" "$o/wyr" "$o/wyrm-agent" /out/; \
