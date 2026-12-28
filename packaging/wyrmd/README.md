@@ -227,7 +227,8 @@ A tag whose build failed has no signed index. While it is the newest tag, run
 its workflow again. When a newer tag is wanted, go past it. The tag stays:
 
 1. In the environment `wyrmd-release` set `LINKS_INDEX_AFTER` to the newest tag
-   whose release has `links-index.json.sig`.
+   whose release has `links-index.json.sig`. When no tag has one, sign the first
+   index by hand instead (above).
 2. Push the new tag, or run its workflow again, and approve the job `sign`. It
    goes on from the index of the named tag. It stops when a tag after that one
    has a signed index.

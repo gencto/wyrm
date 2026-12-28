@@ -1646,10 +1646,11 @@ installed version, each link of it gets a restore point, and a process that runs
 is started again on the new version, as with an update by a person.
 
 The broker removes a zip from `package-files` once its package is installed,
-and a download that nobody went on with after seven days. When you go back to
-the backup of an older version and update again, put the files there again.
-After the start `sys/not_running` names what still has no package; it is empty
-when nothing is missing.
+and a download that nobody went on with after seven days. Keep your copy of the
+files: when the update is rolled back, by its trial or by you, or when you go
+back to a backup of the older version, put them there again before the next
+update. After the start `sys/not_running` names what still has no package; it
+is empty when nothing is missing.
 
 #### An update by hand, and in a container
 
