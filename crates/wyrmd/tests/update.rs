@@ -1462,9 +1462,6 @@ async fn external_mode_reports_only() {
     bare.stop().await;
 }
 
-/// The release tooling (`wyrmd release …`) makes what a broker reads, and
-/// signs nothing it did not check: `release index` adds to the published
-/// index only when that index, every entry of it and the new release
 /// `release sign --links-index` and `release verify --links-index`: the index of a links
 /// release has a signature of its own kind, beside it.
 #[test]
