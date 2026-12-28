@@ -117,6 +117,38 @@ digests replace the old ones under the same artifact names). A re-run
 runs the workflow file of the run's own commit, so a run started before this behaviour
 (`docker-v0.1.0`, run 46093973426) re-runs the old `merge`.
 
+## Updating the broker's container
+
+CAUTION: make a backup of the data volume before you change the tag. The first start of an
+image after `0.4.3` writes records that `0.4.3` cannot read: without the backup there is no
+way back.
+
+CAUTION: images after `0.4.3` carry no links (ADR 0083). A link that the broker runs itself
+needs its package; without it the link does not run after the update. The links of the example
+below are `external` and run in containers of their own: they need none. `scheduler`, `dql` and
+`alarm` are in the image.
+
+1. Download the packages into a directory `package-files` on this host
+   ([operations.md](../../docs/operations.md) §2, "The packages of an update": `<link>-<version>-linux-<arch>.zip`).
+   A broker with internet access fetches them by itself once the index of the links is signed.
+2. Stop the broker, and copy its volume (`docker volume ls` gives the name, here `docker_wyrm-data`):
+   ```sh
+   docker compose -f deploy/docker/compose.yaml stop wyrmd
+   docker run --rm -v docker_wyrm-data:/data:ro -v "$PWD:/out" alpine:3.24 \
+     tar -czpf /out/wyrm-data.tar.gz -C /data .
+   ```
+   The file holds the keys of the site: keep it as you keep them.
+3. Put the packages into the volume, for the image's user:
+   ```sh
+   docker run --rm -v docker_wyrm-data:/data -v "$PWD/package-files:/in:ro" alpine:3.24 \
+     sh -c 'mkdir -p /data/package-files && cp /in/*.zip /data/package-files/ && chown -R 65532:65532 /data/package-files'
+   ```
+4. Change the tag, then `docker compose pull && docker compose up -d`.
+5. Read `sys/not_running`: it names each link without its package, and is empty when all is well.
+
+To go back, stop the broker, empty the volume, unpack the backup into it
+(`tar -xzpf /out/wyrm-data.tar.gz -C /data`) and start the old tag.
+
 ## Building here
 
 ```sh

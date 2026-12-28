@@ -193,6 +193,14 @@ The check of an update has 100 s: the broker that asks (0.4.3 too) ends it after
 next update, or the background fetch, asks for the rest only. So an update over
 a slow line may be refused some times, and each time it is nearer.
 
+**What breaks for a broker of 0.4.3.** The first start writes the registry in a
+new SCHEMA with operations that 0.4.3 does not know, so the way back needs a
+backup. `updates.mode: "self"` makes one and restores it. An update by hand or
+of a container has neither the check nor the trial: the guides ask for a backup
+and for the packages first. The start does not hold back the links that have
+their packages until every package is here: one missing file would then stop
+all of them.
+
 *If wrong:* a link goes back into the release by one name in the feature
 `release`; a link that has moved stays on its package and works with either
 build.
