@@ -452,11 +452,10 @@ impl Layout {
             .iter()
             .map(|a| format!("{a}.zip"))
             .map(|f| (exe.with_file_name(&f), vdir.join(&f)))
-            .filter(|(_, to)| !to.is_file())
             .collect();
         let absent: Vec<String> = packages
             .iter()
-            .filter(|(from, _)| !from.is_file())
+            .filter(|(from, to)| !from.is_file() && !to.is_file())
             .map(|(from, _)| from.display().to_string())
             .collect();
         if !absent.is_empty() {
@@ -471,10 +470,13 @@ impl Layout {
             }
         } else {
             std::fs::create_dir_all(&vdir).map_err(|e| io(&vdir, e))?;
-            copy_new(exe, &bin, 0o755)?;
+            copy_whole(exe, &bin, 0o755)?;
         }
-        for (from, to) in &packages {
-            copy_new(from, to, 0o644)?;
+        for (from, to) in packages.iter().filter(|(from, _)| from.is_file()) {
+            // one that differs is what an install that was cut off left
+            if !to.is_file() || sha256_file(to)? != sha256_file(from)? {
+                copy_whole(from, to, 0o644)?;
+            }
         }
         // put there by hand: trusted by its hash, it has no signed release
         l.trust(version, &sha256_file(&bin)?.0)?;
@@ -507,12 +509,17 @@ impl Layout {
     }
 }
 
-/// `from` copied to the new file `to`.
-fn copy_new(from: &Path, to: &Path, mode: u32) -> Result<(), LayoutError> {
+/// `from` copied to `to`, whole or not at all: written beside it as `<to>.part`, then renamed.
+fn copy_whole(from: &Path, to: &Path, mode: u32) -> Result<(), LayoutError> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    wyrm_secret::nofollow::remove_any(&part).map_err(|e| io(&part, e))?;
     let mut src = std::fs::File::open(from).map_err(|e| io(from, e))?;
-    let mut out = new_file(to, mode).map_err(|e| io(to, e))?;
-    std::io::copy(&mut src, &mut out).map_err(|e| io(to, e))?;
-    out.sync_all().map_err(|e| io(to, e))?;
+    let mut out = new_file(&part, mode).map_err(|e| io(&part, e))?;
+    std::io::copy(&mut src, &mut out).map_err(|e| io(&part, e))?;
+    out.sync_all().map_err(|e| io(&part, e))?;
+    std::fs::rename(&part, to).map_err(|e| io(to, e))?;
     Ok(())
 }
 

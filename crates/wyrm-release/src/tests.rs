@@ -1102,6 +1102,15 @@ fn the_layout_takes_the_app_packages_along() {
     for (f, is) in [("alarm.zip", b"a"), ("dql.zip", b"d")] {
         assert_eq!(std::fs::read(l.current().join(f)).unwrap(), is);
     }
+    // what a copy that was cut off left is replaced
+    std::fs::write(l.current().join("dql.zip"), b"").unwrap();
+    std::fs::write(l.current().join("alarm.zip.part"), b"x").unwrap();
+    std::fs::remove_file(l.current().join("alarm.zip")).unwrap();
+    Layout::install(&opt, &exe, "0.1.0", &apps).unwrap();
+    for (f, is) in [("alarm.zip", b"a"), ("dql.zip", b"d")] {
+        assert_eq!(std::fs::read(l.current().join(f)).unwrap(), is);
+    }
+    assert!(!l.current().join("alarm.zip.part").exists());
     // again from its own place: nothing is missing
     Layout::install(&opt, &l.bin_of("0.1.0"), "0.1.0", &apps).unwrap();
     let _ = std::fs::remove_dir_all(&d);
