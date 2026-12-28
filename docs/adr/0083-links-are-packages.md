@@ -135,6 +135,12 @@ The links release signs its index in the environment `wyrmd-release`
 (`packaging/links/release-workflow.yml`). Until a signed index is published, an
 update from 0.4.3 needs the package files in place.
 
+The check of an update has 100 s: the broker that asks (0.4.3 too) ends it after
+120 s. Four packages are fetched at a time. What is not whole by then stays in
+`package-files` as a `.part` file named by the SHA-256 it will have, and the
+next update, or the background fetch, asks for the rest only. So an update over
+a slow line may be refused some times, and each time it is nearer.
+
 *If wrong:* a link goes back into the release by one name in the feature
 `release`; a link that has moved stays on its package and works with either
 build.

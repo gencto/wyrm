@@ -272,11 +272,20 @@ pub fn check_state(dir: &Path) -> Result<Vec<String>, StateCheckError> {
     Ok(done)
 }
 
+/// How long the check of an update may take. The broker that asks ends it after 120 s
+/// (`BINARY_TIMEOUT`, also in 0.4.3) without saying what was missing.
+const CHECK_FOR: Duration = Duration::from_secs(100);
+
 /// `wyrmd check --state <dir>` of an update: the packages this binary needs for the links of
 /// the copy `dir`, of `wyrmd.json5` and for its own apps, fetched into
 /// `data_dir/package-files` where no file is there (ADR 0083). Refused with their names when
-/// one cannot be had, so the version that runs stays.
-pub async fn bring_packages(cfg: &Config, dir: &Path) -> Result<(), Error> {
+/// one cannot be had, so the version that runs stays. That version waits [`CHECK_FOR`] from
+/// `started` at most: what is not whole by then is kept, and the next try goes on.
+pub async fn bring_packages(
+    cfg: &Config,
+    dir: &Path,
+    started: std::time::Instant,
+) -> Result<(), Error> {
     use wyrm_admin::control::providers::{self, PackageFiles};
     use wyrm_admin::EmbeddedHost;
     let which = ControlStore::Registry;
@@ -303,20 +312,30 @@ pub async fn bring_packages(cfg: &Config, dir: &Path) -> Result<(), Error> {
     }
     let index = cfg.packages.missing_from();
     let keys = release::pinned_keys(&cfg.updates.keys).map_err(said)?;
-    let brought = match &index {
-        Some(index) => providers::bring(index, &keys, &missing, &cfg.data_dir)
-            .await
-            .map_err(|e| e.to_string()),
-        None => Err("packages.repository is empty".to_owned()),
+    let within = CHECK_FOR.saturating_sub(started.elapsed());
+    let mut still = missing;
+    let why = match &index {
+        None => "packages.repository is empty".to_owned(),
+        Some(index) => {
+            match providers::bring(index, &keys, &still, &cfg.data_dir, within).await {
+                Err(e) => e.to_string(),
+                Ok(b) => {
+                    still.retain(|p, _| !b.came.contains(p));
+                    // one reason: the text that is shown is short
+                    match b.failed.into_values().next() {
+                        None => return Ok(()),
+                        Some(e) => e.to_string(),
+                    }
+                }
+            }
+        }
     };
-    brought.map_err(|e| {
-        format!(
-            "this version runs links from packages. Some are missing and were not fetched: {e}. \
-             To update, {}",
-            providers::by_hand(&missing, &cfg.data_dir)
-        )
-        .into()
-    })
+    Err(format!(
+        "this version runs links from packages. Some are missing and were not fetched: {why}. \
+         What came is kept: the same update again goes on. Or {}",
+        providers::by_hand(&still, &cfg.data_dir)
+    )
+    .into())
 }
 
 /// Why a copy of the control plane is not read by this binary

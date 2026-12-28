@@ -274,7 +274,18 @@ pub enum BringError {
     #[error("package {package}: no build for this host ({host})")]
     NoBuild { package: String, host: String },
     #[error("package {package}: {why}")]
-    Fetch { package: String, why: String },
+    Url { package: String, why: String },
+    #[error("package {package}: {source}")]
+    Fetch {
+        package: String,
+        #[source]
+        source: crate::fetch::FetchError,
+    },
+    /// Not whole in the time there was. What came is kept.
+    #[error("package {0}: not whole in time, the next try goes on")]
+    Late(String),
+    #[error("package {0}: another process fetches it")]
+    Busy(String),
     #[error("package {0}: SHA-256 differs from the repository's")]
     Sha(String),
     #[error("{}: {source}", .path.display())]
@@ -283,28 +294,6 @@ pub enum BringError {
         #[source]
         source: std::io::Error,
     },
-}
-
-/// The zip of `entry` for this host, which must match its SHA-256.
-async fn fetch_entry(index: &str, entry: &RepoEntry) -> Result<Vec<u8>, BringError> {
-    let package = || entry.name.clone();
-    let host = packages::platform();
-    let a = entry.asset(&host).ok_or_else(|| BringError::NoBuild {
-        package: package(),
-        host: host.clone(),
-    })?;
-    let fetch = |why: String| BringError::Fetch {
-        package: package(),
-        why,
-    };
-    let url = wyrm_link_sdk::package::resolve(index, &a.url).map_err(|e| fetch(e.to_string()))?;
-    let zip = crate::fetch::get(&url, MAX_ZIP, FETCH_TIMEOUT)
-        .await
-        .map_err(|e| fetch(e.to_string()))?;
-    if !wyrm_core::hex::sha256_hex(&zip).eq_ignore_ascii_case(&a.sha256) {
-        return Err(BringError::Sha(package()));
-    }
-    Ok(zip)
 }
 
 /// Where the signature of the index at `url` is: `.sig` after its path.
@@ -334,8 +323,22 @@ async fn signed_index(url: &str, keys: &[VerifyingKey]) -> Result<Vec<RepoEntry>
 /// Largest signature file: a few lines of 128 hex digits.
 const MAX_SIGNATURE: usize = 4096;
 
-/// Fetch the packages `needs` of the repository `index` into `data_dir/package-files`. One
-/// that is there already is not fetched again, so an attempt that was cut off goes on.
+/// How many packages are fetched at a time.
+const AT_A_TIME: usize = 4;
+
+/// A download that brings nothing for this long is given up.
+const IDLE: Duration = Duration::from_secs(20);
+
+/// What [`bring`] did, by package.
+#[derive(Debug, Default)]
+pub struct Brought {
+    pub came: BTreeSet<&'static str>,
+    pub failed: BTreeMap<&'static str, BringError>,
+}
+
+/// Fetch the packages `needs` of the repository `index` into `data_dir/package-files`, some
+/// at a time, for as long as `within`. What is not whole by then is kept (`.<name>-….part`),
+/// and the next call goes on with it: a slow line gets there in several.
 ///
 /// This is the fetch that no person asked for. The index is read with its signature
 /// (`<index>.sig`, by one of `keys`: the release keys of this build and `updates.keys`), and
@@ -345,36 +348,156 @@ pub async fn bring(
     keys: &[VerifyingKey],
     needs: &Needs,
     data_dir: &Path,
-) -> Result<(), BringError> {
+    within: Duration,
+) -> Result<Brought, BringError> {
+    let until = tokio::time::Instant::now() + within;
+    let mut out = Brought::default();
     if needs.is_empty() {
-        return Ok(());
+        return Ok(out);
     }
     let list = signed_index(index, keys).await?;
     let dir = data_dir.join(PACKAGE_FILES);
-    let write = |path: &Path, source| BringError::Write {
+    std::fs::create_dir_all(&dir).map_err(|e| written(&dir, e))?;
+    let mut wait = Vec::new();
+    for (name, need) in needs {
+        match download_of(index, &list, name, need) {
+            Ok(d) => wait.push(d),
+            Err(e) => {
+                out.failed.insert(name, e);
+            }
+        }
+    }
+    let mut late: BTreeSet<&'static str> = wait.iter().map(|d| d.name).collect();
+    let mut wait = wait.into_iter();
+    let mut run = tokio::task::JoinSet::new();
+    loop {
+        while run.len() < AT_A_TIME {
+            let Some(d) = wait.next() else { break };
+            run.spawn(fetch_one(d, dir.clone()));
+        }
+        match tokio::time::timeout_at(until, run.join_next()).await {
+            Ok(Some(Ok((name, r)))) => {
+                late.remove(name);
+                match r {
+                    Ok(()) => {
+                        out.came.insert(name);
+                    }
+                    Err(e) => {
+                        out.failed.insert(name, e);
+                    }
+                }
+            }
+            // a task that ended without its result is told as late
+            Ok(Some(Err(e))) => warn!("package fetch: {e}"),
+            Ok(None) | Err(_) => break,
+        }
+    }
+    // the rest is cut off with the set
+    for name in late {
+        out.failed.insert(name, BringError::Late(name.to_owned()));
+    }
+    Ok(out)
+}
+
+/// One package to fetch.
+struct Download {
+    name: &'static str,
+    version: String,
+    url: String,
+    sha256: String,
+}
+
+/// The entry of `list` that is package `name` for this host and meets `need`.
+fn download_of(
+    index: &str,
+    list: &[RepoEntry],
+    name: &'static str,
+    need: &Need,
+) -> Result<Download, BringError> {
+    let entry = list
+        .iter()
+        .find(|e| e.name == name)
+        .ok_or_else(|| BringError::NotListed(name.to_owned()))?;
+    if let Some(least) = need.least.filter(|_| !need.met_by(&entry.version)) {
+        return Err(BringError::TooOld {
+            package: name.to_owned(),
+            version: entry.version.clone(),
+            least,
+        });
+    }
+    let host = packages::platform();
+    let a = entry.asset(&host).ok_or_else(|| BringError::NoBuild {
+        package: name.to_owned(),
+        host,
+    })?;
+    let url = wyrm_link_sdk::package::resolve(index, &a.url).map_err(|e| BringError::Url {
+        package: name.to_owned(),
+        why: e.to_string(),
+    })?;
+    Ok(Download {
+        name,
+        version: entry.version.clone(),
+        url,
+        sha256: a.sha256.to_ascii_lowercase(),
+    })
+}
+
+fn written(path: &Path, source: std::io::Error) -> BringError {
+    BringError::Write {
         path: path.to_owned(),
         source,
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| write(&dir, e))?;
-    for (name, need) in needs {
-        let entry = list
-            .iter()
-            .find(|e| e.name == *name)
-            .ok_or_else(|| BringError::NotListed((*name).to_owned()))?;
-        if let Some(least) = need.least.filter(|_| !need.met_by(&entry.version)) {
-            return Err(BringError::TooOld {
-                package: entry.name.clone(),
-                version: entry.version.clone(),
-                least,
-            });
-        }
-        let zip = fetch_entry(index, entry).await?;
-        let to = dir.join(format!("{name}-{}.zip", entry.version));
-        let part = dir.join(format!(".{name}.part"));
-        std::fs::write(&part, zip).map_err(|e| write(&part, e))?;
-        std::fs::rename(&part, &to).map_err(|e| write(&to, e))?;
-        info!(package = name, version = %entry.version, "package fetched");
     }
+}
+
+/// `d` whole, with its SHA-256, as a file in `dir`.
+async fn fetch_one(d: Download, dir: PathBuf) -> (&'static str, Result<(), BringError>) {
+    let name = d.name;
+    let r = fetch_into(d, &dir).await;
+    (name, r)
+}
+
+async fn fetch_into(d: Download, dir: &Path) -> Result<(), BringError> {
+    let name = d.name;
+    // named by what it will be: the bytes of another version are not gone on with
+    let mark: String = d
+        .sha256
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(16)
+        .collect();
+    let part = dir.join(format!(".{name}-{mark}.part"));
+    let mut f = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(&part)
+        .map_err(|e| written(&part, e))?;
+    // the broker that runs and the check of a newer one may both fetch it
+    f.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => BringError::Busy(name.to_owned()),
+        std::fs::TryLockError::Error(e) => written(&part, e),
+    })?;
+    crate::fetch::resume(&d.url, &mut f, MAX_ZIP as u64, IDLE)
+        .await
+        .map_err(|source| BringError::Fetch {
+            package: name.to_owned(),
+            source,
+        })?;
+    let to = dir.join(format!("{name}-{}.zip", d.version));
+    let kept = part.clone();
+    tokio::task::spawn_blocking(move || {
+        let (sum, _) = std::fs::File::open(&part)
+            .and_then(wyrm_core::hex::sha256_reader)
+            .map_err(|e| written(&part, e))?;
+        if wyrm_core::hex::encode(sum) != d.sha256 {
+            wyrm_core::files::discard(&part);
+            return Err(BringError::Sha(name.to_owned()));
+        }
+        f.sync_all().map_err(|e| written(&part, e))?;
+        std::fs::rename(&part, &to).map_err(|e| written(&to, e))
+    })
+    .await
+    .map_err(|e| written(&kept, std::io::Error::other(e)))??;
+    info!(package = name, version = %d.version, "package fetched");
     Ok(())
 }
 
@@ -610,6 +733,9 @@ impl Control {
     }
 }
 
+/// The longest one round of fetches in the background takes.
+const FETCH_ROUND: Duration = Duration::from_secs(1800);
+
 /// Fetches the packages the links miss from [`ControlConfig::missing_from`] and moves the
 /// links onto them; the router is built again for those that moved. One that is not to be
 /// had is tried again, ever more seldom. Ends when nothing is missing.
@@ -623,21 +749,26 @@ pub(super) async fn bring_missing(ctl: Arc<Control>) {
         if needs.is_empty() {
             return;
         }
-        let mut brought = false;
         let dir = &ctl.cfg.data_dir;
-        for (package, need) in needs {
-            let one = Needs::from([(package, need)]);
-            match bring(&index, &ctl.cfg.updates.keys, &one, dir).await {
-                Ok(()) => brought = true,
-                Err(e) if failures == 0 => warn!(
-                    package,
-                    "{e}; trying again. Or {} and start the broker again",
-                    by_hand(&one, dir)
-                ),
-                Err(e) => debug!(package, "{e}"),
+        let keys = &ctl.cfg.updates.keys;
+        let brought = match bring(&index, keys, &needs, dir, FETCH_ROUND).await {
+            Ok(b) => b,
+            Err(e) => {
+                if failures == 0 {
+                    warn!(
+                        "{e}; trying again. Or {} and start the broker again",
+                        by_hand(&needs, dir)
+                    );
+                }
+                Brought::default()
+            }
+        };
+        for (package, e) in &brought.failed {
+            if failures == 0 {
+                warn!(package, "{e}; trying again");
             }
         }
-        if brought {
+        if !brought.came.is_empty() {
             let mover = Arc::clone(&ctl);
             if let Err(e) = tokio::task::spawn_blocking(move || mover.move_links()).await {
                 warn!("links not moved onto their packages: {e}");
@@ -941,6 +1072,8 @@ mod tests {
         assert_eq!(ctl.on_package(config("new", "modbus")).driver, "modbus");
     }
 
+    const WITHIN: Duration = Duration::from_secs(20);
+
     /// Answers each GET of `files` (path, body) and 404 for the rest.
     async fn served(files: Vec<(&'static str, Vec<u8>)>) -> String {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -1012,10 +1145,15 @@ mod tests {
         ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
         let dir = ctl.cfg.data_dir.clone();
         let keys = &ctl.cfg.updates.keys;
-        let bad = bring(&format!("{base}/bad.json"), keys, &of("modbus"), &dir).await;
-        assert!(matches!(bad, Err(BringError::Sha(_))), "{bad:?}");
-        let none = bring(&good, keys, &of("snmp"), &dir).await;
-        assert!(matches!(none, Err(BringError::NotListed(_))), "{none:?}");
+        let ask = async |url: &str, package| {
+            let mut b = bring(url, keys, &of(package), &dir, WITHIN).await.unwrap();
+            assert!(b.came.is_empty(), "{b:?}");
+            b.failed.remove(package).unwrap()
+        };
+        let bad = ask(&format!("{base}/bad.json"), "modbus").await;
+        assert!(matches!(bad, BringError::Sha(_)), "{bad:?}");
+        let none = ask(&good, "snmp").await;
+        assert!(matches!(none, BringError::NotListed(_)), "{none:?}");
         assert!(ctl.missing_now().await.keys().eq(["modbus"].iter()));
         let task = tokio::spawn(bring_missing(ctl.clone()));
         let until = std::time::Instant::now() + Duration::from_secs(20);
@@ -1053,7 +1191,7 @@ mod tests {
         let dir = &ctl.cfg.data_dir;
         let keys = [signer(1).verifying_key()];
         let ask = async |file: &str, keys: &[VerifyingKey]| {
-            bring(&format!("{base}/{file}"), keys, &of("modbus"), dir).await
+            bring(&format!("{base}/{file}"), keys, &of("modbus"), dir, WITHIN).await
         };
         let none = ask("none.json", &keys).await;
         assert!(matches!(none, Err(BringError::NoSignature(_))), "{none:?}");
@@ -1067,8 +1205,109 @@ mod tests {
             "{no_key:?}"
         );
         assert!(ctl.package_files().read("modbus", None).is_none());
-        ask("good.json", &keys).await.unwrap();
+        let good = ask("good.json", &keys).await.unwrap();
+        assert!(good.failed.is_empty(), "{good:?}");
         assert!(ctl.package_files().read("modbus", None).is_some());
+    }
+
+    /// A server of packages: `index.json` and its signature at once, a package only when two
+    /// are asked for together; of the first answer for each only a part comes in time.
+    async fn slow_server(zips: BTreeMap<String, Vec<u8>>, index: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let mut files = zips;
+        files.insert("index.json.sig".into(), signed(&index, 1));
+        files.insert("index.json".into(), index);
+        let files = Arc::new(files);
+        let together = Arc::new(tokio::sync::Barrier::new(2));
+        let seen = Arc::new(Mutex::new(HashSet::new()));
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                let (files, together, seen) = (files.clone(), together.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(c.read_u8().await.unwrap());
+                    }
+                    let head = String::from_utf8(head).unwrap().to_lowercase();
+                    let name = head.split(' ').nth(1).unwrap()[1..].to_owned();
+                    let body = &files[&name];
+                    let from: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("range: bytes=")?.strip_suffix('-'))
+                        .map_or(0, |n| n.parse().unwrap());
+                    let first = name.ends_with(".zip") && seen.lock().unwrap().insert(name);
+                    let status = match from {
+                        0 => "200 OK".to_owned(),
+                        n => format!(
+                            "206 Partial Content\r\ncontent-range: bytes {n}-{}/{}",
+                            body.len() - 1,
+                            body.len()
+                        ),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n",
+                        body.len() - from
+                    );
+                    c.write_all(head.as_bytes()).await.unwrap();
+                    if first {
+                        together.wait().await;
+                        c.write_all(&body[..body.len() / 2]).await.unwrap();
+                        // the rest never comes
+                        std::future::pending::<()>().await;
+                    }
+                    c.write_all(&body[from..]).await.unwrap();
+                });
+            }
+        });
+        base
+    }
+
+    /// Packages are fetched together, and a run that is cut off is gone on with: the second
+    /// asks for the rest of each file only.
+    #[tokio::test]
+    async fn a_fetch_that_was_cut_off_goes_on() {
+        let names = ["modbus", "snmp"];
+        let zips: BTreeMap<String, Vec<u8>> = names
+            .iter()
+            .map(|n| (format!("{n}.zip"), package(n, least_of(n).unwrap())))
+            .collect();
+        let entries: Vec<serde_json::Value> = names
+            .iter()
+            .map(|n| {
+                let sha = wyrm_core::hex::sha256_hex(&zips[&format!("{n}.zip")]);
+                serde_json::json!({
+                    "name": n, "version": least_of(n), "description": "",
+                    "kind": "process", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+                    "assets": { packages::platform(): { "url": format!("{n}.zip"), "sha256": sha } },
+                })
+            })
+            .collect();
+        let index = serde_json::Value::from(entries).to_string().into_bytes();
+        let url = format!("{}/index.json", slow_server(zips, index).await);
+        let ctl = control_hosted("provide-cut", Arc::new(Has(&[])));
+        let dir = &ctl.cfg.data_dir;
+        let keys = [signer(1).verifying_key()];
+        let mut needs = of("modbus");
+        needs.extend(of("snmp"));
+        let cut = bring(&url, &keys, &needs, dir, Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert!(cut.came.is_empty(), "{cut:?}");
+        for n in names {
+            assert!(matches!(cut.failed[n], BringError::Late(_)), "{cut:?}");
+        }
+        let kept = std::fs::read_dir(dir.join(PACKAGE_FILES))
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().metadata().unwrap().len() > 0)
+            .count();
+        assert_eq!(kept, 2, "what came is kept");
+        let whole = bring(&url, &keys, &needs, dir, WITHIN).await.unwrap();
+        assert!(whole.came.iter().eq(names.iter()), "{whole:?}");
+        for n in names {
+            assert!(ctl.package_files().read(n, least_of(n)).is_some(), "{n}");
+        }
     }
 
     #[test]

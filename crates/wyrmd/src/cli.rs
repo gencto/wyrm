@@ -323,10 +323,11 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
     match args.cmd {
         Some(Cmd::Check { state }) => {
             if let Some(dir) = state {
+                let started = std::time::Instant::now();
                 for line in crate::update::check_state(&dir)? {
                     println!("{line}");
                 }
-                crate::update::bring_packages(&cfg, &dir).await?;
+                crate::update::bring_packages(&cfg, &dir, started).await?;
             }
             let wrong = crate::embedded::check_links(&cfg)?;
             for w in &wrong {
