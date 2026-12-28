@@ -89,6 +89,10 @@ impl PackageFiles {
             let Some(file) = read_file(name, path) else {
                 continue;
             };
+            // first: a version that is not numbers is never at least another
+            if !at_least(&file.version, least) {
+                continue;
+            }
             if best
                 .as_ref()
                 .is_none_or(|b| updates::newer(&file.version, &b.version))
@@ -96,7 +100,7 @@ impl PackageFiles {
                 best = Some(file);
             }
         }
-        best.filter(|f| at_least(&f.version, least))
+        best
     }
 }
 
@@ -1168,6 +1172,25 @@ mod tests {
             ctl.package_files().read("modbus", None).unwrap().version,
             "0.10.0"
         );
+    }
+
+    /// A file whose version is not numbers does not hide one that is new enough.
+    #[test]
+    fn a_version_without_numbers_hides_no_other() {
+        let ctl = control_hosted("provide-odd", Arc::new(Has(&[])));
+        for v in ["nightly", "1.0.0", "2.0.0"] {
+            put(&ctl, &format!("modbus-1{v}.zip"), &package("modbus", v));
+        }
+        let of = |least| ctl.package_files().read("modbus", least).unwrap().version;
+        assert_eq!(of(Some("1.0.0")), "2.0.0");
+        std::fs::remove_file(
+            ctl.cfg
+                .data_dir
+                .join(PACKAGE_FILES)
+                .join("modbus-12.0.0.zip"),
+        )
+        .unwrap();
+        assert_eq!(of(Some("1.0.0")), "1.0.0");
     }
 
     /// The driver a build lost: its stored link runs from the package and keeps what it is.
