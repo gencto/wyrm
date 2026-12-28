@@ -2527,8 +2527,17 @@ the DQL link beside that query takes 143 ms instead of 777.
    Max: 4 µs alone, 220–300 µs beside 1 000 declared keys of the same folder, 0.75–1 ms beside
    3 000), and the declarations of a folder of n points cost n². So the rule is per folder: once
    its puts within a minute reach n²/100 (at least 3 000, about 50/s), each point is declared by
-   its next put. Folders with more than 2 000 children declare nothing; links in a process of
-   their own neither. *Tried and dropped:* no declared key at all, also not in `mock`:
+   its next put. Folders with more than 2 000 children declare nothing. *Links in a process of
+   their own* (corrected the same day; they declared nothing, on the wrong ground that the broker
+   gets the key as text anyway): their broker walks its tree for a text key too, unless one of its
+   sessions declared that key. A declaration in the link does not get there: Zenoh keeps the key of
+   a client session's `declare_keyexpr` in that process. Measured on the M4 Max, debug build, a
+   client over TCP, per put: 16 µs by text, 15 µs by a key the client declared, 4.6 µs by text
+   when a session of the router declared it. So the broker asks such links every 10 s for their
+   busy points (`~busy`) and declares them on a session of its own; the rule per folder stays the
+   link's. *Not taken:* a subscriber of the broker that counts the values (each one makes every
+   kept route void, and a link with `poll_unsubscribed: false` would poll for it); a publisher,
+   token or subscriber per point in the link (its key stays in the broker after the node is gone). *Tried and dropped:* no declared key at all, also not in `mock`:
    `mock-50k` went from 19 to 100 % and its reader got a twentieth of the samples.
 2. *DQL: `Engine::next_wake_us`* went through every row of the table to find one without a value,
    after every sample, twice, and for ever when none was missing: 491 µs a sample at 5 000 rows on

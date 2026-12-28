@@ -66,6 +66,7 @@ mod updates;
 mod admin_link;
 mod agent;
 mod audit;
+mod busy;
 mod declare;
 mod enrollment;
 mod errors;

@@ -45,6 +45,7 @@ pub use ed25519_dalek::VerifyingKey;
 pub use error::{LinkError, Result};
 #[cfg(feature = "harness")]
 pub use harness::TestHarness;
+pub use keys::WIDEST;
 pub use link::{Link, ReplySink};
 pub use params::{Fields, FromParams};
 pub use runtime::{spawn, LinkConfig, LinkHandle};

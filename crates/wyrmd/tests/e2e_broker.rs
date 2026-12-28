@@ -1709,3 +1709,70 @@ fn check_says_what_a_start_would() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The points that a process link puts often have a kept route in its broker (docs/backlog.md
+/// §14), though each value comes with its key as text. Beside 1000 declared keys a put
+/// without such a route costs some hundred times one with it, so both are timed: the link's
+/// own point, and one beside it that nobody declared.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_process_link_has_kept_routes_in_the_broker() {
+    let env = Env::start(
+        "busyproc",
+        r#"profile: "dev", links: { pm: { driver: "mock", mode: "process",
+            params: { points: 20, rate_hz: 20, depth: 1, fanout: 1 } } },"#,
+    )
+    .await;
+    // a session checks what it receives against all its subscribers: the 1000 have their own
+    let (putter, reader, follower) = (
+        env.session().await,
+        env.session().await,
+        env.session().await,
+    );
+    let folder = format!("wy/{SITE}/downstream/pm/g0");
+    let mut beside = Vec::new();
+    for i in 0..1000 {
+        let key = format!("{folder}/followed{i}/~val");
+        beside.push(
+            follower
+                .declare_subscriber(key)
+                .callback(|_| {})
+                .await
+                .unwrap(),
+        );
+    }
+    // 100 puts of the point through the router, until the last one is there
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let _sub = reader
+        .declare_subscriber(format!("{folder}/*/~val"))
+        .callback(move |s| {
+            if s.payload().to_bytes().as_ref() == b"last" {
+                let _ = tx.send(());
+            }
+        })
+        .await
+        .unwrap();
+    let timed = |point: &'static str| {
+        let (putter, key) = (putter.clone(), format!("{folder}/{point}/~val"));
+        let rx = &rx;
+        async move {
+            let t = std::time::Instant::now();
+            for i in 0..100 {
+                let what = if i == 99 { "last" } else { "x" };
+                putter
+                    .put(&key, what)
+                    .congestion_control(zenoh::qos::CongestionControl::Block)
+                    .await
+                    .unwrap();
+            }
+            rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            t.elapsed()
+        }
+    };
+    eventually("a kept route of p0", 60, || async {
+        let (point, other) = (timed("p0").await, timed("nobody").await);
+        println!("100 puts: {point:?} of the link's point, {other:?} beside it");
+        (point * 4 < other).then_some(())
+    })
+    .await;
+    env.stop().await;
+}

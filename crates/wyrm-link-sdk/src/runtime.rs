@@ -29,7 +29,7 @@ use tracing::{debug, info, warn};
 use wyrm_core::audit::LinkOp;
 use wyrm_core::clock::now_s;
 use wyrm_core::codec::{from_slice, to_vec};
-use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_SET, SUFFIX_VAL};
+use wyrm_core::keyspace::{self, SUFFIX_BUSY, SUFFIX_META, SUFFIX_SET, SUFFIX_VAL};
 use wyrm_core::meta::{is_code, ActionResult, ParamMeta, Profile, TypeCode, Writable};
 use wyrm_core::profile::{self, ProfileDef};
 use wyrm_core::{Attachment, NodeMeta, Perm, SetRequest, Status, StatusGroup, Value};
@@ -69,10 +69,10 @@ pub struct LinkConfig {
     /// no storage of a link's values. Off for a host whose values a storage holds (the
     /// admin's `sys`) and in the test harness, whose tests bring their own stand-in storage.
     pub answer_val: bool,
-    /// Declare the keys of points in busy folders (default), so that the router keeps the
-    /// routes of their values. Not in a link of its own process: its session's router holds
-    /// that link only, and the broker gets the key as text anyway.
-    pub declare_busy: bool,
+    /// The link runs in a process of its own (default: no), so the router of its session is
+    /// not its broker's: it answers the broker's question for the points it puts often
+    /// (`~busy`), whose keys the broker then declares.
+    pub own_process: bool,
     pub secrets: SecretStore,
     /// Key prefix override (`wy/<site>/sys` for the admin). Default:
     /// `wy/<site>/downstream/<link>`.
@@ -128,7 +128,7 @@ impl LinkConfig {
             limited_keys: Vec::new(),
             driver_timeout: Duration::from_secs(5),
             answer_val: true,
-            declare_busy: true,
+            own_process: false,
             secrets: SecretStore::default(),
             root: None,
             open_actions: Vec::new(),
@@ -412,7 +412,7 @@ pub(crate) async fn spawn_kind(
             data_dir: cfg.data_dir,
             grants: cfg.grants,
             driver_timeout: cfg.driver_timeout,
-            declare_busy: cfg.declare_busy,
+            own_process: cfg.own_process,
         },
     );
     let (qtx, qrx) = mpsc::channel::<Query>(QUERY_DEPTH);
@@ -1168,6 +1168,15 @@ impl Shared {
                     }
                     .in_current_span(),
                 );
+            }
+            SUFFIX_BUSY if path.is_empty() && self.ctx.own_process() => {
+                let seen = param(&q, "rev").and_then(|r| r.parse().ok()).unwrap_or(0);
+                let (payload, att) = match self.ctx.busy_points(seen).as_ref().map(encode) {
+                    None => (Vec::new(), status_att(Status::Ok)),
+                    Some(Ok(p)) => (p, status_att(Status::Ok)),
+                    Some(Err(e)) => (Vec::new(), err_att(&e)),
+                };
+                reply_here(&q, payload, att, false).await;
             }
             s => match s.strip_prefix("~act/") {
                 Some(action) => {

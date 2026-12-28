@@ -11,7 +11,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use wyrm_core::{NodeMeta, Quality, Sample, Value};
+use wyrm_core::status::StatusCode;
+use wyrm_core::{Attachment, NodeMeta, Quality, Sample, Status, Value};
 use wyrm_link_sdk::harness::TestHarness;
 use wyrm_link_sdk::{Link, LinkCtx, Result};
 
@@ -129,5 +130,75 @@ async fn puts_and_removals_at_the_same_time_leave_no_key_behind() {
     }
     ctx.remove_node("f").await.unwrap();
     assert_eq!(ctx.declared_keys(), 0);
+    h.stop().await;
+}
+
+/// What the link answers its broker to `~busy?rev=<seen>`: status, number and paths.
+async fn told(ctx: &LinkCtx, seen: u64) -> (Option<StatusCode>, Option<(u64, Vec<String>)>) {
+    let key = format!("{}?rev={seen}", ctx.key("", "~busy"));
+    let r = ctx.client().get(key).await.unwrap();
+    let r = r.recv_async().await.unwrap();
+    let s = r.result().unwrap();
+    let att: Attachment =
+        wyrm_core::codec::from_slice(&s.attachment().unwrap().to_bytes()).unwrap();
+    let list = s.payload().to_bytes();
+    let list = (!list.is_empty()).then(|| {
+        let s: Sample = wyrm_core::codec::from_slice(&list).unwrap();
+        let Value::Array(paths) = s.v else {
+            panic!("no array: {:?}", s.v)
+        };
+        let mut paths: Vec<String> = paths
+            .into_iter()
+            .map(|p| match p {
+                Value::Str(p) => p,
+                other => panic!("no path: {other:?}"),
+            })
+            .collect();
+        paths.sort();
+        (s.t, paths)
+    });
+    (att.status, list)
+}
+
+/// A link in a process of its own tells its broker the points it puts often, by `update` and by
+/// a publisher, without the restricted ones and those that are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_in_its_own_process_tells_its_busy_points() {
+    let h = TestHarness::<Bare>::start_with((), |c| c.own_process = true).await;
+    let ctx = h.ctx().clone();
+    folder(&ctx, "quiet").await;
+    put(&ctx, "quiet", 0..100).await;
+    assert_eq!(told(&ctx, 0).await, (Some(Status::Ok.into()), None));
+
+    folder(&ctx, "pubs").await;
+    let p = ctx.publisher("pubs/p0").await.unwrap();
+    for n in 0..PUTS as u64 {
+        p.put(n, Quality::Good, n).await.unwrap();
+    }
+    let (_, list) = told(&ctx, 0).await;
+    let (rev, paths) = list.unwrap();
+    assert_eq!(paths, ["pubs/p0"]);
+    assert_eq!(told(&ctx, rev).await, (Some(Status::Ok.into()), None));
+
+    ctx.declare_node("vault", NodeMeta::folder().cfg("restricted", true))
+        .await
+        .unwrap();
+    ctx.declare_node("vault/p0", NodeMeta::number())
+        .await
+        .unwrap();
+    for n in 0..PUTS as u64 {
+        ctx.update("vault/p0", n, Quality::Good, n).await.unwrap();
+    }
+    let (_, list) = told(&ctx, rev).await;
+    let (rev, paths) = list.unwrap();
+    assert_eq!(paths, ["pubs/p0"], "a restricted node is not named");
+    ctx.remove_node("pubs").await.unwrap();
+    assert!(told(&ctx, rev).await.1.unwrap().1.is_empty());
+    h.stop().await;
+
+    // a link in the broker's process declares its keys there: no such question
+    let h = TestHarness::<Bare>::start_with((), |_| {}).await;
+    let (status, list) = told(h.ctx(), 0).await;
+    assert_eq!((status, list), (Some(Status::NotSupported.into()), None));
     h.stop().await;
 }

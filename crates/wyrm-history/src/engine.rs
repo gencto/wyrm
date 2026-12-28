@@ -393,6 +393,15 @@ impl Historian {
         self.run.lock().unwrap_or_else(|p| p.into_inner()).opener = opener;
     }
 
+    /// What [`open_sessions_with`](Self::open_sessions_with) set.
+    pub fn opener(&self) -> Option<SessionOpener> {
+        self.run
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .opener
+            .clone()
+    }
+
     /// Flush and stop every group; the session goes away.
     pub async fn detach(&self) {
         let groups: Vec<Running> = {

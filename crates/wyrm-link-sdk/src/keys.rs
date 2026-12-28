@@ -9,6 +9,12 @@
 //! Hence the rule is per folder, never per point: a folder whose puts within [`WINDOW`] would
 //! pay for its declarations has every point declared by that point's next put. A quiet or a
 //! very wide folder ([`WIDEST`]) stays as it is. A folder stays busy until it is removed.
+//!
+//! A link in a process of its own has two routers: the one of its session, for which it declares
+//! the keys as above, and its broker's. Zenoh does not pass such a declaration on: the value
+//! reaches the broker with its key as text. A router finds a text key among the declared ones
+//! of all its sessions, so the broker declares the points itself; it asks for them by `~busy`
+//! ([`Keys::told`]).
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -29,7 +35,7 @@ const PUTS_DIV: usize = 100;
 
 /// Folders with more children declare nothing: their first round of declarations would hold
 /// up the link for seconds.
-pub(crate) const WIDEST: usize = 2_000;
+pub const WIDEST: usize = 2_000;
 
 /// How often a folder that has enough puts is looked at.
 const LOOK_EVERY: usize = 1_000;
@@ -64,6 +70,9 @@ pub(crate) struct Keys {
     /// Points whose declaration is under way: another put of the same point must not use the
     /// key before the router knows it.
     declaring: HashSet<String>,
+    /// Rises with every change of the points; a time (µs), so that a link that starts again
+    /// does not come to a number of its last run.
+    rev: u64,
 }
 
 impl Keys {
@@ -116,7 +125,9 @@ impl Keys {
         key: Option<KeyExpr<'static>>,
     ) -> Option<KeyExpr<'static>> {
         self.declaring.remove(path);
-        self.points.insert(path.to_owned(), key?)
+        let key = key?;
+        self.changed();
+        self.points.insert(path.to_owned(), key)
     }
 
     /// The nodes `paths` were removed. Gives back their keys, to drop outside the lock.
@@ -125,7 +136,20 @@ impl Keys {
         for p in paths {
             self.folders.remove(p);
         }
-        paths.iter().filter_map(|p| self.points.remove(p)).collect()
+        let gone: Vec<_> = paths.iter().filter_map(|p| self.points.remove(p)).collect();
+        if !gone.is_empty() {
+            self.changed();
+        }
+        gone
+    }
+
+    fn changed(&mut self) {
+        self.rev = wyrm_core::clock::now_us().max(self.rev + 1);
+    }
+
+    /// The points that have a declared key, with the number of this state; `None`: it is `seen`.
+    pub fn told(&self, seen: u64) -> Option<(u64, Vec<String>)> {
+        (self.rev != seen).then(|| (self.rev, self.points.keys().cloned().collect()))
     }
 
     #[cfg(feature = "harness")]
@@ -178,8 +202,15 @@ mod tests {
         let key = KeyExpr::try_from("f/a").unwrap();
         assert!(k.declared("f/a", Some(key)).is_none());
         assert!(matches!(k.for_put("f/a", now, |_| 2), PutKey::Declared(_)));
+        // the broker is told once of each state
+        let (rev, paths) = k.told(0).unwrap();
+        assert_eq!(paths, ["f/a"]);
+        assert!(k.told(rev).is_none());
         // the folder goes: its points start anew
         assert_eq!(k.removed(&["f".into(), "f/a".into()]).len(), 1);
+        assert!(k
+            .told(rev)
+            .is_some_and(|(r, paths)| r > rev && paths.is_empty()));
         assert!(matches!(k.for_put("f/a", now, |_| 2), PutKey::Text));
     }
 }

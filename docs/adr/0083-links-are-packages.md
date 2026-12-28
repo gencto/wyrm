@@ -217,6 +217,13 @@ and for the packages first. The start does not hold back the links that have
 their packages until every package is here: one missing file would then stop
 all of them.
 
+**Values cost the broker the same.** Zenoh keeps a route only for a key that a
+session of the broker declared, and the declaration of a link in a process of
+its own does not leave that process. So the broker asks such a link for the
+points it puts often (`~busy`, spec 01 0.2.53) and declares them itself; the
+link applies the rule of an embedded one (docs/backlog.md §14). A package built
+before that runs as before, without the kept routes.
+
 **Not done here.** An expiry of the signed statement, and the port race of the
 loopback listener (its port is looked for before the router opens it).
 
