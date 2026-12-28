@@ -61,8 +61,7 @@ impl PackageFiles {
         )
     }
 
-    /// Every file of package `name`, the first directory first and in it the last name (a
-    /// newer version of one package) first.
+    /// Every file of package `name`, the first directory first.
     fn all(&self, name: &str) -> Vec<PathBuf> {
         let mut out = Vec::new();
         for dir in &self.0 {
@@ -73,34 +72,44 @@ impl PackageFiles {
                 .filter_map(|e| e.file_name().into_string().ok())
                 .filter(|f| is_file_of(f, name))
                 .collect();
-            here.sort_by(|a, b| b.cmp(a));
+            here.sort();
             out.extend(here.into_iter().map(|f| dir.join(f)));
         }
         out
     }
 
-    /// A file here that is package `name` and runs on this host, with its version and bytes.
+    /// The newest file here that is package `name` and runs on this host, by the version its
+    /// manifest names; of two with one version the first.
     fn read(&self, name: &str) -> Option<PackageFile> {
-        self.all(name).into_iter().find_map(|path| {
-            let zip = match read_zip(&path) {
-                Ok(z) => z,
-                Err(e) => {
-                    warn!(file = %path.display(), "package file: {e}");
-                    return None;
-                }
+        let mut best: Option<PackageFile> = None;
+        for path in self.all(name) {
+            let Some(file) = read_file(name, path) else {
+                continue;
             };
-            match packages::runs_here(&zip) {
-                Ok((def, version)) if def == name => Some(PackageFile { path, version, zip }),
-                Ok((other, _)) => {
-                    warn!(file = %path.display(), "package file: it is package {other}, not {name}");
-                    None
-                }
-                Err(e) => {
-                    warn!(file = %path.display(), "package file: {e}");
-                    None
-                }
+            if best
+                .as_ref()
+                .is_none_or(|b| updates::newer(&file.version, &b.version))
+            {
+                best = Some(file);
             }
-        })
+        }
+        best
+    }
+}
+
+/// The file at `path` as package `name` for this host; why it is not is logged.
+fn read_file(name: &str, path: PathBuf) -> Option<PackageFile> {
+    let read = read_zip(&path).and_then(|zip| packages::runs_here(&zip).map(|m| (m, zip)));
+    match read {
+        Ok(((def, version), zip)) if def == name => Some(PackageFile { path, version, zip }),
+        Ok(((other, _), _)) => {
+            warn!(file = %path.display(), "package file: it is package {other}, not {name}");
+            None
+        }
+        Err(e) => {
+            warn!(file = %path.display(), "package file: {e}");
+            None
+        }
     }
 }
 
@@ -606,6 +615,19 @@ mod tests {
         ] {
             assert_eq!(is_file_of(file, name), is, "{file} {name}");
         }
+    }
+
+    /// Of several files of one package the newest is taken, by the numbers of its version.
+    #[test]
+    fn the_newest_file_of_a_package_is_taken() {
+        let ctl = control_hosted("provide-newest", Arc::new(Has(&[])));
+        for v in ["0.9.0", "0.10.0", "0.2.0"] {
+            put(&ctl, &format!("modbus-{v}.zip"), &package("modbus", v));
+        }
+        assert_eq!(
+            ctl.package_files().read("modbus").unwrap().version,
+            "0.10.0"
+        );
     }
 
     /// The driver a build lost: its stored link runs from the package and keeps what it is.
