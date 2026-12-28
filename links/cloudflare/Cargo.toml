@@ -25,18 +25,14 @@ required-features = ["process"]
 
 [dependencies]
 wyrm-core = { workspace = true, features = ["tls"] }
+wyrm-net = { workspace = true, features = ["http"] }
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 thiserror.workspace = true
-# HTTP/1.1 client: plain hyper over tokio-rustls with the ring provider.
+# HTTP/1.1 client: hyper over a connection of `wyrm-net`.
 hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 bytes.workspace = true
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-rustls-pki-types = { workspace = true, features = ["std"] }
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-rustls-native-certs.workspace = true
 serde_json.workspace = true
 jiff = { workspace = true, features = ["std"] }
 tracing.workspace = true

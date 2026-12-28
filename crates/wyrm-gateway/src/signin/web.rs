@@ -9,14 +9,13 @@
 //! [`super::attrs::MAX_IMAGE`] bytes, [`PICTURE_TIMEOUT`]).
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper_util::rt::TokioIo;
-use rustls_pki_types::ServerName;
+use http_body_util::Full;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
+use wyrm_net::dial::{dial, Dial, DialError, Reach, Stream};
+use wyrm_net::http::{read_body, BodyError, Conn};
+use wyrm_net::tls;
 
 /// Largest answer read (a JWKS of a large IdP is a few KiB).
 const MAX_BODY: usize = 512 * 1024;
@@ -89,23 +88,11 @@ pub(crate) fn host_of(url: &str) -> String {
         .map_or_else(|_| "?".to_owned(), |u| u.url.host.url_form())
 }
 
-fn connector(ca_pem: Option<&str>) -> Result<tokio_rustls::TlsConnector, String> {
-    use rustls_pki_types::pem::PemObject;
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    if let Some(pem) = ca_pem.filter(|p| !p.trim().is_empty()) {
-        for c in rustls_pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()) {
-            let c = c.map_err(|e| format!("ca_pem: {e}"))?;
-            roots.add(c).map_err(|e| format!("ca_pem: {e}"))?;
-        }
-    }
-    let mut cfg = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("tls: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(tokio_rustls::TlsConnector::from(Arc::new(cfg)))
+fn tls_config(ca_pem: Option<&str>) -> Result<Arc<tls::ClientConfig>, String> {
+    let mut roots = tls::public_roots();
+    tls::add_pem(&mut roots, ca_pem.unwrap_or_default().as_bytes())
+        .map_err(|e| format!("ca_pem: {e}"))?;
+    tls::client_config(roots.into(), None, true).map_err(|e| format!("tls: {e}"))
 }
 
 /// What one exchange asks for and reads.
@@ -114,25 +101,17 @@ struct Ask<'a> {
     max: usize,
 }
 
-async fn exchange<IO>(
-    io: IO,
+async fn exchange(
+    io: Stream,
     host: &str,
     target: &str,
     send: &Send<'_>,
     ask: &Ask<'_>,
-) -> Result<Raw, BodyFail>
-where
-    IO: AsyncRead + AsyncWrite + Unpin + std::marker::Send + 'static,
-{
+) -> Result<Raw, BodyFail> {
     let other = |e: String| BodyFail::Other(e);
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io))
+    let mut conn = Conn::new(io)
         .await
         .map_err(|e| other(format!("http: {e}")))?;
-    let conn = tokio::spawn(async move {
-        if let Err(e) = conn.await {
-            tracing::debug!(error = %e, "sign-in: the connection to the IdP ended");
-        }
-    });
     let req = hyper::Request::builder()
         .uri(target)
         .header(hyper::header::HOST, host)
@@ -169,8 +148,8 @@ where
         }
     }
     .map_err(|e| other(format!("request: {e}")))?;
-    let resp = sender
-        .send_request(req)
+    let resp = conn
+        .send(req)
         .await
         .map_err(|e| other(format!("http: {e}")))?;
     let status = resp.status().as_u16();
@@ -184,20 +163,12 @@ where
         .get(hyper::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .and_then(error_param);
-    let body = Limited::new(resp.into_body(), ask.max)
-        .collect()
+    let body = read_body(resp.into_body(), ask.max)
         .await
-        .map_err(|e| {
-            if e.downcast_ref::<http_body_util::LengthLimitError>()
-                .is_some()
-            {
-                BodyFail::TooLarge
-            } else {
-                other(format!("body: {e}"))
-            }
-        })?
-        .to_bytes();
-    conn.abort();
+        .map_err(|e| match e {
+            BodyError::TooLarge(_) => BodyFail::TooLarge,
+            e => other(format!("body: {e}")),
+        })?;
     Ok(Raw {
         status,
         media,
@@ -242,28 +213,33 @@ async fn call_inner(
         BodyFail::Other(why) => Failed::Unreachable(fail(why)),
     };
     let target = u.url.target();
-    let connect_to = (u.url.host.text(), u.port);
-    let tcp = TcpStream::connect(connect_to)
-        .await
-        .map_err(|e| fail(format!("connect: {e}")))?;
     let host_header = if u.url.port.is_some() {
         format!("{host}:{}", u.port)
     } else {
         host.clone()
     };
-    if !u.tls {
-        return exchange(tcp, &host_header, &target, send, ask)
-            .await
-            .map_err(body_fail);
-    }
-    let name =
-        ServerName::try_from(u.url.host.text()).map_err(|e| fail(format!("server name: {e}")))?;
-    let tls = connector(ca_pem)
-        .map_err(fail)?
-        .connect(name, tcp)
-        .await
-        .map_err(|e| fail(format!("tls: {e}")))?;
-    exchange(tls, &host_header, &target, send, ask)
+    let cfg = if u.tls {
+        Some(tls_config(ca_pem).map_err(fail)?)
+    } else {
+        None
+    };
+    let io = dial(&Dial {
+        host: &host,
+        port: u.port,
+        at: &host,
+        tls: cfg.as_ref(),
+        reach: Reach::Any,
+    })
+    .await
+    // the host is named beside it
+    .map_err(|e| {
+        fail(match e {
+            DialError::Connect { source, .. } => format!("connect: {source}"),
+            DialError::Tls { source, .. } => format!("tls: {source}"),
+            e => e.to_string(),
+        })
+    })?;
+    exchange(io, &host_header, &target, send, ask)
         .await
         .map_err(body_fail)
 }

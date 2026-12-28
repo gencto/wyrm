@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_rustls::rustls;
 use wyrm_core::Value;
+use wyrm_net::tls;
 
 mod decode;
 
@@ -231,7 +232,7 @@ pub async fn begin(url: &str, code: &str) -> Result<Pending, SetupError> {
         host: host.clone(),
         port,
         tls: Some((
-            tokio_rustls::TlsConnector::from(Arc::new(unverified_config()?)),
+            tokio_rustls::TlsConnector::from(unverified_config()?),
             rustls::pki_types::ServerName::try_from(bare.clone())
                 .map_err(|e| SetupError::Url(format!("gateway url: {e}")))?,
         )),
@@ -252,7 +253,7 @@ pub async fn begin(url: &str, code: &str) -> Result<Pending, SetupError> {
         host,
         port,
         tls: Some((
-            tokio_rustls::TlsConnector::from(Arc::new(pinned_config(&offer.ca_der)?)),
+            tokio_rustls::TlsConnector::from(pinned_config(&offer.ca_der)?),
             server,
         )),
         access: None,
@@ -276,87 +277,20 @@ fn check_again(again: &Value, code: &str, offer: &Offer) -> Result<(), SetupErro
     }
 }
 
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(wyrm_core::tls::provider())
-}
-
 /// TLS that trusts `ca_der` alone.
-fn pinned_config(ca_der: &[u8]) -> Result<rustls::ClientConfig, Error> {
-    let mut roots = rustls::RootCertStore::empty();
+fn pinned_config(ca_der: &[u8]) -> Result<Arc<tls::ClientConfig>, Error> {
+    let mut roots = tls::RootCertStore::empty();
     roots
         .add(rustls::pki_types::CertificateDer::from(ca_der.to_vec()))
         .map_err(|e| Error::Transport(format!("the CA of /api/info: {e}")))?;
-    let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()
-        .map_err(transport)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(cfg)
+    tls::client_config(roots.into(), None, true).map_err(transport)
 }
 
 /// TLS that takes any certificate (the handshake's signatures are still checked): for the
 /// one `GET /api/info` whose answer is then proven by the setup code. Nothing is sent over
 /// it but that request.
-fn unverified_config() -> Result<rustls::ClientConfig, Error> {
-    let p = provider();
-    let mut cfg = rustls::ClientConfig::builder_with_provider(p.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(transport)?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyCert(p)))
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(cfg)
-}
-
-/// Any server certificate, the handshake's signatures checked.
-#[derive(Debug)]
-struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::client::danger::ServerCertVerifier for AnyCert {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
+fn unverified_config() -> Result<Arc<tls::ClientConfig>, Error> {
+    tls::client_config(tls::Trust::AnyCertificate, None, true).map_err(transport)
 }
 
 #[cfg(test)]

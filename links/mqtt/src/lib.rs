@@ -49,6 +49,7 @@ use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macro of the same name.
 use wyrm_link_sdk::driver::{Driver, DriverError, Framework, ParamEnum, Params, PointId, Tree};
 use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ParamEnum, ReplySink, Secret, SecretStore};
+use wyrm_net::tls;
 
 /// Incoming and outgoing MQTT packet limit.
 const MAX_PACKET: usize = 256 * 1024;
@@ -709,70 +710,24 @@ async fn run_event_loop(mut el: EventLoop, client: AsyncClient, shared: Arc<Mute
     }
 }
 
-fn tls_config(c: &Conn) -> Result<rustls::ClientConfig, DriverError> {
-    use rustls_pki_types::pem::PemObject;
-    use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+fn tls_config(c: &Conn) -> Result<Arc<tls::ClientConfig>, DriverError> {
     let tls_err =
         |what: &str, e: &dyn std::fmt::Display| DriverError::Transport(format!("{what}: {e}"));
-    let mut roots = rustls::RootCertStore::empty();
-    let pem = if !c.ca_pem.is_empty() {
-        Some(("ca_pem".to_owned(), c.ca_pem.as_bytes().to_vec()))
-    } else if !c.ca_file.is_empty() {
+    let roots = if c.ca_pem.is_empty() && !c.ca_file.is_empty() {
         let what = format!("ca_file {}", c.ca_file);
-        let b = std::fs::read(&c.ca_file).map_err(|e| tls_err(&what, &e))?;
-        Some((what, b))
+        let pem = std::fs::read(&c.ca_file).map_err(|e| tls_err(&what, &e))?;
+        tls::pem_roots(&pem).map_err(|e| tls_err(&what, &e))?
     } else {
-        None
+        tls::roots(&c.ca_pem).map_err(|e| tls_err("tls", &e))?
     };
-    match pem {
-        None => {
-            let found = rustls_native_certs::load_native_certs();
-            roots.add_parsable_certificates(found.certs);
-        }
-        Some((what, pem)) => {
-            for cert in CertificateDer::pem_slice_iter(&pem) {
-                let cert = cert.map_err(|e| tls_err(&what, &e))?;
-                roots.add(cert).map_err(|e| tls_err(&what, &e))?;
-            }
-        }
-    }
-    if roots.is_empty() {
-        return Err(DriverError::Transport("tls: no CA certificates".into()));
-    }
-    // ring only: never the process default provider (aws-lc is forbidden).
-    let b = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| tls_err("tls", &e))?
-        .with_root_certificates(roots);
-    if c.cert_pem.is_empty() {
-        return Ok(b.with_no_client_auth());
-    }
-    let chain = CertificateDer::pem_slice_iter(c.cert_pem.as_bytes())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| tls_err("cert_pem", &e))?;
-    if chain.is_empty() {
-        return Err(DriverError::Transport("cert_pem: no certificate".into()));
-    }
-    // Never echo the key's content in an error.
-    let key = PrivateKeyDer::from_pem_slice(c.key_pem.expose()).map_err(|e| {
-        DriverError::Transport(format!("key_pem: not a PEM private key ({})", pem_why(&e)))
-    })?;
-    b.with_client_auth_cert(chain, key)
+    let identity = if c.cert_pem.is_empty() {
+        None
+    } else {
+        let own = tls::Identity::from_pem(c.cert_pem.as_bytes(), c.key_pem.expose());
+        Some(own.map_err(|e| DriverError::Transport(e.to_string()))?)
+    };
+    tls::client_config(tls::Trust::Roots(roots), identity, false)
         .map_err(|e| tls_err("cert_pem/key_pem", &e))
-}
-
-/// Why a PEM text did not read, without its content: two of the library's
-/// errors carry a line of the text, and the text here is a private key.
-fn pem_why(e: &rustls_pki_types::pem::Error) -> &'static str {
-    use rustls_pki_types::pem::Error as E;
-    match e {
-        E::MissingSectionEnd { .. } => "a section has no END line",
-        E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
-        E::Base64Decode(_) => "the base64 does not decode",
-        E::NoItemsFound => "no private key in it",
-        E::SectionTooLarge => "a section is too large",
-        _ => "unreadable",
-    }
 }
 
 /// A client id from the one random source. A broker ends the session of a client when
@@ -829,7 +784,7 @@ impl Driver for MqttDriver {
         if c.tls {
             let cfg = tls_config(c)?;
             o.set_transport(rumqttc::Transport::tls_with_config(
-                TlsConfiguration::Rustls(Arc::new(cfg)),
+                TlsConfiguration::Rustls(cfg),
             ));
         }
         let (client, mut el) = AsyncClient::new(o, 64);

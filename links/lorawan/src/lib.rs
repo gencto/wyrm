@@ -358,15 +358,9 @@ impl LnsApi {
             return Ok(None);
         }
         let tls = api::tls_config(ca_pem).map_err(|e| e.to_string())?;
-        api::Api::new(
-            &self.url,
-            self.key.clone(),
-            Some(std::sync::Arc::new(tls)),
-            timeout,
-            flavor,
-        )
-        .map(Some)
-        .map_err(|e| e.to_string())
+        api::Api::new(&self.url, self.key.clone(), Some(tls), timeout, flavor)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
 }
 

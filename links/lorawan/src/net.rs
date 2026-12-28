@@ -21,6 +21,8 @@ use tokio_tungstenite::tungstenite::Error as WsError;
 use tokio_tungstenite::WebSocketStream;
 use wyrm_core::Value;
 use wyrm_link_sdk::Secret;
+use wyrm_net::dial::{dial, Dial, DialError, Reach};
+use wyrm_net::tls;
 
 /// Incoming and outgoing MQTT packet limit.
 pub const MAX_PACKET: usize = 256 * 1024;
@@ -613,48 +615,25 @@ pub enum OpenError {
     Timeout(String),
     #[error("connect {0}: {1}")]
     Connect(String, String),
+    #[error("{0}")]
+    Dial(#[source] DialError),
     #[error("subscribe {0}: refused (check the user's rights on the application)")]
     Refused(String),
 }
 
 /// The TLS client settings: the CA (or the system's roots) and, for
 /// mutual TLS, the client certificate.
-pub fn tls_config(c: &BrokerCfg) -> Result<rustls::ClientConfig, OpenError> {
-    use rustls_pki_types::pem::PemObject;
-    use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-    let tls_err = |what: &str, e: &dyn std::fmt::Display| OpenError::Tls(format!("{what}: {e}"));
-    let mut roots = rustls::RootCertStore::empty();
-    if c.ca_pem.trim().is_empty() {
-        let found = rustls_native_certs::load_native_certs();
-        roots.add_parsable_certificates(found.certs);
+pub fn tls_config(c: &BrokerCfg) -> Result<Arc<tls::ClientConfig>, OpenError> {
+    let refused = |e: &dyn std::fmt::Display| OpenError::Tls(e.to_string());
+    let roots = tls::roots(&c.ca_pem).map_err(|e| refused(&e))?;
+    let identity = if c.cert_pem.trim().is_empty() {
+        None
     } else {
-        for cert in CertificateDer::pem_slice_iter(c.ca_pem.as_bytes()) {
-            let cert = cert.map_err(|e| tls_err("ca_pem", &e))?;
-            roots.add(cert).map_err(|e| tls_err("ca_pem", &e))?;
-        }
-    }
-    if roots.is_empty() {
-        return Err(OpenError::Tls("tls: no CA certificates".into()));
-    }
-    // ring only: never the process default provider.
-    let b = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| tls_err("tls", &e))?
-        .with_root_certificates(roots);
-    if c.cert_pem.trim().is_empty() {
-        return Ok(b.with_no_client_auth());
-    }
-    let chain = CertificateDer::pem_slice_iter(c.cert_pem.as_bytes())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| tls_err("cert_pem", &e))?;
-    if chain.is_empty() {
-        return Err(OpenError::Tls("cert_pem: no certificate".into()));
-    }
-    // Never echo the key's content in an error.
-    let key = PrivateKeyDer::from_pem_slice(c.key_pem.expose())
-        .map_err(|e| OpenError::Tls(format!("key_pem: not a PEM private key ({e})")))?;
-    b.with_client_auth_cert(chain, key)
-        .map_err(|e| tls_err("cert_pem/key_pem", &e))
+        let own = tls::Identity::from_pem(c.cert_pem.as_bytes(), c.key_pem.expose());
+        Some(own.map_err(|e| refused(&e))?)
+    };
+    tls::client_config(tls::Trust::Roots(roots), identity, false)
+        .map_err(|e| OpenError::Tls(format!("cert_pem/key_pem: {e}")))
 }
 
 /// Connect, subscribe, and start the session's task.
@@ -677,7 +656,7 @@ pub async fn open(c: &BrokerCfg, server: Server, add_devices: bool) -> Result<Se
     if c.tls {
         let cfg = tls_config(c)?;
         o.set_transport(rumqttc::Transport::tls_with_config(
-            TlsConfiguration::Rustls(Arc::new(cfg)),
+            TlsConfiguration::Rustls(cfg),
         ));
     }
     let (client, mut el) = AsyncClient::new(o, 64);
@@ -860,18 +839,6 @@ pub async fn open_ws(
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_owned();
-    // only to an address the links may reach (no link-local or metadata one)
-    let tcp = tokio::time::timeout(b.timeout, async {
-        let addrs = wyrm_link_sdk::outbound::resolve(&host, b.port)
-            .await
-            .map_err(|e| OpenError::Connect(target.clone(), e.to_string()))?;
-        tokio::net::TcpStream::connect(addrs.as_slice())
-            .await
-            .map_err(|e| OpenError::Connect(target.clone(), e.to_string()))
-    })
-    .await
-    .map_err(|_elapsed| OpenError::Timeout(target.clone()))??;
-    let _nodelay = tcp.set_nodelay(true);
     let authority = if host.contains(':') {
         format!("[{host}]:{}", b.port)
     } else {
@@ -890,39 +857,29 @@ pub async fn open_ws(
         (None, None)
     };
     let keepalive = Duration::from_secs(b.keepalive_s.max(5).into());
-    let task = if b.tls {
-        let cfg = tls_config(b)?;
-        let name = rustls_pki_types::ServerName::try_from(host.clone())
-            .map_err(|e| OpenError::Tls(format!("host: {e}")))?;
-        let tls = tokio::time::timeout(
-            b.timeout,
-            tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, tcp),
-        )
+    let cfg = if b.tls { Some(tls_config(b)?) } else { None };
+    // only to an address the links may reach (no link-local or metadata one)
+    let to = Dial {
+        host: &host,
+        port: b.port,
+        at: &target,
+        tls: cfg.as_ref(),
+        reach: Reach::Link,
+    };
+    let io = tokio::time::timeout(b.timeout, dial(&to))
         .await
         .map_err(|_elapsed| OpenError::Timeout(target.clone()))?
-        .map_err(|e| OpenError::Connect(target.clone(), format!("tls: {e}")))?;
-        let ws = upgrade(&url, tls, b.timeout, &target).await?;
-        tokio::spawn(run_ws(
-            ws,
-            rx,
-            server.clone(),
-            shared.clone(),
-            htx,
-            keepalive,
-            b.timeout,
-        ))
-    } else {
-        let ws = upgrade(&url, tcp, b.timeout, &target).await?;
-        tokio::spawn(run_ws(
-            ws,
-            rx,
-            server.clone(),
-            shared.clone(),
-            htx,
-            keepalive,
-            b.timeout,
-        ))
-    };
+        .map_err(OpenError::Dial)?;
+    let ws = upgrade(&url, io, b.timeout, &target).await?;
+    let task = tokio::spawn(run_ws(
+        ws,
+        rx,
+        server.clone(),
+        shared.clone(),
+        htx,
+        keepalive,
+        b.timeout,
+    ));
     Ok(Session {
         out: Out::Ws(tx),
         shared,
@@ -1052,7 +1009,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         match open_ws(&cfg, Server::Loriot, false).await {
-            Err(OpenError::Connect(_, why)) => assert_eq!(why, want),
+            Err(e @ OpenError::Dial(DialError::Resolve(_))) => assert_eq!(e.to_string(), want),
             Err(other) => panic!("{other}"),
             Ok(_) => panic!("connected"),
         }

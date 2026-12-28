@@ -169,7 +169,7 @@ pub fn valid_id(id: &str) -> bool {
 fn endpoint(
     name: &str,
     url: &str,
-    tls: &Option<std::sync::Arc<wyrm_filestore::http::TlsConfig>>,
+    tls: &Option<std::sync::Arc<wyrm_net::tls::ClientConfig>>,
 ) -> Result<(Http, Endpoint), LinkError> {
     let ep = Endpoint::parse(url).map_err(|e| bad(name, e))?;
     if !ep.tls && !ep.is_loopback() {

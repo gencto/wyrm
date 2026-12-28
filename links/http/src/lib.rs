@@ -60,6 +60,7 @@ use wyrm_link_sdk::driver::{
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{Args, ParamEnum, Params};
+use wyrm_net::tls::{self, IdentityError, TrustError};
 
 /// The `http` link: the framework running [`HttpDriver`].
 pub type Http = Framework<HttpDriver>;
@@ -279,20 +280,6 @@ impl Params for Conn {
     }
 }
 
-/// Why a PEM text did not read, without its content: two of the library's
-/// errors carry a line of the text, and the text here is a private key.
-fn pem_why(e: &rustls_pki_types::pem::Error) -> &'static str {
-    use rustls_pki_types::pem::Error as E;
-    match e {
-        E::MissingSectionEnd { .. } => "a section has no END line",
-        E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
-        E::Base64Decode(_) => "the base64 does not decode",
-        E::NoItemsFound => "no private key in it",
-        E::SectionTooLarge => "a section is too large",
-        _ => "unreadable",
-    }
-}
-
 fn api_key_header(name: &str) -> wyrm_link_sdk::Result<HeaderName> {
     let h = HeaderName::from_bytes(name.as_bytes()).map_err(
         |hyper::header::InvalidHeaderName { .. }| bad("api_key_name", "not a header name"),
@@ -483,7 +470,7 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
         headers.push((name, value));
     }
     let tls = if origin.tls {
-        Some(Arc::new(tls_config(p)?))
+        Some(tls_config(p)?)
     } else {
         None
     };
@@ -515,132 +502,42 @@ fn prepare(p: &ConnParams) -> wyrm_link_sdk::Result<Prepared> {
     })
 }
 
-/// Accepts any server certificate but still checks the handshake
-/// signatures (`insecure_skip_verify`).
-#[derive(Debug)]
-struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::client::danger::ServerCertVerifier for NoVerify {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls_pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
-        _server_name: &rustls_pki_types::ServerName<'_>,
-        _ocsp: &[u8],
-        _now: rustls_pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls_pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls_pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
-}
-
-/// The host's CA certificates (`rustls-native-certs`), loaded once per
-/// process (CAs the host adds later need a restart), and the first
-/// error of the load, if any.
-type Roots = (
-    Vec<rustls_pki_types::CertificateDer<'static>>,
-    Option<String>,
-);
-
-static SYSTEM_ROOTS: std::sync::LazyLock<Roots> = std::sync::LazyLock::new(|| {
-    let r = rustls_native_certs::load_native_certs();
-    (r.certs, r.errors.first().map(|e| e.to_string()))
-});
-
-fn tls_config(p: &ConnParams) -> wyrm_link_sdk::Result<rustls::ClientConfig> {
-    use rustls_pki_types::pem::PemObject;
-    use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-    // ring only: never the process default provider (aws-lc is forbidden).
-    let provider = Arc::new(wyrm_core::tls::provider());
-    let b = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| bad("tls", e))?;
-    let b = if p.insecure_skip_verify {
+fn tls_config(p: &ConnParams) -> wyrm_link_sdk::Result<Arc<tls::ClientConfig>> {
+    let trust = if p.insecure_skip_verify {
         if !p.ca_pem.is_empty() {
             return Err(bad(
                 "ca_pem",
                 "give ca_pem or insecure_skip_verify, not both",
             ));
         }
-        b.dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+        tls::Trust::AnyCertificate
     } else {
-        let mut roots = rustls::RootCertStore::empty();
-        if p.ca_pem.trim().is_empty() {
-            let (certs, err) = &*SYSTEM_ROOTS;
-            roots.add_parsable_certificates(certs.iter().cloned());
-            if roots.is_empty() {
-                let why = err
-                    .as_deref()
-                    .map(|e| format!(" ({e})"))
-                    .unwrap_or_default();
-                return Err(bad(
-                    "ca_pem",
-                    format!("no system CA certificates found{why}: give ca_pem"),
-                ));
-            }
-        } else {
-            for cert in CertificateDer::pem_slice_iter(p.ca_pem.as_bytes()) {
-                let cert = cert.map_err(|e| bad("ca_pem", e))?;
-                roots.add(cert).map_err(|e| bad("ca_pem", e))?;
-            }
-            if roots.is_empty() {
-                return Err(bad("ca_pem", "no certificate"));
-            }
-        }
-        b.with_root_certificates(roots)
+        tls::Trust::Roots(tls::roots(&p.ca_pem).map_err(|e| match e {
+            TrustError::CaPem(e) => bad("ca_pem", e),
+            e @ TrustError::System(_) => bad("ca_pem", e),
+        })?)
     };
-    let mut cfg = if p.cert_pem.trim().is_empty() {
-        b.with_no_client_auth()
+    let identity = if p.cert_pem.trim().is_empty() {
+        None
     } else {
-        let chain = CertificateDer::pem_slice_iter(p.cert_pem.as_bytes())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| bad("cert_pem", e))?;
-        if chain.is_empty() {
-            return Err(bad("cert_pem", "no certificate"));
-        }
         if p.key_pem.is_empty() {
             return Err(bad("key_pem", "required with cert_pem"));
         }
-        // Never echo the key's content in an error.
-        let key = PrivateKeyDer::from_pem_slice(p.key_pem.as_bytes())
-            .map_err(|e| bad("key_pem", format!("not a PEM private key: {}", pem_why(&e))))?;
-        b.with_client_auth_cert(chain, key)
-            .map_err(|e| bad("key_pem", format!("does not match cert_pem: {e}")))?
+        let own = tls::Identity::from_pem(p.cert_pem.as_bytes(), p.key_pem.as_bytes());
+        Some(own.map_err(|e| match e {
+            IdentityError::Certificate(e) => bad("cert_pem", e),
+            IdentityError::NoCertificate => bad("cert_pem", "no certificate"),
+            IdentityError::Key(why) => bad("key_pem", format!("not a PEM private key: {why}")),
+        })?)
     };
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(cfg)
+    let own = identity.is_some();
+    tls::client_config(trust, identity, true).map_err(|e| {
+        if own {
+            bad("key_pem", format!("does not match cert_pem: {e}"))
+        } else {
+            bad("tls", e)
+        }
+    })
 }
 
 // ---------- device ----------

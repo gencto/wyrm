@@ -4,15 +4,12 @@
 //! loopback address (a local mirror, tests).
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty, Limited};
-use hyper_util::rt::TokioIo;
-use rustls_pki_types::ServerName;
-use std::sync::Arc;
+use http_body_util::Empty;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, Url, UrlError};
+use wyrm_net::dial::{dial, Dial, DialError, Reach, Stream};
+use wyrm_net::http::{read_body, BodyError, Conn};
+use wyrm_net::tls::{client_config, public_roots};
 
 const MAX_REDIRECTS: usize = 3;
 
@@ -36,6 +33,8 @@ pub enum FetchError {
     /// The TLS client was not built.
     #[error("tls: {0}")]
     TlsConfig(#[source] rustls::Error),
+    #[error("{0}")]
+    Resolve(#[source] wyrm_net::outbound::ResolveError),
     #[error("connect {host}: {source}")]
     Connect {
         host: String,
@@ -133,43 +132,32 @@ fn redirect(t: &Target, location: &str) -> String {
     format!("{scheme}://{}:{}{location}", t.host, t.port)
 }
 
-fn tls() -> Result<TlsConnector, FetchError> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let provider = Arc::new(wyrm_core::tls::provider());
-    let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(FetchError::TlsConfig)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(TlsConnector::from(Arc::new(cfg)))
-}
-
 enum Answer {
     Body(Vec<u8>),
     Redirect(String),
 }
 
-async fn exchange<IO>(io: IO, t: &Target, max: usize) -> Result<Answer, FetchError>
-where
-    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io))
-        .await
-        .map_err(FetchError::Http)?;
-    let conn = tokio::spawn(async move {
-        let _ = conn.await;
-    });
+impl From<DialError> for FetchError {
+    fn from(e: DialError) -> Self {
+        match e {
+            DialError::Connect { at: host, source } => Self::Connect { host, source },
+            DialError::ServerName { host, source } => Self::ServerName { host, source },
+            DialError::Tls { at: host, source } => Self::Tls { host, source },
+            DialError::Resolve(e) => Self::Resolve(e),
+        }
+    }
+}
+
+async fn exchange(io: Stream, t: &Target, max: usize) -> Result<Answer, FetchError> {
+    let mut conn = Conn::new(io).await.map_err(FetchError::Http)?;
     let req = hyper::Request::get(t.path.as_str())
         .header(hyper::header::HOST, t.host.as_str())
         .header(hyper::header::USER_AGENT, "wyrmd")
         .body(Empty::<Bytes>::new())
         .map_err(FetchError::Request)?;
-    let resp = sender.send_request(req).await.map_err(FetchError::Http)?;
+    let resp = conn.send(req).await.map_err(FetchError::Http)?;
     let status = resp.status();
     if status.is_redirection() {
-        conn.abort();
         let loc = resp
             .headers()
             .get(hyper::header::LOCATION)
@@ -178,46 +166,29 @@ where
         return Ok(Answer::Redirect(redirect(t, loc)));
     }
     if !status.is_success() {
-        conn.abort();
         return Err(FetchError::Status(status.as_u16()));
     }
-    let body = Limited::new(resp.into_body(), max)
-        .collect()
-        .await
-        .map_err(|e| match e.downcast::<http_body_util::LengthLimitError>() {
-            Ok(source) => FetchError::TooLarge { max, source },
-            Err(source) => FetchError::Body { max, source },
-        })?
-        .to_bytes();
-    conn.abort();
-    Ok(Answer::Body(body.to_vec()))
+    match read_body(resp.into_body(), max).await {
+        Ok(body) => Ok(Answer::Body(body.to_vec())),
+        Err(BodyError::TooLarge(source)) => Err(FetchError::TooLarge { max, source }),
+        Err(BodyError::Broken(source)) => Err(FetchError::Body { max, source }),
+    }
 }
 
 async fn get_inner(url: &str, max: usize) -> Result<Vec<u8>, FetchError> {
     let mut url = url.trim().to_owned();
+    let public = client_config(public_roots().into(), None, true).map_err(FetchError::TlsConfig)?;
     for _ in 0..=MAX_REDIRECTS {
         let t = parse(&url)?;
-        let host = || t.host.clone();
-        let tcp = TcpStream::connect((t.host.trim_matches(['[', ']']), t.port))
-            .await
-            .map_err(|source| {
-                let host = host();
-                FetchError::Connect { host, source }
-            })?;
-        let answer = if t.tls {
-            let name = ServerName::try_from(t.host.clone()).map_err(|source| {
-                let host = host();
-                FetchError::ServerName { host, source }
-            })?;
-            let io = tls()?.connect(name, tcp).await.map_err(|source| {
-                let host = host();
-                FetchError::Tls { host, source }
-            })?;
-            exchange(io, &t, max).await?
-        } else {
-            exchange(tcp, &t, max).await?
-        };
-        match answer {
+        let io = dial(&Dial {
+            host: &t.host,
+            port: t.port,
+            at: &t.host,
+            tls: t.tls.then_some(&public),
+            reach: Reach::Any,
+        })
+        .await?;
+        match exchange(io, &t, max).await? {
             Answer::Body(b) => return Ok(b),
             Answer::Redirect(next) => url = next,
         }
@@ -242,6 +213,8 @@ pub async fn get(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, Fe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_body_util::{BodyExt, Limited};
+    use rustls_pki_types::ServerName;
 
     /// The parser before review S4, kept to compare.
     fn old_parse(url: &str) -> Result<Target, String> {

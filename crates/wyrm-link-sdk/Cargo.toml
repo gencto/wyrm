@@ -25,6 +25,8 @@ tls62351 = ["dep:rustls", "dep:rustls-pki-types", "wyrm-core/tls"]
 
 [dependencies]
 wyrm-core = { workspace = true, features = ["ring"] }
+# The addresses a link may reach (`outbound`); TLS and HTTP clients take its features.
+wyrm-net.workspace = true
 zenoh.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net"] }

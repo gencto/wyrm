@@ -6797,7 +6797,6 @@ dependencies = [
  "hex",
  "http-body-util",
  "hyper 1.12.0",
- "hyper-util",
  "minicbor",
  "nix 0.29.0",
  "postcard",
@@ -6810,15 +6809,14 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "wat",
- "webpki-roots",
  "wyrm-client",
  "wyrm-core",
  "wyrm-history",
  "wyrm-link-sdk",
+ "wyrm-net",
  "wyrm-state",
  "wyrm-storage",
  "wyrm-wasm-host",
@@ -6955,15 +6953,12 @@ dependencies = [
  "hyper-util",
  "nix 0.29.0",
  "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tracing",
- "webpki-roots",
  "wyrm-core",
  "wyrm-link-sdk",
+ "wyrm-net",
  "zeroize",
 ]
 
@@ -7033,7 +7028,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "webpki-roots",
  "wyrm-bench",
  "wyrm-client",
  "wyrm-core",
@@ -7045,6 +7039,7 @@ dependencies = [
  "wyrm-link-mock",
  "wyrm-link-sdk",
  "wyrm-mcp",
+ "wyrm-net",
  "wyrm-state",
  "x509-parser",
  "zenoh",
@@ -7062,8 +7057,8 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
- "webpki-roots",
  "wyrm-core",
+ "wyrm-net",
  "zeroize",
 ]
 
@@ -7129,20 +7124,16 @@ dependencies = [
  "hex",
  "http-body-util",
  "hyper 1.12.0",
- "hyper-util",
  "jsonschema",
  "minicbor",
  "postcard",
  "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tracing",
  "tracing-subscriber",
- "webpki-roots",
  "wyrm-client",
  "wyrm-core",
  "wyrm-flow",
@@ -7150,6 +7141,7 @@ dependencies = [
  "wyrm-link-mock",
  "wyrm-link-sdk",
  "wyrm-mcp",
+ "wyrm-net",
  "wyrm-state",
  "zenoh",
  "zeroize",
@@ -7215,19 +7207,15 @@ dependencies = [
  "clap",
  "http-body-util",
  "hyper 1.12.0",
- "hyper-util",
  "jiff 0.2.38",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tracing",
  "wyrm-core",
  "wyrm-link-cloudflare",
  "wyrm-link-sdk",
+ "wyrm-net",
 ]
 
 [[package]]
@@ -7346,6 +7334,7 @@ dependencies = [
  "wyrm-filestore",
  "wyrm-link-gdrive",
  "wyrm-link-sdk",
+ "wyrm-net",
  "zeroize",
 ]
 
@@ -7372,7 +7361,6 @@ dependencies = [
  "hyper-util",
  "rcgen",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "serde_json",
  "thiserror 2.0.21",
@@ -7382,6 +7370,7 @@ dependencies = [
  "wyrm-core",
  "wyrm-link-http",
  "wyrm-link-sdk",
+ "wyrm-net",
 ]
 
 [[package]]
@@ -7450,22 +7439,18 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "hyper 1.12.0",
- "hyper-util",
  "prost",
  "rumqttc",
  "rumqttd",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
  "wyrm-core",
  "wyrm-link-lorawan",
  "wyrm-link-sdk",
+ "wyrm-net",
 ]
 
 [[package]]
@@ -7555,7 +7540,6 @@ dependencies = [
  "rumqttc",
  "rumqttd",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "serde_json",
  "thiserror 2.0.21",
@@ -7564,6 +7548,7 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-sdk",
+ "wyrm-net",
 ]
 
 [[package]]
@@ -7610,7 +7595,6 @@ dependencies = [
  "hex",
  "rcgen",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "thiserror 2.0.21",
  "tokio",
@@ -7621,6 +7605,7 @@ dependencies = [
  "wyrm-example-portable",
  "wyrm-link-api",
  "wyrm-link-sdk",
+ "wyrm-net",
  "wyrm-wasm-host",
  "zeroize",
 ]
@@ -7661,11 +7646,9 @@ dependencies = [
  "flate2",
  "http-body-util",
  "hyper 1.12.0",
- "hyper-util",
  "rcgen",
  "regex",
  "rustls",
- "rustls-native-certs",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -7673,6 +7656,7 @@ dependencies = [
  "wyrm-core",
  "wyrm-link-prometheus",
  "wyrm-link-sdk",
+ "wyrm-net",
 ]
 
 [[package]]
@@ -7743,6 +7727,7 @@ dependencies = [
  "wyrm-core",
  "wyrm-link-sdk",
  "wyrm-link-sdk-derive",
+ "wyrm-net",
  "zenoh",
  "zenoh-ext",
  "zeroize",
@@ -8013,6 +7998,26 @@ dependencies = [
  "wyrm-core",
  "wyrm-history-sync",
  "wyrm-link-api",
+]
+
+[[package]]
+name = "wyrm-net"
+version = "0.4.3"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "webpki-roots",
+ "wyrm-core",
 ]
 
 [[package]]

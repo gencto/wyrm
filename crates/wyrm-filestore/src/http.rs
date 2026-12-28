@@ -13,22 +13,16 @@
 
 use crate::backend::Error;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::client::conn::http1::SendRequest;
+use http_body_util::Full;
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::Method;
-use hyper_util::rt::TokioIo;
-use rustls_pki_types::ServerName;
-use std::net::SocketAddr;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::net::TcpStream;
-use tokio::task::JoinHandle;
 use tracing::debug;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
-
-/// The TLS config type of [`tls_config`].
-pub use rustls::ClientConfig as TlsConfig;
+use wyrm_net::dial::{dial, Dial, Reach};
+use wyrm_net::http::{self, BodyError, Conn};
+use wyrm_net::tls::{self, ClientConfig, RootsError, Trust};
 
 /// Idle connections kept per endpoint.
 pub const MAX_IDLE: usize = 4;
@@ -82,15 +76,11 @@ impl From<UrlError> for EndpointError {
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
     #[error("tls: {0}")]
-    Versions(rustls::Error),
+    Versions(#[source] rustls::Error),
     #[error("ca_pem: give ca_pem or insecure_skip_verify, not both")]
     Both,
     #[error("ca_pem: {0}")]
-    Pem(rustls_pki_types::pem::Error),
-    #[error("ca_pem: {0}")]
-    Certificate(rustls::Error),
-    #[error("ca_pem: no certificate")]
-    NoCertificate,
+    CaPem(#[from] RootsError),
 }
 
 impl Endpoint {
@@ -145,97 +135,21 @@ impl Endpoint {
     }
 }
 
-/// System CA roots, loaded once.
-static SYSTEM_ROOTS: LazyLock<Vec<rustls_pki_types::CertificateDer<'static>>> =
-    LazyLock::new(|| rustls_native_certs::load_native_certs().certs);
-
 /// The TLS config of a store: `ca_pem` alone when given; else the host's CA
 /// certificates, or the Mozilla roots on a host without any.
-pub fn tls_config(
-    ca_pem: &str,
-    insecure_skip_verify: bool,
-) -> Result<Arc<rustls::ClientConfig>, TlsError> {
-    use rustls_pki_types::pem::PemObject;
-    use rustls_pki_types::CertificateDer;
-    let provider = Arc::new(wyrm_core::tls::provider());
-    let b = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(TlsError::Versions)?;
-    let b = if insecure_skip_verify {
-        if !ca_pem.trim().is_empty() {
+pub fn tls_config(ca_pem: &str, insecure_skip_verify: bool) -> Result<Arc<ClientConfig>, TlsError> {
+    let own_ca = !ca_pem.trim().is_empty();
+    let trust = if insecure_skip_verify {
+        if own_ca {
             return Err(TlsError::Both);
         }
-        b.dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+        Trust::AnyCertificate
+    } else if own_ca {
+        Trust::Roots(tls::pem_roots(ca_pem.as_bytes())?)
     } else {
-        let mut roots = rustls::RootCertStore::empty();
-        if ca_pem.trim().is_empty() {
-            roots.add_parsable_certificates(SYSTEM_ROOTS.iter().cloned());
-            if roots.is_empty() {
-                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            }
-        } else {
-            for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
-                let cert = cert.map_err(TlsError::Pem)?;
-                roots.add(cert).map_err(TlsError::Certificate)?;
-            }
-            if roots.is_empty() {
-                return Err(TlsError::NoCertificate);
-            }
-        }
-        b.with_root_certificates(roots)
+        tls::system_roots().map_or_else(|_none| tls::public_roots().into(), Trust::Roots)
     };
-    let mut cfg = b.with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Arc::new(cfg))
-}
-
-#[derive(Debug)]
-struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::client::danger::ServerCertVerifier for NoVerify {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls_pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
-        _server_name: &rustls_pki_types::ServerName<'_>,
-        _ocsp: &[u8],
-        _now: rustls_pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls_pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls_pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
+    tls::client_config(trust, None, true).map_err(TlsError::Versions)
 }
 
 /// One request: method, absolute path and query (the endpoint's prefix
@@ -520,29 +434,17 @@ impl std::fmt::Display for HttpError {
     }
 }
 
-struct Live {
-    sender: SendRequest<SendBody>,
-    task: JoinHandle<()>,
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        // Closes the socket: a late reply goes nowhere.
-        self.task.abort();
-    }
-}
-
 /// The client of one endpoint.
 pub struct Http {
     pub endpoint: Endpoint,
-    tls: Option<Arc<rustls::ClientConfig>>,
-    idle: Mutex<Vec<Live>>,
+    tls: Option<Arc<ClientConfig>>,
+    idle: Mutex<Vec<Conn<SendBody>>>,
     user_agent: String,
 }
 
 impl Http {
     /// `tls` is required for `https://` and ignored for `http://`.
-    pub fn new(endpoint: Endpoint, tls: Option<Arc<rustls::ClientConfig>>, agent: &str) -> Self {
+    pub fn new(endpoint: Endpoint, tls: Option<Arc<ClientConfig>>, agent: &str) -> Self {
         let tls = if endpoint.tls { tls } else { None };
         Self {
             endpoint,
@@ -552,61 +454,34 @@ impl Http {
         }
     }
 
-    async fn connect(&self) -> Result<Live, String> {
+    async fn connect(&self) -> Result<Conn<SendBody>, String> {
         let e = &self.endpoint;
-        // never link-local or metadata addresses, whatever the name resolves to (review FS-4)
-        let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(&e.host, e.port)
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut last = format!("resolve {}: no address", e.host);
-        let mut tcp = None;
-        for a in addrs {
-            match TcpStream::connect(a).await {
-                Ok(s) => {
-                    tcp = Some(s);
-                    break;
-                }
-                Err(err) => last = format!("connect {}: {err}", e.authority()),
-            }
+        if e.tls && self.tls.is_none() {
+            return Err("https without a TLS config".into());
         }
-        let tcp = tcp.ok_or(last)?;
-        let _ = tcp.set_nodelay(true);
-        let hs = |err: hyper::Error| format!("http: {err}");
-        let (sender, task) = match (&self.tls, e.tls) {
-            (_, false) => {
-                let (s, c) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
-                    .await
-                    .map_err(hs)?;
-                (s, tokio::spawn(drive(c)))
-            }
-            (None, true) => return Err("https without a TLS config".into()),
-            (Some(cfg), true) => {
-                let name = ServerName::try_from(e.host.clone())
-                    .map_err(|_| format!("tls: bad server name {}", e.host))?;
-                let tls = tokio_rustls::TlsConnector::from(cfg.clone())
-                    .connect(name, tcp)
-                    .await
-                    .map_err(|err| format!("tls {}: {err}", e.authority()))?;
-                let (s, c) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-                    .await
-                    .map_err(hs)?;
-                (s, tokio::spawn(drive(c)))
-            }
-        };
-        Ok(Live { sender, task })
+        let io = dial(&Dial {
+            host: &e.host,
+            port: e.port,
+            at: &e.authority(),
+            tls: self.tls.as_ref(),
+            reach: Reach::Link,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        Conn::new(io).await.map_err(|e| format!("http: {e}"))
     }
 
-    fn take_idle(&self) -> Option<Live> {
+    fn take_idle(&self) -> Option<Conn<SendBody>> {
         let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         while let Some(l) = idle.pop() {
-            if !l.sender.is_closed() {
+            if !l.is_closed() {
                 return Some(l);
             }
         }
         None
     }
 
-    fn give_back(&self, l: Live) {
+    fn give_back(&self, l: Conn<SendBody>) {
         let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         if idle.len() < MAX_IDLE {
             idle.push(l);
@@ -654,7 +529,7 @@ impl Http {
                     false,
                 ),
             };
-            if live.sender.ready().await.is_err() {
+            if live.ready().await.is_err() {
                 if reused {
                     continue;
                 }
@@ -684,7 +559,7 @@ impl Http {
             for (k, v) in &req.headers {
                 hr.headers_mut().insert(k.clone(), v.clone());
             }
-            let resp = match live.sender.send_request(hr).await {
+            let resp = match live.send(hr).await {
                 Ok(r) => r,
                 Err(e) => {
                     let again = reused && (e.is_canceled() || req.method != Method::POST);
@@ -697,28 +572,18 @@ impl Http {
                 }
             };
             let (parts, body) = resp.into_parts();
-            let declared = parts
-                .headers
-                .get(hyper::header::CONTENT_LENGTH)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok());
+            let declared = http::declared_len(&parts.headers);
             if declared.is_some_and(|n| n > max_body as u64) {
                 return Err(HttpError::TooBig(format!(
                     "{what}: reply over {max_body} bytes"
                 )));
             }
-            let body = match Limited::new(body, max_body).collect().await {
-                Ok(b) => b.to_bytes(),
-                Err(e)
-                    if e.downcast_ref::<http_body_util::LengthLimitError>()
-                        .is_some() =>
-                {
-                    return Err(HttpError::TooBig(format!(
-                        "{what}: reply over {max_body} bytes"
-                    )))
+            let body = http::read_body(body, max_body).await.map_err(|e| match e {
+                BodyError::TooLarge(_) => {
+                    HttpError::TooBig(format!("{what}: reply over {max_body} bytes"))
                 }
-                Err(e) => return Err(HttpError::Connect(format!("{what}: {e}"))),
-            };
+                e => HttpError::Connect(format!("{what}: {e}")),
+            })?;
             let keep = !parts
                 .headers
                 .get(hyper::header::CONNECTION)
@@ -733,12 +598,6 @@ impl Http {
                 body,
             });
         }
-    }
-}
-
-async fn drive<F: std::future::Future<Output = hyper::Result<()>>>(conn: F) {
-    if let Err(e) = conn.await {
-        debug!("http connection ended: {e}");
     }
 }
 

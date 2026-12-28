@@ -11,13 +11,15 @@
 
 use crate::decode::{self, LnsDevice};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::Full;
 use hyper::{Method, StatusCode};
-use hyper_util::rt::TokioIo;
 use std::sync::Arc;
 use std::time::Duration;
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
 use wyrm_link_sdk::Secret;
+use wyrm_net::dial::{dial, Dial, Reach};
+use wyrm_net::http::{self, BodyError, ExchangeError};
+use wyrm_net::tls;
 
 /// The largest answer read.
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -62,7 +64,7 @@ pub enum Flavor {
 pub struct Api {
     url: HttpUrl,
     key: Secret,
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Option<Arc<tls::ClientConfig>>,
     timeout: Duration,
     flavor: Flavor,
 }
@@ -83,7 +85,7 @@ impl Api {
     pub fn new(
         url: &str,
         key: Secret,
-        tls: Option<Arc<rustls::ClientConfig>>,
+        tls: Option<Arc<tls::ClientConfig>>,
         timeout: Duration,
         flavor: Flavor,
     ) -> Result<Api, ApiError> {
@@ -137,16 +139,16 @@ impl Api {
         what: &str,
     ) -> Result<(StatusCode, Option<u64>, Bytes), ApiError> {
         let host = self.url.url.host.text();
-        let addrs = wyrm_link_sdk::outbound::resolve(&host, self.url.port)
-            .await
-            .map_err(|e| ApiError::Transport(e.to_string()))?;
-        let addr = addrs
-            .first()
-            .ok_or_else(|| ApiError::Transport(format!("resolve {host}: no address")))?;
-        let tcp = tokio::net::TcpStream::connect(addr)
-            .await
-            .map_err(|e| ApiError::Transport(format!("connect {}: {e}", self.url.url.authority)))?;
-        let _nodelay = tcp.set_nodelay(true);
+        let io = dial(&Dial {
+            host: &host,
+            port: self.url.port,
+            at: &self.url.url.authority,
+            // `new` refused an `https` URL without it
+            tls: self.tls.as_ref().filter(|_| self.url.tls),
+            reach: Reach::Link,
+        })
+        .await
+        .map_err(|e| ApiError::Transport(e.to_string()))?;
         let token = format!("Bearer {}", self.key.expose_str().unwrap_or_default());
         let mut b = hyper::Request::builder()
             .method(method)
@@ -169,21 +171,21 @@ impl Api {
         let req = b
             .body(Full::new(Bytes::from(body.unwrap_or_default())))
             .map_err(|_e| ApiError::Bad(format!("{what}: bad request")))?;
-        if self.url.tls {
-            let cfg = self
-                .tls
-                .clone()
-                .ok_or_else(|| ApiError::Bad("https needs the TLS settings".into()))?;
-            let name = rustls_pki_types::ServerName::try_from(host.clone())
-                .map_err(|e| ApiError::Bad(format!("tls: {e}")))?;
-            let tls = tokio_rustls::TlsConnector::from(cfg)
-                .connect(name, tcp)
-                .await
-                .map_err(|e| ApiError::Transport(format!("tls {}: {e}", self.url.url.authority)))?;
-            exchange(TokioIo::new(tls), req, what).await
-        } else {
-            exchange(TokioIo::new(tcp), req, what).await
-        }
+        let (parts, body) = http::exchange(io, req, MAX_BODY)
+            .await
+            .map_err(|e| match e {
+                ExchangeError::Body(BodyError::TooLarge(_)) => ApiError::Transport(format!(
+                    "{what}: the answer is larger than {MAX_BODY} bytes"
+                )),
+                e => ApiError::Transport(format!("{what}: {e}")),
+            })?;
+        let name = hyper::header::HeaderName::from_static("x-total-count");
+        let total = parts
+            .headers
+            .get(&name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse().ok());
+        Ok((parts.status, total, body))
     }
 
     /// Every device of the application, at most [`MAX_LISTED`].
@@ -266,56 +268,6 @@ impl Api {
     }
 }
 
-/// One request on one connection, the answer read whole (≤ [`MAX_BODY`]).
-async fn exchange<T>(
-    io: T,
-    req: hyper::Request<Full<Bytes>>,
-    what: &str,
-) -> Result<(StatusCode, Option<u64>, Bytes), ApiError>
-where
-    T: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
-{
-    let hs = |e: hyper::Error| ApiError::Transport(format!("{what}: {e}"));
-    let (mut send, conn) = hyper::client::conn::http1::handshake(io)
-        .await
-        .map_err(hs)?;
-    let driver = tokio::spawn(conn);
-    let out = async {
-        let resp = send.send_request(req).await.map_err(hs)?;
-        let (parts, body) = resp.into_parts();
-        let read = Limited::new(body, MAX_BODY).collect().await;
-        finish(what, &parts, read)
-    }
-    .await;
-    driver.abort();
-    out
-}
-
-fn finish(
-    what: &str,
-    parts: &hyper::http::response::Parts,
-    read: Result<http_body_util::Collected<Bytes>, Box<dyn std::error::Error + Send + Sync>>,
-) -> Result<(StatusCode, Option<u64>, Bytes), ApiError> {
-    let name = hyper::header::HeaderName::from_static("x-total-count");
-    let total = parts
-        .headers
-        .get(&name)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse().ok());
-    match read {
-        Ok(b) => Ok((parts.status, total, b.to_bytes())),
-        Err(e)
-            if e.downcast_ref::<http_body_util::LengthLimitError>()
-                .is_some() =>
-        {
-            Err(ApiError::Transport(format!(
-                "{what}: the answer is larger than {MAX_BODY} bytes"
-            )))
-        }
-        Err(e) => Err(ApiError::Transport(format!("{what}: {e}"))),
-    }
-}
-
 fn check(what: &str, status: StatusCode) -> Result<(), ApiError> {
     if status.is_success() {
         return Ok(());
@@ -334,26 +286,15 @@ fn check(what: &str, status: StatusCode) -> Result<(), ApiError> {
 }
 
 /// TLS for the API: the system's roots and the connection's `ca_pem`
-/// (a private server's CA), ring only, no client certificate.
-pub fn tls_config(ca_pem: &str) -> Result<rustls::ClientConfig, ApiError> {
-    use rustls_pki_types::pem::PemObject;
-    use rustls_pki_types::CertificateDer;
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
-        let cert = cert.map_err(|e| ApiError::Bad(format!("ca_pem: {e}")))?;
-        roots
-            .add(cert)
-            .map_err(|e| ApiError::Bad(format!("ca_pem: {e}")))?;
-    }
+/// (a private server's CA), no client certificate.
+pub fn tls_config(ca_pem: &str) -> Result<Arc<tls::ClientConfig>, ApiError> {
+    let mut roots = tls::system_roots()
+        .map(Arc::unwrap_or_clone)
+        .unwrap_or_else(|_none| tls::RootCertStore::empty());
+    tls::add_pem(&mut roots, ca_pem.as_bytes())
+        .map_err(|e| ApiError::Bad(format!("ca_pem: {e}")))?;
     if roots.is_empty() {
         return Err(ApiError::Bad("tls: no CA certificates".into()));
     }
-    Ok(
-        rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| ApiError::Bad(format!("tls: {e}")))?
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
+    tls::client_config(roots.into(), None, false).map_err(|e| ApiError::Bad(format!("tls: {e}")))
 }

@@ -26,6 +26,7 @@ required-features = ["cli"]
 [dependencies]
 thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
+wyrm-net = { workspace = true, features = ["http"] }
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true
 wyrm-mcp.workspace = true
@@ -38,11 +39,7 @@ hex.workspace = true
 ed25519-dalek.workspace = true
 zeroize.workspace = true
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-rustls-pki-types.workspace = true
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-webpki-roots.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 bytes.workspace = true
 tracing-subscriber = { workspace = true, optional = true }

@@ -24,7 +24,7 @@ pub mod limits;
 pub mod link;
 #[cfg(feature = "package")]
 pub mod official;
-pub mod outbound;
+pub use wyrm_net::outbound;
 #[cfg(feature = "package")]
 pub mod package;
 pub mod params;

@@ -38,6 +38,7 @@ use wyrm_core::decode::DecodeError;
 use wyrm_core::status::StatusCode;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
 use wyrm_core::{NodeMeta, Perm, Status, Value};
+use wyrm_net::tls;
 
 /// How long a one-shot request waits for its reply.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -154,7 +155,7 @@ impl Endpoint {
             .to_owned();
         let server_name = rustls::pki_types::ServerName::try_from(name)
             .map_err(|e| Error::Transport(format!("gateway url: {e}")))?;
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(ca)?));
+        let connector = tokio_rustls::TlsConnector::from(tls_config(ca)?);
         Ok(Self {
             host,
             port,
@@ -246,36 +247,17 @@ fn endpoint_parts(url: &str) -> std::result::Result<(bool, String, u16), String>
 }
 
 /// rustls on ring, HTTP/1.1 only (WebSockets need it).
-fn tls_config(ca: Option<&Path>) -> Result<rustls::ClientConfig> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer};
-    let mut roots = rustls::RootCertStore::empty();
-    match ca {
+fn tls_config(ca: Option<&Path>) -> Result<Arc<tls::ClientConfig>> {
+    let trust = match ca {
         Some(path) => {
-            let certs = CertificateDer::pem_file_iter(path)
-                .map_err(|e| Error::Transport(format!("{}: {e}", path.display())))?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|e| Error::Transport(format!("{}: {e}", path.display())))?;
-            if certs.is_empty() {
-                return Err(Error::Transport(format!(
-                    "{}: no PEM certificate",
-                    path.display()
-                )));
-            }
-            for c in certs {
-                roots
-                    .add(c)
-                    .map_err(|e| Error::Transport(format!("{}: {e}", path.display())))?;
-            }
+            let bad =
+                |e: &dyn std::fmt::Display| Error::Transport(format!("{}: {e}", path.display()));
+            let pem = std::fs::read(path).map_err(|e| bad(&e))?;
+            tls::Trust::Roots(tls::pem_roots(&pem).map_err(|e| bad(&e))?)
         }
-        None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-    }
-    let mut cfg = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(transport)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(cfg)
+        None => tls::public_roots().into(),
+    };
+    tls::client_config(trust, None, true).map_err(transport)
 }
 
 /// One HTTP/1.1 request with a CBOR body (head and body in one write, so a
