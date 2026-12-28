@@ -16,10 +16,10 @@
 //! A row whose value is not a number, a bool or text (or a number that is not finite) is skipped.
 
 use wyrm_core::{Quality, Value};
-use wyrm_history_sync::http::{self, parse_url, Client};
 use wyrm_history_sync::params::Instead;
 use wyrm_history_sync::{Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::Host;
+use wyrm_link_net::http::{self, parse_url, Client};
 
 /// The app: `Portable<InfluxSync>` embedded or as a process, `export!(InfluxSync)` in WASM.
 pub type InfluxSync = SyncApp<Influx>;

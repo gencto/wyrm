@@ -12,8 +12,8 @@ use std::time::Duration;
 use wyrm_client::WyrmClient;
 use wyrm_core::profile::ProfileDef;
 use wyrm_core::{Attachment, Perm, Sample, StatusGroup, Value};
-use wyrm_mcp::check;
-use wyrm_mcp::json::{meta_to_json, profile_to_json, sample_to_json};
+use wyrm_mcp_core::check;
+use wyrm_mcp_core::json::{meta_to_json, profile_to_json, sample_to_json};
 use zenoh::key_expr::keyexpr;
 use zenoh::query::ConsolidationMode;
 
@@ -180,7 +180,7 @@ pub fn node_key(site: &str, path: &str) -> Result<String, PolicyError> {
 wyrm_core::name_enum! {
     /// What one step of a plan does. `set`, `invoke` and `deploy` change the site; `wait`, `expect` and
     /// `sleep` only read (the plan proves itself) and need no approval. The names are the keys of
-    /// a step in the `wyrm-agent run` plan format (`wyrm_mcp::gw::Step`, ADR 0033, 0049 §6).
+    /// a step in the `wyrm-agent run` plan format (`wyrm_mcp_core::gw::Step`, ADR 0033, 0049 §6).
     pub enum OpKind as "op kind" {
         Set => "set",
         Invoke => "invoke",
@@ -1333,7 +1333,7 @@ impl Reader<'_> {
             .invoke_one(&self.policy.flows(), "validate", args)
             .await
             .map_err(err)?;
-        Ok(r.map(|v| wyrm_mcp::json::value_to_json(&v))
+        Ok(r.map(|v| wyrm_mcp_core::json::value_to_json(&v))
             .unwrap_or(Json::Null))
     }
 
@@ -1359,7 +1359,7 @@ impl Reader<'_> {
 }
 
 fn spec(input: &ReadIn) -> Json {
-    use wyrm_mcp::spec;
+    use wyrm_mcp_core::spec;
     match input.section.as_deref().filter(|s| !s.trim().is_empty()) {
         None => Json::Array(
             spec::FILES

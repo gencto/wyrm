@@ -27,13 +27,14 @@ wasm = ["dep:wyrm-link-guest"]
 wyrm-core.workspace = true
 wyrm-link-api.workspace = true
 wyrm-history-sync.workspace = true
+wyrm-link-net.workspace = true
 wyrm-link-guest = { workspace = true, optional = true }
 wyrm-link-sdk = { workspace = true, optional = true }
 wyrm-link-portable = { workspace = true, optional = true }
 
 [dev-dependencies]
 wyrm-link-portable.workspace = true
-wyrm-history-sync = { workspace = true, features = ["testkit"] }
+wyrm-link-net = { workspace = true, features = ["testkit"] }
 
 # `wyr link pack` (ADR 0021, 0023): a WASM package; the same code packs as a
 # process with `--kind process`. The token goes in with Set Password.

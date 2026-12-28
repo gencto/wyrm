@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use wyrm_core::Quality;
-use wyrm_history_sync::testkit::TcpHost;
+use wyrm_link_net::testkit::TcpHost;
 
 fn cfg(port: u16, user: bool) -> Map {
     let mut m = Map::from([

@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use wyrm_core::Quality;
-use wyrm_history_sync::testkit::TcpHost;
+use wyrm_link_net::testkit::TcpHost;
 
 fn cfg(endpoint: &str) -> Map {
     Map::from([

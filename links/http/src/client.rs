@@ -12,21 +12,18 @@
 //! or bodies: they name the method and the path only.
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::client::conn::http1::SendRequest;
+use http_body_util::Full;
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
-use hyper_util::rt::TokioIo;
-use rustls_pki_types::ServerName;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tracing::debug;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
 use wyrm_link_sdk::driver::Outcome;
+use wyrm_net::dial::{dial, Dial, Reach};
+use wyrm_net::http::{self, BodyError, Conn};
+use wyrm_net::tls::ClientConfig;
 
 /// Redirects followed per request (to the same scheme, host and port only).
 pub const MAX_REDIRECTS: usize = 3;
@@ -170,7 +167,7 @@ pub fn path_only(pq: &str) -> &str {
 /// parsed).
 pub struct Prepared {
     pub origin: Origin,
-    pub tls: Option<Arc<rustls::ClientConfig>>,
+    pub tls: Option<Arc<ClientConfig>>,
     /// Default headers, then the auth header (marked sensitive).
     pub headers: Vec<(HeaderName, HeaderValue)>,
     /// `name=value` of an API key in the query (percent-encoded).
@@ -231,79 +228,28 @@ pub enum Fail {
     Bad(String),
 }
 
-struct Live {
-    sender: SendRequest<Full<Bytes>>,
-    task: JoinHandle<()>,
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        // Closes the socket: a late reply goes nowhere.
-        self.task.abort();
-    }
-}
-
 /// The transport of one connection.
 pub struct Client {
     pub prep: Arc<Prepared>,
-    live: Option<Live>,
+    live: Option<Conn<Full<Bytes>>>,
     /// A request went out and its reply was not fully read.
     dirty: bool,
     next_slot: Option<Instant>,
     pub outcomes: Vec<Outcome>,
 }
 
-async fn connect(prep: &Prepared) -> Result<Live, String> {
+async fn connect(prep: &Prepared) -> Result<Conn<Full<Bytes>>, String> {
     let o = &prep.origin;
-    let target = (o.host.as_str(), o.port);
-    // never link-local or metadata addresses, whatever the name resolves to (review LNK-1)
-    let addrs: Vec<SocketAddr> = wyrm_link_sdk::outbound::resolve(target.0, target.1)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut last = format!("resolve {}: no address", o.host);
-    let mut tcp = None;
-    for a in addrs {
-        match TcpStream::connect(a).await {
-            Ok(s) => {
-                tcp = Some(s);
-                break;
-            }
-            Err(e) => last = format!("connect {}: {e}", o.authority()),
-        }
-    }
-    let tcp = tcp.ok_or(last)?;
-    if let Err(e) = tcp.set_nodelay(true) {
-        debug!("http: no TCP_NODELAY on {}: {e}", o.authority());
-    }
-    let handshake = |e: hyper::Error| format!("http: {e}");
-    let (sender, task) = match &prep.tls {
-        None => {
-            let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
-                .await
-                .map_err(handshake)?;
-            (sender, tokio::spawn(drive(conn)))
-        }
-        Some(cfg) => {
-            let name = ServerName::try_from(o.host.clone()).map_err(
-                |rustls_pki_types::InvalidDnsNameError| format!("tls: bad server name {}", o.host),
-            )?;
-            let tls = tokio_rustls::TlsConnector::from(cfg.clone())
-                .connect(name, tcp)
-                .await
-                .map_err(|e| format!("tls {}: {e}", o.authority()))?;
-            let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-                .await
-                .map_err(handshake)?;
-            (sender, tokio::spawn(drive(conn)))
-        }
-    };
-    Ok(Live { sender, task })
-}
-
-async fn drive<F: std::future::Future<Output = hyper::Result<()>>>(conn: F) {
-    if let Err(e) = conn.await {
-        debug!("http connection ended: {e}");
-    }
+    let io = dial(&Dial {
+        host: &o.host,
+        port: o.port,
+        at: &o.authority(),
+        tls: prep.tls.as_ref(),
+        reach: Reach::Link,
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Conn::new(io).await.map_err(|e| format!("http: {e}"))
 }
 
 enum Sent {
@@ -353,7 +299,7 @@ impl Client {
             self.dirty = false;
         }
         if let Some(l) = &mut self.live {
-            if !l.sender.is_closed() && l.sender.ready().await.is_ok() {
+            if !l.is_closed() && l.ready().await.is_ok() {
                 return Ok(true);
             }
             self.live = None;
@@ -445,7 +391,7 @@ impl Client {
             let sent = Instant::now();
             let idempotent = *method == Method::GET;
             let exchange = async {
-                let resp = match live.sender.send_request(req).await {
+                let resp = match live.send(req).await {
                     Ok(r) => r,
                     Err(e) => {
                         let retry = reused && (e.is_canceled() || idempotent);
@@ -456,26 +402,17 @@ impl Client {
                     }
                 };
                 let (parts, body) = resp.into_parts();
-                let declared = parts
-                    .headers
-                    .get(hyper::header::CONTENT_LENGTH)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok());
+                let declared = http::declared_len(&parts.headers);
                 if declared.is_some_and(|n| n > max as u64) {
                     return Sent::TooBig;
                 }
-                match Limited::new(body, max).collect().await {
-                    Ok(b) => Sent::Reply(Reply {
+                match http::read_body(body, max).await {
+                    Ok(body) => Sent::Reply(Reply {
                         status: parts.status,
                         headers: parts.headers,
-                        body: b.to_bytes(),
+                        body,
                     }),
-                    Err(e)
-                        if e.downcast_ref::<http_body_util::LengthLimitError>()
-                            .is_some() =>
-                    {
-                        Sent::TooBig
-                    }
+                    Err(BodyError::TooLarge(_)) => Sent::TooBig,
                     Err(e) => Sent::Failed {
                         err: e.to_string(),
                         retry: false,

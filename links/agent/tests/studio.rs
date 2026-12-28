@@ -19,7 +19,7 @@ use wyrm_link_agent::llm::{LlmClient, LlmFuture};
 use wyrm_link_agent::{Agent, AgentConfig, AgentParams};
 use wyrm_link_sdk::harness::{isolated_config, TEST_KEY_SEED};
 use wyrm_link_sdk::{LinkConfig, LinkHandle};
-use wyrm_mcp::json::{json_to_value, value_to_json};
+use wyrm_mcp_core::json::{json_to_value, value_to_json};
 
 const AGENT: &str = "wy/test/downstream/agent";
 const ME: &str = "00112233445566778899aabbccddeeff";

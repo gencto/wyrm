@@ -56,7 +56,7 @@ pub fn escape(s: &str, how: Escape) -> String {
                 out.push(c);
             }
             Escape::Json => {
-                let q = wyrm_history_sync::http::json_string(&c.to_string());
+                let q = wyrm_link_net::http::json_string(&c.to_string());
                 out.push_str(&q[1..q.len() - 1]);
             }
             Escape::JsonMrkdwn => match c {
@@ -64,7 +64,7 @@ pub fn escape(s: &str, how: Escape) -> String {
                 '<' => out.push_str("&lt;"),
                 '>' => out.push_str("&gt;"),
                 c => {
-                    let q = wyrm_history_sync::http::json_string(&c.to_string());
+                    let q = wyrm_link_net::http::json_string(&c.to_string());
                     out.push_str(&q[1..q.len() - 1]);
                 }
             },

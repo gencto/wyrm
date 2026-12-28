@@ -19,6 +19,7 @@ use super::store::{GroupsBy, Ldap, LdapTls};
 use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wyrm_net::tls;
 use zeroize::Zeroizing;
 
 /// Active Directory's `LDAP_MATCHING_RULE_IN_CHAIN`.
@@ -108,26 +109,13 @@ pub enum LdapFail {
 pub use super::{Step, StepState};
 
 fn tls_config(m: &Ldap) -> Result<Arc<rustls::ClientConfig>, String> {
-    use rustls_pki_types::pem::PemObject;
-    let mut roots = rustls::RootCertStore::empty();
-    match m.ca_pem.as_deref().filter(|p| !p.trim().is_empty()) {
+    let roots = match m.ca_pem.as_deref().filter(|p| !p.trim().is_empty()) {
         Some(pem) => {
-            for c in rustls_pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()) {
-                let c = c.map_err(|e| format!("ca_pem: {e}"))?;
-                roots.add(c).map_err(|e| format!("ca_pem: {e}"))?;
-            }
-            if roots.is_empty() {
-                return Err("ca_pem: no certificate".into());
-            }
+            tls::Trust::Roots(tls::pem_roots(pem.as_bytes()).map_err(|e| format!("ca_pem: {e}"))?)
         }
-        None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-    }
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("tls: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(cfg))
+        None => tls::public_roots().into(),
+    };
+    tls::client_config(roots, None, false).map_err(|e| format!("tls: {e}"))
 }
 
 fn timeout(m: &Ldap) -> Duration {

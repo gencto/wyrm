@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{json, Value as Json};
 use std::time::Duration;
 use wyrm_link_agent::cli;
-use wyrm_mcp::json::json_to_value;
+use wyrm_mcp_core::json::json_to_value;
 
 #[derive(Parser)]
 #[command(

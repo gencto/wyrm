@@ -295,7 +295,7 @@ fn read_to_the_end(
 /// go on, then the bytes. `raw` is `~def` as the engine stores it.
 pub(crate) fn part(raw: &[u8], from: usize) -> Result<FlowPart, FlowError> {
     let def: Value = wyrm_core::codec::from_slice(raw)?;
-    let text = wyrm_mcp::json::value_to_json(&def).to_string();
+    let text = wyrm_mcp_core::json::value_to_json(&def).to_string();
     let rest = text.get(from..).ok_or(FlowError::From)?;
     let mut len = rest.len().min(MAX_FLOW_PART);
     while !rest.is_char_boundary(len) {
@@ -407,12 +407,11 @@ pub(crate) fn check_proofs(
             .get(&t.key)
             .ok_or_else(|| ProofError::Missing(t.key.clone()))?;
         let bound = crate::token_binds_args(tok).then_some(body.as_slice());
-        let info = wyrm_mcp::check::precheck_approval(tok, &t.key, site, t.level, bound).map_err(
-            |cause| ProofError::Token {
+        let info = wyrm_mcp_core::check::precheck_approval(tok, &t.key, site, t.level, bound)
+            .map_err(|cause| ProofError::Token {
                 key: t.key.clone(),
                 cause,
-            },
-        )?;
+            })?;
         if info.sub != approver {
             return Err(ProofError::Subject {
                 key: t.key.clone(),
@@ -441,7 +440,7 @@ pub(crate) fn catalog_part(
                 unknown.push(t);
                 continue;
             };
-            let entry = wyrm_mcp::json::value_to_json(&row.entry);
+            let entry = wyrm_mcp_core::json::value_to_json(&row.entry);
             let len = entry.to_string().len();
             // the first always: an answer with no entry helps nobody
             if !entries.is_empty() && size + len > MAX_CATALOG {
@@ -609,7 +608,7 @@ mod tests {
             );
         }
         assert_eq!(parts, 5);
-        assert_eq!(text, wyrm_mcp::json::value_to_json(&def).to_string());
+        assert_eq!(text, wyrm_mcp_core::json::value_to_json(&def).to_string());
         assert!(part(&raw, text.len() + 1).is_err());
 
         let now = |version| Current {

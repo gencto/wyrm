@@ -91,7 +91,7 @@ pub(crate) async fn tool(
         StudioOp::Read => decode::read_input(input),
         StudioOp::Open => decode::open_input(input).map(|()| 0),
     }?;
-    let args = wyrm_mcp::json::json_to_value(input)?;
+    let args = wyrm_mcp_core::json::json_to_value(input)?;
     match call(sh, id, op, Input::Args(args, from), sink).await? {
         Answer::Projects(list) => Ok(list),
         Answer::Read(text) => Ok(Json::String(text)),

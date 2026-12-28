@@ -1,0 +1,37 @@
+[package]
+name = "wyrm-net"
+description = "WYRM native network clients: the addresses a link may reach, client TLS (ring), one HTTP/1.1 connection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# Client TLS: root stores, a client certificate, the config (rustls with ring).
+tls = ["dep:rustls", "dep:rustls-pki-types", "dep:rustls-native-certs", "dep:webpki-roots", "wyrm-core/tls"]
+# A connection to a host, plain or TLS, and HTTP/1.1 over it (hyper).
+http = ["tls", "dep:tokio-rustls", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "tokio/rt"]
+
+[dependencies]
+wyrm-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["net"] }
+rustls = { workspace = true, optional = true, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { workspace = true, optional = true, features = ["std"] }
+rustls-native-certs = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true, features = ["ring", "tls12"] }
+hyper = { workspace = true, optional = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+http-body-util = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util", "time"] }
+rcgen.workspace = true
+
+[lints]
+workspace = true

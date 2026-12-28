@@ -213,7 +213,7 @@ pub fn loopback(host: &str) -> bool {
 
 pub fn parse_api(url: &str) -> Result<Endpoint, ModelError> {
     let (tls, host, port, base) =
-        wyrm_history_sync::http::parse_url(url).map_err(|e| ModelError::ApiUrl(e.to_string()))?;
+        wyrm_link_net::http::parse_url(url).map_err(|e| ModelError::ApiUrl(e.to_string()))?;
     if !tls && !loopback(&host) {
         return Err(ModelError::ApiPlain);
     }

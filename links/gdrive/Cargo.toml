@@ -26,6 +26,7 @@ required-features = ["process"]
 [dependencies]
 thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["ring"] }
+wyrm-net = { workspace = true, features = ["tls"] }
 wyrm-link-sdk.workspace = true
 wyrm-filestore.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }

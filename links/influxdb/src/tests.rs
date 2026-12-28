@@ -2,7 +2,7 @@ use super::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use wyrm_history_sync::testkit::TcpHost;
+use wyrm_link_net::testkit::TcpHost;
 
 /// One request as the fake server got it.
 #[derive(Debug, Clone)]

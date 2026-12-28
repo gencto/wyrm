@@ -43,9 +43,9 @@ use wyrm_core::args::ArgValue;
 use wyrm_core::decode::Record;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, Url};
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
-use wyrm_history_sync::http::Client as HttpClient;
-use wyrm_history_sync::sigv4;
 use wyrm_link_api::{App, AppError, Host, Level, ReqId, Rights, SubId, TimerId, Who};
+use wyrm_link_net::http::Client as HttpClient;
+use wyrm_link_net::sigv4;
 
 use api::Attachment;
 use api::{Body, Fail, Outgoing, Update};

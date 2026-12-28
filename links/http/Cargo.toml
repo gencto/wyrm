@@ -10,7 +10,7 @@ authors.workspace = true
 
 [features]
 # In-process HTTP JSON server for tests and demos.
-sim = ["hyper/server"]
+sim = ["hyper/server", "dep:hyper-util", "dep:rustls", "dep:tokio-rustls"]
 bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
 process = ["wyrm-link-sdk/process"]
@@ -26,25 +26,25 @@ required-features = ["process"]
 [dependencies]
 thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["tls"] }
+wyrm-net = { workspace = true, features = ["http"] }
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
 tracing.workspace = true
-# HTTP/1.1 client as links/agent: hyper over tokio-rustls (ring provider).
+# HTTP/1.1 client: hyper over a connection of `wyrm-net`.
 hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 bytes.workspace = true
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-rustls-pki-types = { workspace = true, features = ["std"] }
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-# System CA roots when ca_pem is empty (Apache-2.0 OR ISC OR MIT).
-rustls-native-certs.workspace = true
 base64.workspace = true
 # Replies are JSON (device data, not the wire codec).
 serde_json.workspace = true
 clap = { workspace = true, optional = true }
+# The simulator's server side.
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+rustls = { workspace = true, optional = true, features = ["ring", "std", "tls12"] }
+tokio-rustls = { workspace = true, optional = true, features = ["ring", "tls12"] }
 
 [dev-dependencies]
+rustls-pki-types = { workspace = true, features = ["std"] }
 wyrm-link-http = { path = ".", features = ["sim"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

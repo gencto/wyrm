@@ -8,14 +8,15 @@
 
 use crate::decode::{self, AnswerError, Connection, Network, Record, Route, Tunnel};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::Full;
 use hyper::{Method, StatusCode};
-use hyper_util::rt::TokioIo;
 use serde_json::Value as Json;
 use std::sync::Arc;
 use std::time::Duration;
 use wyrm_core::weburl::{percent_encode, HttpUrl, SchemeCase};
 use wyrm_link_sdk::Secret;
+use wyrm_net::dial::{dial, Dial, Reach};
+use wyrm_net::{http, tls};
 
 /// The largest answer read.
 pub const MAX_BODY: usize = 2 * 1024 * 1024;
@@ -63,7 +64,7 @@ pub struct Api {
     url: HttpUrl,
     account: String,
     token: Secret,
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Option<Arc<tls::ClientConfig>>,
     timeout: Duration,
 }
 
@@ -88,11 +89,7 @@ impl Api {
         timeout: Duration,
     ) -> Result<Api, ApiError> {
         let url = parse_url(url)?;
-        let tls = if url.tls {
-            Some(Arc::new(tls_config()?))
-        } else {
-            None
-        };
+        let tls = if url.tls { Some(tls_config()?) } else { None };
         Ok(Api {
             url,
             account: account.to_owned(),
@@ -136,13 +133,15 @@ impl Api {
     ) -> Result<(StatusCode, Bytes), ApiError> {
         let host = self.url.host().text();
         let at = &self.url.url.authority;
-        let addrs = wyrm_link_sdk::outbound::resolve(&host, self.url.port)
-            .await
-            .map_err(|e| ApiError::Transport(e.to_string()))?;
-        let tcp = tokio::net::TcpStream::connect(addrs.as_slice())
-            .await
-            .map_err(|e| ApiError::Transport(format!("connect {at}: {e}")))?;
-        let _nodelay = tcp.set_nodelay(true);
+        let io = dial(&Dial {
+            host: &host,
+            port: self.url.port,
+            at,
+            tls: self.tls.as_ref(),
+            reach: Reach::Link,
+        })
+        .await
+        .map_err(|e| ApiError::Transport(e.to_string()))?;
         let target = format!("{}{rest}", self.url.url.path.trim_end_matches('/'));
         let token = format!("Bearer {}", self.token.expose_str().unwrap_or_default());
         let mut b = hyper::Request::builder()
@@ -163,16 +162,10 @@ impl Api {
         let req = b
             .body(Full::new(Bytes::from(bytes)))
             .map_err(|_e| ApiError::Bad(format!("{what}: bad request")))?;
-        let Some(cfg) = self.tls.clone() else {
-            return exchange(TokioIo::new(tcp), req, what).await;
-        };
-        let name = rustls_pki_types::ServerName::try_from(host)
-            .map_err(|e| ApiError::Bad(format!("tls: {e}")))?;
-        let tls = tokio_rustls::TlsConnector::from(cfg)
-            .connect(name, tcp)
+        let (parts, body) = http::exchange(io, req, MAX_BODY)
             .await
-            .map_err(|e| ApiError::Transport(format!("tls {at}: {e}")))?;
-        exchange(TokioIo::new(tls), req, what).await
+            .map_err(|e| ApiError::Transport(format!("{what}: {e}")))?;
+        Ok((parts.status, body))
     }
 
     fn path(&self, of: Connector) -> String {
@@ -459,55 +452,9 @@ fn hint(status: StatusCode) -> &'static str {
     }
 }
 
-/// One request on one connection, the answer read whole (≤ [`MAX_BODY`]).
-async fn exchange<T>(
-    io: T,
-    req: hyper::Request<Full<Bytes>>,
-    what: &str,
-) -> Result<(StatusCode, Bytes), ApiError>
-where
-    T: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
-{
-    let failed = |e: &dyn std::fmt::Display| ApiError::Transport(format!("{what}: {e}"));
-    let (mut send, conn) = hyper::client::conn::http1::handshake(io)
-        .await
-        .map_err(|e| failed(&e))?;
-    let read = async {
-        let resp = send.send_request(req).await.map_err(|e| failed(&e))?;
-        let status = resp.status();
-        let body = Limited::new(resp.into_body(), MAX_BODY)
-            .collect()
-            .await
-            .map_err(|e| failed(&e))?;
-        Ok((status, body.to_bytes()))
-    };
-    // in this task, so that a caller that gives up takes the connection with it
-    tokio::pin!(read);
-    tokio::pin!(conn);
-    tokio::select! {
-        r = &mut read => r,
-        closed = &mut conn => match closed {
-            // the connection's end may be seen before the body's
-            Ok(()) => read.await,
-            Err(e) => Err(failed(&e)),
-        },
-    }
-}
-
-/// The system's roots, ring only, no client certificate.
-fn tls_config() -> Result<rustls::ClientConfig, ApiError> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    if roots.is_empty() {
-        return Err(ApiError::Bad(
-            "tls: this host has no CA certificates".into(),
-        ));
-    }
-    Ok(
-        rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| ApiError::Bad(format!("tls: {e}")))?
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
+/// The system's roots, no client certificate.
+fn tls_config() -> Result<Arc<tls::ClientConfig>, ApiError> {
+    let bad = |e: &dyn std::fmt::Display| ApiError::Bad(format!("tls: {e}"));
+    let roots = tls::system_roots().map_err(|e| bad(&e))?;
+    tls::client_config(tls::Trust::Roots(roots), None, false).map_err(|e| bad(&e))
 }

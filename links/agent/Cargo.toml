@@ -13,7 +13,7 @@ authors.workspace = true
 bin = ["wyrm-link-sdk/process", "tokio/rt-multi-thread", "dep:tracing-subscriber"]
 
 # `wyrm-agent`: the command line over a gateway (ADR 0033).
-cli = ["dep:wyrm-gateway-client", "dep:clap", "tokio/rt-multi-thread", "wyrm-mcp/gateway"]
+cli = ["dep:wyrm-gateway-client", "dep:clap", "tokio/rt-multi-thread", "wyrm-mcp-core/gateway"]
 
 [[bin]]
 name = "wyrm-link-agent"
@@ -26,9 +26,10 @@ required-features = ["cli"]
 [dependencies]
 thiserror.workspace = true
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
+wyrm-net = { workspace = true, features = ["http"] }
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true
-wyrm-mcp.workspace = true
+wyrm-mcp-core.workspace = true
 zenoh.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
 tracing.workspace = true
@@ -38,11 +39,7 @@ hex.workspace = true
 ed25519-dalek.workspace = true
 zeroize.workspace = true
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-rustls-pki-types.workspace = true
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-webpki-roots.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 bytes.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
@@ -64,7 +61,7 @@ jsonschema = { version = "0.20", default-features = false }
 # a config-level action for the plans of the tests
 wyrm-flow.workspace = true
 # `gw::parse_plan`: a task's plan is a plan of `wyrm-agent run`
-wyrm-mcp = { workspace = true, features = ["gateway"] }
+wyrm-mcp-core = { workspace = true, features = ["gateway"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 
 [lints]

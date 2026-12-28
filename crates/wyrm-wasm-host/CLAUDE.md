@@ -1,0 +1,11 @@
+# crates/wyrm-wasm-host
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+## What it is
+
+Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/memory/time limits (ADR 0010); world `wyrm:app` (`wit/app/app.wit` 0.1.0 frozen, `wit/app2/app.wit` 0.2.0 with `list`/`on-list` frozen, `wit/app3/app.wit` 0.3.0 with `tls-connect`/`tls-upgrade`/`random-bytes` (≤ 1024) on the same services as native; all three run, 0.3.0 told by its `wyrm:app/host@0.3.0` import; import `wyrm:app/host` only), `component_world`, `app_version` (ADR 0023, 0025, 0030)
+
+## Iteration 8
+
+Iteration 8 (first version): `wyrm-wasm-host` and the flow node `wasm` (`put_artifact`, content-addressed artifacts, hot load by deploy). Profiles (`pub/**`, spec 0.1.2) served by the admin, inherited in the SDK (`expand=true`, `has_override`).

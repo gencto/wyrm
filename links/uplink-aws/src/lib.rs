@@ -9,8 +9,8 @@
 //! component (`--features wasm`).
 
 use wyrm_core::{TypeCode, Value};
-use wyrm_history_sync::{sigv4, TargetError};
 use wyrm_link_api::Host;
+use wyrm_link_net::{sigv4, TargetError};
 use wyrm_uplink::platform::{check_topic_part, f, text, Map, ParseError, Transport};
 use wyrm_uplink::{Ctx, Def, Field, Lost, Platform, Up, Uplink, SEND_CHUNK};
 

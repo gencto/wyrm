@@ -15,6 +15,7 @@ testkit = []
 
 [dependencies]
 wyrm-core = { workspace = true, features = ["ring", "tls"] }
+wyrm-net = { workspace = true, features = ["http"] }
 wyrm-state.workspace = true
 wyrm-storage.workspace = true
 wyrm-history.workspace = true
@@ -38,10 +39,7 @@ zip.workspace = true
 # Package downloads (ADR 0011): HTTPS over tokio-rustls with the ring provider.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types.workspace = true
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-webpki-roots.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 bytes.workspace = true
 ring.workspace = true

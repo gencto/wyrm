@@ -16,12 +16,7 @@
 //! link's sealed store.
 
 mod decode;
-pub mod http;
 pub mod params;
-pub mod scram;
-pub mod sigv4;
-#[cfg(any(test, feature = "testkit"))]
-pub mod testkit;
 
 use std::collections::BTreeMap;
 use wyrm_core::decode::DecodeError;
@@ -30,6 +25,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, V
 use wyrm_link_api::{App, AppError, Args, Host, Level, ReqId, TimerId, Who};
 
 pub use params::{ParamError, Params};
+pub use wyrm_link_net::TargetError;
 
 pub type Map = BTreeMap<String, Value>;
 
@@ -58,37 +54,6 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self { rows: MAX_BATCH }
-    }
-}
-
-/// How a target failed; the app acts on the class.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TargetError {
-    /// Network, throttling, a busy server: wait, send the same batch again.
-    Retry(String),
-    /// The connection is lost: connect again, then the same batch.
-    Reconnect(String),
-    /// Credentials, schema, permissions: stop with the error until the
-    /// params, the password or Resume change something.
-    Fatal(String),
-    /// The target refused the data itself (a value too long, a type it
-    /// cannot take): the app writes the batch again one row at a time and
-    /// skips the rows refused alone (counted in `rows_refused`), so one bad
-    /// row cannot stop the export (security review HS-1).
-    Refused(String),
-}
-
-impl TargetError {
-    pub fn message(&self) -> &str {
-        match self {
-            Self::Retry(m) | Self::Reconnect(m) | Self::Fatal(m) | Self::Refused(m) => m,
-        }
-    }
-}
-
-impl std::fmt::Display for TargetError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.message())
     }
 }
 

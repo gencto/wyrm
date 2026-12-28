@@ -512,8 +512,7 @@ impl Transport {
             c.gzip,
             c.max_body_mib as usize * 1024 * 1024,
             Duration::from_millis(c.timeout_ms.into()),
-        )
-        .map_err(|e| DriverError::Transport(e.to_string()))?;
+        );
         Ok(Self {
             client,
             scrape_every: Duration::from_secs_f64(c.scrape_s),

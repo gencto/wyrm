@@ -9,24 +9,18 @@
 //! which the caller runs on a blocking thread).
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty};
+use http_body_util::Empty;
 use hyper::header::{HeaderName, HeaderValue};
-use hyper_util::rt::TokioIo;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
 use std::io::Read;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
-use tokio::task::JoinHandle;
-use tokio_rustls::TlsConnector;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
 use wyrm_link_sdk::Secret;
+use wyrm_net::dial::{dial, Dial, Reach};
+use wyrm_net::http::{self, BodyError as ReadError, Conn};
+use wyrm_net::tls::{self, IdentityError, TrustError};
 
 /// What the scrape asks for: OpenMetrics first, the text format next.
 pub const ACCEPT: &str = "application/openmetrics-text;version=1.0.0;q=0.75,\
@@ -98,27 +92,14 @@ pub enum HeaderError {
 /// Why there is no TLS client. The texts never show key material.
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
+    #[error("{0}")]
+    Trust(#[from] TrustError),
+    #[error("{0}")]
+    Identity(#[from] IdentityError),
     #[error("tls: {0}")]
-    Versions(rustls::Error),
-    #[error("ca_pem: {0}")]
-    CaPem(rustls::pki_types::pem::Error),
-    #[error("ca_pem: {0}")]
-    CaCert(rustls::Error),
-    #[error("ca_pem: no CA certificates")]
-    NoCa,
-    /// The system's store gave no root; the text holds its errors, if any.
-    #[error("no system root certificates found{0}: set ca_pem")]
-    NoSystemRoots(String),
-    #[error("cert_pem: {0}")]
-    CertPem(rustls::pki_types::pem::Error),
-    #[error("cert_pem: no certificate")]
-    NoCert,
-    #[error("key_pem: not a PEM private key: {0}")]
-    KeyPem(&'static str),
+    Config(#[source] rustls::Error),
     #[error("cert_pem/key_pem: {0}")]
-    Pair(rustls::Error),
-    #[error("bad server name {0}")]
-    ServerName(String),
+    Pair(#[source] rustls::Error),
 }
 
 /// Why a fetched body does not decode.
@@ -189,128 +170,17 @@ pub fn tls_config(
     cert_pem: &str,
     key_pem: &Secret,
     insecure_skip_verify: bool,
-) -> Result<rustls::ClientConfig, TlsError> {
-    use rustls::pki_types::pem::PemObject;
-    let provider = Arc::new(wyrm_core::tls::provider());
-    let b = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(TlsError::Versions)?;
-    let b = if insecure_skip_verify {
-        b.dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
+) -> Result<Arc<tls::ClientConfig>, TlsError> {
+    let trust = if insecure_skip_verify {
+        tls::Trust::AnyCertificate
     } else {
-        let roots = if ca_pem.trim().is_empty() {
-            system_roots()?
-        } else {
-            let mut roots = rustls::RootCertStore::empty();
-            for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
-                let cert = cert.map_err(TlsError::CaPem)?;
-                roots.add(cert).map_err(TlsError::CaCert)?;
-            }
-            if roots.is_empty() {
-                return Err(TlsError::NoCa);
-            }
-            Arc::new(roots)
-        };
-        b.with_root_certificates(roots)
+        tls::Trust::Roots(tls::roots(ca_pem)?)
     };
-    let mut cfg = if cert_pem.trim().is_empty() {
-        b.with_no_client_auth()
-    } else {
-        let chain = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(TlsError::CertPem)?;
-        if chain.is_empty() {
-            return Err(TlsError::NoCert);
-        }
-        let key = PrivateKeyDer::from_pem_slice(key_pem.expose())
-            .map_err(|e| TlsError::KeyPem(pem_why(&e)))?;
-        b.with_client_auth_cert(chain, key)
-            .map_err(TlsError::Pair)?
-    };
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(cfg)
-}
-
-/// The system's root certificates, loaded once per process (blocking file
-/// I/O, or Security.framework calls on macOS): not again on every
-/// reconnect. A failure is not kept, so a later call tries again.
-fn system_roots() -> Result<Arc<rustls::RootCertStore>, TlsError> {
-    static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
-    if let Some(r) = ROOTS.get() {
-        return Ok(r.clone());
+    if cert_pem.trim().is_empty() {
+        return tls::client_config(trust, None, true).map_err(TlsError::Config);
     }
-    let found = rustls_native_certs::load_native_certs();
-    let errors: Vec<String> = found.errors.iter().map(|e| e.to_string()).collect();
-    let roots = roots_from(found.certs, &errors)?;
-    Ok(ROOTS.get_or_init(|| Arc::new(roots)).clone())
-}
-
-/// The root store of the certificates found, or why there is none.
-fn roots_from(
-    certs: Vec<CertificateDer<'static>>,
-    errors: &[String],
-) -> Result<rustls::RootCertStore, TlsError> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add_parsable_certificates(certs);
-    if roots.is_empty() {
-        let why = if errors.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", errors.join("; "))
-        };
-        return Err(TlsError::NoSystemRoots(why));
-    }
-    Ok(roots)
-}
-
-/// `insecure_skip_verify`: any server certificate, signatures still checked.
-#[derive(Debug)]
-struct AnyCert(Arc<CryptoProvider>);
-
-impl ServerCertVerifier for AnyCert {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
+    let own = tls::Identity::from_pem(cert_pem.as_bytes(), key_pem.expose())?;
+    tls::client_config(trust, Some(own), true).map_err(TlsError::Pair)
 }
 
 /// Why a scrape failed.
@@ -376,22 +246,13 @@ fn too_large(max_body: usize) -> String {
 /// The scrape client of one connection. No `Debug`: holds credentials.
 pub struct Client {
     pub url: Url,
-    tls: Option<(TlsConnector, ServerName<'static>)>,
+    tls: Option<Arc<tls::ClientConfig>>,
     headers: Vec<(HeaderName, HeaderValue)>,
     /// `Authorization` value (sensitive); built from secret params.
     auth: Option<HeaderValue>,
     gzip: bool,
     max_body: usize,
     timeout: Duration,
-}
-
-/// Aborts the HTTP connection task when the scrape ends (or is dropped).
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 impl Client {
@@ -401,23 +262,14 @@ impl Client {
     )]
     pub fn new(
         url: Url,
-        tls: Option<rustls::ClientConfig>,
+        tls: Option<Arc<tls::ClientConfig>>,
         headers: Vec<(HeaderName, HeaderValue)>,
         auth: Option<HeaderValue>,
         gzip: bool,
         max_body: usize,
         timeout: Duration,
-    ) -> Result<Self, TlsError> {
-        let tls = match tls {
-            None => None,
-            Some(cfg) => {
-                let name = ServerName::try_from(url.host.clone()).map_err(
-                    |rustls::pki_types::InvalidDnsNameError| TlsError::ServerName(url.host.clone()),
-                )?;
-                Some((TlsConnector::from(Arc::new(cfg)), name))
-            }
-        };
-        Ok(Self {
+    ) -> Self {
+        Self {
             url,
             tls,
             headers,
@@ -425,7 +277,7 @@ impl Client {
             gzip,
             max_body,
             timeout,
-        })
+        }
     }
 
     pub fn timeout(&self) -> Duration {
@@ -446,42 +298,17 @@ impl Client {
     }
 
     async fn connect_and_get(&self) -> Result<Fetched, FetchError> {
-        let a = &self.url.authority;
-        // never link-local or metadata addresses, whatever the name resolves to (review LNK-1)
-        let addrs = wyrm_link_sdk::outbound::resolve(&self.url.host, self.url.port)
-            .await
-            .map_err(|e| FetchError::Io(e.to_string()))?;
-        let tcp = TcpStream::connect(&addrs[..])
-            .await
-            .map_err(|e| FetchError::Io(format!("connect {a}: {e}")))?;
-        if let Err(e) = tcp.set_nodelay(true) {
-            tracing::debug!("prometheus: no TCP_NODELAY on {a}: {e}");
-        }
-        match &self.tls {
-            None => self.get(tcp).await,
-            Some((connector, name)) => {
-                let s = connector
-                    .connect(name.clone(), tcp)
-                    .await
-                    .map_err(|e| FetchError::Io(format!("tls {a}: {e}")))?;
-                self.get(s).await
-            }
-        }
-    }
-
-    async fn get<S>(&self, io: S) -> Result<Fetched, FetchError>
-    where
-        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    {
         let io_err = |e: hyper::Error| FetchError::Io(format!("http: {e}"));
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io))
-            .await
-            .map_err(io_err)?;
-        let _conn = AbortOnDrop(tokio::spawn(async move {
-            if let Err(e) = conn.await {
-                tracing::trace!("scrape connection: {e}");
-            }
-        }));
+        let io = dial(&Dial {
+            host: &self.url.host,
+            port: self.url.port,
+            at: &self.url.authority,
+            tls: self.tls.as_ref(),
+            reach: Reach::Link,
+        })
+        .await
+        .map_err(|e| FetchError::Io(e.to_string()))?;
+        let mut conn = Conn::new(io).await.map_err(io_err)?;
         let mut req = hyper::Request::get(self.url.target.as_str())
             .header(hyper::header::HOST, self.url.authority.as_str())
             .header(hyper::header::ACCEPT, ACCEPT)
@@ -501,7 +328,7 @@ impl Client {
         let req = req
             .body(Empty::<Bytes>::new())
             .map_err(|e| FetchError::Io(format!("bad request: {e}")))?;
-        let resp = sender.send_request(req).await.map_err(io_err)?;
+        let resp = conn.send(req).await.map_err(io_err)?;
         let status = resp.status();
         if !status.is_success() {
             return Err(FetchError::Status(
@@ -528,25 +355,18 @@ impl Client {
             }
         };
         let too_large = || FetchError::TooLarge(too_large(self.max_body));
-        let declared = header(hyper::header::CONTENT_LENGTH)
-            .parse::<u64>()
-            .unwrap_or(0);
+        let declared = http::declared_len(resp.headers()).unwrap_or(0);
         if declared > self.max_body as u64 {
             return Err(too_large());
         }
-        let mut body = resp.into_body();
-        let mut buf = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame = frame.map_err(io_err)?;
-            if let Ok(d) = frame.into_data() {
-                if buf.len() + d.len() > self.max_body {
-                    return Err(too_large());
-                }
-                buf.extend_from_slice(&d);
-            }
-        }
+        let body = http::read_body(resp.into_body(), self.max_body)
+            .await
+            .map_err(|e| match e {
+                ReadError::TooLarge(_) => too_large(),
+                e => FetchError::Io(format!("http: {e}")),
+            })?;
         Ok(Fetched {
-            body: buf,
+            body: body.into(),
             gzip,
             content_type,
             rtt: Duration::ZERO,
@@ -579,20 +399,6 @@ pub fn auth_header(username: &str, password: &Secret, bearer: &Secret) -> Option
     let mut v = HeaderValue::from_bytes(&text).ok()?;
     v.set_sensitive(true);
     Some(v)
-}
-
-/// Why a PEM text did not read, without its content: two of the library's
-/// errors carry a line of the text, and the text here is a private key.
-fn pem_why(e: &rustls::pki_types::pem::Error) -> &'static str {
-    use rustls::pki_types::pem::Error as E;
-    match e {
-        E::MissingSectionEnd { .. } => "a section has no END line",
-        E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
-        E::Base64Decode(_) => "the base64 does not decode",
-        E::NoItemsFound => "no private key in it",
-        E::SectionTooLarge => "a section is too large",
-        _ => "unreadable",
-    }
 }
 
 #[cfg(test)]
@@ -743,23 +549,6 @@ mod tests {
         assert!(parse_headers("cookie: a=b").is_err());
         assert!(parse_headers("no colon").is_err());
         assert!(parse_headers("bad name: x").is_err());
-    }
-
-    #[test]
-    fn no_system_roots() {
-        let e = roots_from(Vec::new(), &["open /etc/ssl/certs: not found".into()])
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(e.starts_with("no system root certificates found"), "{e}");
-        assert!(e.contains("not found") && e.ends_with("set ca_pem"), "{e}");
-        assert!(!e.starts_with("ca_pem"), "{e}");
-        let e = roots_from(Vec::new(), &[]).err().unwrap();
-        assert!(matches!(e, TlsError::NoSystemRoots(_)), "{e}");
-        assert_eq!(
-            e.to_string(),
-            "no system root certificates found: set ca_pem"
-        );
     }
 
     #[test]

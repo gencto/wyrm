@@ -11,4 +11,4 @@ description: Work on a running WYRM broker network (the demo or a real one) thro
 4. For more than one change, write a plan (`docs/agent.md` › Plans; example `examples/agent/modbus-dataflow.json`) and run `run <plan>` (check), read every line, then `run <plan> --apply`. Use `unless` on create steps, `wait` after a create, `expect` to prove the result.
 5. Every output line is JSON; exit code 1 = a check or a step failed: read its `error`.
 6. Flows: `deploy` steps take a spec 06 `def`; sources only under the site's `downstream`, `dataflows` or `storage`; command targets (`set`, `invoke`) get proofs from the gateway with your rights.
-7. After changes to the demo's tree, run `wyr probe` on the three sites (CLAUDE.md rule).
+7. After changes to the demo's tree, run `wyr probe` on the three sites (root `CLAUDE.md`, "Where things are").

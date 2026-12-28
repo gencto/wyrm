@@ -75,7 +75,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Status, TypeCode, Value};
 use wyrm_link_sdk::{
     now_us, Args, Caller, Fields, FromParams, Link, LinkCtx, LinkError, ReplySink, Result,
 };
-use wyrm_mcp::json::{meta_to_json, sample_to_json};
+use wyrm_mcp_core::json::{meta_to_json, sample_to_json};
 use zeroize::Zeroizing;
 
 /// Kept tasks; the oldest finished ones are removed beyond this.
@@ -1946,7 +1946,7 @@ impl Agent {
                     true => Some(op.request_payload(&proofs).map_err(LinkError::internal)?),
                     false => None,
                 };
-                let info = wyrm_mcp::check::precheck_approval(
+                let info = wyrm_mcp_core::check::precheck_approval(
                     &tok,
                     &op.key,
                     &site,
@@ -2128,13 +2128,13 @@ fn brief(id: &str, t: &Task, policy: &Policy) -> String {
         .plan
         .iter()
         .enumerate()
-        .map(|(i, op)| wyrm_mcp::json::value_to_json(&op.to_value(i + 1, policy)))
+        .map(|(i, op)| wyrm_mcp_core::json::value_to_json(&op.to_value(i + 1, policy)))
         .collect();
     // what the model offered there: the person may have picked one of them
     let offered: Vec<Json> = t
         .suggestions
         .iter()
-        .map(|s| wyrm_mcp::json::value_to_json(&s.to_value()))
+        .map(|s| wyrm_mcp_core::json::value_to_json(&s.to_value()))
         .collect();
     let mut j = json!({
         "task": id,
@@ -2983,7 +2983,7 @@ struct Signed {
 fn token_of(at: &str, v: Value) -> Result<Vec<u8>> {
     match v {
         Value::Bytes(b) => Ok(b),
-        Value::Str(s) => wyrm_mcp::check::decode_token(&s)
+        Value::Str(s) => wyrm_mcp_core::check::decode_token(&s)
             .map_err(|e| LinkError::invalid_parameter(format!("{at}: {e}"))),
         _ => Err(LinkError::invalid_parameter(format!(
             "{at}: base64 text or bytes required"
@@ -3091,11 +3091,11 @@ async fn check_at_run(
         .meta_expanded(&op.node)
         .await
         .map_err(|e| format!("{}: {e}", op.node))?;
-    let check = wyrm_mcp::check::is_control_plane(&policy.site, &op.node);
+    let check = wyrm_mcp_core::check::is_control_plane(&policy.site, &op.node);
     let need = match &op.action {
         None => {
-            wyrm_mcp::check::validate_value(&meta, &op.payload)?;
-            wyrm_mcp::check::set_level(&meta)?
+            wyrm_mcp_core::check::validate_value(&meta, &op.payload)?;
+            wyrm_mcp_core::check::set_level(&meta)?
         }
         Some(a) => {
             let params = meta
@@ -3108,12 +3108,12 @@ async fn check_at_run(
                 Value::Map(m) => m.clone(),
                 _ => BTreeMap::new(),
             };
-            if Value::Map(wyrm_mcp::check::prepare_args(&params, given)?) != op.payload {
+            if Value::Map(wyrm_mcp_core::check::prepare_args(&params, given)?) != op.payload {
                 return Err(
                     "the action takes these arguments in another form; plan it again".into(),
                 );
             }
-            wyrm_mcp::check::action_level(&meta, a)?
+            wyrm_mcp_core::check::action_level(&meta, a)?
         }
     };
     let need = if check { Perm::Config } else { need };
@@ -3192,7 +3192,7 @@ async fn run_proof(
             _ => {
                 if let Ok(s) = reader.read_val(&op.node).await {
                     let seen = first.get_or_insert_with(|| s.v.clone());
-                    last = truncate(&wyrm_mcp::json::value_to_json(&s.v).to_string(), 120);
+                    last = truncate(&wyrm_mcp_core::json::value_to_json(&s.v).to_string(), 120);
                     if passes(&test, &s.v, seen) {
                         return Ok(format!("{} is {last}", op.node));
                     }
@@ -3233,7 +3233,7 @@ async fn run_op(
             proofs = signed.proofs;
             // Audited as `<human>/ai:<link>`: approved by a person, sent by
             // the agent.
-            let origin = wyrm_mcp::check::token_subject(&tok)
+            let origin = wyrm_mcp_core::check::token_subject(&tok)
                 .map(|sub| format!("{sub}/ai:{}", sh.ctx.link()));
             let mut c = sh.plain.clone().with_tokens(Arc::new(OneKey {
                 key: op.key.clone(),
@@ -3353,7 +3353,7 @@ mod tests {
             ]),
             args(vec![("approvals", Value::Map(BTreeMap::new()))]),
         ] {
-            let r = wyrm_mcp::check::prepare_args(&approve.params, form.clone());
+            let r = wyrm_mcp_core::check::prepare_args(&approve.params, form.clone());
             assert_eq!(r, Ok(form));
         }
     }

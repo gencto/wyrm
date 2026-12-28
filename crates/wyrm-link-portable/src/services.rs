@@ -12,6 +12,7 @@ use wyrm_core::{Perm, Status};
 use wyrm_link_api::buffer::Services;
 use wyrm_link_api::net::NetPolicy;
 use wyrm_link_api::{AppError, ConnId};
+use wyrm_net::tls::{self, TrustError};
 
 use crate::store::Store;
 
@@ -104,56 +105,17 @@ pub struct RuntimeServices {
     call: SharedCall,
 }
 
-/// The host's CA certificates (`rustls-native-certs`), loaded once per process (CAs the host
-/// adds later need a restart), and the first error of the load, if any.
-type Roots = (
-    Vec<rustls_pki_types::CertificateDer<'static>>,
-    Option<String>,
-);
-
-static SYSTEM_ROOTS: std::sync::LazyLock<Roots> = std::sync::LazyLock::new(|| {
-    let r = rustls_native_certs::load_native_certs();
-    (r.certs, r.errors.first().map(|e| e.to_string()))
-});
-
-/// A client config that trusts the host's roots, or only the CAs in `ca_pem`. ring only:
-/// never the process default provider (aws-lc is forbidden).
-fn tls_config(ca_pem: Option<&str>) -> Result<Arc<rustls::ClientConfig>, AppError> {
-    use rustls_pki_types::pem::PemObject;
-    let mut roots = rustls::RootCertStore::empty();
-    match ca_pem.map(str::trim).filter(|c| !c.is_empty()) {
-        Some(pem) => {
-            for c in rustls_pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()) {
-                let c = c.map_err(|e| net_err(Status::InvalidParameter, format!("ca_pem: {e}")))?;
-                roots
-                    .add(c)
-                    .map_err(|e| net_err(Status::InvalidParameter, format!("ca_pem: {e}")))?;
-            }
-            if roots.is_empty() {
-                return Err(net_err(
-                    Status::InvalidParameter,
-                    "ca_pem: no certificate in it",
-                ));
-            }
-        }
-        None => {
-            let (certs, err) = &*SYSTEM_ROOTS;
-            roots.add_parsable_certificates(certs.iter().cloned());
-            if roots.is_empty() {
-                let why = err.as_deref().unwrap_or("none found");
-                return Err(net_err(
-                    Status::InternalError,
-                    format!("no CA certificates on this host ({why}); give ca_pem"),
-                ));
-            }
-        }
-    }
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(wyrm_core::tls::provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| net_err(Status::InternalError, format!("tls: {e}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(cfg))
+/// A client config that trusts the host's roots, or only the CAs in `ca_pem`.
+fn tls_config(ca_pem: Option<&str>) -> Result<Arc<tls::ClientConfig>, AppError> {
+    let roots = tls::roots(ca_pem.unwrap_or_default()).map_err(|e| {
+        let status = match e {
+            TrustError::CaPem(_) => Status::InvalidParameter,
+            TrustError::System(_) => Status::InternalError,
+        };
+        net_err(status, e.to_string())
+    })?;
+    tls::client_config(tls::Trust::Roots(roots), None, false)
+        .map_err(|e| net_err(Status::InternalError, format!("tls: {e}")))
 }
 
 /// The addresses of `host` (an IP literal is itself), resolved on a thread of its own so a

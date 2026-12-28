@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
+wyrm-net = { workspace = true, features = ["tls"] }
 wyrm-link-api.workspace = true
 thiserror.workspace = true
 wyrm-link-sdk.workspace = true
@@ -19,9 +20,8 @@ tracing.workspace = true
 hex.workspace = true
 zeroize.workspace = true
 # tls_connect (ADR 0026): ring only, never aws-lc; the host's CA certificates
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
-rustls-native-certs.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 # random_bytes (ADR 0030): the OS source
 
 [dev-dependencies]

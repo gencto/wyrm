@@ -13,17 +13,16 @@
 
 use crate::error::{BaseError, ClientError};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper_util::rt::TokioIo;
-use rustls_pki_types::ServerName;
+use http_body_util::Full;
 use serde_json::Value as Json;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
+use wyrm_net::dial::{dial, Dial, Reach};
+use wyrm_net::http::{exchange, ExchangeError};
+use wyrm_net::tls::{client_config, public_roots, ClientConfig};
 use zeroize::Zeroizing;
 
 /// Boxed future of one Messages API call.
@@ -76,7 +75,7 @@ pub struct AnthropicClient {
     port: u16,
     path: String,
     /// `None`: plain HTTP to this host's loopback.
-    tls: Option<TlsConnector>,
+    tls: Option<Arc<ClientConfig>>,
     timeout: Duration,
     fallbacks: bool,
 }
@@ -130,13 +129,6 @@ pub fn parse_base(base: &str) -> Result<(String, u16, String), BaseError> {
     Ok((e.host, e.port, e.path))
 }
 
-/// Drive one connection to its end; why it ended goes to the debug log.
-async fn log_end<F: Future<Output = Result<(), hyper::Error>>>(conn: F) {
-    if let Err(e) = conn.await {
-        tracing::debug!("llm connection: {e}");
-    }
-}
-
 impl AnthropicClient {
     pub fn new(
         api_key: Zeroizing<String>,
@@ -150,20 +142,17 @@ impl AnthropicClient {
             path,
             tls: over_tls,
         } = parse_endpoint(api_base)?;
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(wyrm_core::tls::provider());
-        let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let tls = if over_tls {
+            Some(client_config(public_roots().into(), None, true)?)
+        } else {
+            None
+        };
         Ok(Self {
             api_key,
             host,
             port,
             path,
-            tls: over_tls.then(|| TlsConnector::from(Arc::new(cfg))),
+            tls,
             timeout,
             fallbacks,
         })
@@ -177,36 +166,19 @@ impl AnthropicClient {
         }
         let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
         // never link-local or metadata addresses (review AI-3)
-        let addrs = wyrm_link_sdk::outbound::resolve(&self.host, self.port)
-            .await
-            .map_err(|e| e.to_string())?;
-        let tcp = TcpStream::connect(&addrs[..])
-            .await
-            .map_err(|e| format!("connect {}: {e}", self.host))?;
-        let (mut sender, conn) = match &self.tls {
-            Some(tls) => {
-                let name = ServerName::try_from(self.host.clone())
-                    .map_err(|_| format!("bad server name {}", self.host))?;
-                let tls = tls
-                    .connect(name, tcp)
-                    .await
-                    .map_err(|e| format!("tls {}: {e}", self.host))?;
-                let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-                    .await
-                    .map_err(|e| format!("http: {e}"))?;
-                (sender, tokio::spawn(log_end(conn)))
-            }
-            None => {
-                // a name that resolved elsewhere than this host gets no credential in the clear
-                if !tcp.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
-                    return Err(format!("{} is not this host: no plain HTTP", self.host));
-                }
-                let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
-                    .await
-                    .map_err(|e| format!("http: {e}"))?;
-                (sender, tokio::spawn(log_end(conn)))
-            }
-        };
+        let io = dial(&Dial {
+            host: &self.host,
+            port: self.port,
+            at: &self.host,
+            tls: self.tls.as_ref(),
+            reach: Reach::Link,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        // a name that resolved elsewhere than this host gets no credential in the clear
+        if self.tls.is_none() && !io.tcp().peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
+            return Err(format!("{} is not this host: no plain HTTP", self.host));
+        }
         let (name, value, beta) = auth_headers(self.api_key.as_str(), self.fallbacks);
         let mut credential = hyper::header::HeaderValue::from_str(value.as_str())
             .map_err(|_| "the API credential is not a header value".to_owned())?;
@@ -222,17 +194,11 @@ impl AnthropicClient {
         let req = req
             .body(Full::new(Bytes::from(bytes)))
             .map_err(|_| "build request".to_owned())?;
-        let resp = sender
-            .send_request(req)
-            .await
-            .map_err(|e| format!("http: {e}"))?;
-        let status = resp.status();
-        let body = Limited::new(resp.into_body(), MAX_RESPONSE)
-            .collect()
-            .await
-            .map_err(|e| format!("read body: {e}"))?
-            .to_bytes();
-        conn.abort();
+        let (parts, body) = exchange(io, req, MAX_RESPONSE).await.map_err(|e| match e {
+            ExchangeError::Http(e) => format!("http: {e}"),
+            ExchangeError::Body(e) => format!("read body: {e}"),
+        })?;
+        let status = parts.status;
         let json: Json = serde_json::from_slice(&body)
             .map_err(|_| format!("HTTP {status}: response is not JSON"))?;
         if !status.is_success() {

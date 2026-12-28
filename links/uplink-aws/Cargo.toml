@@ -32,7 +32,7 @@ wyrm-link-api.workspace = true
 # JSON payloads for the platform (the WYRM wire stays CBOR, principle 5).
 serde_json.workspace = true
 # Signature V4 (the AWS test suite) and the HTTP/1.1 client.
-wyrm-history-sync.workspace = true
+wyrm-link-net.workspace = true
 wyrm-link-guest = { workspace = true, optional = true }
 wyrm-link-sdk = { workspace = true, optional = true }
 wyrm-link-portable = { workspace = true, optional = true }

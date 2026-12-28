@@ -13,11 +13,11 @@
 
 use std::collections::HashMap;
 use wyrm_core::Value;
-use wyrm_history_sync::http::{json_string, parse_url, Client, Response};
 use wyrm_history_sync::params::Instead;
-use wyrm_history_sync::sigv4::{amz_date, authorization, Signing};
 use wyrm_history_sync::{Limits, Map, ParamError, Params, Row, SyncApp, Target, TargetError};
 use wyrm_link_api::Host;
+use wyrm_link_net::http::{json_string, parse_url, Client, Response};
+use wyrm_link_net::sigv4::{amz_date, authorization, Signing};
 
 /// The app: `Portable<DynamoSync>` embedded or as a process, `export!(DynamoSync)` in WASM.
 pub type DynamoSync = SyncApp<Dynamo>;
