@@ -24,6 +24,7 @@ Every high-rate value already has an owner that holds its last sample. The link 
 - At 50 000 samples/s the broker on the board drops from 172 % to about 64 % of a core: the iteration 1 target (< 50 % of four cores) holds with room.
 - The cost of a read moves from the storage to the owner. A wildcard read of a whole link walks its tree (about 12 µs and 39 allocations for the subscriber's read of 10 000 nodes, `docs/backlog.md` §14). `perf_b_wildcard` and the historian's group start measure it.
 - A `~val` read past a link's value-read budget (`VAL_READ_SHARE`) gets no answer. The reader goes on with live samples, as after a read that timed out. Before, the storage answered it.
+- Zenoh lets a query through to a process link when one access rule covers its whole key. The rule `values-out` covers a value read with a pattern above the link (`wy/<site>/downstream/**/~val`, ADR 0083, amended 2026-12-28).
 - `PointPublisher::has_subscribers` no longer counts a storage. A driver with `poll_unsubscribed: false` now stops polling when nobody follows its points (ADR 0004 §21); the default (`true`) polls as before.
 - An extended quality text (`qual` attachment) is not in a stored answer. It was not in the storage's answers either.
 - The SDK's deletes of a removed node's `~val` stay: they tell live subscribers that the value is gone (`ValEvent::Removed`).

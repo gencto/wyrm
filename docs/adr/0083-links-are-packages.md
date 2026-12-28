@@ -230,6 +230,17 @@ starts again stay for 5 minutes, and keys are taken back in small lots, so other
 links go on. The links of one session share the 16-bit numbers of its
 declarations; past their share values go by the key's text.
 
+### Values of process links under a wide pattern
+
+- A process link is asked for its values also with a pattern above it
+  (`wy/<site>/**/~val`, rule `values-out` of the generated access control). A
+  subscriber of `wy/<site>/downstream/**` gets the values that do not change
+  from a process link as from an embedded one, by the read that every
+  subscription starts with (ADR 0054).
+- The rule is for `~val` queries only. A link answers and publishes only below
+  its own branch, as before.
+- An external link needs no such rule: the router's storage answers for it.
+
 ### An install by the broker itself
 
 - A version with another store format stops every link of its package for the

@@ -6,7 +6,10 @@
 //! * link `L` (process/external, CN `L`): everything on `wy/S/downstream/L/**`,
 //!   `query`/`reply` on its own `sys/links/L/~act/hello`, liveliness of
 //!   `sys/broker` (re-publish after a broker restart), and reading the
-//!   profiles under `pub/**` (also allowed to upstream peer sites).
+//!   profiles under `pub/**` (also allowed to upstream peer sites). A process
+//!   link is also asked with a pattern above it, for values only
+//!   (`wy/S/**/~val`): it answers its own (ADR 0054). Zenoh lets a query
+//!   through when one rule covers its whole key.
 //! * requesters — loopback `tcp`/`unixsock-stream` in `prod`, and operator
 //!   CNs: they may ask (query, subscribe, liveliness) and receive (put,
 //!   delete, reply, liveliness token) on `wy/S/**`, but never publish, serve
@@ -16,7 +19,7 @@
 //! * `dev` profile: loopback may do everything (external mock, benchmarks).
 //! * In-process sessions (admin, embedded links, flows) never pass the ACL.
 
-use crate::registry::Registry;
+use crate::registry::{Mode, Registry};
 use serde_json::{json, Value};
 pub use wyrm_packages::link::Section;
 
@@ -352,6 +355,15 @@ pub fn access_control_with_peers(
         &[Msg::Reply, Msg::Put, Msg::Delete],
         &profiles,
     );
+    // A value read with a pattern above the links, as a subscriber of `downstream/**` makes it:
+    // it goes to every link whose queryable it meets, and each may answer only its own keys.
+    // Values are read without a token.
+    let wide_values = acl.allow(
+        "values-out",
+        OUT,
+        &[Msg::Query],
+        &[format!("wy/{site}/**/~val")],
+    );
     // Links watch the broker token; only the broker declares it.
     let own = [format!("wy/{site}/sys/broker")];
     let broker_watch = acl.allow("broker-watch", IN, WATCH, &own);
@@ -409,6 +421,10 @@ pub fn access_control_with_peers(
             pub_in.clone(),
             pub_out.clone(),
         ];
+        // the router's own storage has the values of an external link and answers for it
+        if def.mode == Mode::Process {
+            link_rules.push(wide_values.clone());
+        }
         // The batches of its history sinks (ADR 0026): `next` on each one.
         let sinks: Vec<String> = reg
             .historian
@@ -1012,6 +1028,33 @@ mod tests {
         let dev = access_control("s", &reg, &[], true).to_string();
         assert!(dev.contains("local-all"));
         c.insert_json5("access_control", &dev).unwrap();
+    }
+
+    /// A process link is asked for values with a pattern above it; nothing else goes to it that
+    /// is not all its own, and it may answer and send only its own.
+    #[test]
+    fn a_process_link_is_asked_for_values_with_a_wide_pattern() {
+        let mut reg = Registry::default();
+        for (id, mode) in [("proc", Mode::Process), ("ext", Mode::External)] {
+            reg.links.insert(id.into(), def(id, mode));
+        }
+        let acl = access_control("s", &reg, &[], false);
+        let of = |v: &Value, id: &str| {
+            let all = v.as_array().unwrap().iter();
+            all.filter(|x| x.to_string().contains(&format!("\"{id}\"")))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of(&acl["rules"], "values-out"),
+            [
+                json!({ "id": "values-out", "permission": "allow", "flows": ["egress"],
+                "messages": ["query"], "key_exprs": ["wy/s/**/~val"] })
+            ]
+        );
+        let policies = of(&acl["policies"], "values-out");
+        assert_eq!(policies.len(), 1);
+        assert_eq!(policies[0]["subjects"], json!(["cn-proc"]));
     }
 
     /// A chain `cell → plant-b → plant-a → cloud`: plant-a lets plant-b

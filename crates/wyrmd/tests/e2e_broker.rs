@@ -1792,3 +1792,46 @@ async fn a_busy_process_link_has_kept_routes_in_the_broker() {
     .await;
     env.stop().await;
 }
+
+/// A reader that comes late gets the values that do not change from every link, also with a
+/// pattern above the links: those of a process link as those of an embedded one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wide_pattern_reads_the_still_values_of_process_links() {
+    let (addr, dev, _task) = wyrm_link_modbus::sim::spawn("127.0.0.1:0").await.unwrap();
+    dev.lock().unwrap().input[1] = 215;
+    let link = |id: &str, mode: &str| {
+        format!(
+            r#"{id}: {{ driver: "modbus", mode: "{mode}", params: {{ connections: {{ c: {{
+                host: "127.0.0.1", port: {}, devices: {{ d: {{ unit: 1, points: {{
+                    still: {{ table: "input", addr: 1, dtype: "u16", poll_s: 0.05 }},
+                }} }} }} }} }} }} }},"#,
+            addr.port()
+        )
+    };
+    let (emb, proc) = (link("emb", "embedded"), link("proc", "process"));
+    let env = Env::start("wide", &format!("links: {{ {emb} {proc} }},")).await;
+    let c = env.client().await;
+    let still = |id: &str| format!("wy/{SITE}/downstream/{id}/c/d/still");
+    for id in ["emb", "proc"] {
+        let v = eventually(id, 30, || async { last_val(&c, &still(id)).await }).await;
+        assert_eq!(v, Value::UInt(215));
+    }
+    for pattern in ["downstream/**", "downstream/*/c/d/*", "**"] {
+        let late = env.client().await;
+        let mut values = late
+            .subscribe(&format!("wy/{SITE}/{pattern}"))
+            .await
+            .unwrap();
+        let mut left = std::collections::BTreeSet::from([still("emb"), still("proc")]);
+        let read = async {
+            while !left.is_empty() {
+                if let ValEvent::Sample { key, .. } = values.next().await.unwrap() {
+                    left.remove(&*key);
+                }
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(10), read).await;
+        assert!(done.is_ok(), "{pattern}: no value of {left:?}");
+    }
+    env.stop().await;
+}
