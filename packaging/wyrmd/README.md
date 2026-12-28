@@ -193,7 +193,8 @@ below). Once, by hand:
    a variable it needs is empty.
    - `LINKS_INDEX_MIN_SEQUENCE`: a number; the job signs only a sequence above
      it. Set it to the sequence of the last signed index after each links
-     release (`wyrmd release verify --links-index` prints it).
+     release (`wyrmd release verify --links-index` prints it). This is the last
+     step of every links release: do it before the next tag.
    - `LINKS_INDEX_FIRST`: `none`, or the exact tag whose index starts the
      sequence. It starts one only when there is no earlier tag `links-v*` and no
      signed index. This repository has earlier tags: keep `none` and sign the

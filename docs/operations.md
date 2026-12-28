@@ -192,6 +192,8 @@ Notes:
   0083): the first start of a new version fetches the packages of the links
   that are there, or takes them from `data_dir/package-files`; until then
   those links do not run, and `sys/not_running` and the log name each package.
+  A package file whose install stopped half way is not tried again until another
+  file is there or the broker starts again; the same text says so.
 
 ### The self-check (exit code 70)
 

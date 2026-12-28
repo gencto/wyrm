@@ -99,6 +99,8 @@ each token check in a thread's arena, 122 MB after 16 links. `wyrm-malloc` fixes
 - **A bridge for an update from a version before this one without internet:**
   put the package files into `data_dir/package-files` first
   (`docs/operations.md` §2).
+- **The least sequence of the links index** is raised by hand after each links
+  release (`packaging/wyrmd/README.md`).
 
 ## Amended 2026-12-28
 
@@ -221,9 +223,24 @@ all of them.
 session of the broker declared, and the declaration of a link in a process of
 its own does not leave that process. So the broker asks such a link for the
 points it puts often (`~busy`, spec 01 0.2.53) and declares them itself; the
-link applies the rule of an embedded one (docs/backlog.md §14), and the broker
-bounds what it declares for one link (10 000 points) and for all (40 000). A package built
-before that runs as before, without the kept routes.
+link applies the rule of an embedded one (docs/backlog.md §14). The broker
+bounds what it declares: 10 000 points in 1 000 folders for one link, 40 000 for
+all, first come. A folder has all of its keys or none. The keys of a link that
+starts again stay for 5 minutes, and keys are taken back in small lots, so other
+links go on. The links of one session share the 16-bit numbers of its
+declarations; past their share values go by the key's text.
+
+### An install by the broker itself
+
+- A version with another store format stops every link of its package for the
+  restore points, those in the broker too, as an update by a person does.
+- A version the registry does not take leaves the one before as it was, its
+  published component too.
+- An install that fails after it stopped or copied links is not tried again with
+  the same file until the broker starts again. `sys/not_running` says why. Other
+  failures are tried again as before.
+- An install that takes longer than a rebuild of the router waits (180 s) has
+  its own rebuild when it ends.
 
 **Not done here.** An expiry of the signed statement, and the port race of the
 loopback listener (its port is looked for before the router opens it).
