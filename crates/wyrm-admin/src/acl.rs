@@ -18,6 +18,7 @@
 
 use crate::registry::Registry;
 use serde_json::{json, Value};
+pub use wyrm_packages::link::Section;
 
 wyrm_core::name_enum! {
     /// A kind of message a rule of Zenoh's access control names (`messages`).
@@ -61,17 +62,6 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// A section of a site an upstream site reads (spec 01), in the order of the rules.
-    pub enum Section as "site section" without codec {
-        Downstream => "downstream",
-        Dataflows => "dataflows",
-        Sys => "sys",
-        Upstream => "upstream",
-        Storage => "storage",
-    }
-}
-
-wyrm_core::name_enum! {
     /// A key suffix an upstream site may query (spec 01).
     enum Suffix as "read suffix" without codec {
         Meta => "~meta",
@@ -81,31 +71,20 @@ wyrm_core::name_enum! {
     }
 }
 
-impl Section {
-    /// Sections an upstream site may send `~set`/`~act` queries to (ADR 0018); `sys` only
-    /// with `allow_config`. Also the sections a link's grant and a historian watch may name.
-    pub const COMMANDED: [Section; 3] = [Section::Downstream, Section::Dataflows, Section::Storage];
-
-    /// `true` for a section of [`Section::COMMANDED`].
-    pub fn is_commanded(self) -> bool {
-        Self::COMMANDED.contains(&self)
+/// Its data leaves for an upstream site whole; of the others only what ends in a suffix
+/// of [`read_suffixes`].
+fn whole_data(section: Section) -> bool {
+    match section {
+        Section::Downstream | Section::Dataflows => true,
+        Section::Sys | Section::Upstream | Section::Storage => false,
     }
+}
 
-    /// Its data leaves for an upstream site whole; of the others only what ends in a suffix
-    /// of [`Section::read_suffixes`].
-    fn whole_data(self) -> bool {
-        match self {
-            Section::Downstream | Section::Dataflows => true,
-            Section::Sys | Section::Upstream | Section::Storage => false,
-        }
-    }
-
-    /// The suffixes an upstream site may query in it.
-    fn read_suffixes(self) -> &'static [Suffix] {
-        match self {
-            Section::Downstream | Section::Dataflows => Suffix::ALL,
-            Section::Sys | Section::Upstream | Section::Storage => &[Suffix::Meta, Suffix::Val],
-        }
+/// The suffixes an upstream site may query in it.
+fn read_suffixes(section: Section) -> &'static [Suffix] {
+    match section {
+        Section::Downstream | Section::Dataflows => Suffix::ALL,
+        Section::Sys | Section::Upstream | Section::Storage => &[Suffix::Meta, Suffix::Val],
     }
 }
 
@@ -466,7 +445,7 @@ pub fn access_control_with_peers(
             .collect();
         // Read-only: queries only on read suffixes, never `~set`/`~act`.
         let suffixed = |s: &str, t: Section| -> Vec<String> {
-            t.read_suffixes()
+            read_suffixes(t)
                 .iter()
                 .map(|x| format!("wy/{s}/{t}/**/{x}"))
                 .collect()
@@ -478,7 +457,7 @@ pub fn access_control_with_peers(
             .iter()
             .flat_map(|s| {
                 Section::ALL.iter().flat_map(move |t| {
-                    if t.whole_data() {
+                    if whole_data(*t) {
                         vec![format!("wy/{s}/{t}/**")]
                     } else {
                         suffixed(s, *t)

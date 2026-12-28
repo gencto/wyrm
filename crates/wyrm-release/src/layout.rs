@@ -104,7 +104,7 @@ pub(super) fn read_plain_file(path: &Path, max: u64) -> Result<Vec<u8>, PlainFil
     if !m.file_type().is_file() {
         return Err(not_plain());
     }
-    let f = crate::nofollow::open_nofollow(path, false).map_err(|e| io(path, e))?;
+    let f = wyrm_secret::nofollow::open_nofollow(path, false).map_err(|e| io(path, e))?;
     let m = f.metadata().map_err(|e| io(path, e))?;
     if !m.is_file() || m.len() > max {
         return Err(not_plain());
@@ -271,7 +271,7 @@ impl Layout {
         let guard = self.guard();
         // The guard as it is: one handle, through no link, for the hash and for the mode. Root
         // must not give a mode to what a link in this directory points at.
-        if let Ok(f) = crate::nofollow::open_nofollow(&guard, false) {
+        if let Ok(f) = wyrm_secret::nofollow::open_nofollow(&guard, false) {
             let same = f.metadata().is_ok_and(|m| m.is_file())
                 && wyrm_core::hex::sha256_reader(&f)
                     .is_ok_and(|(sum, _)| wyrm_core::hex::encode(sum) == sha);
@@ -476,7 +476,7 @@ impl Layout {
             let part = name.starts_with('.') && name.ends_with(".part");
             if part || (check_version(&name).is_ok() && !keep.contains(&name.as_str())) {
                 let p = e.path();
-                match crate::nofollow::remove_any(&p) {
+                match wyrm_secret::nofollow::remove_any(&p) {
                     Ok(()) if !part => gone.push(name),
                     Ok(()) => {}
                     Err(e) => tracing::warn!("{} stays: {e}", p.display()),

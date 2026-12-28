@@ -540,7 +540,7 @@ How an error carries its cause: rule 13, "The cause of an error".
   `wyrm-flow/src/store.rs`, the registry: `Registry::apply` and its steps,
   `check_profile`): the trait fixes `Result<(), String>`, and the store
   wraps the text in its own typed `StateError::Rejected`. The bridge
-  `impl From<LinkIdError> for String` in `wyrm-admin/src/registry.rs` serves
+  `impl From<LinkIdError> for String` in `wyrm-packages/src/link.rs` serves
   these steps alone; every other caller keeps the type (`LinkError::from`,
   `InstallError::LinkId`);
 - `Control.repo` in `wyrm-admin` (`Result<Vec<RepoEntry>, String>`): the
@@ -586,7 +586,7 @@ text piece that ends a parameter for a value to follow (`"&x="` in a
 `seal_bytes`), a file mode (`set_permissions`, `write_private`,
 `private_dir`), a secret store change (`secrets.set/remove/drop_link`), a
 removal or a directory made (`remove_file`, `remove_dir_all`, `remove_dir`,
-`create_dir_all`, wyrm-admin's `nofollow::remove_any`) or a portable app's
+`create_dir_all`, wyrm-secret's `nofollow::remove_any`) or a portable app's
 store write (`Host::store_put`) is handled: `?`, a refusal, or a logged error
 with the state it leaves. A file that holds state (a key, a certificate, a
 role or update marker, a backup, a package, a link's data, a trust list) is
@@ -862,7 +862,7 @@ convention for every `thiserror` type of the workspace:
   reporter; do not strip the cause from `Display` to make room for one.
 - A cause of a unit type that says nothing (`ring::error::Unspecified`) is not
   kept: it is named by its type in the closure's pattern, `.map_err(
-  |ring::error::Unspecified| EcKeyError::Generate)`, as `wyrm-admin/src/eckey.rs`
+  |ring::error::Unspecified| EcKeyError::Generate)`, as `wyrm-secret/src/eckey.rs`
   does, so the reader sees which error is dropped and why that loses nothing
   (and `map_err_ignore` does not count it).
 

@@ -178,7 +178,7 @@ pub fn unpack(
     }
     std::fs::create_dir_all(versions).map_err(|e| io(versions, e))?;
     let part = versions.join(format!(".{version}.part"));
-    crate::nofollow::remove_any(&part).map_err(|e| io(&part, e))?;
+    wyrm_secret::nofollow::remove_any(&part).map_err(|e| io(&part, e))?;
     new_dir(&part, 0o755).map_err(|e| io(&part, e))?;
     let unpacked = (|| -> Result<Vec<String>, ArchiveError> {
         let f = std::fs::File::open(archive).map_err(|e| io(archive, e))?;
@@ -202,7 +202,7 @@ pub fn unpack(
     }
     sync_dir(&part)?;
     let dest = versions.join(version);
-    crate::nofollow::remove_any(&dest).map_err(|e| io(&dest, e))?;
+    wyrm_secret::nofollow::remove_any(&dest).map_err(|e| io(&dest, e))?;
     std::fs::rename(&part, &dest).map_err(|e| io(&dest, e))?;
     sync_dir(versions)?;
     Ok(dest.join(BIN))

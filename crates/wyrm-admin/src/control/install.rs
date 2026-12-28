@@ -207,7 +207,7 @@ pub(super) fn iso_utc_ms(ms: u64) -> String {
 
 /// `secs` since the epoch as ISO 8601 UTC (`2026-10-22T03:43:00Z`).
 pub(super) fn iso_utc(secs: u64) -> String {
-    let (y, m, d) = secret::civil_from_days((secs / 86_400) as i64);
+    let (y, m, d) = wyrm_core::time::civil_from_days((secs / 86_400) as i64);
     let t = secs % 86_400;
     format!(
         "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",

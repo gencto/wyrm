@@ -521,7 +521,7 @@ pub(super) async fn bring_missing(ctl: Arc<Control>) {
 mod tests {
     use super::super::tests::{control_hosted, control_tweaked};
     use super::*;
-    use crate::packages::tests::zip_of;
+    use crate::packages::testkit::zip_of;
 
     struct Has(&'static [&'static str]);
 
@@ -552,6 +552,7 @@ mod tests {
             (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
             ("bin/run", version.as_bytes(), 0o755),
         ])
+        .unwrap()
     }
 
     fn put(ctl: &Control, file: &str, zip: &[u8]) {

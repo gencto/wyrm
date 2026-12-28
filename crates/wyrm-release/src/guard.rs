@@ -142,7 +142,7 @@ impl UpdateFile {
     pub fn save(&self, data_dir: &Path) -> Result<(), LayoutError> {
         let path = data_dir.join(STATE_FILE);
         let bytes = serde_json::to_vec_pretty(self).map_err(LayoutError::Encode)?;
-        crate::secret::write_private(&path, &bytes).map_err(|e| io(&path, e))?;
+        wyrm_secret::secret::write_private(&path, &bytes).map_err(|e| io(&path, e))?;
         sync_dir(data_dir)?;
         Ok(())
     }
@@ -214,7 +214,7 @@ pub fn stamp_guard(data_dir: &Path, version: &str) {
     };
     let path = data_dir.join(GUARD_STAMP);
     let text = serde_json::to_string(&stamp).unwrap_or_default();
-    if let Err(e) = crate::secret::write_private(&path, text.as_bytes()) {
+    if let Err(e) = wyrm_secret::secret::write_private(&path, text.as_bytes()) {
         tracing::error!(file = %path.display(), "guard: no stamp, self updates stay refused: {e}");
     }
 }

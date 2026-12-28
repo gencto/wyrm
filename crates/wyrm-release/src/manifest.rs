@@ -611,7 +611,7 @@ pub fn note_sequence(data_dir: &Path, sequence: u64) -> Result<(), ReleaseError>
     }
     if sequence > seen {
         let path = data_dir.join(SEEN_FILE);
-        crate::secret::write_private(&path, sequence.to_string().as_bytes())
+        wyrm_secret::secret::write_private(&path, sequence.to_string().as_bytes())
             .map_err(|e| io(&path, e))?;
         // the rename is not on disk before its directory is: without this a
         // power loss brings the older number back

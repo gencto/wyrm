@@ -1,0 +1,34 @@
+[package]
+name = "wyrm-secret"
+description = "WYRM key material and private files: the site CA, tokens and passwords, private directories, reads that follow no symlink"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+wyrm-core = { workspace = true, features = ["ring", "tls"] }
+wyrm-link-sdk.workspace = true
+argon2.workspace = true
+base64.workspace = true
+hex.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rustls-pki-types.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+x509-parser = { workspace = true, features = ["verify"] }
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["resource", "fs"] }
+rustix.workspace = true
+
+[dev-dependencies]
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+
+[lints]
+workspace = true

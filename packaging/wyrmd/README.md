@@ -161,7 +161,7 @@ of the links a site has from `links-index`. So release the links of a version
    a copy offline. Whoever holds it can make every broker in
    `updates.mode: "self"` run their binary.
 3. Pin the public key: add it to `RELEASE_KEYS` in
-   `crates/wyrm-admin/src/release.rs` (the first key is there since
+   `crates/wyrm-release/src/lib.rs` (the first key is there since
    2026-12-22). A broker built before that release trusts only its
    `updates.keys`: such a site puts the public key there.
 4. To replace a key, ship one release that pins both keys, signed by the

@@ -30,7 +30,7 @@ Each directory below has its own `CLAUDE.md` with its decisions, limits and trap
 | Native links | `crates/wyrm-link-sdk` (raw layer and the driver framework, ADR 0004), `crates/wyrm-link-sdk-derive` |
 | Portable links (native or WASM) | `crates/wyrm-link-api`, `crates/wyrm-link-portable`, `crates/wyrm-link-guest`, `crates/wyrm-wasm-host`, `links/wasm` |
 | Cores of link families | `crates/wyrm-messenger`, `crates/wyrm-uplink`, `crates/wyrm-history-sync`, `crates/wyrm-filestore` |
-| Broker services | `crates/wyrm-state` (WAL, snapshot), `crates/wyrm-admin` (control plane), `crates/wyrm-gateway` (users), `crates/wyrm-flow`, `crates/wyrm-history`, `crates/wyrm-storage`, `crates/wyrm-schedule`, `crates/wyrm-dql` |
+| Broker services | `crates/wyrm-state` (WAL, snapshot), `crates/wyrm-admin` (control plane; its files and formats are `crates/wyrm-{secret,packages,backup,release}`, ADR 0084), `crates/wyrm-gateway` (users), `crates/wyrm-flow`, `crates/wyrm-history`, `crates/wyrm-storage`, `crates/wyrm-schedule`, `crates/wyrm-dql` |
 | The binary | `crates/wyrmd`: router, plugins and the links of the build (one cargo feature per link, ADR 0073; a released broker has none, its links are packages, ADR 0083) |
 | Protocol links | `links/{mock,modbus,mqtt,opcua,bacnet,snmp,s7,enip,lorawan,knx,dnp3,iec104,dlms,mbus,wmbus,can,http,prometheus,mikrotik,cloudflare}` |
 | System links | `links/{scheduler,alarm,dql,agent,probe}` |

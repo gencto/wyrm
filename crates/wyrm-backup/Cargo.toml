@@ -1,0 +1,28 @@
+[package]
+name = "wyrm-backup"
+description = "The format of WYRM backups (.wyrm-backup, .wyrm-link): sections, seals, the authenticated manifest; the directory of restore points"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+wyrm-core = { workspace = true, features = ["ring", "tls"] }
+wyrm-link-sdk.workspace = true
+wyrm-packages.workspace = true
+wyrm-secret.workspace = true
+argon2.workspace = true
+hex.workspace = true
+minicbor.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

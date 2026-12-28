@@ -542,7 +542,7 @@ fn the_errors_say_what_they_said_as_text() {
 
     use RestoreError as Rs;
     said(
-        &Rs::Backup(crate::backup::ReadError::File {
+        &Rs::Backup(wyrm_backup::backup::ReadError::File {
             path: p(),
             source: io_err(),
         }),
@@ -553,7 +553,7 @@ fn the_errors_say_what_they_said_as_text() {
     said(&Rs::SecretsKey(io_err()), "secrets.key: not readable");
     said(&Rs::SecretsKeyNotHex, "secrets.key: not readable");
     said(
-        &Rs::Manifest(crate::backup::KeyError::ManifestChanged),
+        &Rs::Manifest(wyrm_backup::backup::KeyError::ManifestChanged),
         "its manifest is not this broker's: the manifest was changed after the backup was \
          made (its MAC does not match)",
     );

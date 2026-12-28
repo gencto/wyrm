@@ -11,17 +11,19 @@ authors.workspace = true
 [features]
 # `release::testkit`: archives of any shape for the update tests of `wyrmd`;
 # `Control::audit_lsn` and `Control::historian` for its perf tests (tests/perf.rs)
-testkit = []
+testkit = ["wyrm-release/testkit"]
 
 [dependencies]
 wyrm-core = { workspace = true, features = ["ring", "tls"] }
-wyrm-net = { workspace = true, features = ["http"] }
+wyrm-secret.workspace = true
+wyrm-packages.workspace = true
+wyrm-backup.workspace = true
+wyrm-release.workspace = true
 wyrm-state.workspace = true
 wyrm-storage.workspace = true
 wyrm-history.workspace = true
 wyrm-client.workspace = true
 wyrm-link-sdk = { workspace = true, features = ["package"] }
-wyrm-wasm-host.workspace = true
 zenoh = { workspace = true, features = ["unstable"] }
 # rt-multi-thread: `block_in_place` for the audit journal's callers that are not async
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "process", "fs", "net", "io-util"] }
@@ -32,31 +34,20 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 hex.workspace = true
-argon2.workspace = true
-rcgen.workspace = true
 x509-parser = { workspace = true, features = ["verify"] }
-zip.workspace = true
-# Package downloads (ADR 0011): HTTPS over tokio-rustls with the ring provider.
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-rustls-pki-types.workspace = true
-hyper = { workspace = true, features = ["client", "http1"] }
-http-body-util.workspace = true
-bytes.workspace = true
 ring.workspace = true
-# `eckey`: a key as a PKCS#8 PEM block
-base64.workspace = true
 flate2.workspace = true
 ed25519-dalek.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["resource", "fs"] }
-rustix.workspace = true
 
 [dev-dependencies]
+wyrm-packages = { workspace = true, features = ["testkit"] }
+wyrm-release = { workspace = true, features = ["testkit"] }
 # `Store::with_probe` for the journal tests
 wyrm-state = { workspace = true, features = ["testkit"] }
-wat.workspace = true
 # `harness`: the admin as a link in a test session (the `sys` action schemas)
 wyrm-link-sdk = { workspace = true, features = ["package", "harness"] }
 # the registry snapshot's layout (an older store opens unchanged)

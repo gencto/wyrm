@@ -448,7 +448,7 @@ pub enum LayoutError {
 pub enum RestoreError {
     /// The backup could not be opened or a file of it not taken out.
     #[error("{0}")]
-    Backup(#[source] crate::backup::ReadError),
+    Backup(#[source] wyrm_backup::backup::ReadError),
     #[error("not a broker backup")]
     NotBroker,
     #[error("not sealed for this broker")]
@@ -463,7 +463,7 @@ pub enum RestoreError {
     /// The manifest's MAC is not made with this broker's key, or the
     /// manifest was changed.
     #[error("its manifest is not this broker's: {0}")]
-    Manifest(#[source] crate::backup::KeyError),
+    Manifest(#[source] wyrm_backup::backup::KeyError),
     #[error("the backup has no control section")]
     NoControl,
     #[error("{0}: not a control-plane store")]
