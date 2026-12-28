@@ -2534,8 +2534,10 @@ the DQL link beside that query takes 143 ms instead of 777.
    a client session's `declare_keyexpr` in that process. Measured on the M4 Max, debug build, a
    client over TCP, per put: 16 µs by text, 15 µs by a key the client declared, 4.6 µs by text
    when a session of the router declared it. So the broker asks such links every 10 s for their
-   busy points (`~busy`) and declares them on a session of its own; the rule per folder stays the
-   link's. *Not taken:* a subscriber of the broker that counts the values (each one makes every
+   busy points (`~busy`) and declares them on a session per link; the rule per folder stays the
+   link's. The broker's own bounds: 10 000 points of a link and 40 000 of all links, whole folders
+   only, and after 10 000 declarations 20 a second (`wyrm-admin` `control/busy.rs`). A link with
+   more busy points keeps the routes of its first folders by name. *Not taken:* a subscriber of the broker that counts the values (each one makes every
    kept route void, and a link with `poll_unsubscribed: false` would poll for it); a publisher,
    token or subscriber per point in the link (its key stays in the broker after the node is gone). *Tried and dropped:* no declared key at all, also not in `mock`:
    `mock-50k` went from 19 to 100 % and its reader got a twentieth of the samples.

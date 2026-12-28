@@ -221,7 +221,8 @@ all of them.
 session of the broker declared, and the declaration of a link in a process of
 its own does not leave that process. So the broker asks such a link for the
 points it puts often (`~busy`, spec 01 0.2.53) and declares them itself; the
-link applies the rule of an embedded one (docs/backlog.md §14). A package built
+link applies the rule of an embedded one (docs/backlog.md §14), and the broker
+bounds what it declares for one link (10 000 points) and for all (40 000). A package built
 before that runs as before, without the kept routes.
 
 **Not done here.** An expiry of the signed statement, and the port race of the
