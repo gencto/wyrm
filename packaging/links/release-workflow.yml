@@ -5,17 +5,13 @@
 # (`packages.repository: "official"`). No link list lives here: the manifest is the one source.
 #
 #   git tag links-v2026.11.11 && git push origin links-v2026.11.11   # build and publish
-#   Actions ▸ links-release ▸ Run workflow (publish off)                # build only: artifacts
+#   Actions ▸ links-release ▸ Run workflow                              # build only: artifacts
 name: links-release
 on:
   push:
     tags: ["links-v*"]
+  # builds the packages and keeps them as artifacts; it signs and publishes nothing
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to publish (links-v…); empty: build only"
-        required: false
-        default: ""
 permissions: {}
 concurrency:
   group: links-release
@@ -33,6 +29,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # a tag run compiles from the sources alone
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with: { key: wyr }
       - run: cargo build --locked --release -p wyr
       - run: target/release/wyr repo check
@@ -51,6 +49,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with: { targets: wasm32-unknown-unknown }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # a tag run compiles from the sources alone
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with: { key: wasm }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: wyr-linux-x86_64, path: bin }
@@ -105,6 +105,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with: { targets: "${{ matrix.target }}" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # a tag run compiles from the sources alone
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with: { key: "${{ matrix.target }}" }
       - name: armhf cross toolchain
         if: matrix.build == 'cross'
@@ -163,12 +165,12 @@ jobs:
   index:
     # The index of every package that was built, and the sums.
     needs: [wasm, process]
-    if: startsWith(github.ref, 'refs/tags/links-v') || startsWith(inputs.tag, 'links-v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/links-v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -220,14 +222,15 @@ jobs:
     # reviewer, and let tags `links-v*` deploy to it). It builds the tool from the tagged source
     # without a build cache, makes the index again from the packages, signs it when it is the same
     # and checks the signature. It cannot write to the repository. A broker reads this signature
-    # before it fetches a package by itself (ADR 0083).
+    # before it fetches a package by itself (ADR 0083). A pushed tag only.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/links-v')
     needs: index
     runs-on: ubuntu-latest
     environment: wyrmd-release
     permissions:
       contents: read
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -244,7 +247,8 @@ jobs:
           cmp signed/links-index.json made/links-index.json
       - env:
           WYRMD_RELEASE_KEY: ${{ secrets.WYRMD_RELEASE_KEY }}
-        run: target/release/wyrmd release sign --links-index signed/links-index.json
+        run: |
+          target/release/wyrmd release sign --links-index --created "$(date -u +%F)" signed/links-index.json
       - env:
           PUBLIC: ${{ vars.WYRMD_RELEASE_PUBLIC }}
         run: target/release/wyrmd release verify --links-index signed/links-index.json ${PUBLIC:+--key "$PUBLIC"}
@@ -254,6 +258,7 @@ jobs:
   publish:
     # The only job that writes: the release of the tag and the assets of release `links-index`.
     # It has no key.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/links-v')
     needs: sign
     runs-on: ubuntu-latest
     permissions:
@@ -264,7 +269,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "links-*", path: dist, merge-multiple: true }
