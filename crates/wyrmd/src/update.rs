@@ -309,32 +309,38 @@ pub async fn bring_packages(
         )
         .into());
     }
-    let missing = providers::missing(
-        &drivers,
-        &reg,
-        &cfg.config_links(),
-        &cfg.package_apps(),
-        &files,
-    );
-    if missing.is_empty() {
+    let look = || {
+        providers::missing(
+            &drivers,
+            &reg,
+            &cfg.config_links(),
+            &cfg.package_apps(),
+            &files,
+        )
+    };
+    let mut still = look();
+    if still.is_empty() {
         return Ok(());
     }
     let index = cfg.packages.missing_from();
     let keys = release::pinned_keys(&cfg.updates.keys).map_err(said)?;
     let within = CHECK_FOR.saturating_sub(started.elapsed());
-    let mut still = missing;
     let why = match &index {
         None => "packages.repository is empty".to_owned(),
         Some(index) => {
             match providers::bring(index, &keys, &still, &cfg.data_dir, within).await {
                 Err(e) => e.to_string(),
                 Ok(b) => {
-                    still.retain(|p, _| !b.came.contains(p));
-                    // one reason: the text that is shown is short
-                    match b.failed.into_values().next() {
-                        None => return Ok(()),
-                        Some(e) => e.to_string(),
+                    // asked again: what came counts when it is a file this version takes
+                    still = look();
+                    if still.is_empty() {
+                        return Ok(());
                     }
+                    // one reason: the text that is shown is short
+                    b.failed.into_values().next().map_or_else(
+                        || "a file that came is not one this version takes".to_owned(),
+                        |e| e.to_string(),
+                    )
                 }
             }
         }

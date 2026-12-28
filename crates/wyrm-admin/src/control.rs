@@ -336,6 +336,8 @@ pub struct Control {
     /// by a broker that ended is closed at the next start
     /// ([`updates::keep`]).
     updating: Mutex<BTreeMap<String, updates::Phase>>,
+    /// How often packages were looked for in vain ([`providers::bring_missing`]).
+    fetch_tries: Mutex<providers::Tries>,
     /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
     /// stops, starts, backs up or replaces such a link meanwhile.
     link_ops: Mutex<BTreeSet<String>>,
@@ -528,6 +530,7 @@ impl Control {
             backups: kept,
             stop: tokio::sync::Notify::new(),
             updating: Mutex::default(),
+            fetch_tries: Mutex::default(),
             link_ops: Mutex::default(),
             replacing: Default::default(),
             update,

@@ -96,3 +96,133 @@ fn a_check_of_a_released_broker_names_what_is_missing() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Answers each GET of `files` (path, body) on loopback, 404 for the rest; its base URL.
+fn served(files: Vec<(&'static str, Vec<u8>)>) -> String {
+    use std::io::{BufRead as _, Write as _};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let mut c = c.unwrap();
+            let head: Vec<String> = std::io::BufReader::new(c.try_clone().unwrap())
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            let path = head[0].split(' ').nth(1).unwrap();
+            let (status, body) = files
+                .iter()
+                .find(|(p, _)| *p == path)
+                .map_or(("404 Not Found", &[][..]), |(_, b)| ("200 OK", &b[..]));
+            let n = body.len();
+            let head =
+                format!("HTTP/1.1 {status}\r\ncontent-length: {n}\r\nconnection: close\r\n\r\n");
+            c.write_all(head.as_bytes()).unwrap();
+            c.write_all(body).unwrap();
+        }
+    });
+    base
+}
+
+/// The state of a broker that ran in `dir` with `fields`, copied as an update copies it.
+async fn copied_state(dir: &std::path::Path, fields: &str) -> std::path::PathBuf {
+    let data = dir.join("data");
+    Env::start_in(&data, fields).await.stop().await;
+    let copy = dir.join("copy");
+    std::fs::create_dir_all(copy.join("state")).unwrap();
+    std::fs::copy(data.join("state.key"), copy.join("state.key")).unwrap();
+    for f in std::fs::read_dir(data.join("state")).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), copy.join("state").join(f.file_name())).unwrap();
+    }
+    copy
+}
+
+/// `wyrmd check --state <dir>/copy` with `fields` in the config: whether it passed, and what
+/// it said.
+fn check_state(dir: &std::path::Path, fields: &str) -> (bool, String) {
+    let file = dir.join("wyrmd.json5");
+    let data = dir.join("data");
+    let text = format!(
+        r#"{{ site: "{SITE}", data_dir: "{}", listen: ["tcp/127.0.0.1:7447"], {fields} }}"#,
+        data.display()
+    );
+    std::fs::write(&file, text).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+        .arg("-c")
+        .arg(&file)
+        .args(["check", "--state"])
+        .arg(dir.join("copy"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    (out.status.success(), said)
+}
+
+const NO_APPS: &str =
+    "scheduler: { enabled: false }, dql: { enabled: false }, alarm: { enabled: false },";
+
+/// The check of an update refuses a state with a link whose driver is nowhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_of_a_state_refuses_an_unknown_driver() {
+    let dir = temp_dir("released-unknown");
+    let fields = format!(
+        r#"{NO_APPS} packages: {{ repository: "" }}, links: {{ m: {{ driver: "mock" }} }}"#
+    );
+    copied_state(&dir, &fields).await;
+    let (ok, said) = check_state(&dir, &fields);
+    assert!(!ok && said.contains("no driver for these links"), "{said}");
+    assert!(said.contains("m (mock)"), "{said}");
+}
+
+/// The check of an update passes only when every package is here, whatever was fetched.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_of_a_state_refuses_a_package_it_cannot_have() {
+    let least = &wyrm_admin::official::embedded()
+        .by_driver("modbus")
+        .unwrap()
+        .version;
+    let zip = driver_package("modbus", least, "", "modbus");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    let index = |min_broker: &str| {
+        let list = serde_json::json!([{
+            "name": "modbus", "version": least, "description": "", "kind": "process",
+            "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL, "min_broker": min_broker,
+            "assets": { wyrm_admin::packages::platform(): {
+                "url": "m.zip", "sha256": wyrm_core::hex::sha256_hex(&zip) } },
+        }])
+        .to_string()
+        .into_bytes();
+        let sig = wyrm_admin::release::sign_links_index(&list, 1, "", "", &key).unwrap();
+        (list, sig)
+    };
+    let ((new, new_sig), (good, good_sig)) = (index("99.0.0"), index("0.1.0"));
+    let base = served(vec![
+        ("/new.json", new),
+        ("/new.json.sig", new_sig),
+        ("/good.json", good),
+        ("/good.json.sig", good_sig),
+        ("/m.zip", zip.clone()),
+    ]);
+    let fields = |repository: &str| {
+        format!(
+            r#"{NO_APPS} packages: {{ repository: "{repository}" }},
+               updates: {{ keys: ["{}"] }}, links: {{ plc: {{ driver: "modbus" }} }}"#,
+            hex::encode(key.verifying_key().to_bytes())
+        )
+    };
+    let dir = temp_dir("released-refused");
+    copied_state(&dir, &fields("")).await;
+    for (repository, why) in [
+        (String::new(), "packages.repository is empty"),
+        (format!("{base}/none.json"), "HTTP 404"),
+        (format!("{base}/new.json"), "it needs wyrmd 99.0.0 or newer"),
+    ] {
+        let (ok, said) = check_state(&dir, &fields(&repository));
+        assert!(!ok && said.contains(why), "{repository}: {said}");
+        assert!(said.contains("modbus"), "{said}");
+    }
+    let (ok, said) = check_state(&dir, &fields(&format!("{base}/good.json")));
+    assert!(ok, "{said}");
+}

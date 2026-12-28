@@ -330,6 +330,12 @@ pub enum BringError {
         version: String,
         least: &'static str,
     },
+    /// The entry names a broker or a link protocol that this is not.
+    #[error("package {package}: {needs}")]
+    OtherBroker { package: String, needs: String },
+    /// The file has the SHA-256 of the index and is not what the index says.
+    #[error("package {package}: {why}")]
+    Unfit { package: String, why: String },
     #[error("package {package}: no build for this host ({host})")]
     NoBuild { package: String, host: String },
     #[error("package {package}: {why}")]
@@ -469,7 +475,19 @@ struct Download {
     sha256: String,
 }
 
-/// The entry of `list` that is package `name` for this host and meets `need`.
+/// What `entry` needs that this broker is not; `None`: it runs here.
+fn other_broker(entry: &RepoEntry) -> Option<String> {
+    let mine = wyrm_link_sdk::LINK_PROTOCOL;
+    if let Some(p) = entry.wyrm_link.filter(|p| *p != mine) {
+        return Some(format!("it speaks link protocol {p}, this broker {mine}"));
+    }
+    let here = env!("CARGO_PKG_VERSION");
+    let least = entry.min_broker.as_deref()?;
+    (!wyrm_link_sdk::official::version_at_least(here, least))
+        .then(|| format!("it needs wyrmd {least} or newer, this is {here}"))
+}
+
+/// The entry of `list` that is package `name` for this host and this broker, and meets `need`.
 fn download_of(
     index: &str,
     list: &[RepoEntry],
@@ -485,6 +503,12 @@ fn download_of(
             package: name.to_owned(),
             version: entry.version.clone(),
             least,
+        });
+    }
+    if let Some(needs) = other_broker(entry) {
+        return Err(BringError::OtherBroker {
+            package: name.to_owned(),
+            needs,
         });
     }
     let host = packages::platform();
@@ -509,6 +533,24 @@ fn written(path: &Path, source: std::io::Error) -> BringError {
         path: path.to_owned(),
         source,
     }
+}
+
+/// `true` when the file at `path` has this SHA-256.
+fn is_whole(path: &Path, sha256: &str) -> bool {
+    std::fs::File::open(path)
+        .and_then(wyrm_core::hex::sha256_reader)
+        .is_ok_and(|(sum, _)| wyrm_core::hex::encode(sum) == sha256)
+}
+
+/// The file at `path` is package `name` in `version` and runs here, or why not.
+fn fits(path: &Path, name: &str, version: &str) -> Result<(), String> {
+    let (is, has) = read_zip(path)
+        .and_then(|zip| packages::runs_here(&zip))
+        .map_err(|e| e.to_string())?;
+    if (is.as_str(), has.as_str()) == (name, version) {
+        return Ok(());
+    }
+    Err(format!("the file is {is} {has}, not {name} {version}"))
 }
 
 /// `d` whole, with its SHA-256, as a file in `dir`.
@@ -538,29 +580,38 @@ async fn fetch_into(d: Download, dir: &Path) -> Result<(), BringError> {
         std::fs::TryLockError::WouldBlock => BringError::Busy(name.to_owned()),
         std::fs::TryLockError::Error(e) => written(&part, e),
     })?;
-    crate::fetch::resume(&d.url, &mut f, MAX_ZIP as u64, IDLE)
+    // whole already and not taken: it is not fetched again
+    let (known, sha256) = (part.clone(), d.sha256.clone());
+    let whole = tokio::task::spawn_blocking(move || is_whole(&known, &sha256))
         .await
-        .map_err(|source| BringError::Fetch {
-            package: name.to_owned(),
-            source,
-        })?;
+        .unwrap_or_default();
+    if !whole {
+        crate::fetch::resume(&d.url, &mut f, MAX_ZIP as u64, IDLE)
+            .await
+            .map_err(|source| BringError::Fetch {
+                package: name.to_owned(),
+                source,
+            })?;
+    }
     let to = dir.join(format!("{name}-{}.zip", d.version));
     let kept = part.clone();
+    let version = d.version.clone();
     tokio::task::spawn_blocking(move || {
-        let (sum, _) = std::fs::File::open(&part)
-            .and_then(wyrm_core::hex::sha256_reader)
-            .map_err(|e| written(&part, e))?;
-        if wyrm_core::hex::encode(sum) != d.sha256 {
+        if !is_whole(&part, &d.sha256) {
             // the next try starts from nothing
             f.set_len(0).map_err(|e| written(&part, e))?;
             return Err(BringError::Sha(name.to_owned()));
         }
+        fits(&part, name, &d.version).map_err(|why| BringError::Unfit {
+            package: name.to_owned(),
+            why,
+        })?;
         f.sync_all().map_err(|e| written(&part, e))?;
         std::fs::rename(&part, &to).map_err(|e| written(&to, e))
     })
     .await
     .map_err(|e| written(&kept, std::io::Error::other(e)))??;
-    info!(package = name, version = %d.version, "package fetched");
+    info!(package = name, version, "package fetched");
     Ok(())
 }
 
@@ -613,14 +664,14 @@ impl Control {
     }
 
     /// The packages of the broker's own apps ([`ControlConfig::package_apps`]), from files.
-    fn install_apps(&self) {
+    fn install_apps(&self) -> Settled {
         let files = self.package_files();
+        let mut out = Settled::default();
         for app in &self.cfg.package_apps {
             // the app is the broker's: the file beside this binary is its version
-            if let Err(e) = self.install_file(&files, app, least_of(app), true) {
-                error!(package = app, "not installed: {e}");
-            }
+            out.add(app, &self.install_file(&files, app, least_of(app), true));
         }
+        out
     }
 
     /// What should run here and cannot for want of a package, by id, and what to do: the
@@ -657,8 +708,8 @@ impl Control {
     }
 
     /// The packages of the stored links, from files, then the links onto them.
-    fn move_links(&self) {
-        self.install_needed(&self.package_files(), &[]);
+    fn move_links(&self) -> Settled {
+        let mut out = self.install_needed(&self.package_files(), &[]);
         let drivers = self.host.drivers();
         for d in self.registry().links.values() {
             if d.mode == Mode::External {
@@ -667,32 +718,37 @@ impl Control {
             let Some(package) = package_of(&drivers, &d.driver) else {
                 continue;
             };
-            if let Err(e) = self.move_link(d, package) {
-                error!(link = %d.id, package, "not moved onto its package: {}", e.message);
+            match self.move_link(d, package) {
+                Ok(moved) => out.changed |= moved,
+                Err(e) => {
+                    out.failed = true;
+                    error!(link = %d.id, package, "not moved onto its package: {}", e.message);
+                }
             }
         }
+        out
     }
 
     /// The packages of the stored links and of `config`, from files.
-    fn install_needed(&self, files: &PackageFiles, config: &[ConfigLink]) {
+    fn install_needed(&self, files: &PackageFiles, config: &[ConfigLink]) -> Settled {
+        let mut out = Settled::default();
         for (name, need) in needed(&self.host.drivers(), &self.registry(), config, &[]) {
-            if let Err(e) = self.install_file(files, name, need.least, false) {
-                error!(package = name, "not installed: {e}");
-            }
+            out.add(name, &self.install_file(files, name, need.least, false));
         }
+        out
     }
 
     /// Install package `name` from its file, if there is one of version `least` or newer. One
     /// that is installed stays, unless it is older than `least`, its files are gone, or it
     /// `follows` the file (an app of the broker's own) and the file is no older. The version
-    /// it replaces is kept as an update of the package keeps it.
+    /// it replaces is kept as an update of the package keeps it. `true`: it was installed now.
     fn install_file(
         &self,
         files: &PackageFiles,
         name: &str,
         least: Option<&str>,
         follows: bool,
-    ) -> Result<(), InstallError> {
+    ) -> Result<bool, InstallError> {
         let root = self.packages_root();
         // a registry an update back restored may name files a newer version replaced
         let installed = self
@@ -705,16 +761,16 @@ impl Control {
             .as_ref()
             .is_some_and(|p| at_least(&p.version, least));
         if met && !follows {
-            return Ok(());
+            return Ok(false);
         }
         let Some(PackageFile { path, version, zip }) = files.read(name, least) else {
-            return Ok(());
+            return Ok(false);
         };
         if installed.as_ref().is_some_and(|p| {
             p.sha256 == wyrm_core::hex::sha256_hex(&zip)
                 || !wyrm_link_sdk::official::version_at_least(&version, &p.version)
         }) {
-            return Ok(());
+            return Ok(false);
         }
         let source = format!("file {}", path.display());
         let unpacked = packages::unpack(&zip, &root, &source, now_s())?;
@@ -749,7 +805,7 @@ impl Control {
             &detail,
         );
         info!(package = %def.name, version = %def.version, "package installed from {}", path.display());
-        Ok(())
+        Ok(true)
     }
 
     /// How the installed package `name`, of version `least` or newer, runs its links.
@@ -760,10 +816,10 @@ impl Control {
     }
 
     /// The stored link `d` onto the installed package `name`; nothing when it is not
-    /// installed, or older than the driver it replaces.
-    fn move_link(&self, d: &LinkDef, name: &str) -> Result<(), LinkError> {
+    /// installed, or older than the driver it replaces. `true`: it moved.
+    fn move_link(&self, d: &LinkDef, name: &str) -> Result<bool, LinkError> {
         let Some(mode) = self.package_mode(name, least_of(name)) else {
-            return Ok(());
+            return Ok(false);
         };
         let internal = |e: String| LinkError::internal(e);
         let token_hash = if mode.is_remote() && d.token_hash.is_empty() {
@@ -798,7 +854,7 @@ impl Control {
             ),
         );
         info!(link = %d.id, driver = %d.driver, package = name, mode = mode.name(), "link moved onto its package");
-        Ok(())
+        Ok(true)
     }
 
     /// A link of `wyrmd.json5` as it runs: on the installed package of its driver, or as it
@@ -841,53 +897,124 @@ impl Control {
 /// The longest one round of fetches in the background takes.
 const FETCH_ROUND: Duration = Duration::from_secs(1800);
 
+/// What a look at the package files did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Settled {
+    /// A package was installed or a link moved: the router is built again for it.
+    changed: bool,
+    /// Something here was not installed or not moved.
+    failed: bool,
+}
+
+impl Settled {
+    /// Takes what [`Control::install_file`] said of `package`.
+    fn add(&mut self, package: &str, r: &Result<bool, InstallError>) {
+        match r {
+            Ok(installed) => self.changed |= installed,
+            Err(e) => {
+                self.failed = true;
+                error!(package, "not installed: {e}");
+            }
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self {
+            changed: self.changed || other.changed,
+            failed: self.failed || other.failed,
+        }
+    }
+}
+
+/// How often in a row packages were looked for in vain, and when the next try is. It is the
+/// broker's, not the task's: a rebuild of the router does not start it again.
+#[derive(Debug, Default)]
+pub(super) struct Tries {
+    failures: u32,
+    next: Option<tokio::time::Instant>,
+}
+
+impl Control {
+    fn tries(&self) -> std::sync::MutexGuard<'_, Tries> {
+        self.fetch_tries.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The packages that have a file here, installed, and the links on them.
+    async fn settle(self: &Arc<Self>) -> Settled {
+        let ctl = Arc::clone(self);
+        tokio::task::spawn_blocking(move || ctl.install_apps().and(ctl.move_links()))
+            .await
+            .unwrap_or_else(|e| {
+                warn!("packages not installed: {e}");
+                Settled {
+                    changed: false,
+                    failed: true,
+                }
+            })
+    }
+}
+
 /// Fetches the packages the links and the broker's own apps miss from
 /// [`ControlConfig::missing_from`] and moves the links onto them; the router is built again
 /// for those that moved, and for the apps. One that is not to be
 /// had is tried again, ever more seldom. Ends when nothing is missing.
 pub(super) async fn bring_missing(ctl: Arc<Control>) {
+    let asked = Arc::clone(&ctl);
+    bring_and(ctl, move || {
+        asked.schedule_reload(Rebuild::Links, "packages of links")
+    })
+    .await;
+}
+
+/// [`bring_missing`], with `reload` to ask for the rebuild.
+async fn bring_and(ctl: Arc<Control>, reload: impl Fn()) {
     let Some(index) = ctl.cfg.missing_from.clone() else {
         return;
     };
-    let mut failures = 0u32;
     loop {
         let needs = ctl.missing_now().await;
         if needs.is_empty() {
+            *ctl.tries() = Tries::default();
             return;
         }
-        let dir = &ctl.cfg.data_dir;
-        let keys = &ctl.cfg.updates.keys;
-        let brought = match bring(&index, keys, &needs, dir, FETCH_ROUND).await {
-            Ok(b) => b,
-            Err(e) => {
-                if failures == 0 {
-                    warn!(
-                        "{e}; trying again. Or {} and start the broker again",
-                        by_hand(&needs, dir)
-                    );
+        let next = ctl.tries().next;
+        if let Some(at) = next {
+            tokio::time::sleep_until(at).await;
+        }
+        let came = fetch_round(&ctl, &index, &needs).await;
+        if came && ctl.settle().await.changed {
+            reload();
+        }
+        let mut tries = ctl.tries();
+        tries.failures = tries.failures.saturating_add(1);
+        let wait = install::repository_retry(tries.failures);
+        tries.next = Some(tokio::time::Instant::now() + wait);
+    }
+}
+
+/// One round of fetches of `needs`; `true` when something came. The first round in vain says
+/// why.
+async fn fetch_round(ctl: &Control, index: &str, needs: &Needs) -> bool {
+    let dir = &ctl.cfg.data_dir;
+    let first = ctl.tries().failures == 0;
+    match bring(index, &ctl.cfg.updates.keys, needs, dir, FETCH_ROUND).await {
+        Ok(b) => {
+            for (package, e) in &b.failed {
+                if first {
+                    warn!(package, "{e}; trying again");
                 }
-                Brought::default()
             }
-        };
-        for (package, e) in &brought.failed {
-            if failures == 0 {
-                warn!(package, "{e}; trying again");
-            }
+            !b.came.is_empty()
         }
-        if !brought.came.is_empty() {
-            let mover = Arc::clone(&ctl);
-            if let Err(e) = tokio::task::spawn_blocking(move || {
-                mover.install_apps();
-                mover.move_links();
-            })
-            .await
-            {
-                warn!("links not moved onto their packages: {e}");
+        Err(e) => {
+            if first {
+                warn!(
+                    "{e}; trying again. Or {} and start the broker again",
+                    by_hand(needs, dir)
+                );
             }
-            ctl.schedule_reload(Rebuild::Links, "packages of links");
+            false
         }
-        failures = failures.saturating_add(1);
-        tokio::time::sleep(install::repository_retry(failures)).await;
     }
 }
 
@@ -1213,9 +1340,18 @@ mod tests {
 
     /// Answers each GET of `files` (path, body) and 404 for the rest.
     async fn served(files: Vec<(&'static str, Vec<u8>)>) -> String {
+        served_counted(files).await.0
+    }
+
+    /// [`served`], and the paths that were asked for.
+    async fn served_counted(
+        files: Vec<(&'static str, Vec<u8>)>,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let seen = hits.clone();
         tokio::spawn(async move {
             while let Ok((mut c, _)) = l.accept().await {
                 let mut head = Vec::new();
@@ -1224,6 +1360,7 @@ mod tests {
                 }
                 let head = String::from_utf8(head).unwrap();
                 let path = head.split(' ').nth(1).unwrap();
+                seen.lock().unwrap().push(path.to_owned());
                 let (status, body) = files
                     .iter()
                     .find(|(p, _)| *p == path)
@@ -1236,7 +1373,7 @@ mod tests {
                 c.write_all(body).await.unwrap();
             }
         });
-        base
+        (base, hits)
     }
 
     fn index(sha: &str) -> Vec<u8> {
@@ -1404,6 +1541,72 @@ mod tests {
         }
         task.abort();
         assert!(ctl.missing_now().await.is_empty());
+    }
+
+    /// An entry for another broker is not fetched, and a file that is not what the index says is
+    /// fetched once: neither asks for a rebuild, and a rebuild does not start the tries again.
+    #[tokio::test]
+    async fn a_package_that_does_not_run_here_is_not_fetched_again() {
+        let least = least_of("modbus").unwrap();
+        // the bytes the index names, and another version in them
+        let odd = package("modbus", "99.0.0");
+        let sha = wyrm_core::hex::sha256_hex(&odd);
+        let with = |key: &str, v: serde_json::Value| {
+            let mut i: serde_json::Value = serde_json::from_slice(&index(&sha)).unwrap();
+            i[0][key] = v;
+            i.to_string().into_bytes()
+        };
+        for (n, (list, zips)) in [
+            (with("min_broker", "99.0.0".into()), 0),
+            (with("wyrm_link", 99.into()), 0),
+            (index(&sha), 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (base, hits) = served_counted(vec![
+                ("/i.json.sig", signed(&list, 1)),
+                ("/i.json", list),
+                ("/m.zip", odd.clone()),
+            ])
+            .await;
+            let from = Some(format!("{base}/i.json"));
+            let ctl = control_tweaked(&format!("provide-unfit-{n}"), |c| {
+                c.link_endpoint = Some("tls/127.0.0.1:1".into());
+                c.missing_from = from;
+                c.updates.keys = vec![signer(1).verifying_key()];
+            });
+            ctl.apply(Op::Install(stored("plc", "modbus"))).unwrap();
+            let reloads = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let count = |what: &str| hits.lock().unwrap().iter().filter(|h| *h == what).count();
+            // three routers one after the other
+            for _ in 0..3 {
+                let r = reloads.clone();
+                let task = tokio::spawn(bring_and(ctl.clone(), move || {
+                    r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }));
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                while ctl.tries().failures == 0 {
+                    assert!(std::time::Instant::now() < until, "no try");
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                task.abort();
+            }
+            assert_eq!(count("/i.json"), 1, "{n}: the tries go on, not again");
+            // the time of the next try comes
+            ctl.tries().next = None;
+            let task = tokio::spawn(bring_and(ctl.clone(), || {}));
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while ctl.tries().failures < 2 {
+                assert!(std::time::Instant::now() < until, "no second try");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            task.abort();
+            assert_eq!((count("/i.json"), count("/m.zip")), (2, zips), "{n}");
+            assert_eq!(reloads.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert!(ctl.package_files().read("modbus", Some(least)).is_none());
+        }
     }
 
     /// The index is read with its signature: by a key that is pinned, over these bytes, as a
