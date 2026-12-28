@@ -9,7 +9,7 @@ is brought to it (`docs/operations.md` §2, "A broker that updates itself").
 
 | File | What |
 |---|---|
-| `wyrmd-<version>-<target>.tar.gz` | the binary `wyrmd`, nothing else; `<target>` is the Rust target triple the binary was built for, as it says (`wyrmd release-info`) |
+| `wyrmd-<version>-<target>.tar.gz` | the binary `wyrmd` and the packages of the broker's own apps beside it (`scheduler.zip`, `dql.zip`, `alarm.zip`, ADR 0083); `<target>` is the Rust target triple the binary was built for, as it says (`wyrmd release-info`) |
 | `wyrmd-<version>.release.json` | the release document: version, date, notes URL, `min_from`, the SCHEMA of each control-plane store, the replication protocol, and per target the archive's name, size, SHA-256 and URL, and the SHA-256 of the binary in it (`bin_sha256`: what a host checks before every start) |
 | `wyrmd-<version>.release.json.sig` | Ed25519 signature (hex) over `wyrmd-release-v1\n` + the document's bytes |
 | `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt` | for each static glibc build (every Linux target but `arm-unknown-linux-musleabihf`): which glibc the runner linked in, where its source is, how to link the binary again, and the copyright file of the glibc package ("The C library's licence" below) |
@@ -76,7 +76,8 @@ guard cannot verify a release document of the old form that is kept
 beside a version. Such a host crosses the change by hand, once. As root,
 with the broker stopped and not during a trial:
 
-1. Run `<new binary> install-layout <prefix>`. It puts the new version in
+1. Unpack the whole archive and run `<new binary> install-layout <prefix>`
+   from there. It puts the new version with its app packages in
    `versions/`, makes it current and the guard, and names its binary in
    `bin/trusted.json`.
 2. Set the owners of the layout again (`docs/operations.md` §2, "A broker
@@ -108,7 +109,7 @@ The glibc source is offered by that pointer to the distribution's archive
 
 | Artifact | Where the notice is |
 |---|---|
-| `wyrmd-v*` | release assets `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt`, `LGPL-2.1.txt`; the job `sign` refuses a glibc archive without them. The archive holds only the binary |
+| `wyrmd-v*` | release assets `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt`, `LGPL-2.1.txt`; the job `sign` refuses a glibc archive without them. The archive holds the binary and the app packages, not the notice |
 | `links-v*` | in each package of `linux-x86_64`, `linux-aarch64`, `linux-armv7` as `licenses/*` (`wyr repo build --licenses`), and release assets `NOTICE-glibc-<host>.txt`, `glibc-copyright-<host>.txt`, `LGPL-2.1.txt`; the job `publish` checks every such zip |
 | `images-v*` | in every image at `/usr/share/licenses/wyrmd/` (the OpenWrt package, `WYRMD_LICENSES`; `wyr image base --licenses` is required), and release assets `NOTICE-glibc.txt`, `LGPL-2.1.txt`, `glibc-copyright.txt` |
 | `docker-v*` (`genctouk/*`) | in every image at `/usr/share/licenses/wyrm/` (stage `licenses` of `deploy/docker/Dockerfile`; empty on linux/arm/v6) |

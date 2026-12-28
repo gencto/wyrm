@@ -1286,7 +1286,7 @@ impl Control {
     }
 
     /// `packages.keep_previous_days` in seconds (1 to 365 days).
-    fn keep_previous_s(&self) -> u64 {
+    pub(super) fn keep_previous_s(&self) -> u64 {
         u64::from(self.cfg.keep_previous_days.clamp(1, 365)) * 86_400
     }
 

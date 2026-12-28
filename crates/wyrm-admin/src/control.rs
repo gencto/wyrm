@@ -173,6 +173,8 @@ pub struct ControlConfig {
     /// The index that brings the package of a link whose driver this build does not have
     /// (ADR 0083): `repository`, or the official one where none is set; `None`: never.
     pub missing_from: Option<String>,
+    /// The broker's own apps that are on and that this build runs from their packages.
+    pub package_apps: Vec<&'static str>,
     /// The embedded scheduler runs ([`SCHEDULER_LINK`], ADR 0022): its keys
     /// are made at attach and every link trusts its requester key.
     pub scheduler: bool,

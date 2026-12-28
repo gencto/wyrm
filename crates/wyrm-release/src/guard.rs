@@ -91,6 +91,10 @@ pub struct UpdateFile {
     /// must have them back.
     #[serde(default)]
     pub links: Vec<String>,
+    /// The broker's own apps (`scheduler`, `dql`, `alarm`) that ran then: they are back, too,
+    /// when they are on. `None`: written by a version that did not note them (0.4.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps: Option<Vec<String>>,
     /// Who asked for it.
     #[serde(default)]
     pub by: String,

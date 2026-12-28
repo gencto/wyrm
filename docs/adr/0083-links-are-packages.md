@@ -127,12 +127,22 @@ itself (at a start, in the background, in `wyrmd check --state`). The first two
 are as before. For the third the broker reads the index with its signature:
 `<index>.sig`, by a key of `RELEASE_KEYS` or `updates.keys`, over a domain of
 its own (`wyrm-links-index-v1`). Without a valid signature it fetches nothing by
-itself, and the log, `sys/update_hint` and `wyrmd check --state` name the
+itself, and the log, `sys/not_running` and `wyrmd check` name the
 package files to put into `data_dir/package-files`.
 
 The links release signs its index in the environment `wyrmd-release`
 (`packaging/links/release-workflow.yml`). Until a signed index is published, an
 update from 0.4.3 needs the package files in place.
+
+**What does not run is said.** `sys/not_running` names each link and each app
+(`scheduler`, `dql`, `alarm`) that should run and has no package, with the file
+to bring; such a link has the state `failed`. An app that is on is fetched as
+the package of a link is. An app that is off in `wyrmd.json5` is no fault, also
+when it has stored state: the state stays. The trial of an update is healthy
+only when the apps that ran before are back. `update.json` notes them (`apps`);
+0.4.3 does not, so after an update from it every app that is on must be back.
+`install-layout` takes the app packages beside the binary along, and refuses
+when one is absent.
 
 **The index has an order.** The index is an array that brokers of 0.4.3 read,
 so its format stays, and the signature file carries the order: a signed

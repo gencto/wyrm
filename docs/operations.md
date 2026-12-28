@@ -1335,9 +1335,12 @@ is refused. `packaging/wyrmd/README.md` says how a key is made.
 /opt/wyrm/bin/trusted.json           versions put there by hand, with the SHA-256 of each binary
 ```
 
-1. As root, make the layout from the binary you have:
-   `wyrmd install-layout /opt/wyrm`. It prints the unit lines and names
-   that binary in `bin/trusted.json`.
+1. As root, unpack the whole release archive into a directory and make the
+   layout from there: `<dir>/wyrmd install-layout /opt/wyrm`. The archive
+   carries the packages of the broker's own apps beside the binary
+   (`scheduler.zip`, `dql.zip`, `alarm.zip`); the command takes them along
+   and refuses when one is absent. It prints the unit lines and names the
+   binary in `bin/trusted.json`.
 2. Set the owners. The broker writes new versions and switches `current`;
    it must not be able to change the guard:
    ```bash
@@ -1401,10 +1404,14 @@ update, or one whose rollback settled, a binary that fails the check is
 not replaced by an older version: put a verified binary back (#153,
 2026-11-30). As root, with the unit stopped, take `wyrmd` from that
 version's release archive (`wyrmd-<v>-<target>.tar.gz` of the channel;
-the binary is at its root):
-`mkdir -p /tmp/w && tar -xzf wyrmd-<v>-<target>.tar.gz -C /tmp/w wyrmd &&
-install -m 0755 -o wyrm -g wyrm /tmp/w/wyrmd <prefix>/versions/<v>/wyrmd`, then
-start the unit; the guard checks it again. A version put there by hand
+the binary and the app packages are at its root):
+```bash
+mkdir -p /tmp/w && tar -xzf wyrmd-<v>-<target>.tar.gz -C /tmp/w
+install -m 0755 -o wyrm -g wyrm /tmp/w/wyrmd <prefix>/versions/<v>/wyrmd
+# versions after 0.4.3: scheduler, dql and alarm are packages beside the binary
+for z in /tmp/w/*.zip; do [ -e "$z" ] && install -m 0644 -o wyrm -g wyrm "$z" <prefix>/versions/<v>/; done
+```
+Then start the unit; the guard checks it again. A version put there by hand
 (no signed release) is put back from the binary `bin/trusted.json` names.
 
 A `bin/trusted.json` that cannot be read (damaged, not a plain file, more

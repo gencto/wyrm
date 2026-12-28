@@ -428,8 +428,14 @@ impl Layout {
     /// Make the layout in `prefix` from the binary `exe` of `version`
     /// (`wyrmd install-layout`): the version directory, `current`, the
     /// guard. An existing version directory of that name must hold the same
-    /// binary.
-    pub fn install(prefix: &Path, exe: &Path, version: &str) -> Result<Self, LayoutError> {
+    /// binary. `apps`: the packages of the broker's own apps this binary needs beside it
+    /// (`<app>.zip`, ADR 0083); they go with it, and without one nothing is installed.
+    pub fn install(
+        prefix: &Path,
+        exe: &Path,
+        version: &str,
+        apps: &[&str],
+    ) -> Result<Self, LayoutError> {
         check_version(version)?;
         if !cfg!(unix) {
             return Err(LayoutError::InstallUnsupported);
@@ -442,6 +448,20 @@ impl Layout {
         let bin = vdir.join(BIN);
         // a list that cannot be read refuses the install before anything is copied
         l.trusted_list().map_err(LayoutError::TrustedNotRead)?;
+        let packages: Vec<(PathBuf, PathBuf)> = apps
+            .iter()
+            .map(|a| format!("{a}.zip"))
+            .map(|f| (exe.with_file_name(&f), vdir.join(&f)))
+            .filter(|(_, to)| !to.is_file())
+            .collect();
+        let absent: Vec<String> = packages
+            .iter()
+            .filter(|(from, _)| !from.is_file())
+            .map(|(from, _)| from.display().to_string())
+            .collect();
+        if !absent.is_empty() {
+            return Err(LayoutError::AppPackages(absent));
+        }
         if bin.is_file() {
             if sha256_file(&bin)? != sha256_file(exe)? {
                 return Err(LayoutError::OtherBinary {
@@ -451,10 +471,10 @@ impl Layout {
             }
         } else {
             std::fs::create_dir_all(&vdir).map_err(|e| io(&vdir, e))?;
-            let mut src = std::fs::File::open(exe).map_err(|e| io(exe, e))?;
-            let mut out = new_file(&bin, 0o755).map_err(|e| io(&bin, e))?;
-            std::io::copy(&mut src, &mut out).map_err(|e| io(&bin, e))?;
-            out.sync_all().map_err(|e| io(&bin, e))?;
+            copy_new(exe, &bin, 0o755)?;
+        }
+        for (from, to) in &packages {
+            copy_new(from, to, 0o644)?;
         }
         // put there by hand: trusted by its hash, it has no signed release
         l.trust(version, &sha256_file(&bin)?.0)?;
@@ -485,6 +505,15 @@ impl Layout {
         }
         gone
     }
+}
+
+/// `from` copied to the new file `to`.
+fn copy_new(from: &Path, to: &Path, mode: u32) -> Result<(), LayoutError> {
+    let mut src = std::fs::File::open(from).map_err(|e| io(from, e))?;
+    let mut out = new_file(to, mode).map_err(|e| io(to, e))?;
+    std::io::copy(&mut src, &mut out).map_err(|e| io(to, e))?;
+    out.sync_all().map_err(|e| io(to, e))?;
+    Ok(())
 }
 
 /// Run `bin` with `argv` and nothing of this process's environment, and

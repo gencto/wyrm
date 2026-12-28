@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::packages::{PackageError, MAX_ZIP};
+use crate::registry::PreviousDef;
 use crate::release;
 use std::io::Read as _;
 use wyrm_link_sdk::package::{PackageForm, RepoEntry};
@@ -251,6 +252,33 @@ pub fn missing(
         !installed && files.read(p, need.least).is_none()
     });
     out
+}
+
+/// What `wyrmd check` says of the packages that the links of `wyrmd.json5` and `apps` need: a
+/// line for each that is not installed below `data_dir` and has no file here. The registry is
+/// not opened, so the links in it are not looked at.
+pub fn not_here_yet(
+    drivers: &[&str],
+    config: &[ConfigLink],
+    apps: &[&'static str],
+    exe: &Path,
+    data_dir: &Path,
+) -> Vec<String> {
+    let files = PackageFiles::of(exe, data_dir);
+    missing(drivers, &Registry::default(), config, apps, &files)
+        .into_iter()
+        .filter(|(p, _)| !data_dir.join("packages").join(p).is_dir())
+        .map(|(p, need)| {
+            let who: Vec<String> = need.links.into_iter().collect();
+            format!(
+                "{} not running until the package {p} is here: the broker fetches it from its \
+                 repository, or put {} into {}",
+                who.join(", "),
+                file_of(p),
+                data_dir.join(PACKAGE_FILES).display()
+            )
+        })
+        .collect()
 }
 
 /// Why a package was not fetched from a repository.
@@ -548,19 +576,46 @@ impl Control {
         }
     }
 
-    /// At a start, before `wyrmd.json5` is applied: the packages of the broker's own `apps`
-    /// and of the links, installed from files; stored links moved onto them. Returns the
-    /// links of the file as they run. A package that does not install is logged: its links
-    /// fail, the broker starts.
-    pub fn provide_packages(&self, config: Vec<ConfigLink>, apps: &[&str]) -> Vec<ConfigLink> {
+    /// The packages of the broker's own apps ([`ControlConfig::package_apps`]), from files.
+    fn install_apps(&self) {
         let files = self.package_files();
-        for app in apps {
+        for app in &self.cfg.package_apps {
             // the app is the broker's: the file beside this binary is its version
             if let Err(e) = self.install_file(&files, app, least_of(app), true) {
                 error!(package = app, "not installed: {e}");
             }
         }
-        self.install_needed(&files, &config);
+    }
+
+    /// What should run here and cannot for want of a package, by id, and what to do: the
+    /// broker's own apps and the links that nobody stopped.
+    pub(super) fn not_running(&self) -> BTreeMap<String, String> {
+        let dir = self.cfg.data_dir.join(PACKAGE_FILES);
+        let mut out = BTreeMap::new();
+        for app in &self.cfg.package_apps {
+            if self.package_mode(app, None).is_none() {
+                out.insert((*app).to_owned(), not_here(app, app, &dir));
+            }
+        }
+        let reg = self.registry();
+        for d in reg.links.values() {
+            if d.mode == Mode::External || reg.stopped.contains(&d.id) {
+                continue;
+            }
+            if let Err(e) = self.require_package(&d.driver) {
+                out.insert(d.id.clone(), e.message);
+            }
+        }
+        out
+    }
+
+    /// At a start, before `wyrmd.json5` is applied: the packages of the broker's own apps
+    /// and of the links, installed from files; stored links moved onto them. Returns the
+    /// links of the file as they run. A package that does not install is logged: its links
+    /// fail, the broker starts.
+    pub fn provide_packages(&self, config: Vec<ConfigLink>) -> Vec<ConfigLink> {
+        self.install_apps();
+        self.install_needed(&self.package_files(), &config);
         self.move_links();
         config.into_iter().map(|l| self.on_package(l)).collect()
     }
@@ -593,8 +648,8 @@ impl Control {
 
     /// Install package `name` from its file, if there is one of version `least` or newer. One
     /// that is installed stays, unless it is older than `least`, its files are gone, or it
-    /// `follows` the file (an app of the broker's own) and the file is no older. What it
-    /// replaces keeps its directory: an update of the broker back may name it again.
+    /// `follows` the file (an app of the broker's own) and the file is no older. The version
+    /// it replaces is kept as an update of the package keeps it.
     fn install_file(
         &self,
         files: &PackageFiles,
@@ -619,7 +674,7 @@ impl Control {
         let Some(PackageFile { path, version, zip }) = files.read(name, least) else {
             return Ok(());
         };
-        if installed.is_some_and(|p| {
+        if installed.as_ref().is_some_and(|p| {
             p.sha256 == wyrm_core::hex::sha256_hex(&zip)
                 || !wyrm_link_sdk::official::version_at_least(&version, &p.version)
         }) {
@@ -627,7 +682,7 @@ impl Control {
         }
         let source = format!("file {}", path.display());
         let unpacked = packages::unpack(&zip, &root, &source, now_s())?;
-        let def = unpacked.def.clone();
+        let mut def = unpacked.def.clone();
         let detail = install_detail(&def, unpacked.app.as_ref());
         // what an install that ended before its registry record left, or this version with
         // other bytes
@@ -635,6 +690,16 @@ impl Control {
         crate::nofollow::remove_any(&to)
             .map_err(|e| InstallError::Left(backups::FileError::new(&to, e)))?;
         unpacked.commit(&root)?;
+        if let Some(old) = installed.filter(|p| !follows && p.version != def.version) {
+            let now = now_s();
+            def.previous = Some(Box::new(PreviousDef {
+                def: old.bare(),
+                keep_until: now + self.keep_previous_s(),
+                replaced: now,
+                changes_state: false,
+                points: Vec::new(),
+            }));
+        }
         if def.kind == PackageKind::Wasm {
             self.publish_component(&def)?;
         }
@@ -723,13 +788,14 @@ impl Control {
         }
     }
 
-    /// The packages the stored links miss and that have no file here.
+    /// The packages the stored links and the broker's own apps miss and that have no file here.
     async fn missing_now(self: &Arc<Self>) -> Needs {
         let ctl = Arc::clone(self);
         // reads package files
         tokio::task::spawn_blocking(move || {
             let files = ctl.package_files();
-            missing(&ctl.host.drivers(), &ctl.registry(), &[], &[], &files)
+            let apps = &ctl.cfg.package_apps;
+            missing(&ctl.host.drivers(), &ctl.registry(), &[], apps, &files)
         })
         .await
         .unwrap_or_default()
@@ -739,8 +805,9 @@ impl Control {
 /// The longest one round of fetches in the background takes.
 const FETCH_ROUND: Duration = Duration::from_secs(1800);
 
-/// Fetches the packages the links miss from [`ControlConfig::missing_from`] and moves the
-/// links onto them; the router is built again for those that moved. One that is not to be
+/// Fetches the packages the links and the broker's own apps miss from
+/// [`ControlConfig::missing_from`] and moves the links onto them; the router is built again
+/// for those that moved, and for the apps. One that is not to be
 /// had is tried again, ever more seldom. Ends when nothing is missing.
 pub(super) async fn bring_missing(ctl: Arc<Control>) {
     let Some(index) = ctl.cfg.missing_from.clone() else {
@@ -773,7 +840,12 @@ pub(super) async fn bring_missing(ctl: Arc<Control>) {
         }
         if !brought.came.is_empty() {
             let mover = Arc::clone(&ctl);
-            if let Err(e) = tokio::task::spawn_blocking(move || mover.move_links()).await {
+            if let Err(e) = tokio::task::spawn_blocking(move || {
+                mover.install_apps();
+                mover.move_links();
+            })
+            .await
+            {
                 warn!("links not moved onto their packages: {e}");
             }
             ctl.schedule_reload(Rebuild::Links, "packages of links");
@@ -905,7 +977,7 @@ mod tests {
         let old = stored("plc", "modbus");
         ctl.apply(Op::Install(old.clone())).unwrap();
         put(&ctl, "modbus-1.0.0-x.zip", &package("modbus", "1.0.0"));
-        ctl.provide_packages(Vec::new(), &[]);
+        ctl.provide_packages(Vec::new());
         let new = ctl.registry().links["plc"].clone();
         assert_eq!(
             (new.driver.as_str(), new.mode),
@@ -921,7 +993,7 @@ mod tests {
         assert_eq!(kept, old);
         assert!(ctl.link_dir("plc").unwrap().join("token").is_file());
         // again: nothing changes, the token stays
-        ctl.provide_packages(Vec::new(), &[]);
+        ctl.provide_packages(Vec::new());
         assert_eq!(ctl.registry().links["plc"], new);
         // the package is held as any package of a link
         assert!(ctl.apply(Op::RemovePackage("modbus".into())).is_err());
@@ -949,7 +1021,7 @@ mod tests {
             )
         };
         assert_eq!(ask()["modbus"].least, Some(least));
-        let l = ctl.provide_packages(vec![config("c", "modbus")], &[]);
+        let l = ctl.provide_packages(vec![config("c", "modbus")]);
         assert_eq!(l[0].driver, "modbus");
         assert_eq!(ctl.registry().links["plc"].driver, "modbus");
         ctl.require_package("modbus").unwrap_err();
@@ -957,10 +1029,12 @@ mod tests {
         put(&ctl, "modbus-new.zip", b"");
         put(&ctl, "modbus-1.zip", &package("modbus", least));
         assert!(ask().is_empty());
-        let l = ctl.provide_packages(vec![config("c", "modbus")], &[]);
+        let l = ctl.provide_packages(vec![config("c", "modbus")]);
         assert_eq!(l[0].driver, "pkg:modbus");
         assert_eq!(ctl.registry().links["plc"].driver, "pkg:modbus");
-        assert_eq!(ctl.registry().packages["modbus"].version, least);
+        let now = ctl.registry().packages["modbus"].clone();
+        assert_eq!(now.version, least);
+        assert_eq!(now.previous.unwrap().def.version, "0.0.1");
         // a link that is on its package keeps the version an operator gave it
         ctl.bootstrap(&l).unwrap();
         put(&ctl, "modbus-1.zip", &package("modbus", "0.0.2"));
@@ -968,7 +1042,7 @@ mod tests {
         back.version = "0.0.1".into();
         ctl.apply(Op::PutPackage(back)).unwrap();
         assert!(ask().is_empty());
-        let l = ctl.provide_packages(vec![config("c", "modbus")], &[]);
+        let l = ctl.provide_packages(vec![config("c", "modbus")]);
         assert_eq!(l[0].driver, "pkg:modbus");
         assert_eq!(ctl.registry().packages["modbus"].version, "0.0.1");
     }
@@ -981,7 +1055,7 @@ mod tests {
         });
         put(&ctl, "modbus.zip", &package("modbus", "1.0.0"));
         for _ in 0..2 {
-            let links = ctl.provide_packages(vec![config("plc", "modbus")], &[]);
+            let links = ctl.provide_packages(vec![config("plc", "modbus")]);
             ctl.bootstrap(&links).unwrap();
             let d = ctl.registry().links["plc"].clone();
             assert_eq!(
@@ -995,7 +1069,7 @@ mod tests {
     #[test]
     fn a_missing_package_holds_only_its_link() {
         let ctl = control_hosted("provide-missing", Arc::new(Has(&["quick"])));
-        let links = ctl.provide_packages(vec![config("plc", "modbus"), config("q", "quick")], &[]);
+        let links = ctl.provide_packages(vec![config("plc", "modbus"), config("q", "quick")]);
         ctl.bootstrap(&links).unwrap();
         assert_eq!(ctl.registry().links["plc"].driver, "modbus");
         let e = ctl.require_package("modbus").unwrap_err();
@@ -1043,18 +1117,22 @@ mod tests {
     /// package of a link stays until someone updates it.
     #[test]
     fn an_own_app_follows_its_file() {
-        let ctl = control_hosted("provide-app", Arc::new(Has(&[])));
+        let ctl = control_tweaked("provide-app", |c| c.package_apps = vec!["scheduler"]);
         let has = |v: &str| {
             assert_eq!(ctl.registry().packages["scheduler"].version, v);
         };
+        // an older one than the build's own is none
+        put(&ctl, "scheduler.zip", &package("scheduler", "0.0.1"));
+        ctl.provide_packages(Vec::new());
+        assert!(ctl.registry().packages.is_empty());
         for (file, installed) in [("1.0.0", "1.0.0"), ("1.1.0", "1.1.0"), ("1.0.5", "1.1.0")] {
             put(&ctl, "scheduler.zip", &package("scheduler", file));
-            ctl.provide_packages(Vec::new(), &["scheduler"]);
+            ctl.provide_packages(Vec::new());
             has(installed);
         }
         // its files are gone (an update back removed them): the file here brings its own
         std::fs::remove_dir_all(ctl.packages_root()).unwrap();
-        ctl.provide_packages(Vec::new(), &["scheduler"]);
+        ctl.provide_packages(Vec::new());
         has("1.0.5");
     }
 
@@ -1113,6 +1191,63 @@ mod tests {
         }])
         .to_string()
         .into_bytes()
+    }
+
+    /// `wyrmd check` names the apps and the links of the file whose package is not here.
+    #[test]
+    fn a_check_names_what_has_no_package() {
+        let d = std::env::temp_dir().join(format!("wyrm-not-here-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("packages/dql/9.9.9")).unwrap();
+        let said = not_here_yet(
+            &["quick"],
+            &[config("plc", "modbus"), config("q", "quick")],
+            &["alarm", "dql"],
+            &d.join("bin/wyrmd"),
+            &d,
+        );
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("alarm ") && said[0].contains(&file_of("alarm")));
+        assert!(said[1].starts_with("plc ") && said[1].contains(&file_of("modbus")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An app of the broker's own that has no package is told with what to do, fetched as the
+    /// package of a link is, and installed.
+    #[tokio::test]
+    async fn a_missing_app_is_told_and_fetched() {
+        let zip = package("alarm", least_of("alarm").unwrap());
+        let list = serde_json::json!([{
+            "name": "alarm", "version": least_of("alarm"), "description": "",
+            "kind": "process", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+            "assets": { packages::platform(): {
+                "url": "m.zip", "sha256": wyrm_core::hex::sha256_hex(&zip),
+            } },
+        }])
+        .to_string()
+        .into_bytes();
+        let base = served(vec![
+            ("/i.json.sig", signed(&list, 1)),
+            ("/i.json", list),
+            ("/m.zip", zip),
+        ])
+        .await;
+        let ctl = control_tweaked("provide-app-fetch", |c| {
+            c.package_apps = vec!["alarm"];
+            c.missing_from = Some(format!("{base}/i.json"));
+            c.updates.keys = vec![signer(1).verifying_key()];
+        });
+        ctl.provide_packages(Vec::new());
+        let told = ctl.not_running();
+        assert!(told["alarm"].contains(&file_of("alarm")), "{told:?}");
+        let task = tokio::spawn(bring_missing(ctl.clone()));
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !ctl.not_running().is_empty() {
+            assert!(std::time::Instant::now() < until, "the app did not come");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        task.abort();
+        assert!(ctl.missing_now().await.is_empty());
     }
 
     fn signer(n: u8) -> ed25519_dalek::SigningKey {

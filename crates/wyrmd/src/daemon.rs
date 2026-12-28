@@ -65,6 +65,7 @@ fn control_config(
         anchor_init: cfg.init_anchors,
         repository: cfg.packages.index(),
         missing_from: cfg.packages.missing_from(),
+        package_apps: cfg.package_apps(),
         // an app of the broker's own runs where its section switches it on: compiled in or
         // from its package (ADR 0083)
         scheduler: cfg.scheduler.enabled,
@@ -317,7 +318,7 @@ impl Daemon {
         let host = Arc::downgrade(&flows);
         ctl.set_flow_config_key(Arc::new(move || host.upgrade()?.config_key()));
         // drivers this build does not have run from packages (ADR 0083)
-        let links = ctl.provide_packages(cfg.config_links(), &cfg.package_apps());
+        let links = ctl.provide_packages(cfg.config_links());
         ctl.bootstrap(&links)?;
         record_restore(&ctl, &cfg.data_dir, restored);
         // an update the guard took back is recorded by the version it

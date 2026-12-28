@@ -30,6 +30,7 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
     let id_of = |k: &str| k.rsplit('/').next().map(str::to_owned);
     let mut connected: HashSet<String> = HashSet::new();
     let mut shown: HashMap<String, usize> = HashMap::new();
+    let mut told: Option<BTreeMap<String, String>> = None;
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     // samples were dropped and the tokens are not read again yet: tried on
     // every tick until a read answers
@@ -64,16 +65,30 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
             }
         }
         let running = embedded.ids();
+        let faults = ctl.not_running();
+        if told.as_ref() != Some(&faults) {
+            let text: Vec<String> = faults.iter().map(|(id, w)| format!("{id}: {w}")).collect();
+            let v = Value::Str(text.join("\n"));
+            if ctx
+                .update(NOT_RUNNING, v, Quality::Good, now_us())
+                .await
+                .is_ok()
+            {
+                told = Some(faults.clone());
+            }
+        }
         for def in ctl.registry().links.values() {
             let up = connected.contains(&def.id);
             let state = match def.mode {
                 Mode::Embedded if up => LinkState::Connected,
                 Mode::Embedded if running.contains(&def.id) => LinkState::Starting,
+                Mode::Embedded if faults.contains_key(&def.id) => LinkState::Failed,
                 Mode::Embedded => LinkState::Stopped,
                 Mode::External if up => LinkState::Connected,
                 Mode::External => LinkState::Stopped,
                 Mode::Process => match ctl.supervisor.state(&def.id) {
                     None if ctl.registry().stopped.contains(&def.id) => LinkState::Stopped,
+                    None if faults.contains_key(&def.id) => LinkState::Failed,
                     None => LinkState::Installed,
                     Some(ProcState::Running(_)) if up => LinkState::Connected,
                     Some(ProcState::Running(_) | ProcState::Starting | ProcState::Backoff) => {

@@ -435,6 +435,13 @@ pub enum LayoutError {
     NoSuchVersion(PathBuf),
     #[error("the layout of a self-updating broker needs Linux or macOS")]
     InstallUnsupported,
+    /// `install-layout`: the packages of the broker's own apps are not beside the binary.
+    #[error(
+        "{}: not here: this binary runs these apps from their packages; unpack the whole \
+         archive and run it from there",
+        .0.join(", ")
+    )]
+    AppPackages(Vec<String>),
     #[error("{}: another binary of version {version} is there", .path.display())]
     OtherBinary { path: PathBuf, version: String },
     /// `update.json` or `trusted.json` could not be written as JSON.

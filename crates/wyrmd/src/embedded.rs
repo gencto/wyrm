@@ -288,7 +288,8 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
 }
 
 /// The `links` section as `wyrmd check` sees it: an `Err` is what a start of the broker
-/// refuses too, each line a node, or a whole link, that would not run while the broker does.
+/// refuses too, each line a node, a whole link or an app that would not run while the broker
+/// does.
 /// Links edited at runtime keep their own tree and are not looked at.
 pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
     let links = cfg.config_links();
@@ -300,6 +301,13 @@ pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
             wrong.extend(r?.into_iter().map(|w| format!("links.{}: {w}", l.id)));
         }
     }
+    wrong.extend(wyrm_admin::control::providers::not_here_yet(
+        &Drivers.drivers(),
+        &links,
+        &cfg.package_apps(),
+        &std::env::current_exe()?,
+        &cfg.data_dir,
+    ));
     Ok(wrong)
 }
 

@@ -291,6 +291,7 @@ fn control_on(
         anchor_init: false,
         repository: None,
         missing_from: None,
+        package_apps: Vec::new(),
         scheduler,
         dql: scheduler,
         alarm: scheduler,
