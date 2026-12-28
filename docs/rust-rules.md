@@ -649,7 +649,7 @@ tungstenite (frame masks), async-opcua (session nonces). They are libraries'
 internals behind a `Result`, not sources of ours. A value that must not be
 guessed is never made of the clock: a `ptok` `jti` and an MQTT client id are
 `wyrm_core::rand` bytes. A portable link takes randomness from its host
-(`Host::random_bytes`); the SCRAM clock nonce of `wyrm-history-sync`, for a host
+(`Host::random_bytes`); the SCRAM clock nonce of `wyrm-link-net`, for a host
 that answers `not_supported`, calls no random source.
 
 **Why.** **S3**: three RNG-failure policies; `let _ = getrandom::fill(key)`
@@ -871,8 +871,10 @@ convention for every `thiserror` type of the workspace:
 
 `crates/*` and `links/*` do not depend on `tools/*`, and the core of a link
 family (`wyrm-history-sync`, `wyrm-messenger`, `wyrm-uplink`, `wyrm-filestore`)
-is a dependency of `links/*` only (ADR 0082). Code that two sides need is a
-crate of its own. A dev-dependency is free. Checked as D1, with no baseline.
+is a dependency of `links/*` only (ADR 0082); the one exception is `wyrmd`, which
+checks the params of its built-in file stores with `wyrm-filestore`. Code that
+two sides need is a crate of its own. A build-dependency counts, a
+dev-dependency is free. Checked as D1, with no baseline.
 
 ## Before you call a Rust change done
 

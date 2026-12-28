@@ -713,12 +713,15 @@ async fn run_event_loop(mut el: EventLoop, client: AsyncClient, shared: Arc<Mute
 fn tls_config(c: &Conn) -> Result<Arc<tls::ClientConfig>, DriverError> {
     let tls_err =
         |what: &str, e: &dyn std::fmt::Display| DriverError::Transport(format!("{what}: {e}"));
-    let roots = if c.ca_pem.is_empty() && !c.ca_file.is_empty() {
+    // a CA that is given is the only one trusted, also when there is no certificate in it
+    let roots = if !c.ca_pem.is_empty() {
+        tls::pem_roots(c.ca_pem.as_bytes()).map_err(|e| tls_err("ca_pem", &e))?
+    } else if !c.ca_file.is_empty() {
         let what = format!("ca_file {}", c.ca_file);
         let pem = std::fs::read(&c.ca_file).map_err(|e| tls_err(&what, &e))?;
         tls::pem_roots(&pem).map_err(|e| tls_err(&what, &e))?
     } else {
-        tls::roots(&c.ca_pem).map_err(|e| tls_err("tls", &e))?
+        tls::system_roots().map_err(|e| tls_err("tls", &e))?
     };
     let identity = if c.cert_pem.is_empty() {
         None
@@ -1226,6 +1229,12 @@ mod tests {
         let _ = tls_config(&conn(&[]).unwrap());
         let missing = conn(&[("ca_file", "/nonexistent/ca.pem".into())]).unwrap();
         assert!(tls_config(&missing).is_err());
+        let blank = conn(&[("ca_pem", " \n".into())]).unwrap_err();
+        assert!(
+            blank.message.contains("no certificate"),
+            "{}",
+            blank.message
+        );
         // a client key's content never appears in an error
         let e = conn(&[
             ("ca_pem", "x".into()),

@@ -2067,7 +2067,7 @@ FAMILY_ALLOWED = {("crates/wyrmd", "wyrm-filestore")}
 
 
 def dependency_faults(root: Path) -> list[str]:
-    """Every dependency (not a dev one) of `crates/*` or `links/*` on a crate of `tools/*`, and
+    """Every dependency (a build one too, not a dev one) of `crates/*` or `links/*` on a crate of `tools/*`, and
     of `crates/*` on the core of a link family."""
     workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
     where = {n: d.get("path", "") for n, d in workspace["dependencies"].items() if isinstance(d, dict)}
@@ -2077,7 +2077,8 @@ def dependency_faults(root: Path) -> list[str]:
             continue
         manifest = tomllib.loads((root / member / "Cargo.toml").read_text())
         tables = [manifest, *manifest.get("target", {}).values()]
-        for name, dep in ((n, d) for t in tables for n, d in t.get("dependencies", {}).items()):
+        kinds = ("dependencies", "build-dependencies")
+        for name, dep in ((n, d) for t in tables for k in kinds for n, d in t.get(k, {}).items()):
             path = where.get(name, "")
             if isinstance(dep, dict) and "path" in dep:
                 path = os.path.relpath((root / member / dep["path"]).resolve(), root.resolve())

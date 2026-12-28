@@ -68,8 +68,10 @@ the server over a router and the tools of a WYRM Studio.
 
 - Nothing changes on the wire, in the tree or on disk.
 - One place to fix a client's TLS or a body's limit.
-- A `key_pem` that does not parse is reported without the PEM library's text,
-  which could carry a line of the key; the LoRaWAN link showed it.
+- A `key_pem` that does not parse is reported in the same words by every
+  native link.
+- A native client reads the host's CA certificates once per process: a CA added
+  to the host later needs a restart of the broker or of the link's process.
 
 *If wrong:* a client that needs something of its own takes `wyrm_net::dial`
 or `tls` without `http`, or sets up its own as the three above.

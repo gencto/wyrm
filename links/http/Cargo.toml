@@ -34,7 +34,6 @@ tracing.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
 http-body-util.workspace = true
 bytes.workspace = true
-# System CA roots when ca_pem is empty (Apache-2.0 OR ISC OR MIT).
 base64.workspace = true
 # Replies are JSON (device data, not the wire codec).
 serde_json.workspace = true
