@@ -53,8 +53,8 @@ static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// scheme of `tests/e2e_support`, with its lock files, so both can run at once).
 fn free_port() -> u16 {
     use std::sync::atomic::AtomicU32;
-    const FIRST: u32 = 20_000;
-    const COUNT: u32 = 12_000;
+    const FIRST: u32 = 27_500;
+    const COUNT: u32 = 4_500;
     static NEXT: AtomicU32 = AtomicU32::new(0);
     static LOCKS: Mutex<Vec<std::fs::File>> = Mutex::new(Vec::new());
     let dir = std::env::temp_dir().join("wyrmd-e2e-ports");

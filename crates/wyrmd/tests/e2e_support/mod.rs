@@ -43,12 +43,13 @@ pub static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 ///
 /// The ports come from below the ephemeral ranges (Linux from 32768, macOS
 /// from 49152), which the kernel never assigns on its own, so no `bind(0)`
-/// or outgoing socket takes one. A lock file per port keeps e2e processes
+/// or outgoing socket takes one, and from above 27446, where a broker looks for the port of
+/// its own loopback listener (`LINK_PORTS`, ADR 0083). A lock file per port keeps e2e processes
 /// run side by side apart; the lock goes with the process.
 pub fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU32, Ordering};
-    const FIRST: u32 = 20_000;
-    const COUNT: u32 = 12_000;
+    const FIRST: u32 = 27_500;
+    const COUNT: u32 = 4_500;
     static NEXT: AtomicU32 = AtomicU32::new(0);
     static LOCKS: std::sync::Mutex<Vec<std::fs::File>> = std::sync::Mutex::new(Vec::new());
     let dir = std::env::temp_dir().join("wyrmd-e2e-ports");

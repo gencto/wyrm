@@ -127,8 +127,10 @@ async fn a_start_that_fails_says_why_on_one_line() {
 /// once and gives up).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listener_port_in_use_ends_the_daemon() {
-    let port = free_port();
-    let _held = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    // the first port that this test really gets
+    let (port, _held) = std::iter::repeat_with(free_port)
+        .find_map(|p| Some((p, std::net::TcpListener::bind(("127.0.0.1", p)).ok()?)))
+        .unwrap();
     let cfg = Config::from_json5(&format!(
         r#"{{ site: "busy", data_dir: "{}", listen: ["tcp/127.0.0.1:{port}"] }}"#,
         temp_dir("busy").display()
@@ -147,9 +149,10 @@ fn ports_are_unique_and_never_kernel_assigned() {
     let ports: Vec<u16> = (0..200).map(|_| free_port()).collect();
     let unique: std::collections::BTreeSet<_> = ports.iter().collect();
     assert_eq!(unique.len(), ports.len(), "a port handed out twice");
-    // below Linux's default ephemeral range (and macOS's)
+    // above a broker's own loopback listeners, below Linux's default ephemeral range (and
+    // macOS's)
     assert!(
-        ports.iter().all(|p| (20_000..32_000).contains(p)),
+        ports.iter().all(|p| (27_447..32_000).contains(p)),
         "{ports:?}"
     );
     // and below this machine's, where it can be read
