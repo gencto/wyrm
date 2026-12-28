@@ -747,6 +747,26 @@ async fn a_silent_outstation_goes_stale_then_bad() {
     h.stop().await;
 }
 
+/// An outstation left alone for hours has a full event buffer: it answers in
+/// fragments a master takes, and the backlog goes out over several.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_event_buffer_goes_out_in_parts() {
+    let sim = sim::listen("127.0.0.1:0", Config::default()).await.unwrap();
+    for i in 1..=1000u32 {
+        sim.set(PointType::AnalogInput, 0, f64::from(i));
+    }
+    assert_eq!(sim.with(|s| s.events()), 1000);
+    let points = map(&[("ai_0", pt("analog_input", 0, &[]))]);
+    let d = dev(1024, &[("unsolicited", Value::Bool(true))], points);
+    let h = H::start(client_tree(&sim, map(&[("d1", d)]))).await;
+    wait("last value", || {
+        val(&h, "c1/d1/ai_0") == Some(Value::Float(1000.0))
+    })
+    .await;
+    wait("backlog confirmed", || sim.with(|s| s.events()) == 0).await;
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_response_with_another_sequence_is_dropped() {
     let sim = sim::listen("127.0.0.1:0", Config::default()).await.unwrap();

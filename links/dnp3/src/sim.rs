@@ -43,6 +43,9 @@ use tracing::debug;
 
 /// Events kept at most (the oldest go, IIN2.3 EVENT_BUFFER_OVERFLOW).
 const MAX_EVENTS: usize = 1000;
+/// Octets of events in one response: with the static data of an integrity
+/// poll it stays a fragment a master takes. The rest goes with the next one.
+const EVENT_OCTETS: usize = 1024;
 
 /// What the outstation is.
 #[derive(Debug, Clone)]
@@ -665,6 +668,8 @@ impl Session {
                         st.overflow = false;
                     }
                     self.sent = None;
+                    // more events than one response carried
+                    return self.unsolicited(false).await;
                 }
             }
             return Ok(());
@@ -998,10 +1003,13 @@ fn static_objects(st: &State, ty: PointType, range: Option<(u16, u16)>, out: &mu
     }
 }
 
-/// Every event, one object header each (qualifier 0x28), and how many.
+/// The oldest events that fit in [`EVENT_OCTETS`], one object header each
+/// (qualifier 0x28), and how many.
 fn events(st: &State) -> (Vec<u8>, usize) {
     let mut out = Vec::new();
+    let mut n = 0;
     for e in &st.events {
+        let end = out.len();
         let (g, v, time) = match e.ty {
             PointType::BinaryInput => (2, 2, true),
             PointType::DoubleBitInput => (4, 2, true),
@@ -1018,8 +1026,13 @@ fn events(st: &State) -> (Vec<u8>, usize) {
         if time {
             out.extend_from_slice(&time_octets(e.time));
         }
+        if out.len() > EVENT_OCTETS {
+            out.truncate(end);
+            break;
+        }
+        n += 1;
     }
-    (out, st.events.len())
+    (out, n)
 }
 
 /// Device attributes: v250 the product name, v252 the manufacturer, v240
