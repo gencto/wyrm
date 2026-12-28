@@ -12,7 +12,11 @@ One cargo feature per built-in link: `full` (default) = `system` (`scheduler`, `
 
 ## ADR 0083, a released broker carries no links
 
-The release and the Docker image are `--no-default-features --features release` (core + `agent`); tests and development keep `full`. At a start `Daemon::open_stores` moves stored and configured links whose driver the build lacks onto their official packages (`wyrm_admin::control::providers`), before `bootstrap`. `scheduler`/`dql`/`alarm` run from WASM packages that lie beside the binary (`broker.rs::app_of_package`, start in a task); `release pack --with` refuses an archive without them. `check --state` of an update fetches missing packages or refuses (`update.rs::bring_packages`). `Config::listen_for_links` adds a loopback `tls/` listener (a free port of 17447–27446) when the config has none.
+The release and the Docker image are `--no-default-features --features release` (core + `agent`); tests and development keep `full`. At a start `Daemon::open_stores` moves stored and configured links whose driver the build lacks onto their official packages (`wyrm_admin::control::providers`), before `bootstrap`. `scheduler`/`dql`/`alarm` run from WASM packages that lie beside the binary (`broker.rs::app_of_package`, start in a task); `release pack --with` refuses an archive without them. `check --state` of an update fetches missing packages or refuses (`update.rs::bring_packages`). `Config::listen_for_links` adds a loopback `tls/` listener (a free port of 17447–27446) when the config has none. A listener with `#listen_certificate…` is not for process links; the broker's certificate always names `127.0.0.1` and the link endpoint (`ControlConfig::server_names`).
+
+Fetches nobody asked for take only a signed index (`links-index.json.sig`: sequence, date, tag; the highest sequence read is `data_dir/links.seen`, which goes to the standby and into a backup). What should run and has no package or driver is named by `sys/not_running` and `wyrmd check`; an app counts, also in the trial of an update. The first package version for a link is at least that of `links/official.json`.
+
+`tests/released.rs` tests the released build: `cargo test -p wyrmd --no-default-features --features release --test released`. The other suites have `required-features = ["full"]`; the dev-dependency of `wyrmd` on itself has `default-features = false`, or a lean test build is not lean.
 
 ## ADR 0051 part 1, first boot of a board image; status proposed
 
