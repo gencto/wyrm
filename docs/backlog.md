@@ -2543,7 +2543,10 @@ Still open:
 - An undeclared key beside many declared ones stays dear: the `~meta` puts and the reads of a busy
   folder's nodes, and the unwatched points of a folder whose others the historian follows (each
   follow is a declared key too).
-- `probe-dql` on broker `pi` was not run again: that broker still has the build of 5b2c65eb.
+- Broker `pi` (41 links, 6 000 points at 5 s) went from 154 to 66 % with the build of 5cb0d685, and
+  every stand case passes. `probe-dql` passed 17 of 20 runs; the others were refused with `busy`
+  while a poll's values filled the DQL link's event queue. Since then a `set` or an action finds
+  places in that queue that values never take (`REQUEST_ROOM`); not run on the board yet.
 
 ## 15. redb 5 with a one-way history SCHEMA step (2026-12-01)
 

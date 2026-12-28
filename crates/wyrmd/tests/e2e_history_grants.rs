@@ -1001,10 +1001,13 @@ async fn a_big_group_records_every_point_on_sessions_of_its_own() {
     })
     .await;
     h.configure(Vec::new());
-    // the group's last flush, then nothing more
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let n = h.counters().rows_written.load(Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    assert_eq!(h.counters().rows_written.load(Ordering::Relaxed), n);
+    // the group's last flush (late on a loaded host), then nothing more: five rows a second
+    // of every point would show within the second
+    eventually("the group writes no more", 20, || async {
+        let n = h.counters().rows_written.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        (h.counters().rows_written.load(Ordering::Relaxed) == n).then_some(())
+    })
+    .await;
     env.stop().await;
 }

@@ -292,6 +292,9 @@ def cmd_results(m, _args):
     last, runs = {}, {}
     d = m["host"]["results"]
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        # `max_load.py` and people keep their files here too
+        if not (name.endswith(".jsonl") and name[:4].isdigit()):
+            continue
         with open(os.path.join(d, name), encoding="utf-8") as f:
             for line in f:
                 r = json.loads(line)
