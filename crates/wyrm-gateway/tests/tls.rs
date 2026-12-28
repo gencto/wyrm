@@ -167,6 +167,24 @@ async fn reloaded_certificate_is_served() {
     assert!(gw
         .reload_tls(b_pem.clone().into_bytes(), a_key.clone().into_bytes())
         .is_err());
+    // and one that does not read is named without its content
+    let one_line = a_key.replace('\n', " ");
+    let e = gw
+        .reload_tls(a_pem.clone().into_bytes(), one_line.clone().into_bytes())
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .ends_with("tls key: a section has no END line"),
+        "{e}"
+    );
+    let e = gw
+        .reload_tls(one_line.into_bytes(), a_key.clone().into_bytes())
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .ends_with("tls certificate: a section has no END line"),
+        "{e}"
+    );
     assert_eq!(served(addr, &roots).await, a_der);
     assert_eq!(info_names(&gw), ["localhost"]);
 

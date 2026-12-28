@@ -75,6 +75,7 @@ required-features = ["test-next"]
 [dependencies]
 wyrm-core = { workspace = true, features = ["rand", "tls"] }
 wyrm-link-sdk = { workspace = true, features = ["advanced", "process"] }
+wyrm-net = { workspace = true, features = ["tls"] }
 wyrm-admin.workspace = true
 wyrm-state.workspace = true
 wyrm-flow.workspace = true

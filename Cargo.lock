@@ -8199,6 +8199,7 @@ dependencies = [
  "wyrm-link-wasm",
  "wyrm-link-webdav",
  "wyrm-link-wmbus",
+ "wyrm-net",
  "wyrm-state",
  "wyrm-storage",
  "wyrm-uplink",

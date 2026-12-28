@@ -90,7 +90,7 @@ pub fn with_key(mut schema: Vec<ParamSpec>) -> Vec<ParamSpec> {
 fn certs(what: &str, pem: &str) -> Result<Vec<CertificateDer<'static>>> {
     let certs = CertificateDer::pem_slice_iter(pem.as_bytes())
         .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|e| bad(format!("{what}: {e}")))?;
+        .map_err(|_e| bad(format!("{what}: not readable as PEM")))?;
     if certs.is_empty() {
         return Err(bad(format!("{what}: no certificate")));
     }

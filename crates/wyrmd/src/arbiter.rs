@@ -35,6 +35,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
 use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::Value;
+use wyrm_net::tls::pem_why;
 
 /// Longest lease a broker may ask for, and how long a started arbiter
 /// grants nothing.
@@ -255,10 +256,18 @@ async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, v: &Value) -> Result<(
 }
 
 fn certs(path: &Path) -> Result<Vec<CertificateDer<'static>>, Error> {
-    CertificateDer::pem_file_iter(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
+    let pem = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    CertificateDer::pem_slice_iter(&pem)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{}: {e}", path.display()).into())
+        .map_err(|e| format!("{}: {}", path.display(), pem_why(&e)).into())
+}
+
+fn private_key(path: &Path) -> Result<PrivateKeyDer<'static>, Error> {
+    let pem = std::fs::read(path)
+        .map(zeroize::Zeroizing::new)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    PrivateKeyDer::from_pem_slice(&pem)
+        .map_err(|e| format!("{}: {}", path.display(), pem_why(&e)).into())
 }
 
 fn roots(ca: &Path) -> Result<rustls::RootCertStore, Error> {
@@ -363,8 +372,7 @@ pub async fn serve_with(
     )
     .build()
     .map_err(|e| format!("client verifier: {e}"))?;
-    let key = PrivateKeyDer::from_pem_file(files.key())
-        .map_err(|e| format!("{}: {e}", files.key().display()))?;
+    let key = private_key(&files.key())?;
     let tls = rustls::ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
@@ -498,8 +506,7 @@ impl Arbiters {
     /// (issued again when it is due: a broker runs longer than one).
     fn connector(&self) -> Result<tokio_rustls::TlsConnector, Error> {
         let cert = crate::standby::standby_cert(&self.cfg)?;
-        let key = PrivateKeyDer::from_pem_file(&cert.key)
-            .map_err(|e| format!("{}: {e}", cert.key.display()))?;
+        let key = private_key(&cert.key)?;
         let tls = rustls::ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
@@ -698,6 +705,25 @@ pub async fn keep(arb: Arbiters, state: Arc<Mutex<Held>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_does_not_read_is_named_without_its_content() {
+        let dir = std::env::temp_dir().join(format!("wyrm-arbiter-pem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("key.pem");
+        let missing = private_key(&f).err().unwrap().to_string();
+        assert!(missing.contains("No such file"), "{missing}");
+        std::fs::write(
+            &f,
+            "-----BEGIN PRIVATE KEY----- s3cret -----END PRIVATE KEY-----",
+        )
+        .unwrap();
+        let want = format!("{}: a section has no END line", f.display());
+        assert_eq!(private_key(&f).err().unwrap().to_string(), want);
+        assert_eq!(certs(&f).err().unwrap().to_string(), want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_lease_is_granted_renewed_held_and_released() {

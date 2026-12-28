@@ -126,7 +126,7 @@ pub struct Identity {
 #[derive(Debug, thiserror::Error)]
 pub enum IdentityError {
     #[error("cert_pem: {0}")]
-    Certificate(#[source] pem::Error),
+    Certificate(&'static str),
     #[error("cert_pem: no certificate")]
     NoCertificate,
     #[error("key_pem: not a PEM private key: {0}")]
@@ -137,7 +137,7 @@ impl Identity {
     pub fn from_pem(cert: &[u8], key: &[u8]) -> Result<Self, IdentityError> {
         let chain = CertificateDer::pem_slice_iter(cert)
             .collect::<Result<Vec<_>, _>>()
-            .map_err(IdentityError::Certificate)?;
+            .map_err(|e| IdentityError::Certificate(pem_why(&e)))?;
         if chain.is_empty() {
             return Err(IdentityError::NoCertificate);
         }
@@ -148,14 +148,14 @@ impl Identity {
 }
 
 /// Why a PEM text did not read, without its content: two of the library's errors carry a
-/// line of the text, and the text may be a private key.
+/// line of the text, and the text may be a private key (also where a certificate belongs).
 pub fn pem_why(e: &pem::Error) -> &'static str {
     use pem::Error as E;
     match e {
         E::MissingSectionEnd { .. } => "a section has no END line",
         E::IllegalSectionStart { .. } => "a BEGIN line is malformed",
         E::Base64Decode(_) => "the base64 does not decode",
-        E::NoItemsFound => "no private key in it",
+        E::NoItemsFound => "no such section in it",
         E::SectionTooLarge => "a section is too large",
         _ => "unreadable",
     }
@@ -283,21 +283,37 @@ mod tests {
             Identity::from_pem(b"", key.as_bytes()),
             Err(IdentityError::NoCertificate)
         ));
-        for bad in [
-            "s3cret",
-            "-----BEGIN s3cret\n",
-            "-----BEGIN PRIVATE KEY-----\ns3cret",
+        // whole texts: the library's errors show a line as numbers, which no search finds
+        for (bad, why) in [
+            ("s3cret", "no such section in it"),
+            (
+                "-----BEGIN PRIVATE KEY----- s3cret -----END PRIVATE KEY-----",
+                "a section has no END line",
+            ),
+            (
+                "-----BEGIN PRIVATE KEY-----\ns3cret",
+                "a section has no END line",
+            ),
         ] {
             let e = Identity::from_pem(cert.as_bytes(), bad.as_bytes())
                 .err()
                 .unwrap();
-            let e = format!("{e} {e:?}");
-            assert!(
-                e.contains("not a PEM private key") || e.contains("Key("),
-                "{e}"
+            assert_eq!(
+                e.to_string(),
+                format!("key_pem: not a PEM private key: {why}")
             );
-            assert!(!e.contains("s3cret"), "{e}");
+            assert_eq!(format!("{e:?}"), format!("Key({why:?})"));
         }
+        // a key in the place of the certificate
+        let one_line = key.replace('\n', " ");
+        let e = Identity::from_pem(one_line.as_bytes(), key.as_bytes())
+            .err()
+            .unwrap();
+        assert_eq!(e.to_string(), "cert_pem: a section has no END line");
+        assert_eq!(
+            format!("{e:?}"),
+            "Certificate(\"a section has no END line\")"
+        );
     }
 
     #[test]
