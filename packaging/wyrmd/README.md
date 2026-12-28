@@ -172,29 +172,38 @@ It runs in the environment `wyrmd-release` with the secret
 the index again from the packages that were built, compares it, signs it as the
 next one after the index of the newest earlier tag `links-v*`, and checks the
 signature. It does not sign when a newer tag is there, or when the release of
-that earlier tag has no signed index: finish that release, or delete its tag.
-Once, by hand:
+that earlier tag has no signed index: sign the index of that release by hand
+(below), or run the workflow of that tag again. Once, by hand:
 
 1. Copy `packaging/links/release-workflow.yml` over the workflow of the links
    release in `.github/workflows/`.
 2. Limit the environment `wyrmd-release` to the tags `links-v*` and `wyrmd-v*`
    (Settings ▸ Environments ▸ Deployment branches and tags ▸ Selected).
-3. Set the variable `LINKS_INDEX_FIRST` to `true` in that environment
-   (Settings ▸ Environments ▸ `wyrmd-release` ▸ Environment variables, not a
-   repository variable). The next links release then signs the first index,
-   with sequence 1. **Delete the variable after that release**: while it is
-   set, each release signs sequence 1 again.
-4. After each release, or from time to time, set the variable
-   `LINKS_INDEX_MIN_SEQUENCE` of the environment to the sequence that was
-   signed (`wyrmd release verify --links-index` prints it). The job then signs
-   only a higher one. Without the variable this is not checked.
+3. Add a ruleset for tags (Settings ▸ Rules ▸ Rulesets ▸ New tag ruleset) with
+   the targets `links-v*` and `wyrmd-v*` and the rules *Restrict deletions*,
+   *Restrict updates* and *Block force pushes*: a tag of a release stays where
+   it is.
+4. Set two variables in the environment `wyrmd-release` (Settings ▸
+   Environments ▸ `wyrmd-release` ▸ Environment variables). They live there and
+   nowhere else, and they are never deleted, only changed. Where the environment
+   has no variable GitHub gives the job the repository's one of that name: so
+   the workflow stops when the repository or the organization has one, and when
+   a variable it needs is empty.
+   - `LINKS_INDEX_MIN_SEQUENCE`: a number; the job signs only a sequence above
+     it. Set it to the sequence of the last signed index after each links
+     release (`wyrmd release verify --links-index` prints it).
+   - `LINKS_INDEX_FIRST`: `none`, or the exact tag whose index starts the
+     sequence. It starts one only when there is no earlier tag `links-v*` and no
+     signed index. This repository has earlier tags: keep `none` and sign the
+     first index by hand, as below.
 
 The jobs `sign` and `publish` run for a pushed tag `links-v*` only, and that
 tag names the release; a run started by hand builds the packages and keeps
 them as artifacts. A tag run restores no build cache.
 
-The first index can also be signed by hand, for a release that is published
-already; `LINKS_INDEX_FIRST` is then not needed. The next run reads the
+The first index of a repository that has links releases is signed by hand, for
+the newest release that is published. Then set `LINKS_INDEX_MIN_SEQUENCE` to 1.
+The next run reads the
 signature in the `links-v*` release, a broker in `links-index`:
 
 ```bash

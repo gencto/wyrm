@@ -172,6 +172,18 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
     steps:
+      # `vars.X` of a job in an environment is the environment's variable, and the repository's or
+      # the organization's where the environment has none. This job is in no environment: it sees
+      # only those, and there must be none.
+      - name: The variables of the signing are only in the environment
+        env:
+          FIRST: ${{ vars.LINKS_INDEX_FIRST }}
+          ABOVE: ${{ vars.LINKS_INDEX_MIN_SEQUENCE }}
+        run: |
+          if [ -n "$FIRST$ABOVE" ]; then
+            echo "LINKS_INDEX_FIRST and LINKS_INDEX_MIN_SEQUENCE belong into the environment wyrmd-release only"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -248,19 +260,34 @@ jobs:
       # The index published before this one gives the sequence: that of the newest earlier tag
       # `links-v*`, from its release. `release sign --from` takes it only when its signature
       # verifies and names that tag, and signs no index that lowers the version of a package. A tag
-      # with a newer one beside it is not signed. Only the environment's own variable
-      # `LINKS_INDEX_FIRST` starts a sequence; without it a missing index ends the job.
+      # with a newer one beside it is not signed. A sequence starts only when the variable
+      # `LINKS_INDEX_FIRST` of the environment is this very tag, no earlier tag is there and no
+      # signed index is published. Whatever is missing or not read ends the job.
       - id: before
-        if: vars.LINKS_INDEX_FIRST != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          FIRST: ${{ vars.LINKS_INDEX_FIRST }}
+          ABOVE: ${{ vars.LINKS_INDEX_MIN_SEQUENCE }}
         run: |
           set -euo pipefail
+          test -n "$FIRST" || { echo "the environment has no LINKS_INDEX_FIRST (a tag, or none)"; exit 1; }
           gh api "repos/$REPO/git/matching-refs/tags/links-v" --paginate --jq '.[].ref' > refs.txt
           sed 's|^refs/tags/||' refs.txt | awk -v own="$TAG" '$0 != own' | sort -V > tags.txt
           newest="$(tail -n 1 tags.txt)"
-          test -n "$newest" || { echo "no earlier links-v* tag: LINKS_INDEX_FIRST is not set"; exit 1; }
+          if [ "$FIRST" = "$TAG" ]; then
+            test -z "$newest" || { echo "not the first: tag $newest is there"; exit 1; }
+            if gh api "repos/$REPO/releases/tags/links-index" --jq '.assets[].name' > assets.txt 2> index.err; then
+              if grep -qx 'links-index.json.sig' assets.txt; then
+                echo "not the first: a signed index is published"; exit 1
+              fi
+            elif ! grep -q 'HTTP 404' index.err; then
+              cat index.err; exit 1
+            fi
+            exit 0
+          fi
+          test -n "$ABOVE" || { echo "the environment has no LINKS_INDEX_MIN_SEQUENCE"; exit 1; }
+          test -n "$newest" || { echo "no earlier links-v* tag, and LINKS_INDEX_FIRST is not $TAG"; exit 1; }
           if [ "$(printf '%s\n%s\n' "$newest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
             echo "$TAG is older than $newest: not signed"; exit 1
           fi
@@ -279,13 +306,14 @@ jobs:
           BEFORE: ${{ steps.before.outputs.tag }}
         run: |
           set -euo pipefail
-          if [ "$FIRST" = true ]; then
-            after=(--new)
+          if [ "$FIRST" = "$TAG" ]; then
+            after=(--new --above "${ABOVE:-0}")
           else
-            after=(--from before/links-index.json --from-tag "$BEFORE" ${PUBLIC:+--key "$PUBLIC"})
+            after=(--from before/links-index.json --from-tag "$BEFORE" --above "$ABOVE" \
+              ${PUBLIC:+--key "$PUBLIC"})
           fi
           target/release/wyrmd release sign --links-index "${after[@]}" --tag "$TAG" \
-            ${ABOVE:+--above "$ABOVE"} --created "$(date -u +%F)" signed/links-index.json
+            --created "$(date -u +%F)" signed/links-index.json
       - env:
           PUBLIC: ${{ vars.WYRMD_RELEASE_PUBLIC }}
         run: target/release/wyrmd release verify --links-index signed/links-index.json ${PUBLIC:+--key "$PUBLIC"}

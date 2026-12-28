@@ -160,8 +160,9 @@ an index that has a lower version of any package, and signs the next number.
 links workflow takes the index of the newest earlier tag `links-v*`, which must
 be signed for that tag, and does not sign when a newer tag is there. Two
 variables of the environment `wyrmd-release` are the owner's:
-`LINKS_INDEX_FIRST` starts the sequence, and `LINKS_INDEX_MIN_SEQUENCE` is a
-number the next sequence must be above.
+`LINKS_INDEX_FIRST` is the one tag that may start the sequence (`none`
+otherwise), and `LINKS_INDEX_MIN_SEQUENCE` is a number the next sequence must
+be above. The job ends when one it needs is empty.
 
 **One key for both.** The links index is signed by the release key, not by a
 key of its own. Both are signed in the same environment by the same reviewer,
