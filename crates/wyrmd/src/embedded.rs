@@ -51,6 +51,10 @@ fn portable(params: &Value) -> Checked {
 /// (ADR 0073).
 macro_rules! builtin {
     ($( $feature:literal $name:literal => $link:ty, $check:expr; )+) => {
+        /// `true` when a row beside `agent` is in this build.
+        const CARRIES_LINKS: bool = false
+            $( || (cfg!(feature = $feature) && !is_agent($feature)) )+;
+
         fn builtin_names() -> Vec<&'static str> {
             let names: &[&'static str] = &[ $( #[cfg(feature = $feature)] $name, )+ ];
             names.to_vec()
@@ -156,8 +160,22 @@ builtin! {
 
 /// This build has links of its own, besides `agent` (a released broker has none, ADR 0083).
 pub(super) fn carries_links() -> bool {
-    builtin_names().iter().any(|n| *n != "agent")
+    CARRIES_LINKS
 }
+
+/// `true` for the feature `agent`, the one driver a released broker has (ADR 0083).
+const fn is_agent(feature: &str) -> bool {
+    matches!(feature.as_bytes(), b"agent")
+}
+
+/// What kind of build this is, as one line of the log at a start. The text of the other kind is
+/// not in the binary: the image build looks for it there (`deploy/docker/Dockerfile`), as it
+/// cannot run a binary of another processor.
+pub(super) const BUILD: &str = if CARRIES_LINKS {
+    "wyrmd build: links built in"
+} else {
+    "wyrmd build: links from packages"
+};
 
 /// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
 /// `wyrmd link <driver>`, and the two that every build has: `wasm` and `app`, embedded only,

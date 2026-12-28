@@ -63,6 +63,15 @@ async fn a_released_broker_runs_without_its_packages() {
     env.stop().await;
 }
 
+/// The binary says in its text what build it is, for the check of the image build.
+#[test]
+fn the_binary_says_that_its_links_are_packages() {
+    let bin = std::fs::read(env!("CARGO_BIN_EXE_wyrmd")).unwrap();
+    let has = |text: &[u8]| bin.windows(text.len()).any(|w| w == text);
+    assert!(has(b"wyrmd build: links from packages"));
+    assert!(!has(b"wyrmd build: links built in"));
+}
+
 /// `wyrmd check` names the same.
 #[test]
 fn a_check_of_a_released_broker_names_what_is_missing() {

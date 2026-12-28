@@ -254,6 +254,7 @@ impl Daemon {
         link_exe: PathBuf,
         restored: Option<wyrm_admin::control::restore_broker::Applied>,
     ) -> Result<Self, Error> {
+        tracing::info!("{}", crate::embedded::BUILD);
         cfg.listen_for_links();
         let hmac = wyrm_admin::secret::load_or_create_key(&cfg.data_dir.join("flows.key"))?;
         let anchor = |name: &str| cfg.state_anchor_dir.as_ref().map(|d| d.join(name));

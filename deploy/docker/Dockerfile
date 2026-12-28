@@ -95,6 +95,8 @@ ARG SIMS="modbus snmp mikrotik"
 ARG JOBS=2
 # One target directory for every platform: cargo keeps each target apart under it and shares
 # the build scripts and proc-macros of the host; `locked` runs one platform's build at a time.
+# wyrmd goes to /out before the next cargo call, which might build another one in its place; it says
+# in its text what build it is (`BUILD` in crates/wyrmd/src/embedded.rs).
 # LINKS and SIMS may be empty: `process` and `bin` are features of the links and the simulators, and
 # cargo refuses a feature that no chosen package has.
 # Features by their plain names: `wyrm-link-x/process` means the dev-dependency that a link has on
@@ -106,6 +108,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     . /etc/wyrm-build; \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
       -p wyrmd --bin wyrmd --no-default-features --features release; \
+    o="/target/$TRIPLE/release"; \
+    mkdir -p /out; \
+    cp "$o/wyrmd" /out/; \
+    grep -aq "wyrmd build: links from packages" /out/wyrmd || \
+      { echo "wyrmd has links built in: not the released build (ADR 0083)"; exit 1; }; \
     pkgs="-p wyr -p wyrm-link-agent"; bins="--bin wyr --bin wyrm-agent"; feats=cli; \
     for l in $LINKS; do pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; feats=cli,process; done; \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
@@ -114,9 +121,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     for s in $SIMS; do pkgs="$pkgs -p wyrm-link-$s"; bins="$bins --bin wyrm-$s-sim"; done; \
     [ -z "$pkgs" ] || CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
       $pkgs $bins --features bin; \
-    o="/target/$TRIPLE/release"; \
-    mkdir -p /out; \
-    cp "$o/wyrmd" "$o/wyr" "$o/wyrm-agent" /out/; \
+    cp "$o/wyr" "$o/wyrm-agent" /out/; \
     for l in $LINKS; do cp "$o/wyrm-link-$l" /out/; done; \
     for s in $SIMS; do cp "$o/wyrm-$s-sim" /out/; done; \
     ls -l /out
