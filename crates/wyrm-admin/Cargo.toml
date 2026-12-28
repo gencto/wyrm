@@ -44,6 +44,8 @@ zeroize.workspace = true
 nix = { workspace = true, features = ["resource", "fs"] }
 
 [dev-dependencies]
+# a router and several sessions of it in one process
+zenoh = { workspace = true, features = ["internal"] }
 wyrm-packages = { workspace = true, features = ["testkit"] }
 wyrm-release = { workspace = true, features = ["testkit"] }
 # `Store::with_probe` for the journal tests

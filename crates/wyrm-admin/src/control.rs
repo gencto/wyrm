@@ -350,6 +350,8 @@ pub struct Control {
     unbuilt: Mutex<Option<std::time::Instant>>,
     /// The embedded links of the router that is up.
     embedded: Mutex<Running>,
+    /// Sessions of the busy points of the router before.
+    busy_ended: busy::Ended,
     /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
     /// stops, starts, backs up or replaces such a link meanwhile.
     link_ops: Mutex<BTreeSet<String>>,
@@ -549,6 +551,7 @@ impl Control {
             settling: Mutex::default(),
             unbuilt: Mutex::default(),
             embedded: Mutex::default(),
+            busy_ended: Default::default(),
             link_ops: Mutex::default(),
             replacing: Default::default(),
             update,

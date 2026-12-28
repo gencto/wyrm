@@ -482,6 +482,11 @@ impl Control {
         }
         let embedded = Running::default();
         *self.embedded.lock().unwrap_or_else(|p| p.into_inner()) = embedded.clone();
+        // the router before this one is closed
+        self.busy_ended
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
         let mut lcfg = LinkConfig::new(self.cfg.site.clone(), "admin");
         lcfg.root = Some(format!("wy/{}/sys", self.cfg.site));
         lcfg.admin_keys = self.cfg.admin_keys.clone();
