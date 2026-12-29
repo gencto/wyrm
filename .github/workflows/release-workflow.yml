@@ -183,9 +183,11 @@ jobs:
           ABOVE: ${{ vars.LINKS_INDEX_MIN_SEQUENCE }}
           AFTER: ${{ vars.LINKS_INDEX_AFTER }}
           DROPS: ${{ vars.LINKS_INDEX_DROPS }}
+          # the test key replaces the keys of the binary in the checks of the job `sign`
+          PUBLIC: ${{ vars.WYRMD_RELEASE_PUBLIC }}
         run: |
-          if [ -n "$FIRST$ABOVE$AFTER$DROPS" ]; then
-            echo "the variables LINKS_INDEX_* belong into the environment wyrmd-release only"
+          if [ -n "$FIRST$ABOVE$AFTER$DROPS$PUBLIC" ]; then
+            echo "the variables LINKS_INDEX_* and WYRMD_RELEASE_PUBLIC belong into the environment wyrmd-release only"
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
