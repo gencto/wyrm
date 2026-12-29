@@ -171,7 +171,8 @@ const REFUSED: [(&str, &str); 19] = [
     ("truncate", "links/other/data/pid"),
     ("remove", "links/other/data/pid"),
     ("write", "packages/planted"),
-    ("write", "packages/probe/1.0.0/bin/run"),
+    // not `bin/run`: a file that runs is "busy" for everyone
+    ("write", "packages/probe/1.0.0/wyrm-link.json"),
     ("write", "packages/.wasm/planted"),
     ("write", "links/probe/token"),
     ("write", "/tmp/wyrm-isolation-planted"),
@@ -327,7 +328,7 @@ async fn a_required_level_holds_the_link_not_the_broker() {
     env.stop().await;
 
     // `best_effort`: the same link runs, and the node says `none`
-    let extra = extra.replace("required", "best_effort");
+    let extra = extra.replace(r#"mode: "required""#, r#"mode: "best_effort""#);
     let env = broker(&base, &extra).await;
     state(&env, "probe", "connected").await;
     assert_eq!(isolation(&env, "probe").await.0, Level::None);

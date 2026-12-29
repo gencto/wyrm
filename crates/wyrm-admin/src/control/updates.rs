@@ -459,7 +459,7 @@ fn rights_asked(
             asks.insert(format!("{} on {}", g.perm.name(), g.path));
         }
         asks.extend(net.into_iter().map(|e| format!("network {e}")));
-        let host = super::host_grants::beyond(def, l.host.as_ref());
+        let host = ctl.host_missing(l, def);
         if !host.is_empty() {
             asks.extend(ctl.with_more(l, &host));
         }
@@ -1665,7 +1665,7 @@ impl Admin {
     ) -> Result<bool, RightsError> {
         let (mut granted, mut params_changed) = (false, false);
         for l in links {
-            let host = super::host_grants::beyond(new, l.host.as_ref());
+            let host = self.ctl.host_missing(l, new);
             if !host.is_empty() {
                 let all = l.host.clone().unwrap_or_default().with(&host);
                 // its process starts again for the new version

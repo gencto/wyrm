@@ -1233,10 +1233,10 @@ impl Admin {
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let mut asks = asks_of(&r.def, brings);
-        // what will be enforced: `host` of the backup's definition is not that for a driver
-        // of the build
+        // what will be enforced, never `host` of the backup's definition
         r.def.host = Some(self.host_of_backup(&r, existing.as_ref()));
-        let host = super::host_grants::enforced(&r.def);
+        let package = self.package_of_backup(&r);
+        let host = super::host_grants::enforced(&r.def, package.as_ref());
         // the params are the backup's: its directories are shown by their paths, and none is
         // one that only the broker reads
         ctl.check_roots(&host, &decode_params(&r.def.params))
@@ -1385,31 +1385,22 @@ impl Admin {
         Ok(message)
     }
 
-    /// What the link of the backup `r` reaches on the host: what it had, or what its package
-    /// asks for in a backup from before ADR 0085; with what the link `existing` has.
+    /// What the link of the backup `r` gets of the host: what its package asks for, with what
+    /// the link `existing` has. Not what the backup says it had.
     fn host_of_backup(&self, r: &LinkRestore, existing: Option<&LinkDef>) -> HostGrants {
-        let of_package = |name: &str| match &r.package {
-            Some(p) => crate::official::host_asked(&p.def),
-            None => self
-                .ctl
-                .registry()
-                .packages
-                .get(name)
-                .map(crate::official::host_asked)
-                .unwrap_or_default(),
-        };
-        let had = match (
-            &r.def.host,
-            r.def.driver.strip_prefix(packages::DRIVER_PREFIX),
-        ) {
-            (Some(h), _) => h.clone(),
-            (None, Some(name)) if r.def.mode == Mode::Process => of_package(name),
-            (None, _) => self.ctl.unasked(&r.def.driver, r.def.mode),
-        };
-        match existing.and_then(|o| o.host.as_ref()) {
-            Some(h) => h.with(&had),
-            None => had,
+        let had = existing.map(|o| self.ctl.host_of(o)).unwrap_or_default();
+        match self.package_of_backup(r) {
+            Some(p) => had.with(&crate::official::host_asked(&p)),
+            None => self.ctl.unasked(&r.def.driver, r.def.mode),
         }
+    }
+
+    /// The package that the link of the backup `r` runs on: the backup's or the one here
+    /// ([`Self::backup_package`] refuses two that differ).
+    fn package_of_backup(&self, r: &LinkRestore) -> Option<PackageDef> {
+        let name = r.def.driver.strip_prefix(packages::DRIVER_PREFIX)?;
+        let of_backup = r.package.as_ref().map(|p| p.def.clone());
+        of_backup.or_else(|| self.ctl.registry().packages.get(name).cloned())
     }
 
     /// The definition of the backup `r`, to be link `id` (`existing` when

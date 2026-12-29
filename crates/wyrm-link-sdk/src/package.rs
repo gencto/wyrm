@@ -385,6 +385,18 @@ impl HostGrants {
         }
     }
 
+    /// What both have.
+    pub fn both(&self, other: &HostGrants) -> HostGrants {
+        HostGrants {
+            serial: self.serial && other.serial,
+            listen: self.listen && other.listen,
+            paths_param: self
+                .paths_param
+                .clone()
+                .filter(|p| other.paths_param.as_ref() == Some(p)),
+        }
+    }
+
     /// These and `more`; of two parameters that list directories the one of `more`.
     pub fn with(&self, more: &HostGrants) -> HostGrants {
         HostGrants {

@@ -273,8 +273,7 @@ impl Admin {
         if def.mode != Mode::External && !process_package {
             self.ctl.host.validate(&def.driver, &params)?;
         }
-        self.ctl
-            .check_roots(&super::host_grants::enforced(&def), &params)?;
+        self.ctl.check_roots(&self.ctl.host_of(&def), &params)?;
         let old_params = decode_params(&def.params);
         let drops_key =
             def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();

@@ -990,6 +990,10 @@ impl Registry {
             .links
             .get_mut(id)
             .ok_or_else(|| format!("no link {id}"))?;
+        // for a driver of a build `host` never counted: it is not the package's either
+        if !def.driver.starts_with(crate::packages::DRIVER_PREFIX) {
+            def.host = None;
+        }
         def.driver = format!("{}{package}", crate::packages::DRIVER_PREFIX);
         def.mode = mode;
         token_hash.clone_into(&mut def.token_hash);

@@ -519,6 +519,10 @@ What the code does otherwise than the plan above, and why.
   backup are not written by the person who restores it, so each directory is shown
   by its path, for one link and for a whole broker. The words are computed from
   what the next start will enforce.
+- **`host` of a link's record gives nothing by itself.** A package link has what its
+  record and its package's manifest both name; a driver of the build has the list.
+  The start removes from a record what no version of the package asked for, and a link
+  that moves onto a package starts from nothing. The record may come from a backup.
 - **A person who installs an official package from the repository still confirms**
   what it asks for, as the first row of the table says.
 - **An official package that a file replaces while nobody is there** gives its

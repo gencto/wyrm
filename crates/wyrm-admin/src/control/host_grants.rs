@@ -52,42 +52,58 @@ pub(super) fn words(host: &HostGrants) -> Option<String> {
     (!host.is_empty()).then(|| host.in_words().join("; "))
 }
 
-/// The asks of `p` that a link with `have` lacks.
-pub(super) fn beyond(p: &PackageDef, have: Option<&HostGrants>) -> HostGrants {
-    match have {
-        Some(h) => host_asked(p).beyond(h),
-        None => host_asked(p),
-    }
-}
-
 /// What the process of link `def` reaches on the host beyond its own directory: what its
-/// policy is made of ([`Control::hold`]) and what a person is shown. A package link
-/// has what the registry says; for a driver of the build the list of this broker counts, and
-/// `host` of its definition does not.
-pub(super) fn enforced(def: &LinkDef) -> HostGrants {
-    match def.mode {
-        Mode::Process if def.driver.starts_with(packages::DRIVER_PREFIX) => {
-            def.host.clone().unwrap_or_default()
-        }
-        mode => of_build(&def.driver, mode),
+/// policy is made of ([`Control::hold`]) and what a person is shown. For a package link that
+/// is what the link was given, of what its `package` asks for; for a driver of the build the
+/// list of this broker. So `host` of a definition gives nothing by itself: it may come from
+/// a backup.
+pub(super) fn enforced(def: &LinkDef, package: Option<&PackageDef>) -> HostGrants {
+    match (def.mode, package, &def.host) {
+        (Mode::Process, Some(p), Some(given)) => given.both(&host_asked(p)),
+        _ if def.driver.starts_with(packages::DRIVER_PREFIX) => HostGrants::default(),
+        (mode, ..) => of_build(&def.driver, mode),
     }
 }
 
-/// [`enforced`] of link `def` after the next start of a broker with `drivers`, which decides
-/// what is not decided and moves a link onto the package of a driver it does not have.
-fn at_next_start(def: &LinkDef, drivers: &[&str]) -> HostGrants {
+/// The package of link `def` in `reg`.
+fn package_in<'a>(reg: &'a Registry, def: &LinkDef) -> Option<&'a PackageDef> {
+    let name = def.driver.strip_prefix(packages::DRIVER_PREFIX)?;
+    reg.packages.get(name)
+}
+
+/// What a link of package `p` that `had` this keeps of it: what `p` asks for, and the version
+/// that a rollback goes back to. Nobody was shown the rest: `had` is from a backup, and a
+/// later version could ask for it.
+fn kept(had: &HostGrants, p: &PackageDef) -> HostGrants {
+    let before = p.previous.as_ref().map(|b| host_asked(&b.def));
+    let asked = host_asked(p);
+    // one of the two parameter names is had: `with` alone would drop the older one
+    had.both(&asked)
+        .with(&had.both(&before.unwrap_or_default()))
+}
+
+/// The most that link `def` of the registry `reg` reaches from the next start on of a broker
+/// with `drivers`, with no person asked again: the start decides what is not decided and moves
+/// a link onto the package of a driver it does not have, a rollback brings the version before.
+fn at_next_start(def: &LinkDef, reg: &Registry, drivers: &[&str]) -> HostGrants {
     if def.mode == Mode::External {
         return HostGrants::default();
     }
     if let Some(package) = providers::package_of(drivers, &def.driver) {
-        // at most: a package that is not the project's waits for it
+        // `SetLinkPackage` drops what the definition had; a package that is not the project's
+        // gets less: it waits
         return host_of_package(package);
     }
-    let host = def.host.clone().unwrap_or_else(|| by_name(def));
-    enforced(&LinkDef {
-        host: Some(host),
-        ..def.clone()
-    })
+    let had = def.host.clone().unwrap_or_else(|| by_name(def));
+    match (
+        package_in(reg, def),
+        def.driver.strip_prefix(packages::DRIVER_PREFIX),
+    ) {
+        (Some(p), _) => kept(&had, p),
+        // the start may install it, and then what the link has counts
+        (None, Some(name)) => had.with(&host_of_package(name)),
+        (None, None) => enforced(def, None),
+    }
 }
 
 /// What a link from before ADR 0085 gets, by the name of its package or driver alone.
@@ -136,6 +152,11 @@ impl HostAsk {
 }
 
 impl Control {
+    /// [`enforced`] of the link `def` of this broker.
+    pub(super) fn host_of(&self, def: &LinkDef) -> HostGrants {
+        enforced(def, package_in(&self.registry(), def))
+    }
+
     /// What a link with `host` ([`enforced`]) and `params` reaches on the host that `old`, the
     /// link as it is here, does not, in words: each grant, and each directory by its path.
     /// Someone else wrote the params (a backup): the name of a parameter does not say where
@@ -146,7 +167,7 @@ impl Control {
         params: &[u8],
         old: Option<&LinkDef>,
     ) -> Vec<String> {
-        let had = old.map(enforced).unwrap_or_default();
+        let had = old.map(|o| self.host_of(o)).unwrap_or_default();
         let mut out = host.beyond(&had).in_words();
         let roots = |host: &HostGrants, params: &[u8]| {
             let listed = Control::roots_of(host, &decode_params(params));
@@ -169,7 +190,7 @@ impl Control {
 
     /// The words for link `def` that gets `more`, with the directories this opens.
     pub(super) fn with_more(&self, def: &LinkDef, more: &HostGrants) -> Vec<String> {
-        self.new_reach(&enforced(def).with(more), &def.params, Some(def))
+        self.new_reach(&self.host_of(def).with(more), &def.params, Some(def))
     }
 
     /// What the links of `restored`, a registry that a backup puts in place of this one, reach
@@ -177,11 +198,26 @@ impl Control {
     pub(super) fn new_reach_of(&self, restored: &Registry) -> Vec<String> {
         let (here, drivers) = (self.registry(), self.host.drivers());
         let of_link = |d: &LinkDef| {
-            let host = at_next_start(d, &drivers);
+            let host = at_next_start(d, restored, &drivers);
             let more = self.new_reach(&host, &d.params, here.links.get(&d.id));
             (!more.is_empty()).then(|| format!("link {}: {}", d.id, more.join("; ")))
         };
-        restored.links.values().filter_map(of_link).collect()
+        // its later links get what the list names, unasked: these bytes were not checked here
+        let trusted = |p: &&PackageDef| {
+            let known = here.packages.get(&p.name);
+            p.official && !known.is_some_and(|h| h.official && h.sha256 == p.sha256)
+        };
+        let of_package = |p: &PackageDef| {
+            let what = words(&host_unasked(p))?;
+            Some(format!("package {} counts as official: {what}", p.name))
+        };
+        let packages = restored.packages.values().filter(trusted);
+        restored
+            .links
+            .values()
+            .filter_map(of_link)
+            .chain(packages.filter_map(of_package))
+            .collect()
     }
 
     /// The configured repository is the official one, and it is `entry` that the list of this
@@ -209,9 +245,17 @@ impl Control {
     /// At a start, before anything is installed or moved: a link from before ADR 0085 gets
     /// what the list of official links names for its package or its driver, by the name
     /// alone. It ran without a limit until now, and a serial port must not stop at the update.
+    /// A package link that has more than its package ever asked for (the registry of a
+    /// backup) loses that: a later version could ask for it, and nobody would be shown it.
     pub(super) fn decide_host_grants(&self) {
-        for d in self.registry().links.values().filter(|d| d.host.is_none()) {
-            if let Err(e) = self.set_host(&d.id, None, &by_name(d), "system") {
+        let reg = self.registry();
+        for d in reg.links.values() {
+            let host = match (&d.host, package_in(&reg, d)) {
+                (None, _) => by_name(d),
+                (Some(had), Some(p)) => kept(had, p),
+                (Some(_), None) => continue,
+            };
+            if let Err(e) = self.set_host(&d.id, d.host.as_ref(), &host, "system") {
                 error!(link = %d.id, "host grants: {}", e.message);
             }
         }
@@ -280,16 +324,17 @@ impl Control {
 
     /// What the package of link `def` asks for and the link does not have.
     pub(super) fn waiting_grants(&self, def: &LinkDef) -> HostGrants {
-        def.driver
-            .strip_prefix(packages::DRIVER_PREFIX)
-            .filter(|_| def.mode == Mode::Process)
-            .and_then(|name| {
-                Some(beyond(
-                    self.registry().packages.get(name)?,
-                    def.host.as_ref(),
-                ))
-            })
-            .unwrap_or_default()
+        let reg = self.registry();
+        match package_in(&reg, def) {
+            Some(p) if def.mode == Mode::Process => host_asked(p).beyond(&enforced(def, Some(p))),
+            _ => HostGrants::default(),
+        }
+    }
+
+    /// What the version `new` of the package of link `def` asks for and the link does not
+    /// have with the version it runs on.
+    pub(super) fn host_missing(&self, def: &LinkDef, new: &PackageDef) -> HostGrants {
+        host_asked(new).beyond(&self.host_of(def))
     }
 }
 
@@ -305,7 +350,7 @@ impl Admin {
         let waiting = self.ctl.waiting_grants(&def);
         let got = self.ctl.waiting_words(&def);
         if !waiting.is_empty() {
-            let host = def.host.clone().unwrap_or_default().with(&waiting);
+            let host = self.ctl.host_of(&def).with(&waiting);
             self.ctl.set_host(id, def.host.as_ref(), &host, sub)?;
             self.restart_for_grants(id, sub).await?;
         }
@@ -619,6 +664,12 @@ mod tests {
     fn the_definition_does_not_speak_for_a_driver_of_the_build() {
         let mut d = files("l", "localfs", Mode::Process, "/nowhere/a");
         d.host = Some(HostGrants::default());
+        let ctl = control("host-enforced");
+        let p = package(&ctl, &zip("localfs", "1.0.0", None), false);
+        let mut reg = Registry::default();
+        reg.packages.insert("localfs".into(), p.clone());
+        let enforced = |d: &LinkDef| enforced(d, package_in(&reg, d));
+        let at_next_start = |d: &LinkDef, drivers: &[&str]| at_next_start(d, &reg, drivers);
         assert_eq!(enforced(&d), directories());
         let drivers = ["localfs"];
         assert_eq!(at_next_start(&d, &drivers), directories());
@@ -633,12 +684,92 @@ mod tests {
         assert_eq!(at_next_start(&d, &drivers), HostGrants::default());
         d.host = None;
         assert_eq!(at_next_start(&d, &drivers), directories());
+        // more than the package asks for is not there
+        d.host = Some(HostGrants {
+            serial: true,
+            ..directories()
+        });
+        assert_eq!(enforced(&d), directories());
+    }
+
+    /// The registry of a backup with a link that has more than anyone was asked for: what is
+    /// shown is what is enforced after the start, for a driver that is not here and for a
+    /// package.
+    #[test]
+    fn grants_of_a_foreign_definition_are_not_taken() {
+        let ctl = control("host-foreign");
+        let every = HostGrants {
+            serial: true,
+            listen: true,
+            paths_param: Some("allowed_roots".into()),
+        };
+        let mut moved = files("moved", "mbus", Mode::Embedded, "/nowhere/m");
+        moved.host = Some(every.clone());
+        let mut plain = files("plain", "pkg:acme", Mode::Process, "/nowhere/p");
+        plain.host = Some(every.clone());
+        // `mbus` is the project's, `acme` asks for nothing
+        for (name, official) in [("mbus", true), ("acme", false)] {
+            let p = package(&ctl, &zip(name, "9.0.0", None), official);
+            ctl.apply(Op::PutPackage(p)).unwrap();
+        }
+        let mut restored = registry(vec![moved.clone(), plain.clone()]);
+        restored.packages = ctl.registry().packages.clone();
+        assert_eq!(
+            ctl.new_reach_of(&restored),
+            ["link moved: serial ports of this host"]
+        );
+        let shown = at_next_start(&moved, &restored, &[]);
+        // the start on that registry
+        for d in [moved, plain] {
+            ctl.apply(Op::Install(d)).unwrap();
+        }
+        ctl.provide_packages(Vec::new());
+        let now = |id: &str| ctl.registry().links[id].clone();
+        assert_eq!(now("moved").driver, "pkg:mbus");
+        assert_eq!(now("moved").host.as_ref(), Some(&shown));
+        assert_eq!(ctl.host_of(&now("moved")), shown);
+        assert_eq!(ctl.host_of(&now("plain")), HostGrants::default());
+        // a rollback would bring it back: shown
+        let v1 = package(
+            &ctl,
+            &zip("acme", "8.0.0", Some(&serial_and_listen())),
+            false,
+        );
+        let mut back = restored.clone();
+        back.packages.get_mut("acme").unwrap().previous =
+            Some(Box::new(crate::registry::PreviousDef {
+                def: v1,
+                keep_until: 9,
+                replaced: 1,
+                changes_state: false,
+                points: Vec::new(),
+            }));
+        assert_eq!(
+            at_next_start(&back.links["plain"], &back, &[]),
+            serial_and_listen()
+        );
+        // so does an install of a package that the backup lacks
+        back.packages.remove("acme");
+        assert_eq!(at_next_start(&back.links["plain"], &back, &[]), every);
+        // so is a package that the backup calls the project's
+        back.packages.get_mut("mbus").unwrap().sha256 = "other".into();
+        let shown = ctl.new_reach_of(&back);
+        assert!(
+            shown.contains(&"package mbus counts as official: serial ports of this host".into()),
+            "{shown:?}"
+        );
+        // nor is it kept for a later version, which has to ask
+        assert_eq!(now("plain").host, Some(HostGrants::default()));
+        let new = package(&ctl, &zip("acme", "9.1.0", Some(&every)), false);
+        assert_eq!(ctl.host_missing(&now("plain"), &new), every);
     }
 
     /// A directory that the policy left out was never reached: one below it is new.
     #[test]
     fn what_was_refused_does_not_count_as_reached() {
         let ctl = control("host-refused");
+        let p = package(&ctl, &zip("files", "1.0.0", Some(&directories())), false);
+        ctl.apply(Op::PutPackage(p)).unwrap();
         let above = ctl.cfg.data_dir.parent().unwrap().to_owned();
         let old = files(
             "f",

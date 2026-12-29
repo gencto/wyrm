@@ -129,7 +129,7 @@ impl Control {
     /// What holds the process of `def`, whose program is `program` (its package's directory
     /// or the program file), in the resolved `data_dir`.
     pub(super) fn hold(&self, def: &LinkDef, data_dir: &Path, program: PathBuf) -> Hold {
-        let grants = super::host_grants::enforced(def);
+        let grants = self.host_of(def);
         let ready = Ready {
             isolation: self.cfg.isolation.clone(),
             held: self.held.clone(),
@@ -241,7 +241,7 @@ impl Shown {
                  not limited.",
             )
             .attr("abi", u64::from(s.abi))
-            .attr("grants", list(super::host_grants::enforced(def).in_words()));
+            .attr("grants", list(ctl.host_of(def).in_words()));
         let waiting = ctl.waiting_words(def);
         if !waiting.is_empty() {
             meta = meta.attr("grants_waiting", list(waiting));
