@@ -979,11 +979,22 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, crate::Params)]
     struct Nil {}
 
-    /// A driver whose poll takes its thread for 5 s.
+    /// A driver whose poll keeps its thread until [`Release`] is dropped.
     struct Stuck;
 
-    /// Owners that ran: each opens at once.
-    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    /// A poll of [`Stuck`] has begun.
+    static POLLING: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    static RELEASED: AtomicBool = AtomicBool::new(false);
+
+    /// Ends the polls of [`Stuck`], also when the test fails: the runtime
+    /// waits for its threads.
+    struct Release;
+
+    impl Drop for Release {
+        fn drop(&mut self) {
+            RELEASED.store(true, Ordering::SeqCst);
+        }
+    }
 
     impl Driver for Stuck {
         const NAME: &'static str = "stuck";
@@ -995,7 +1006,6 @@ mod tests {
         type Plan = Vec<PointId>;
 
         async fn open(_: &Nil) -> std::result::Result<(), DriverError> {
-            OPENED.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         async fn ping(_: &mut (), _: &Nil) -> std::result::Result<(), DriverError> {
@@ -1009,7 +1019,10 @@ mod tests {
             _: &Nil,
             _: &Vec<PointId>,
         ) -> Vec<(PointId, std::result::Result<Value, DriverError>)> {
-            std::thread::sleep(Duration::from_secs(5));
+            POLLING.notify_one();
+            while !RELEASED.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             Vec::new()
         }
         async fn write(
@@ -1029,6 +1042,23 @@ mod tests {
         }
     }
 
+    /// Poll `f` up to `polls` times, each time it asks for it, and drop it.
+    /// `true`: it was done.
+    async fn polled(f: impl std::future::Future<Output = ()>, polls: usize) -> bool {
+        let mut f = std::pin::pin!(f);
+        let mut n = 0;
+        std::future::poll_fn(|cx| {
+            let done = f.as_mut().poll(cx).is_ready();
+            n += 1;
+            if done || n >= polls {
+                std::task::Poll::Ready(done)
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .await
+    }
+
     /// Security: a caller that leaves in the middle of a stop, a change of the
     /// plan or a start leaves no task that nobody knows of.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1037,83 +1067,79 @@ mod tests {
         let none = || Value::Map(Map::new());
         let dev = map("points", map("p", none()));
         let tree = map("connections", map("c", map("devices", map("d", dev))));
-        let h = crate::TestHarness::<Framework<Stuck>>::start(Tree(Value::Null)).await;
-        let core = || Core::start(erased::<Stuck>(), Tree(tree.clone()), h.ctx().clone());
-        let soon = Duration::from_millis(200);
-
-        // the owner is in its poll
-        let mut c = core().await.unwrap();
-        tokio::time::sleep(soon).await;
-        assert!(c.joined.0);
-        let left = tokio::time::timeout(soon, c.tear_down("c")).await;
-        assert!(left.is_err() && !c.joined.0);
-        c.stop().await;
-        assert!(!c.joined.0, "a later stop does not know of it");
-
-        // at whatever await of a new plan the caller leaves: told, until one is
-        // whole
-        let mut c = core().await.unwrap();
-        let mut left = 0;
-        loop {
-            let done = {
-                let mut f = Box::pin(c.replan("c"));
-                let mut done = false;
-                for _ in 0..=left {
-                    done = futures_util::poll!(&mut f).is_ready();
-                    if done {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-                done
-            };
-            assert_eq!(c.conns["c"].run.is_some(), done);
-            assert_eq!(c.joined.0, done);
-            if done {
-                break;
-            }
-            left += 1;
-            c.joined = Joined(true);
-            c.bring_up("c").await;
-            assert!(c.joined.0);
-        }
-        assert!(left > 0, "a new plan was left");
-        c.stop().await;
-
-        // and of a start: no owner ran, or it is told. Nobody subscribes, so
-        // nothing is polled and a stop is quick
+        // nobody subscribes, so nothing of this tree is polled
         let mut quiet = map_of(&tree);
         quiet.insert("poll_unsubscribed".into(), Value::Bool(false));
-        let mut c = Core::start(erased::<Stuck>(), Tree(Value::Map(quiet)), h.ctx().clone())
-            .await
-            .unwrap();
+        let h = crate::TestHarness::<Framework<Stuck>>::start(Tree(Value::Null)).await;
+        let core = |tree| Core::start(erased::<Stuck>(), Tree(tree), h.ctx().clone());
+        let mut c = core(Value::Map(quiet)).await.unwrap();
+
+        // a new plan waits for a ticker of the old one that has not ended
+        let run = c.conns.get_mut("c").unwrap().run.as_mut().unwrap();
+        let ticker = tokio::spawn(std::future::pending());
+        let end = ticker.abort_handle();
+        run.tickers.insert(0, ticker);
+        assert!(!polled(c.replan("c"), 1).await);
+        assert!(c.conns["c"].run.is_none() && !c.joined.0);
+        end.abort();
+
+        // and for a publish that still goes by the old one
+        c.joined = Joined(true);
+        c.bring_up("c").await;
+        assert!(c.joined.0);
+        let run = c.conns.get_mut("c").unwrap().run.as_mut().unwrap();
+        let _ = run.tick_stop.send(true);
+        for t in run.tickers.drain(..) {
+            t.await.unwrap();
+        }
+        let view = run.view.clone();
+        let publish = view.read().await;
+        assert!(!polled(c.replan("c"), 1).await);
+        assert!(c.conns["c"].run.is_none() && !c.joined.0);
+        drop(publish);
+
+        // a whole one
+        c.joined = Joined(true);
+        c.bring_up("c").await;
+        c.replan("c").await;
+        assert!(c.conns["c"].run.is_some() && c.joined.0);
+
+        // a start, left at whatever await: no owner was started, or it is
+        // told. An owner has the connection's config as long as it runs. (Today
+        // no await of a start has to wait, so the first poll is a whole one.)
         for polls in 1.. {
             c.tear_down("c").await;
+            let cfg = c.conns["c"].slot.cfg.clone().unwrap();
+            // the tree and this test; an owner that was left ends by itself
+            while Arc::strong_count(&cfg) > 2 {
+                tokio::task::yield_now().await;
+            }
             c.joined = Joined(true);
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let before = OPENED.load(Ordering::SeqCst);
-            let done = {
-                let mut f = Box::pin(c.bring_up("c"));
-                let mut done = false;
-                for _ in 0..polls {
-                    done = futures_util::poll!(&mut f).is_ready();
-                    if done {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-                done
-            };
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let ran = OPENED.load(Ordering::SeqCst) > before;
+            let done = polled(c.bring_up("c"), polls).await;
             let in_tree = c.conns["c"].run.is_some();
-            assert!(in_tree || !ran || !c.joined.0, "after {polls} polls");
+            assert_eq!(in_tree, done);
+            assert!(
+                in_tree || !c.joined.0 || Arc::strong_count(&cfg) == 2,
+                "after {polls} polls"
+            );
             if done {
-                assert!(in_tree && c.joined.0);
+                assert!(c.joined.0);
                 break;
             }
         }
         c.stop().await;
+        assert!(c.joined.0);
+
+        // a stop, while the owner is in a poll that does not return
+        let release = Release;
+        let mut c = core(tree).await.unwrap();
+        POLLING.notified().await;
+        assert!(c.joined.0);
+        assert!(!polled(c.tear_down("c"), 1).await);
+        assert!(!c.joined.0);
+        c.stop().await;
+        assert!(!c.joined.0, "a later stop does not know of it");
+        drop(release);
         h.stop().await;
     }
 }

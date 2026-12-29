@@ -28,6 +28,10 @@ pub const SITE: &str = "test";
 /// Fixed test signing key. Trusted only by harness-started links.
 pub const TEST_KEY_SEED: [u8; 32] = [7; 32];
 
+/// Fixed seed of the read shards: which paths share one is the same in every
+/// run.
+pub(crate) const TEST_SHARD_SEED: [u8; 16] = [7; 16];
+
 /// Zenoh config for an isolated in-process session.
 pub fn isolated_config() -> zenoh::Config {
     let mut c = zenoh::Config::default();
@@ -90,6 +94,7 @@ impl<L: Link> TestHarness<L> {
         lcfg.admin_keys = vec![key.verifying_key()];
         // the tests bring their own stand-in storage when they read values; `tune` turns it on
         lcfg.answer_val = false;
+        lcfg.shard_seed = Some(TEST_SHARD_SEED);
         tune(&mut lcfg);
         let handle = runtime::spawn::<L>(session.clone(), lcfg, cfg)
             .await

@@ -188,7 +188,8 @@ async fn reads_are_rate_limited() {
 }
 
 /// A flood on one key fills that key's shard, not the link-wide budget:
-/// reads of another node still pass.
+/// reads of another node still pass. The harness fixes the seed of the
+/// shards, so that "p" and "" never share one.
 #[tokio::test(flavor = "multi_thread")]
 async fn read_flood_on_one_key_spares_others() {
     let h = TestHarness::<W>::start_with((), |c| c.read_rate_limit = Some((1.0, 100.0))).await;

@@ -95,6 +95,9 @@ pub struct LinkConfig {
     /// link: `(per second, burst)`; `None` = off. Reads carry no verified
     /// identity, so the budget protects the link's CPU, not fairness.
     pub read_rate_limit: Option<(f64, f64)>,
+    /// The seed of the read shards; `None` = random, as every link outside
+    /// the [`TestHarness`](crate::TestHarness) has it.
+    pub(crate) shard_seed: Option<[u8; 16]>,
     /// Private directory owned by the link (created by the host, mode 0700),
     /// see [`LinkCtx::data_dir`](crate::LinkCtx::data_dir). `None` = no
     /// persistent state.
@@ -137,6 +140,7 @@ impl LinkConfig {
             rate_limit: Some((50.0, 100.0)),
             audit: true,
             read_rate_limit: Some((5000.0, 10_000.0)),
+            shard_seed: None,
             data_dir: None,
             grants: Vec::new(),
         }
@@ -453,8 +457,11 @@ pub(crate) async fn spawn_kind(
         shard_limiter: cfg.read_rate_limit.map(|(r, b)| {
             crate::guard::RateLimiter::new(r * SHARD_SHARE, (b * SHARD_SHARE).max(2.0))
         }),
-        shard_seed: wyrm_core::rand::bytes()
-            .map_err(|e| LinkError::internal(format!("read limiter: {e}")))?,
+        shard_seed: match cfg.shard_seed {
+            Some(seed) => seed,
+            None => wyrm_core::rand::bytes()
+                .map_err(|e| LinkError::internal(format!("read limiter: {e}")))?,
+        },
         audit_key: cfg
             .audit
             .then(|| format!("{}/{}/sys/audit/{}", keyspace::ROOT, cfg.site, cfg.link)),
@@ -1920,6 +1927,14 @@ fn bound_args(caller: &Caller, payload: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two paths may share a shard. Under the harness's seed these do not:
+    /// `read_flood_on_one_key_spares_others` (tests/guards.rs) builds on it.
+    #[test]
+    fn the_harness_seed_keeps_the_tested_paths_apart() {
+        let shard = |path| shard_of(&crate::harness::TEST_SHARD_SEED, path);
+        assert_ne!(shard("p"), shard(""));
+    }
 
     #[test]
     fn number_range() {
