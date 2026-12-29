@@ -40,5 +40,6 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 - A link's paths are resolved before they reach it (`proc_spec`): a relative or symlinked path would miss its rule.
 - A path that a person named is looked at only through `isolation::look` (a mount may never answer: 2 s, one thread a path), and from the runtime inside `Control::looks`. `Hold::prepare` has a thread of its own, one a link at a time (`Held::alone`); nothing may wait for it without a limit.
 - The files of something removed leave their place under the store's lock (`Control::apply_and_set_aside`, a rename into `data_dir/.trash`) and are deleted by a detached thread (`Control::empty`); after the state change come the revocation, the audit record and the rebuild, with no `await` before them.
+- Whatever makes a link of an id takes `Control::new_link(id)` before it looks the id up and writes into `links/<id>`, and keeps it until the entry is in the registry; a second one answers `busy`. It is not `claim_link`: a restore holds that one while it installs.
 - What a loop reads of the registry comes from `Control::snapshot` (one `Arc` until the next `apply`), never from `registry()`, which copies all of it.
 - The memory of the broker is not readable for its user (`cli::link_exec::keep_memory_private`, run path only): nothing here may read `/proc/self/environ`.
