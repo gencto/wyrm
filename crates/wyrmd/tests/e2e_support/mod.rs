@@ -153,6 +153,19 @@ impl Env {
         tls_config: &str,
     ) -> Self {
         let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
+        // The packages of these tests are scripts that run the tested `wyrmd` out of the build
+        // directory, which a held link may not (ADR 0085); `e2e_isolation` has a real one.
+        let scripts = [
+            "e2e_packages",
+            "e2e_embedded_apps",
+            "e2e_backups",
+            "e2e_standby",
+            "released",
+        ];
+        let isolation = match scripts.contains(&env!("CARGO_CRATE_NAME")) {
+            true => r#"link_isolation: { mode: "off" },"#,
+            false => "",
+        };
         let text = format!(
             r#"{{
                 site: "{SITE}",
@@ -160,6 +173,7 @@ impl Env {
                 listen: ["tcp/127.0.0.1:{port}", "tls/127.0.0.1:{tls}{tls_config}"],
                 admin_keys: ["{}"],
                 metrics_interval_ms: 200,
+                {isolation}
                 {extra}
             }}"#,
             dir.display(),

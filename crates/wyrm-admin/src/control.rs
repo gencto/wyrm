@@ -16,6 +16,7 @@ use crate::audit::{AuditLog, AuditOp, AuditRecord};
 use crate::journal::Journal;
 use crate::logs::LogLevel;
 use crate::packages;
+use crate::registry::HostGrants;
 use crate::registry::{
     LinkDef, Mode, Op, OptionName, Options, Origin, PackageDef, PackageKind, PeerDef, PeerDir,
     Registry, TokenDef,
@@ -70,7 +71,9 @@ mod busy;
 mod declare;
 mod enrollment;
 mod errors;
+mod host_grants;
 mod install;
+mod isolated;
 mod link_keys;
 mod links;
 mod peers;
@@ -79,12 +82,15 @@ mod quarantine;
 mod running;
 mod runtime;
 mod sys_values;
+mod trash;
 pub use agent::*;
 use audit::*;
 pub(crate) use declare::*;
 use enrollment::*;
 pub use errors::*;
+use host_grants::{HostAsk, PackageSource, Trust};
 use install::*;
+pub use isolated::{check_isolation, Checked};
 use links::*;
 pub use peers::*;
 use profiles::*;
@@ -158,6 +164,8 @@ pub struct ControlConfig {
     pub max_restarts: u32,
     /// Resource limits of every process link.
     pub link_limits: wyrm_link_sdk::limits::Limits,
+    /// What holds every process link to its own files (ADR 0085).
+    pub isolation: crate::isolation::Isolation,
     /// The router config has per-link rules (`upstream_val_hz`): any link
     /// install or removal rebuilds the broker, not only remote ones.
     pub per_link_router_rules: bool,
@@ -258,6 +266,8 @@ pub type FlowConfigKey = Arc<dyn Fn() -> Option<VerifyingKey> + Send + Sync>;
 pub struct Control {
     cfg: ControlConfig,
     store: Mutex<Store<Registry>>,
+    /// The copy of its state that [`Control::snapshot`] gives; taken after `store`.
+    snapshot: Mutex<Option<Arc<Registry>>>,
     /// The audit journal: its writer thread owns the store (`crate::journal`).
     audit: Journal,
     /// Held while `update.json` is read and written and while the journal is
@@ -272,6 +282,8 @@ pub struct Control {
     pki: Pki,
     secrets: crate::secrets::SecretStore,
     supervisor: Arc<Supervisor>,
+    /// How the process links are held, or why one did not start (ADR 0085).
+    held: Arc<isolated::Held>,
     host: Arc<dyn EmbeddedHost>,
     reload: mpsc::UnboundedSender<RebuildAsk>,
     peers: Mutex<PeerConfig>,
@@ -355,6 +367,8 @@ pub struct Control {
     /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
     /// stops, starts, backs up or replaces such a link meanwhile.
     link_ops: Mutex<BTreeSet<String>>,
+    /// The ids that become links now ([`install::NewLink`]).
+    new_links: Mutex<BTreeSet<String>>,
     /// A restore with `mode: replace` is being staged (the broker stops
     /// after it): no package or link is taken meanwhile.
     replacing: std::sync::atomic::AtomicBool,
@@ -512,6 +526,7 @@ impl Control {
         let ctl = Arc::new(Self {
             cfg,
             store: Mutex::new(store),
+            snapshot: Mutex::default(),
             audit: Journal::start(audit, in_trial)?,
             update_file: Mutex::new(()),
             #[cfg(test)]
@@ -519,6 +534,7 @@ impl Control {
             pki,
             secrets,
             supervisor: Supervisor::new(),
+            held: Arc::default(),
             host,
             reload,
             peers: Mutex::new(PeerConfig::default()),
@@ -553,6 +569,7 @@ impl Control {
             embedded: Mutex::default(),
             busy_ended: Default::default(),
             link_ops: Mutex::default(),
+            new_links: Mutex::default(),
             replacing: Default::default(),
             update,
             paused_checks: Mutex::default(),
@@ -569,6 +586,7 @@ impl Control {
         // before any link runs: what a broker that ended in the middle of a
         // restore of a link's data or of a rollback left (ADR 0048 §1.6, §3.5)
         ctl.recover_link_data();
+        ctl.sweep_trash();
         ctl.complete_rollbacks();
         // and what an install that ended before its registry record left
         let orphans = packages::clean_orphans(&ctl.packages_root(), &ctl.registry().packages);
@@ -600,6 +618,15 @@ impl Control {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .state()
+            .clone()
+    }
+
+    /// [`Self::registry`] for what asks again and again: one copy for all until the next
+    /// change ([`Self::apply`]), so two that are the same `Arc` are the same state.
+    pub(crate) fn snapshot(&self) -> Arc<Registry> {
+        let store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = self.snapshot.lock().unwrap_or_else(|p| p.into_inner());
+        last.get_or_insert_with(|| Arc::new(store.state().clone()))
             .clone()
     }
 
@@ -683,16 +710,19 @@ impl Control {
     }
 
     pub(crate) fn apply(&self, op: Op) -> Result<(), StateError> {
+        self.apply_then(op, || {})
+    }
+
+    /// [`Self::apply`] and, when `op` is stored, `then`, before any other change.
+    fn apply_then(&self, op: Op, then: impl FnOnce()) -> Result<(), StateError> {
         #[cfg(test)]
         if self.refuses.load(std::sync::atomic::Ordering::SeqCst) && matches!(op, Op::PutPackage(_))
         {
             return Err(StateError::Rejected("refused by the test".into()));
         }
-        self.store
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .apply(op)
-            .map(|_| ())
+        let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        *self.snapshot.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        store.apply(op).map(|_| then())
     }
 
     /// Remove `path`, the files of something removed, after the state change that
@@ -770,7 +800,13 @@ mod links_actions {
                 let _busy = admin.ctl.busy()?;
                 let a = InstallZip::decode(args)?;
                 let r = admin
-                    .install_package(&a.link.name, a.zip, "zip".into(), sub, a.opts)
+                    .install_package(
+                        &a.link.name,
+                        a.zip,
+                        PackageSource::person("zip"),
+                        sub,
+                        a.opts,
+                    )
                     .await;
                 Ok(Some(outcome(r)))
             }
@@ -780,7 +816,13 @@ mod links_actions {
                 let r = match packages::wrap_component(&a.link.name, &a.wasm) {
                     Ok(zip) => {
                         admin
-                            .install_package(&a.link.name, zip, "wasm".into(), sub, a.opts)
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person("wasm"),
+                                sub,
+                                a.opts,
+                            )
                             .await
                     }
                     Err(e) => Err(e.into()),
@@ -794,7 +836,13 @@ mod links_actions {
                     Ok(zip) => {
                         let source = format!("url {}", wyrm_core::weburl::shown(a.url.trim()));
                         admin
-                            .install_package(&a.link.name, zip, source, sub, a.opts)
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person(source),
+                                sub,
+                                a.opts,
+                            )
                             .await
                     }
                     Err(e) => Err(e.into()),
@@ -812,7 +860,13 @@ mod links_actions {
                         let url = wyrm_core::weburl::shown(url);
                         let source = format!("git {url} {git_ref} {commit}");
                         admin
-                            .install_package(&a.link.name, zip, source, sub, a.opts)
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person(source),
+                                sub,
+                                a.opts,
+                            )
                             .await
                     }
                     Err(e) => Err(e.into()),
@@ -862,7 +916,7 @@ mod link_actions {
             // a link that an operation holds (an update of its package with
             // its check, a rollback, a restore of the link) is that
             // operation's to stop and start (ADR 0048 §1.9): `busy` until it ends
-            "start" | "stop" | "remove" | "update" | "rollback"
+            "start" | "stop" | "remove" | "update" | "rollback" | "accept_grants"
                 if admin.ctl.link_busy(id).is_some() =>
             {
                 Err(admin.ctl.link_busy(id).unwrap_or_else(|| {
@@ -915,6 +969,10 @@ mod link_actions {
                     .grant(id, &a.path, a.level.perm(), sub)
                     .await
                     .map(|_| None)
+            }
+            "accept_grants" => {
+                <()>::decode(args)?;
+                admin.accept_grants(id, sub).await
             }
             "get_log" => admin.link_log(id, GetLog::decode(args)?),
             "rollback" => {

@@ -995,6 +995,7 @@ async fn portable_app_installs_as_wasm() {
     };
     let zip = |version: &str, world: &str| {
         let m = Manifest {
+            host: None,
             state: None,
             reads_state: None,
             name: "echoapp".into(),
@@ -1132,6 +1133,7 @@ fn echo_app_zip_of_world(
     use wyrm_link_sdk::package::{self, Manifest, PackFile};
     let entry = format!("{name}.wasm");
     let m = Manifest {
+        host: None,
         state: None,
         reads_state: None,
         name: name.into(),
@@ -1722,6 +1724,7 @@ async fn one_app_three_modes() {
     match portable_component("wyrm-example-portable") {
         Some(component) => {
             let m = Manifest {
+                host: None,
                 state: None,
                 reads_state: None,
                 name: "portable-echo".into(),

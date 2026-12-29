@@ -175,6 +175,9 @@ pub(super) fn install_detail(
     for g in &def.requester {
         d.push_str(&format!("; requester {} {}", g.path, g.perm.name()));
     }
+    if let Some(h) = super::host_grants::words(&crate::official::host_asked(def)) {
+        d.push_str(&format!("; host {h}"));
+    }
     d
 }
 
@@ -217,6 +220,40 @@ pub(super) fn iso_utc(secs: u64) -> String {
     )
 }
 
+/// An id that becomes a link: until it is dropped nobody else makes a link of it, so the
+/// files in `links/<id>` and the registry are of one install.
+pub(super) struct NewLink<'a> {
+    ctl: &'a Control,
+    id: String,
+}
+
+impl Drop for NewLink<'_> {
+    fn drop(&mut self) {
+        self.ctl.new_links().remove(&self.id);
+    }
+}
+
+impl Control {
+    fn new_links(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        self.new_links.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Take `id` before it is looked up and before a file of it is written; `busy` while
+    /// another install has it. A restore takes it too, inside its [`updates::LinkClaim`].
+    pub(super) fn new_link(&self, id: &str) -> Result<NewLink<'_>, LinkError> {
+        if !self.new_links().insert(id.to_owned()) {
+            return Err(LinkError::new(
+                Status::Busy,
+                format!("link {id} is being installed; try again when it ends"),
+            ));
+        }
+        Ok(NewLink {
+            ctl: self,
+            id: id.to_owned(),
+        })
+    }
+}
+
 impl Admin {
     /// `upstream ▸ add_output` (ADR 0056): `links ▸ install` of a built-in driver,
     /// or `install_repo` of a repository package, whose category's direction is
@@ -240,7 +277,10 @@ impl Admin {
                     return Err(not_output(&driver, category.as_ref().map(OrUnknown::name)));
                 }
                 let params = Value::Map(a.params.unwrap_or_default());
-                self.install_link(a.link.name, driver, a.mode, params, sub)
+                let ask = HostAsk::Person {
+                    accept: a.opts.accept,
+                };
+                self.install_link(a.link.name, driver, a.mode, params, ask, sub)
                     .await
             }
             (None, Some(package)) => {
@@ -275,19 +315,24 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let params = Value::Map(a.params.unwrap_or_default());
-        self.install_link(a.id, a.driver, a.mode, params, sub).await
+        let ask = HostAsk::Person { accept: a.accept };
+        self.install_link(a.id, a.driver, a.mode, params, ask, sub)
+            .await
     }
 
-    /// A new link `id` on `driver`; `mode` left out: what the driver runs as.
+    /// A new link `id` on `driver`; `mode` left out: what the driver runs as. `ask`: what it
+    /// gets of the host.
     pub(super) async fn install_link(
         &self,
         id: String,
         driver: String,
         mode: Option<Mode>,
         params: Value,
+        ask: HostAsk,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
+        let _new = ctl.new_link(&id)?;
         let compiled = ctl.host.drivers().contains(&driver.as_str());
         // a driver this build does not have runs from its package (ADR 0083)
         let driver = match providers::package_of(&ctl.host.drivers(), &driver) {
@@ -362,6 +407,10 @@ impl Admin {
         if ctl.cfg.operators.contains(&id) {
             return Err(LinkError::invalid_parameter("id is an operator CN"));
         }
+        let host = ask.decide(&driver, mode, package.as_ref())?;
+        let (of, new) = (host.clone(), params.clone());
+        ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;
+        ctl.clear_link_dir(&id, sub)?;
         let (token_hash, token) = ctl.new_token_for(&id, mode)?;
         let def = LinkDef {
             id: id.clone(),
@@ -376,12 +425,16 @@ impl Admin {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: Some(host),
         };
         ctl.secrets
             .drop_link(&id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
         ctl.apply(Op::Install(def.clone())).map_err(rejected)?;
         ctl.record(sub, AuditOp::Install, &id, Status::Ok, mode.name());
+        if let Some(h) = def.host.as_ref().filter(|h| !h.is_empty()) {
+            ctl.record_host(&id, h, sub);
+        }
         ctl.ensure_store_key(&id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
         if def.driver == AGENT_DRIVER {
@@ -431,20 +484,25 @@ impl Admin {
         &self,
         link: &str,
         zip: Vec<u8>,
-        source: String,
+        source: PackageSource,
         sub: &str,
         opts: updates::UpdateOpts,
     ) -> Result<String, InstallError> {
         let accept = opts.accept;
+        let PackageSource {
+            text: source,
+            trust,
+        } = source;
         crate::registry::validate_link_id(link)?;
         let root = self.ctl.packages_root();
         let now = now_s();
-        let unpacked = {
+        let mut unpacked = {
             let root = root.clone();
             tokio::task::spawn_blocking(move || packages::unpack(&zip, &root, &source, now))
                 .await
                 .map_err(InstallError::Join)??
         };
+        unpacked.def.official = trust == Trust::Official;
         let def = unpacked.def.clone();
         let app = unpacked.app.clone();
         if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
@@ -476,6 +534,11 @@ impl Admin {
             }
             for g in &def.requester {
                 asks.push(format!("{} on {}", g.perm.name(), g.path));
+            }
+            // the person who made the image chose what its packages reach on the host
+            let host = crate::official::host_asked(&def);
+            if trust != Trust::Image {
+                asks.extend(host.in_words());
             }
             if !asks.is_empty() {
                 return Err(InstallError::Asks {
@@ -543,13 +606,19 @@ impl Admin {
                 // points come from its own Add actions (ADR 0012).
                 PackageKind::Wasm => (Mode::Embedded, params),
             };
-            self.install_link(link.to_owned(), driver, Some(mode), params, sub)
+            // shown above, or the image's
+            let host = crate::official::host_asked(&def);
+            let given = HostAsk::Given(host.clone());
+            self.install_link(link.to_owned(), driver, Some(mode), params, given, sub)
                 .await
                 .map_err(InstallError::Link)?;
             message.push_str(&format!("; link {link} installed"));
             // what the app link may use, shown (ADR 0023)
             if let Some(c) = &app {
                 message.push_str(&format!("; capabilities {}", c.describe()));
+            }
+            if let Some(h) = super::host_grants::words(&host) {
+                message.push_str(&format!("; host: {h}"));
             }
             // the grants the package asks for, shown and audited; one restart for all of them
             let mut changed = false;
@@ -663,7 +732,13 @@ impl Admin {
                 got,
             });
         }
-        let source = format!("repository {}", wyrm_core::weburl::shown(&index));
+        let source = PackageSource {
+            text: format!("repository {}", wyrm_core::weburl::shown(&index)),
+            trust: match self.ctl.is_official(&e) {
+                true => Trust::Official,
+                false => Trust::Person,
+            },
+        };
         self.install_package(link, zip, source, sub, opts).await
     }
 
@@ -679,18 +754,17 @@ impl Admin {
             .get(name)
             .cloned()
             .ok_or_else(|| LinkError::not_found(name.to_owned()))?;
-        self.ctl
-            .apply(Op::RemovePackage(name.to_owned()))
-            .map_err(rejected)?;
-        for path in [
+        let files = [
             self.ctl.packages_root().join(name),
             self.ctl.component_store().join(format!("{name}.wasm")),
-        ] {
-            self.ctl
-                .remove_left(sub, AuditOp::PackageRemove, name, &path);
-        }
+        ];
+        let trash = self
+            .ctl
+            .apply_and_set_aside(Op::RemovePackage(name.to_owned()), files)
+            .map_err(rejected)?;
         self.ctl
             .record(sub, AuditOp::PackageRemove, name, Status::Ok, &def.version);
+        self.ctl.empty(trash, sub, AuditOp::PackageRemove, name);
         self.ctx.remove_node(&format!("packages/{name}")).await?;
         Ok(None)
     }

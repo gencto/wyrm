@@ -1290,6 +1290,55 @@ Rules of thumb:
   at its head; a history that forked (a record the standby never got) is
   moved aside as `state.stale.<n>` and copied again from the active.
 
+### Process links and their files (ADR 0085)
+
+Each process link is held to its own files with Landlock, a part of the Linux
+kernel. `wyrmd check`, the log and `sys/link_isolation` say what the host offers:
+
+| Level | Kernel | What holds |
+|---|---|---|
+| `confined` | ABI 6 or later (Linux 6.12) | files, truncation, other processes, signals |
+| `files` | ABI 3 to 5 (Linux 6.2) | the same without signals and abstract sockets |
+| `partial` | ABI 1 and 2 (Linux 5.13) | reads and writes; a file can still be cut |
+| `none` | no Landlock, or not in `lsm=` | nothing: the link runs as the broker's user |
+
+`sys/links/<id>/isolation` is the level of one link, with its grants and the
+reason of a lower level. The network is not limited.
+
+```json5
+link_isolation: {
+  mode: "best_effort",          // default; "required", "off"
+  extra: { plc: ["/srv/plc"] }, // more directories (read, write) for one link
+},
+```
+
+- `best_effort`: a link runs with what the kernel has.
+- `required`: a link that would run at `partial` or `none` does not start. Its
+  state is `failed`, `sys/not_running` says why, and the broker runs.
+  `wyrmd check` ends with an error.
+- `off`: nothing is refused.
+
+The section is in `wyrmd.json5` only; no action changes it. Restart the broker
+after a change.
+
+A level of `none` on a kernel with Landlock means that a rule opens one of the
+broker's own places. The reason names both: a `data_dir` or `wyrmd.json5` below
+`/usr`, or a directory of `extra` that holds one of them. Move one of the two.
+
+- **Containers.** The container's profile must allow the Landlock calls; the
+  default one of a recent Docker does. Look at `sys/link_isolation`.
+- **DNS.** When the host replaces `/etc/resolv.conf` or `/etc/hosts`, the broker
+  starts the process links again within 30 s, so they read the new file.
+- **A directory of `localfs` that is not there** at the start of the link is
+  left out (`left_out` of the node), and so is one on a mount that does not answer
+  within 2 s. Restart the link when it is there.
+- **No core dumps.** The broker is not dumpable on Linux: another process of its
+  user cannot read its memory, and it leaves no core file. To debug it with
+  `gdb` or `strace`, use root.
+- **Backup.** A restore shows the serial ports, the listener and each directory
+  that the links of the backup reach and the links here do not, and needs
+  *Accept Requested Rights*.
+
 ### A broker that updates itself (ADR 0048 §2)
 
 By default a broker is updated by hand: replace the binary, restart
@@ -1460,8 +1509,10 @@ What it does not stop:
   check proves that a binary is a signed release, not which one.
 - It owns `data_dir`: the keys of the site, the control plane, the
   backups. It needs no binary to change a link or a user.
-- A process link runs under the broker's uid: it is inside the trust
-  boundary until links get a uid of their own. Install packages you trust.
+- A process link runs under the broker's uid. Where the kernel has Landlock
+  it is held to its own files (§ "Process links and their files"); where
+  `sys/link_isolation` is `none` it is inside the trust boundary. Install
+  packages you trust.
 
 #### What `update` does
 
@@ -1638,6 +1689,11 @@ that runs on every host. The next step prints the full list.
 A link that is stopped needs its package for the update, too: it is moved like
 the others, so that it can be started later. Only a stopped link whose driver
 is in nothing does not hold up the update.
+
+A file that a person put there is not taken for the project's by its name. A
+link that needs serial ports, a TCP listener or directories starts without
+them (`grants_waiting` of `sys/links/<id>/isolation` names them). Give them
+with `sys/links/<id> ▸ Accept host grants`, once for each such link.
 
 A standby pair needs the files on **both** hosts: `package-files` is not
 replicated, and each host checks its own update. Put them on the standby first,
@@ -1828,6 +1884,10 @@ access, mirror one release on a host that the broker reaches:
    or over HTTP on the broker host itself (plain HTTP only to loopback).
 6. Set `packages: { repository: "https://<mirror>/index.json" }` and restart
    the broker.
+7. A mirror is not the official index: an install of a link that needs serial
+   ports, a TCP listener or directories asks for *Accept Requested Rights*. A
+   link that the broker brought by itself waits for `sys/links/<id> ▸ Accept
+   host grants` (ADR 0085).
 
 The broker checks every zip against the SHA-256 of the mirror's index, as
 it does for the official one.

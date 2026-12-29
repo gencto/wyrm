@@ -75,6 +75,14 @@ pub(crate) fn check(o: &Official, crates: &[CargoPackage]) -> Vec<String> {
                             pl.manifest.name
                         ));
                     }
+                    let asks = pl.manifest.host.unwrap_or_default();
+                    if asks != l.host {
+                        say(format!(
+                            "host {:?}, the crate asks for {:?}",
+                            l.host.in_words(),
+                            asks.in_words()
+                        ));
+                    }
                 }
                 Ok(_) => say("process form: no binary".into()),
                 Err(e) => say(format!("process form: {e}")),
@@ -255,6 +263,57 @@ mod tests {
         let o = checked(&src).unwrap();
         assert!(o.links.iter().any(|l| l.forms.wasm.is_some()));
         assert!(o.links.iter().any(|l| l.forms.process.is_some()));
+    }
+
+    /// The part of a source file that ships: before its tests.
+    fn shipped(path: &Path) -> String {
+        let text = std::fs::read_to_string(path).unwrap();
+        text.split("#[cfg(test)]").next().unwrap().to_owned()
+    }
+
+    /// The sources of a crate that ship: no simulator, no tests, no tool.
+    fn sources(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if ["sim", "tests", "testkit", "bin"]
+                .iter()
+                .any(|p| name.starts_with(p))
+            {
+                continue;
+            }
+            match path.is_dir() {
+                true => out.extend(sources(&path)),
+                false => out.push(path),
+            }
+        }
+        out
+    }
+
+    /// Every official link that opens a serial port or a TCP listener asks for it, and none
+    /// asks for what it does not use (ADR 0085): without the grant the port is refused.
+    #[test]
+    fn a_link_asks_for_what_it_opens() {
+        let o = load(&root().join(official::PATH)).unwrap();
+        let mut asked = 0;
+        for l in o.links.iter().filter(|l| l.forms.process.is_some()) {
+            let dir = l.krate.strip_prefix("wyrm-link-").unwrap();
+            let files = sources(&root().join("links").join(dir).join("src"));
+            let uses = |what: &str| files.iter().any(|f| shipped(f).contains(what));
+            assert_eq!(
+                uses("tokio_serial"),
+                l.host.serial_ports,
+                "{}: serial",
+                l.id
+            );
+            assert_eq!(uses("TcpListener::bind"), l.host.listen, "{}: listen", l.id);
+            if let Some(p) = &l.host.paths_param {
+                assert!(uses(&format!("\"{p}\"")), "{}: parameter {p}", l.id);
+            }
+            asked += usize::from(!l.host.is_empty());
+        }
+        assert_eq!(asked, 8);
     }
 
     fn krate(name: &str, version: &str, meta: serde_json::Value, cdylib: bool) -> CargoPackage {

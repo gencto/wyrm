@@ -10,7 +10,7 @@
 //! embeds it), so it knows the title and category of its built-in drivers
 //! with no network.
 
-use crate::package::{self, Asset, Manifest, PackageForm, RepoEntry};
+use crate::package::{self, Asset, HostGrants, Manifest, PackageForm, RepoEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -90,6 +90,11 @@ pub enum BuiltFault {
         file: String,
         its_state: u32,
         its_reads: Vec<u32>,
+    },
+    #[error("host grants {have:?}, the manifest says {want:?}")]
+    Grants {
+        have: Vec<String>,
+        want: Vec<String>,
     },
     #[error("host {0} is not official")]
     Host(String),
@@ -229,6 +234,10 @@ pub struct OfficialLink {
     /// component, which cannot ask.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place: bool,
+    /// What its process form needs of the host (ADR 0085), as its manifest names it. The
+    /// list a broker carries is what an official link gets when no person is there to ask.
+    #[serde(default, skip_serializing_if = "HostGrants::is_empty")]
+    pub host: HostGrants,
     pub forms: Forms,
 }
 
@@ -450,6 +459,13 @@ impl Official {
                             want: l.wyrm_link,
                         }));
                     }
+                    let asks = m.host.clone().unwrap_or_default();
+                    if form == PackageForm::Process && asks != l.host {
+                        return Err(bad(BuiltFault::Grants {
+                            have: asks.in_words(),
+                            want: l.host.in_words(),
+                        }));
+                    }
                     // one entry per form: its hosts write and read the same store format
                     let first = &zips[0].manifest;
                     if (m.state(), m.reads_state()) != (first.state(), first.reads_state()) {
@@ -588,6 +604,7 @@ mod tests {
                 None => format!("{name}-{version}.zip"),
             },
             manifest: Manifest {
+                host: None,
                 state: None,
                 reads_state: None,
                 name: name.into(),

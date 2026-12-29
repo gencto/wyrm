@@ -2,6 +2,7 @@
 //! metrics gathered from the router and the host.
 
 use super::*;
+use wyrm_core::named::Named;
 
 wyrm_core::name_enum! {
     /// The states of `sys/links/<id>/state`, in the order of the node's enum values.
@@ -172,6 +173,9 @@ fn option_info(name: OptionName) -> &'static str {
 /// `sys/not_running`: what should run and cannot ([`Control::not_running`]).
 pub(super) const NOT_RUNNING: &str = "not_running";
 
+/// `sys/link_isolation`: what this host offers to hold process links to their own files.
+const LINK_ISOLATION: &str = "link_isolation";
+
 /// The DSA-style values of `sys`: broker info, traffic rates, options.
 pub(super) async fn declare_sys_values(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
     for key in SysInfo::ALL {
@@ -190,11 +194,17 @@ pub(super) async fn declare_sys_values(ctx: &LinkCtx, ctl: &Control) -> wyrm_lin
         NOT_RUNNING,
         NodeMeta::leaf(TypeCode::String).attr(
             "description",
-            "Links and apps (scheduler, dql, alarm) that should run and cannot, as their package \
-             or their driver is not here: one a line, with what to do. Empty: none.",
+            "Links and apps (scheduler, dql, alarm) that should run and cannot (their package or \
+             driver is not here, a process is not started): one a line, with why. Empty: none.",
         ),
     )
     .await?;
+    ctx.declare_node(LINK_ISOLATION, isolated::host_node(&ctl.cfg.isolation))
+        .await?;
+    let level = ctl.cfg.isolation.level().index();
+    let level = Value::UInt(level as u64);
+    ctx.update(LINK_ISOLATION, level, Quality::Good, now_us())
+        .await?;
     for key in SysStatus::ALL {
         let mut m = NodeMeta::number().attr("description", key.about());
         if let Some(unit) = key.unit() {

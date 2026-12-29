@@ -77,7 +77,8 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                 told = Some(faults.clone());
             }
         }
-        for def in ctl.registry().links.values() {
+        let reg = ctl.snapshot();
+        for def in reg.links.values() {
             let up = connected.contains(&def.id);
             let state = match def.mode {
                 Mode::Embedded if up => LinkState::Connected,
@@ -87,7 +88,7 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                 Mode::External if up => LinkState::Connected,
                 Mode::External => LinkState::Stopped,
                 Mode::Process => match ctl.supervisor.state(&def.id) {
-                    None if ctl.registry().stopped.contains(&def.id) => LinkState::Stopped,
+                    None if reg.stopped.contains(&def.id) => LinkState::Stopped,
                     None if faults.contains_key(&def.id) => LinkState::Failed,
                     None => LinkState::Installed,
                     Some(ProcState::Running(_)) if up => LinkState::Connected,
@@ -265,6 +266,10 @@ impl Admin {
         if def.mode != Mode::External && !process_package {
             self.ctl.host.validate(&def.driver, &params)?;
         }
+        let (host, new) = (self.ctl.host_of(&def), params.clone());
+        self.ctl
+            .looks(move |ctl| ctl.check_roots(&host, &new))
+            .await??;
         let old_params = decode_params(&def.params);
         let drops_key =
             def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();
@@ -449,7 +454,7 @@ impl Admin {
         if self.unlink(id, sub).await? {
             self.ctl.schedule_reload(Rebuild::Links, id);
         }
-        Ok(())
+        self.clean_link(id).await
     }
 
     /// DSA `clearConns`: forget the runtime-installed external links that
@@ -484,17 +489,32 @@ impl Admin {
             })
             .map(|d| d.id.clone())
             .collect();
-        let mut reload = false;
+        let (mut reload, mut failed) = (false, None);
+        let mut unlinked = Vec::new();
         for id in &gone {
-            reload |= self.unlink(id, sub).await?;
+            match self.unlink(id, sub).await {
+                Ok(r) => reload |= r,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+            unlinked.push(id);
         }
         if reload {
             self.ctl.schedule_reload(Rebuild::Links, "clear_conns");
         }
+        for id in unlinked {
+            self.clean_link(id).await?;
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
         Ok((!gone.is_empty()).then(|| Value::Array(gone.into_iter().map(Value::Str).collect())))
     }
 
-    /// Remove a runtime-installed link; `true` if the ACL must be rebuilt.
+    /// Remove a runtime-installed link with its rights; `true` if the ACL must be rebuilt.
+    /// The caller asks for that, and then for [`Self::clean_link`].
     async fn unlink(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<bool> {
         let def = self.def(id)?;
         if def.origin == Origin::Config {
@@ -509,28 +529,35 @@ impl Admin {
             .secrets
             .drop_link(id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
-        self.ctl
-            .apply(Op::Remove(id.to_owned()))
+        let points = crate::restore_point::dir_of_link(&self.ctl.restore_root(), id);
+        let trash = self
+            .ctl
+            .apply_and_set_aside(
+                Op::Remove(id.to_owned()),
+                self.ctl.link_dir(id).into_iter().chain(points),
+            )
             .map_err(rejected)?;
-        if let Ok(dir) = self.ctl.link_dir(id) {
-            self.ctl.remove_left(sub, AuditOp::Remove, id, &dir);
-        }
-        if let Some(dir) = crate::restore_point::dir_of_link(&self.ctl.restore_root(), id) {
-            self.ctl.remove_left(sub, AuditOp::Remove, id, &dir);
-        }
-        self.ctx.remove_node(&format!("links/{id}")).await?;
-        updates::publish_count(&self.ctx, &self.ctl).await;
+        // from here to the end nothing waits: a caller that goes away skips nothing
+        self.revoke_link_grants(id, sub);
+        self.ctl.record(sub, AuditOp::Remove, id, Status::Ok, "");
+        self.ctl.empty(trash, sub, AuditOp::Remove, id);
         self.ctl.supervisor.forget_log(id);
+        self.ctl.held.forget(id);
         if let Some(lc) = crate::logs::global() {
             let _ = lc.set_link_level(id, None);
         }
-        self.ctl.record(sub, AuditOp::Remove, id, Status::Ok, "");
-        self.revoke_link_grants(id, sub);
         Ok(
             def.mode.is_remote()
                 || def.driver == AGENT_DRIVER
                 || self.ctl.cfg.per_link_router_rules,
         )
+    }
+
+    /// What a removed link leaves in the tree.
+    async fn clean_link(&self, id: &str) -> wyrm_link_sdk::Result<()> {
+        let node = self.ctx.remove_node(&format!("links/{id}")).await;
+        updates::publish_count(&self.ctx, &self.ctl).await;
+        node
     }
 
     /// When a link goes (Deauthorize, Remove): revoke every gateway grant
@@ -745,10 +772,10 @@ fn hello_keys(keys: &[wyrm_link_sdk::LimitedKey]) -> (Vec<Value>, Vec<Value>, Ve
 /// What starts and stops a link. It holds nothing of the responder, so its work runs in a task
 /// of its own ([`to_the_end`]).
 #[derive(Clone)]
-struct Lifecycle {
-    ctl: Arc<Control>,
-    embedded: Running,
-    ctx: LinkCtx,
+pub(super) struct Lifecycle {
+    pub(super) ctl: Arc<Control>,
+    pub(super) embedded: Running,
+    pub(super) ctx: LinkCtx,
 }
 
 impl Lifecycle {
@@ -769,11 +796,7 @@ impl Lifecycle {
         match def.mode {
             Mode::Embedded => self.embedded.start(&self.ctl, &self.ctx, &def).await?,
             Mode::Process => {
-                let spec = self
-                    .ctl
-                    .proc_spec_off(&def)
-                    .await
-                    .ok_or_else(|| LinkError::not_supported("no tls listener"))?;
+                let spec = self.ctl.proc_spec_off(&def).await?;
                 self.ctl.supervisor.start(spec);
             }
             Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
@@ -782,14 +805,14 @@ impl Lifecycle {
         Ok(())
     }
 
-    async fn resume(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+    pub(super) async fn resume(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
         if self.ctl.registry().stopped.contains(id) {
             return Ok(());
         }
         self.start(id, sub).await
     }
 
-    async fn stop(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+    pub(super) async fn stop(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
         let def = self.def(id)?;
         match def.mode {
             Mode::Embedded => self.embedded.stop(id).await,

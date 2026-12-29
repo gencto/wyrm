@@ -23,6 +23,15 @@ pub(super) struct Install {
     pub mode: Option<Mode>,
     #[param(display = "Params")]
     pub params: Option<BTreeMap<String, Value>>,
+    /// The caller has seen what the package of the driver asks of this host (ADR 0085).
+    #[param(
+        display = "Accept requested rights",
+        desc = "What the package of the driver needs of this host (serial ports, a TCP \
+                listener, directories): an install without this shows it and installs \
+                nothing. An official package needs no answer",
+        absent = false
+    )]
+    pub accept: bool,
 }
 
 /// The id of the link an "Install Link ▸" action makes.

@@ -19,6 +19,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "serial_ports": true, "listen": true },
       "forms": {
         "builtin": "modbus",
         "process": "modbus"
@@ -33,6 +34,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "listen": true },
       "forms": {
         "builtin": "opcua",
         "process": "opcua"
@@ -75,6 +77,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "serial_ports": true, "listen": true },
       "forms": {
         "builtin": "dnp3",
         "process": "dnp3"
@@ -89,6 +92,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "serial_ports": true, "listen": true },
       "forms": {
         "builtin": "iec104",
         "process": "iec104"
@@ -103,6 +107,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "serial_ports": true, "listen": true },
       "forms": {
         "builtin": "dlms",
         "process": "dlms"
@@ -117,6 +122,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "serial_ports": true },
       "forms": {
         "builtin": "mbus",
         "process": "mbus"
@@ -145,6 +151,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "serial_ports": true },
       "forms": {
         "builtin": "wmbus",
         "process": "wmbus"
@@ -313,6 +320,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "host": { "paths_param": "allowed_roots" },
       "forms": {
         "builtin": "localfs",
         "process": "localfs"

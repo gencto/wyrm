@@ -318,6 +318,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }
     }
 
@@ -420,6 +421,58 @@ mod tests {
         b.until("nothing starts", |b| b.at.embedded.ids().is_empty())
             .await;
         assert_eq!(b.up(), 0);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    fn install(
+        admin: &Admin,
+    ) -> impl std::future::Future<Output = wyrm_link_sdk::Result<Option<Value>>> + '_ {
+        admin.install_link(
+            "far".into(),
+            "device".into(),
+            Some(Mode::External),
+            Value::Map(Default::default()),
+            HostAsk::Person { accept: false },
+            "t",
+        )
+    }
+
+    /// Two installs of one id at the same time: one is `busy`, and the token of the other is
+    /// the one that its file and the registry have. A later one leaves the link's files.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_install_of_an_id_at_a_time() {
+        let b = attached("install-twice", Vec::new()).await;
+        let admin = b.admin();
+        let mut first = std::pin::pin!(install(&admin));
+        let waits =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(first.as_mut().poll(cx).is_pending()));
+        assert!(waits.await, "the first install is under way");
+        assert_eq!(install(&admin).await.unwrap_err().status, Status::Busy);
+        // an Authorize of the same id, too
+        assert_eq!(
+            b.ctl.new_link("far").err().map(|e| e.status),
+            Some(Status::Busy)
+        );
+        let Some(Value::Map(reply)) = first.await.unwrap() else {
+            panic!("no reply")
+        };
+        let dir = b.ctl.link_dir("far").unwrap();
+        let token = std::fs::read_to_string(dir.join("token")).unwrap();
+        assert_eq!(reply["token"], Value::Str(token.clone()));
+        let hash = b.ctl.registry().links["far"].token_hash.clone();
+        assert!(secret::verify_token(token.as_bytes(), &hash));
+
+        // it exists: refused, and nothing of it moves
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data/kept"), b"x").unwrap();
+        let e = install(&admin).await.unwrap_err();
+        assert!(e.message.contains("exists"), "{}", e.message);
+        let e = b.ctl.clear_link_dir("far", "t").unwrap_err();
+        assert!(e.message.contains("exists"), "{}", e.message);
+        assert_eq!(std::fs::read(dir.join("data/kept")).unwrap(), b"x");
+        assert_eq!(std::fs::read_to_string(dir.join("token")).unwrap(), token);
+        assert!(b.ctl.new_link("far").is_ok(), "given back");
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

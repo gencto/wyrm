@@ -49,6 +49,8 @@ name = "iec104"
 description = "IEC 60870-5-104 and IEC 60870-5-101 stations (interrogation, spontaneous data, commands, register book) and WYRM as an IEC 104 controlled station, with IEC 62351-3 TLS and redundancy"
 bin = "wyrm-link-iec104"
 features = ["process"]
+# what it needs of the host beyond its own directory (ADR 0085)
+host = { serial_ports = true, listen = true }
 
 [lints]
 workspace = true

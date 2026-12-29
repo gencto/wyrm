@@ -43,7 +43,10 @@ fn control_config(
         // and the gateway for its users (`user:<name>`)
         subject: wyrm_link_sdk::Subject::users(),
     }));
+    let isolation = crate::isolation::of_host(cfg, &link_exe);
+    crate::isolation::say(&isolation);
     Ok(ControlConfig {
+        isolation,
         site: cfg.site.clone(),
         data_dir: cfg.data_dir.clone(),
         admin_keys: cfg.admin_keys()?,

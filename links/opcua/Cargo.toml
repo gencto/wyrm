@@ -60,6 +60,8 @@ name = "opcua"
 description = "OPC UA client (batched reads or subscriptions, writes with the server's data type, browse) and OPC UA server of the tree"
 bin = "wyrm-link-opcua"
 features = ["process"]
+# what it needs of the host beyond its own directory (ADR 0085)
+host = { listen = true }
 
 [lints]
 workspace = true

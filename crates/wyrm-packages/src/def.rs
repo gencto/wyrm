@@ -1,6 +1,6 @@
 //! An installed package as the registry keeps it.
 
-use crate::link::{LinkGrant, Mode};
+use crate::link::{HostGrants, LinkGrant, Mode};
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,18 @@ pub struct PackageDef {
     #[cbor(default)]
     #[serde(default)]
     pub last_update: Option<UpdateReport>,
+    /// What its manifest asks of the host (`host`, ADR 0085); `None`: it names nothing. Read
+    /// it with [`crate::official::host_asked`].
+    #[n(13)]
+    #[cbor(default)]
+    #[serde(default)]
+    pub host: Option<HostGrants>,
+    /// It came from the project itself: the official index, or a file beside the broker's
+    /// binary. Set by the install, never by the package or its name.
+    #[n(14)]
+    #[cbor(default)]
+    #[serde(default)]
+    pub official: bool,
 }
 
 impl PackageDef {

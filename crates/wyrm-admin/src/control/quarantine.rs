@@ -166,6 +166,7 @@ pub(super) async fn admit(
         display,
         granted,
     } = how;
+    let _new = ctl.new_link(cn)?;
     let reg = ctl.registry();
     if reg.links.contains_key(cn) {
         return Err(LinkError::invalid_parameter(format!("link {cn} exists")));
@@ -177,6 +178,7 @@ pub(super) async fn admit(
     }
     crate::secrets::lint_params(&params, "params")
         .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+    // `links/<cn>` may be there: the certificate that `cn` came with was issued into it
     let (token_hash, token) = ctl.new_token_for(cn, Mode::External)?;
     let queued = reg.quarantine.contains_key(cn);
     if queued {
@@ -195,6 +197,7 @@ pub(super) async fn admit(
         granted,
         log_level: None,
         grants: Vec::new(),
+        host: None,
     };
     ctl.secrets
         .drop_link(cn)
@@ -453,24 +456,25 @@ impl Admin {
         }
         let def = self.def(id)?;
         let seen = now_s();
-        self.ctl
-            .apply(Op::Deauthorize {
-                id: id.to_owned(),
-                seen,
-            })
+        let op = Op::Deauthorize {
+            id: id.to_owned(),
+            seen,
+        };
+        let trash = self
+            .ctl
+            .apply_and_set_aside(op, self.ctl.link_dir(id))
             .map_err(rejected)?;
+        // its rights go first: no failure below keeps them
+        self.revoke_link_grants(&def.id, sub);
+        self.ctl.schedule_reload(Rebuild::Links, id);
+        self.ctl
+            .record(sub, AuditOp::Deauthorize, id, Status::Ok, "");
+        self.ctl.empty(trash, sub, AuditOp::Deauthorize, id);
         self.ctl
             .secrets
             .drop_link(id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
-        if let Ok(dir) = self.ctl.link_dir(id) {
-            self.ctl.remove_left(sub, AuditOp::Deauthorize, id, &dir);
-        }
         self.ctx.remove_node(&format!("links/{id}")).await?;
-        self.ctl
-            .record(sub, AuditOp::Deauthorize, id, Status::Ok, "");
-        self.revoke_link_grants(&def.id, sub);
-        self.ctl.schedule_reload(Rebuild::Links, id);
         Ok(None)
     }
 

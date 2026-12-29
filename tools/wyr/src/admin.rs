@@ -20,6 +20,10 @@ pub enum AdminCmd {
         mode: Option<String>,
         #[arg(long = "param")]
         params: Vec<String>,
+        /// Accept what the package of the driver asks of the host (serial ports, a TCP
+        /// listener, directories): without this it is shown and nothing is installed.
+        #[arg(long)]
+        accept: bool,
     },
     /// Start a link.
     Start { site: String, id: String },
@@ -177,6 +181,7 @@ pub async fn run(c: &WyrmClient, cmd: AdminCmd) -> Result<(), Error> {
             driver,
             mode,
             params,
+            accept,
         } => {
             let mut p = BTreeMap::new();
             for kv in &params {
@@ -190,6 +195,9 @@ pub async fn run(c: &WyrmClient, cmd: AdminCmd) -> Result<(), Error> {
                 args.insert("mode".to_owned(), Value::Str(m));
             }
             args.insert("params".to_owned(), Value::Map(p));
+            if accept {
+                args.insert("accept".to_owned(), Value::Bool(true));
+            }
             invoke(c, &sys(&site, "links"), "install", args).await
         }
         AdminCmd::Start { site, id } => {

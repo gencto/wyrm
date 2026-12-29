@@ -4,12 +4,13 @@
 //! per built-in driver and per repository package this host can install,
 //! with its title, summary, category, version and form.
 
+use crate::def::{PackageDef, PackageKind};
 use crate::packages::{platform, RepoEntry};
 use std::collections::BTreeMap;
 use wyrm_core::named::OrUnknown;
 use wyrm_core::Value;
 use wyrm_link_sdk::official::{self, Category, Direction, Official};
-use wyrm_link_sdk::package::PackageForm;
+use wyrm_link_sdk::package::{HostGrants, PackageForm};
 
 /// `links/official.json` as this broker was built.
 pub const EMBEDDED: &str = include_str!("../../../links/official.json");
@@ -41,6 +42,42 @@ pub fn repository_url(configured: Option<&str>) -> Option<String> {
 /// `url` (already resolved) is the official index of the embedded manifest.
 pub fn is_official_index(url: Option<&str>) -> bool {
     url == Some(embedded().index_url().as_str())
+}
+
+/// What the process form of the official link with built-in driver `driver` needs of the host
+/// (ADR 0085).
+pub fn host_of_driver(driver: &str) -> HostGrants {
+    embedded()
+        .by_driver(driver)
+        .map(|l| l.host.clone())
+        .unwrap_or_default()
+}
+
+/// The same for the official process package `name`.
+pub fn host_of_package(name: &str) -> HostGrants {
+    match embedded().by_package(name) {
+        Some((l, PackageForm::Process)) => l.host.clone(),
+        Some((_, PackageForm::Wasm)) | None => HostGrants::default(),
+    }
+}
+
+/// What package `p` asks of the host. One that names nothing and has an official name asks
+/// what the official link of that name needs: those released before ADR 0085 do.
+pub fn host_asked(p: &PackageDef) -> HostGrants {
+    match (p.kind, &p.host) {
+        (PackageKind::Wasm, _) => HostGrants::default(),
+        (PackageKind::Process, Some(h)) => h.clone(),
+        (PackageKind::Process, None) => host_of_package(&p.name),
+    }
+}
+
+/// What a link of `p` gets of that with no person to ask: what this broker's list names, and
+/// nothing for a package that did not come from the project.
+pub fn host_unasked(p: &PackageDef) -> HostGrants {
+    match (p.kind, p.official) {
+        (PackageKind::Process, true) => host_of_package(&p.name),
+        (PackageKind::Process, false) | (PackageKind::Wasm, _) => HostGrants::default(),
+    }
 }
 
 fn row(fields: [(&str, Value); 10]) -> Value {
@@ -251,7 +288,18 @@ mod tests {
     fn the_embedded_manifest_is_valid() {
         let o = embedded();
         assert!(!o.links.is_empty());
+        // A broker up to 0.4.3 refuses a package that names `host`, so one that does needs a
+        // newer broker. This build may still call itself 0.4.3, and no link may ask for a
+        // version that does not exist: the change of the version changes these too.
+        let newer = official::version_at_least(env!("CARGO_PKG_VERSION"), "0.4.4");
         for l in &o.links {
+            assert!(
+                !newer || l.host.is_empty() || official::version_at_least(&l.min_broker, "0.4.4"),
+                "{}: min_broker {}: 0.4.3 refuses its `host`; raise it to the first version \
+                 after that",
+                l.id,
+                l.min_broker
+            );
             assert_eq!(l.wyrm_link, wyrm_link_sdk::LINK_PROTOCOL, "{}", l.id);
             assert!(
                 official::version_at_least(env!("CARGO_PKG_VERSION"), &l.min_broker),

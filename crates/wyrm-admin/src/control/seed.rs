@@ -312,7 +312,10 @@ impl Admin {
                         accept: e.accept,
                         ..UpdateOpts::default()
                     };
-                    let source = format!("seed:{}", e.file);
+                    let source = super::PackageSource {
+                        text: format!("seed:{}", e.file),
+                        trust: super::Trust::Image,
+                    };
                     match self
                         .install_package(id, zip, source, SEED_SUBJECT, opts)
                         .await

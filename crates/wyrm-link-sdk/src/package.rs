@@ -53,6 +53,10 @@ pub enum PackageError {
     World,
     #[error("capabilities: only an app component has them, world is \"{0}\"")]
     CapabilitiesWorld(PackageWorld),
+    #[error("host: only a process package has it")]
+    HostKind,
+    #[error("host.paths_param: the name of a parameter, 1 to 64 of [A-Za-z0-9_]")]
+    HostParam,
     #[error("state: an integer from 1")]
     State,
     #[error("reads_state: 1 to {} integers from 1", MAX_READS_STATE)]
@@ -173,6 +177,9 @@ pub struct Manifest {
     /// then takes a restore point whatever the caller says. See [`Manifest::reads_state`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads_state: Option<Vec<u32>>,
+    /// `process`: what the link needs of the host beyond its own directory (ADR 0085).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostGrants>,
 }
 
 /// The store format of a package that names none (ADR 0048).
@@ -339,6 +346,85 @@ impl Capabilities {
     }
 }
 
+/// What a process link reaches on the host beyond its own directory (ADR 0085). A grant is a
+/// class, not a port or a device: those are added later, inside the link's own tree.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, minicbor::Encode, minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostGrants {
+    /// `/dev`: the serial ports the broker's user may open.
+    #[n(0)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serial_ports: bool,
+    /// Binding a TCP port, any.
+    #[n(1)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listen: bool,
+    /// The parameter of the link that lists directories it reads and writes, one absolute
+    /// path per line.
+    #[n(2)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths_param: Option<String>,
+}
+
+impl HostGrants {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What of these `have` lacks.
+    pub fn beyond(&self, have: &HostGrants) -> HostGrants {
+        HostGrants {
+            serial_ports: self.serial_ports && !have.serial_ports,
+            listen: self.listen && !have.listen,
+            paths_param: self
+                .paths_param
+                .clone()
+                .filter(|p| have.paths_param.as_ref() != Some(p)),
+        }
+    }
+
+    /// What both have.
+    pub fn both(&self, other: &HostGrants) -> HostGrants {
+        HostGrants {
+            serial_ports: self.serial_ports && other.serial_ports,
+            listen: self.listen && other.listen,
+            paths_param: self
+                .paths_param
+                .clone()
+                .filter(|p| other.paths_param.as_ref() == Some(p)),
+        }
+    }
+
+    /// These and `more`; of two parameters that list directories the one of `more`.
+    pub fn with(&self, more: &HostGrants) -> HostGrants {
+        HostGrants {
+            serial_ports: self.serial_ports || more.serial_ports,
+            listen: self.listen || more.listen,
+            paths_param: more
+                .paths_param
+                .clone()
+                .or_else(|| self.paths_param.clone()),
+        }
+    }
+
+    /// Each grant in words, for the person who gives it and for the audit journal.
+    pub fn in_words(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.serial_ports {
+            out.push("serial ports of this host".to_owned());
+        }
+        if self.listen {
+            out.push("binding a TCP port".to_owned());
+        }
+        if let Some(p) = &self.paths_param {
+            out.push(format!("reading and writing the directories in {p}"));
+        }
+        out
+    }
+}
+
 /// A requested grant: `{"path": "wy/{site}/downstream/mock", "level": "read"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -389,6 +475,14 @@ impl Manifest {
             }
             c.check()?;
         }
+        if let Some(h) = &self.host {
+            if self.kind != PackageForm::Process {
+                return Err(PackageError::HostKind);
+            }
+            if h.paths_param.as_deref().is_some_and(|p| !valid_param(p)) {
+                return Err(PackageError::HostParam);
+            }
+        }
         if self.state == Some(0) {
             return Err(PackageError::State);
         }
@@ -415,6 +509,11 @@ pub fn valid_name(name: &str) -> Result<(), NameError> {
         return Err(NameError::Dot(name.to_owned()));
     }
     Ok(())
+}
+
+/// The name of a link parameter: 1–64 of `a–z A–Z 0–9 _`.
+fn valid_param(p: &str) -> bool {
+    (1..=64).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// 1–32 of `A–Z a–z 0–9 . _ - +`, not starting with `.`.
@@ -695,6 +794,7 @@ mod tests {
 
     fn process(name: &str) -> Manifest {
         Manifest {
+            host: None,
             state: None,
             reads_state: None,
             name: name.into(),
@@ -716,6 +816,7 @@ mod tests {
 
     fn app(caps: Capabilities) -> Manifest {
         Manifest {
+            host: None,
             state: None,
             reads_state: None,
             name: "acme".into(),
