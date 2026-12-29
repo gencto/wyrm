@@ -47,6 +47,9 @@ wyrm-link-guest = { workspace = true, optional = true }
 [dev-dependencies]
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# `mockdev` as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wit-component.workspace = true
 
 [[bin]]
 name = "wyrm-link-mockdev"

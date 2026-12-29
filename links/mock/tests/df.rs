@@ -1,4 +1,6 @@
-//! Driver framework (ADR 0004) behaviour, through the `mockdev` driver.
+//! Driver framework (ADR 0004) behaviour, through the `mockdev` driver. Every test runs with the
+//! driver compiled in and with the driver as a WebAssembly component (ADR 0086), from one body.
+//! The component is built here; its tests skip when the target wasm32-unknown-unknown is missing.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,9 +16,76 @@ use std::time::Duration;
 use wyrm_core::{Perm, Quality, Status, Value};
 use wyrm_link_mock::df::MockDev;
 use wyrm_link_sdk::driver::{Framework, Tree};
-use wyrm_link_sdk::TestHarness;
+use wyrm_link_sdk::{Link, TestHarness};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
 
-type H = TestHarness<Framework<MockDev>>;
+#[path = "component/mod.rs"]
+mod component;
+
+/// The driver in one of its forms.
+trait Form {
+    type L: Link;
+    /// The params of a link with this tree; `None`: the form cannot run here.
+    fn config(tree: Tree) -> Option<<Self::L as Link>::Config>;
+}
+
+type H<F> = TestHarness<<F as Form>::L>;
+
+/// The driver compiled in.
+struct Native;
+
+impl Form for Native {
+    type L = Framework<MockDev>;
+    fn config(tree: Tree) -> Option<Tree> {
+        Some(tree)
+    }
+}
+
+/// The driver as a component.
+struct Component;
+
+impl Form for Component {
+    type L = DriverLink;
+    fn config(tree: Tree) -> Option<DriverConfig> {
+        component::package().map(|p| DriverConfig {
+            component: p.into(),
+            memory_mb: 16,
+            call_ms: 2000,
+            tree,
+        })
+    }
+}
+
+/// Each test in both forms.
+macro_rules! both_forms {
+    ($($(#[$doc:meta])* $test:ident;)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+            async fn $test() {
+                if super::component::package().is_none() {
+                    eprintln!(
+                        "SKIP {}: target wasm32-unknown-unknown is not installed \
+                         (rustup target add wasm32-unknown-unknown)",
+                        stringify!($test)
+                    );
+                    return;
+                }
+                super::$test::<super::Component>().await;
+            })*
+        }
+    };
+}
+
+async fn start<F: Form>(tree: Tree) -> H<F> {
+    H::<F>::start(F::config(tree).expect("the form runs here")).await
+}
 
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
@@ -86,7 +155,7 @@ fn standard() -> Value {
 }
 
 /// The `status` enum leaf as a state name (`connected`, `failed`, …).
-fn state(h: &H, base: &str) -> Option<String> {
+fn state<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/status"))?.v {
         Value::UInt(i) => wyrm_link_sdk::driver::NodeState::NAMES
             .get(i as usize)
@@ -110,16 +179,20 @@ fn status(a: &wyrm_core::Attachment) -> Option<Status> {
     }
 }
 
-async fn act(h: &H, path: &str, action: &str, args: Value) -> wyrm_core::Attachment {
+async fn act<L: Link>(
+    h: &TestHarness<L>,
+    path: &str,
+    action: &str,
+    args: Value,
+) -> wyrm_core::Attachment {
     h.invoke(path, action, args, Some(h.ptok(Perm::Config)))
         .await
         .remove(0)
         .att
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn tree_states_and_values() {
-    let h = H::start(tree(standard(), true)).await;
+async fn tree_states_and_values<F: Form>() {
+    let h = start::<F>(tree(standard(), true)).await;
     let (_, top) = h.list("c1").await;
     assert_eq!(top.len(), 2, "status + d1");
     wait("connected", || {
@@ -151,9 +224,8 @@ async fn tree_states_and_values() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn polls_only_while_subscribed() {
-    let h = H::start(tree(standard(), false)).await;
+async fn polls_only_while_subscribed<F: Form>() {
+    let h = start::<F>(tree(standard(), false)).await;
     wait("device connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -175,9 +247,8 @@ async fn polls_only_while_subscribed() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn connection_down_cascades() {
-    let h = H::start(tree(
+async fn connection_down_cascades<F: Form>() {
+    let h = start::<F>(tree(
         conn(
             &[("down", Value::Bool(true))],
             map(&[("d1", dev(&[], map(&[])))]),
@@ -196,9 +267,8 @@ async fn connection_down_cascades() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn quality_ladder_on_silent_device() {
-    let h = H::start(tree(standard(), true)).await;
+async fn quality_ladder_on_silent_device<F: Form>() {
+    let h = start::<F>(tree(standard(), true)).await;
     wait("good value", || {
         h.ctx()
             .last("c1/d1/w")
@@ -233,9 +303,8 @@ async fn quality_ladder_on_silent_device() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn writes_read_back_without_optimism() {
-    let h = H::start(tree(standard(), true)).await;
+async fn writes_read_back_without_optimism<F: Form>() {
+    let h = start::<F>(tree(standard(), true)).await;
     wait("w polled", || h.ctx().last("c1/d1/w").is_some()).await;
     let att = h.set("c1/d1/w", 42.0, Some(h.ptok(Perm::Write))).await;
     assert_eq!(status(&att), Some(Status::Ok));
@@ -252,9 +321,8 @@ async fn writes_read_back_without_optimism() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn rejected_edit_changes_nothing() {
-    let h = H::start(tree(standard(), true)).await;
+async fn rejected_edit_changes_nothing<F: Form>() {
+    let h = start::<F>(tree(standard(), true)).await;
     wait("connected", || {
         state(&h, "c1").as_deref() == Some("connected")
     })
@@ -289,8 +357,7 @@ async fn rejected_edit_changes_nothing() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn invalid_config_keeps_the_node() {
+async fn invalid_config_keeps_the_node<F: Form>() {
     let t = tree(
         conn(
             &[],
@@ -304,7 +371,7 @@ async fn invalid_config_keeps_the_node() {
         ),
         true,
     );
-    let h = H::start(t).await;
+    let h = start::<F>(t).await;
     wait("bad device failed", || {
         state(&h, "c1/bad").as_deref() == Some("failed")
     })
@@ -330,8 +397,7 @@ async fn invalid_config_keeps_the_node() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn slow_device_does_not_pile_up() {
+async fn slow_device_does_not_pile_up<F: Form>() {
     let t = tree(
         conn(
             &[("latency_ms", Value::UInt(300))],
@@ -348,7 +414,7 @@ async fn slow_device_does_not_pile_up() {
         ),
         true,
     );
-    let h = H::start(t).await;
+    let h = start::<F>(t).await;
     tokio::time::sleep(Duration::from_millis(1300)).await;
     let n = h
         .ctx()
@@ -362,9 +428,8 @@ async fn slow_device_does_not_pile_up() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn add_and_remove() {
-    let h = H::start(tree(conn(&[], map(&[])), true)).await;
+async fn add_and_remove<F: Form>() {
+    let h = start::<F>(tree(conn(&[], map(&[])), true)).await;
     let mut a = BTreeMap::new();
     a.insert("name".to_owned(), Value::from("d2"));
     assert_eq!(
@@ -404,9 +469,9 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 }
 
 /// A harness with a `data_dir` and a store key, as `wyrmd` gives every link.
-async fn start_stored(tree: Tree, dir: &std::path::Path, key: [u8; 32]) -> H {
+async fn start_stored<F: Form>(tree: Tree, dir: &std::path::Path, key: [u8; 32]) -> H<F> {
     let dir = dir.to_owned();
-    H::start_with(tree, move |lc| {
+    H::<F>::start_with(F::config(tree).expect("the form runs here"), move |lc| {
         lc.data_dir = Some(dir);
         lc.secrets.insert(
             wyrm_link_sdk::driver::persist::STORE_KEY,
@@ -419,12 +484,11 @@ async fn start_stored(tree: Tree, dir: &std::path::Path, key: [u8; 32]) -> H {
 /// Runtime edits survive a restart, sealed in `data_dir`; secrets never
 /// show; an empty secret on `edit` keeps the stored one only while the
 /// destination stays; new bootstrap params replace the stored tree.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn runtime_edits_and_secrets_are_kept() {
-    let dir = temp_dir("persist");
+async fn runtime_edits_and_secrets_are_kept<F: Form>() {
+    let dir = temp_dir(&format!("persist-{}", <F::L as Link>::NAME));
     let key = [7u8; 32];
     let boot = || tree(standard(), true);
-    let h = start_stored(boot(), &dir, key).await;
+    let h = start_stored::<F>(boot(), &dir, key).await;
     let a = act(
         &h,
         "",
@@ -449,7 +513,7 @@ async fn runtime_edits_and_secrets_are_kept() {
     assert!(!raw.windows(10).any(|w| w == b"need_token"));
 
     // Restart, same bootstrap: c2 is back and connects with its token.
-    let h = start_stored(boot(), &dir, key).await;
+    let h = start_stored::<F>(boot(), &dir, key).await;
     wait("c2 back", || {
         state(&h, "c2").as_deref() == Some("connected")
     })
@@ -502,13 +566,13 @@ async fn runtime_edits_and_secrets_are_kept() {
     h.stop().await;
 
     // A wrong store key: the stored tree does not open; bootstrap is used.
-    let h = start_stored(boot(), &dir, [8u8; 32]).await;
+    let h = start_stored::<F>(boot(), &dir, [8u8; 32]).await;
     wait("c1 up", || state(&h, "c1").as_deref() == Some("connected")).await;
     assert!(state(&h, "c2").is_none(), "sealed with another key");
     h.stop().await;
 
     // New bootstrap params win over the stored tree.
-    let h = start_stored(tree(standard(), false), &dir, key).await;
+    let h = start_stored::<F>(tree(standard(), false), &dir, key).await;
     wait("c1 up", || state(&h, "c1").as_deref() == Some("connected")).await;
     assert!(
         state(&h, "c2").is_none(),
@@ -521,10 +585,9 @@ async fn runtime_edits_and_secrets_are_kept() {
 /// The DSA shape of a connection: `status` enum leaf, an `error` leaf only
 /// while there is an error, `stop` or `start` (whichever applies), actions
 /// with names for people and menu groups.
-#[tokio::test(flavor = "multi_thread")]
-async fn dsa_node_shape() {
+async fn dsa_node_shape<F: Form>() {
     use wyrm_core::meta::{GROUP_EDIT, GROUP_NEW};
-    let h = H::start(tree(standard(), true)).await;
+    let h = start::<F>(tree(standard(), true)).await;
     wait("connected", || {
         state(&h, "c1").as_deref() == Some("connected")
     })
@@ -605,9 +668,8 @@ async fn dsa_node_shape() {
 /// Folders are opt-in (`Driver::FOLDERS`, ruling 10): `mockdev` has none, so
 /// its devices declare no `add_folder`, an invoke of it is refused, and the
 /// export has no `folders` key.
-#[tokio::test(flavor = "multi_thread")]
-async fn driver_without_folders_has_no_add_folder() {
-    let h = H::start(tree(standard(), true)).await;
+async fn driver_without_folders_has_no_add_folder<F: Form>() {
+    let h = start::<F>(tree(standard(), true)).await;
     let (_, meta) = h.meta("c1/d1").await;
     let actions = meta.expect("c1/d1").actions.unwrap_or_default();
     assert!(actions.contains_key("add_point"));
@@ -629,9 +691,8 @@ async fn driver_without_folders_has_no_add_folder() {
 /// Copy, export and import (ruling 11) come with every driver: on
 /// `mockdev` (no folders) a device copies and exports, a connection
 /// imports it, and a device has no `import` (it would take folders).
-#[tokio::test(flavor = "multi_thread")]
-async fn branches_without_folders() {
-    let h = H::start(tree(standard(), true)).await;
+async fn branches_without_folders<F: Form>() {
+    let h = start::<F>(tree(standard(), true)).await;
     let (_, meta) = h.meta("c1/d1").await;
     let actions = meta.expect("c1/d1").actions.unwrap_or_default();
     assert!(actions.contains_key("copy") && actions.contains_key("export"));
@@ -671,4 +732,20 @@ async fn branches_without_folders() {
     let a = act(&h, "c1/d1", "import", map(&[("json", json)])).await;
     assert_ne!(status(&a), Some(Status::Ok));
     h.stop().await;
+}
+
+both_forms! {
+    tree_states_and_values;
+    polls_only_while_subscribed;
+    connection_down_cascades;
+    quality_ladder_on_silent_device;
+    writes_read_back_without_optimism;
+    rejected_edit_changes_nothing;
+    invalid_config_keeps_the_node;
+    slow_device_does_not_pile_up;
+    add_and_remove;
+    runtime_edits_and_secrets_are_kept;
+    dsa_node_shape;
+    driver_without_folders_has_no_add_folder;
+    branches_without_folders;
 }

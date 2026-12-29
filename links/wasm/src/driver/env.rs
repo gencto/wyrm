@@ -149,22 +149,19 @@ fn at_most<T>(what: &str, v: &[T], n: usize) -> Result<()> {
     }
 }
 
-wyrm_core::name_enum! {
-    /// The fields of a node of the tree that are the framework's: no param has such a name.
-    enum Structural as "structural field" without codec {
-        Kind => "kind",
-        Name => "name",
-        Display => "display",
-        Enabled => "enabled",
-        Devices => "devices",
-        Points => "points",
-        Folders => "folders",
+/// The fields of a node of the tree that are the framework's: no param of the level has such a
+/// name. `kind` is one only where a level has several.
+fn structural(tier: Tier) -> &'static [&'static str] {
+    match tier {
+        Tier::Conn => &["name", "display", "enabled", "devices"],
+        Tier::Dev => &["name", "display", "enabled", "points", "folders"],
+        Tier::Point => &["name", "display"],
     }
 }
 
-fn param(names: &Names, p: wire::ParamDef) -> Result<ParamSpec> {
+fn param(names: &Names, tier: Tier, many: bool, p: wire::ParamDef) -> Result<ParamSpec> {
     segment("param", &p.name)?;
-    if Structural::from_name(&p.name).is_some() {
+    if structural(tier).contains(&p.name.as_str()) || (many && p.name == "kind") {
         return Err(refuse(format!("param {:?}: a field of the tree", p.name)));
     }
     at_most("choices", &p.enum_values, MAX_CHOICES)?;
@@ -190,7 +187,8 @@ fn param(names: &Names, p: wire::ParamDef) -> Result<ParamSpec> {
     Ok(spec)
 }
 
-fn kinds(names: &Names, level: &str, all: Vec<wire::KindDef>) -> Result<Vec<Kind>> {
+fn kinds(names: &Names, tier: Tier, all: Vec<wire::KindDef>) -> Result<Vec<Kind>> {
+    let level = tier.name();
     at_most(level, &all, MAX_KINDS)?;
     let many = all.len() > 1;
     if all.is_empty() {
@@ -209,7 +207,7 @@ fn kinds(names: &Names, level: &str, all: Vec<wire::KindDef>) -> Result<Vec<Kind
         let schema = k
             .params
             .into_iter()
-            .map(|p| param(names, p))
+            .map(|p| param(names, tier, many, p))
             .collect::<Result<Vec<_>>>()?;
         let mut seen = HashSet::new();
         if let Some(p) = schema.iter().find(|p| !seen.insert(p.name)) {
@@ -254,9 +252,9 @@ impl Table {
             folders: d.folders,
             stale_while_waiting: d.stale_while_waiting,
             stale_misses: d.stale_misses.max(1),
-            conn: kinds(names, "connection", d.conn)?,
-            dev: kinds(names, "device", d.dev)?,
-            point: kinds(names, "point", d.point)?,
+            conn: kinds(names, Tier::Conn, d.conn)?,
+            dev: kinds(names, Tier::Dev, d.dev)?,
+            point: kinds(names, Tier::Point, d.point)?,
             actions: d
                 .actions
                 .into_iter()
