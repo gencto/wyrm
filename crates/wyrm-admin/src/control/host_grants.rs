@@ -1,0 +1,454 @@
+//! What a process link reaches on the host beyond its own directory (ADR 0085 §4): who
+//! decided it. A grant belongs to a link and is kept with it ([`LinkDef::host`]).
+//!
+//! * A person installs: the package's asks are shown, and given with `accept`.
+//! * No person is there (a link that moves onto its package, one of `wyrmd.json5`): what the
+//!   list of official links of this broker names, for a package that came from the project
+//!   ([`PackageDef::official`]), never for one that only has the name. The rest waits:
+//!   `accept_grants` on the link gives it.
+//! * A link from before: once, by the name of its package or driver.
+
+use super::*;
+use crate::official::{host_asked, host_of_driver, host_of_package, host_unasked};
+use crate::registry::HostGrants;
+
+/// Where the bytes of a package come from.
+pub(super) struct PackageSource {
+    /// `zip`, `url <url>`, … ([`PackageDef::source`]).
+    pub text: String,
+    pub trust: Trust,
+}
+
+/// Who answers for what a package asks of the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trust {
+    /// The person who installs it, each time.
+    Person,
+    /// The project: the official index names these bytes.
+    Official,
+    /// The person who made the image this broker started from.
+    Image,
+}
+
+impl PackageSource {
+    pub fn person(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            trust: Trust::Person,
+        }
+    }
+}
+
+/// What a new link gets of the host.
+pub(super) enum HostAsk {
+    /// A person installs it on what is here, with `accept` or without: asked again.
+    Person { accept: bool },
+    /// Shown and accepted before.
+    Given(HostGrants),
+}
+
+/// The words for a refused install or an audit record, `None` for nothing.
+pub(super) fn words(host: &HostGrants) -> Option<String> {
+    (!host.is_empty()).then(|| host.in_words().join("; "))
+}
+
+/// The asks of `p` that a link with `have` lacks.
+pub(super) fn beyond(p: &PackageDef, have: Option<&HostGrants>) -> HostGrants {
+    match have {
+        Some(h) => host_asked(p).beyond(h),
+        None => host_asked(p),
+    }
+}
+
+/// What a link on `driver` without a package gets as a process: a driver of the build is the
+/// project's.
+fn of_build(driver: &str, mode: Mode) -> HostGrants {
+    match mode {
+        Mode::Process => host_of_driver(driver),
+        Mode::Embedded | Mode::External => HostGrants::default(),
+    }
+}
+
+impl HostAsk {
+    /// What a link on `driver` gets, `package` its package when it has one; the refusal lists
+    /// what was not accepted.
+    pub fn decide(
+        self,
+        driver: &str,
+        mode: Mode,
+        package: Option<&PackageDef>,
+    ) -> Result<HostGrants, LinkError> {
+        match (self, package) {
+            (HostAsk::Given(h), _) => Ok(h),
+            (HostAsk::Person { .. }, None) => Ok(of_build(driver, mode)),
+            (HostAsk::Person { accept }, Some(p)) => {
+                let asked = host_asked(p);
+                match words(&asked.beyond(&host_unasked(p))) {
+                    Some(what) if !accept => Err(LinkError::invalid_parameter(format!(
+                        "package {} asks for: {what}. Nothing is installed: read it, then \
+                         install again with Accept Requested Rights",
+                        p.name
+                    ))),
+                    _ => Ok(asked),
+                }
+            }
+        }
+    }
+}
+
+impl Control {
+    /// The configured repository is the official one, and it is `entry` that the list of this
+    /// broker names (ADR 0043 §5).
+    pub(super) fn is_official(&self, entry: &packages::RepoEntry) -> bool {
+        crate::official::is_official_index(self.cfg.repository.as_deref())
+            && crate::official::embedded()
+                .by_package(&entry.name)
+                .is_some_and(|(l, _)| l.version == entry.version)
+    }
+
+    /// What a link on `driver` gets with no person to ask.
+    pub(super) fn unasked(&self, driver: &str, mode: Mode) -> HostGrants {
+        match driver.strip_prefix(packages::DRIVER_PREFIX) {
+            Some(name) => self
+                .registry()
+                .packages
+                .get(name)
+                .map(host_unasked)
+                .unwrap_or_default(),
+            None => of_build(driver, mode),
+        }
+    }
+
+    /// At a start, before anything is installed or moved: a link from before ADR 0085 gets
+    /// what the list of official links names for its package or its driver, by the name
+    /// alone. It ran without a limit until now, and a serial port must not stop at the update.
+    pub(super) fn decide_host_grants(&self) {
+        for d in self.registry().links.values().filter(|d| d.host.is_none()) {
+            let host = match d.driver.strip_prefix(packages::DRIVER_PREFIX) {
+                Some(name) if d.mode == Mode::Process => host_of_package(name),
+                Some(_) => HostGrants::default(),
+                None => of_build(&d.driver, d.mode),
+            };
+            if let Err(e) = self.set_host(&d.id, None, &host, "system") {
+                error!(link = %d.id, "host grants: {}", e.message);
+            }
+        }
+    }
+
+    /// The process links of package `p` with what they get of it unasked, after a file
+    /// replaced its version.
+    pub(super) fn give_unasked(&self, p: &PackageDef) {
+        let driver = format!("{}{}", packages::DRIVER_PREFIX, p.name);
+        for d in self.registry().links.values() {
+            if d.driver != driver || d.mode != Mode::Process {
+                continue;
+            }
+            let have = d.host.clone().unwrap_or_default();
+            let host = have.with(&host_unasked(p));
+            if let Err(e) = self.set_host(&d.id, d.host.as_ref(), &host, "system") {
+                error!(link = %d.id, "host grants: {}", e.message);
+            }
+        }
+    }
+
+    /// Link `id`, which has `before`, has `host` from now on; audited when that is more or
+    /// less. `true`: it changed.
+    pub(super) fn set_host(
+        &self,
+        id: &str,
+        before: Option<&HostGrants>,
+        host: &HostGrants,
+        sub: &str,
+    ) -> Result<bool, LinkError> {
+        if before == Some(host) {
+            return Ok(false);
+        }
+        self.apply(Op::SetHostGrants {
+            id: id.to_owned(),
+            host: host.clone(),
+        })
+        .map_err(rejected)?;
+        let changed = before.cloned().unwrap_or_default() != *host;
+        if changed {
+            self.record_host(id, host, sub);
+        }
+        Ok(changed)
+    }
+
+    /// The audit record of what link `id` has of the host now.
+    pub(super) fn record_host(&self, id: &str, host: &HostGrants, sub: &str) {
+        let has = words(host).unwrap_or_else(|| "none".into());
+        self.record(
+            sub,
+            AuditOp::LinkGrant,
+            id,
+            Status::Ok,
+            &format!("host: {has}"),
+        );
+    }
+
+    /// What the package of link `def` asks for and the link does not have.
+    pub(super) fn waiting_grants(&self, def: &LinkDef) -> HostGrants {
+        def.driver
+            .strip_prefix(packages::DRIVER_PREFIX)
+            .filter(|_| def.mode == Mode::Process)
+            .and_then(|name| {
+                Some(beyond(
+                    self.registry().packages.get(name)?,
+                    def.host.as_ref(),
+                ))
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl Admin {
+    /// `links/<id> ▸ accept_grants`: the link gets what its package asks of the host and
+    /// waits for, and starts again with it. Replies what it got, in words.
+    pub(super) async fn accept_grants(
+        &self,
+        id: &str,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let def = self.def(id)?;
+        let waiting = self.ctl.waiting_grants(&def);
+        if !waiting.is_empty() {
+            let host = def.host.clone().unwrap_or_default().with(&waiting);
+            self.ctl.set_host(id, def.host.as_ref(), &host, sub)?;
+            self.restart_for_grants(id, sub).await?;
+        }
+        let got = waiting.in_words().into_iter().map(Value::Str).collect();
+        Ok(Some(Value::Array(got)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::control_tweaked;
+    use super::*;
+    use crate::packages::testkit::zip_of;
+
+    fn serial_and_listen() -> HostGrants {
+        HostGrants {
+            serial: true,
+            listen: true,
+            paths_param: None,
+        }
+    }
+
+    /// The zip of a process package, with `host` in its manifest or without.
+    fn zip(name: &str, version: &str, host: Option<&HostGrants>) -> Vec<u8> {
+        let mut m = serde_json::json!({
+            "name": name, "version": version, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+            "kind": "process", "entries": { packages::platform(): "bin/run" },
+        });
+        if let Some(h) = host {
+            m["host"] = serde_json::to_value(h).unwrap();
+        }
+        zip_of(&[
+            (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+            ("bin/run", version.as_bytes(), 0o755),
+        ])
+        .unwrap()
+    }
+
+    fn package(ctl: &Control, zip: &[u8], official: bool) -> PackageDef {
+        let root = ctl.packages_root();
+        let mut def = packages::unpack(zip, &root, "zip", 1).unwrap().def.clone();
+        def.official = official;
+        def
+    }
+
+    fn link(id: &str, driver: &str, mode: Mode) -> LinkDef {
+        LinkDef {
+            id: id.into(),
+            driver: driver.into(),
+            mode,
+            params: encode_params(&Value::Map(Default::default())).unwrap(),
+            token_hash: if mode.is_remote() { "h" } else { "" }.into(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+            host: None,
+        }
+    }
+
+    fn control(name: &str) -> Arc<Control> {
+        control_tweaked(name, |c| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+            // no package files beside the binary: the test's directory
+            c.link_exe = c.data_dir.join("bin/wyrmd");
+        })
+    }
+
+    fn host(ctl: &Control, id: &str) -> Option<HostGrants> {
+        ctl.registry().links[id].host.clone()
+    }
+
+    /// A registry of the version before: a serial link of an official package keeps its port,
+    /// a package of someone else gets nothing, and it is decided once.
+    #[test]
+    fn links_from_before_are_decided_once_by_name() {
+        let ctl = control("host-before");
+        for (name, asks) in [("modbus", None), ("acme", Some(serial_and_listen()))] {
+            let p = package(&ctl, &zip(name, "0.4.3", asks.as_ref()), false);
+            ctl.apply(Op::PutPackage(p)).unwrap();
+        }
+        for (id, driver, mode) in [
+            ("rtu", "pkg:modbus", Mode::Process),
+            ("own", "modbus", Mode::Process),
+            ("acme", "pkg:acme", Mode::Process),
+            ("inside", "modbus", Mode::Embedded),
+            ("far", "modbus", Mode::External),
+        ] {
+            ctl.apply(Op::Install(link(id, driver, mode))).unwrap();
+        }
+        ctl.decide_host_grants();
+        assert_eq!(host(&ctl, "rtu"), Some(serial_and_listen()));
+        assert_eq!(host(&ctl, "own"), Some(serial_and_listen()));
+        for id in ["acme", "inside", "far"] {
+            assert_eq!(host(&ctl, id), Some(HostGrants::default()), "{id}");
+        }
+        // what the package asks for and nobody gave waits
+        let waits = |id: &str| ctl.waiting_grants(&ctl.registry().links[id]);
+        assert_eq!(waits("acme"), serial_and_listen());
+        assert!(waits("rtu").is_empty() && waits("inside").is_empty());
+        // once: a later start does not give back what is not there
+        ctl.apply(Op::SetHostGrants {
+            id: "rtu".into(),
+            host: HostGrants::default(),
+        })
+        .unwrap();
+        ctl.decide_host_grants();
+        assert_eq!(host(&ctl, "rtu"), Some(HostGrants::default()));
+    }
+
+    /// A stored link that moves onto its package: the package beside the binary or fetched
+    /// from the official index gives what the list says; a file a person put there waits.
+    #[test]
+    fn a_moved_link_gets_what_the_project_vouches_for() {
+        let zip = zip("modbus", "9.0.0", None);
+        let sha = wyrm_core::hex::sha256_hex(&zip);
+        for (case, dir, mark, given) in [
+            ("beside", "bin", None, true),
+            (
+                "fetched",
+                providers::PACKAGE_FILES,
+                Some(sha.as_str()),
+                true,
+            ),
+            ("by-hand", providers::PACKAGE_FILES, None, false),
+            // the mark of other bytes
+            ("swapped", providers::PACKAGE_FILES, Some("00"), false),
+        ] {
+            let ctl = control(&format!("host-{case}"));
+            let dir = ctl.cfg.data_dir.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("modbus-9.0.0.zip");
+            std::fs::write(&file, &zip).unwrap();
+            if let Some(m) = mark {
+                std::fs::write(file.with_added_extension("official"), m).unwrap();
+            }
+            ctl.apply(Op::Install(link("plc", "modbus", Mode::Embedded)))
+                .unwrap();
+            ctl.provide_packages(Vec::new());
+            let def = ctl.registry().links["plc"].clone();
+            assert_eq!(def.driver, "pkg:modbus", "{case}");
+            assert_eq!(ctl.registry().packages["modbus"].official, given, "{case}");
+            let (has, waits) = match given {
+                true => (serial_and_listen(), HostGrants::default()),
+                false => (HostGrants::default(), serial_and_listen()),
+            };
+            assert_eq!(def.host, Some(has), "{case}");
+            assert_eq!(ctl.waiting_grants(&def), waits, "{case}");
+            assert_eq!(
+                std::fs::exists(file.with_added_extension("official")).unwrap(),
+                false,
+                "{case}: the mark goes with the file"
+            );
+        }
+    }
+
+    /// A newer version of an official package from a file, while nobody is there: its links
+    /// get what this broker's list names, not what the package says beyond it.
+    #[test]
+    fn a_file_that_asks_for_more_than_the_list_waits() {
+        let ctl = control("host-more");
+        let asks = HostGrants {
+            serial: true,
+            listen: true,
+            paths_param: Some("dirs".into()),
+        };
+        let bin = ctl.cfg.data_dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("modbus.zip"), zip("modbus", "9.0.0", Some(&asks))).unwrap();
+        ctl.apply(Op::Install(link("plc", "modbus", Mode::Embedded)))
+            .unwrap();
+        ctl.provide_packages(Vec::new());
+        let def = ctl.registry().links["plc"].clone();
+        assert_eq!(def.host, Some(serial_and_listen()));
+        assert_eq!(
+            ctl.waiting_grants(&def).in_words(),
+            ["reading and writing the directories in dirs"]
+        );
+    }
+
+    /// `install {driver}` on a package that is here: a package that is only called `modbus`
+    /// asks, the project's does not, and nothing beyond the list is given unseen.
+    #[test]
+    fn a_name_alone_gives_nothing() {
+        let ctl = control("host-name");
+        let named = package(&ctl, &zip("modbus", "1.0.0", None), false);
+        let official = package(&ctl, &zip("modbus", "1.0.0", None), true);
+        let asks = HostGrants {
+            paths_param: Some("dirs".into()),
+            ..serial_and_listen()
+        };
+        let more = package(&ctl, &zip("modbus", "1.0.0", Some(&asks)), true);
+        let plain = package(&ctl, &zip("acme", "1.0.0", None), false);
+        let decide = |p: &PackageDef, accept| {
+            HostAsk::Person { accept }
+                .decide("pkg:x", Mode::Process, Some(p))
+                .map_err(|e| e.message)
+        };
+        let refused = decide(&named, false).unwrap_err();
+        assert!(
+            refused.contains("serial ports of this host; binding a TCP port"),
+            "{refused}"
+        );
+        assert_eq!(decide(&named, true), Ok(serial_and_listen()));
+        assert_eq!(decide(&official, false), Ok(serial_and_listen()));
+        let refused = decide(&more, false).unwrap_err();
+        assert!(refused.contains("dirs") && !refused.contains("serial"));
+        assert_eq!(decide(&more, true), Ok(asks));
+        assert_eq!(decide(&plain, false), Ok(HostGrants::default()));
+        // a driver of the build is the project's
+        let own = |mode| {
+            HostAsk::Person { accept: false }
+                .decide("modbus", mode, None)
+                .map_err(|e| e.message)
+        };
+        assert_eq!(own(Mode::Process), Ok(serial_and_listen()));
+        assert_eq!(own(Mode::Embedded), Ok(HostGrants::default()));
+    }
+
+    /// A link of `wyrmd.json5` on an official package has the grants at its first start.
+    #[test]
+    fn a_configured_link_gets_the_list() {
+        let ctl = control("host-config");
+        let l = ConfigLink {
+            id: "c".into(),
+            driver: "pkg:modbus".into(),
+            mode: Mode::Process,
+            params: Value::Map(Default::default()),
+        };
+        let p = package(&ctl, &zip("modbus", "1.0.0", None), true);
+        ctl.apply(Op::PutPackage(p)).unwrap();
+        ctl.bootstrap(&[l]).unwrap();
+        assert_eq!(host(&ctl, "c"), Some(serial_and_listen()));
+    }
+}

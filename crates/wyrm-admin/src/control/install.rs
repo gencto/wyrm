@@ -175,6 +175,9 @@ pub(super) fn install_detail(
     for g in &def.requester {
         d.push_str(&format!("; requester {} {}", g.path, g.perm.name()));
     }
+    if let Some(h) = super::host_grants::words(&crate::official::host_asked(def)) {
+        d.push_str(&format!("; host {h}"));
+    }
     d
 }
 
@@ -240,7 +243,10 @@ impl Admin {
                     return Err(not_output(&driver, category.as_ref().map(OrUnknown::name)));
                 }
                 let params = Value::Map(a.params.unwrap_or_default());
-                self.install_link(a.link.name, driver, a.mode, params, sub)
+                let ask = HostAsk::Person {
+                    accept: a.opts.accept,
+                };
+                self.install_link(a.link.name, driver, a.mode, params, ask, sub)
                     .await
             }
             (None, Some(package)) => {
@@ -275,16 +281,20 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let params = Value::Map(a.params.unwrap_or_default());
-        self.install_link(a.id, a.driver, a.mode, params, sub).await
+        let ask = HostAsk::Person { accept: a.accept };
+        self.install_link(a.id, a.driver, a.mode, params, ask, sub)
+            .await
     }
 
-    /// A new link `id` on `driver`; `mode` left out: what the driver runs as.
+    /// A new link `id` on `driver`; `mode` left out: what the driver runs as. `ask`: what it
+    /// gets of the host.
     pub(super) async fn install_link(
         &self,
         id: String,
         driver: String,
         mode: Option<Mode>,
         params: Value,
+        ask: HostAsk,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
@@ -362,6 +372,7 @@ impl Admin {
         if ctl.cfg.operators.contains(&id) {
             return Err(LinkError::invalid_parameter("id is an operator CN"));
         }
+        let host = ask.decide(&driver, mode, package.as_ref())?;
         let (token_hash, token) = ctl.new_token_for(&id, mode)?;
         let def = LinkDef {
             id: id.clone(),
@@ -376,12 +387,16 @@ impl Admin {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: Some(host),
         };
         ctl.secrets
             .drop_link(&id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
         ctl.apply(Op::Install(def.clone())).map_err(rejected)?;
         ctl.record(sub, AuditOp::Install, &id, Status::Ok, mode.name());
+        if let Some(h) = def.host.as_ref().filter(|h| !h.is_empty()) {
+            ctl.record_host(&id, h, sub);
+        }
         ctl.ensure_store_key(&id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
         if def.driver == AGENT_DRIVER {
@@ -431,20 +446,25 @@ impl Admin {
         &self,
         link: &str,
         zip: Vec<u8>,
-        source: String,
+        source: PackageSource,
         sub: &str,
         opts: updates::UpdateOpts,
     ) -> Result<String, InstallError> {
         let accept = opts.accept;
+        let PackageSource {
+            text: source,
+            trust,
+        } = source;
         crate::registry::validate_link_id(link)?;
         let root = self.ctl.packages_root();
         let now = now_s();
-        let unpacked = {
+        let mut unpacked = {
             let root = root.clone();
             tokio::task::spawn_blocking(move || packages::unpack(&zip, &root, &source, now))
                 .await
                 .map_err(InstallError::Join)??
         };
+        unpacked.def.official = trust == Trust::Official;
         let def = unpacked.def.clone();
         let app = unpacked.app.clone();
         if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
@@ -476,6 +496,11 @@ impl Admin {
             }
             for g in &def.requester {
                 asks.push(format!("{} on {}", g.perm.name(), g.path));
+            }
+            // the person who made the image chose what its packages reach on the host
+            let host = crate::official::host_asked(&def);
+            if trust != Trust::Image {
+                asks.extend(host.in_words());
             }
             if !asks.is_empty() {
                 return Err(InstallError::Asks {
@@ -543,13 +568,19 @@ impl Admin {
                 // points come from its own Add actions (ADR 0012).
                 PackageKind::Wasm => (Mode::Embedded, params),
             };
-            self.install_link(link.to_owned(), driver, Some(mode), params, sub)
+            // shown above, or the image's
+            let host = crate::official::host_asked(&def);
+            let given = HostAsk::Given(host.clone());
+            self.install_link(link.to_owned(), driver, Some(mode), params, given, sub)
                 .await
                 .map_err(InstallError::Link)?;
             message.push_str(&format!("; link {link} installed"));
             // what the app link may use, shown (ADR 0023)
             if let Some(c) = &app {
                 message.push_str(&format!("; capabilities {}", c.describe()));
+            }
+            if let Some(h) = super::host_grants::words(&host) {
+                message.push_str(&format!("; host: {h}"));
             }
             // the grants the package asks for, shown and audited; one restart for all of them
             let mut changed = false;
@@ -663,7 +694,13 @@ impl Admin {
                 got,
             });
         }
-        let source = format!("repository {}", wyrm_core::weburl::shown(&index));
+        let source = PackageSource {
+            text: format!("repository {}", wyrm_core::weburl::shown(&index)),
+            trust: match self.ctl.is_official(&e) {
+                true => Trust::Official,
+                false => Trust::Person,
+            },
+        };
         self.install_package(link, zip, source, sub, opts).await
     }
 

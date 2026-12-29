@@ -174,11 +174,16 @@ impl Control {
                         granted: None,
                         log_level: None,
                         grants: Vec::new(),
+                        host: Some(self.unasked(&l.driver, l.mode)),
                     }))?;
                     if l.mode.is_remote() {
                         self.link_cert(&l.id)?;
                     }
                     self.record("system", AuditOp::Install, &l.id, Status::Ok, "wyrmd.json5");
+                    let host = self.unasked(&l.driver, l.mode);
+                    if !host.is_empty() {
+                        self.record_host(&l.id, &host, "system");
+                    }
                 }
                 Some(d)
                     if d.origin == Origin::Config && (d.mode != l.mode || d.params != params) =>

@@ -924,6 +924,7 @@ async fn scheduler_three_modes() {
     match &wasm {
         Some(component) => {
             let m = Manifest {
+                host: None,
                 state: None,
                 reads_state: None,
                 name: "scheduler".into(),
@@ -1491,6 +1492,7 @@ async fn dql_three_modes() {
     match &wasm {
         Some(component) => {
             let m = Manifest {
+                host: None,
                 state: None,
                 reads_state: None,
                 name: "dql".into(),
@@ -1890,6 +1892,7 @@ async fn alarm_three_modes() {
     match &wasm {
         Some(component) => {
             let m = Manifest {
+                host: None,
                 state: None,
                 reads_state: None,
                 name: "alarm".into(),

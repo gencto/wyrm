@@ -479,6 +479,8 @@ struct Download {
     version: String,
     url: String,
     sha256: String,
+    /// The index that names it is the official one.
+    official: bool,
 }
 
 /// What `entry` needs that this broker is not; `None`: it runs here.
@@ -531,6 +533,7 @@ fn download_of(
         version: entry.version.clone(),
         url,
         sha256: a.sha256.to_ascii_lowercase(),
+        official: crate::official::is_official_index(Some(index)),
     })
 }
 
@@ -613,6 +616,10 @@ async fn fetch_into(d: Download, dir: &Path) -> Result<(), BringError> {
             why,
         })?;
         f.sync_all().map_err(|e| written(&part, e))?;
+        if d.official {
+            let mark = official_mark(&to);
+            std::fs::write(&mark, &d.sha256).map_err(|e| written(&mark, e))?;
+        }
         std::fs::rename(&part, &to).map_err(|e| written(&to, e))
     })
     .await
@@ -660,10 +667,19 @@ fn not_here(driver: &str, package: &str, dir: &Path) -> String {
     )
 }
 
-/// A package file that is not needed any more.
+/// Beside the package file `path` that this broker fetched from the official index: a file
+/// with its SHA-256. The check of a new version fetches before that version has a registry,
+/// so it is not kept there.
+fn official_mark(path: &Path) -> PathBuf {
+    path.with_added_extension("official")
+}
+
+/// A package file that is not needed any more, and its mark.
 fn used_up(path: &Path) {
-    if let Err(e) = std::fs::remove_file(path).or_else(wyrm_core::files::gone_ok) {
-        warn!("{}: {e}; it stays", path.display());
+    for path in [path, &official_mark(path)] {
+        if let Err(e) = std::fs::remove_file(path).or_else(wyrm_core::files::gone_ok) {
+            warn!("{}: {e}; it stays", path.display());
+        }
     }
 }
 
@@ -804,6 +820,7 @@ impl Control {
     /// links of the file as they run. A package that does not install is logged: its links
     /// fail, the broker starts.
     pub fn provide_packages(self: &Arc<Self>, config: Vec<ConfigLink>) -> Vec<ConfigLink> {
+        self.decide_host_grants();
         self.install_apps(true);
         self.install_needed(&self.package_files(), &config);
         self.move_links();
@@ -906,6 +923,7 @@ impl Control {
         let source = format!("file {}", path.display());
         let unpacked = packages::unpack(&zip, &root, &source, now_s())?;
         let mut def = unpacked.def.clone();
+        def.official = self.is_the_projects(name, &path, &sha256);
         let detail = install_detail(&def, unpacked.app.as_ref());
         let reads = unpacked.reads_state.clone();
         // what an install that ended before its registry record left, or this version with
@@ -933,6 +951,7 @@ impl Control {
             self.keep_version(before.as_ref(), &def);
         });
         if put.is_ok() {
+            self.give_unasked(&def);
             // a process keeps the program it was started with
             self.stop_processes(&ran);
         }
@@ -954,6 +973,15 @@ impl Control {
             used_up(&path);
         }
         Ok(true)
+    }
+
+    /// The file at `path` with these bytes is the project's package `name` (ADR 0085 §4): it
+    /// lies beside the broker's binary, where who writes can replace the broker, or this
+    /// broker fetched it from the official index.
+    fn is_the_projects(&self, name: &str, path: &Path, sha256: &str) -> bool {
+        crate::official::embedded().by_package(name).is_some()
+            && (!path.starts_with(self.cfg.data_dir.join(PACKAGE_FILES))
+                || std::fs::read_to_string(official_mark(path)).is_ok_and(|s| s == sha256))
     }
 
     /// `new` was not registered: the component of the version `before` is the published one
@@ -1061,7 +1089,10 @@ impl Control {
 
     /// Starts the processes of `links`, each on the installed version of its package.
     fn start_processes(&self, links: &[LinkDef]) {
-        for spec in links.iter().filter_map(|l| self.proc_spec(l)) {
+        // as they are now: the new version may have brought grants
+        let reg = self.registry();
+        let now = links.iter().filter_map(|l| reg.links.get(&l.id));
+        for spec in now.filter_map(|l| self.proc_spec(l)) {
             self.supervisor.start(spec);
         }
     }
@@ -1093,13 +1124,19 @@ impl Control {
         if mode.is_remote() {
             self.link_cert(&d.id).map_err(|e| internal(e.to_string()))?;
         }
+        // on a package it has what it had; one that ran in the broker had no limit to name
+        let host = self.unasked(&format!("{}{name}", packages::DRIVER_PREFIX), mode);
         self.apply(Op::SetLinkPackage {
             id: d.id.clone(),
             package: name.to_owned(),
             mode,
             token_hash,
+            host: Some(host.clone()),
         })
         .map_err(|e| internal(e.to_string()))?;
+        if !host.is_empty() {
+            self.record_host(&d.id, &host, "system");
+        }
         self.record(
             "system",
             AuditOp::Update,
@@ -1408,6 +1445,7 @@ mod tests {
             display: Some("Boiler".into()),
             granted: None,
             log_level: None,
+            host: None,
             grants: vec![crate::registry::LinkGrant::new(
                 "wy/s/storage/x",
                 Perm::Read,
@@ -1500,6 +1538,7 @@ mod tests {
             driver: old.driver.clone(),
             mode: old.mode,
             token_hash: String::new(),
+            host: None,
             ..new.clone()
         };
         assert_eq!(kept, old);

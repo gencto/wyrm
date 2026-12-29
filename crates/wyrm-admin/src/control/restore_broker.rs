@@ -3000,6 +3000,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         staged("one.wyrm-backup", 1);
@@ -3270,6 +3271,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         };
         ctl.apply(Op::Install(def.clone())).unwrap();
         let secrets = Value::Map(BTreeMap::from([

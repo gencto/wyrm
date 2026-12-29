@@ -36,6 +36,8 @@ name = "localfs"
 description = "A directory of the host (disk, USB/SD card, NFS/SMB mount) as a tree, folders, uploads, downloads"
 bin = "wyrm-link-localfs"
 features = ["process"]
+# what it needs of the host beyond its own directory (ADR 0085)
+host = { paths_param = "allowed_roots" }
 
 [lints]
 workspace = true

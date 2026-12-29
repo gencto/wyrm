@@ -1095,6 +1095,9 @@ pub(super) fn package_asks(p: &packages::Unpacked) -> Vec<String> {
             g.path
         ));
     }
+    if let Some(h) = super::host_grants::words(&crate::official::host_asked(&p.def)) {
+        asks.push(format!("package {}: {h}", p.def.name));
+    }
     asks
 }
 
@@ -1113,7 +1116,7 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 /// What a link backup asks for that an installer must have seen: the
 /// link's requester grants and network allowlist and, for a package this
 /// install brings (`package`), the grants and the network its manifest
-/// asks for, as `install_*` shows them.
+/// asks for, as `install_*` shows them. What it asks of the host is in `host` ([`Admin::host_of_backup`]).
 fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
     match StoredParams::read(&def.params) {
@@ -1226,7 +1229,16 @@ impl Admin {
             .package
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
-        let asks = asks_of(&r.def, brings);
+        let mut asks = asks_of(&r.def, brings);
+        let host = self.host_of_backup(&r, existing.as_ref());
+        let more = host.beyond(
+            &existing
+                .as_ref()
+                .and_then(|o| o.host.clone())
+                .unwrap_or_default(),
+        );
+        asks.extend(super::host_grants::words(&more));
+        r.def.host = Some(host);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
                 link: r.def.id.clone(),
@@ -1308,6 +1320,10 @@ impl Admin {
             })
             .map_err(RestoreError::Registry)?;
         }
+        if let (Some(old), Some(host)) = (&existing, &r.def.host) {
+            ctl.set_host(&id, old.host.as_ref(), host, sub)
+                .map_err(RestoreError::SetGrant)?;
+        }
         let mut grants = false;
         for g in &r.def.grants {
             match self.set_grant(&id, &g.path, g.perm, sub) {
@@ -1363,6 +1379,33 @@ impl Admin {
             Err(e) => message.push_str(&format!("; history not restored: {e}")),
         }
         Ok(message)
+    }
+
+    /// What the link of the backup `r` reaches on the host: what it had, or what its package
+    /// asks for in a backup from before ADR 0085; with what the link `existing` has.
+    fn host_of_backup(&self, r: &LinkRestore, existing: Option<&LinkDef>) -> HostGrants {
+        let of_package = |name: &str| match &r.package {
+            Some(p) => crate::official::host_asked(&p.def),
+            None => self
+                .ctl
+                .registry()
+                .packages
+                .get(name)
+                .map(crate::official::host_asked)
+                .unwrap_or_default(),
+        };
+        let had = match (
+            &r.def.host,
+            r.def.driver.strip_prefix(packages::DRIVER_PREFIX),
+        ) {
+            (Some(h), _) => h.clone(),
+            (None, Some(name)) if r.def.mode == Mode::Process => of_package(name),
+            (None, _) => self.ctl.unasked(&r.def.driver, r.def.mode),
+        };
+        match existing.and_then(|o| o.host.as_ref()) {
+            Some(h) => h.with(&had),
+            None => had,
+        }
     }
 
     /// The definition of the backup `r`, to be link `id` (`existing` when
@@ -1488,6 +1531,7 @@ impl Admin {
                 r.def.driver.clone(),
                 Some(r.def.mode),
                 params,
+                HostAsk::Given(r.def.host.clone().unwrap_or_default()),
                 sub,
             )
             .await
@@ -1799,6 +1843,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         ctl.secrets.set("l1", "password", b"pw-123456").unwrap();
@@ -1915,6 +1960,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         let store_key = wyrm_link_sdk::driver::persist::STORE_KEY;
@@ -2056,6 +2102,7 @@ mod tests {
             display: None,
             granted: None,
             log_level: None,
+            host: None,
             grants: vec![crate::registry::LinkGrant::new(
                 "wy/{site}/downstream/plc",
                 Perm::Write,
@@ -2071,6 +2118,7 @@ mod tests {
         let plain = LinkDef {
             params: encode_params(&Value::Map(BTreeMap::new())).unwrap(),
             grants: Vec::new(),
+            host: None,
             ..def
         };
         assert!(asks_of(&plain, None).is_empty());
@@ -2133,6 +2181,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         };
         assert_eq!(
             asks_of(&def, Some(&p)),
@@ -2257,6 +2306,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         let store_key = wyrm_link_sdk::driver::persist::STORE_KEY;
@@ -2345,6 +2395,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         };
         assert!(kept_with_its_id(&def(Mode::Embedded, "")).is_none());
         assert!(matches!(

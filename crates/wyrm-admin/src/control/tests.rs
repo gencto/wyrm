@@ -366,6 +366,7 @@ async fn a_token_check_keeps_no_worker() {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         })
     };
     ctl.apply(link("ext", Mode::External)).unwrap();
@@ -770,6 +771,7 @@ fn a_platform_link_writes_only_by_a_grant() {
         granted: None,
         log_level: None,
         grants,
+        host: None,
     };
     let defs = [
         link(
@@ -1052,6 +1054,7 @@ fn admissible_cns() {
         granted: None,
         log_level: None,
         grants: Vec::new(),
+        host: None,
     };
     for op in [
         Op::Install(def("known")),

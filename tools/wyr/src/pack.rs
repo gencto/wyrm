@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use wyrm_link_sdk::package::{
-    self, Asset, Capabilities, Grant, Manifest, PackFile, PackageForm, PackageWorld, RepoEntry,
+    self, Asset, Capabilities, Grant, HostGrants, Manifest, PackFile, PackageForm, PackageWorld,
+    RepoEntry,
 };
 use wyrm_wasm_host::ComponentWorld;
 
@@ -171,6 +172,8 @@ struct Meta {
     state: Option<u32>,
     /// The formats it reads (default `[state]`).
     reads_state: Option<Vec<u32>>,
+    /// The process form: what the link needs of the host beyond its directory (ADR 0085).
+    host: Option<HostGrants>,
 }
 
 fn process() -> PackageForm {
@@ -280,6 +283,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
                     )
                 })?;
             let manifest = Manifest {
+                host: None,
                 state: meta.state,
                 reads_state: meta.reads_state.clone(),
                 entry: Some(format!("{name}.wasm")),
@@ -333,6 +337,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
         artifact: Artifact::Bin(bin),
         features: meta.features,
         manifest: Manifest {
+            host: meta.host,
             state: meta.state,
             reads_state: meta.reads_state,
             name,
@@ -506,6 +511,7 @@ pub fn run_link(cmd: LinkCmd) -> Result<(), Error> {
         let data = std::fs::read(&wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
         let world = manifest_world(&data).map_err(|e| format!("{}: {e}", wasm.display()))?;
         let m = Manifest {
+            host: None,
             state: None,
             reads_state: None,
             name: name.clone(),
@@ -931,6 +937,7 @@ pub(crate) mod tests {
 
     fn manifest(version: &str, hosts: &[&str]) -> Manifest {
         Manifest {
+            host: None,
             state: None,
             reads_state: None,
             name: "acme".into(),

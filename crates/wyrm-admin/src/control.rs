@@ -16,6 +16,7 @@ use crate::audit::{AuditLog, AuditOp, AuditRecord};
 use crate::journal::Journal;
 use crate::logs::LogLevel;
 use crate::packages;
+use crate::registry::HostGrants;
 use crate::registry::{
     LinkDef, Mode, Op, OptionName, Options, Origin, PackageDef, PackageKind, PeerDef, PeerDir,
     Registry, TokenDef,
@@ -70,6 +71,7 @@ mod busy;
 mod declare;
 mod enrollment;
 mod errors;
+mod host_grants;
 mod install;
 mod link_keys;
 mod links;
@@ -84,6 +86,7 @@ use audit::*;
 pub(crate) use declare::*;
 use enrollment::*;
 pub use errors::*;
+use host_grants::{HostAsk, PackageSource, Trust};
 use install::*;
 use links::*;
 pub use peers::*;
@@ -770,7 +773,13 @@ mod links_actions {
                 let _busy = admin.ctl.busy()?;
                 let a = InstallZip::decode(args)?;
                 let r = admin
-                    .install_package(&a.link.name, a.zip, "zip".into(), sub, a.opts)
+                    .install_package(
+                        &a.link.name,
+                        a.zip,
+                        PackageSource::person("zip"),
+                        sub,
+                        a.opts,
+                    )
                     .await;
                 Ok(Some(outcome(r)))
             }
@@ -780,7 +789,13 @@ mod links_actions {
                 let r = match packages::wrap_component(&a.link.name, &a.wasm) {
                     Ok(zip) => {
                         admin
-                            .install_package(&a.link.name, zip, "wasm".into(), sub, a.opts)
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person("wasm"),
+                                sub,
+                                a.opts,
+                            )
                             .await
                     }
                     Err(e) => Err(e.into()),
@@ -794,7 +809,13 @@ mod links_actions {
                     Ok(zip) => {
                         let source = format!("url {}", wyrm_core::weburl::shown(a.url.trim()));
                         admin
-                            .install_package(&a.link.name, zip, source, sub, a.opts)
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person(source),
+                                sub,
+                                a.opts,
+                            )
                             .await
                     }
                     Err(e) => Err(e.into()),
@@ -812,7 +833,13 @@ mod links_actions {
                         let url = wyrm_core::weburl::shown(url);
                         let source = format!("git {url} {git_ref} {commit}");
                         admin
-                            .install_package(&a.link.name, zip, source, sub, a.opts)
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person(source),
+                                sub,
+                                a.opts,
+                            )
                             .await
                     }
                     Err(e) => Err(e.into()),
@@ -862,7 +889,7 @@ mod link_actions {
             // a link that an operation holds (an update of its package with
             // its check, a rollback, a restore of the link) is that
             // operation's to stop and start (ADR 0048 §1.9): `busy` until it ends
-            "start" | "stop" | "remove" | "update" | "rollback"
+            "start" | "stop" | "remove" | "update" | "rollback" | "accept_grants"
                 if admin.ctl.link_busy(id).is_some() =>
             {
                 Err(admin.ctl.link_busy(id).unwrap_or_else(|| {
@@ -915,6 +942,10 @@ mod link_actions {
                     .grant(id, &a.path, a.level.perm(), sub)
                     .await
                     .map(|_| None)
+            }
+            "accept_grants" => {
+                <()>::decode(args)?;
+                admin.accept_grants(id, sub).await
             }
             "get_log" => admin.link_log(id, GetLog::decode(args)?),
             "rollback" => {

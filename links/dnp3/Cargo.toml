@@ -57,6 +57,8 @@ name = "dnp3"
 description = "DNP3 (IEEE 1815) master and outstation: TCP, serial, dial-in, TLS, Secure Authentication v5, event times, unsolicited, CROB and analog commands, counter freezes, register book; serves the tree to SCADA"
 bin = "wyrm-link-dnp3"
 features = ["process"]
+# what it needs of the host beyond its own directory (ADR 0085)
+host = { serial = true, listen = true }
 
 [lints]
 workspace = true

@@ -176,6 +176,18 @@ pub(super) async fn declare_link(ctx: &LinkCtx, def: &LinkDef) -> Result<(), Lin
             .level(Perm::Config),
     )
     .await?;
+    if def.mode == Mode::Process && def.driver.starts_with(packages::DRIVER_PREFIX) {
+        ctx.declare_action(
+            &p,
+            "accept_grants",
+            <()>::action()
+                .display("Accept host grants")
+                .group("access")
+                .level(Perm::Config)
+                .result(ActionResult::Type(TypeCode::Array)),
+        )
+        .await?;
+    }
     // External links log on their own host.
     if def.mode == Mode::External {
         return Ok(());

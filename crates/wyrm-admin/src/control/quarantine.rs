@@ -195,6 +195,7 @@ pub(super) async fn admit(
         granted,
         log_level: None,
         grants: Vec::new(),
+        host: None,
     };
     ctl.secrets
         .drop_link(cn)

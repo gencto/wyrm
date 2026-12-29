@@ -51,6 +51,7 @@ fn link(id: &str, mode: Mode) -> LinkDef {
         granted: None,
         log_level: None,
         grants: Vec::new(),
+        host: None,
     }
 }
 
@@ -69,6 +70,8 @@ fn package(name: &str) -> PackageDef {
         state: 1,
         previous: None,
         last_update: None,
+        host: None,
+        official: false,
     }
 }
 

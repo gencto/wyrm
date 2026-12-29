@@ -458,6 +458,7 @@ fn rights_asked(
             asks.insert(format!("{} on {}", g.perm.name(), g.path));
         }
         asks.extend(net.into_iter().map(|e| format!("network {e}")));
+        asks.extend(super::host_grants::beyond(def, l.host.as_ref()).in_words());
     }
     asks
 }
@@ -1660,6 +1661,14 @@ impl Admin {
     ) -> Result<bool, RightsError> {
         let (mut granted, mut params_changed) = (false, false);
         for l in links {
+            let host = super::host_grants::beyond(new, l.host.as_ref());
+            if !host.is_empty() {
+                let all = l.host.clone().unwrap_or_default().with(&host);
+                // its process starts again for the new version
+                self.ctl
+                    .set_host(&l.id, l.host.as_ref(), &all, sub)
+                    .map_err(RightsError::Grant)?;
+            }
             let (grants, net) = missing_rights(l, new, app);
             for g in grants {
                 granted |= self
@@ -2461,6 +2470,8 @@ mod tests {
             state: 1,
             previous: None,
             last_update: None,
+            host: None,
+            official: false,
         }
     }
 
@@ -2565,6 +2576,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
     }
@@ -3001,6 +3013,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants,
+            host: None,
         };
         let (read, write) = (Perm::Read, Perm::Write);
         let g = LinkGrant::new;

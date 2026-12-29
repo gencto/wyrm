@@ -3,6 +3,7 @@
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use wyrm_core::keyspace::{self, validate_segment};
+pub use wyrm_link_sdk::package::HostGrants;
 
 /// Why a name is no link id. The text is shown as it is by many callers, in
 /// this crate and outside it (`wyrmd.json5` errors, package manifests,
@@ -229,55 +230,6 @@ impl<'de> Deserialize<'de> for LinkGrant {
         let perm = wyrm_core::Perm::try_from(code)
             .map_err(|c| serde::de::Error::custom(unknown_grant_code(&path, c)))?;
         Ok(Self { path, perm })
-    }
-}
-
-/// What a process link reaches on the host beyond its own directory (ADR 0085). A grant is a
-/// class, not a port or a device: those are added later, inside the link's own tree.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
-pub struct HostGrants {
-    /// `/dev`: the serial ports the broker's user may open.
-    #[n(0)]
-    pub serial: bool,
-    /// Binding a TCP port, any.
-    #[n(1)]
-    pub listen: bool,
-    /// The parameter of the link that lists directories it reads and writes, one absolute
-    /// path per line.
-    #[n(2)]
-    pub paths_param: Option<String>,
-}
-
-impl HostGrants {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// What of these `have` lacks.
-    pub fn beyond(&self, have: &HostGrants) -> HostGrants {
-        HostGrants {
-            serial: self.serial && !have.serial,
-            listen: self.listen && !have.listen,
-            paths_param: self
-                .paths_param
-                .clone()
-                .filter(|p| have.paths_param.as_ref() != Some(p)),
-        }
-    }
-
-    /// Each grant in words, for the person who gives it and for the audit journal.
-    pub fn in_words(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.serial {
-            out.push("serial ports of this host".to_owned());
-        }
-        if self.listen {
-            out.push("binding a TCP port".to_owned());
-        }
-        if let Some(p) = &self.paths_param {
-            out.push(format!("reading and writing the directories in {p}"));
-        }
-        out
     }
 }
 
