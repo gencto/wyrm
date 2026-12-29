@@ -25,8 +25,50 @@ mod raw {
         fn describe() -> Vec<u8> {
             real::describe::<TestDev>()
         }
+        #[cfg(not(feature = "wild"))]
         fn check(level: u8, configs: Vec<u8>) -> Answer {
             real::check::<TestDev>(level, &configs)
+        }
+        /// Periods of nothing, a meta with what is the framework's, more answers than configs
+        /// for a point that `spin`s, and the facts of another level for one that `eat`s.
+        #[cfg(feature = "wild")]
+        fn check(level: u8, configs: Vec<u8>) -> Answer {
+            use wyrm_core::{ActionMeta, NodeMeta, Value};
+            use wyrm_driver_api::wire::{decode, encode, Checked, Config, DevFacts};
+            let asked: Vec<Config> = decode("configs", &configs, usize::MAX).unwrap();
+            let honest = real::check::<TestDev>(level, &configs)?;
+            let mut all: Vec<Checked> = decode("checked", &honest, usize::MAX).unwrap();
+            for (c, a) in asked.iter().zip(&mut all) {
+                if let Some(c) = &mut a.conn {
+                    c.io_timeout_us = u64::MAX;
+                    c.max_devices = u64::MAX;
+                }
+                if let Some(d) = &mut a.dev {
+                    d.ping_us = Some(0);
+                    d.republish_us = Some(0);
+                }
+                let Some(p) = &mut a.point else { continue };
+                let mut m = NodeMeta::number();
+                m.actions = Some([("evil".to_owned(), ActionMeta::new())].into());
+                m.cfg = Some([("evil".to_owned(), Value::Null)].into());
+                m.children = Some(vec!["evil".into()]);
+                p.meta = encode(&m);
+                let Value::Map(params) = &c.params else {
+                    continue;
+                };
+                if params.get("scale") == Some(&Value::Float(1.0)) {
+                    p.poll_us = 0;
+                }
+                if params.get("does") == Some(&Value::from("eat")) {
+                    a.dev = Some(DevFacts::new(None, false, None));
+                }
+            }
+            if asked.iter().any(|c| {
+                matches!(&c.params, Value::Map(m) if m.get("does") == Some(&Value::from("spin")))
+            }) {
+                all.push(Checked::default());
+            }
+            Ok(encode(&all))
         }
         fn convert(action: String, args: Vec<u8>, folder: bool) -> Answer {
             real::convert::<TestDev>(&action, &args, folder)
@@ -84,15 +126,31 @@ mod raw {
         fn idle(timeout_ms: u32) -> Answer {
             real::idle::<TestDev>(&CELL, timeout_ms)
         }
-        /// Returns at once, each time with a device that has a bad name.
+        /// Returns at once; the first time with devices that have bad names, then with nothing.
         #[cfg(feature = "wild")]
         fn idle(_timeout_ms: u32) -> Answer {
-            use wyrm_driver_api::wire::{encode, Done, Reply};
+            use wyrm_core::Value;
+            use wyrm_driver_api::wire::{encode, Came, Config, Done, Reply};
+            thread_local!(static TOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+            let names: &[&str] = match TOLD.replace(true) {
+                false => &["../../evil", "a/b", "**", "", "status"],
+                true => &[],
+            };
             Ok(encode(&Reply {
                 result: Done(Ok(())),
                 cut: false,
                 outcomes: Vec::new(),
-                came: Vec::new(),
+                came: names
+                    .iter()
+                    .map(|n| Came {
+                        name: (*n).into(),
+                        config: Config {
+                            kind: String::new(),
+                            params: Value::Map(Default::default()),
+                        },
+                        display: None,
+                    })
+                    .collect(),
                 note: None,
                 tasks: true,
             }))

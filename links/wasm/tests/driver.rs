@@ -240,7 +240,7 @@ async fn what_a_poll_counts_is_shown<F: Form>() {
         ),
     )]))
     .await;
-    wait("requests", 10, || value(&h, "c/requests") >= 5.0).await;
+    counted(&h, "requests", 5.0).await;
     let rtt = value(&h, "c/last_rtt_ms");
     assert!((15.0..200.0).contains(&rtt), "{rtt} ms");
     h.stop().await;
@@ -400,6 +400,46 @@ async fn a_component_speaks_for_its_own_points_only() {
         assert!(!k.contains("evil") && !k.contains("ghost"), "{k}");
     }
     assert!(h.ctx().last("c/d1/ghost").is_none());
+    h.stop().await;
+}
+
+/// Security: what `check` says of a node is bounded. Periods of nothing are not taken (a timer
+/// of nothing panics, a poll without a pause takes a core), what the framework writes of a node
+/// is not the component's to say, and an answer that does not fit its configs is none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_check_says_is_bounded() {
+    if !built("what_check_says_is_bounded") {
+        return;
+    }
+    // the fixture gives a point of scale 1 the poll period 0
+    let zero = map(&[("does", COUNT.into()), ("scale", Value::Float(1.0))]);
+    let points = [
+        ("n", zero.clone()),
+        ("m", zero),
+        ("two", point("spin", 0.05)),
+        ("other", point("eat", 0.05)),
+    ];
+    let t = tree(&[("c", conn(&[("came_ms", Value::UInt(50))], &points))]);
+    let h = TestHarness::<DriverLink>::start(config("wild", t)).await;
+    wait("polled", 10, || value(&h, "c/d1/n") == 1.0).await;
+    // refused alone, not with the point beside them
+    for p in ["two", "other"] {
+        let s = h.ctx().last(&format!("c/d1/{p}")).expect(p);
+        assert_eq!(s.q, Quality::Bad, "{p}");
+    }
+    let (_, m) = h.meta("c/d1/n").await;
+    let said = format!("{:?}", m.unwrap());
+    assert!(!said.contains("evil"), "{said}");
+    // `m` counts the polls: about 100 a second, not all that a core can do
+    let was = value(&h, "c/d1/m");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let polls = value(&h, "c/d1/m") - was;
+    assert!((10.0..200.0).contains(&polls), "{polls} polls a second");
+    // devices with bad names do not come
+    let (_, all) = h.list("c").await;
+    let said = format!("{all:?}");
+    assert!(!said.contains("evil"), "{said}");
+    assert!(h.ctx().last("c/a/b/status").is_none());
     h.stop().await;
 }
 

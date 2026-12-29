@@ -348,11 +348,15 @@ mod tests {
             ("serial", "bus=/dev/ttyUSB0".into()),
             ("connections", map(&[("c", conn)])),
         ]);
-        let r = ParamsReach::of(&def("driver", params), &["driver"]).unwrap();
-        assert_eq!(r.net, ["udp:10.0.0.0/8:161"]);
-        assert_eq!(r.serial, ["bus=/dev/ttyUSB0"]);
-        assert_eq!(r.own.as_deref(), Some("snmp"));
-        assert!(r.code.is_empty());
+        // under its name, and as the package that an install makes the link on
+        for driver in ["driver", "pkg:snmp"] {
+            let r = ParamsReach::of(&def(driver, params.clone()), &["driver"]).unwrap();
+            assert_eq!(r.net, ["udp:10.0.0.0/8:161"], "{driver}");
+            assert_eq!(r.serial, ["bus=/dev/ttyUSB0"], "{driver}");
+            assert_eq!(r.own.as_deref(), Some("snmp"), "{driver}");
+            // no connection of it runs code of its own
+            assert!(r.code.iter().all(String::is_empty), "{driver}");
+        }
     }
 
     fn package(name: &str, version: &str) -> PackageDef {

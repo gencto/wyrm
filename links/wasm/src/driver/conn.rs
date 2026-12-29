@@ -370,12 +370,11 @@ impl Told {
             .map_err(|e| DriverError::Transport(e.message))?;
         self.tasks.store(reply.tasks, Ordering::Release);
         let mut out = self.outcomes.lock().unwrap_or_else(|p| p.into_inner());
-        let new = reply.outcomes.iter().take(wire::MAX_OUTCOMES);
+        // bounded in all: the framework of a driver without diagnostics takes none
         let room = wire::MAX_OUTCOMES.saturating_sub(out.len());
-        out.extend(new.filter_map(|o| o.read(self.names)).take(room));
-        if reply.cut {
-            out.push(Outcome::Timeout);
-        }
+        let cut = reply.cut.then_some(Outcome::Timeout);
+        let new = reply.outcomes.iter().filter_map(|o| o.read(self.names));
+        out.extend(cut.into_iter().chain(new).take(room));
         Ok(reply)
     }
 }
