@@ -391,7 +391,7 @@
     "crates/wyrm-link-portable/src/services.rs": 4,
     "crates/wyrm-link-sdk/src/ctx.rs": 1,
     "crates/wyrm-link-sdk/src/driver/diag.rs": 1,
-    "crates/wyrm-link-sdk/src/driver/framework/nodes.rs": 9,
+    "crates/wyrm-link-sdk/src/driver/framework/nodes.rs": 7,
     "crates/wyrm-link-sdk/src/driver/framework/owner.rs": 17,
     "crates/wyrm-link-sdk/src/driver/framework/status.rs": 6,
     "crates/wyrm-link-sdk/src/harness.rs": 1,

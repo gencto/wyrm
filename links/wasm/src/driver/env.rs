@@ -249,9 +249,9 @@ fn check_default(p: &wire::ParamDef) -> Result<()> {
     }
 }
 
-fn text_len(v: Option<&Value>) -> usize {
+fn text_len(v: &Value) -> usize {
     match v {
-        Some(Value::Str(s)) => s.len(),
+        Value::Str(s) => s.len(),
         _ => 0,
     }
 }
@@ -277,8 +277,8 @@ fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
             return Err(refuse(format!("{level}: the kind {:?} twice", k.id)));
         }
         k.display = wire::cut(std::mem::take(&mut k.display), wire::MAX_TEXT);
-        let defaults = k.params.iter().map(|p| text_len(p.default.as_ref()));
-        if defaults.sum::<usize>() > MAX_DEFAULTS {
+        let defaults = k.params.iter().filter_map(|p| p.default.as_ref());
+        if defaults.map(text_len).sum::<usize>() > MAX_DEFAULTS {
             return Err(refuse(format!(
                 "{level}: more than {MAX_DEFAULTS} bytes of defaults"
             )));
