@@ -1008,6 +1008,7 @@ async fn portable_app_installs_as_wasm() {
             requester: Vec::new(),
             world: Some(world.parse().unwrap()),
             capabilities: (world == "app").then(|| Capabilities {
+                serial: Some(1),
                 store_mb: Some(2),
                 ..Capabilities::default()
             }),
@@ -1210,6 +1211,7 @@ async fn wasm_app_world_0_4_0_has_tls_and_random() {
     let c = env.client().await.with_timeout(Duration::from_secs(60));
     let caps = || Capabilities {
         net: vec![format!("127.0.0.1:{port}")],
+        serial: Some(1),
         ..Capabilities::default()
     };
     let (ok, msg) = install_zip(
@@ -1310,6 +1312,7 @@ async fn portable_app_update_and_rollback() {
     let c = env.client().await.with_timeout(Duration::from_secs(60));
     let caps = Capabilities {
         store_mb: Some(1),
+        serial: Some(1),
         ..Capabilities::default()
     };
     let (ok, msg) = install_zip(&c, "u1", echo_app_zip("echoupd", "1.0.0", &component, caps)).await;
@@ -1407,7 +1410,10 @@ async fn portable_app_upgrade_is_a_hot_start() {
     };
     let env = Env::start("apphot", "").await;
     let c = env.client().await.with_timeout(Duration::from_secs(10));
-    let caps = Capabilities::default;
+    let caps = || Capabilities {
+        serial: Some(1),
+        ..Capabilities::default()
+    };
     let (ok, msg) = install_zip(&c, "h1", echo_app_zip("echohot", "1.0.0", &v1, caps())).await;
     assert!(ok, "{msg}");
     let root = format!("wy/{SITE}/downstream/h1");

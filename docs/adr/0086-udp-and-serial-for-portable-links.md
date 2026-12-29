@@ -763,7 +763,7 @@ native engine, the process form and the WASM engine use one table of sockets and
 | Several values in one event | At most 256 values and 64 KiB. The runtime starts with one and doubles while the calls are quick (1/16 of `call_ms`) | An app that waits for the network for each value keeps its whole call for one. An instance may have 1 MiB of memory |
 | `on-check` | All I/O is refused in it (`not_supported`), and its effects are dropped | A check does nothing |
 | Counted drops are on the link's status | The attribute `udp_dropped` on the root of the link, written at most each 10 s | A flood must not become a flood of writes |
-| A broker backup | What its links may do and what their params open beyond the links here is shown and needs `accept`: grants, network entries (also of the connections of a WASM driver) and serial ports | The backup says it itself |
+| A broker backup | What its links may do and what their params open beyond the links here is shown and needs `accept`: grants, and the network entries and serial ports in their params | The backup says it itself |
 
 **The number in `serial`.** It is what the package asks for: the install shows it, an update that
 raises it asks again, and a component that imports `serial` without it is refused on every way in. The

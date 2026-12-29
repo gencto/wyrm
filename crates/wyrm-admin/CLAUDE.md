@@ -34,4 +34,4 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 
 ## What the params of a link open
 
-`control/params_reach.rs` (ADR 0086) is the one reader of the network lists and serial ports in a link's params, for `sys/links/<id>`, `install_backup` and the broker restore (`opened_by`: also the grants). A new place where a runtime reads such a list goes there.
+`control/params_reach.rs` (ADR 0086) is the one reader of the network lists and serial ports in `LinkDef::params`, for `sys/links/<id>`, `install_backup` and the broker restore (`opened_by`: also the grants). A new place where a runtime reads such a list goes there.
