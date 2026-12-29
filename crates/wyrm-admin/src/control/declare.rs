@@ -45,13 +45,12 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
             .collect();
         node = node.attr("grants", Value::Array(rows));
     }
-    match StoredParams::read(&def.params) {
-        Ok(p) => {
-            if let Some(serial) = p.serial() {
-                node = node.attr("serial", serial);
-            }
-            if let Some(net) = p.net.filter(|n| !n.trim().is_empty()) {
-                node = node.attr("net", net);
+    match ParamsReach::of(def) {
+        Ok(r) => {
+            for (name, list) in [("net", r.net), ("serial", r.serial)] {
+                if !list.is_empty() {
+                    node = node.attr(name, list.join(","));
+                }
             }
         }
         Err(e) => warn!(link = %def.id, "params: {e}"),

@@ -242,7 +242,8 @@ void main() {
       expect(
         requestedRightsOf(
           {
-            'net': ['10.0.5.0/24:502'],
+            'net': ['udp:bind:47808', '10.0.5.0/24:502', 'udp:10.0.5.0/24:161'],
+            'serial': 2,
             'store_mb': 1,
             'memory_mb': 64,
             'call_ms': 200,
@@ -253,6 +254,8 @@ void main() {
         ).orWarn('test'),
         [
           const RequestedRight.network(['10.0.5.0/24:502']),
+          const RequestedRight.datagrams(['bind:47808', '10.0.5.0/24:161']),
+          const RequestedRight.serial(2),
           const RequestedRight.store(1),
           const RequestedRight.memory(64),
           const RequestedRight.call(200),
@@ -263,6 +266,7 @@ void main() {
         ],
       );
       expect(requestedRightsOf(null, null).orWarn('test'), isEmpty);
+      expect(requestedRightsOf({'serial': 0}, null).orWarn('test'), isEmpty);
     });
 
     test('a field of another type names it', () {
@@ -271,6 +275,14 @@ void main() {
         const Invalid<List<RequestedRight>>(
           'package manifest',
           'capabilities.store_mb',
+          'not a whole number',
+        ),
+      );
+      expect(
+        requestedRightsOf({'serial': '/dev/ttyUSB0'}, null),
+        const Invalid<List<RequestedRight>>(
+          'package manifest',
+          'capabilities.serial',
           'not a whole number',
         ),
       );

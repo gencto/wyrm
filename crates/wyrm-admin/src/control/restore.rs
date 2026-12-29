@@ -1119,13 +1119,12 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 /// asks for, as `install_*` shows them.
 fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
-    match StoredParams::read(&def.params) {
-        Ok(p) => {
-            if let Some(serial) = p.serial() {
-                asks.push(format!("serial port {serial}"));
-            }
-            if let Some(net) = p.net.filter(|n| !n.is_empty()) {
-                asks.push(format!("network {net}"));
+    match ParamsReach::of(def) {
+        Ok(r) => {
+            for (what, list) in [("network", r.net), ("serial port", r.serial)] {
+                if !list.is_empty() {
+                    asks.push(format!("{what} {}", list.join(", ")));
+                }
             }
         }
         // shown, so the installer does not accept a link whose network it
@@ -1134,38 +1133,6 @@ fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
     }
     for g in &def.grants {
         asks.push(format!("{} on {}", g.perm.name(), g.path));
-    }
-    asks
-}
-
-/// What the params of the links of `restored`, the registry of a broker backup, open that the
-/// links of `here` with the same id do not: network entries and serial ports (ADR 0086).
-pub(super) fn params_open(restored: &Registry, here: &Registry) -> Vec<String> {
-    let mut asks = Vec::new();
-    for (id, def) in &restored.links {
-        let new = match StoredParams::read(&def.params) {
-            Ok(p) => p,
-            Err(e) => {
-                asks.push(format!("link {id}: params: {e}"));
-                continue;
-            }
-        };
-        let old = here
-            .links
-            .get(id)
-            .filter(|l| l.driver == def.driver)
-            .and_then(|l| StoredParams::read(&l.params).ok());
-        let has = old.as_ref().map(StoredParams::net_list).unwrap_or_default();
-        for e in new.net_list().iter().filter(|e| !has.contains(e)) {
-            asks.push(format!("link {id}: network {e}"));
-        }
-        let has = old
-            .as_ref()
-            .map(StoredParams::serial_list)
-            .unwrap_or_default();
-        for e in new.serial_list().iter().filter(|e| !has.contains(e)) {
-            asks.push(format!("link {id}: serial port {e}"));
-        }
     }
     asks
 }
@@ -2103,8 +2070,8 @@ mod tests {
         assert_eq!(
             asks_of(&def, None),
             [
-                "serial port bus=/dev/ttyUSB0",
                 "network plc.example:502",
+                "serial port bus=/dev/ttyUSB0",
                 "write on wy/{site}/downstream/plc"
             ]
         );

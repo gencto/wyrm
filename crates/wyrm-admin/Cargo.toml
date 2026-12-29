@@ -24,6 +24,7 @@ wyrm-storage.workspace = true
 wyrm-history.workspace = true
 wyrm-client.workspace = true
 wyrm-link-sdk = { workspace = true, features = ["package"] }
+wyrm-link-api.workspace = true
 zenoh = { workspace = true, features = ["unstable"] }
 # rt-multi-thread: `block_in_place` for the audit journal's callers that are not async
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "process", "fs", "net", "io-util"] }

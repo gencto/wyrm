@@ -1728,7 +1728,7 @@ impl Staging<'_> {
                         store: name,
                         source,
                     })?;
-                let open = super::restore::params_open(restored.state(), &ctl.registry());
+                let open = super::params_reach::opened_by(restored.state(), &ctl.registry());
                 self.asks.extend(open);
             }
             self.plan.dirs.push(dir.to_owned());
@@ -3381,10 +3381,10 @@ mod tests {
             .is_file());
     }
 
-    /// ADR 0086: a backup of the control plane says itself what the params of its links open, so
+    /// ADR 0086: a backup of the control plane says itself what its links may do and what their params open, so
     /// what the links here do not have is shown, and nothing is staged without `accept`.
     #[test]
-    fn what_the_params_of_a_replace_open_needs_accept() {
+    fn what_the_links_of_a_replace_open_needs_accept() {
         let ctl = exporting("restore-params");
         let d = ctl.cfg.data_dir.clone();
         let params = |net: &str, serial: &str| {
@@ -3394,6 +3394,7 @@ mod tests {
             ])))
             .unwrap()
         };
+        let grant = crate::registry::LinkGrant::new;
         let here = params("10.0.0.1:502", "bus=/dev/ttyUSB0");
         let more = params(
             "10.0.0.1:502, udp:bind:47808",
@@ -3411,7 +3412,10 @@ mod tests {
             display: None,
             granted: None,
             log_level: None,
-            grants: Vec::new(),
+            grants: vec![
+                grant("wy/{site}/downstream/plc", Perm::Write),
+                grant("wy/{site}/downstream/meter", Perm::Read),
+            ],
         }))
         .unwrap();
         let path = made(&ctl, "params.wyrm-backup", &[SectionName::Control]);
@@ -3429,6 +3433,13 @@ mod tests {
             params: here,
         })
         .unwrap();
+        // here it only reads what the backup lets it write
+        ctl.apply(Op::SetLinkGrant {
+            id: "a".into(),
+            path: "wy/{site}/downstream/plc".into(),
+            level: Perm::Read.code(),
+        })
+        .unwrap();
         let e = stage(false).unwrap_err();
         let BrokerRestoreError::Asks { asks } = &e else {
             panic!("{e:?}")
@@ -3436,6 +3447,7 @@ mod tests {
         assert_eq!(
             asks,
             &[
+                "link a: write on wy/{site}/downstream/plc",
                 "link a: network udp:bind:47808",
                 "link a: serial port bus=/dev/ttyUSB1",
                 "link a: serial port meter=/dev/ttyUSB2",

@@ -105,7 +105,7 @@ mod app3_world {
 /// `on-check` and `on-values`.
 mod app4_world {
     wasmtime::component::bindgen!({
-        path: ["wit/io", "wit/app4"],
+        path: "wit/app4",
         world: "wyrm:app/app",
         imports: { default: trappable },
     });

@@ -1584,7 +1584,9 @@ where
             ready: Some({
                 let tx = internal_tx.clone();
                 Arc::new(move |h| {
-                    let _ = tx.send(Internal::Ready(h));
+                    if tx.send(Internal::Ready(h)).is_err() {
+                        debug!("ready after the link ended");
+                    }
                 })
             }),
         });

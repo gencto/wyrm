@@ -274,6 +274,8 @@ extension ManifestFaultUi on ManifestFault {
 extension RequestedRightUi on RequestedRight {
   InstallRightVm get ui => switch (this) {
     RightNetwork(:final hosts) => NetworkRightVm(hosts),
+    RightDatagrams(:final places) => DatagramsRightVm(places),
+    RightSerial(:final ports) => SerialRightVm(ports),
     RightStore(:final mib) => SizeRightVm(mib, store: true),
     RightMemory(:final mib) => SizeRightVm(mib, store: false),
     RightCall(:final ms) => CallRightVm(ms),

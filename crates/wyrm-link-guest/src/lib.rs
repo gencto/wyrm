@@ -29,7 +29,7 @@ extern crate self as wyrm_link_guest;
 )]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: ["../wyrm-wasm-host/wit/io", "../wyrm-wasm-host/wit/app4"],
+        path: "../wyrm-wasm-host/wit/app4",
         world: "wyrm:app/app",
         generate_all,
         pub_export_macro: true,

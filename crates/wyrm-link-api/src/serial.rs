@@ -6,6 +6,34 @@ pub const MAX_SERIAL: usize = 2;
 /// Longest name of a granted port.
 pub const MAX_NAME: usize = 32;
 
+wyrm_core::name_enum! {
+    /// The names of serial ports on Linux, before their number. Not here: `/dev/tty` (the
+    /// controlling terminal), `/dev/ttyN` (consoles) and `/dev/ttyprintk` (the kernel's log).
+    enum LinuxPort as "serial port name" {
+        TtyS => "ttyS",
+        TtyUSB => "ttyUSB",
+        TtyACM => "ttyACM",
+        TtyAMA => "ttyAMA",
+        TtyTHS => "ttyTHS",
+        TtyXRUSB => "ttyXRUSB",
+        Ttymxc => "ttymxc",
+        TtyO => "ttyO",
+        TtySAC => "ttySAC",
+        TtyLP => "ttyLP",
+        TtyGS => "ttyGS",
+        Rfcomm => "rfcomm",
+        TtySC => "ttySC",
+        TtyM => "ttyM",
+        TtyMXUSB => "ttyMXUSB",
+        TtyMI => "ttyMI",
+        TtyRP => "ttyRP",
+        TtyXR => "ttyXR",
+        TtyCH343USB => "ttyCH343USB",
+        TtyHS => "ttyHS",
+        TtyMSM => "ttyMSM",
+    }
+}
+
 /// Only serial device paths may be opened: a `config` user must not make a link open another
 /// device file (some have side effects on open). Whoever opens the path checks it again after
 /// symbolic links are followed (`/dev/serial/by-id/*` are links).
@@ -28,44 +56,17 @@ pub fn serial_path_ok(p: &str) -> bool {
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
     };
-    // Known serial port names only: not `/dev/tty` (the controlling
-    // terminal), `/dev/ttyN` (consoles) or `/dev/ttyprintk` (kernel log).
-    let numbered = |s: &str, prefixes: &[&str]| {
-        prefixes.iter().any(|pre| {
-            s.strip_prefix(pre).is_some_and(|n| {
-                !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit())
-            })
-        })
+    let numbered = |s: &str| {
+        let name = s.trim_end_matches(|c: char| c.is_ascii_digit());
+        (1..=3).contains(&(s.len() - name.len())) && LinuxPort::from_name(name).is_some()
     };
-    const LINUX: &[&str] = &[
-        "ttyS",
-        "ttyUSB",
-        "ttyACM",
-        "ttyAMA",
-        "ttyTHS",
-        "ttyXRUSB",
-        "ttymxc",
-        "ttyO",
-        "ttySAC",
-        "ttyLP",
-        "ttyGS",
-        "rfcomm",
-        "ttySC",
-        "ttyM",
-        "ttyMXUSB",
-        "ttyMI",
-        "ttyRP",
-        "ttyXR",
-        "ttyCH343USB",
-        "ttyHS",
-        "ttyMSM",
-    ];
     match rest.split_once('/') {
         None => {
-            numbered(rest, LINUX)
-                || ["tty.", "cu."]
-                    .iter()
-                    .any(|pre| rest.strip_prefix(pre).is_some_and(name_ok))
+            // macOS
+            let named = rest
+                .strip_prefix("tty.")
+                .or_else(|| rest.strip_prefix("cu."));
+            numbered(rest) || named.is_some_and(name_ok)
         }
         Some(("serial", sub)) => match sub.split_once('/') {
             Some(("by-id" | "by-path", name)) => name_ok(name),
@@ -93,6 +94,13 @@ pub enum SerialError {
     TooMany,
 }
 
+/// The `<name>=<path>` pairs of a list, as [`SerialPorts::parse`] takes them apart.
+pub fn pairs(text: &str) -> impl Iterator<Item = &str> {
+    text.split([',', '\n', '\r'])
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+}
+
 /// The serial ports a person granted to a link: `<name>=<path>` pairs, for example
 /// `meter=/dev/serial/by-id/usb-FTDI_FT232R-if00-port0`. The app opens a port by its name and is
 /// never told the path. Empty: no serial port.
@@ -103,10 +111,7 @@ impl SerialPorts {
     /// Pairs separated by commas or new lines. Every path passes [`serial_path_ok`].
     pub fn parse(text: &str) -> Result<Self, SerialError> {
         let mut out: Vec<(String, String)> = Vec::new();
-        for e in text.split([',', '\n', '\r']).map(str::trim) {
-            if e.is_empty() {
-                continue;
-            }
+        for e in pairs(text) {
             let (name, path) = e
                 .split_once('=')
                 .map(|(n, p)| (n.trim(), p.trim()))

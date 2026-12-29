@@ -6806,6 +6806,7 @@ dependencies = [
  "wyrm-client",
  "wyrm-core",
  "wyrm-history",
+ "wyrm-link-api",
  "wyrm-link-sdk",
  "wyrm-packages",
  "wyrm-release",

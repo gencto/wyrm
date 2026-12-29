@@ -1,7 +1,7 @@
 // WYRM portable link as a WebAssembly component (ADR 0023), with datagrams, serial ports, readiness,
 // checks and several values in one call (ADR 0086). `host` is that of `wyrm:app@0.3.0` with `watch`;
 // 0.1.0, 0.2.0 and 0.3.0 stay frozen and the host runs all four. No WASI: the imports are `host` and
-// three interfaces of `wyrm:io` (`wit/io/io.wit`).
+// three interfaces of `wyrm:io` (`deps/io/io.wit`).
 // All data on the boundary is canonical CBOR (principle 5).
 package wyrm:app@0.4.0;
 

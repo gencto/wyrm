@@ -147,10 +147,17 @@ struct Waiter {
     gone: mpsc::Receiver<()>,
 }
 
+/// Waits until the task that held a copy of a socket or a device let it go: it holds the sender.
+fn wait_closed(gone: &mpsc::Receiver<()>) {
+    if let Err(mpsc::RecvTimeoutError::Timeout) = gone.recv_timeout(CLOSE_WAIT) {
+        warn!("a socket or a serial port is not closed yet");
+    }
+}
+
 impl Drop for Waiter {
     fn drop(&mut self) {
         self.task.abort();
-        let _ = self.gone.recv_timeout(CLOSE_WAIT);
+        wait_closed(&self.gone);
     }
 }
 
@@ -263,7 +270,7 @@ impl Drop for Port {
     fn drop(&mut self) {
         // The reader holds the device too: it is free only when both are closed.
         self.reader.abort();
-        let _ = self.gone.recv_timeout(CLOSE_WAIT);
+        wait_closed(&self.gone);
     }
 }
 
@@ -412,7 +419,7 @@ impl Line for TTYPort {
             if left.is_zero() {
                 return Err(err(Status::Timeout, "serial write: timeout"));
             }
-            let _ = SerialPort::set_timeout(self, left);
+            SerialPort::set_timeout(self, left).map_err(|e| serial_error("serial write", &e))?;
             match self.write(data.get(off..).unwrap_or_default()) {
                 Ok(n) => off += n,
                 Err(e) if timed_out(&e) || e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -429,7 +436,9 @@ impl Line for TTYPort {
     }
 
     fn give_up(&mut self) {
-        let _ = self.clear(ClearBuffer::Output);
+        if let Err(e) = self.clear(ClearBuffer::Output) {
+            debug!("what was not sent stays in the port: {e}");
+        }
     }
 }
 

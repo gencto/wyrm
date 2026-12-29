@@ -73,6 +73,7 @@ mod errors;
 mod install;
 mod link_keys;
 mod links;
+mod params_reach;
 mod peers;
 mod profiles;
 mod quarantine;
@@ -86,6 +87,7 @@ use enrollment::*;
 pub use errors::*;
 use install::*;
 use links::*;
+use params_reach::ParamsReach;
 pub use peers::*;
 use profiles::*;
 use quarantine::*;
@@ -425,24 +427,6 @@ impl StoredParams {
             net: r.opt("net")?,
             rest: r.rest(),
         })
-    }
-
-    /// The serial ports of the link, `<name>=<path>` pairs as a person gave them (ADR 0086).
-    fn serial(&self) -> Option<&str> {
-        match self.rest.get("serial") {
-            Some(Value::Str(s)) if !s.trim().is_empty() => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The pairs of [`Self::serial`], trimmed.
-    fn serial_list(&self) -> Vec<&str> {
-        self.serial()
-            .into_iter()
-            .flat_map(|s| s.split([',', '\n']))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect()
     }
 
     /// The entries of `net`, trimmed, without empty ones.

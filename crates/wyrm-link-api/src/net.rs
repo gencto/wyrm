@@ -172,9 +172,7 @@ fn entry(e: &str, whole: &str) -> Result<Entry, NetError> {
     let (addr, port) = e
         .rsplit_once(':')
         .ok_or_else(|| NetError::Form(whole.to_owned()))?;
-    let port: u16 = port
-        .parse()
-        .map_err(|_: std::num::ParseIntError| NetError::Port(whole.to_owned()))?;
+    let port = port_of(port, whole)?;
     let (wildcard, name) = match addr.strip_prefix("*.") {
         Some(n) => (true, n),
         None => (false, addr),
@@ -218,6 +216,17 @@ fn entry(e: &str, whole: &str) -> Result<Entry, NetError> {
         prefix,
         port,
     }))
+}
+
+fn port_of(text: &str, whole: &str) -> Result<u16, NetError> {
+    text.parse()
+        .map_err(|_: std::num::ParseIntError| NetError::Port(whole.to_owned()))
+}
+
+/// The entries of a network list, as [`NetPolicy::parse`] takes them apart.
+pub fn entries(text: &str) -> impl Iterator<Item = &str> {
+    text.split([',', ' ', '\n', '\r', '\t'])
+        .filter(|e| !e.is_empty())
 }
 
 fn entry_text(ips: &[Allow], names: &[NameAllow], mark: &str) -> Vec<String> {
@@ -266,10 +275,7 @@ impl NetPolicy {
     /// `udp:broadcast:<port>` to send broadcasts to a port (ADR 0086).
     pub fn parse(text: &str) -> Result<Self, NetError> {
         let mut out = Self::default();
-        for e in text
-            .split([',', ' ', '\n', '\r', '\t'])
-            .filter(|e| !e.is_empty())
-        {
+        for e in entries(text) {
             let Some(udp) = e.strip_prefix(UDP) else {
                 match entry(e, e)? {
                     Entry::Ip(a) => out.ips.push(a),
@@ -279,10 +285,7 @@ impl NetPolicy {
             };
             let word = |w: &str| -> Result<Option<u16>, NetError> {
                 match udp.split_once(':') {
-                    Some((l, port)) if l == w => port
-                        .parse()
-                        .map(Some)
-                        .map_err(|_: std::num::ParseIntError| NetError::Port(e.to_owned())),
+                    Some((l, port)) if l == w => port_of(port, e).map(Some),
                     _ => Ok(None),
                 }
             };

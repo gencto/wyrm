@@ -2125,6 +2125,28 @@ class S {
     return Intl.message('network', name: 'rightNetwork', desc: '', args: []);
   }
 
+  /// `UDP`
+  String get rightUdp {
+    return Intl.message('UDP', name: 'rightUdp', desc: '', args: []);
+  }
+
+  /// `serial`
+  String get rightSerial {
+    return Intl.message('serial', name: 'rightSerial', desc: '', args: []);
+  }
+
+  /// `{n, plural, one{{n} port, its path is a param of the link} other{{n} ports, their paths are a param of the link}}`
+  String rightPorts(int n) {
+    return Intl.plural(
+      n,
+      one: '$n port, its path is a param of the link',
+      other: '$n ports, their paths are a param of the link',
+      name: 'rightPorts',
+      desc: '',
+      args: [n],
+    );
+  }
+
   /// `store`
   String get rightStore {
     return Intl.message('store', name: 'rightStore', desc: '', args: []);

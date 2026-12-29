@@ -27,9 +27,6 @@ fn dummy(dir: &str) -> Vec<u8> {
 
 fn dummy_at(dir: &Path) -> Vec<u8> {
     let mut resolve = Resolve::default();
-    // `wyrm:io`, which the world of 0.4.0 names; the older ones have no use for it
-    let io = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/io");
-    resolve.push_path(io).expect("wit/io");
     let (pkg, _) = resolve.push_path(dir).expect("wit");
     let world = resolve.select_world(&[pkg], Some("app")).expect("world");
     let mangling = ManglingAndAbi::Legacy(LiftLowerAbi::Sync);
@@ -98,6 +95,12 @@ fn the_imports_say_what_an_app_uses() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wit-app-poll");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("app.wit"), wit).unwrap();
+    std::fs::create_dir_all(dir.join("deps/io")).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/app4/deps/io/io.wit"),
+        dir.join("deps/io/io.wit"),
+    )
+    .unwrap();
     match Host::new().unwrap().load::<AppWorld>(&dummy_at(&dir)) {
         Err(wyrm_wasm_host::Error::Denied(name)) => assert_eq!(name, "wyrm:io/poll@0.1.0"),
         Err(e) => panic!("not denied: {e}"),
