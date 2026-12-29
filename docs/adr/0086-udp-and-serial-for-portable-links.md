@@ -1,6 +1,7 @@
 # ADR 0086: UDP and serial ports for portable links, and drivers as components
 
-- Status: accepted 2026-12-28; step 1 is built ("Step 1 as built"), steps 2 to 8 are not
+- Status: accepted 2026-12-28; steps 1 and 2 are built ("Step 1 as built", "Step 2 as built"),
+  steps 3 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -8,7 +9,7 @@
 
 **How to read the evidence.** Line numbers are of main `1d947bf8`, from before ADR 0084 moved the
 package code to `crates/wyrm-packages`. "Measured" means counted or read in the code or in a document
-of the repository. "Estimate" and "assumption" are marked. Outside step 1 nothing was compiled:
+of the repository. "Estimate" and "assumption" are marked. Outside steps 1 and 2 nothing was compiled:
 every statement that other code will build for wasm32 is an assumption until its step proves it.
 Code lines are lines without comments, blank lines, unit tests and simulators.
 
@@ -818,3 +819,137 @@ hangs.
 
 **Not measured:** the size of the serial library in the broker, real adapters (a pseudo-terminal has no
 timing), the turn of RTS on a line, and Windows.
+
+## Step 2 as built
+
+A driver of the framework runs as a component. `mockdev` (`links/mock/src/df.rs`) is one source for
+both forms: `Framework<MockDev>` compiled in, and `export_driver!(MockDev)` for wasm32. The tree, the
+polls and the publishing are the framework's own in both. `mockdev` has no I/O, so this step has no
+sockets and no ports.
+
+- `crates/wyrm-driver-api`: the trait `Driver`, its types, and what crosses the boundary (`wire`).
+- `crates/wyrm-link-io`: time, timers and tasks. Native: tokio's. wasm32: an executor over `poll.wait`.
+- `crates/wyrm-wasm-host/wit/driver` and `src/driver.rs`: the world and its runner (`DriverRunner`).
+- `links/wasm/src/driver`: the link `driver` (`DriverLink`). `shim` is the component as an `Erased`
+  driver, `env` its constants and the config instance, `conn` the thread of a connection.
+- `wyrm-link-sdk`: `driver::erased` is public for the shim, `DynFramework` starts the framework on a
+  driver that is an object, `Lvl` has `prepare` and `settle`.
+- A package with a component of this world installs as `pkg:<name>` and runs on the driver `driver`.
+
+**Where it differs from the design above, and why:**
+
+| Design | Built | Why |
+|---|---|---|
+| The host serves all seven interfaces | `clock`, `random`, `log` and `poll`. A component that imports `tcp`, `udp` or `serial` is refused, at the install and at the load | `mockdev` needs none, and an import without its grants would be a hole. The files of step 3 gain: the host side of `udp` for drivers, the socket types of `wyrm-link-io`, the check of `net` and `serial` against it |
+| `describe` says whether the driver has background work | Every reply says whether tasks are alive (`tasks`), and `idle` is called while they are, or while the connection listens | A driver starts and ends its tasks at run time |
+| `changed` in the replies | Left out | Only server kinds have it, and they stay in the process form: `check` refuses them |
+| `convert` returns nodes | It returns the text of branches (`wyrm-driver-branch/1`) | One reader of branches, with its bounds, for files and components |
+| `prepare(&[(kind, value)])` | `prepare` over the raw nodes and `settle` after the load. Equal configs are asked once | The answers may hold secrets, so they are dropped when the branch is loaded |
+| An update makes new instances, connection by connection | The links of the package restart, as those of any driver | The configs of a running tree were read with the schema of the old component. A new schema needs a new load |
+| One shim object for each component file, for good | One for each link that runs at the same time, used again after a `stop` | An update of a component would have kept one more each time |
+| Names: 256 KiB for one component | 256 KiB for one **package**, over all its loads and versions | See below |
+| `choices` for a serial field | Empty | Comes with serial ports (step 4) |
+| `wyr link pack` | Packs a component of this world (`--component`, and `kind = "wasm"`). It does not turn off the default features of a crate | A driver crate whose default features are its native form (as `links/mock`) needs `--no-default-features`: step 3 sets how such a crate says it |
+
+**Names stay for the life of the process.** The framework takes the names of kinds, params, actions
+and counters as `&'static str` (ADR 0004), so the shim leaks them. Each different text is kept once. A
+package may add at most 256 KiB, counted by its name for as long as the broker runs: a link that
+starts again adds nothing, and a component that names itself anew at each load runs into its own bound
+and not into that of the others. `describe` is checked as a whole before a name is kept, and kept as a
+whole, so a refused component leaves nothing. There is no bound over all packages, because one package
+could use it up: the total grows with the number of package names that were installed.
+
+**What a component says is bounded** before it is copied, shown or stored: a reply 4 MiB, a text 512
+bytes, a name 255, 64 kinds in a level, 256 params in a kind, 1 024 choices, 64 actions, 100 000 readings
+of a poll, 4 096 outcomes that wait, 64 devices that came in one reply. A period is at least 10 ms. A
+reading counts only for a point of the plan that was polled. Of a point's meta only the type, unit,
+writable, choices, attributes, profile and display name are taken. A trap, an answer that cannot be
+read and a call over its bound are transport errors: the connection opens again on a new instance, and
+the other connections do not notice. After a `check` that ran out of time no other is made for 10 s.
+
+**What breaks.** Nothing that is installed. A driver crate that names `wyrm_link_sdk::driver::params` in
+its own macros sees the traits come from `wyrm-driver-api`.
+
+### What was measured in step 2
+
+`links/mock/examples/driver_boundary.rs`: the framework with `mockdev` compiled in ("native")
+against the same framework with `mockdev` as a component, each case in a process of its own, median of
+three runs. "Native" is a link **in the broker**, not the process form of the gates: a process also
+pays for its own runtime (3.9 MB) and a TLS session for each value. So a ratio here is stricter than
+the gate's. No board was measured in this step.
+
+Mac (M4 Max, a machine in use), CPU of the whole process in ms per second, and times:
+
+| Figure | Native | Component | Ratio |
+|---|---|---|---|
+| 500 values/s in groups of 100 | 1.17 | 2.29 | 1.95 |
+| 1 000 values/s in groups of 100 | 2.64 | 3.14 | 1.19 |
+| 10 000 values/s in groups of 100 | 31.1 | 30.9 | 0.99 |
+| 1 000 values/s in groups of one (1 000 polls/s) | 18.0 | 43.7 | 2.43 |
+| `~set` with its read-back beside polls, p50 / p99, µs | 120 / 403 | 204 / 449 | 1.70 / 1.11 |
+| Start to the first value, ms | 6 | 172 | |
+| Peak resident memory of that start, MiB | 11.9 | 30.8 | |
+| Start with a tree of 10 000 points, ms | 220 | 413 | 1.88 |
+
+An earlier single run on the same Mac gave 1.91, 1.23, 1.32 and 2.66 for the four rows of CPU, and Linux
+aarch64 in a container 2.58, 1.24, 1.24 and 4.42. So the small rows are uncertain by a third; what
+holds in all of them is 25 to 66 µs for each poll and less than 1 µs for each value. No poll was
+missed. The last line of the bench fits that cost and is only as good as the machine is quiet.
+
+Memory, exact figures of `smaps_rollup`, Linux aarch64 (static glibc, in a container on the same
+Mac), whole process with its Zenoh session, MiB. "Anonymous" is what the system cannot drop; the rest
+of the private memory is pages of the program itself, mostly the compiler's.
+
+| Links × connections | Native, anonymous | Component, anonymous | Native, private | Component, private |
+|---|---|---|---|---|
+| 1 × 0 | 1.2 | 3.4 | 8.3 | 16.4 |
+| 1 × 1 | 2.0 | 4.3 | 9.2 | 17.3 |
+| 1 × 4 | 4.0 | 6.7 | 11.2 | 19.7 |
+| 1 × 10 | 7.8 | 11.3 | 14.9 | 24.4 |
+| 2 × 1, two different components | 2.7 | 6.4 | 9.9 | 19.4 |
+| 4 × 1, four different components | 4.1 | 10.0 | 11.2 | 23.0 |
+| 4 × 1, one component | 4.0 | 7.2 | 11.2 | 20.2 |
+
+- A further link costs 1.0 MiB when its component is compiled already, and **1.9 MiB** when it brings a
+  component of its own. The same link native costs 0.7. A further connection costs 0.8 against 0.6.
+- The first component of a broker costs 8.1 MiB once, 2.2 of them anonymous. A broker that runs any
+  WASM link has paid it.
+- Before this step the first component cost 13.0 MiB: glibc kept the small buffers that the compiler
+  had freed. `wyrm-wasm-host` now calls `malloc_trim` after each compile, which helps every WASM link.
+
+| Gate | Reading |
+|---|---|
+| CPU at most 1.5 times | Holds for groups of 100 points from 1 000 values a second. It does **not** hold against the native form for groups of one point, or at 500 values a second. What the component adds is a cost of each poll, not of each value. Against the process form it is not measured |
+| 1.5 MB for a link with one connection | Holds for each further link of a protocol (1.0). The first link of a protocol is over it (1.9), and the first component of a broker costs 8.1 more once. The process form takes about 3.9 |
+| First value at most 5 s later | Holds here (about 0.2 s, nearly all of it the compile). A board decides |
+| No poll missed | Holds |
+
+On ARMv7 the bench ran under emulation: the component works in the interpreter, no poll was missed.
+Its times say nothing about a board, but the ratios (CPU 2.4 to 4.6 times the native form, a first
+value after 2.4 s) warn that the CPU gate of the BPI-M2U is at risk for groups of many points: there a
+value costs more than a poll.
+
+**Reading.** On 64-bit hosts the boundary alone does not fail. Two figures decide the next step, and only boards give
+them: CPU against the process form for small groups, and memory on a Pi 4B and a BPI-M2U.
+
+**The bench on a board.** Build the component on any host and the program with the toolchain stage of
+`deploy/docker/Dockerfile` (`linux/arm64` and `aarch64-unknown-linux-gnu`, or `linux/arm/v7` and
+`armv7-unknown-linux-gnueabihf`; the stage knows the target of its platform):
+
+```sh
+cargo build --release -p wyrm-link-mock --lib --no-default-features --features wasm \
+    --target wasm32-unknown-unknown
+
+P=linux/arm64    # or linux/arm/v7
+docker buildx build --load --platform $P --target toolchain -t wyrm-toolchain -f deploy/docker/Dockerfile .
+mkdir -p target/bench
+docker run --rm -v "$PWD":/src:ro -v wyrm-bench-target:/target -v "$PWD/target/bench":/out \
+    -w /src wyrm-toolchain sh -c '. /etc/wyrm-build
+      CARGO_TARGET_DIR=/target cargo $CARGO_BUILD --locked --release --target $TRIPLE \
+        -p wyrm-link-mock --example driver_boundary &&
+      cp /target/$TRIPLE/release/examples/driver_boundary /out/'
+```
+
+Copy `driver_boundary` and `wyrm_link_mock.wasm` to the board and run
+`./driver_boundary --component wyrm_link_mock.wasm`. The program is static and needs nothing else. All
+cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
