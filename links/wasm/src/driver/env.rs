@@ -3,7 +3,7 @@
 
 use super::{at_least, short};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use wyrm_core::meta::Editor;
@@ -16,11 +16,11 @@ use wyrm_link_sdk::driver::{Converted, FolderImport, Level};
 use wyrm_link_sdk::{LinkError, Result};
 use wyrm_wasm_host::{DriverHost, DriverRunner, Error, FrameworkArtifact, Limits, Signal};
 
-/// Names that a component may add to the names of the process, bytes. They stay for the life of
-/// the process (the framework takes names as `&'static str`).
+/// Names that one package may add to the names of the process, bytes, over all its loads and
+/// versions. The framework takes names as `&'static str`, so they stay for the life of the
+/// process. There is no bound over all packages: with one, a package could use it up and the
+/// others would not load.
 const MAX_NAMES: usize = 256 << 10;
-/// The names of all components together.
-const MAX_ALL_NAMES: usize = 16 << 20;
 /// Kinds of one level, params of one kind, choices of one param, actions of one table.
 const MAX_KINDS: usize = 64;
 const MAX_PARAMS: usize = 256;
@@ -53,62 +53,89 @@ fn refuse(what: impl std::fmt::Display) -> LinkError {
 struct Pool {
     names: HashSet<&'static str>,
     lists: HashSet<&'static [&'static str]>,
-    bytes: usize,
+    /// Bytes that each package has added.
+    used: HashMap<String, usize>,
+}
+
+impl Pool {
+    /// Keep all of `words` and `lists` for `package`, or none of them.
+    fn keep(&mut self, package: &str, words: &[&str], lists: &[&[String]]) -> Result<()> {
+        let new: HashSet<&str> = words
+            .iter()
+            .copied()
+            .chain(lists.iter().copied().flatten().map(String::as_str))
+            .filter(|w| !self.names.contains(w))
+            .collect();
+        let mut bytes: usize = new.iter().map(|w| w.len()).sum();
+        let new_lists: HashSet<Vec<&str>> = lists
+            .iter()
+            .map(|l| l.iter().map(String::as_str).collect::<Vec<_>>())
+            .filter(|l| !self.lists.contains(l.as_slice()))
+            .collect();
+        bytes += new_lists
+            .iter()
+            .map(|l| std::mem::size_of_val(l.as_slice()))
+            .sum::<usize>();
+        let used = self.used.get(package).copied().unwrap_or(0) + bytes;
+        if used > MAX_NAMES {
+            return Err(refuse(format!(
+                "the package has more than {MAX_NAMES} bytes of names since the broker started"
+            )));
+        }
+        if bytes > 0 {
+            self.used.insert(package.to_owned(), used);
+        }
+        for w in new {
+            self.names.insert(Box::leak(w.to_owned().into_boxed_str()));
+        }
+        for l in new_lists {
+            let l: Vec<&'static str> = l
+                .into_iter()
+                .filter_map(|w| self.names.get(w).copied())
+                .collect();
+            self.lists.insert(Box::leak(l.into_boxed_slice()));
+        }
+        Ok(())
+    }
 }
 
 static POOL: Mutex<Option<Pool>> = Mutex::new(None);
 
-/// Names of a component as `&'static str`. The same name is kept once in a process, so a link
+/// Names of a package as `&'static str`. The same name is kept once in a process, so a link
 /// that starts again adds nothing.
-#[derive(Default)]
 struct Names {
-    used: AtomicUsize,
+    package: String,
 }
 
 impl Names {
-    fn charge(&self, pool: &mut Pool, bytes: usize) -> Result<()> {
-        let used = self.used.fetch_add(bytes, Ordering::Relaxed) + bytes;
-        pool.bytes += bytes;
-        if used > MAX_NAMES || pool.bytes > MAX_ALL_NAMES {
-            pool.bytes -= bytes;
-            return Err(refuse(format!(
-                "more than {MAX_NAMES} bytes of names (all components: {MAX_ALL_NAMES})"
-            )));
-        }
-        Ok(())
+    fn keep(&self, words: &[&str], lists: &[&[String]]) -> Result<()> {
+        lock(&POOL)
+            .get_or_insert_default()
+            .keep(&self.package, words, lists)
     }
 
     fn text(&self, s: &str) -> Result<&'static str> {
         let mut g = lock(&POOL);
         let pool = g.get_or_insert_default();
-        if let Some(have) = pool.names.get(s) {
-            return Ok(have);
-        }
-        self.charge(pool, s.len())?;
-        let kept: &'static str = Box::leak(s.to_owned().into_boxed_str());
-        pool.names.insert(kept);
-        Ok(kept)
+        pool.keep(&self.package, &[s], &[])?;
+        pool.names
+            .get(s)
+            .copied()
+            .ok_or_else(|| refuse("a name is not kept"))
     }
 
     fn list(&self, all: &[String]) -> Result<&'static [&'static str]> {
-        let list = all
-            .iter()
-            .map(|s| self.text(s))
-            .collect::<Result<Vec<&'static str>>>()?;
         let mut g = lock(&POOL);
         let pool = g.get_or_insert_default();
-        if let Some(have) = pool.lists.get(list.as_slice()) {
-            return Ok(have);
-        }
-        self.charge(pool, std::mem::size_of_val(list.as_slice()))?;
-        let kept: &'static [&'static str] = Box::leak(list.into_boxed_slice());
-        pool.lists.insert(kept);
-        Ok(kept)
-    }
-
-    /// A name for people, cut to its bound.
-    fn shown(&self, s: String) -> Result<&'static str> {
-        self.text(&wire::cut(s, wire::MAX_TEXT))
+        pool.keep(&self.package, &[], &[all])?;
+        let l: Vec<&'static str> = all
+            .iter()
+            .filter_map(|w| pool.names.get(w.as_str()).copied())
+            .collect();
+        pool.lists
+            .get(l.as_slice())
+            .copied()
+            .ok_or_else(|| refuse("a list is not kept"))
     }
 }
 
@@ -159,7 +186,7 @@ fn structural(tier: Tier) -> &'static [&'static str] {
     }
 }
 
-fn param(names: &Names, tier: Tier, many: bool, p: wire::ParamDef) -> Result<ParamSpec> {
+fn check_param(tier: Tier, many: bool, p: &mut wire::ParamDef) -> Result<()> {
     segment("param", &p.name)?;
     if structural(tier).contains(&p.name.as_str()) || (many && p.name == "kind") {
         return Err(refuse(format!("param {:?}: a field of the tree", p.name)));
@@ -168,82 +195,139 @@ fn param(names: &Names, tier: Tier, many: bool, p: wire::ParamDef) -> Result<Par
     if p.enum_values.iter().any(|v| v.len() > wire::MAX_NAME) {
         return Err(refuse(format!("param {:?}: a choice is too long", p.name)));
     }
-    let ty = TypeCode::try_from(p.ty)
-        .map_err(|_| refuse(format!("param {:?}: unknown type {}", p.name, p.ty)))?;
-    let spec = ParamSpec {
+    type_of(p)?;
+    for text in [&mut p.desc, &mut p.display, &mut p.placeholder] {
+        *text = wire::cut(std::mem::take(text), wire::MAX_TEXT);
+    }
+    Ok(())
+}
+
+fn type_of(p: &wire::ParamDef) -> Result<TypeCode> {
+    TypeCode::try_from(p.ty)
+        .map_err(|_| refuse(format!("param {:?}: unknown type {}", p.name, p.ty)))
+}
+
+fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
+    let level = tier.name();
+    at_most(level, all, MAX_KINDS)?;
+    let many = all.len() > 1;
+    if all.is_empty() {
+        return Err(refuse(format!("{level}: no kind")));
+    }
+    let mut ids = HashSet::new();
+    for k in all {
+        // the one kind of a level may have no name
+        if many || !k.id.is_empty() {
+            segment(level, &k.id)?;
+        }
+        if !ids.insert(k.id.clone()) {
+            return Err(refuse(format!("{level}: the kind {:?} twice", k.id)));
+        }
+        k.display = wire::cut(std::mem::take(&mut k.display), wire::MAX_TEXT);
+        at_most("params", &k.params, MAX_PARAMS)?;
+        let mut seen = HashSet::new();
+        for p in &mut k.params {
+            check_param(tier, many, p)?;
+            if !seen.insert(p.name.as_str()) {
+                return Err(refuse(format!("{level}: the param {:?} twice", p.name)));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_actions(all: &[wire::ActionDef]) -> Result<()> {
+    at_most("actions", all, MAX_ACTIONS)?;
+    all.iter()
+        .try_for_each(|a| check_action_name(&a.name).map_err(|e| refuse(e.msg)))
+}
+
+/// Everything of `d` within its bounds; texts for people are cut to theirs.
+fn check(d: &mut wire::Describe) -> Result<()> {
+    segment("name", &d.name)?;
+    if let Some(r) = &d.rescan {
+        check_action_name(r).map_err(|e| refuse(e.msg))?;
+    }
+    at_most("counters", &d.diag_extra, MAX_COUNTERS)?;
+    for c in &d.diag_extra {
+        segment("counter", c)?;
+    }
+    at_most("action tables", &d.actions, 2 * MAX_KINDS)?;
+    at_most("reads_folder", &d.reads_folder, MAX_ACTIONS)?;
+    check_kinds(Tier::Conn, &mut d.conn)?;
+    check_kinds(Tier::Dev, &mut d.dev)?;
+    check_kinds(Tier::Point, &mut d.point)?;
+    d.actions
+        .iter()
+        .try_for_each(|t| check_actions(&t.actions))?;
+    check_actions(&d.root_imports)?;
+    check_actions(&d.device_imports)
+}
+
+/// Keep every name of a checked `d`, or none: a component that is refused leaves nothing.
+fn keep_names(names: &Names, d: &wire::Describe) -> Result<()> {
+    let mut words: Vec<&str> = vec![&d.name];
+    let mut lists: Vec<&[String]> = vec![&d.diag_extra];
+    words.extend(d.rescan.as_deref());
+    for k in d.conn.iter().chain(&d.dev).chain(&d.point) {
+        words.extend([k.id.as_str(), k.display.as_str()]);
+        for p in &k.params {
+            words.extend([&p.name, &p.desc, &p.display, &p.placeholder].map(String::as_str));
+            lists.push(&p.enum_values);
+        }
+    }
+    let actions = d.actions.iter().flat_map(|t| &t.actions);
+    let imports = d.root_imports.iter().chain(&d.device_imports);
+    words.extend(actions.chain(imports).map(|a| a.name.as_str()));
+    names.keep(&words, &lists)
+}
+
+fn param(names: &Names, p: wire::ParamDef) -> Result<ParamSpec> {
+    Ok(ParamSpec {
         name: names.text(&p.name)?,
-        ty,
+        ty: type_of(&p)?,
         default: p.default,
         enum_values: names.list(&p.enum_values)?,
         min: p.min,
         max: p.max,
         secret: p.secret,
         dest: p.dest,
-        desc: names.shown(p.desc)?,
-        display: names.shown(p.display)?,
-        placeholder: names.shown(p.placeholder)?,
+        desc: names.text(&p.desc)?,
+        display: names.text(&p.display)?,
+        placeholder: names.text(&p.placeholder)?,
         editor: p.editor.as_deref().and_then(Editor::from_name),
-    };
-    Ok(spec)
+    })
 }
 
-fn kinds(names: &Names, tier: Tier, all: Vec<wire::KindDef>) -> Result<Vec<Kind>> {
-    let level = tier.name();
-    at_most(level, &all, MAX_KINDS)?;
-    let many = all.len() > 1;
-    if all.is_empty() {
-        return Err(refuse(format!("{level}: no kind")));
-    }
-    let mut out: Vec<Kind> = Vec::with_capacity(all.len());
-    for k in all {
-        // the one kind of a level may have no name
-        if many || !k.id.is_empty() {
-            segment(level, &k.id)?;
-        }
-        if out.iter().any(|o| o.id == k.id) {
-            return Err(refuse(format!("{level}: the kind {:?} twice", k.id)));
-        }
-        at_most("params", &k.params, MAX_PARAMS)?;
-        let schema = k
-            .params
-            .into_iter()
-            .map(|p| param(names, tier, many, p))
-            .collect::<Result<Vec<_>>>()?;
-        let mut seen = HashSet::new();
-        if let Some(p) = schema.iter().find(|p| !seen.insert(p.name)) {
-            return Err(refuse(format!("{level}: the param {:?} twice", p.name)));
-        }
-        out.push(Kind {
-            id: names.text(&k.id)?,
-            display: names.shown(k.display)?,
-            schema,
-        });
-    }
-    Ok(out)
-}
-
-fn actions(names: &Names, all: Vec<wire::ActionDef>) -> Result<Actions> {
-    at_most("actions", &all, MAX_ACTIONS)?;
+fn kinds(names: &Names, all: Vec<wire::KindDef>) -> Result<Vec<Kind>> {
     all.into_iter()
-        .map(|a| {
-            check_action_name(&a.name).map_err(|e| refuse(e.msg))?;
-            Ok((names.text(&a.name)?, a.meta))
+        .map(|k| {
+            Ok(Kind {
+                id: names.text(&k.id)?,
+                display: names.text(&k.display)?,
+                schema: k
+                    .params
+                    .into_iter()
+                    .map(|p| param(names, p))
+                    .collect::<Result<_>>()?,
+            })
         })
         .collect()
 }
 
+fn actions(names: &Names, all: Vec<wire::ActionDef>) -> Result<Actions> {
+    check_actions(&all)?;
+    let words: Vec<&str> = all.iter().map(|a| a.name.as_str()).collect();
+    names.keep(&words, &[])?;
+    all.into_iter()
+        .map(|a| Ok((names.text(&a.name)?, a.meta)))
+        .collect()
+}
+
 impl Table {
-    fn read(names: &Names, d: wire::Describe) -> Result<Self> {
-        segment("name", &d.name)?;
-        if let Some(r) = &d.rescan {
-            check_action_name(r).map_err(|e| refuse(e.msg))?;
-        }
-        at_most("counters", &d.diag_extra, MAX_COUNTERS)?;
-        for c in &d.diag_extra {
-            segment("counter", c)?;
-        }
-        at_most("action tables", &d.actions, 2 * MAX_KINDS)?;
-        at_most("reads_folder", &d.reads_folder, MAX_ACTIONS)?;
+    fn read(names: &Names, mut d: wire::Describe) -> Result<Self> {
+        check(&mut d)?;
+        keep_names(names, &d)?;
         Ok(Self {
             name: names.text(&d.name)?,
             rescan: d.rescan.as_deref().map(|r| names.text(r)).transpose()?,
@@ -252,9 +336,9 @@ impl Table {
             folders: d.folders,
             stale_while_waiting: d.stale_while_waiting,
             stale_misses: d.stale_misses.max(1),
-            conn: kinds(names, Tier::Conn, d.conn)?,
-            dev: kinds(names, Tier::Dev, d.dev)?,
-            point: kinds(names, Tier::Point, d.point)?,
+            conn: kinds(names, d.conn)?,
+            dev: kinds(names, d.dev)?,
+            point: kinds(names, d.point)?,
             actions: d
                 .actions
                 .into_iter()
@@ -426,7 +510,9 @@ impl Env {
             .describe()
             .map_err(|e| LinkError::internal(trap(&e)))?;
         let told: wire::Describe = wire::decode("describe", &told, wire::MAX_REPLY)?;
-        let names = Names::default();
+        let names = Names {
+            package: package.to_owned(),
+        };
         let version = wire::cut(told.version.clone(), 64);
         let table = Table::read(&names, told)?;
         tracing::info!(
@@ -618,4 +704,120 @@ pub fn config_wire(kind: &str, params: &BTreeMap<String, Value>) -> Vec<u8> {
         kind: kind.to_owned(),
         params: Value::Map(params.clone()),
     })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed step fails the test"
+)]
+mod tests {
+    use super::*;
+
+    fn described(kinds: Vec<wire::KindDef>) -> wire::Describe {
+        let one = |id: &str| wire::KindDef {
+            id: id.into(),
+            display: String::new(),
+            params: Vec::new(),
+        };
+        wire::Describe {
+            name: "names-test".into(),
+            version: "1".into(),
+            rescan: None,
+            diagnostics: false,
+            diag_extra: Vec::new(),
+            folders: false,
+            stale_while_waiting: false,
+            stale_misses: 1,
+            conn: vec![one("")],
+            dev: vec![one("")],
+            point: kinds,
+            actions: Vec::new(),
+            root_imports: Vec::new(),
+            device_imports: Vec::new(),
+            reads_folder: Vec::new(),
+        }
+    }
+
+    /// 60 kinds whose texts are of round `n` only: about 30 KiB.
+    fn round(n: usize) -> Vec<wire::KindDef> {
+        (0..60)
+            .map(|i| wire::KindDef {
+                id: format!("k{i}"),
+                display: format!("{n}-{i}-").repeat(60),
+                params: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn used(package: &str) -> usize {
+        lock(&POOL)
+            .as_ref()
+            .and_then(|p| p.used.get(package).copied())
+            .unwrap_or(0)
+    }
+
+    fn load(package: &str, d: wire::Describe) -> Result<Table> {
+        let names = Names {
+            package: package.into(),
+        };
+        Table::read(&names, d)
+    }
+
+    #[test]
+    fn a_package_that_loads_again_has_one_budget_and_leaves_the_others_theirs() {
+        // the same names again cost nothing
+        load("names-same", described(round(0))).unwrap();
+        let once = used("names-same");
+        assert!(once > 0);
+        load("names-same", described(round(0))).unwrap();
+        assert_eq!(used("names-same"), once);
+
+        // new names at each load: the package runs into its own bound
+        let refused = (1..1000)
+            .find_map(|n| load("names-greedy", described(round(n))).err())
+            .expect("the package is refused in the end");
+        assert!(refused.message.contains("bytes of names"), "{refused:?}");
+        assert!(used("names-greedy") <= MAX_NAMES);
+
+        // and only its own
+        load("names-other", described(round(5000))).unwrap();
+    }
+
+    #[test]
+    fn a_refused_component_leaves_no_name() {
+        let mut kinds = round(6000);
+        // the last kind is wrong
+        kinds.push(wire::KindDef {
+            id: "k0".into(),
+            display: String::new(),
+            params: Vec::new(),
+        });
+        assert!(load("names-refused", described(kinds)).is_err());
+        assert_eq!(used("names-refused"), 0);
+
+        // too much in one answer: not a part of it is kept
+        let mut d = described(round(6001));
+        d.conn = round(6002);
+        d.dev = round(6003);
+        let texts = |n: usize| wire::ParamDef {
+            name: format!("p{n}"),
+            ty: TypeCode::String.code(),
+            default: None,
+            enum_values: Vec::new(),
+            min: None,
+            max: None,
+            secret: false,
+            dest: false,
+            desc: format!("{n}+").repeat(200),
+            display: format!("{n}*").repeat(200),
+            placeholder: format!("{n}=").repeat(200),
+            editor: None,
+        };
+        d.conn[0].params = (100..356).map(texts).collect();
+        assert!(load("names-refused", d).is_err());
+        assert_eq!(used("names-refused"), 0);
+    }
 }
